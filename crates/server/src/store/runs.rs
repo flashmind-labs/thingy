@@ -91,8 +91,7 @@ impl Store {
 
         tx.commit().await?;
         self.announce(&bumped);
-        // Their teams died with the last server too.
-        self.interrupt_researches().await
+        Ok(())
     }
 
     /// Saves the prompt of just-started `run` so every device shows it until the turn replaces it.

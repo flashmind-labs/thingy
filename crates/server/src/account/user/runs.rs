@@ -1,13 +1,8 @@
-//! The user's runs and research papers.
+//! The user's runs.
 
 use super::User;
-use crate::{
-    protocol::Run,
-    research::pdf::{self, Paper, Pdf},
-    store::{CreateRun, ListedResearch, ResearchRow},
-};
+use crate::{protocol::Run, store::CreateRun};
 use anyhow::Result;
-use chrono::Utc;
 use uuid::Uuid;
 
 impl User {
@@ -61,41 +56,6 @@ impl User {
         self.store
             .run_for_request(self.key.as_ref(), session, request, None)
             .await
-    }
-
-    /// The research `chat` runs, if it is one.
-    pub async fn research_in(&self, chat: Uuid) -> Result<Option<ResearchRow>> {
-        self.store.research_in(&self.key, chat).await
-    }
-
-    /// The user's researches, newest first.
-    pub(crate) async fn researches(&self) -> Result<Vec<ListedResearch>> {
-        self.store.list_researches(&self.key).await
-    }
-
-    /// The research paper of `chat` as a PDF; `None` when there is none yet.
-    pub(crate) async fn research_pdf(&self, chat: Uuid) -> Result<Option<Pdf>> {
-        let Some(research) = self.research_in(chat).await? else {
-            return Ok(None);
-        };
-
-        if research.draft.trim().is_empty() {
-            return Ok(None);
-        }
-
-        let sources = self.store.research_sources(research.id).await?;
-        let paper = Paper {
-            topic: research.topic,
-            draft: research.draft,
-            sources,
-            date: Utc::now().date_naive(),
-        };
-        pdf::render(paper).await.map(Some)
-    }
-
-    /// Makes `chat` a research on `topic`; a chat that is one keeps its own.
-    pub async fn start_research(&self, chat: Uuid, topic: &str) -> Result<ResearchRow> {
-        self.store.start_research(&self.key, chat, topic).await
     }
 
     /// The run with `id`, if it is the user's.

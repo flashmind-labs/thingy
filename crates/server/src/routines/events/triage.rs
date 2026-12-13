@@ -12,7 +12,7 @@ use crate::{
     app::App,
     apps::markdown,
     apps::permissions,
-    research::RoleModel,
+    config::RoleModel,
     routines::wake::{self, Event, Rule},
     store::{EventRow, EventState, NewTriage, TriageRow, UpdateRow},
     tools::recall_tool,

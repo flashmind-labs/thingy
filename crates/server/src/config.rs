@@ -14,7 +14,6 @@ use std::{
 use crate::{
     account::{instance::InstanceConfig, login::LoginConfig},
     memory::watchers::WatchersConfig,
-    research::{ResearchConfig, RoleModel},
     routines::events::EventsConfig,
     voice::VoiceConfig,
 };
@@ -45,8 +44,6 @@ pub struct Config {
     /// Removed per-prompt agents, kept so old configs load.
     #[serde(default, rename = "agents")]
     _agents: Option<IgnoredAny>,
-    /// The models research roles run on. Research is off without it.
-    pub research: Option<ResearchConfig>,
     /// The model project chats plan on; defaults to the chat's.
     pub project: Option<ProjectConfig>,
     /// Removed admin list, kept so old configs load.
@@ -135,6 +132,19 @@ pub struct R2Config {
     pub bucket: String,
     pub access_key_id: SecretString,
     pub secret_access_key: SecretString,
+}
+
+/// A model and how long it thinks, for one role.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleModel {
+    pub model: Model,
+    #[serde(default = "default_thinking")]
+    pub thinking: ReasoningLevel,
+}
+
+fn default_thinking() -> ReasoningLevel {
+    ReasoningLevel::Medium
 }
 
 /// The config's `[project]`.

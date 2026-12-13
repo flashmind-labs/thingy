@@ -11,7 +11,6 @@ pub mod memory;
 pub mod projects;
 pub mod push;
 pub mod reports;
-pub mod research;
 pub mod routines;
 pub mod store;
 pub mod tools;

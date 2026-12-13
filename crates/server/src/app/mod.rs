@@ -13,7 +13,6 @@ mod learning;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
-mod research;
 mod run;
 mod skills;
 mod starters;
@@ -49,10 +48,7 @@ use crate::{
     voice::{Voice, VoiceConfig},
 };
 use anyhow::Result;
-use flashmind::{
-    core::CancellationToken,
-    types::{AgentLlmConfig, LlmProvider, Model, ReasoningLevel},
-};
+use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ReasoningLevel};
 use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
@@ -96,8 +92,6 @@ pub struct App {
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
     draining: AtomicBool,
-    /// Research teams at work, by research id.
-    teams: AsyncMutex<HashMap<Uuid, CancellationToken>>,
     /// The desktops that can run machine work, by their open events streams.
     pub desktops: crate::tools::machines::relay::Desktops,
     /// The project workers' sessions and the issue mirroring in flight.
@@ -235,7 +229,6 @@ impl App {
             group_actions: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
-            teams: AsyncMutex::new(HashMap::new()),
             desktops: crate::tools::machines::relay::Desktops::default(),
             projects: crate::projects::Projects::default(),
             voice,

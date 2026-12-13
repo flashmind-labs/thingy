@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     agent::subagents::{Decision, Kind},
-    research::RoleModel,
+    config::RoleModel,
 };
 use async_trait::async_trait;
 use flashmind::types::{

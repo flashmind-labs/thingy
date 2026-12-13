@@ -4,7 +4,6 @@ use super::{App, Message, STOPPING_WAIT, UserNotice};
 use crate::{
     account::user::User,
     agent::live::LiveRun,
-    agent::metering,
     agent::titles,
     protocol::RunEvent,
     store::{CreateRun, RunStatus, SessionRef},
@@ -83,7 +82,7 @@ impl App {
                     log::warn!("unable to save the prompt: {error:#}; run_id={}", run.id);
                 }
 
-                let turn = metering::in_turn(app.execute(&user, &run, &message, &live));
+                let turn = app.execute(&user, &run, &message, &live);
 
                 if let Err(error) = turn.await {
                     log::error!("run failed: {error}; run_id={}", run.id);
@@ -171,7 +170,6 @@ impl App {
         self.events.stop();
         self.watchers.stop();
         self.subagents.stop();
-        self.stop_teams().await;
 
         for live in self.runs.lock().await.values() {
             live.cancel.cancel();

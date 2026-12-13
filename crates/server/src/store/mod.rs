@@ -62,7 +62,6 @@ mod project_imports;
 mod project_removal;
 mod project_sync;
 mod projects;
-mod research;
 mod reviews;
 mod routes;
 mod runs;
@@ -122,7 +121,6 @@ pub(crate) use projects::{
     After, CheckoutRow, IssueAuthor, NewTask, OpenCounts, OverviewRow, ProjectRow, StartRefused,
     TaskRow, TrackedIssue, WorkerRow,
 };
-pub use research::{EntryRow, ListedResearch, NewSource, ResearchRow, SourceRow};
 pub use runs::{CreateRun, FinishedTurn, RunStatus, SavedTurn};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,

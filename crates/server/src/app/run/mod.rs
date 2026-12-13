@@ -2,7 +2,6 @@
 
 mod turn;
 
-use super::research;
 use crate::store::RunStatus;
 use crate::{
     apps::permissions::{self},
@@ -105,12 +104,12 @@ pub(super) fn web_tools(key: &str) -> Vec<Arc<dyn Tool>> {
     ]
 }
 
-/// The server-owned system prompt: a research lead's, a project agent's, or the assistant's.
-fn system_prompt(research: bool, project: bool) -> &'static str {
-    match (research, project) {
-        (true, _) => research::LEAD_PROMPT,
-        (false, true) => project_turn::PROJECT_PROMPT,
-        (false, false) => ASSISTANT_PROMPT,
+/// The server-owned system prompt: a project agent's or the assistant's.
+fn system_prompt(project: bool) -> &'static str {
+    if project {
+        project_turn::PROJECT_PROMPT
+    } else {
+        ASSISTANT_PROMPT
     }
 }
 

@@ -9,7 +9,7 @@ use super::{
             MEMORY_THRESHOLD, ServerCall, TurnState, add_server_calls, drop_follow_ups,
             drop_text_since, earlier_turns,
         },
-        memory_context, research,
+        memory_context,
     },
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, SCHEDULED_TASK_CHARS,
     TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped, languages_line, register_web_tools,
@@ -22,7 +22,6 @@ use crate::{
     agent::gates,
     agent::images,
     agent::live::LiveRun,
-    agent::metering,
     agent::repeat::{self, RepeatGuard},
     agent::sources::ReplySources,
     agent::steps::{self, TurnsByTime},
@@ -88,11 +87,6 @@ impl App {
 
         let chat = Uuid::parse_str(&run.session_id)?;
         let answer = message.answer.as_ref();
-        // A research chat runs as its lead, on the research's own models.
-        let research = match self.models.research() {
-            Some(config) => user.research_in(chat).await?.map(|row| (row, config)),
-            None => None,
-        };
         // A project chat runs as the project's agent, on its own prompt and
         // tools.
         let project = user.project_in(chat).await?;
@@ -119,9 +113,9 @@ impl App {
         let one_off = message.model.is_some() || message.thinking.is_some();
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
-            // A research or project chat runs on its own models, and Auto
-            // does not pick for it.
-            if research.is_some() || project.is_some() {
+            // A project chat runs on its own models, and Auto does not
+            // pick for it.
+            if project.is_some() {
                 return None;
             }
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
@@ -136,11 +130,8 @@ impl App {
             return self.stopped_early(user, run, live).await;
         };
 
-        if research.is_some() {
-            metering::research_turn();
-        }
         // Always set the server-owned prompt; it stays stable per user (plus languages) for caching.
-        let prompt = system_prompt(research.is_some(), project.is_some());
+        let prompt = system_prompt(project.is_some());
         conversation.set_system(match user.spoken_languages().await {
             Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
             Ok(None) => prompt.to_owned(),
@@ -159,12 +150,9 @@ impl App {
             }
             _ => None,
         };
-        let (model, thinking) = match (&auto, &research, planner) {
-            (Some(auto), ..) => (auto.model.clone(), auto.thinking),
-            (None, Some((_, config)), _) if !one_off => {
-                (config.lead.model.clone(), config.lead.thinking)
-            }
-            (None, None, Some(planner)) => (planner.model.clone(), planner.thinking),
+        let (model, thinking) = match (&auto, planner) {
+            (Some(auto), _) => (auto.model.clone(), auto.thinking),
+            (None, Some(planner)) => (planner.model.clone(), planner.thinking),
             _ => (
                 match message.model.clone() {
                     Some(model) => model,
@@ -232,10 +220,6 @@ impl App {
             registry.register(decision.clone());
         }
 
-        if let Some((row, _)) = &research {
-            research::register_lead(&mut registry, self, user, row.id);
-        }
-
         if let Some(transitous) = &self.tools.transitous {
             registry.register(Arc::new(tools::GetRouteTool {
                 user: user.clone(),
@@ -284,7 +268,6 @@ impl App {
         let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool {
             user: user.clone(),
             session_id: chat,
-            paper: research.is_some(),
         });
         registry.register(Arc::new(tools::SendImageTool));
         let notify = Arc::new(AtomicBool::new(message.always_sent));
@@ -400,9 +383,7 @@ impl App {
             registry.register(tool);
         }
         let refusals = repeat::guard_tool_calls(&mut registry);
-        let kind = if research.is_some() {
-            "research"
-        } else if project.is_some() {
+        let kind = if project.is_some() {
             "project"
         } else if is_cron {
             "routine"
@@ -483,14 +464,6 @@ impl App {
         let Some(mut context) = cancel.run_until_cancelled(building_context).await else {
             return self.stopped_early(user, run, live).await;
         };
-
-        if let Some((row, config)) = &research {
-            let block = self.research_context(row, config).await?;
-            context = Some(match context {
-                Some(context) => format!("{context}\n{block}"),
-                None => block,
-            });
-        }
 
         if let Some(project) = &project {
             let Some(mut block) = cancel

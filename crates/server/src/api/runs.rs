@@ -21,10 +21,6 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         return Err(ApiError::bad_request("message must be 1-32768 bytes"));
     }
 
-    if req.voice.is_some() && req.research {
-        return Err(ApiError::bad_request("a research starts from text"));
-    }
-
     check_images(&req.images)?;
     check_files(&req.files)?;
     // A run started now would be cut off by the restart; the app sends it
@@ -60,13 +56,9 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     }
 
     if req.research {
-        if cx.app.models.research().is_none() {
-            return Err(ApiError::bad_request(
-                "research is not set up on this server",
-            ));
-        }
-
-        cx.user.start_research(req.session_id, &req.message).await?;
+        return Err(ApiError::bad_request(
+            "research is not available on this server",
+        ));
     }
 
     let message = Message {

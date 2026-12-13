@@ -9,9 +9,9 @@ use crate::{
     account::user::User,
     agent::subagents::Pool,
     app::App,
+    config::RoleModel,
     lock,
     memory::memories::clip,
-    research::RoleModel,
     routines::wake::{self, Event, Rule},
     store::{EventRow, EventState},
 };

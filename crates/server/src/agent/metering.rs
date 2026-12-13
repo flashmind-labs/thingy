@@ -8,13 +8,11 @@ use flashmind::types::{
 };
 use futures::StreamExt;
 use rust_decimal::prelude::ToPrimitive;
-use std::{cell::Cell, collections::HashMap, future::Future, sync::Arc};
+use std::{collections::HashMap, future::Future, sync::Arc};
 
 tokio::task_local! {
     /// The user a call is billed to when its request names none.
     static BILLED_TO: String;
-    /// Whether the running turn is a research's, once it is known.
-    static RESEARCH_TURN: Cell<bool>;
 }
 
 /// Runs `work` with its model calls counted for `user`.
@@ -22,22 +20,9 @@ pub async fn billed_to<F: Future>(user: &str, work: F) -> F::Output {
     BILLED_TO.scope(user.to_owned(), work).await
 }
 
-/// Runs a turn, so calls after `research_turn` count as research.
-pub async fn in_turn<F: Future>(work: F) -> F::Output {
-    RESEARCH_TURN.scope(Cell::new(false), work).await
-}
-
-/// Counts the rest of the running turn's calls as research.
-pub fn research_turn() {
-    // Outside `in_turn` there is no turn to mark.
-    let _ = RESEARCH_TURN.try_with(|turn| turn.set(true));
-}
-
 /// One finished call: what it used and what that cost.
 pub struct CallUsage {
     pub model: String,
-    /// Whether it ran in a research's turn.
-    pub research: bool,
     pub tokens: TokenUsage,
     /// USD, zero when the model is unpriced.
     pub cost: f64,
@@ -89,7 +74,6 @@ forward_llm!(Metered {
             return self.inner.complete(request);
         };
         let model = request.model.to_string();
-        let research = RESEARCH_TURN.try_with(Cell::get).unwrap_or(false);
         let pricing = self.prices.get(request.model.name()).cloned();
         let store = self.store.clone();
         let mut usage: Option<TokenUsage> = None;
@@ -110,7 +94,6 @@ forward_llm!(Metered {
                         .unwrap_or_default();
                     let call = CallUsage {
                         model: model.clone(),
-                        research,
                         tokens,
                         cost,
                     };

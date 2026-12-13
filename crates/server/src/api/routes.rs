@@ -20,7 +20,6 @@ use super::{
         clear_memories, delete_memory, delete_skill, list_memories, list_memory_reads,
         list_memory_scopes, list_skills, undo_skill, update_memory, update_skill,
     },
-    research::{get_research, get_research_pdf, list_researches, stop_research},
     sessions::{
         copy_share, delete_session, delete_sessions, delete_turn, delete_turns_from,
         existing_sessions, get_file, get_route, get_route_card, get_session, get_session_agents,
@@ -148,10 +147,6 @@ pub fn router() -> Router {
         .call(delete_skill)
         .call(undo_skill)
         .call(stock_chart)
-        .call(get_research)
-        .call(stop_research)
-        .call(get_research_pdf)
-        .call(list_researches)
         .call(speak_notice)
         .call(list_memory_scopes)
         .duplex(transcribe::transcribe)

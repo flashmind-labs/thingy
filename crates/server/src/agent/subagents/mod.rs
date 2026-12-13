@@ -6,7 +6,7 @@ mod run;
 pub use decision::Decision;
 pub use run::{Ended, Failure, Watch};
 
-use crate::{lock, research::RoleModel};
+use crate::{config::RoleModel, lock};
 use flashmind::{
     core::CancellationToken,
     types::{AgentLlmConfig, LlmProvider, ProviderPreferences, ToolGate, tool::Tool},

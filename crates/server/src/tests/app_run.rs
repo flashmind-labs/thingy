@@ -505,9 +505,8 @@ async fn a_stopped_turn_keeps_what_it_said() {
 
 #[test]
 fn project_chats_run_on_the_project_prompt() {
-    use super::{ASSISTANT_PROMPT, research::LEAD_PROMPT, system_prompt};
+    use super::{ASSISTANT_PROMPT, system_prompt};
     use crate::projects::turn::PROJECT_PROMPT;
-    assert_eq!(system_prompt(false, true), PROJECT_PROMPT);
-    assert_eq!(system_prompt(true, false), LEAD_PROMPT);
-    assert_eq!(system_prompt(false, false), ASSISTANT_PROMPT);
+    assert_eq!(system_prompt(true), PROJECT_PROMPT);
+    assert_eq!(system_prompt(false), ASSISTANT_PROMPT);
 }

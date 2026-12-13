@@ -5,12 +5,6 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
-[features]
-default = ["pdf"]
-# Research papers as PDFs, typeset with Typst. Builds that do not need them
-# can leave it out with `--no-default-features`.
-pdf = ["dep:pulldown-cmark", "dep:mitex", "dep:typst", "dep:typst-layout", "dep:typst-pdf", "dep:typst-kit"]
-
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
@@ -61,14 +55,6 @@ imagesize = "0.15"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
-# A research's paper as a PDF (the `pdf` feature): Markdown read with pulldown-cmark, its LaTeX math
-# turned into Typst's with mitex, typeset by Typst with its bundled fonts.
-pulldown-cmark = { version = "0.13", default-features = false, optional = true }
-mitex = { version = "0.2", optional = true }
-typst = { version = "0.15", optional = true }
-typst-layout = { version = "0.15", optional = true }
-typst-pdf = { version = "0.15", optional = true }
-typst-kit = { version = "0.15", default-features = false, features = ["embedded-fonts"], optional = true }
 
 [dev-dependencies]
 beep-projects = { path = "../projects", features = ["testing"] }

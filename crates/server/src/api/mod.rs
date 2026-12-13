@@ -45,7 +45,6 @@ mod project_import;
 pub(crate) mod project_sync;
 mod project_watch;
 mod projects;
-mod research;
 mod retired;
 mod reviews;
 mod sessions;

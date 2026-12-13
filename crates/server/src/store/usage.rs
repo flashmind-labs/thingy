@@ -22,8 +22,8 @@ impl Store {
         )
         .bind(user)
         .bind(&call.model)
-        // The `agent` column keeps its name; only research writes a value.
-        .bind(if call.research { "research" } else { "" })
+        // The `agent` column keeps its name; nothing writes a value now.
+        .bind("")
         .bind(i64::from(usage.prompt_tokens))
         .bind(i64::from(usage.cache_read_tokens))
         .bind(i64::from(usage.cache_creation_tokens))

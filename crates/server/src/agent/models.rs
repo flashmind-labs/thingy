@@ -3,7 +3,6 @@
 use crate::{
     config::ProjectConfig,
     protocol::{ModelChoice, Models},
-    research::ResearchConfig,
 };
 use flashmind::types::{LlmProvider, Model, ModelInfo, ProviderPreferences, ReasoningLevel};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
@@ -16,8 +15,6 @@ pub struct ModelChoices {
     routing: HashMap<Model, ProviderPreferences>,
     /// The offered models Jev may pick per prompt, in choice order.
     auto: Vec<AutoModel>,
-    /// The models research roles run on; `None` turns research off.
-    research: Option<ResearchConfig>,
     /// What project chats plan on; `None` plans on the chat's default.
     project: Option<ProjectConfig>,
 }
@@ -65,7 +62,6 @@ impl ModelChoices {
             }],
             routing: HashMap::new(),
             auto: Vec::new(),
-            research: None,
             project: None,
         }
     }
@@ -114,7 +110,6 @@ impl ModelChoices {
             choices,
             routing: HashMap::new(),
             auto: Vec::new(),
-            research: None,
             project: None,
         }
     }
@@ -145,41 +140,6 @@ impl ModelChoices {
         self
     }
 
-    /// Turns research on with these role models; an unoffered role model turns it off.
-    pub fn with_research(mut self, configured: Option<ResearchConfig>) -> Self {
-        let Some(mut config) = configured else {
-            return self;
-        };
-        let roles = [
-            ("lead", &config.lead),
-            ("scout", &config.scout),
-            ("critic", &config.critic),
-            ("writer", &config.writer),
-        ];
-
-        for (role, model) in roles {
-            if self.find(&model.model.to_string()).is_none() {
-                log::warn!(
-                    "research model is not a model choice; research is off; role={role} model={}",
-                    model.model
-                );
-                return self;
-            }
-        }
-
-        config.scout_choices.retain(|model| {
-            let offered = self.find(&model.to_string()).is_some();
-
-            if !offered {
-                log::warn!("research scout choice is not a model choice; model={model}");
-            }
-
-            offered
-        });
-        self.research = Some(config);
-        self
-    }
-
     /// Lets project chats plan on `configured`'s planner, when it is offered.
     pub fn with_project(mut self, configured: Option<ProjectConfig>) -> Self {
         let Some(config) = configured else {
@@ -201,11 +161,6 @@ impl ModelChoices {
     /// What project chats plan on, when it is set up.
     pub fn project(&self) -> Option<&ProjectConfig> {
         self.project.as_ref()
-    }
-
-    /// The research roles' models, when research is on.
-    pub fn research(&self) -> Option<&ResearchConfig> {
-        self.research.as_ref()
     }
 
     /// The models Jev may pick, empty when Auto is unavailable.
