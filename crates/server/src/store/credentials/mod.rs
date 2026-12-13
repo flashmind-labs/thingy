@@ -4,7 +4,6 @@ mod rows;
 use rows::{ACCOUNT, Columns, SHOWN, account_from, columns, credential_from, opens, slot_from};
 
 mod github;
-mod tokens;
 
 use super::Store;
 use crate::{

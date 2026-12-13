@@ -116,7 +116,6 @@ fn message(session_id: Uuid) -> Message {
             sources: true,
             ..Draws::default()
         },
-        finished_research: false,
     }
 }
 
@@ -501,12 +500,4 @@ async fn a_stopped_turn_keeps_what_it_said() {
             .is_some_and(|sent| sent.contains("That disk scan will take")),
         "the next turn reads the stopped one"
     );
-}
-
-#[test]
-fn project_chats_run_on_the_project_prompt() {
-    use super::{ASSISTANT_PROMPT, system_prompt};
-    use crate::projects::turn::PROJECT_PROMPT;
-    assert_eq!(system_prompt(true), PROJECT_PROMPT);
-    assert_eq!(system_prompt(false), ASSISTANT_PROMPT);
 }

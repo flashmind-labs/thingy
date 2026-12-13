@@ -23,19 +23,6 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # Optional: a Firebase service account key file. With it the server wakes
 # phones it cannot reach over iroh, sealed so Google cannot read them.
 # fcm_credentials = ".dev/fcm-service-account.json"
-# Optional: researches, started from the Mac. A lead plans with the user,
-# then scouts, a critic and a writer work in the background, each on its
-# own model. Every model must be offered.
-# [research]
-# lead = { model = "openrouter:anthropic/claude-sonnet-5.5", thinking = "medium" }
-# scout = { model = "openrouter:deepseek/deepseek-v4.1-flash-1017", thinking = "low" }
-# critic = { model = "openrouter:openai/gpt-6-luna" }
-# writer = { model = "openrouter:anthropic/claude-haiku-5.5" }
-# scout_choices = ["openrouter:z-ai/glm-5.3-flash"]
-# Optional: the model project chats plan on (a new request, a re-plan).
-# Worker reports and checks run on the chat's default. It must be offered.
-# [project]
-# planner = { model = "openrouter:anthropic/claude-sonnet-5.5", thinking = "high" }
 
 # Agents that read admins' chats once they go quiet or a task in them ends:
 # memories, skills, and findings on where Beep failed (ListFindings).

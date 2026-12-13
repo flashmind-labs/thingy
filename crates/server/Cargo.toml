@@ -11,7 +11,6 @@ async-trait = "0.1"
 # The apps' HTTP; TLS is the proxy's in front.
 axum = { version = "0.8", features = ["http2"] }
 base64 = "0.23"
-beep-mesh = { path = "../mesh", features = ["thumbs"] }
 beep-proto = { path = "../proto", features = ["logging", "client", "http2", "seal"] }
 beep-projects = { path = "../projects" }
 beep-report = { path = "../report" }
@@ -32,7 +31,6 @@ reqwest = { version = "0.13.5", default-features = false, features = ["form", "j
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
 thiserror = "2"
 strum = { version = "0.28", features = ["derive"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
@@ -51,13 +49,10 @@ log = "0.4"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 html2text = "0.17"
 imagesize = "0.15"
-# Thumbnails of coding agents' pictures.
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
-beep-projects = { path = "../projects", features = ["testing"] }
 async-stream = "0.3"
 # The network tests make the TLS connections the server's endpoint sets up for.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }

@@ -78,7 +78,6 @@ fn message(cron_id: Option<String>) -> Message {
             cards: true,
             sources: true,
         },
-        finished_research: false,
     }
 }
 

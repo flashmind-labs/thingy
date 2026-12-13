@@ -77,7 +77,6 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         origin: cx.device,
         platform: req.platform,
         draws: draws(&cx),
-        finished_research: false,
         voice: req.voice,
         spoken: req.spoken,
     };
@@ -277,7 +276,6 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         origin: cx.device,
         platform: None,
         draws: draws(&cx),
-        finished_research: false,
         voice: None,
         spoken: false,
     };

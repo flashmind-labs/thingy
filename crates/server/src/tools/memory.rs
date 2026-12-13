@@ -1,4 +1,3 @@
-use super::machines;
 use crate::{
     account::user::User,
     memory::memories::hit,
@@ -107,6 +106,21 @@ const SCOPE_HELP: &str = "What the fact is about: `user` (the default) for the u
     `machine:<name>` for one of their machines by its name in the machines list, `project:<name>` for a \
     project such as a repository, `account:<app>` for one of their accounts, such as `account:github`.";
 
+/// A machine's name as one word, such as `build-box`: apostrophes dropped,
+/// other symbols and spaces as single dashes.
+fn command_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '\u{2019}'))
+        .flat_map(char::to_lowercase)
+        .collect();
+
+    kept.split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// Scopes as the model writes them (`machine:build-box`); the store keys machines by id.
 pub(super) struct ScopeNames(Vec<NodeRow>);
 
@@ -128,11 +142,11 @@ impl ScopeNames {
 
         match kind {
             "machine" => {
-                let wanted = machines::command_name(name);
+                let wanted = command_name(name);
                 let found = self
                     .0
                     .iter()
-                    .find(|node| machines::command_name(&node.name) == wanted);
+                    .find(|node| command_name(&node.name) == wanted);
                 let Some(node) = found else {
                     bail!("the user has no machine called {name:?}; the machines list shows them");
                 };

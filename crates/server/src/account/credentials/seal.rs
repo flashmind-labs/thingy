@@ -37,21 +37,6 @@ impl Owner<'_> {
     }
 }
 
-/// Associated data for a harness's env vars: user, machine and agent.
-pub struct HarnessOwner<'a> {
-    pub user: &'a str,
-    pub machine: &'a str,
-    pub agent: &'a str,
-}
-
-impl HarnessOwner<'_> {
-    fn aad(&self) -> Vec<u8> {
-        ["harness_env", self.user, self.machine, self.agent]
-            .join("\0")
-            .into_bytes()
-    }
-}
-
 pub struct CredentialKey(SecretBox<[u8; 32]>);
 
 impl CredentialKey {
@@ -73,17 +58,6 @@ impl CredentialKey {
     /// `plain` sealed for `owner`: a fresh nonce, then the ciphertext.
     pub fn seal(&self, owner: &Owner<'_>, plain: &SecretString) -> Result<Vec<u8>> {
         self.seal_for(&owner.aad(), plain)
-    }
-
-    /// `plain` sealed for a harness's env vars.
-    pub fn seal_harness(&self, owner: &HarnessOwner<'_>, plain: &SecretString) -> Result<Vec<u8>> {
-        self.seal_for(&owner.aad(), plain)
-    }
-
-    /// What `seal_harness` sealed for `owner`.
-    pub fn open_harness(&self, owner: &HarnessOwner<'_>, sealed: &[u8]) -> Result<SecretString> {
-        let what = format!("the {} settings", owner.agent);
-        self.open_for(&owner.aad(), sealed, &what)
     }
 
     fn seal_for(&self, aad: &[u8], plain: &SecretString) -> Result<Vec<u8>> {

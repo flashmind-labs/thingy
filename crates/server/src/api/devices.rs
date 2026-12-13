@@ -4,7 +4,6 @@ use super::{Reply, found};
 use crate::{
     account::{guest, login},
     api::router::Cx,
-    projects::imports::machine_removed,
     protocol::*,
     store::{AccountKey, Inviter, LinkKey, Merge, MergeInto, NewKey, PushDevice, PushService},
 };
@@ -92,18 +91,13 @@ pub(super) async fn remove_device(cx: Cx, RemoveDevice { id }: RemoveDevice) -> 
 
 /// Revokes one of the account's keys and what hangs off it; `NotFound` for the primary key.
 pub(super) async fn unlink(cx: &Cx, key: EndpointId) -> Reply<()> {
-    let removed = cx
-        .user
-        .revoke_key(&key.to_string())
-        .await?
-        .ok_or(ApiError::NotFound {})?;
+    found(cx.user.revoke_key(&key.to_string()).await?)?;
     cx.user.changed("");
 
     if let Err(e) = cx.app.store.end_streams(&key).await {
         log::warn!("the streams of a removed device were not ended: {e:#}");
     }
 
-    machine_removed(&cx.app, &cx.user, &removed).await;
     Ok(())
 }
 

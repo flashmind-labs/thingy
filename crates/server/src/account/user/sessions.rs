@@ -9,9 +9,9 @@ use crate::{
         UpdatePage, Upload, WebSource,
     },
     store::{
-        AgentImageBytes, AlertRow, CopiedShare, DeletedTurn, FinishedTurn, FoundSession, Listing,
-        NewAttachment, NewFile, NewPicture, PicturesOf, RunStatus, SavedTurn, Share, StoredContext,
-        StoredMessage, TurnRecord, TurnsToDelete,
+        AlertRow, CopiedShare, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment,
+        NewFile, NewPicture, PicturesOf, RunStatus, SavedTurn, Share, StoredContext, StoredMessage,
+        TurnRecord, TurnsToDelete,
     },
 };
 use anyhow::Result;
@@ -154,11 +154,6 @@ impl User {
             data,
         };
         self.store.save_file(&self.key, file).await
-    }
-
-    /// The kept copy of the user's agent session picture `key`.
-    pub(crate) async fn agent_image(&self, key: &str) -> Result<Option<AgentImageBytes>> {
-        self.store.agent_image(&self.key, key).await
     }
 
     /// Keeps the pictures the user sent with a message.

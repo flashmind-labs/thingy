@@ -34,19 +34,3 @@ fn a_sealed_value_opens_only_with_its_key_and_owner() {
     );
     assert!(!format!("{key:?}").contains('['));
 }
-
-#[test]
-fn harness_settings_open_only_for_their_machine_and_agent() {
-    let key = CredentialKey::random();
-    let owner = |machine, agent| HarnessOwner {
-        user: "alice",
-        machine,
-        agent,
-    };
-    let plain = SecretString::from(r#"[{"name":"HTTPS_PROXY","value":"x"}]"#);
-    let sealed = key.seal_harness(&owner("m1", "codex"), &plain).unwrap();
-    let opened = key.open_harness(&owner("m1", "codex"), &sealed).unwrap();
-    assert_eq!(opened.expose_secret(), plain.expose_secret());
-    assert!(key.open_harness(&owner("m2", "codex"), &sealed).is_err());
-    assert!(key.open_harness(&owner("m1", "claude"), &sealed).is_err());
-}

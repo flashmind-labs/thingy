@@ -12,7 +12,6 @@ pub(crate) mod group_memory;
 mod habits;
 mod image;
 mod location;
-pub(crate) mod machines;
 mod maps;
 pub(crate) mod media;
 mod memory;
@@ -21,7 +20,6 @@ mod open_app;
 mod places;
 mod products;
 mod progress;
-pub(crate) mod projects;
 mod route;
 pub mod search;
 pub(crate) mod skills;
@@ -112,10 +110,6 @@ pub fn registry(
     }
 
     registry.register(Arc::new(progress::TaskProgressTool));
-    registry.register(Arc::new(projects::ProjectsTool {
-        app: app.clone(),
-        user: user.clone(),
-    }));
 
     if draws.charts {
         registry.register(Arc::new(charts::ShowChartTool));

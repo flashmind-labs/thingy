@@ -11,9 +11,9 @@ use super::{
         },
         memory_context,
     },
-    IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, SCHEDULED_TASK_CHARS,
-    TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped, languages_line, register_web_tools,
-    system_prompt,
+    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
+    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped,
+    languages_line, register_web_tools,
 };
 use crate::{
     account::user::User,
@@ -32,11 +32,6 @@ use crate::{
     apps::markdown,
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
     memory::memories::{Exchange, Turn, clip},
-    projects::{
-        self,
-        gate::ProjectGate,
-        turn::{self as project_turn, TurnKind},
-    },
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage},
     routines::cron,
     routines::events,
@@ -78,7 +73,7 @@ impl App {
         let cancel = &live.cancel;
         let is_cron = message.cron_id.is_some();
         // Nobody asked for a routine's or an event's turn.
-        let background = is_cron || message.woken.is_some() || message.finished_research;
+        let background = is_cron || message.woken.is_some();
         let mut timer = TurnTimer::start();
 
         if !background && message.answer.is_none() {
@@ -87,9 +82,6 @@ impl App {
 
         let chat = Uuid::parse_str(&run.session_id)?;
         let answer = message.answer.as_ref();
-        // A project chat runs as the project's agent, on its own prompt and
-        // tools.
-        let project = user.project_in(chat).await?;
         // The model runs on the context, which may be compacted. The apps
         // read the turn's steps, saved as messages when it ends.
         let mut conversation = user
@@ -113,11 +105,6 @@ impl App {
         let one_off = message.model.is_some() || message.thinking.is_some();
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
-            // A project chat runs on its own models, and Auto does not
-            // pick for it.
-            if project.is_some() {
-                return None;
-            }
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
             match (one_off, answer) {
                 (true, _) => None,
@@ -131,7 +118,7 @@ impl App {
         };
 
         // Always set the server-owned prompt; it stays stable per user (plus languages) for caching.
-        let prompt = system_prompt(project.is_some());
+        let prompt = ASSISTANT_PROMPT;
         conversation.set_system(match user.spoken_languages().await {
             Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
             Ok(None) => prompt.to_owned(),
@@ -140,20 +127,9 @@ impl App {
                 prompt.to_owned()
             }
         });
-        // A project's planning turns run on its planner, routine ones on the
-        // chat's default.
-        let planner = match (&project, self.models.project()) {
-            (Some(_), Some(config))
-                if !one_off && project_turn::turn_kind(message) == TurnKind::Planning =>
-            {
-                Some(&config.planner)
-            }
-            _ => None,
-        };
-        let (model, thinking) = match (&auto, planner) {
-            (Some(auto), _) => (auto.model.clone(), auto.thinking),
-            (None, Some(planner)) => (planner.model.clone(), planner.thinking),
-            _ => (
+        let (model, thinking) = match &auto {
+            Some(auto) => (auto.model.clone(), auto.thinking),
+            None => (
                 match message.model.clone() {
                     Some(model) => model,
                     None => self.model_for(user).await,
@@ -228,7 +204,7 @@ impl App {
             }));
         }
         // A turn woken by account events reads text anyone can send, so it
-        // only reads: no machines, and below no app tool that acts.
+        // only reads: below, no app tool that acts.
         let untrusted = message
             .woken
             .as_ref()
@@ -236,15 +212,6 @@ impl App {
         // Nor does it change routines: a routine's run is trusted, so one made here would act on the text.
         if untrusted {
             cron::remove_changing_tools(&mut registry);
-        }
-
-        let use_machines = !untrusted;
-        // A project chat gets the project's tools in their place, below,
-        // once the rules are loaded.
-        let project = project.filter(|_| use_machines);
-
-        if use_machines && project.is_none() {
-            tools::machines::register(&mut registry, self, user);
         }
 
         registry.register(Arc::new(events::tools::EventTopicsTool {
@@ -281,17 +248,12 @@ impl App {
         // Calls of the last model turn still without a result: the session
         // stopped on the first one to ask the user.
         let open = permissions::open_calls(&conversation);
-        // A project chat saves each action on its own, and nothing for a
-        // card that always asks.
         let saved = answer
             .filter(|answer| answer.decision == (ApprovalDecision::Always {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
-            .and_then(|call| match &project {
-                Some(project) => projects::tools::saved_as(&call.name, &call.arguments, project),
-                None => Some(call.name.clone()),
-            });
+            .map(|call| call.name.clone());
         if let Some(slug) = saved
-            && let Err(error) = permissions::allow_always_in(user, &slug, project.is_some()).await
+            && let Err(error) = permissions::allow_always_in(user, &slug, false).await
         {
             log::warn!(
                 "permissions: unable to save; run_id={} error={error:#}",
@@ -302,13 +264,9 @@ impl App {
         let for_chat = answer
             .filter(|answer| answer.for_session && answer.decision == (ApprovalDecision::Allow {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
-            .and_then(|call| match &project {
-                Some(project) => projects::tools::saved_as(&call.name, &call.arguments, project),
-                None => Some(call.name.clone()),
-            });
+            .map(|call| call.name.clone());
         if let Some(slug) = for_chat
-            && let Err(error) =
-                permissions::allow_in_chat(user, chat, &slug, project.is_some()).await
+            && let Err(error) = permissions::allow_in_chat(user, chat, &slug, false).await
         {
             log::warn!(
                 "permissions: unable to allow for the chat; run_id={} error={error:#}",
@@ -368,11 +326,6 @@ impl App {
             }));
         }
 
-        if let Some(project) = &project {
-            let gate = Arc::new(ProjectGate::new(rules.clone(), approved.0.clone()));
-            projects::tools::register(&mut registry, self, user, project, gate);
-        }
-
         for tool in permissions::guard(
             tools,
             rules,
@@ -383,9 +336,7 @@ impl App {
             registry.register(tool);
         }
         let refusals = repeat::guard_tool_calls(&mut registry);
-        let kind = if project.is_some() {
-            "project"
-        } else if is_cron {
+        let kind = if is_cron {
             "routine"
         } else if background {
             "background"
@@ -461,36 +412,9 @@ impl App {
         let building = Instant::now();
         let apps = apps.unwrap_or_default();
         let building_context = self.build_context(user, &conversation, message, &apps);
-        let Some(mut context) = cancel.run_until_cancelled(building_context).await else {
+        let Some(context) = cancel.run_until_cancelled(building_context).await else {
             return self.stopped_early(user, run, live).await;
         };
-
-        if let Some(project) = &project {
-            let Some(mut block) = cancel
-                .run_until_cancelled(project_turn::start(self, user, project))
-                .await
-            else {
-                return self.stopped_early(user, run, live).await;
-            };
-            // A chat about one thread reads it again each turn.
-            let thread = user.thread_in(chat).await.unwrap_or_else(|error| {
-                log::warn!("projects: unable to read the chat's thread: {error:#}");
-                None
-            });
-
-            if let Some(thread) = thread {
-                let reading = project_turn::thread_context(self, user, project, &thread);
-                let Some(read) = cancel.run_until_cancelled(reading).await else {
-                    return self.stopped_early(user, run, live).await;
-                };
-                block.push('\n');
-                block.push_str(&read);
-            }
-            context = Some(match context {
-                Some(context) => format!("{context}\n{block}"),
-                None => block,
-            });
-        }
 
         timer.context_built(building.elapsed());
 
@@ -899,7 +823,7 @@ impl App {
             _ => reply.as_str(),
         };
         // A run that stops to ask notifies with the question instead.
-        if (is_cron || message.finished_research) && status != RunStatus::Waiting && !quiet {
+        if is_cron && status != RunStatus::Waiting && !quiet {
             self.notify_run_complete(user, run, status, told).await;
         }
 

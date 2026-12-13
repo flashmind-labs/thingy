@@ -272,4 +272,21 @@ impl User {
             ApiError::bad_request("App connections are not configured on this server.")
         })
     }
+
+    /// Lets `allow` run without asking for the rest of `chat`.
+    pub(crate) async fn allow_in_chat(
+        &self,
+        chat: uuid::Uuid,
+        allow: &crate::store::ChatAllow,
+    ) -> anyhow::Result<()> {
+        self.store.allow_in_chat(&self.key, chat, allow).await
+    }
+
+    /// What the user allowed for the rest of `chat`.
+    pub(crate) async fn chat_allows(
+        &self,
+        chat: uuid::Uuid,
+    ) -> anyhow::Result<Vec<crate::store::ChatAllow>> {
+        self.store.chat_allows(&self.key, chat).await
+    }
 }

@@ -40,21 +40,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn save_node_env(
-        &self,
-        user: &UserKey,
-        endpoint: &EndpointId,
-        env: &EnvReport,
-    ) -> Result<()> {
-        sqlx::query("UPDATE nodes SET env=$3, seen_at=now() WHERE endpoint_id=$1 AND user_id=$2")
-            .bind(endpoint.to_string())
-            .bind(user.as_ref())
-            .bind(serde_json::to_value(env)?)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
     pub(crate) async fn nodes(&self, user: &UserKey) -> Result<Vec<NodeRow>> {
         let rows = sqlx::query(
             "SELECT endpoint_id, name, version, env, seen_at FROM nodes WHERE user_id=$1 ORDER BY name",

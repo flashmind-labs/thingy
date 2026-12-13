@@ -30,59 +30,16 @@ impl User {
         self.store.save_github_account(&self.key, key, new).await
     }
 
-    /// The user's GitHub accounts, the default first.
-    pub async fn github_accounts(
-        &self,
-        key: &crate::account::credentials::CredentialKey,
-    ) -> Result<Vec<crate::store::GitHubAccountRow>> {
-        self.store.github_accounts(&self.key, key).await
-    }
-
-    /// `false` when the user has no GitHub account `id`.
-    pub async fn set_default_github(&self, id: &str) -> Result<bool> {
-        self.store.set_default_github(&self.key, id).await
-    }
-
-    /// The user's coding agents' tokens, without their secrets.
-    pub(crate) async fn agent_tokens(
-        &self,
-        key: &crate::account::credentials::CredentialKey,
-    ) -> Result<Vec<crate::store::AgentTokenRow>> {
-        self.store.agent_tokens(&self.key, key).await
-    }
-
-    /// `false` when the user has no token for `agent`.
-    pub(crate) async fn remove_agent_token(
-        &self,
-        agent: crate::protocol::AgentAccount,
-    ) -> Result<bool> {
-        self.store.remove_agent_token(&self.key, agent).await
-    }
-
-    /// Keeps `account` as who Forgejo credential `id` signs in as; `false` for no such one.
-    pub(crate) async fn set_forgejo_account(&self, id: &str, account: &str) -> Result<bool> {
-        self.store.set_forgejo_account(&self.key, id, account).await
-    }
-
     /// `false` when the user has no credential `id`.
     pub async fn remove_credential(&self, id: &str) -> Result<bool> {
         self.store.remove_credential(&self.key, id).await
     }
 
-    /// The user's git host tokens, opened.
-    pub async fn git_logins(
+    /// The user's API keys, opened.
+    pub(crate) async fn api_keys(
         &self,
         key: &crate::account::credentials::CredentialKey,
-    ) -> Result<Vec<crate::store::GitLogin>> {
-        self.store.git_logins(&self.key, key).await
-    }
-
-    /// The user's credentials for their machines, opened.
-    pub async fn machine_credentials(
-        &self,
-        key: &crate::account::credentials::CredentialKey,
-    ) -> Result<crate::protocol::node::MachineCredentials> {
-        let opened = self.store.machine_credentials(&self.key, key).await?;
-        Ok(crate::account::credentials::for_machines(opened))
+    ) -> Result<Vec<crate::store::ApiKey>> {
+        self.store.api_keys(&self.key, key).await
     }
 }

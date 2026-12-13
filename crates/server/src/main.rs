@@ -81,8 +81,7 @@ async fn main() -> Result<()> {
     )
     .await
     .with_routing(config.model_routing())
-    .with_auto(config.auto_models.clone())
-    .with_project(config.project.clone());
+    .with_auto(config.auto_models.clone());
 
     let search = config
         .firecrawl_key
@@ -143,8 +142,6 @@ async fn main() -> Result<()> {
     admin::serve(app.clone(), admin::default_path(Path::new(&config_path)))?;
     beep_server::agent::compaction::start(app.clone());
     beep_server::agent::titles::start(app.clone());
-    beep_server::projects::start(app.clone());
-    beep_server::projects::repo_watch::start(&app);
     beep_server::memory::memories::start_purge(app.clone());
     beep_server::store::start_pruning(app.store.clone());
     beep_server::routines::events::start(

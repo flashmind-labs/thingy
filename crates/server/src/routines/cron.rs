@@ -248,7 +248,6 @@ pub(crate) async fn submit(
         origin: DeviceKind::Phone {},
         platform: None,
         draws: Draws::default(),
-        finished_research: false,
         voice: None,
         spoken: false,
     };

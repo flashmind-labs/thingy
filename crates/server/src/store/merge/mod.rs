@@ -1,9 +1,6 @@
 //! Join codes, and merging a joining device's account into another (the joined account wins on conflicts, counts add up).
 
-use super::{
-    Account, Bumped, NewKey, Store, credentials::reseal_for, groups::new_token,
-    harness_settings::reseal_harnesses_for,
-};
+use super::{Account, Bumped, NewKey, Store, credentials::reseal_for, groups::new_token};
 use crate::{account::credentials::CredentialKey, account::user::UserKey, protocol::DeviceKind};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -251,7 +248,6 @@ impl Store {
         move_chats(&mut tx, source, &target).await?;
         let bumped = move_updates(&mut tx, source, &target).await?;
         reseal_for(&mut tx, into.credential_key, source, &target).await?;
-        reseal_harnesses_for(&mut tx, into.credential_key, source, &target).await?;
         // The joined account keeps its default GitHub account.
         sqlx::query(
             "UPDATE credentials SET is_default=false WHERE user_id=$1 AND kind='github'

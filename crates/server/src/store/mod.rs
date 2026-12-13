@@ -15,9 +15,6 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 mod actions;
-mod agent_images;
-mod agent_spend;
-mod agent_usage;
 mod alerts;
 mod app_notices;
 mod apps;
@@ -35,43 +32,25 @@ mod events;
 mod feeds;
 mod files;
 mod findings;
-mod flsh_settings;
 mod grants;
 mod groups;
 mod habits;
-mod harness_settings;
 mod instance;
-mod instructions;
 mod logins;
 pub(crate) use habits::DuplicateHabit;
-pub(crate) use instructions::{InstructionsRow, Saved};
-#[cfg(test)]
-pub(crate) use reviews::PrRow;
-pub(crate) use reviews::{ReviewFindingRow, ReviewRow, ShardRow, ShardState, Verdict};
 mod location;
-mod machine_removal;
 mod memories;
 mod merge;
 mod messages;
-mod node_tokens;
 mod nodes;
 mod places;
 mod profile;
-mod project_groups;
-mod project_imports;
-mod project_removal;
-mod project_sync;
-mod projects;
-mod reviews;
 mod routes;
 mod runs;
 mod sessions;
 mod shares;
 mod skills;
 mod sources;
-mod terminals;
-mod thread_chats;
-pub(crate) use thread_chats::{NewThreadChat, ThreadChatRow};
 mod test_db;
 mod update_chats;
 pub(crate) use update_chats::{UpdateChat, UpdateChatSeed};
@@ -83,9 +62,6 @@ mod users;
 mod watchers;
 
 pub use actions::ActionRow;
-pub(crate) use agent_images::AgentImageBytes;
-pub(crate) use agent_spend::{DayModelRow, DaySpendRow, Periods};
-pub(crate) use agent_usage::{ModelRow, PlanRow, SpendRow};
 pub use alerts::AlertRow;
 pub use app_notices::{EVENTS_CHANNEL, LoggedNotice};
 pub(crate) use apps::AppPermissionRow;
@@ -104,23 +80,15 @@ pub use files::{NewAttachment, NewFile, NewPicture, PicturesOf};
 pub use findings::{FindingRow, NewFinding, SeenIn, Sighting};
 pub(crate) use grants::{GrantRow, NewGrant};
 pub use groups::{GroupRow, Join, JoinedGroup, MemberRow, MessageRow, NewMessage, Posted};
-pub(crate) use harness_settings::{HarnessRow, SaveHarness};
 pub use location::Location;
 pub use logins::{Login, LoginEnd};
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
 pub use memories::{Fact, Scope, Scored, Superseded, WordEmbedder};
 pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StoredBody, StoredMessage, TurnRecord};
-pub use node_tokens::{Claim, ClaimNode, ClaimedNode};
 pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
 pub use profile::{ProfileNote, ProfileRead};
-pub(crate) use project_groups::SaveGroup;
-pub(crate) use project_removal::RemovedProject;
-pub(crate) use projects::{
-    After, CheckoutRow, IssueAuthor, NewTask, OpenCounts, OverviewRow, ProjectRow, StartRefused,
-    TaskRow, TrackedIssue, WorkerRow,
-};
 pub use runs::{CreateRun, FinishedTurn, RunStatus, SavedTurn};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,

@@ -92,10 +92,6 @@ pub struct App {
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
     draining: AtomicBool,
-    /// The desktops that can run machine work, by their open events streams.
-    pub desktops: crate::tools::machines::relay::Desktops,
-    /// The project workers' sessions and the issue mirroring in flight.
-    pub projects: crate::projects::Projects,
     /// Speaks voice notes and transcribes spoken replies.
     voice: Voice,
     /// Transcribes speech live, for `Transcribe`.
@@ -114,10 +110,6 @@ pub struct App {
     pub watchers: crate::memory::watchers::Hub,
     /// Seals and opens users' credentials.
     pub credential_key: CredentialKey,
-    /// Each user's open PRs and issues on their git hosts, cached a few minutes.
-    pub git_items: crate::projects::git_items::GitBoard,
-    /// Each project's PRs, issues and workflow runs, refreshed while someone looks.
-    pub repo_watch: crate::projects::repo_watch::RepoWatch,
 }
 
 /// Optional server-credentialed tools and single-user settings, as `App::new` takes them.
@@ -229,8 +221,6 @@ impl App {
             group_actions: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
-            desktops: crate::tools::machines::relay::Desktops::default(),
-            projects: crate::projects::Projects::default(),
             voice,
             realtime: realtime.unwrap_or_else(|| Arc::new(Unavailable)),
             live_transcriptions: voice::LiveSlots::default(),
@@ -240,8 +230,6 @@ impl App {
             login,
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
-            git_items: crate::projects::git_items::GitBoard::new(),
-            repo_watch: crate::projects::repo_watch::RepoWatch::default(),
         })
     }
 

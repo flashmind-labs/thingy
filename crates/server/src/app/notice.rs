@@ -108,8 +108,6 @@ pub struct Message {
     pub platform: Option<Platform>,
     /// What the app draws under a reply, so the run gets those tools.
     pub draws: Draws,
-    /// The lead's background turn telling the user a research ended.
-    pub finished_research: bool,
 }
 
 impl Message {
@@ -119,7 +117,6 @@ impl Message {
             && self.scheduled.is_none()
             && self.woken.is_none()
             && self.answer.is_none()
-            && !self.finished_research
     }
 
     /// A prompt said aloud, live or as a held reply.

@@ -1,4 +1,4 @@
-//! Fixed replies for released apps that still send machine requests to the server.
+//! Fixed replies for apps that still send machine, project, research or coding-agent requests to the server.
 
 use super::{
     Reply,
@@ -73,6 +73,79 @@ pub(super) fn routes(router: Router) -> Router {
         .call(machine::<ListWorkTree>)
         .call(machine::<ReadWorkFile>)
         .call(machine::<WriteWorkFile>)
+        .call(gone::<GetResearch>)
+        .call(gone::<StopResearch>)
+        .call(gone::<GetResearchPdf>)
+        .call(empty::<ListResearches>)
+        .call(empty::<ListPendingApprovals>)
+        .call(gone::<GetProjectAgent>)
+        .call(empty::<ListProjectTasks>)
+        .call(empty::<ListProjectWorkers>)
+        .call(gone::<UpdateProjectTask>)
+        .call(gone::<StopProjectWorker>)
+        .call(empty::<ListProjects>)
+        .call(gone::<SetProjectSync>)
+        .call(empty::<ListProjectSync>)
+        .call(gone::<PinProject>)
+        .call(empty::<ListImportedProjects>)
+        .call(empty::<ListProjectMachines>)
+        .call(empty::<ListProjectIssues>)
+        .call(gone::<TrackProjectIssue>)
+        .call(gone::<DismissProjectIssue>)
+        .call(gone::<ListGitItems>)
+        .call(empty::<ListGitHubAccounts>)
+        .call(gone::<SaveGitHubAccount>)
+        .call(gone::<SetDefaultGitHubAccount>)
+        .call(gone::<PinProjectToTop>)
+        .call(empty::<ListProjectsOnTop>)
+        .call(empty::<ListProjectOverview>)
+        .call(gone::<GetInstructions>)
+        .call(gone::<SaveInstructions>)
+        .call(empty::<ListInstructionsVersions>)
+        .call(gone::<GetBranchReview>)
+        .call(empty::<ListBranchReviews>)
+        .call(gone::<DismissReviewFinding>)
+        .call(gone::<FixReviewFindings>)
+        .call(gone::<PostBranchReview>)
+        .call(gone::<GetAgentAccounts>)
+        .call(gone::<SaveAgentToken>)
+        .call(gone::<RevokeAgentToken>)
+        .call(empty::<ListProjectThreads>)
+        .call(gone::<ReplyToThread>)
+        .call(gone::<OpenThreadChat>)
+        .call(empty::<ListThreadChats>)
+        .call(empty::<ListProjectGroups>)
+        .call(gone::<SaveProjectGroup>)
+        .call(gone::<DeleteProjectGroup>)
+        .call(gone::<RemoveMachine>)
+        .call(gone::<RemoveProject>)
+        .call(gone::<GetAgentImage>)
+        .call(empty::<ListProjectSyncthing>)
+        .call(empty::<ListProjectPullRequests>)
+        .call(gone::<GetPullRequestHead>)
+        .call(gone::<GetProjectThread>)
+        .call(gone::<SaveHarnessSettings>)
+        .call(gone::<GetProjectSyncDetail>)
+        .call(gone::<PauseProjectSync>)
+        .call(gone::<GetUsage>)
+        .call(gone::<GetUsageReport>)
+        .call(gone::<GetProjectLists>)
+        .call(gone::<ListProjectRuns>)
+        .call(gone::<GetProjectRun>)
+        .call(gone::<GetSpendReport>)
+        .call(gone::<ListProjectRunsAll>)
+        .call(gone::<GetProjectRunOn>)
+        .call(gone::<GetFlshSettings>)
+        .call(gone::<SaveFlshSettings>)
+        .call(empty::<ListHarnessSettings>)
+        .call(gone::<SaveHarnessSettingsAll>)
+        .call(gone::<CheckCredential>)
+        .call(gone::<GetThreadDetail>)
+        .call(gone::<GetLabeledProjectLists>)
+        .call(gone::<ListLabeledGitItems>)
+        .call(gone::<GetAgentThumb>)
+        .call(gone::<MirrorImport>)
+        .stream(watch_project)
         .call(add_machine_over_ssh)
         .call(get_node_token)
         .call(revoke_node_token)
@@ -89,6 +162,13 @@ pub(super) fn refused<T>() -> Reply<T> {
 
 async fn machine<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
     refused()
+}
+
+/// Refuses what this server no longer does: it runs the assistant only.
+async fn gone<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    Err(ApiError::bad_request(
+        "This server runs the assistant only: projects, research and coding agents are not available.",
+    ))
 }
 
 async fn empty<R: Call>(_: Cx, _: R) -> Reply<R::Reply>
@@ -124,6 +204,11 @@ async fn cancel_work(_: Cx, _: CancelWork) -> Reply<bool> {
 
 async fn get_codex_login(_: Cx, _: GetCodexLogin) -> Reply<CodexLoginState> {
     Ok(CodexLoginState::Gone {})
+}
+
+/// Ends at once: there are no projects to watch.
+async fn watch_project(_: Cx, _: WatchProject, _: Sink<ProjectChange>) -> Reply<()> {
+    Ok(())
 }
 
 /// Ends at once: the terminal's machine is out of the server's reach.

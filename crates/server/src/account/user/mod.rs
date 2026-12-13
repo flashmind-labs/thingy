@@ -13,13 +13,10 @@ mod mcp;
 mod mcp_config;
 mod memories;
 mod places;
-mod project_work;
-mod projects;
 mod routines;
 mod runs;
 mod sessions;
 mod starters;
-mod usage;
 
 use crate::{
     AsyncMutex,

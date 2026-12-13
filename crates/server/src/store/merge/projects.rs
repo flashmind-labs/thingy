@@ -1,10 +1,12 @@
 //! A merged account's projects, matched by case-insensitive name; a clash renames the moved one via [`copy_name`].
 
-use crate::api::project_sync::MAX_NAME;
 use anyhow::Result;
 use beep_projects::model::{MAX_REPO_PART, RepoName};
 use sqlx::PgConnection;
 use std::collections::HashSet;
+
+/// The longest project name.
+const MAX_NAME: usize = 200;
 
 /// Tables naming a project and the naming column; tasks, checkouts and chats hang off `projects` by id.
 pub(super) const NAMED: &[(&str, &str)] = &[
@@ -116,7 +118,3 @@ async fn names(tx: &mut PgConnection, user: &str) -> Result<Vec<Name>> {
         .map(|(name, lower)| Name { name, lower })
         .collect())
 }
-
-#[cfg(test)]
-#[path = "../../tests/store_merge_projects.rs"]
-mod tests;

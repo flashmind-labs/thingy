@@ -2,11 +2,8 @@
 
 mod turn;
 
+use crate::apps::permissions;
 use crate::store::RunStatus;
-use crate::{
-    apps::permissions::{self},
-    projects::turn::{self as project_turn},
-};
 use flashmind::{
     core::{Conversation, ConversationEntry},
     tools::{
@@ -102,15 +99,6 @@ pub(super) fn web_tools(key: &str) -> Vec<Arc<dyn Tool>> {
         Arc::new(WebExtractTool::new(key.to_owned())),
         Arc::new(WebSearchReadTool::new(cache)),
     ]
-}
-
-/// The server-owned system prompt: a project agent's or the assistant's.
-fn system_prompt(project: bool) -> &'static str {
-    if project {
-        project_turn::PROJECT_PROMPT
-    } else {
-        ASSISTANT_PROMPT
-    }
 }
 
 /// What the user is told when the server gave up on a turn itself.

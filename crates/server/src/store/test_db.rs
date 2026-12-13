@@ -209,16 +209,6 @@ impl TestDb {
         Ok((db, pool))
     }
 
-    /// An empty database migrated up to `last`, for testing the migration
-    /// after it. [`Self::store`] then migrates the rest.
-    #[cfg(test)]
-    pub(crate) async fn at(last: i64) -> Result<(Self, PgPool)> {
-        let db = Self::empty().await?;
-        let pool = db.pool().await?;
-        super::migrations::migrator(last).run(&pool).await?;
-        Ok((db, pool))
-    }
-
     /// A pool on this database, for tests that check rows no store method
     /// reads back.
     #[doc(hidden)]

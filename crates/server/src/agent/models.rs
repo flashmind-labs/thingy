@@ -1,9 +1,6 @@
 //! The models users can pick for their turns; the server default otherwise.
 
-use crate::{
-    config::ProjectConfig,
-    protocol::{ModelChoice, Models},
-};
+use crate::protocol::{ModelChoice, Models};
 use flashmind::types::{LlmProvider, Model, ModelInfo, ProviderPreferences, ReasoningLevel};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use std::{collections::HashMap, iter};
@@ -15,8 +12,6 @@ pub struct ModelChoices {
     routing: HashMap<Model, ProviderPreferences>,
     /// The offered models Jev may pick per prompt, in choice order.
     auto: Vec<AutoModel>,
-    /// What project chats plan on; `None` plans on the chat's default.
-    project: Option<ProjectConfig>,
 }
 
 /// A model Jev may pick, with what it is good for.
@@ -62,7 +57,6 @@ impl ModelChoices {
             }],
             routing: HashMap::new(),
             auto: Vec::new(),
-            project: None,
         }
     }
 
@@ -110,7 +104,6 @@ impl ModelChoices {
             choices,
             routing: HashMap::new(),
             auto: Vec::new(),
-            project: None,
         }
     }
 
@@ -138,29 +131,6 @@ impl ModelChoices {
         }
 
         self
-    }
-
-    /// Lets project chats plan on `configured`'s planner, when it is offered.
-    pub fn with_project(mut self, configured: Option<ProjectConfig>) -> Self {
-        let Some(config) = configured else {
-            return self;
-        };
-
-        if self.find(&config.planner.model.to_string()).is_none() {
-            log::warn!(
-                "project planner is not a model choice; projects plan on the default; model={}",
-                config.planner.model
-            );
-            return self;
-        }
-
-        self.project = Some(config);
-        self
-    }
-
-    /// What project chats plan on, when it is set up.
-    pub fn project(&self) -> Option<&ProjectConfig> {
-        self.project.as_ref()
     }
 
     /// The models Jev may pick, empty when Auto is unavailable.

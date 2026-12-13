@@ -44,8 +44,6 @@ pub struct Config {
     /// Removed per-prompt agents, kept so old configs load.
     #[serde(default, rename = "agents")]
     _agents: Option<IgnoredAny>,
-    /// The model project chats plan on; defaults to the chat's.
-    pub project: Option<ProjectConfig>,
     /// Removed admin list, kept so old configs load.
     #[serde(default, rename = "admins")]
     _admins: Option<IgnoredAny>,
@@ -145,14 +143,6 @@ pub struct RoleModel {
 
 fn default_thinking() -> ReasoningLevel {
     ReasoningLevel::Medium
-}
-
-/// The config's `[project]`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProjectConfig {
-    /// The model for a project chat's planning turns; it must be offered.
-    pub planner: RoleModel,
 }
 
 /// A token-based APNs key from the Apple Developer account.

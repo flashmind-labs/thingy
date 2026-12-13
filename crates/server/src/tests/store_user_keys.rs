@@ -69,14 +69,8 @@ async fn a_linked_key_signs_into_the_account_until_revoked() {
     }
 
     // Nor can the primary key be removed.
-    assert!(
-        store
-            .revoke_key(&owner, &phone.to_string())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    // A removed machine stops being one the agent can use.
+    assert!(!store.revoke_key(&owner, &phone.to_string()).await.unwrap());
+    // A removed machine stops being one memories can be about.
     store
         .node_connected(
             &owner,
@@ -88,27 +82,13 @@ async fn a_linked_key_signs_into_the_account_until_revoked() {
         )
         .await
         .unwrap();
-    store
-        .set_project_sync(
-            &owner,
-            &beep_projects::imports::records::SyncRow {
-                project: "game".into(),
-                endpoint: desktop.to_string(),
-                folder: "/srv/game".into(),
-            },
-        )
-        .await
-        .unwrap();
     assert!(
         store
             .revoke_key(&owner, &desktop.to_string())
             .await
             .unwrap()
-            .is_some()
     );
     assert!(store.nodes(&owner).await.unwrap().is_empty());
-    // Nor one that syncs projects.
-    assert!(store.project_syncs(&owner).await.unwrap().is_empty());
     assert_eq!(store.sign_in(&desktop).await.unwrap(), SignIn::Revoked);
     assert_eq!(
         store.live_keys(&user).await.unwrap(),
@@ -118,10 +98,9 @@ async fn a_linked_key_signs_into_the_account_until_revoked() {
         }]
     );
     assert!(
-        store
+        !store
             .revoke_key(&owner, &desktop.to_string())
             .await
             .unwrap()
-            .is_none()
     );
 }

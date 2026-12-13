@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::{NewGitHubAccount, SignIn, TestDb, test_chat, test_turn};
 use iroh::SecretKey;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 
 fn key(seed: u8) -> EndpointId {
     SecretKey::from_bytes(&[seed; 32]).public()
@@ -295,20 +295,6 @@ async fn events_and_machines_move_with_the_account() {
         .await
         .unwrap();
     assert!(!listed[0].unreadable);
-    let accounts = store
-        .github_accounts(&target_key, &credential_key)
-        .await
-        .unwrap();
-    let logins: Vec<(&str, bool)> = accounts
-        .iter()
-        .map(|a| (a.login.as_str(), a.default))
-        .collect();
-    assert_eq!(logins, [("octo-two", true), ("octo-one", false)]);
-    let opened = store
-        .machine_credentials(&target_key, &credential_key)
-        .await
-        .unwrap();
-    assert_eq!(opened[1].secret.expose_secret(), "ghp_moved0000");
 }
 
 #[path = "store_merge_every_table.rs"]

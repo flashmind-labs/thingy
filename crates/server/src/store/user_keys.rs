@@ -1,6 +1,6 @@
 //! Keys that sign into an account: the phone that made it and linked computers.
 
-use super::{Store, machine_removal::remove_machine_rows, project_removal::RemovedProject};
+use super::Store;
 use crate::{
     account::user::UserKey,
     protocol::{DeviceKind, names::username},
@@ -173,12 +173,8 @@ impl Store {
         Ok(rows.into_iter().map(account_key).collect())
     }
 
-    /// Revokes a linked key with its push tokens and what its machine left; `None` if missing. The primary key cannot be revoked.
-    pub(crate) async fn revoke_key(
-        &self,
-        user: &UserKey,
-        endpoint_id: &str,
-    ) -> Result<Option<RemovedProject>> {
+    /// Revokes a linked key with its push tokens and machine record; false if missing. The primary key cannot be revoked.
+    pub(crate) async fn revoke_key(&self, user: &UserKey, endpoint_id: &str) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let revoked = sqlx::query(
             "UPDATE user_keys SET revoked_at=now()
@@ -192,7 +188,7 @@ impl Store {
 
         if revoked == 0 {
             tx.rollback().await?;
-            return Ok(None);
+            return Ok(false);
         }
 
         sqlx::query("DELETE FROM devices WHERE user_id=$1 AND endpoint_id=$2")
@@ -200,22 +196,14 @@ impl Store {
             .bind(endpoint_id)
             .execute(&mut *tx)
             .await?;
-        // A removed machine is no longer one the agent can run work on.
+        // A removed machine is no longer one memories can be about.
         sqlx::query("DELETE FROM nodes WHERE user_id=$1 AND endpoint_id=$2")
             .bind(user.as_ref())
             .bind(endpoint_id)
             .execute(&mut *tx)
             .await?;
-        // Nor one with sessions or project folders; its peers drop it on the next push.
-        let gone = remove_machine_rows(&mut tx, user, endpoint_id).await?;
         tx.commit().await?;
-        self.announce(&gone.bumped);
-        // The key is revoked: leftover bytes must not stop dropping its connection.
-        if let Err(e) = self.blobs.delete(&gone.files).await {
-            log::warn!("files of a removed machine not deleted: {e:#}");
-        }
-
-        Ok(Some(gone.removed))
+        Ok(true)
     }
 
     /// Records what kind of device `endpoint` is.
