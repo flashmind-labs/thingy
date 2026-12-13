@@ -1,0 +1,515 @@
+//! The coding agent harnesses on a node (Claude Code, Codex, pi, ...): what
+//! the node finds of each, asked with `SessionsRequest::Harnesses` on
+//! `agents/1`, and the user's settings for them, which the server sends
+//! with `Down::AgentSettings` and the node applies when it starts one.
+//!
+//! Like the rest of the node link these are compact msgpack, so a field is
+//! added only at the end with `#[serde(default)]`.
+
+pub use output::{clean_output, failure_line};
+
+use super::EnvSecret;
+use crate::ModelId;
+use serde::{Deserialize, Serialize};
+
+/// A harness Beep knows: where it keeps its home and how it installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Harness {
+    /// Its slug, the agent's name on the node, such as `claude`.
+    pub agent: &'static str,
+    /// The variable that moves its home and config folder.
+    pub home_var: &'static str,
+    /// Its home folder when that variable is not set.
+    pub home_default: &'static str,
+    /// The npm package of its CLI, when it ships on npm.
+    pub npm: Option<&'static str>,
+}
+
+/// The harnesses Beep knows, in the order the apps list them.
+pub const HARNESSES: &[Harness] = &[
+    Harness {
+        agent: "claude",
+        home_var: "CLAUDE_CONFIG_DIR",
+        home_default: "~/.claude",
+        npm: Some("@anthropic-ai/claude-code"),
+    },
+    Harness {
+        agent: "codex",
+        home_var: "CODEX_HOME",
+        home_default: "~/.codex",
+        npm: Some("@openai/codex"),
+    },
+    Harness {
+        agent: "pi",
+        home_var: "PI_CODING_AGENT_DIR",
+        home_default: "~/.pi/agent",
+        npm: Some("@mariozechner/pi-coding-agent"),
+    },
+    Harness {
+        agent: "gemini",
+        home_var: "GEMINI_CLI_HOME",
+        home_default: "~",
+        npm: Some("@google/gemini-cli"),
+    },
+    Harness {
+        agent: "flsh",
+        home_var: "FLASHMIND_HOME",
+        home_default: "~/.flashmind",
+        npm: None,
+    },
+    Harness {
+        agent: "opencode",
+        home_var: "OPENCODE_CONFIG_DIR",
+        home_default: "~/.config/opencode",
+        npm: Some("opencode-ai"),
+    },
+    Harness {
+        agent: "hermes",
+        home_var: "HERMES_HOME",
+        home_default: "~/.hermes",
+        npm: None,
+    },
+];
+
+/// The harness `agent` names, when Beep knows it.
+pub fn harness(agent: &str) -> Option<&'static Harness> {
+    HARNESSES.iter().find(|harness| harness.agent == agent)
+}
+
+/// What a node found of each harness, for `SessionsReply::Harnesses`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HarnessReport {
+    pub harnesses: Vec<HarnessInfo>,
+    /// When the newest versions were last looked up, in Unix seconds; 0
+    /// when never.
+    pub checked_at: u64,
+}
+
+/// One harness on a node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HarnessInfo {
+    pub agent: String,
+    /// Its CLI is on the node's `PATH`.
+    pub installed: bool,
+    /// The node can start it: the CLI and the ACP adapter it needs are
+    /// there. Only these are offered.
+    pub runnable: bool,
+    /// Its version, such as `2.1.312`, as its `--version` says.
+    pub version: Option<String>,
+    /// The newest version published, when it could be looked up.
+    pub latest: Option<String>,
+    /// Where the CLI is.
+    pub cli_path: Option<String>,
+    /// What the node starts for a session, with the user's settings left
+    /// out: the CLI itself or its ACP adapter.
+    pub program: Option<String>,
+    /// Whether it is signed in, when that can be read on the machine.
+    pub signed_in: Option<bool>,
+    /// Who it is signed in as, when it says.
+    pub account: Option<String>,
+    /// The plan of that account, such as `max`, when it says.
+    pub plan: Option<String>,
+    /// The command `UpdateHarness` runs: an install while it is missing,
+    /// an update after. `None` when the node knows of none.
+    pub install: Option<String>,
+}
+
+/// The user's settings for the harnesses on one machine, sent in full
+/// after the welcome and whenever they change. A harness with none runs
+/// as the node finds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    pub harnesses: Vec<HarnessConfig>,
+    /// The user's flsh settings, the same on every machine, which the node
+    /// writes to flsh's config before it starts flsh. `None` until the
+    /// user saves some, and from a server before them: the node then
+    /// leaves flsh's config alone.
+    pub flsh: Option<crate::FlshSettings>,
+}
+
+/// How the node starts one harness.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HarnessConfig {
+    pub agent: String,
+    /// Off: the node refuses to start it and the server does not offer it.
+    #[serde(default = "on")]
+    pub enabled: bool,
+    /// The program to start in place of the one the node found.
+    #[serde(default)]
+    pub program: Option<String>,
+    /// The folder its home variable (`Harness::home_var`) is set to.
+    #[serde(default)]
+    pub home: Option<String>,
+    /// Added after the node's own arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Set on its process, over everything else.
+    #[serde(default)]
+    pub env: Vec<EnvSecret>,
+    /// When the node compacts its sessions. `None` is the default: on, at
+    /// `AutoCompact::DEFAULT_PERCENT`.
+    #[serde(default)]
+    pub compact: Option<AutoCompact>,
+    /// Model rules checked between turns, over the harness setting.
+    #[serde(default)]
+    pub compact_models: Vec<ModelCompact>,
+    /// Model for new sessions when none is explicitly requested.
+    #[serde(default)]
+    pub default_model: Option<ModelId>,
+}
+
+/// A compaction override for an exact harness model id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCompact {
+    pub model: ModelId,
+    pub compact: AutoCompact,
+}
+
+/// Whether and when the node compacts a harness's sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoCompact {
+    /// Off: the node never sends `/compact`.
+    pub enabled: bool,
+    /// Compact once the conversation fills this percent of the window, 1 to
+    /// 100. `None` is `DEFAULT_PERCENT`.
+    #[serde(default)]
+    pub percent: Option<u8>,
+    /// Compact once the conversation reaches this many tokens. When set it
+    /// wins over `percent`. Added last: a node that predates it reads
+    /// `percent` alone.
+    #[serde(default)]
+    pub tokens: Option<u64>,
+}
+
+impl AutoCompact {
+    /// The percent used when none is set.
+    pub const DEFAULT_PERCENT: u8 = 80;
+
+    /// Whether `percent` is one the node accepts.
+    pub fn valid_percent(percent: u8) -> bool {
+        (1..=100).contains(&percent)
+    }
+}
+
+fn on() -> bool {
+    true
+}
+
+impl HarnessConfig {
+    /// The settings of a harness nobody changed.
+    pub fn new(agent: &str) -> Self {
+        Self {
+            agent: agent.to_owned(),
+            enabled: true,
+            program: None,
+            home: None,
+            args: Vec::new(),
+            env: Vec::new(),
+            compact: None,
+            compact_models: Vec::new(),
+            default_model: None,
+        }
+    }
+}
+
+/// The version in what a CLI's `--version` printed, such as `2.1.312` in
+/// `2.1.312 (Claude Code)` or `codex-cli 0.166.0`: the first word that
+/// starts with a digit (after an optional `v`) and has a dot in it.
+pub fn parse_version(output: &str) -> Option<String> {
+    output.split_whitespace().find_map(|word| {
+        let word = word.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"'));
+        let word = word.strip_prefix('v').unwrap_or(word);
+        let starts = word.chars().next().is_some_and(|c| c.is_ascii_digit());
+        let clean = word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+        (starts && clean && word.contains('.')).then(|| word.to_owned())
+    })
+}
+
+/// Whether `latest` is newer than `current`, comparing the dotted numbers
+/// of each; a pre-release (`1.2.0-beta`) counts as its numbers.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    fn numbers(version: &str) -> Vec<u64> {
+        version
+            .split(['-', '+'])
+            .next()
+            .unwrap_or_default()
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    let (latest, current) = (numbers(latest), numbers(current));
+    let len = latest.len().max(current.len());
+    let at = |list: &[u64], i: usize| list.get(i).copied().unwrap_or(0);
+
+    for i in 0..len {
+        match at(&latest, i).cmp(&at(&current, i)) {
+            std::cmp::Ordering::Greater => return true,
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+
+    false
+}
+
+mod output {
+    //! Turning what an install or update command printed into text a person
+    //! can read: terminal escapes, progress bars and spinners taken out, and
+    //! the lines that say why it failed picked from the end.
+
+    const ESC: char = '\u{1b}';
+    const BEL: char = '\u{7}';
+    /// The one-character C1 forms of CSI and OSC.
+    const CSI: char = '\u{9b}';
+    const OSC: char = '\u{9d}';
+    /// Left where an escape was taken out, so a line that held only escapes
+    /// is told from a blank one. Never in the text otherwise: control
+    /// characters are dropped.
+    const MARK: char = '\u{1}';
+
+    /// `text` as a person reads it: ANSI and OSC escapes removed, each line
+    /// as a terminal leaves it after carriage returns overwrote it, progress
+    /// glyphs dropped, lines left with no words dropped, repeats and runs of
+    /// blank lines folded into one.
+    pub fn clean_output(text: &str) -> String {
+        let plain = strip_escapes(skip_cut_escape(text));
+        let mut lines: Vec<String> = Vec::new();
+
+        for raw in plain.split('\n') {
+            let escaped = raw.contains(MARK);
+            let raw = raw.replace(MARK, "");
+            let line = match last_overwrite(&raw) {
+                Some(line) => line,
+                None => {
+                    // A blank line stays; one that held only escapes goes.
+                    if !escaped {
+                        lines.push(String::new());
+                    }
+                    continue;
+                }
+            };
+            let had_glyphs = line.chars().any(is_progress_glyph);
+            let line: String = line.chars().filter(|c| !is_progress_glyph(*c)).collect();
+            let line = if had_glyphs {
+                line.split_whitespace().collect::<Vec<_>>().join(" ")
+            } else {
+                line.trim_end().to_owned()
+            };
+
+            if !line.chars().any(char::is_alphabetic) {
+                // Only bars, glyphs or numbers.
+                continue;
+            }
+
+            if lines.last() == Some(&line) {
+                continue;
+            }
+
+            lines.push(line);
+        }
+
+        let mut out = String::new();
+        let mut blank = false;
+
+        for line in lines {
+            if line.is_empty() {
+                blank = !out.is_empty();
+                continue;
+            }
+
+            if !out.is_empty() {
+                out.push_str(if blank { "\n\n" } else { "\n" });
+            }
+            blank = false;
+            out.push_str(&line);
+        }
+
+        out
+    }
+
+    /// The lines of `clean` (as `clean_output` gives it) that say why the
+    /// command failed, on one line of at most about `max` characters: from
+    /// the earliest error line that still fits to the end, or else the start
+    /// of the last error line, or else the last words.
+    pub fn failure_line(clean: &str, max: usize) -> String {
+        let lines: Vec<String> = clean
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|line| !line.is_empty())
+            .collect();
+        let joined = |from: usize| lines[from..].join(" ");
+        let errors: Vec<usize> = (0..lines.len())
+            .filter(|&i| mentions_error(&lines[i]))
+            .collect();
+        if let Some(&last) = errors.last() {
+            if let Some(&from) = errors
+                .iter()
+                .find(|&&from| joined(from).chars().count() <= max)
+            {
+                return joined(from);
+            }
+
+            return head(&joined(last), max);
+        }
+
+        tail(&joined(0), max)
+    }
+
+    /// Whether `line` reads as an error.
+    fn mentions_error(line: &str) -> bool {
+        let lower = line.to_lowercase();
+        ["error", "err!", "fatal", "failed", "denied", "not found"]
+            .iter()
+            .any(|word| lower.contains(word))
+    }
+
+    /// The first `max` characters of `text`, cut at a space.
+    fn head(text: &str, max: usize) -> String {
+        if text.chars().count() <= max {
+            return text.to_owned();
+        }
+
+        let cut: String = text.chars().take(max).collect();
+        let cut = match cut.rfind(' ') {
+            Some(space) if space > max / 2 => &cut[..space],
+            _ => &cut,
+        };
+        format!("{}…", cut.trim_end())
+    }
+
+    /// The last `max` characters of `text`, cut at a space.
+    fn tail(text: &str, max: usize) -> String {
+        let count = text.chars().count();
+
+        if count <= max {
+            return text.to_owned();
+        }
+
+        let cut: String = text.chars().skip(count - max).collect();
+        let cut = match cut.find(' ') {
+            Some(space) if space < max / 2 => &cut[space + 1..],
+            _ => &cut,
+        };
+        format!("…{}", cut.trim_start())
+    }
+
+    /// `text` without the rest of an SGR escape whose start was cut off, such
+    /// as the `238m` left when output is cut to its last characters.
+    fn skip_cut_escape(text: &str) -> &str {
+        let digits = text
+            .find(|c: char| !(c.is_ascii_digit() || c == ';'))
+            .unwrap_or(text.len());
+        if digits > 0 && text[digits..].starts_with('m') {
+            &text[digits + 1..]
+        } else {
+            text
+        }
+    }
+
+    /// `text` without its ANSI escapes (CSI, OSC, DCS and the short ones) and
+    /// control characters other than newline, tab and carriage return.
+    fn strip_escapes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+
+        while let Some(c) = chars.next() {
+            match c {
+                ESC => match chars.next() {
+                    Some('[') => {
+                        skip_csi(&mut chars);
+                        out.push(MARK);
+                    }
+                    Some(']' | 'P' | 'X' | '^' | '_') => {
+                        skip_string(&mut chars);
+                        out.push(MARK);
+                    }
+                    // Charset and other short escapes: intermediates, then one
+                    // final character.
+                    Some(' '..='/') => {
+                        while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
+                        chars.next();
+                        out.push(MARK);
+                    }
+                    _ => out.push(MARK),
+                },
+                CSI => {
+                    skip_csi(&mut chars);
+                    out.push(MARK);
+                }
+                OSC => {
+                    skip_string(&mut chars);
+                    out.push(MARK);
+                }
+                '\n' | '\t' | '\r' => out.push(c),
+                c if c.is_control() => {}
+                c => out.push(c),
+            }
+        }
+
+        out
+    }
+
+    /// Past a CSI sequence's parameters, intermediates and final byte.
+    fn skip_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+        while chars.next_if(|c| ('0'..='?').contains(c)).is_some() {}
+        while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
+        chars.next_if(|c| ('@'..='~').contains(c));
+    }
+
+    /// Past an OSC (or DCS) string, which BEL or ESC `\` ends.
+    fn skip_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+        while let Some(c) = chars.next() {
+            match c {
+                BEL => return,
+                ESC => {
+                    chars.next_if_eq(&'\\');
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What a terminal shows of `line` after its carriage returns: the last
+    /// part with something in it. `None` when it is blank.
+    fn last_overwrite(line: &str) -> Option<&str> {
+        line.split('\r').rev().find(|part| !part.trim().is_empty())
+    }
+
+    /// Block elements, shades and braille spinners: progress bars and logos.
+    fn is_progress_glyph(c: char) -> bool {
+        matches!(c, '\u{2580}'..='\u{259f}' | '\u{2800}'..='\u{28ff}' | '\u{25a0}'..='\u{25ff}')
+    }
+}
+
+#[cfg(test)]
+mod default_model_tests {
+    use super::*;
+
+    #[test]
+    fn a_harness_config_from_before_default_models_still_reads() {
+        let legacy = (
+            "codex",
+            true,
+            Option::<String>::None,
+            Option::<String>::None,
+            Vec::<String>::new(),
+            Vec::<EnvSecret>::new(),
+            Option::<AutoCompact>::None,
+            Vec::<ModelCompact>::new(),
+        );
+        let bytes = rmp_serde::to_vec(&legacy).unwrap();
+        let config: HarnessConfig = crate::lenient::from_slice(&bytes).unwrap();
+        assert_eq!(config.default_model, None);
+        let mut config = config;
+        config.default_model = Some(ModelId::new("model-large"));
+        let bytes = rmp_serde::to_vec(&config).unwrap();
+        let decoded: HarnessConfig = crate::lenient::from_slice(&bytes).unwrap();
+        assert_eq!(decoded, config);
+    }
+}

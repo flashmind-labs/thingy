@@ -1,0 +1,23 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { promptParts } from "../src/agents/promptparts-state.ts";
+
+test("a tagged prompt splits into Beep's context, another session and the user", () => {
+  const text = `<beep-context>\nBeep: the tools.\n</beep-context>\n<from-session id="p1" name="Fix &quot;it&quot;">\nRun the tests.\n</from-session>\nok, let's keep going`;
+  assert.deepEqual(promptParts(text), [
+    { kind: "context", text: "Beep: the tools." },
+    { kind: "session", id: "p1", name: 'Fix "it"', text: "Run the tests." },
+    { kind: "user", text: "ok, let's keep going" },
+  ]);
+});
+
+test("a child's note is a part of its own", () => {
+  const text = `<beep-child id="k1@box" name="Fix &lt;it&gt;" state="asking">\n[child k1@box is waiting on the user] Run it?\nOnly the user can answer this.\n</beep-child>`;
+  assert.deepEqual(promptParts(text), [
+    { kind: "child", id: "k1@box", name: "Fix <it>", state: "asking", text: "[child k1@box is waiting on the user] Run it?\nOnly the user can answer this." },
+  ]);
+});
+
+test("untagged text is the user's", () => {
+  assert.deepEqual(promptParts("a <b> c <beep-contextual>"), [{ kind: "user", text: "a <b> c <beep-contextual>" }]);
+});

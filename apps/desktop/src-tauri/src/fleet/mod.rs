@@ -1,0 +1,752 @@
+//! The machines this Mac reaches itself, with no server in between: the
+//! mesh it belongs to, and the node in this process. A call to this Mac
+//! never touches the network; a call to another machine goes over its
+//! mesh connection.
+//!
+//! The mesh opens, or is made on first launch with this Mac as its first
+//! device, off the main thread. Nothing the first paint needs waits on it.
+
+pub(crate) mod agents;
+pub(crate) mod alerts;
+pub(crate) mod asked;
+#[cfg(desktop)]
+mod carry;
+pub(crate) mod event_views;
+pub(crate) mod events;
+pub(crate) mod files;
+#[cfg(desktop)]
+mod mesh;
+pub(crate) mod migrate;
+mod parents;
+pub(crate) mod phone;
+mod presence;
+pub(crate) mod projects;
+mod status;
+pub(crate) mod terminals;
+
+use crate::{
+    beep::AsyncMutex,
+    error::{DesktopError, Result},
+};
+use beep_mesh::{
+    DEFAULT_TICKET_TTL, DeviceKind, DeviceStatus, InUse, JoinTicket, Mesh, PeerClient, SessionFn,
+    machine::releases::ToolReleases, with_deadline,
+};
+#[cfg(desktop)]
+use beep_node::{files::Folders, link::Offers, link::peers::Peers};
+use iroh::{Endpoint, EndpointId, protocol::Router};
+#[cfg(desktop)]
+use mesh::Serving;
+pub(crate) use parents::SessionParent;
+pub use status::{ClockOff, Status};
+#[cfg(mobile)]
+use std::time::SystemTime;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+use tauri::State;
+use tauri::async_runtime::JoinHandle;
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout},
+};
+
+/// The machines of the mesh, as a command takes them.
+pub(crate) type Machines<'a> = State<'a, Arc<Fleet>>;
+
+/// What a server adds to a list of the mesh's machines: nothing when there
+/// is no server or it cannot answer.
+pub(crate) fn extra<T>(result: Result<Vec<T>>) -> Vec<T> {
+    match result {
+        Ok(rows) => rows,
+        Err(DesktopError::NoServer | DesktopError::Unlinked | DesktopError::Revoked) => Vec::new(),
+        Err(e) => {
+            log::warn!("the server's list was left out: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// How long a call to another machine waits for the mesh to open.
+const OPENING: Duration = Duration::from_secs(10);
+/// How long a phone app may stay in the background before its links are
+/// dialed again when it comes back. iOS suspends an app a few seconds after
+/// it leaves the screen.
+#[cfg(mobile)]
+const AWAY: Duration = Duration::from_secs(10);
+
+/// How long a join waits for the last handles to the old mesh to drop: calls
+/// that were running when it began.
+#[cfg(not(test))]
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const CLOSE_WAIT: Duration = Duration::from_millis(300);
+
+/// How often a join looks again while it waits.
+const CLOSE_POLL: Duration = Duration::from_millis(25);
+
+/// Closes `mesh`, trying again while another handle is alive, for at most
+/// `wait`. Handed back, still running, when one stays.
+async fn close_within(mut mesh: Mesh, wait: Duration) -> Result<(), InUse> {
+    let deadline = Instant::now() + wait;
+
+    loop {
+        match mesh.close().await {
+            Ok(()) => return Ok(()),
+            Err(in_use) if Instant::now() >= deadline => return Err(in_use),
+            Err(InUse(back)) => {
+                mesh = back;
+                sleep(CLOSE_POLL).await;
+            }
+        }
+    }
+}
+
+/// Where the mesh stands.
+#[derive(Clone)]
+enum Opened {
+    Opening,
+    /// A phone with no mesh yet: it waits for a desktop's phone ticket.
+    #[cfg(mobile)]
+    Unpaired,
+    Open(Mesh),
+    /// It could not be opened or made; the text says why.
+    Failed(String),
+}
+
+/// The mesh's own updates, from the mesh open now.
+fn members(opened: &mut watch::Receiver<Opened>) -> Option<watch::Receiver<u64>> {
+    match &*opened.borrow_and_update() {
+        Opened::Open(mesh) => Some(mesh.updates()),
+        _ => None,
+    }
+}
+
+/// Follows the mesh opening or being replaced, its devices, state and who
+/// is online, and the machines' reports where they change the machine list.
+pub(crate) struct Changes {
+    opened: watch::Receiver<Opened>,
+    members: Option<watch::Receiver<u64>>,
+    status: watch::Receiver<status::Revision>,
+    machines: u64,
+}
+
+impl Changes {
+    /// Waits for the next change; false once the app is closing.
+    pub(crate) async fn changed(&mut self) -> bool {
+        loop {
+            tokio::select! {
+                changed = self.opened.changed() => {
+                    if changed.is_err() {
+                        return false;
+                    }
+
+                    self.members = members(&mut self.opened);
+                    return true;
+                }
+                changed = async {
+                    match &mut self.members {
+                        Some(members) => members.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if changed.is_ok() {
+                        return true;
+                    }
+
+                    // That mesh closed; the next one comes through `opened`.
+                    self.members = None;
+                }
+                changed = self.status.changed() => {
+                    if changed.is_err() {
+                        return false;
+                    }
+
+                    let machines = self.status.borrow_and_update().machines;
+
+                    if machines != self.machines {
+                        self.machines = machines;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct Fleet {
+    me: EndpointId,
+    endpoint: Endpoint,
+    /// The embedded node's folder, which holds the mesh.
+    dir: PathBuf,
+    #[cfg(desktop)]
+    name: String,
+    /// The embedded node's links. A phone is a mesh observer and runs no node.
+    #[cfg(desktop)]
+    peers: Peers,
+    /// What the user's home shares, for files and sync.
+    #[cfg(desktop)]
+    folders: Folders,
+    /// The embedded node, as a call to this Mac reaches it. None on a phone.
+    session: Option<SessionFn>,
+    mesh: watch::Sender<Opened>,
+    status: Status,
+    #[cfg(desktop)]
+    serving: Mutex<Option<Arc<Serving>>>,
+    /// A phone's answer to the mesh and join protocols, held while the mesh is in use.
+    observing: Mutex<Option<Router>>,
+    /// Since when the phone app is in the background, by the wall clock, which
+    /// also runs while the phone sleeps.
+    #[cfg(mobile)]
+    away: Mutex<Option<SystemTime>>,
+    /// One `join` at a time.
+    joining: AsyncMutex<()>,
+    /// The account move running now, which holds the mesh.
+    move_task: Mutex<Option<JoinHandle<()>>>,
+    /// The newest release of each tool a node installs.
+    releases: ToolReleases,
+    /// Who started each session the nodes listed, to nest them.
+    parents: parents::Parents,
+    /// Native session reports, overlaid on the slower transcript scans.
+    presence: presence::Presence,
+    snapshots: Arc<events::Snapshots>,
+}
+
+impl Fleet {
+    /// The fleet of the node in `dir` that serves `offers`, on `endpoint`.
+    /// Does nothing slow: calls to this Mac work at once, and `run` opens
+    /// the mesh.
+    #[cfg(desktop)]
+    pub fn new(endpoint: Endpoint, dir: &Path, name: &str, offers: Offers) -> Self {
+        let me = endpoint.id();
+        let peers = Peers::new(endpoint.clone(), dir.to_owned(), name.to_owned(), offers);
+        // Sessions that open these wait for the services `run` starts.
+        peers.expect(&mesh::LATER);
+        // Local file reads need no blob store: served from the first call.
+        let folders = mesh::home_folders();
+
+        if !folders.is_empty() {
+            peers.offer(Arc::new(folders.clone()));
+        }
+
+        let session = peers.local_session();
+        Self {
+            me,
+            status: Status::new(me, Some(session.clone()), dir),
+            session: Some(session),
+            endpoint,
+            dir: dir.to_owned(),
+            name: name.to_owned(),
+            peers,
+            folders,
+            mesh: watch::channel(Opened::Opening).0,
+            serving: Mutex::default(),
+            observing: Mutex::default(),
+            joining: AsyncMutex::new(()),
+            move_task: Mutex::default(),
+            releases: ToolReleases::default(),
+            parents: parents::Parents::default(),
+            presence: presence::Presence::default(),
+            snapshots: Arc::new(events::Snapshots::default()),
+        }
+    }
+
+    /// The fleet of a phone: a mesh observer with no node, no folders and nothing served beyond
+    /// the mesh and join protocols. `run` opens the mesh if the phone is paired; `pair` joins one.
+    #[cfg(mobile)]
+    pub fn observer(endpoint: Endpoint, dir: &Path) -> Self {
+        let me = endpoint.id();
+        Self {
+            me,
+            status: Status::new(me, None, dir),
+            session: None,
+            endpoint,
+            dir: dir.to_owned(),
+            mesh: watch::channel(Opened::Opening).0,
+            observing: Mutex::default(),
+            away: Mutex::default(),
+            joining: AsyncMutex::new(()),
+            move_task: Mutex::default(),
+            releases: ToolReleases::default(),
+            parents: parents::Parents::default(),
+            presence: presence::Presence::default(),
+            snapshots: Arc::new(events::Snapshots::default()),
+        }
+    }
+
+    /// The session that started `session` on `machine`, when an agent did.
+    pub(crate) fn parent_of(&self, machine: &str, session: &str) -> Option<SessionParent> {
+        self.parents.of(machine, session)
+    }
+
+    /// The reviewers running as a child, as their machines listed them last.
+    pub(crate) fn reviewers(&self) -> Vec<beep_proto::MachineSession> {
+        self.parents.reviewers()
+    }
+
+    /// `serve`, then `start_services`. Takes the time it takes and is meant
+    /// to run in the background.
+    #[cfg(desktop)]
+    pub async fn run(&self) {
+        self.serve().await;
+        self.start_services().await;
+    }
+
+    /// Opens the mesh the phone is paired with, if any.
+    #[cfg(mobile)]
+    pub async fn run(&self) {
+        self.open_observer().await;
+    }
+
+    /// Answers peers on the endpoint and opens the mesh. Quick: it waits
+    /// for no service.
+    #[cfg(desktop)]
+    async fn serve(&self) {
+        let serving = Arc::new(Serving::spawn(&self.endpoint, &self.peers));
+        *self.serving.lock().unwrap_or_else(PoisonError::into_inner) = Some(serving);
+        self.open().await;
+    }
+
+    /// Starts the transfer and sync services, which take longer. Until they
+    /// are up, sessions that open their protocols wait.
+    #[cfg(desktop)]
+    async fn start_services(&self) {
+        let serving = self
+            .serving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match serving {
+            Some(serving) => {
+                serving
+                    .start_services(&self.endpoint, &self.dir, &self.peers, self.folders.clone())
+                    .await;
+            }
+            None => self.peers.settle(),
+        }
+    }
+
+    /// Opens the mesh, or makes it.
+    #[cfg(desktop)]
+    async fn open(&self) {
+        let peers = &self.peers;
+
+        match mesh::open_or_create(&self.dir, &self.endpoint, &self.name).await {
+            Ok(mesh) => {
+                // The node reads its own kind from the mesh's device list.
+                peers.install(mesh.clone());
+                // Settings a join was carrying when the app stopped.
+                if let Err(e) = carry::replay(&self.dir, &mesh).await {
+                    log::warn!("{e}");
+                }
+
+                self.status.watch(mesh.clone()).await;
+                self.mesh.send_replace(Opened::Open(mesh));
+            }
+            Err(e) => {
+                log::warn!("not in a mesh: {e:#}");
+                self.mesh.send_replace(Opened::Failed(e.to_string()));
+            }
+        }
+    }
+
+    /// Keeps `task`, the account move, as the one running; a move before it is cancelled.
+    pub(crate) fn moving(&self, task: JoinHandle<()>) {
+        let before = self
+            .move_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(task);
+        if let Some(before) = before {
+            before.abort();
+        }
+    }
+
+    /// Cancels the account move and waits until it lets go of the mesh. It starts again with
+    /// the next launch, or the next sign-in or join.
+    #[cfg(desktop)]
+    async fn stop_move(&self) {
+        let task = self
+            .move_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = task {
+            task.abort();
+            // Cancelled or finished: either way its mesh handle is gone.
+            let _ = task.await;
+        }
+    }
+
+    /// Joins the mesh `ticket` names, as `name`. A Mac that made its own mesh
+    /// on first launch leaves it while it is the mesh's only device, and
+    /// brings its settings along: they are signed for the old mesh, so they
+    /// are written again in the new one. A Mac with other devices in its
+    /// mesh does not leave it, and neither does one whose mesh stays in use
+    /// elsewhere in the app past `CLOSE_WAIT`.
+    #[cfg(desktop)]
+    pub async fn join(&self, ticket: &JoinTicket, name: &str) -> Result<()> {
+        let peers = &self.peers;
+        let _one = self.joining.lock().await;
+        let old = self.ready().await?;
+        // A mesh that removed this Mac has nothing to keep.
+        if old.is_member(old.me()) && old.devices().len() > 1 {
+            return Err(DesktopError::BadRequest(
+                "this Mac is in a mesh with other devices".into(),
+            ));
+        }
+        // The move holds the mesh while it reads the server, and a mesh in use cannot close.
+        self.stop_move().await;
+        // On disk first, so a crash after the swap still brings them along.
+        carry::save(&self.dir, &old.scan(""))?;
+        peers.leave().await;
+        self.mesh.send_replace(Opened::Opening);
+        // The status follows and the alert follows (which let go on seeing the
+        // mesh close) stop holding it; calls still running get `CLOSE_WAIT`.
+        self.status.stop().await;
+
+        if let Err(in_use) = close_within(old, CLOSE_WAIT).await {
+            let message = in_use.to_string();
+            let InUse(old) = in_use;
+            peers.install(old.clone());
+            self.status.watch(old.clone()).await;
+            self.mesh.send_replace(Opened::Open(old));
+            carry::discard(&self.dir);
+            return Err(DesktopError::BadRequest(message));
+        }
+
+        let joined =
+            Mesh::join_replacing_lone(&self.dir, self.endpoint.clone(), ticket, name).await;
+        let new = match joined {
+            Ok(new) => new,
+            Err(e) => {
+                // Nothing changed on disk: the old mesh opens again.
+                carry::discard(&self.dir);
+                self.open().await;
+                return Err(e.into());
+            }
+        };
+        peers.install(new.clone());
+        self.status.watch(new.clone()).await;
+        let carried = carry::replay(&self.dir, &new).await;
+        self.mesh.send_replace(Opened::Open(new));
+        carried
+    }
+
+    /// A phone does not join with a desktop's ticket.
+    #[cfg(mobile)]
+    pub async fn join(&self, _ticket: &JoinTicket, _name: &str) -> Result<()> {
+        Err(DesktopError::BadRequest(
+            "a phone pairs with a phone ticket".into(),
+        ))
+    }
+
+    /// Stops answering peers, then stops the sync and transfer services, which
+    /// save their state.
+    pub async fn stop(&self) {
+        #[cfg(desktop)]
+        let serving = self
+            .serving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        #[cfg(desktop)]
+        let serving = async {
+            if let Some(serving) = serving {
+                serving.stop().await;
+            }
+        };
+        #[cfg(mobile)]
+        let serving = async {};
+        let observing = self
+            .observing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let observing = async {
+            if let Some(router) = observing
+                && let Err(e) = router.shutdown().await
+            {
+                log::warn!("stopping the phone's mesh protocols: {e}");
+            }
+        };
+        tokio::join!(serving, observing, self.status.stop());
+    }
+
+    /// The newest release of each tool a node installs.
+    pub(crate) fn releases(&self) -> &ToolReleases {
+        &self.releases
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.me
+    }
+
+    /// The mesh, once it is open.
+    pub fn mesh(&self) -> Option<Mesh> {
+        match &*self.mesh.borrow() {
+            Opened::Open(mesh) => Some(mesh.clone()),
+            _ => None,
+        }
+    }
+
+    /// The mesh, waiting for it to open. Fails when it could not.
+    pub async fn ready(&self) -> Result<Mesh> {
+        let mut opened = self.mesh.subscribe();
+        let opened = opened
+            .wait_for(|opened| !matches!(opened, Opened::Opening))
+            .await
+            .map_err(|_| DesktopError::NoMesh("the app is closing".into()))?
+            .clone();
+        match opened {
+            Opened::Open(mesh) if self.session.is_none() && !mesh.is_member(self.me) => Err(
+                DesktopError::NoMesh("this phone was removed from the mesh".into()),
+            ),
+            Opened::Open(mesh) => Ok(mesh),
+            #[cfg(mobile)]
+            Opened::Unpaired => Err(DesktopError::NoMesh("this phone is not paired".into())),
+            Opened::Failed(why) => Err(DesktopError::NoMesh(why)),
+            Opened::Opening => Err(DesktopError::NoMesh("still opening".into())),
+        }
+    }
+
+    /// The machines of the mesh, each with whether it is online. Empty until
+    /// the mesh is open.
+    pub fn machines(&self) -> Vec<DeviceStatus> {
+        self.mesh().map(|mesh| mesh.machines()).unwrap_or_default()
+    }
+
+    /// What the machines of the mesh last reported.
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    /// Wakes on each change to the mesh or to its list of machines.
+    pub(crate) fn changes(&self) -> Changes {
+        let mut opened = self.mesh.subscribe();
+        let members = members(&mut opened);
+        let mut status = self.status.changes();
+        let machines = status.borrow_and_update().machines;
+        Changes {
+            opened,
+            members,
+            status,
+            machines,
+        }
+    }
+
+    /// Mints a ticket that brings a device of `kind` into the mesh. Only a
+    /// desktop can, and this Mac is one.
+    pub async fn invite(&self, kind: DeviceKind) -> Result<JoinTicket> {
+        Ok(self.ready().await?.invite(kind, DEFAULT_TICKET_TTL).await?)
+    }
+
+    /// Mints a ticket for a temporary node, such as a container: it is removed after a day
+    /// offline.
+    pub async fn invite_temporary(&self) -> Result<JoinTicket> {
+        Ok(self
+            .ready()
+            .await?
+            .invite_temporary(DEFAULT_TICKET_TTL)
+            .await?)
+    }
+
+    /// Removes `machine` from the mesh for good. Every other member drops it
+    /// and its link.
+    pub async fn remove(&self, machine: EndpointId) -> Result<()> {
+        if machine == self.me {
+            return Err(DesktopError::BadRequest(
+                "this Mac cannot remove itself".into(),
+            ));
+        }
+
+        Ok(self.ready().await?.remove(machine).await?)
+    }
+
+    /// Opens a phone's mesh, if it has one, and serves it.
+    #[cfg(mobile)]
+    async fn open_observer(&self) {
+        match Mesh::open(&self.dir, self.endpoint.clone()).await {
+            Ok(Some(mesh)) => self.observe(mesh).await,
+            Ok(None) => {
+                self.mesh.send_replace(Opened::Unpaired);
+            }
+            Err(e) => {
+                log::warn!("not in a mesh: {e:#}");
+                self.mesh.send_replace(Opened::Failed(e.to_string()));
+            }
+        }
+    }
+
+    /// Takes `mesh` as the phone's: marks the phone an observer, answers the mesh and join
+    /// protocols, and follows the machines.
+    #[cfg(mobile)]
+    async fn observe(&self, mesh: Mesh) {
+        match beep_fleet::observe(&mesh, &self.endpoint).await {
+            Ok(router) => {
+                *self
+                    .observing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(router);
+                self.status.watch(mesh.clone()).await;
+                self.mesh.send_replace(Opened::Open(mesh));
+            }
+            Err(e) => {
+                log::warn!("not observing the mesh: {e:#}");
+                self.mesh.send_replace(Opened::Failed(e.to_string()));
+            }
+        }
+    }
+
+    #[cfg(mobile)]
+    /// Whether this phone belongs to a mesh, once it has looked. A phone the mesh removed is
+    /// not paired, and `pair` may replace its mesh.
+    pub async fn paired(&self) -> bool {
+        let mut opened = self.mesh.subscribe();
+        let Ok(opened) = opened
+            .wait_for(|opened| !matches!(opened, Opened::Opening))
+            .await
+        else {
+            return false;
+        };
+        matches!(&*opened, Opened::Open(mesh) if mesh.is_member(self.me))
+    }
+
+    /// Joins the mesh a desktop's phone ticket names, as an observer. A phone the mesh removed
+    /// leaves what it kept; a paired one is refused.
+    #[cfg(mobile)]
+    pub async fn pair(&self, text: &str, name: &str) -> Result<()> {
+        let ticket =
+            beep_fleet::phone_ticket(text).map_err(|e| DesktopError::BadRequest(e.to_string()))?;
+        let _one = self.joining.lock().await;
+
+        if self.paired().await {
+            return Err(DesktopError::BadRequest(
+                "this phone is already paired".into(),
+            ));
+        }
+        // A removed phone's mesh still runs: stop it so its files can be replaced.
+        let old = match &*self.mesh.borrow() {
+            Opened::Open(mesh) => Some(mesh.clone()),
+            _ => None,
+        };
+
+        if let Some(old) = old {
+            self.stop().await;
+
+            if let Err(in_use) = close_within(old, CLOSE_WAIT).await {
+                return Err(DesktopError::BadRequest(in_use.to_string()));
+            }
+        }
+
+        let mesh =
+            Mesh::join_replacing_lone(&self.dir, self.endpoint.clone(), &ticket, name).await?;
+        self.observe(mesh).await;
+        self.ready().await.map(|_| ())
+    }
+
+    /// A client for `machine`. This Mac's own node is served in this process
+    /// at once, with no network and no waiting. For another member the mesh
+    /// gets `OPENING` to be open, then the machine gets `DEADLINE` to be
+    /// connected, then it is offline.
+    pub async fn client(&self, machine: EndpointId) -> Result<PeerClient> {
+        if machine == self.me {
+            return match &self.session {
+                Some(session) => Ok(PeerClient::local(session.clone())
+                    .with_snapshot_reader(self.snapshots.reader(machine))),
+                None => Err(DesktopError::BadRequest(
+                    "a phone runs no node of its own".into(),
+                )),
+            };
+        }
+
+        let mesh = timeout(OPENING, self.ready())
+            .await
+            .map_err(|_| DesktopError::NoMesh("still opening".into()))??;
+        if mesh.is_observer(machine) {
+            return Err(DesktopError::BadRequest(
+                "Phones do not host sessions or files.".into(),
+            ));
+        }
+
+        with_deadline(machine, &mesh)
+            .await
+            .map(|client| client.with_snapshot_reader(self.snapshots.reader(machine)))
+            .map_err(|_| DesktopError::Offline(self.name_of(machine)))
+    }
+
+    /// Notes the phone app going to the background.
+    #[cfg(mobile)]
+    pub(crate) fn went_away(&self) {
+        self.away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(SystemTime::now);
+    }
+
+    /// The phone app is back. iroh binds and probes its paths again: iOS may
+    /// have dropped its sockets while the app was suspended, and Android
+    /// does not report network changes to native code. After `AWAY` the
+    /// links may be dead while they look open, so each is dialed again.
+    #[cfg(mobile)]
+    pub(crate) async fn came_back(&self) {
+        let away = self
+            .away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .map(|since| since.elapsed().unwrap_or_default());
+
+        match away {
+            Some(away) if away >= AWAY => self.reconnect().await,
+            Some(_) => self.endpoint.network_change().await,
+            None => {}
+        }
+    }
+
+    /// The network changed, or the links may be dead: iroh probes the
+    /// network again and every machine is dialed at once.
+    pub(crate) async fn reconnect(&self) {
+        match self.mesh() {
+            Some(mesh) => mesh.reconnect().await,
+            None => self.endpoint.network_change().await,
+        }
+    }
+
+    /// `machine` as a member of the mesh, or this Mac. `None` for a machine
+    /// the mesh does not hold, which only a server can reach.
+    pub fn member(&self, machine: &str) -> Option<EndpointId> {
+        let id: EndpointId = machine.parse().ok()?;
+        (id == self.me || self.mesh()?.is_member(id)).then_some(id)
+    }
+
+    /// The members that are online now, this Mac among them.
+    pub fn online(&self) -> Vec<EndpointId> {
+        self.mesh()
+            .map(|mesh| mesh.code_hosts())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|status| {
+                status.online || (status.device.id == self.me && self.session.is_some())
+            })
+            .map(|status| status.device.id)
+            .collect()
+    }
+
+    /// What the mesh calls `machine`, or its short id.
+    pub(crate) fn name_of(&self, machine: EndpointId) -> String {
+        self.machines()
+            .into_iter()
+            .find(|status| status.device.id == machine)
+            .map_or_else(
+                || machine.fmt_short().to_string(),
+                |status| status.device.name,
+            )
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/fleet.rs"]
+mod tests;

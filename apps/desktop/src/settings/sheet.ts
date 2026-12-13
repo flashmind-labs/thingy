@@ -1,0 +1,129 @@
+import { refreshTopicSubscriptions, subscribeEach, topic } from "../ui/mesh-events.ts";
+import { commandKey } from "../ui/platform.ts";
+// Settings as a sheet over the command center window.
+import { formatAgo } from "../ui/format.ts";
+import { mountSheetFrame, sheetAbove } from "../ui/parts.ts";
+import { invoke, recordTiming } from "../ui/tauri.ts";
+import { PageTiming } from "../center/page-timing.ts";
+import { perfLayer, perfOpened } from "../ui/perf.ts";
+import { pane } from "../bar/pane.ts";
+import { instructionsPage } from "./instructions.ts";
+import { providersPage } from "./providers.ts";
+import { connectSettingsSheet, settingsClosed, showSettingsPage } from "./settings.ts";
+import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+import type { CenterView, ViewArg, ViewName } from "../center/state.ts";
+import { boxOf, currentLocation, windowProject, toMain, drawTop } from "../center/views.ts";
+
+/// Settings as a sheet over the window: a dimmed backdrop and a centered sheet
+/// with its sections on the left.
+let settingsOpen: { scrim: HTMLElement; keys: (e: KeyboardEvent) => void; back: HTMLElement | null; render(content: ReactNode): void; dispose(): void } | null = null;
+const settingsTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
+
+export function openSettings(section?: string) {
+  // A project window has no Settings of its own: the main window opens them.
+  if (windowProject) return toMain("settings");
+  // Already open: show page `section`, such as "machines".
+  if (settingsOpen) return section && showSettingsPage(section);
+  const afterMount = settingsTiming.start("settings");
+  perfLayer("settings", true);
+  const { root: scrim, sheet, render, dispose } = mountSheetFrame("Settings", "cc-set", {
+    host: document.body, scrimClass: "cc-set-scrim", onScrim: closeSettings, ownKeys: true,
+  });
+  const back = document.activeElement as HTMLElement | null;
+  // While open, keys stay in the sheet: Esc closes it, and nothing reaches
+  // the page behind.
+  const keys = (e: KeyboardEvent) => {
+    if (sheetAbove(scrim)) return;
+
+    // Esc on a subpage, such as Apps then Gmail, goes back to its page first.
+    if (e.key === "Escape") { e.preventDefault(); if (!pane.settingsBack()) closeSettings(); }
+    else if (commandKey(e) && e.key === ",") e.preventDefault();
+    else if (e.key === "Tab") trapTab(e, sheet);
+    else if (e.target instanceof Node && sheet.contains(e.target)) return;
+
+    e.stopImmediatePropagation();
+  };
+  window.addEventListener("keydown", keys, true);
+  settingsOpen = { scrim, keys, back, render, dispose };
+  sheet.focus();
+  pane.settings(sheet, section).then(() => { refreshTopicSubscriptions(); afterMount(); }).catch(e => console.warn("settings:", e));
+}
+
+/// A window view temporarily mounted in the Settings sheet. Unmounting the
+/// sheet restores it only when the underlying page still shows that view.
+let embedded: { name: ViewName } | null = null;
+
+/// Mounts view `name` into `root` in the sheet. What it returns mounts the
+/// view back into its own element when the window shows it.
+export function embedView(name: ViewName, root: HTMLElement, arg: ViewArg) {
+  const view = embeddable(name);
+  if (!view) return () => {};
+  const mine = { name };
+  unembed();
+  embedded = mine;
+  view.mount(root, arg);
+  return () => {
+    if (embedded !== mine) return;
+    unembed();
+  };
+}
+
+/// The pages Settings shows inside its sheet.
+function embeddable(name: ViewName): CenterView | null {
+  switch (name) {
+    case "providers": return providersView;
+    case "instructions": return instructionsView;
+    default: return null;
+  }
+}
+
+function unembed() {
+  const was = embedded;
+  embedded = null;
+  const page = currentLocation();
+
+  if (!was) return;
+  const view = embeddable(was.name), box = boxOf(was.name);
+  if (!view) return;
+
+  if (page && page.view === was.name && box) {
+    view.mount(box, page.arg);
+    drawTop();
+  } else {
+    view.unmount?.();
+  }
+}
+
+export function closeSettings() {
+  if (!settingsOpen) return;
+  const { keys, back, dispose } = settingsOpen;
+  settingsOpen = null;
+  perfLayer("settings", false);
+  settingsClosed();
+  unembed();
+  window.removeEventListener("keydown", keys, true);
+  dispose();
+  refreshTopicSubscriptions();
+  if (back?.isConnected) back.focus();
+}
+
+/// Keeps Tab inside the sheet.
+function trapTab(e: KeyboardEvent, sheet: HTMLElement) {
+  const all = [...sheet.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex='-1'])")];
+  if (!all.length) return;
+  const first = all[0], last = all[all.length - 1];
+  // Focus lost to the page (a redraw removed it): bring it back in.
+  if (!sheet.contains(document.activeElement)) { e.preventDefault(); return (e.shiftKey ? last : first).focus(); }
+
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === sheet)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+connectSettingsSheet({
+  show: (_sheet, content) => { const open = settingsOpen; if (open) flushSync(() => open.render(content)); },
+});
+export const instructionsView = instructionsPage({ invoke, ago: ms => formatAgo(ms, "short"), openSettings });
+export const providersView = providersPage({ invoke, openSettings, redrawTop: () => {
+  if (currentLocation()?.view === "providers") drawTop();
+}, follow: changed => { subscribeEach([topic("machines"), topic("accounts")], changed); } });
