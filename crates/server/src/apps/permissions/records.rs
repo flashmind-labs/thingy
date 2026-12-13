@@ -1,6 +1,6 @@
 //! What an approval card shows: the call's fields and the records its IDs name.
 
-use super::{MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolSlug, capitalize};
+use super::{MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolApp, ToolSlug, capitalize, is_listed};
 use crate::{account::user::User, protocol::ApprovalField};
 use anyhow::Result;
 use flashmind::{
@@ -9,6 +9,96 @@ use flashmind::{
 };
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use strum::Display;
+
+/// What an acting call can cost beyond a change the user can undo, said first on its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
+pub(crate) enum Risk {
+    #[strum(serialize = "Goes to other people and cannot be taken back")]
+    Sends,
+    #[strum(serialize = "Deletes or moves to the bin")]
+    Deletes,
+    #[strum(serialize = "Beep does not know this tool, so it may change or delete things")]
+    Unknown,
+}
+
+/// The tools whose calls reach other people.
+pub(super) const SENDS: &[&str] = &[
+    "GMAIL_SEND_EMAIL",
+    "GMAIL_REPLY_TO_THREAD",
+    "OUTLOOK_SEND_EMAIL",
+    "OUTLOOK_REPLY_EMAIL",
+    "OUTLOOK_ACCEPT_EVENT",
+    "OUTLOOK_DECLINE_EVENT",
+    "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE",
+    "SLACK_SEND_MESSAGE",
+    "FASTMAIL_SEND_EMAIL",
+    "FASTMAIL_RSVP_EVENT",
+];
+
+/// The tools whose calls delete.
+pub(super) const DELETES: &[&str] = &[
+    "GMAIL_MOVE_TO_TRASH",
+    "GOOGLECALENDAR_DELETE_EVENT",
+    "OUTLOOK_DELETE_CALENDAR_EVENT",
+    "FASTMAIL_DELETE_EMAIL",
+    "FASTMAIL_DELETE_EVENT",
+    "FASTMAIL_DELETE_CONTACT",
+];
+
+/// The tools that delete only when an argument names the bin or junk, such as Gmail's `TRASH` label.
+pub(super) const MOVES: &[&str] = &[
+    "GMAIL_BATCH_MODIFY_MESSAGES",
+    "OUTLOOK_MOVE_MESSAGE",
+    "FASTMAIL_UPDATE_EMAIL",
+];
+
+/// What a call of `tool` with `args` risks; `None` for a change the user can undo.
+pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk> {
+    let slug = tool.as_ref();
+
+    match app {
+        ToolApp::Media => None,
+        ToolApp::Added(_) => Some(Risk::Unknown),
+        ToolApp::Catalog(app) if !is_listed(app, tool) => Some(Risk::Unknown),
+        ToolApp::Catalog(_) if SENDS.contains(&slug) => Some(Risk::Sends),
+        ToolApp::Catalog(_) if DELETES.contains(&slug) => Some(Risk::Deletes),
+        ToolApp::Catalog(_) if MOVES.contains(&slug) && names_bin(args) => Some(Risk::Deletes),
+        ToolApp::Catalog(_) => None,
+    }
+}
+
+/// The card's first line for a call that sends, deletes or is unknown.
+pub(super) fn warning(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<ApprovalField> {
+    risk(app, tool, args).map(|risk| ApprovalField {
+        label: "Warning".to_owned(),
+        value: risk.to_string(),
+    })
+}
+
+/// Whether a text argument, or an item of a list, names a bin or junk folder.
+fn names_bin(args: &Value) -> bool {
+    const BINS: &[&str] = &[
+        "trash",
+        "bin",
+        "deleteditems",
+        "deleted items",
+        "junk",
+        "junkemail",
+        "spam",
+    ];
+    let is_bin = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|text| BINS.contains(&text.trim().to_lowercase().as_str()))
+    };
+    args.as_object().is_some_and(|args| {
+        args.values().any(|value| match value {
+            Value::Array(items) => items.iter().any(is_bin),
+            other => is_bin(other),
+        })
+    })
+}
 
 /// What the records `call_id` names are, from earlier tool results in `conversation`.
 pub(crate) fn describe_records(call_id: &str, conversation: &Conversation) -> Vec<ApprovalField> {
@@ -58,11 +148,32 @@ pub(super) fn records(call: &ToolCall, conversation: &Conversation) -> Vec<Appro
             _ => None,
         })
         .collect();
-    ids.into_iter()
+    let found: Vec<&Value> = ids
+        .into_iter()
         .filter_map(|id| results.iter().find_map(|result| find_record(result, id)))
         .take(MAX_RECORDS)
+        .collect();
+    let mut shown: Vec<ApprovalField> = found
+        .iter()
         .flat_map(|record| record_fields(record, call))
-        .collect()
+        .collect();
+    shown.extend(rest(&call.arguments, found.len()));
+    shown
+}
+
+/// "37 more" after the records a batch names, when the card lists only `listed` of them.
+fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
+    let named = args
+        .as_object()?
+        .iter()
+        .filter(|(key, _)| is_id(key))
+        .filter_map(|(_, value)| value.as_array())
+        .map(Vec::len)
+        .max()?;
+    (listed > 0 && named > listed).then(|| ApprovalField {
+        label: "And".to_owned(),
+        value: format!("{} more", named - listed),
+    })
 }
 
 /// Most records a card reads for one call.
@@ -181,10 +292,12 @@ pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField
     // A Fastmail call reads back from the account it acts in.
     let account = call.arguments.get("account").and_then(Value::as_str);
     let mut shown = Vec::new();
+    let mut listed = 0;
 
     for args in read_args(lookup, &call.arguments) {
         match read_record(user, lookup.read, account, args.clone()).await {
             Ok(found) => {
+                listed += 1;
                 // The record is the object holding the ID it was read by;
                 // a read that answers with the record alone is that object.
                 let id = args.values().find_map(Value::as_str).unwrap_or_default();
@@ -197,6 +310,7 @@ pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField
         }
     }
 
+    shown.extend(rest(&call.arguments, listed));
     shown
 }
 

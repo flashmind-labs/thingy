@@ -320,6 +320,7 @@ pub(crate) fn lost_login(error: &anyhow::Error) -> bool {
 }
 
 /// The Fastmail tools the agent gets, each with a flat schema, and whether each acts.
+/// A draft stays in the user's own mailbox and an upload only stages a file, so neither asks.
 pub(crate) const FASTMAIL_TOOLS: &[(&str, Acts)] = &[
     ("search_email", Acts::Never),
     ("read_email", Acts::Never),
@@ -330,7 +331,7 @@ pub(crate) const FASTMAIL_TOOLS: &[(&str, Acts)] = &[
     ("upload_attachment", Acts::Never),
     ("send_email", Acts::Always),
     ("list_identities", Acts::Never),
-    ("update_email", Acts::WhenMoving),
+    ("update_email", Acts::Always),
     ("archive_email", Acts::Always),
     ("delete_email", Acts::Always),
     ("list_calendars", Acts::Never),

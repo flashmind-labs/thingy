@@ -1,4 +1,5 @@
-//! What Beep may do in each connected app: reads always, acting tools by the app's level (ask, allow, read only).
+//! What Beep may do in each connected app: reads always, writes by the app's level (ask, allow, read only).
+//! A tool Beep does not know is taken to write.
 
 mod actions;
 mod guard;
@@ -9,7 +10,7 @@ pub(crate) use guard::{
     guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
 };
 pub(crate) use records::{describe_call, field_label, is_id, read_back, shorten};
-use records::{fields, parse_output, records};
+use records::{fields, parse_output, records, warning};
 
 use crate::{
     apps::{
@@ -34,22 +35,12 @@ const MAX_VALUE_CHARS: usize = 600;
 pub(crate) enum Acts {
     Never,
     Always,
-    /// Only when it moves mail to another folder, which can bin it.
-    WhenMoving,
 }
 
 impl Acts {
-    fn on(self, args: &Value) -> bool {
-        match self {
-            Acts::Never => false,
-            Acts::Always => true,
-            Acts::WhenMoving => args.get("folder").is_some_and(|folder| !folder.is_null()),
-        }
-    }
-
-    /// Whether some call of the tool can act, and so falls under the rules.
+    /// Whether a call of the tool acts, and so falls under the rules.
     fn can_act(self) -> bool {
-        self != Acts::Never
+        self == Acts::Always
     }
 }
 
@@ -147,7 +138,8 @@ impl ToolApp {
     }
 }
 
-/// The app a tool belongs to and whether it acts; every added server's tool acts.
+/// The app a tool belongs to and whether it acts. An added server's tool acts, and so does
+/// a tool of a catalog app that the catalog does not list.
 pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
     let tool = ToolSlug::new(tool);
     let tool = tool.as_ref();
@@ -175,10 +167,12 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
         return Some((ToolApp::Added(slug), Acts::Always));
     }
 
-    if let Some(name) = tool.strip_prefix("FASTMAIL_") {
-        let name = name.to_lowercase();
-        let &(_, acts) = FASTMAIL_TOOLS.iter().find(|(known, _)| *known == name)?;
+    if let Some(acts) = fastmail_acts(tool) {
         return Some((ToolApp::Catalog(catalog_app("fastmail")?), acts));
+    }
+
+    if let Some(app) = app_of_unlisted(tool) {
+        return Some((ToolApp::Catalog(app), Acts::Always));
     }
 
     if PROJECT_ONLY.contains(&tool) {
@@ -186,6 +180,30 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
     }
 
     project_tool(tool)
+}
+
+/// Whether the Fastmail tool `slug` (`FASTMAIL_READ_EMAIL`) acts, when it is one the agent gets.
+fn fastmail_acts(slug: &str) -> Option<Acts> {
+    let name = slug.strip_prefix("FASTMAIL_")?.to_lowercase();
+    FASTMAIL_TOOLS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|&(_, acts)| acts)
+}
+
+/// The catalog app whose name starts `slug`, for a tool the catalog does not list.
+fn app_of_unlisted(slug: &str) -> Option<&'static CatalogApp> {
+    CATALOG.iter().find(|app| {
+        slug.strip_prefix(&app.slug.to_ascii_uppercase())
+            .is_some_and(|rest| rest.len() > 1 && rest.starts_with('_'))
+    })
+}
+
+/// Whether Beep knows `tool` of `app`, rather than taking it to write.
+fn is_listed(app: &CatalogApp, tool: &ToolSlug) -> bool {
+    app.tools.iter().any(|picked| picked.slug == tool.as_ref())
+        || fastmail_acts(tool.as_ref()).is_some()
+        || app.slug == PROJECT_APP.slug
 }
 
 /// Tools every chat has that only a project chat gates as Project's.
@@ -208,10 +226,10 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
     Some((ToolApp::Catalog(&PROJECT_APP), picked.acts))
 }
 
-/// The catalog app of `tool` and whether a call with `args` acts, for calls outside a session.
-pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
+/// The catalog app of `tool` and whether a call of it acts, for calls outside a session.
+pub(crate) fn call_acts(tool: &str, _args: &Value) -> Option<(&'static CatalogApp, bool)> {
     match lookup(tool)? {
-        (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
+        (ToolApp::Catalog(app), acts) => Some((app, acts.can_act())),
         (ToolApp::Added(_) | ToolApp::Media, _) => None,
     }
 }
@@ -225,12 +243,18 @@ pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval 
     }
 }
 
-/// The arguments a card shows; media calls always show service and model.
+/// What a card shows of a call: a warning when it sends, deletes or is unknown, then its arguments.
+/// Media calls always show service and model.
 fn call_fields(app: &ToolApp, tool: &str, args: &Value) -> Vec<ApprovalField> {
-    match (app, tool.parse::<MediaKind>().ok()) {
-        (ToolApp::Media, Some(kind)) => media::approval_fields(kind, args),
-        _ => fields(args),
+    if let (ToolApp::Media, Some(kind)) = (app, tool.parse::<MediaKind>().ok()) {
+        return media::approval_fields(kind, args);
     }
+
+    let mut shown: Vec<ApprovalField> = warning(app, &ToolSlug::new(tool), args)
+        .into_iter()
+        .collect();
+    shown.extend(fields(args));
+    shown
 }
 
 /// The tools of `app` that can act; every project tool counts.

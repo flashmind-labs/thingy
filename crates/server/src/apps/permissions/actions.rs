@@ -46,7 +46,7 @@ pub(crate) fn actions_since(conversation: &Conversation, since: DateTime<Utc>) -
         .filter(|(_, output)| went_through(output))
         .filter_map(|(call, _)| {
             let (app, acts) = lookup(&call.name)?;
-            acts.on(&call.arguments)
+            acts.can_act()
                 .then(|| describe_action(&app, call, conversation))
         })
         .collect()
