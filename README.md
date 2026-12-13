@@ -1,10 +1,14 @@
 # Beep
 
-A personal assistant with a Rust server and phone and desktop clients. The
-server owns model credentials, prompts, tools, conversations and memory, and
-runs agents with Flashmind. Apps reach it over HTTP. Desktops and
-`beep-node`s form a mesh over iroh with no server; the server never reaches
-a node.
+A personal assistant: a desktop app and the Rust server it talks to. The
+server owns the model key, prompts, tools, chats and memory, and reaches your
+apps (Gmail and others through Composio, Fastmail over MCP, your own MCP
+servers). It reads freely and asks before anything that acts.
+
+The tree still carries the coding environment this was cut from (projects,
+coding agents, machines, the mesh, `beep-node`, the phone builds). The desktop
+hides it and the server refuses it; the sections on nodes and phones below
+describe that code, not the assistant.
 
 ```text
 crates/proto/           Wire types, framing and the iroh client
@@ -52,6 +56,19 @@ cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 chat "Wha
 ```
 
 `just test` runs the server tests against the same Postgres.
+
+## Run the desktop
+
+Needs Node and the Tauri prerequisites for your system. With the server
+running on `127.0.0.1:47122`:
+
+```sh
+just desktop-dev
+```
+
+Choose "Use Beep on this computer" to sign in, then ask from the chat and
+connect apps under Apps. A build reaches another server with `BEEP_SERVER_URL`
+set at build time.
 
 ## Self-hosting
 

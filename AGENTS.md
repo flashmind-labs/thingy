@@ -2,15 +2,23 @@
 
 ## Project
 
-Desktops, phones and `beep-node`s communicate directly over a signed mesh.
-Phones pair over iroh with a desktop's one-use ticket, valid for five minutes.
-Desktop and node membership persists; a paired phone reaches nodes without a
-running desktop. Phones use the desktop controller role for shared projects,
-groups, pins, credentials and settings. Nodes do not connect to `beep-server`.
+Beep is a personal assistant: a desktop app that chats with `beep-server`.
+The server holds the model key, the chats, memory, routines, skills and the
+connected apps (Composio apps such as Gmail, Fastmail over MCP, and custom MCP
+servers). It reads freely and asks before a call that acts; a tool it does not
+know counts as one that acts.
 
-Assistant API keys belong only on the server. Agent and forge credentials may
-be shared with nodes. Assistant, server and live voice features are disabled
-on desktop and phones by `SERVER_ENABLED` and the live voice guards.
+The desktop has `SERVER_ENABLED` and `ASSISTANT_ONLY` on
+(`apps/desktop/src-tauri/src/beep/mod.rs`): the chat is its home and the
+coding pages (projects, agents, machines, terminals, review, research) are
+out of its navigation. Their code, the mesh, `beep-node` and the phone builds
+are still in the tree but are not part of the product; expect them to be
+removed. The server answers their old requests from
+`crates/server/src/api/retired.rs`, and the desktop answers the same ones
+itself without sending them (`Op::retired`). Keep the two in step: a server
+test compares them.
+
+Assistant API keys belong only on the server.
 
 Check the implementation when changing a feature; these notes may lag behind it.
 
