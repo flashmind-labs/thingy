@@ -4,6 +4,7 @@
 
 use crate::{
     agents::work_copy::Copies,
+    beep::ASSISTANT_ONLY,
     beep::identity::{Identity, secret_key},
     beep::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
     beep::sync::Chats,
@@ -11,9 +12,9 @@ use crate::{
     projects::known,
 };
 use beep_proto::{
-    AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform, RemoveDevice,
-    SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe,
-    Transcription,
+    ApiError, AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform,
+    RemoveDevice, SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE,
+    Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
     http::Refusal,
@@ -49,6 +50,23 @@ const MAX_LIVE_CHATS: usize = 200;
 /// server on this Mac.
 fn server_url() -> &'static str {
     option_env!("BEEP_SERVER_URL").unwrap_or("http://127.0.0.1:47122")
+}
+
+/// The assistant-only server's answer to a request it retired (`Op::retired`), given here so
+/// the coding code that stays sends nothing: an empty list or a refusal, as the server would.
+/// `None` for a request the server serves.
+fn retired<R: Call>() -> Option<Result<R::Reply>> {
+    if !ASSISTANT_ONLY {
+        return None;
+    }
+
+    let answer = R::OP.retired()?;
+    Some(answer.reply().ok_or_else(unserved))
+}
+
+/// The refusal for a retired request, which callers read as one the server does not support.
+fn unserved() -> DesktopError {
+    DesktopError::Api(ApiError::bad_request("This app runs the assistant only."))
 }
 
 pub struct Beep {
@@ -490,6 +508,10 @@ impl Beep {
 
     /// `call` for a request that may take longer, such as a clone.
     pub async fn call_within<R: Call>(&self, request: R, limit: Duration) -> Result<R::Reply> {
+        if let Some(answer) = retired::<R>() {
+            return answer;
+        }
+
         let client = self.client().await?;
 
         match timeout(limit, client.call(&request)).await {
@@ -500,6 +522,10 @@ impl Beep {
     }
 
     pub async fn stream<R: Stream>(&self, request: R) -> Result<Replies<R::Reply>> {
+        if ASSISTANT_ONLY && R::OP.retired().is_some() {
+            return Err(unserved());
+        }
+
         let client = self.client().await?;
 
         match client.stream(&request).await {
@@ -514,6 +540,10 @@ impl Beep {
         &self,
         request: R,
     ) -> Result<(Uplink<R::Up>, Replies<R::Reply>)> {
+        if ASSISTANT_ONLY && R::OP.retired().is_some() {
+            return Err(unserved());
+        }
+
         let client = self.client().await?;
 
         match client.duplex(&request).await {

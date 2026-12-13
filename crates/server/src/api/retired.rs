@@ -160,12 +160,19 @@ pub(super) fn refused<T>() -> Reply<T> {
     ))
 }
 
+/// Logs a retired request by name, to show which ones an app still sends.
+fn asked<R>() {
+    log::debug!("retired request: {}", std::any::type_name::<R>());
+}
+
 async fn machine<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    asked::<R>();
     refused()
 }
 
 /// Refuses what this server no longer does: it runs the assistant only.
 async fn gone<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    asked::<R>();
     Err(ApiError::bad_request(
         "This server runs the assistant only: projects, research and coding agents are not available.",
     ))
@@ -175,6 +182,7 @@ async fn empty<R: Call>(_: Cx, _: R) -> Reply<R::Reply>
 where
     R::Reply: Default,
 {
+    asked::<R>();
     Ok(R::Reply::default())
 }
 
@@ -224,3 +232,7 @@ async fn attach_terminal(
     .await?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/api_retired.rs"]
+mod tests;

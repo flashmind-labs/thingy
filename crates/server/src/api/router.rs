@@ -159,6 +159,12 @@ impl Router {
         })
     }
 
+    /// The requests routed so far.
+    #[cfg(test)]
+    pub(super) fn ops(&self) -> impl Iterator<Item = Op> + '_ {
+        self.routes.keys().copied()
+    }
+
     fn route(
         mut self,
         op: Op,

@@ -4,7 +4,7 @@
 //! that, on every launch, the API keys an older desktop put in the mesh are removed.
 
 use crate::{
-    beep::{Beep, state::LinkState},
+    beep::{ASSISTANT_ONLY, Beep, state::LinkState},
     center::home_sessions::HOME_CHANGED,
     error::DesktopError,
     fleet::Fleet,
@@ -116,7 +116,8 @@ async fn run(app: AppHandle) {
         Err(e) => log::warn!("API keys not removed from the mesh: {e}"),
     }
 
-    if !beep.has_server() || beep.link_state() != LinkState::Linked {
+    // The assistant-only server holds no projects or settings to move.
+    if ASSISTANT_ONLY || !beep.has_server() || beep.link_state() != LinkState::Linked {
         return;
     }
 
