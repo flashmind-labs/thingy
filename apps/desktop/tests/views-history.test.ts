@@ -38,7 +38,7 @@ const stubs = new Map(Object.entries({
   "research/page.ts": page("export const researchView = v('research'); export const ResearchList = () => null;"),
   "research/open.ts": page("export const researchOpenView = v('researchopen'); export const ResearchOpenPage = () => null;"),
   "terminals/view.ts": page("export const terminalsView = v('terminals'); export const TerminalsPage = () => null;"),
-  "settings/subscription.ts": "export const viewHidden = () => false;",
+  "settings/subscription.ts": "export const viewHidden = () => false; export const codingView = () => false; export const assistantHome = () => null;",
   "bar/core.ts": "export const S = { server: false, view: null, session: null }; export const G = { id: null };",
   "center/mobile.ts": "export const syncMobile = () => {}; export const canGoBack = () => false;",
   // The window's tree without the router.

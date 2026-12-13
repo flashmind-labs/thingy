@@ -17,15 +17,23 @@ test("a section title keeps all its rows", () => {
 });
 
 test("rows for features that are off are left out", () => {
-  const off = visibleShortcuts({ server: false, live: false });
+  const off = visibleShortcuts({ server: false, live: false, coding: true });
   const all = off.flatMap(s => s.rows.map(r => r.does));
   assert.ok(!all.includes("Memories") && !all.includes("Talk while held"));
   assert.ok(!off.some(s => s.title === "Lists"));
-  assert.ok(visibleShortcuts({ server: true, live: true }).some(s => s.title === "Lists"));
+  assert.ok(visibleShortcuts({ server: true, live: true, coding: true }).some(s => s.title === "Lists"));
 });
 
 test("zoom is under General", () => {
   const general = SHORTCUTS.find(s => s.title === "General")!;
   assert.deepEqual(general.rows.map(r => [r.keys, r.does]), [["⌘= ⌘-", "Zoom in, out"], ["⌘0", "Actual size"]]);
   assert.deepEqual(rows("zoom"), ["Zoom in, out", "Zoom the pane"]);
+});
+
+test("the assistant alone lists no coding shortcuts", () => {
+  const shown = visibleShortcuts({ server: true, live: false, coding: false });
+  const all = shown.flatMap(s => s.rows.map(r => r.does));
+  assert.ok(all.includes("Memories") && all.includes("Search"));
+  assert.ok(!all.includes("New agent session") && !all.includes("Research"));
+  for (const title of ["Projects", "Agent session", "Side pane", "Terminals", "Review"]) assert.ok(!shown.some(s => s.title === title), title);
 });

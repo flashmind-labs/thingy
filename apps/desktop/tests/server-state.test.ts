@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ACTION_LABEL, linkChip, serverKind, serverView, SIGN_OUT_ASK, signedOutFooter } from "../src/settings/server-state.ts";
+import { ACTION_LABEL, assistantFooter, linkChip, serverKind, serverView, SIGN_OUT_ASK, signedOutFooter } from "../src/settings/server-state.ts";
 import { firstRunDue } from "../src/settings/subscription.ts";
 import { pageLabel } from "../src/settings/settings-nav.ts";
 
@@ -83,4 +83,10 @@ test("the sidebar footer leads to Sign in only while signed out", () => {
 test("a Mac signed out never gets the first-run window", () => {
   assert.equal(firstRunDue(false, null, true), false);
   assert.equal(firstRunDue(false, null, false), true);
+});
+
+test("the assistant's sidebar footer says whether it is signed in", () => {
+  assert.deepEqual(assistantFooter("linked"), { text: "Signed in", dot: "on", action: null });
+  assert.deepEqual(assistantFooter("unlinked"), { text: "Not signed in", dot: "off", action: "signin" });
+  assert.deepEqual(assistantFooter("revoked"), { text: "Removed", dot: "bad", action: null });
 });

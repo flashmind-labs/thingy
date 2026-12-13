@@ -72,3 +72,13 @@ export function linkChip(server: boolean, link: "unlinked" | "linked" | "revoked
 export function signedOutFooter(server: boolean, signedOut: boolean): { text: string; action: string } | null {
   return server && signedOut ? { text: "Signed out", action: "Sign in" } : null;
 }
+
+/// The window sidebar's footer in the assistant alone, which has no machines to count: whether
+/// this app is signed in, and the button that leads to Sign in when it is not.
+export function assistantFooter(link: "unlinked" | "linked" | "revoked"): { text: string; dot: "on" | "off" | "bad"; action: "signin" | null } {
+  switch (link) {
+    case "linked": return { text: "Signed in", dot: "on", action: null };
+    case "revoked": return { text: "Removed", dot: "bad", action: null };
+    case "unlinked": return { text: "Not signed in", dot: "off", action: "signin" };
+  }
+}

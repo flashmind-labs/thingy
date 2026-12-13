@@ -21,7 +21,7 @@ import { ResearchOpenPage, researchOpenView } from "../research/open.ts";
 import { TerminalsPage, terminalsView } from "../terminals/view.ts";
 import { windowHistory } from "./window-router.ts";
 import { PageTiming, pageName } from "./page-timing.ts";
-import { viewHidden } from "../settings/subscription.ts";
+import { assistantHome, codingView, viewHidden } from "../settings/subscription.ts";
 import { G, S } from "../bar/core.ts";
 import { canGoBack, syncMobile } from "./mobile.ts";
 import { placeWindowParts } from "./window-root.ts";
@@ -199,6 +199,10 @@ export function go(...[name, arg]: NavigationArgs): boolean {
 export function goTo(target: Location): boolean {
   const page = withReturnTarget(target, currentLocation());
   const { view: name, arg } = page;
+
+  // The assistant alone has the chat as its home, and no coding pages: both land on a new
+  // chat, or on signing in.
+  if (S.assistantOnly && (name === "home" || codingView(name, arg))) return goTo({ view: "pane", arg: assistantHome(S.link) });
 
   // A link to a page only a subscription has lands on Home, and a new or old chat on the
   // agent's start form.

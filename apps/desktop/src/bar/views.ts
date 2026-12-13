@@ -26,6 +26,7 @@ export interface Status {
   signed_out: boolean;
   server: boolean;
   live: boolean;
+  assistant_only: boolean;
 }
 
 export async function refreshStatus() {
@@ -34,6 +35,7 @@ export async function refreshStatus() {
   S.signedOut = st.signed_out;
   S.server = st.server;
   S.live = st.live;
+  S.assistantOnly = st.assistant_only;
   // The bar's chat is not the window's.
   if (S.session === null && !PANE) S.session = st.session;
   return st;
@@ -66,7 +68,8 @@ export async function show(view: string | null) {
   // With no server there is no link screen either.
   if (!S.server && S.link === "unlinked") return renderWaiting();
   if (view === "link") return S.link === "linked" ? renderChat() : renderLink();
-  if (S.link === "unlinked") return renderWaiting();
+  // The assistant alone has no waiting sessions to show: an app with no account signs in.
+  if (S.link === "unlinked") return S.assistantOnly ? renderLink() : renderWaiting();
   if (view && Object.hasOwn(NAMED, view)) return NAMED[view]();
   // Back from the browser: look again at what is connected.
   if (S.view === "apps") return loadApps();

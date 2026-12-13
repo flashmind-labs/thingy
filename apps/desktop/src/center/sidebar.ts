@@ -26,7 +26,7 @@ import { ALL } from "../terminals/terminals.ts";
 import { runningChats, sideThreads } from "./sidechats.ts";
 import { withoutResearch } from "../research/research-list.ts";
 import { RESEARCHES } from "../research/researches.ts";
-import { type ChatItem, type ProjectPin, type SideChat, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
+import { type ChatItem, type ProjectPin, type SideChat, state, type GroupSlot, type SidebarGroup, type ViewName, groups } from "./state.ts";
 import { stuck, problem, draw, jump } from "./home.ts";
 import { allTerms } from "../terminals/view.ts";
 import { currentLocation, go, drawTop, openResearch } from "./views.ts";
@@ -38,8 +38,8 @@ import type { ProjectWindowProps } from "../project/projectwindow.ts";
 import { drawProjects } from "../project/page.ts";
 import { refresh } from "./refresh.ts";
 import { threadChats } from "./threadcard.ts";
-import { beepViews, groupShown } from "../settings/subscription.ts";
-import { signedOutFooter } from "../settings/server-state.ts";
+import { assistantGroup, beepViews, groupShown } from "../settings/subscription.ts";
+import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
 import { openSettings } from "../settings/sheet.ts";
 import { IC } from "../ui/icons.tsx";
 import { syncProjects, syncConflicts } from "../project/syncpage.ts";
@@ -88,19 +88,19 @@ export function paneOn(): { view: View | null; session: string | null; group: st
 
 export function drawSide() {
   const home = state.home, location = currentLocation()?.view;
+  const assistant = S.assistantOnly, on = paneOn();
   const links: SideLink[] = [
     { svg: IC.find, label: "Search", count: 0, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
-    { svg: IC.home, label: "Home", count: home?.needs_you.length ?? 0, current: location === "home", hot: true, open: () => go("home") },
+    // The assistant alone has the chat as its home.
+    assistant ? { svg: IC.chat, label: S.link === "linked" ? "New chat" : "Sign in", count: 0, current: S.link === "linked" && on.view === "chat" && on.session === null, open: () => go("home") }
+      : { svg: IC.home, label: "Home", count: home?.needs_you.length ?? 0, current: location === "home", hot: true, open: () => go("home") },
   ];
-  // The board has every session; the list keeps its own page of them.
-  if (home?.running && frontLayout("home") === "list") links.push({ svg: IC.run, label: "Running", count: visibleRunning(home.running).length, current: paneOn().view === "agents", open: () => go("pane", "agents") });
-  const terms = allTerms.list(ALL);
-  if (home?.machines && terms) links.push({ svg: IC.term, label: "Terminals", count: terms.length, current: location === "terminals", open: () => go("terminals") });
-  if (syncProjects().length) links.push({ svg: IC.sync, label: "Sync", count: syncConflicts(), current: location === "sync", hot: true, open: () => go("sync") });
-  if (home?.coming_up) links.push({ svg: IC.cal, label: "Coming up", count: home.coming_up.length, open: () => jump("sec-coming") });
+  if (!assistant) codingLinks(links, home, location);
   const side: ReactNode[] = [];
 
   for (const [name, g] of [...groups].sort((a, b) => a[1].order - b[1].order)) {
+    if (assistant && !assistantGroup(name)) continue;
+
     // Rows that fill in once the server answers, never an empty sidebar.
     if (name === "chats" && g.items == null && !home && groupShown("chats", state.subscribed)) {
       side.push(createElement("div", { className: "cc-grp", key: name }, createElement("h3", null, "Chats"), ...[70, 55, 62].map((width, index) => createElement("div", { className: "cc-skel", style: { width: `${width}%` }, key: index }))));
@@ -109,13 +109,25 @@ export function drawSide() {
   }
 
   const host = windowHost("side");
-  placeWindowParts({ sidebar: createElement(SidebarShell, { host, phone: onPhone(), links, groups: side, footer: footer(home?.machines), signIn: () => openSettings("devices"), addMachine: openAddMachine }) });
+  const signIn = () => { if (assistant && !S.signedOut) go("home"); else openSettings("devices"); };
+  placeWindowParts({ sidebar: createElement(SidebarShell, { host, phone: onPhone(), links, groups: side, footer: footer(home?.machines), signIn, addMachine: openAddMachine }) });
   if (currentLocation()?.view === "pane") drawTop();
+}
+
+/// The links to the coding pages: what runs, the terminals, sync and what comes up.
+function codingLinks(links: SideLink[], home: HomeView | null, location: ViewName | undefined) {
+  // The board has every session; the list keeps its own page of them.
+  if (home?.running && frontLayout("home") === "list") links.push({ svg: IC.run, label: "Running", count: visibleRunning(home.running).length, current: paneOn().view === "agents", open: () => go("pane", "agents") });
+  const terms = allTerms.list(ALL);
+  if (home?.machines && terms) links.push({ svg: IC.term, label: "Terminals", count: terms.length, current: location === "terminals", open: () => go("terminals") });
+  if (syncProjects().length) links.push({ svg: IC.sync, label: "Sync", count: syncConflicts(), current: location === "sync", hot: true, open: () => go("sync") });
+  if (home?.coming_up) links.push({ svg: IC.cal, label: "Coming up", count: home.coming_up.length, open: () => jump("sec-coming") });
 }
 
 function footer(machines: MachineCard[] | null | undefined): SideFooter {
   const out = signedOutFooter(S.server, S.signedOut);
   if (out) return { dot: "off", text: out.text, action: "signin" };
+  if (S.assistantOnly) return assistantFooter(S.link);
   const action = machines ? "add" : null;
   const p = problem();
   if (p) return { dot: p.kind === "unlinked" || p.kind === "noserver" ? "off" : "bad", text: p.kind === "unlinked" ? "Not linked" : p.kind === "noserver" ? "No server" : p.kind === "revoked" ? "Removed" : "Refused", action };
@@ -368,7 +380,7 @@ registerSidebarGroup<SideChat>("pinned", {
   title: "Pinned",
   async load() {
     const chats = state.subscribed ? splitPinned(await fetchChats(), SIDE_CHATS).pinned : [];
-    return [...chats, ...pinnedProjects()];
+    return S.assistantOnly ? chats : [...chats, ...pinnedProjects()];
   },
   render: chatReact,
   key: c => `${c.kind}:${c.id}`,
@@ -397,6 +409,8 @@ registerSidebarGroup("views", {
   load: async () => beepViews([
     { view: "memories" as const, label: "Memories", svg: IC.mem },
     { view: "routines" as const, label: "Routines", svg: IC.loop },
+    // Skills and Apps are in the sidebar where they are the app's own pages.
+    ...(S.assistantOnly ? [{ view: "skills" as const, label: "Skills", svg: IC.doc }, { view: "apps" as const, label: "Apps", svg: IC.plus }] : []),
     { view: "settings" as const, label: "Settings", svg: IC.gear },
   ], state.subscribed),
   key: v => v.view,

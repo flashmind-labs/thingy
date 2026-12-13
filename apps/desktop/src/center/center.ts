@@ -30,6 +30,8 @@ import { windowCommand } from "../ui/windowkeys.ts";
 import { RESEARCHES } from "../research/researches.ts";
 import { state, pagesAccount, keepPagesFile } from "./state.ts";
 import { dismissedUpdates, draw, homeTab, jump } from "./home.ts";
+import type { LinkState, View } from "../bar/core.ts";
+import type { Status } from "../bar/views.ts";
 import { currentLocation, windowProject, toMain, go, goHistory, setWindowProject, openResearch, goTo } from "./views.ts";
 import { reloadGroup, paneOn, reloadChats, openProjects, openProjectWindow, addProject } from "./sidebar.ts";
 import "../research/page.ts";
@@ -125,7 +127,7 @@ document.addEventListener("keydown", e => {
     case "palette": return openPalette();
     case "settings": return openSettings();
     case "shortcuts": return toggleShortcuts();
-    case "research": return go("research");
+    case "research": return S.assistantOnly ? undefined : go("research");
     case "pane": return go("pane", command.view);
     case "new-agent":
       if (currentLocation()?.view === "terminals" && isNewKey(e) && allTerms.newLikeOpen()) return;
@@ -261,11 +263,14 @@ async function showCached() {
   const [cached, mac, link] = await Promise.all([
     invoke<CachedViews | null>("center_cached").catch(e => { console.warn("kept views:", e); return null; }),
     invoke<MacControl>("mac_control").catch(() => null),
-    invoke<{ link: string; signed_out: boolean; server: boolean }>("status").catch(() => null),
+    invoke<Status>("status").catch(() => null),
   ]);
   state.subscribed = link?.link === "linked";
+  if (link) S.link = link.link;
   S.signedOut = link?.signed_out ?? false;
   S.server = link?.server ?? false;
+  S.assistantOnly = link?.assistant_only ?? false;
+  reloadGroup("views");
   drawHomeComposer();
   const home = seed(state, cached, dismissedUpdates);
   state.mac ??= mac;
@@ -280,15 +285,22 @@ async function showCached() {
   reloadGroup("machines");
 }
 
+/// Pane views that sign this app in.
+const SIGN_IN_VIEWS = new Set<View>(["link", "login", "starting", "joincode", "joining"]);
+
 // Signing in or out changes what the window shows.
-listen<string>("link-state", e => {
+listen<LinkState>("link-state", e => {
+  S.link = e.payload;
   const now = e.payload === "linked";
   if (now === state.subscribed) return;
   state.subscribed = now;
   for (const name of ["pinned", "chats", "views", "research"]) reloadGroup(name);
 
-  if (now) loadAgents();
-  else {
+  if (now) {
+    loadAgents();
+    // Signed in from the page that signs in: the assistant's home is the chat now.
+    if (S.assistantOnly && SIGN_IN_VIEWS.has(paneOn().view ?? "chat")) go("home");
+  } else {
     state.agents = null;
     // Signed out on a page that is only there with a subscription: Home.
     const on = paneOn();
@@ -306,7 +318,8 @@ const opening = readOpening();
 void pairing().then(async () => {
   void refresh();
   const [, , open] = await Promise.all([invoke("new_chat").catch(() => {}), showCached(), opening]);
-  if (!onPhone()) void firstRun(state.subscribed, S.signedOut);
+  // The first-run window is about machines; the assistant alone starts on its sign-in page.
+  if (!onPhone() && !S.assistantOnly) void firstRun(state.subscribed, S.signedOut);
   start(open);
   if (state.subscribed) loadAgents();
 });

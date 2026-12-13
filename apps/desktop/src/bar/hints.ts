@@ -42,14 +42,14 @@ export function chatHints() {
 
   const editQueued: Hint[] = queued.get(S.session)?.list.length ? [["↑", "edit queued"]] : [];
   if (e?.run) return make([[ICON.ret, "queue"], ...editQueued, ["⌘.", "stop"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (queued.get(S.session)?.held) return make([[`⌘${ICON.ret}`, "send queued"], ...editQueued, ["⌘N", "new agent"], ["⌘K", "chats"], ["esc", "to hide"]]);
+  if (queued.get(S.session)?.held) return make([[`⌘${ICON.ret}`, "send queued"], ...editQueued, newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
   if (attachedCount()) return make([[ICON.ret, "send"], ["⌘V", "paste"], ["⌫", "remove last"], ["esc", "to hide"]]);
   const typed = chatAsk.current?.value;
   if (typed?.includes("\n")) return make([[ICON.ret, "send"], [`⇧${ICON.ret}`, "new line"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (typed?.trim()) return make([[ICON.ret, "ask"], ...(S.link === "linked" ? [["⌘R", "research"] as Hint] : []), ["esc", "to hide"]]);
-  if (PANE) return make([["⌘K", "search"], ["⌘N", "new agent"], [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
-  if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], ["⌘N", "new agent"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  return make([["⌘N", "new agent"], ["⌘K", "chats"], ...(S.live ? [["tap ⌥", "live"], ["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  if (typed?.trim()) return make([[ICON.ret, "ask"], ...(S.link === "linked" && !S.assistantOnly ? [["⌘R", "research"] as Hint] : []), ["esc", "to hide"]]);
+  if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
+  if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
+  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["tap ⌥", "live"], ["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "beep.knowsHotkey";
@@ -65,6 +65,9 @@ export function runHint(action: HintAction) {
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
   }
 }
+
+/// What ⌘N starts: a chat in the assistant alone, else an agent session.
+function newHint(): Hint { return ["⌘N", S.assistantOnly ? "new chat" : "new agent"]; }
 
 export function refreshHints() {
   if (S.view === "chat" && bar.querySelector(".dhints")) drawQueue();

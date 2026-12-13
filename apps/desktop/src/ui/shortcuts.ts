@@ -1,27 +1,31 @@
 // Every keyboard shortcut of the app, by where it works. The Keyboard shortcuts
 // sheet (⌘/ and Settings) draws this list and nothing else does.
 
-/// What a row needs to be shown: the Beep server, or live mode. Rows whose
+/// What a row needs to be shown: the Beep server, live mode, or the coding pages. Rows whose
 /// feature is off are left out.
-export type Needs = "server" | "live";
+export type Needs = "server" | "live" | "coding";
 
 /// One shortcut: its key caps ("/" between alternatives, a space between keys
 /// pressed in turn) and what it does.
 export interface Shortcut {
   keys: string;
   does: string;
-  needs?: Needs;
+  needs?: Needs | readonly Needs[];
 }
 
 export interface ShortcutSection {
   title: string;
+  /// What every row of the section needs, besides its own.
+  needs?: Needs;
   rows: readonly Shortcut[];
 }
 
-/// What is on: the server rows show when `server`, the live rows when `live`.
+/// What is on: the server rows show when `server`, the live rows when `live` and the coding
+/// rows when `coding`.
 export interface Features {
   server: boolean;
   live: boolean;
+  coding: boolean;
 }
 
 export const SHORTCUTS: readonly ShortcutSection[] = [
@@ -41,7 +45,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌥⇧Tab", does: "Previous active conversation" },
     { keys: "⌘,", does: "Settings" },
     { keys: "⌘/", does: "Keyboard shortcuts" },
-    { keys: "⌘N", does: "New agent session" },
+    { keys: "⌘N", does: "New agent session", needs: "coding" },
     { keys: "⌘[", does: "Back" },
     { keys: "⌘]", does: "Forward" },
     { keys: "⌘W", does: "Close tab, else hide" },
@@ -49,9 +53,9 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘M", does: "Memories", needs: "server" },
     { keys: "⌘J", does: "Routines", needs: "server" },
     { keys: "⌘L", does: "Skills", needs: "server" },
-    { keys: "⌘R", does: "Research", needs: "server" },
+    { keys: "⌘R", does: "Research", needs: ["server", "coding"] },
   ] },
-  { title: "Projects", rows: [
+  { title: "Projects", needs: "coding", rows: [
     { keys: "⇧⌘N", does: "Open project in a window" },
     { keys: "⌘F", does: "Search projects, on the Projects page" },
     { keys: "⌘T", does: "New terminal in the project" },
@@ -64,7 +68,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⇧↩", does: "Previous match, in the search field" },
     { keys: "esc", does: "Close search" },
   ] },
-  { title: "Agent session", rows: [
+  { title: "Agent session", needs: "coding", rows: [
     { keys: "↩", does: "Send, or steer a running turn" },
     { keys: "⇧↩", does: "New line" },
     { keys: "⇧tab", does: "Change mode" },
@@ -80,7 +84,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "home / ⌘↑", does: "Top of the log" },
     { keys: "end / ⌘↓", does: "End of the log" },
   ] },
-  { title: "Side pane", rows: [
+  { title: "Side pane", needs: "coding", rows: [
     { keys: "⌘1", does: "Focus chat" },
     { keys: "⌘2", does: "Files" },
     { keys: "⌘3", does: "Changes" },
@@ -91,7 +95,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌃⇧tab", does: "Previous tab" },
     { keys: "esc", does: "Terminal back to the input" },
   ] },
-  { title: "Terminals", rows: [
+  { title: "Terminals", needs: "coding", rows: [
     { keys: "Shift+Esc", does: "Focus the selected terminal on the Terminals page" },
     { keys: "⌘N", does: "New terminal like this one" },
     { keys: "⌃`", does: "New terminal in the session folder" },
@@ -103,7 +107,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘⌫", does: "Delete to line start" },
     { keys: "⌥⌦", does: "Delete next word" },
   ] },
-  { title: "Review", rows: [
+  { title: "Review", needs: "coding", rows: [
     { keys: "j", does: "Next file" },
     { keys: "k", does: "Previous file" },
     { keys: "x", does: "Fold the file" },
@@ -134,7 +138,8 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
 /// The sections whose features are on; a section left with no rows goes.
 export function visibleShortcuts(on: Features, sections: readonly ShortcutSection[] = SHORTCUTS): ShortcutSection[] {
   return sections
-    .map(s => ({ title: s.title, rows: s.rows.filter(r => !r.needs || on[r.needs]) }))
+    .filter(s => !s.needs || on[s.needs])
+    .map(s => ({ title: s.title, rows: s.rows.filter(r => [r.needs ?? []].flat().every(need => on[need])) }))
     .filter(s => s.rows.length);
 }
 

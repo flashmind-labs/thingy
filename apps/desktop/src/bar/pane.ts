@@ -68,6 +68,7 @@ async function refreshPaneStatus() {
   S.link = st.link;
   S.signedOut = st.signed_out;
   S.server = st.server;
+  S.assistantOnly = st.assistant_only;
   const researches = loadResearches();
   if (S.link === "linked") {
     loadModels();

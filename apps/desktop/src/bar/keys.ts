@@ -10,7 +10,7 @@ import { agentBack, agentKeys } from "../agents/agents.ts";
 import { A, addServer, cancelServerAdd, drawMcpTools, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
-import { openInWindow, renderChat, toWindow } from "../chat/chat.ts";
+import { newChat, openInWindow, renderChat, toWindow } from "../chat/chat.ts";
 import { popQueued, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
@@ -189,7 +189,7 @@ document.addEventListener("keydown", e => {
   if (agentKeys(e, cmd) || waitingKeys(e, cmd)) return;
   const key = e.key.toLowerCase();
 
-  if (cmd && e.shiftKey && key === "a" && S.link !== "revoked") {
+  if (cmd && e.shiftKey && key === "a" && S.link !== "revoked" && !S.assistantOnly) {
     e.preventDefault();
     return renderAgentNew(S.view === "chat" ? chatAsk.current?.value.trim() ?? "" : "", S.view === "agents" ? "agents" : "chat");
   }
@@ -203,10 +203,11 @@ document.addEventListener("keydown", e => {
   if (cmd && key === "m") { e.preventDefault(); return linked ? toWindow("memories") : renderMemories(); }
   if (cmd && key === "j") { e.preventDefault(); return linked ? toWindow("routines") : renderRoutines(); }
   if (cmd && key === "l") { e.preventDefault(); return linked ? toWindow("skills") : renderSkills(); }
-  if (cmd && key === "r" && S.view !== "chats" && S.link === "linked") { e.preventDefault(); return researchShortcut(); }
+  if (cmd && key === "r" && S.view !== "chats" && S.link === "linked" && !S.assistantOnly) { e.preventDefault(); return researchShortcut(); }
   if (cmd && e.key === "Enter" && S.view === "rnew") { e.preventDefault(); return createRoutine(); }
   if (cmd && key === "n" && S.view === "routines") { e.preventDefault(); return renderRoutineNew(); }
   // The window picks the agent's start: the project's while one of its sessions shows.
+  if (cmd && key === "n" && S.assistantOnly && !windowHooks) { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
   if (cmd && key === "n") { e.preventDefault(); return windowHooks ? windowHooks.newAgent() : renderAgentNew("", S.view === "waiting" ? "waiting" : "chat"); }
   if (cmd && key === "e" && S.view === "routines" && R.list.length) { e.preventDefault(); return routineAction("edit"); }
   if (cmd && key === "g" && S.view === "routines") { e.preventDefault(); return renderGrants(); }

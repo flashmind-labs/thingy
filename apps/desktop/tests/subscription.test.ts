@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { beepViews, firstRunDue, groupShown, keyHidden, signInWay, viewHidden } from "../src/settings/subscription.ts";
+import { assistantGroup, assistantHome, assistantSetting, beepViews, codingView, firstRunDue, groupShown, keyHidden, signInWay, viewHidden } from "../src/settings/subscription.ts";
 
 test("no_server_hides_assistant_pages", () => {
   for (const name of ["chats", "research"]) {
@@ -57,4 +57,30 @@ test("the first-run window shows once, with no subscription", () => {
   assert.equal(firstRunDue(false, null), true);
   assert.equal(firstRunDue(false, "1"), false);
   assert.equal(firstRunDue(true, null), false);
+});
+
+test("the assistant alone leaves the coding pages out and keeps its own", () => {
+  for (const name of ["projects", "providers", "research", "researchopen", "sync", "instructions", "terminals"] as const) assert.equal(codingView(name, null), true, name);
+  for (const page of ["agents", "machines"]) assert.equal(codingView("pane", page), true, page);
+  assert.equal(codingView("pane", { agentnew: { prompt: "" } }), true);
+  assert.equal(codingView("pane", { draft: { project: "example/widget", machine: null } }), true);
+
+  assert.equal(codingView("home", null), false);
+  for (const page of ["chats", "memories", "routines", "skills", "apps", "settings", "link", "revoked"]) assert.equal(codingView("pane", page), false, page);
+  assert.equal(codingView("pane", { chat: { session: null } }), false);
+  assert.equal(codingView("pane", { group: { id: "g" } }), false);
+  assert.equal(codingView("pane", null), false);
+});
+
+test("the assistant's home is a new chat once signed in, else the page that signs in", () => {
+  assert.deepEqual(assistantHome("linked"), { chat: { session: null } });
+  assert.equal(assistantHome("unlinked"), "link");
+  assert.equal(assistantHome("revoked"), "revoked");
+});
+
+test("the assistant alone shows its sidebar groups and settings, not the coding ones", () => {
+  for (const name of ["projects", "machines", "research"]) assert.equal(assistantGroup(name), false, name);
+  for (const name of ["pinned", "chats", "views"]) assert.equal(assistantGroup(name), true, name);
+  for (const page of ["machines", "agents", "creds", "instr"]) assert.equal(assistantSetting(page), false, page);
+  for (const page of ["general", "appearance", "models", "apps", "mac", "devices"]) assert.equal(assistantSetting(page), true, page);
 });

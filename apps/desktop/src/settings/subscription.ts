@@ -1,6 +1,8 @@
 // What a Mac with no subscription shows. Machines, projects, terminals and coding agents work
 // over the mesh; the assistant needs the subscription, so what is for it is left out.
 
+import type { LinkState } from "../bar/core.ts";
+import type { PanePage } from "../bar/pane.ts";
 import type { ViewName } from "../center/state.ts";
 
 /// Why to subscribe, as Settings says it.
@@ -55,4 +57,45 @@ export function viewHidden(name: ViewName, arg: unknown, subscribed: boolean, se
 /// Mac signed out has an account, so it never asks.
 export function firstRunDue(subscribed: boolean, kept: string | null, signedOut = false) {
   return !subscribed && !signedOut && kept === null;
+}
+
+/// Window views that are the coding environment's: projects, agents, machines, terminals,
+/// review and research.
+const CODING_VIEWS: readonly ViewName[] = ["projects", "providers", "research", "researchopen", "sync", "instructions", "terminals"];
+
+/// Pane pages and targets that are the coding environment's.
+const CODING_PAGES = ["agents", "machines", "research"];
+const CODING_TARGETS = ["agent", "draft", "agentnew"];
+
+/// Whether window view `name` with `arg` is a coding page, which the assistant alone leaves out.
+export function codingView(name: ViewName, arg: unknown) {
+  if (CODING_VIEWS.includes(name)) return true;
+  if (name !== "pane") return false;
+  if (typeof arg === "string") return CODING_PAGES.includes(arg);
+  return typeof arg === "object" && arg !== null && CODING_TARGETS.some(key => key in arg);
+}
+
+/// The home of the assistant alone: a new chat once signed in, else the page that signs in.
+export function assistantHome(link: LinkState): PanePage | { chat: { session: null } } {
+  switch (link) {
+    case "linked": return { chat: { session: null } };
+    case "revoked": return "revoked";
+    case "unlinked": return "link";
+  }
+}
+
+/// Sidebar groups that are the coding environment's.
+const CODING_GROUPS = ["projects", "machines", "research"];
+
+/// Whether sidebar group `name` shows in the assistant alone.
+export function assistantGroup(name: string) {
+  return !CODING_GROUPS.includes(name);
+}
+
+/// Settings sections that are the coding environment's.
+const CODING_SETTINGS = ["machines", "agents", "creds", "instr"];
+
+/// Whether Settings section `page` shows in the assistant alone.
+export function assistantSetting(page: string) {
+  return !CODING_SETTINGS.includes(page);
 }

@@ -23,6 +23,7 @@ import { back, CODING_AGENTS, fitPath, isPage, openSub, pageLabel, recallPath, r
 import { canPickModel, type Models, type Thinking, MODELS } from "./model.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
+import { assistantSetting } from "./subscription.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
@@ -365,11 +366,13 @@ function settingsSections(mac: MacControl | null, linked: boolean, sheet: boolea
     : createElement(AgentSettingsSection, { key: "agents", linked,
       bar: sheet ? null : localView("agent-bar"), accounts: linked ? agentAccountsContent() : null, overview: sheet ? localView("agent-overview") : null })];
   const computer: [SettingsPage, ReactElement][] = mac && !onPhone() ? [["mac", sec("mac", "This computer")]] : [];
-  if (!linked) return [...out, ...computer, machines, agents, creds, instr, ...(S.server ? [["devices", sec("devices", "Beep server")] as [SettingsPage, ReactElement]] : [])];
+  // The assistant alone leaves the coding sections out.
+  const shown = (sections: [SettingsPage, ReactElement][]) => S.assistantOnly ? sections.filter(([page]) => assistantSetting(page)) : sections;
+  if (!linked) return shown([...out, ...computer, machines, agents, creds, instr, ...(S.server ? [["devices", sec("devices", "Beep server")] as [SettingsPage, ReactElement]] : [])]);
   if (!MODELS.info || canPickModel()) out.push(["models", sec("models", "Models")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
   out.push(...computer, machines, agents, creds, instr, ["devices", sec("devices", "Beep server")]);
-  return out;
+  return shown(out);
 }
 
 /// What a subpage is called in the breadcrumb and the left pane.
@@ -435,7 +438,7 @@ function localView(kind: LocalView): ReactNode {
   const local = SET.local;
   switch (kind) {
     case "general": return local ? createElement(GeneralView, {
-      settings: local.set, phone: onPhone(), server: S.server, busy: generalPending,
+      settings: local.set, phone: onPhone(), server: S.server, coding: !S.assistantOnly, busy: generalPending,
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
