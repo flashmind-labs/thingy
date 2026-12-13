@@ -2,22 +2,20 @@ use anyhow::{Context, Result, bail, ensure};
 use beep_server::{
     config::load_secret_key,
     protocol::{
-        AppEvent, CreateNodeToken, GetEvents, GetNodeToken, Health, ListCrons, ListMemories,
-        ListProjectSync, ListSessions, SetProjectSync, SyncStatus, client::Client,
+        AppEvent, Chat, GetEvents, Health, ListApps, ListCrons, ListMemories, ListSessions,
+        RunEvent, client::Client,
     },
 };
 use std::{fmt::Debug, path::Path, time::Duration};
+use uuid::Uuid;
 
 const USAGE: &str =
     "usage: beep-probe SERVER_URL COMMAND [ARGS]; key file from BEEP_IDENTITY, made if missing
 
 commands:
-  health | sessions | memories | crons | notifications
+  health | sessions | memories | crons | apps | notifications
   events RUN_ID
-  token NAME                        a setup token for `beep-node setup`
-  token-machine TOKEN               the machine id that claimed TOKEN, or nothing
-  sync-on PROJECT MACHINE_ID FOLDER turn on PROJECT's sync on a machine
-  sync-status PROJECT               one line per machine: id status files pending conflicts error";
+  chat MESSAGE                      one turn in a new chat; prints the reply and its tool calls";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -33,6 +31,7 @@ async fn main() -> Result<()> {
         ("sessions", []) => show(c.call(&ListSessions {}).await?),
         ("memories", []) => show(c.call(&ListMemories {}).await?),
         ("crons", []) => show(c.call(&ListCrons {}).await?),
+        ("apps", []) => show(c.call(&ListApps {}).await?),
         ("notifications", []) => {
             let mut events = c.events(None).await?;
 
@@ -54,69 +53,40 @@ async fn main() -> Result<()> {
                 println!("{} {:?}", event.seq, event.event);
             }
         }
-        ("token", [name]) => {
-            let made = c
-                .call(&CreateNodeToken {
-                    name: Some((*name).to_owned()),
-                })
-                .await?;
-            println!("{}", made.token);
-        }
-        ("token-machine", [token]) => {
-            let claimed = c
-                .call(&GetNodeToken {
-                    token: (*token).to_owned(),
-                })
-                .await?;
-            if let Some(machine) = claimed {
-                println!("{machine}");
-            }
-        }
-        ("sync-on", [project, machine, folder]) => {
-            let on = c
-                .call(&SetProjectSync {
-                    project: (*project).to_owned(),
-                    machine_id: (*machine).to_owned(),
-                    folder: Some((*folder).to_owned()),
-                    on: true,
-                })
-                .await?;
-            show(on);
-        }
-        ("sync-status", [project]) => sync_status(&c, project).await?,
+        ("chat", [message]) => chat(&c, message).await?,
         _ => bail!(USAGE),
     }
 
     Ok(())
 }
 
-/// Prints how each machine stands with `project`, one line each, for
-/// scripts to read.
-async fn sync_status(c: &Client, project: &str) -> Result<()> {
-    let listed = c.call(&ListProjectSync {}).await?;
-    let Some(sync) = listed.iter().find(|sync| sync.project == project) else {
-        bail!("{project} is not synced");
+/// Sends `message` as the first turn of a new chat and prints what comes back.
+async fn chat(c: &Client, message: &str) -> Result<()> {
+    let request = Chat {
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        message: message.to_owned(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
     };
+    let mut events = c.stream(&request).await?;
+    let wait = Duration::from_secs(120);
 
-    for machine in &sync.machines {
-        let status: &'static str = machine.status.into();
-        println!(
-            "{} {} files={} pending={} conflicts={} error={}",
-            machine.machine_id,
-            status,
-            machine.files,
-            machine.pending,
-            machine.conflicts.len(),
-            machine.error.as_deref().unwrap_or("-").replace(' ', "_"),
-        );
-    }
-
-    let all_in_sync = sync
-        .machines
-        .iter()
-        .all(|machine| machine.status == SyncStatus::InSync {});
-    if !all_in_sync {
-        std::process::exit(3);
+    while let Some(event) = tokio::time::timeout(wait, events.next()).await?? {
+        match event.event {
+            RunEvent::TextDelta { delta } => print!("{delta}"),
+            RunEvent::ToolStarted { name, .. } => println!("\n[tool] {name}"),
+            RunEvent::Error { message } => println!("\n[error] {message}"),
+            RunEvent::DeviceQuery { query, .. } => println!("\n[asks] {query:?}"),
+            RunEvent::RunFinished { status, .. } => println!("\n[{status}]"),
+            _ => {}
+        }
     }
 
     Ok(())

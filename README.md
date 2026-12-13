@@ -8,7 +8,7 @@ a node.
 
 ```text
 crates/proto/           Wire types, framing and the iroh client
-crates/server/          Server, beep-probe/beep-models, tests
+crates/server/          Assistant server, beep-probe/beep-models, tests
   prompts/              Assistant prompt
   migrations/           Postgres schema
 apps/desktop/           Tauri app: macOS and Windows tray app, and the
@@ -17,24 +17,41 @@ deploy/                 Container entrypoint and AppArmor profile
 scripts/                Build helpers
 ```
 
-## Server
+## Run the assistant server
 
-Requires Rust 1.93+, the sibling `../flashmind` repository, and Postgres with
-pgvector (`just test-db` starts one in Docker).
+`beep-server` is the assistant's backend: chats, memory, routines and the
+connected apps (Composio apps, Fastmail and custom MCP servers). It reads
+freely and asks before a call that acts. It runs no projects, research or
+coding agents.
+
+Requires Rust 1.99+ and Docker for Postgres with pgvector.
 
 ```sh
-cp config.example.toml config.toml   # set model and provider_key
+just test-db                          # Postgres on 127.0.0.1:55432, data in memory
+cp config.example.toml config.toml    # gitignored
 cargo run -p beep-server -- config.toml
 ```
+
+In `config.toml` set `provider_key` (an OpenRouter key, required) and `model`.
+`composio_key` turns on the Composio apps such as Gmail, and `firecrawl_key`
+web search. The server migrates the database on start and listens on
+`127.0.0.1:47122` (`http_listen` changes it). `just test-db` keeps nothing
+across a container restart: point `database_url` at a Postgres with pgvector
+of your own to keep chats and memory.
 
 Each client signs in with its own iroh key. A key the server has not seen
 becomes a new account, named from the key (e.g. `mega-fox-trot`).
 
-Check the endpoint with the probe:
+Check it with the probe:
 
 ```sh
-BEEP_IDENTITY=.dev/probe-key cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 health
+export BEEP_IDENTITY=.dev/probe-key
+cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 health
+cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 apps
+cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 chat "What is on my calendar today?"
 ```
+
+`just test` runs the server tests against the same Postgres.
 
 ## Self-hosting
 
