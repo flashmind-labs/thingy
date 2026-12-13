@@ -2,7 +2,10 @@
 //! links and the log, starting over and quitting.
 
 use crate::{
-    beep::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
+    beep::{
+        ASSISTANT_ONLY, LinkView, SERVER_ENABLED, Service, identity, state::LinkState,
+        state::NoticeVoice,
+    },
     center::view_cache::ViewCache,
     error::{DesktopError, Result},
     machines::this_mac::{self, Machine},
@@ -29,6 +32,9 @@ pub struct Status {
     /// Whether live mode can start: the server and `LIVE_ENABLED` are both on. Off, no hint or
     /// shortcut mentions live mode or the orb.
     live: bool,
+    /// Whether the window is the assistant alone (`ASSISTANT_ONLY`): the chat is its home and
+    /// the coding pages are out of its navigation.
+    assistant_only: bool,
 }
 
 #[tauri::command]
@@ -39,6 +45,7 @@ pub fn status(beep: Service<'_>) -> Status {
         signed_out: SERVER_ENABLED && beep.signed_out(),
         server: SERVER_ENABLED,
         live: SERVER_ENABLED && LIVE_ENABLED,
+        assistant_only: SERVER_ENABLED && ASSISTANT_ONLY,
     }
 }
 

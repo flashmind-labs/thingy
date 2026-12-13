@@ -26,7 +26,12 @@ use tauri::State;
 /// is chosen, whatever the saved state or the build says, and the window hides what the server
 /// gives (`Status::server`). The code stays, and so do the key and the saved link: turning it on
 /// brings the account back. This is the one place that decides it.
-pub(crate) const SERVER_ENABLED: bool = false;
+pub(crate) const SERVER_ENABLED: bool = true;
+
+/// Whether the app is the assistant alone. On, the window opens on the chat and leaves the
+/// coding pages (projects, agents, machines, terminals, review and research) out of its
+/// navigation (`Status::assistant_only`). Their code stays.
+pub(crate) const ASSISTANT_ONLY: bool = true;
 
 /// The connection, as a command takes it.
 pub type Service<'a> = State<'a, Arc<Beep>>;
