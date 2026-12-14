@@ -80,6 +80,9 @@ pub struct Thingy {
     /// The server in use, if this app has one. Connecting to another
     /// address replaces it.
     server: Mutex<Option<Server>>,
+    /// Counts the times the server in use was replaced, for what holds a
+    /// connection of its own to it, such as the desktop link.
+    replaced: watch::Sender<u64>,
     pub(super) identity: Identity,
     /// The events stream, followed from the first call while linked until
     /// a sign-out.
@@ -129,6 +132,7 @@ impl Thingy {
         (
             Arc::new(Self {
                 server: Mutex::new(server),
+                replaced: watch::Sender::new(0),
                 identity,
                 follow: Mutex::new(None),
                 notices: tx,
@@ -213,6 +217,7 @@ impl Thingy {
 
         *self.server.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Server { client, choice });
+        self.replaced.send_modify(|count| *count += 1);
         self.update_saved(|s| {
             s.assistant = Some(address);
             s.link = LinkState::Linked;
@@ -294,12 +299,19 @@ impl Thingy {
     /// the endpoint and key its requests use. `None` with no server, or one
     /// reached by URL, which has no desktop link.
     pub(crate) async fn desktop_link(&self) -> Result<Option<iroh::endpoint::Connection>> {
-        let Some(client) = self.server.clone() else {
+        let Some(server) = self.server() else {
             return Ok(None);
         };
 
         self.until_linked().await;
-        Ok(client.desktop_link().await?)
+        Ok(server.client.desktop_link().await?)
+    }
+
+    /// Waits until another server replaces the one in use now.
+    pub(crate) async fn until_replaced(&self) {
+        let mut replaced = self.replaced.subscribe();
+        replaced.mark_unchanged();
+        let _changed = replaced.changed().await;
     }
 
     /// Where the link stands. A Mac signed out reads as unlinked, and so does one with no server

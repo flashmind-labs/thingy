@@ -1,7 +1,8 @@
 //! Keeping the desktop link up: the app dials its server with
 //! `DESKTOP_ALPN` from the endpoint and key its requests use, serves every
 //! stream the server opens on it, and dials again with a growing pause when
-//! the connection drops. Only a linked app with an iroh server has a link.
+//! the connection drops or another assistant replaces the server. Only a
+//! linked app with an iroh server has a link.
 
 use super::session::{Desktop, Ending};
 use crate::thingy::Thingy;
@@ -39,8 +40,10 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
         let connection = match thingy.desktop_link().await {
             Ok(Some(connection)) => connection,
             Ok(None) => {
-                log::info!("the server is not reached over iroh, so it has no desktop link");
-                return;
+                // No server yet, or one reached by URL: wait for another.
+                log::info!("no server over iroh, so no desktop link for now");
+                thingy.until_replaced().await;
+                continue;
             }
             Err(e) => {
                 log::debug!("dialing the desktop link: {e}");
@@ -57,6 +60,11 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
             }
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");
+            }
+            () = thingy.until_replaced() => {
+                connection.close(VarInt::from_u32(CLOSED), b"another assistant");
+                pause = FIRST_PAUSE;
+                continue;
             }
         }
 
