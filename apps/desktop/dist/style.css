@@ -22,6 +22,12 @@ button { font: inherit; color: inherit; cursor: default }
 .dinput textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; caret-color: var(--accent); padding: 0; resize: none; overflow-y: auto; scrollbar-width: none; align-self: center }
 .dinput textarea::placeholder { color: var(--dim) }
 .dinput .txt, .agtr .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* Beep's avatar: a round face that plays the loop for its mood (src/ui/avatar.tsx). */
+.davatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; background: var(--elev); user-select: none; -webkit-user-drag: none; transition: width .25s var(--ease), height .25s var(--ease) }
+.dinput .davatar { align-self: flex-start }
+.dinput .davatar.big { width: 52px; height: 52px }
+.dskin.davpick { gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px }
+.davpick .davatar { width: 36px; height: 36px }
 .dlogo { width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--hot); color: var(--on-accent); display: grid; place-items: center; flex: none;
   font-family: var(--display); font-weight: 800; font-size: 16px }
 
