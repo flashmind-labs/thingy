@@ -1611,6 +1611,13 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 1px }
 .oui-toggle-label { font-size: 13.5px; font-weight: 500; line-height: 1.3; color: var(--fg) }
 .oui-toggle-desc { font-size: 12px; line-height: 1.35; color: var(--muted) }
+.oui-source .oui-problem { display: block; margin-top: 6px; white-space: pre-wrap; color: var(--warn) }
+.oui-tabs { display: flex; flex-direction: column; gap: 10px }
+.oui-tablist { display: flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 999px; background: var(--oui-soft) }
+.oui-tab { min-height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
+.oui-tab[aria-selected="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
+.oui-tab:focus-visible, .oui-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.oui-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 
 /* The chat page in the window: the transcript above and the prompt as a card at the bottom,
    in one centred column. The page's parts sit in wrappers that take no box, so these rules

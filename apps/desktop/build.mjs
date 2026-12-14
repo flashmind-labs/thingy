@@ -9,6 +9,16 @@ cpSync(new URL("../diagrams/assets/", import.meta.url), new URL("dist/diagrams/"
 const dist = new URL("dist/", import.meta.url);
 for (const f of readdirSync(dist)) if (/-[A-Z0-9]{8}\.js$/.test(f)) rmSync(new URL(f, dist));
 
+// The OpenUI runtime imports zod's namespace whole, which carries the error messages of every
+// language. Nothing shows them, so they stay out of its chunk; English is loaded on its own.
+const noZodLocales = {
+  name: "no-zod-locales",
+  setup(build) {
+    build.onResolve({ filter: /^\.\.\/locales\/index\.js$/ }, args => args.importer.includes("/node_modules/zod/") ? { path: args.path, namespace: "empty" } : null);
+    build.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "export {}", loader: "js" }));
+  },
+};
+
 const options = {
   absWorkingDir: import.meta.dirname,
   // One bundle per window, named for the HTML page that loads it.
@@ -23,6 +33,7 @@ const options = {
   target: "safari16",
   // Modules a window needs only on use load in their own chunks.
   splitting: true,
+  plugins: [noZodLocales],
   logLevel: "warning",
   // Minified outside watch mode: less to load and parse when a window opens. Functions keep
   // their names, for stack traces in logs.

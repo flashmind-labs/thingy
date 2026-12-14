@@ -16,8 +16,14 @@ use flashmind::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 
-/// The system prompt of every chat turn.
-const ASSISTANT_PROMPT: &str = include_str!("../../../prompts/assistant.md");
+/// The system prompt of every chat turn: the assistant's instructions, then how
+/// to write an interface block. The second file is generated from the desktop's component library (`npm run openui-prompt`
+/// in `apps/desktop`), so do not edit it by hand.
+const ASSISTANT_PROMPT: &str = concat!(
+    include_str!("../../../prompts/assistant.md"),
+    "\n",
+    include_str!("../../../prompts/interface-blocks.md")
+);
 
 /// The longest any run may take; the repeat guards stop a looping model sooner.
 const MAX_RUN: Duration = Duration::from_secs(15 * 60);

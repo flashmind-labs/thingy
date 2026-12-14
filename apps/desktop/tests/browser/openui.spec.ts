@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { expect, test, type Page } from "@playwright/test";
+import { openDesktop, pageErrors } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 
@@ -125,4 +125,108 @@ test("a finished openui block that draws nothing shows as code", async ({ page }
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator(".oui-host pre.dcode")).toContainText("this is not openui");
   await expect(page.locator(".oui-block")).toHaveCount(0);
+});
+
+const prompts = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message));
+
+async function openReply(page: Page, source: string) {
+  const history = [
+    { role: "user", text: "Show me", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", html: `<p>Here:</p>${code(source)}`, tools: [], replies: [], model: "" },
+  ];
+  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+}
+
+test("an openui block keeps state: a bound field changes what other components show, and functions compute", async ({ page }) => {
+  await openReply(page, [
+    "root = Stack([pick, shown, extra, more, total, acts, views])",
+    '$view = "week"',
+    "$extra = false",
+    'pick = Select("view", "Show", ["week", "month"], $view)',
+    'shown = Text($view == "week" ? "Seven days" : "Thirty days")',
+    'extra = Toggle("extra", "Details", "", $extra)',
+    'more = $extra ? Callout("accent", "Booked by " + $view) : null',
+    "spent = [120, 80, 45]",
+    'total = Stat("Spent", @Sum(spent), @Count(spent) + " payments")',
+    "acts = Actions([ask, month, back])",
+    'ask = Button("Ask", @ToAssistant("Plan the " + $view))',
+    'month = Button("Month", @Set($view, "month"))',
+    'back = Button("Start over", Action([@Reset($view, $extra)]))',
+    'views = Tabs([Tab("First", [Text("Tab one")]), Tab("Second", [Text("Tab two")])])',
+  ].join("\n"));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  await expect(ready).toContainText("Seven days");
+  await expect(ready.locator(".oui-stat")).toContainText("245");
+  await expect(ready.locator(".oui-stat")).toContainText("3 payments");
+
+  // A field bound to a variable changes the text that reads it, with no round trip.
+  await ready.getByLabel("Show").selectOption("month");
+  await expect(ready).toContainText("Thirty days");
+  await expect(ready.locator(".oui-callout")).toHaveCount(0);
+  await ready.getByRole("switch", { name: "Details" }).click();
+  await expect(ready.locator(".oui-callout")).toContainText("Booked by month");
+
+  // A message is built from the state at the click.
+  await ready.getByRole("button", { name: "Ask" }).click();
+  await expect.poll(() => prompts(page)).toEqual(["Plan the month"]);
+
+  // Buttons set and reset state themselves.
+  await ready.getByRole("button", { name: "Start over" }).click();
+  await expect(ready).toContainText("Seven days");
+  await expect(ready.getByLabel("Show")).toHaveValue("week");
+  await expect(ready.locator(".oui-callout")).toHaveCount(0);
+  await ready.getByRole("button", { name: "Month" }).click();
+  await expect(ready.getByLabel("Show")).toHaveValue("month");
+
+  await expect(ready).toContainText("Tab one");
+  await ready.getByRole("tab", { name: "Second" }).click();
+  await expect(ready).toContainText("Tab two");
+  await expect(ready).not.toContainText("Tab one");
+});
+
+test("an openui button or link opens a web page in the browser, and several steps run in order", async ({ page }) => {
+  await openReply(page, [
+    "root = Stack([acts])",
+    "acts = Actions([open, both, docs, bad])",
+    'open = Button("Open trip", @OpenUrl("https://example.com/trip"))',
+    'both = Button("Read", Action([@OpenUrl("https://example.com/page"), @ToAssistant("Summarize this page", {id: 7})]))',
+    'docs = Link("Docs", "https://example.com/docs")',
+    'bad = Button("Plain", "Just say it")',
+  ].join("\n"));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  const opened = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url));
+
+  await ready.getByRole("button", { name: "Open trip" }).click();
+  await expect.poll(opened).toEqual(["https://example.com/trip"]);
+  expect(await prompts(page)).toEqual([]);
+
+  await ready.getByRole("button", { name: "Docs" }).click();
+  await expect.poll(opened).toEqual(["https://example.com/trip", "https://example.com/docs"]);
+
+  await ready.getByRole("button", { name: "Read" }).click();
+  await expect.poll(opened).toContain("https://example.com/page");
+  await expect.poll(() => prompts(page)).toEqual(['Summarize this page\n\nContext: {"id":7}']);
+
+  // A plain string where an action belongs is the message.
+  await ready.getByRole("button", { name: "Plain" }).click();
+  await expect.poll(() => prompts(page)).toContain("Just say it");
+});
+
+test("an openui block that asks for live data draws without it", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openReply(page, [
+    "root = Stack([head, rows])",
+    'head = Heading("Tickets")',
+    'data = Query("list_tickets", {}, {rows: []})',
+    'rows = List(@Each(data.rows, "t", Row(t.title)))',
+  ].join("\n"));
+
+  await expect(page.locator(".dcoderen.agent")).toContainText("Here:");
+  // Nothing loads data here, so the block draws with the defaults it names.
+  await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("Tickets");
+  await expect(page.locator(".oui-list")).toBeEmpty();
+  expect(errors).toEqual([]);
 });
