@@ -5,28 +5,25 @@ server owns the model key, prompts, tools, chats and memory, and reaches your
 apps (Gmail and others through Composio, Fastmail over MCP, your own MCP
 servers). It reads freely and asks before anything that acts.
 
-The tree still carries the coding environment this was cut from (projects,
-coding agents, machines, the mesh, `beep-node`, the phone builds). The desktop
-hides it and the server refuses it; the sections on nodes and phones below
-describe that code, not the assistant.
-
 ```text
-crates/proto/           Wire types, framing and the iroh client
+crates/proto/           Wire types, framing and the HTTP client
 crates/server/          Assistant server, beep-probe/beep-models, tests
   prompts/              Assistant prompt
   migrations/           Postgres schema
-apps/desktop/           Tauri app: macOS and Windows tray app, and the
-                        iOS and Android phone app
-deploy/                 Container entrypoint and AppArmor profile
-scripts/                Build helpers
+crates/live/            Live voice state for the desktop
+crates/report/          Problem reports: redaction, the zip and sending it
+crates/projects/        Saved git credentials and repository names, for the server
+apps/desktop/           Tauri app: the macOS, Windows and Linux tray app
+apps/diagrams/          The Mermaid renderer the chat bundles
+deploy/                 Compose file, container entrypoint and the links worker
+scripts/                Build and release helpers
 ```
 
 ## Run the assistant server
 
 `beep-server` is the assistant's backend: chats, memory, routines and the
 connected apps (Composio apps, Fastmail and custom MCP servers). It reads
-freely and asks before a call that acts. It runs no projects, research or
-coding agents.
+freely and asks before a call that acts.
 
 Requires Rust 1.99+ and Docker for Postgres with pgvector.
 
@@ -89,55 +86,11 @@ Ports:
   publishes it on the host's loopback only. How it reaches the internet (a
   tunnel, or a reverse proxy with TLS) is your choice.
 
-## beep-node in Docker
-
-Each node release publishes a small beep-node image (amd64 and arm64): the
-static binary, git, curl, a shell and CA certificates. It runs as uid 1000 and keeps
-its key and mesh in `/data`. To join a mesh, pass a ticket from the desktop's
-Add a machine:
-
-```sh
-docker run -d --restart unless-stopped --hostname build-box \
-  -e BEEP_TICKET=... -v beep-node:/data registry.example/beep-node
-```
-
-The ticket is used once, on the first start; later starts reuse `/data`. The
-host name is the machine's name in the mesh. `BEEP_NODE_WORKSPACE` shares a
-folder with the other devices of the mesh. Allow UDP 47120 through the firewall, or add
-`-p 47120:47120/udp`. Upgrade by pulling a newer tag; `beep-node update` does
-not work in the container. No coding agents are installed: derive an image
-`FROM` this one and add the harnesses you use.
-
-## Phones
-
-The phone app is the desktop app built with Tauri for iOS and Android. On a
-phone it pairs with a desktop's phone code and joins the mesh as an observer:
-it runs no node and reaches machines over the mesh.
-
-```sh
-just ios-sim-run      # iPhone 17 simulator
-just ios-run          # connected iPhone, signed with your development team
-just android-run      # connected device or emulator
-```
-
-iOS builds need Xcode and `rustup target add aarch64-apple-ios
-aarch64-apple-ios-sim`. Android builds need the SDK and NDK with
-`ANDROID_HOME` and `NDK_HOME` set, and `rustup target add
-aarch64-linux-android`.
-
-### Releases
-
-`just android-release <version>` and `just ios-release <version>` set the
-phone version in `apps/desktop/src-tauri/tauri.android.conf.json` or
-`tauri.ios.conf.json`, commit and tag `android-v*` or `ios-v*`. The tag makes
-CI build the Tauri app and upload it to Play's beta track or to TestFlight.
-`just release` tags the desktop, node, Android and iOS together.
-
 ## Wire protocol
 
-ALPN `beep/2`. Each request opens its own bi stream of length-delimited
-frames: a tag byte, then a msgpack body. The server pushes notices to clients
-on `beep-push/1`. See `crates/proto/src/transport/wire.rs`.
+Each request is `POST /v1/<Request>` with a msgpack body, answered by one
+reply or a stream of frames. One long `GET` carries the notices the server
+pushes. See `crates/proto/src/transport/http.rs`.
 
 ## Tests
 
@@ -147,7 +100,8 @@ just eval     # prompt evals against the real model (costs money)
 ```
 
 The integration tests talk to the server over loopback with a
-deterministic model provider.
+deterministic model provider. `just desktop-check` builds, lints and tests
+the desktop.
 
 ### Windows desktop
 
@@ -158,4 +112,4 @@ in PowerShell to build the current-user NSIS installer.
 On Linux with cargo-xwin and its Clang/LLVM prerequisites, run
 `scripts/build-desktop-windows.sh` to build a portable executable.
 Ctrl+Alt+Space opens the bar; Control replaces Command in app shortcuts.
-Desktop control and live voice are unavailable on Windows.
+Live voice is unavailable on Windows.

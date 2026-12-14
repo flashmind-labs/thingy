@@ -1,7 +1,6 @@
 # Conversation diagrams
 
-Desktop, Android and iOS bundle `assets/` and render fenced `mermaid` blocks
-locally. The source stays in the message. SVG and PNG exports need no server.
+The desktop bundles `assets/` and renders fenced `mermaid` blocks locally. The source stays in the message. SVG and PNG exports need no server.
 
 Copy image puts a PNG on the system clipboard. Cmd+C (Ctrl+C on Windows) copies
 the visible diagram; selected source text keeps normal text copying. Right-click

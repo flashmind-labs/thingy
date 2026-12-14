@@ -8,15 +8,14 @@ connected apps (Composio apps such as Gmail, Fastmail over MCP, and custom MCP
 servers). It reads freely and asks before a call that acts; a tool it does not
 know counts as one that acts.
 
-The desktop has `SERVER_ENABLED` and `ASSISTANT_ONLY` on
-(`apps/desktop/src-tauri/src/beep/mod.rs`): the chat is its home and the
-coding pages (projects, agents, machines, terminals, review, research) are
-out of its navigation. Their code, the mesh, `beep-node` and the phone builds
-are still in the tree but are not part of the product; expect them to be
-removed. The server answers their old requests from
-`crates/server/src/api/retired.rs`, and the desktop answers the same ones
-itself without sending them (`Op::retired`). Keep the two in step: a server
-test compares them.
+The desktop (`apps/desktop`) is the chat, memories, routines, skills, apps,
+settings, the tray bar and problem reports. Live voice is in the tree and off
+(`LIVE_ENABLED` in `apps/desktop/src-tauri/src/voice/mod.rs`).
+
+This repository was cut from an app that was also a coding environment. That
+half is gone, but apps released before the cut still send its requests: the
+server answers them from `crates/server/src/api/retired.rs`, and their types
+stay in `crates/proto`. Do not build on them.
 
 Assistant API keys belong only on the server.
 
@@ -27,12 +26,6 @@ Check the implementation when changing a feature; these notes may lag behind it.
 Every feature the user asks for gets a GitHub issue in `flashmind-labs/beep`
 (`gh issue create`) before work starts. Link it from the commit or close it
 when the feature ships.
-
-## UI
-
-Update the platform mock before changing an app's UI, then match the app to it:
-`mockups/desktop/index.html` (including the tray bar), and for the phone
-layout of the same app `mockups/ios/index.html` or `mockups/android/index.html`.
 
 ## Code structure and readability
 
@@ -46,9 +39,8 @@ layout of the same app `mockups/ios/index.html` or `mockups/android/index.html`.
 
 ## Rust layout
 
-Group code by responsibility in small modules, following `crates/node` and
-`crates/server`. Keep `mod.rs` focused on declarations, re-exports and a thin
-public API. Preserve public paths and wire formats when moving code.
+Group code by responsibility in small modules, following `crates/server`.
+Keep `mod.rs` focused on declarations, re-exports and a thin public API. Preserve public paths and wire formats when moving code.
 
 Keep unit tests together in the crate's `src/tests/`, grouped by module. Declare
 them at the end of the module with `#[cfg(test)]` and `#[path]` so they can
@@ -94,10 +86,6 @@ and wire representations independently. Prefer explicit
   needs `BEEP_TEST_DATABASE_URL`.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
   `just desktop-check` and `just desktop-build`.
-- The phone app is `apps/desktop` built for iOS and Android. Use `just ios-run`
-  for a connected iPhone, `just ios-sim-run` for the simulator and
-  `just android-run` for Android. On a phone it is a mesh observer
-  (`cfg(mobile)`): no node, no agents, no terminals hosted.
 - For app tools, check actual arguments with `just tool-schema` before coding.
   When adding an acting tool that takes an ID, add its read tool to `LOOKUPS`
   in `crates/server/src/apps/permissions/`.
@@ -105,10 +93,9 @@ and wire representations independently. Prefer explicit
 ## Changelog
 
 Every agent must record user-visible changes before finishing work, as a new
-file per change in `changelogs/unreleased/<app>/` (`desktop`, `node`,
-`android`, `ios` or `server`), named after the issue or branch, such as
-`579-ghostty-terminals.md`. Never edit another change's file or the
-`changelogs/<app>.md` files, so branches do not conflict. Record shared changes
+file per change in `changelogs/unreleased/<app>/` (`desktop` or `server`),
+named after the issue or branch, such as `612-chat-search.md`. Never edit
+another change's file or the `changelogs/<app>.md` files, so branches do not conflict. Record shared changes
 in each affected app. A file holds `### Added`, `### Changed`, `### Fixed`,
 `### Security` or `### Performance` sections of `- ` items; write from the
 user's view and name the platform. Skip internal churn. Never invent past
@@ -118,15 +105,15 @@ release notes or edit published entries. Check with
 ```markdown
 ### Fixed
 
-- Desktop: a terminal stream that lost a message attaches again instead of
+- Desktop: a reply that lost its connection picks up again instead of
   stopping.
 ```
 
 Release preparation (`python3 scripts/changelog.py freeze <version> --path
 changelogs/<app>.md`) collects an app's files into a dated version entry in
 `changelogs/<app>.md` and deletes them. All release paths must freeze the
-matching changelog. Desktop and node release pages and desktop updater feeds
-use those notes. Never publish without release notes.
+matching changelog. Desktop release pages and updater feeds use those notes.
+Never publish without release notes.
 
 ## Releases and deployment
 
@@ -135,11 +122,11 @@ a release recipe, tag or upload a build without cutting a new version for that
 app. Release recipes commit and tag; `just release` also pushes. Read the recipes and workflows before running them.
 
 Production is deployed from the private ops repo. Ask before deploying the
-server, and before stopping or recreating it. The on-prem bundle is retired.
+server, and before stopping or recreating it.
 
 ## Wire compatibility
 
-Released phones must keep working. App messages use named msgpack:
+Released apps must keep working. App messages use named msgpack:
 
 - Add fields with `#[serde(default)]`; never rename or retype fields, or remove
   fields a released app sends or reads.
@@ -148,18 +135,6 @@ Released phones must keep working. App messages use named msgpack:
 - Keep the fixtures in `crates/proto/tests/wire/named/` unchanged. Create a
   fixture for each new request with `BEEP_WIRE_BLESS=1 cargo test -p beep-proto compat`.
 
-Node and mesh messages use positional msgpack. Append fields with
-`#[serde(default)]`; never insert, reorder, retype or remove fields, or use
-`skip_serializing_if` or `to_vec_named`. Read using
-`beep_proto::lenient::from_slice`.
-
-Signed mesh types (`Device`, `OpBody`, `Signed`) cannot gain fields in place:
-change `SIGN_DOMAIN`, mesh ALPNs and `MESH_DIR` together. Terminal host
-`Request`, `Reply` and `Hello`, and transfer `Manifest`, cannot gain fields
-while released readers using plain `rmp_serde` remain reachable. Change a
-protocol's bytes only with a protocol name bump. The current mesh ALPNs are `beep-peer/2` and `beep-join/2`; sync uses
-`beep-sync/7`.
-
 ## Reports
 
 Use Beep MCP `beep_status` and `beep_logs` to debug; `file_report` asks the user
@@ -167,37 +142,20 @@ before sending. Reports contain private logs: issues must contain only the
 report reference, never logs or names. `just reports`, `just report <reference>`
 and `just report-solved <reference>` manage stored reports.
 
-
 ## Code map
 
-- `crates/mesh`: signed membership, tickets and replicated state.
-- `crates/fleet`: desktop-side projects, credentials, settings and mesh operations.
-- `crates/node`: agents and their MCP tools, files and sync, mesh, machines and processes.
-- `crates/proto`: app messages and wire compatibility fixtures.
+- `crates/proto`: app messages, the HTTP client and wire compatibility fixtures.
 - `crates/server`: server API, agents, app tools, storage, memory and voice.
+- `crates/live`: the state of live voice, for the desktop.
+- `crates/report`: problem reports, shared by the desktop and the server.
+- `crates/projects`: saved git credentials, the token check and repository
+  names, for the server.
 - `apps/desktop/src`: UI grouped by feature; `*-state.ts` contains tested logic.
-  `apps/desktop/src-tauri/src` contains the desktop commands and mesh integration.
-- `apps/desktop/src-tauri/gen`: the iOS and Android projects, generated by
-  `scripts/tauri-init.sh` and never committed.
+  `apps/desktop/src-tauri/src` contains the desktop commands.
+- `apps/diagrams`: the Mermaid renderer the desktop bundles for the chat.
 
 ## Release details
 
-Desktop and node tags trigger signed builds and release uploads. The phone
-app is the desktop Tauri app: `android-v*` and `ios-v*` tags build it and
-upload to Play and TestFlight, and each phone version lives in
-`tauri.android.conf.json` or `tauri.ios.conf.json`. Read the relevant
-`.forgejo/workflows/` file and `justfile` before releasing. Android releases
-stay off production while apps are on 0.x.
-
-## Mesh operations
-
-A desktop creates one-use pairing tickets. Nodes join the mesh and never mint
-tickets. A temporary machine is removed after 24 hours offline; other machines
-are not removed automatically.
-
-A new Git project copies the committed checkout and Git metadata once. After
-that, repositories exchange commits through Git. Uncommitted edits stay local
-until an explicit handoff to a clean checkout at the same commit. Non-Git
-folders keep file sync. Linked worktrees and submodules stay on their machine.
-Syncthing project exclusions apply on every imported machine, including when
-offline machines reconnect; the shared folder is never paused.
+`desktop-v*` tags trigger signed builds and release uploads, and `server-v*`
+tags build the server image. Read the relevant `.forgejo/workflows/` file and
+`justfile` before releasing.
