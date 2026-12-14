@@ -64,7 +64,7 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
         "INSERT INTO group_members (group_id, user_id, name, creator)
              VALUES ('g1', 'alice', 'Ali', TRUE), ('g1', 'bob', 'Bo', FALSE)",
         "INSERT INTO group_messages (group_id, author_id, author_name, request_id, content)
-             VALUES ('g1', 'alice', 'Ali', 'x', 'hi'), ('g1', NULL, 'Beep', NULL, 'hello')",
+             VALUES ('g1', 'alice', 'Ali', 'x', 'hi'), ('g1', NULL, 'Thingy', NULL, 'hello')",
         "INSERT INTO files (id, user_id, session_id, name, mime, data, group_seq, width, height)
              VALUES ('p2', 'alice', 'g1', 'b.jpg', 'image/jpeg', '\\x02',
                  (SELECT max(seq) FROM group_messages), 4, 3)",
@@ -138,8 +138,8 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
         panic!("unexpected log: {page:?}");
     };
     assert!(matches!(&hi.body, MessageBody::Member { content, you: false, .. } if content == "hi"));
-    let MessageBody::Beep { content } = &hello.body else {
-        panic!("not Beep's: {hello:?}");
+    let MessageBody::Thingy { content } = &hello.body else {
+        panic!("not Thingy's: {hello:?}");
     };
     assert_eq!(content, "hello");
     let Some(Update::Chat { chat: group, .. }) = page.updates.first() else {

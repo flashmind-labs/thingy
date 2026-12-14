@@ -8,7 +8,7 @@ const THRESHOLD: f64 = 0.6;
 
 /// The tools that put a destination on the map.
 pub const MAP_TOOLS: &[&str] = &["open_maps"];
-/// The tools that make Beep do something later.
+/// The tools that make Thingy do something later.
 pub const SCHEDULE_TOOLS: &[&str] = &["cron_create", "cron_edit", "schedule_once", "place_routine"];
 
 /// A tool call the turn made.
@@ -41,7 +41,7 @@ impl Draft<'_> {
 
     fn state(&self) -> String {
         let mut text = format!(
-            "Beep is an assistant in a phone app. It answers with text and can show cards, \
+            "Thingy is an assistant in a phone app. It answers with text and can show cards, \
              such as a map, by calling tools.\n\nAsked:\n{}\n\nTool calls this turn:\n",
             self.asked.trim()
         );
@@ -65,7 +65,7 @@ impl Draft<'_> {
             let _ = writeln!(text, "- {task}");
         }
 
-        let _ = write!(text, "\nBeep's reply:\n{}", self.reply.trim());
+        let _ = write!(text, "\nThingy's reply:\n{}", self.reply.trim());
         text
     }
 }
@@ -83,7 +83,7 @@ struct Check {
 const CHECKS: [Check; 4] = [
     Check {
         key: "map",
-        question: "Does Beep's reply send the user to one specific place to go to now or soon, \
+        question: "Does Thingy's reply send the user to one specific place to go to now or soon, \
 such as a shop, restaurant, station, venue or address?",
         criteria: Criteria {
             yes: "The reply names a particular destination the user is meant to go to.",
@@ -96,7 +96,7 @@ action place, or directions, for that destination.",
     },
     Check {
         key: "claimed",
-        question: "Does Beep's reply say that Beep has already done something, such as sent, \
+        question: "Does Thingy's reply say that Thingy has already done something, such as sent, \
 saved, added, booked, set up, changed or deleted something, that none of the succeeded tool \
 calls listed did?",
         criteria: Criteria {
@@ -110,12 +110,12 @@ right tool, or tell the user plainly that it is not done.",
     },
     Check {
         key: "promised",
-        question: "Does Beep's reply promise that Beep will do something later on its own, \
+        question: "Does Thingy's reply promise that Thingy will do something later on its own, \
 such as remind the user, check on something, follow up or let them know?",
         criteria: Criteria {
-            yes: "The reply promises a later reminder, check or message from Beep that \
+            yes: "The reply promises a later reminder, check or message from Thingy that \
 nothing already scheduled covers.",
-            no: "The reply promises nothing Beep would do later on its own, or only \
+            no: "The reply promises nothing Thingy would do later on its own, or only \
 mentions something already scheduled.",
         },
         fix: "Your reply promises to do something later, but nothing is scheduled. Set it \
@@ -124,15 +124,15 @@ up now with schedule_once, cron_create or place_routine, or tell the user you wi
     },
     Check {
         key: UNFINISHED,
-        question: "Is Beep partway through a job it does itself with tools, such as moving, \
+        question: "Is Thingy partway through a job it does itself with tools, such as moving, \
 archiving, labelling or reading many emails or items, and does its reply say some of them \
-are still left for Beep to handle?",
+are still left for Thingy to handle?",
         criteria: Criteria {
-            yes: "The reply says Beep handled only part of the items (more pages remain, some \
+            yes: "The reply says Thingy handled only part of the items (more pages remain, some \
 may still be there, it has not checked the rest, or it offers to keep going) and nothing \
-stops Beep from going on now.",
-            no: "Beep's job is done, the reply is advice or directions for the user to act \
-on, or Beep stops for something only the user can settle, such as a confirmation before \
+stops Thingy from going on now.",
+            no: "Thingy's job is done, the reply is advice or directions for the user to act \
+on, or Thingy stops for something only the user can settle, such as a confirmation before \
 deleting, an app that is not connected or a real choice.",
         },
         fix: "You stopped before the task was done. Keep going now: fetch the next page or \

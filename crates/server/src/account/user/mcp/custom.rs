@@ -238,7 +238,7 @@ impl User {
                     permit.finish(custom_mcp::outcome_of(&error));
                     log::info!("mcp: connect failed; server={name} error={error:#}");
                     return Err(ApiError::bad_request(format!(
-                        "Beep could not connect to {}. Check the URL.",
+                        "Thingy could not connect to {}. Check the URL.",
                         custom.label
                     )));
                 }
@@ -306,7 +306,7 @@ impl User {
             user: self.id().to_owned(),
             notice: Notice {
                 title: format!("Reconnect {label}"),
-                body: format!("Beep lost access to {label}. Connect it again under Apps."),
+                body: format!("Thingy lost access to {label}. Connect it again under Apps."),
                 session_id: String::new(),
                 app: None,
                 approval: None,

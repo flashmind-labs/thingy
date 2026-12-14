@@ -10,12 +10,12 @@ use crate::{
     },
     store::{CredentialRow, GitHubAccountRow, NewCredential, NewGitHubAccount},
 };
-use beep_projects::{
+use secrecy::{ExposeSecret, SecretString};
+use std::time::SystemTime;
+use thingy_projects::{
     credential_check::{Checked, Checker},
     credentials::{Slot, last4},
 };
-use secrecy::{ExposeSecret, SecretString};
-use std::time::SystemTime;
 
 /// The longest secret taken.
 const MAX_SECRET: usize = 4096;

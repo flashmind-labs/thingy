@@ -12,9 +12,9 @@ fn labels(page: &UpdatePage) -> Vec<String> {
         .map(|update| match update {
             Update::Message { message, .. } => match &message.body {
                 MessageBody::User { content, .. } => format!("user:{content}"),
-                MessageBody::Assistant { content } => format!("beep:{content}"),
+                MessageBody::Assistant { content } => format!("thingy:{content}"),
                 MessageBody::Member { content, .. } => format!("member:{content}"),
-                MessageBody::Beep { content } => format!("beep:{content}"),
+                MessageBody::Thingy { content } => format!("thingy:{content}"),
                 other => format!("{other:?}"),
             },
             Update::Deleted { .. } => "deleted".to_owned(),
@@ -39,9 +39,9 @@ async fn a_client_gets_what_it_lacks_and_hears_of_deletes() {
         [
             "chat",
             "user:one",
-            "beep:re: one",
+            "thingy:re: one",
             "user:two",
-            "beep:re: two"
+            "thingy:re: two"
         ]
     );
     assert!(!all.more && !all.reset);
@@ -80,7 +80,7 @@ async fn a_client_gets_what_it_lacks_and_hears_of_deletes() {
     let fresh = store.updates_page(&alice, 0).await.unwrap();
     assert_eq!(
         labels(&fresh),
-        ["chat", "user:two", "beep:re: two", "deleted", "deleted"]
+        ["chat", "user:two", "thingy:re: two", "deleted", "deleted"]
     );
 }
 
@@ -102,9 +102,9 @@ async fn group_members_share_one_copy_and_newcomers_get_the_backlog() {
         )
         .await
         .unwrap();
-    store.post_beep(g1, "hello Ali").await.unwrap();
+    store.post_thingy(g1, "hello Ali").await.unwrap();
     let before = store.updates_page(&alice, 0).await.unwrap();
-    assert_eq!(labels(&before), ["chat", "member:hi", "beep:hello Ali"]);
+    assert_eq!(labels(&before), ["chat", "member:hi", "thingy:hello Ali"]);
 
     let token = store
         .group_invite(&alice, g1, false)
@@ -113,7 +113,7 @@ async fn group_members_share_one_copy_and_newcomers_get_the_backlog() {
         .unwrap();
     store.join_group(&bob, &token, "Bo").await.unwrap();
     let joined = store.updates_page(&bob, 0).await.unwrap();
-    assert_eq!(labels(&joined), ["chat", "member:hi", "beep:hello Ali"]);
+    assert_eq!(labels(&joined), ["chat", "member:hi", "thingy:hello Ali"]);
     let Some(Update::Chat { chat, .. }) = joined.updates.first() else {
         panic!("no chat first: {joined:?}");
     };
@@ -157,7 +157,7 @@ async fn a_client_behind_dropped_tombstones_starts_over() {
     assert_eq!(store.prune_updates().await.unwrap(), 1);
     let behind = store.updates_page(&alice, 1).await.unwrap();
     assert!(behind.reset);
-    assert_eq!(labels(&behind), ["chat", "user:two", "beep:re: two"]);
+    assert_eq!(labels(&behind), ["chat", "user:two", "thingy:re: two"]);
     let current = store.updates_page(&alice, last).await.unwrap();
     assert!(!current.reset && current.updates.is_empty());
     // A copy from another database is ahead of this log.

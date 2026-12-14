@@ -7,14 +7,14 @@ use super::{
     news::{self, Heard},
     reader::{Feed, Voiced},
 };
-use crate::beep::{Pick, RunNews, Sent};
-use beep_live::{Input, Reading};
+use crate::thingy::{Pick, RunNews, Sent};
 use std::sync::Arc;
 use tauri::ipc::Channel;
+use thingy_live::{Input, Reading};
 use uuid::Uuid;
 
 const NOT_SENT: &str = "Could not send";
-const NO_ANSWER: &str = "Beep could not answer";
+const NO_ANSWER: &str = "Thingy could not answer";
 
 /// How a reply's stream ended.
 #[derive(Debug, Default)]
@@ -87,7 +87,7 @@ impl Voice {
         }
 
         let (teller, heard) = news::channel();
-        let beep = self.beep.clone();
+        let thingy = self.thingy.clone();
         let me = self.clone();
         // The run goes on in the chat whatever happens to the reader, so
         // it marks itself over here.
@@ -101,7 +101,7 @@ impl Voice {
             };
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = Channel::new(|_| Ok(()));
-            let answer = beep
+            let answer = thingy
                 .post_heard(chat, sent, Pick::default(), quiet, Some(&teller))
                 .await;
             if let Err(e) = &answer {
@@ -249,8 +249,8 @@ impl Voice {
         let (Some(chat), Some(said)) = (chat, said) else {
             return;
         };
-        self.beep.add_live_chat(chat);
-        self.beep.set_session(Some(chat.to_string()));
+        self.thingy.add_live_chat(chat);
+        self.thingy.set_session(Some(chat.to_string()));
         self.emit(LiveEvent::Sent {
             session: chat.to_string(),
             text: said.to_owned(),

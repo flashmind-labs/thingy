@@ -1,4 +1,4 @@
-# Beep
+# Thingy
 
 A personal assistant: a desktop app and the Rust server it talks to. The
 server owns the model key, prompts, tools, chats and memory, and reaches your
@@ -7,7 +7,7 @@ servers). It reads freely and asks before anything that acts.
 
 ```text
 crates/proto/           Wire types, framing and the HTTP client
-crates/server/          Assistant server, beep-probe/beep-models, tests
+crates/server/          Assistant server, thingy-probe/thingy-models, tests
   prompts/              Assistant prompt
   migrations/           Postgres schema
 crates/live/            Live voice state for the desktop
@@ -21,7 +21,7 @@ scripts/                Build and release helpers
 
 ## Run the assistant server
 
-`beep-server` is the assistant's backend: chats, memory, routines and the
+`thingy-server` is the assistant's backend: chats, memory, routines and the
 connected apps (Composio apps, Fastmail and custom MCP servers). It reads
 freely and asks before a call that acts.
 
@@ -30,7 +30,7 @@ Requires Rust 1.99+ and Docker for Postgres with pgvector.
 ```sh
 just test-db                          # Postgres on 127.0.0.1:55432, data in memory
 cp config.example.toml config.toml    # gitignored
-cargo run -p beep-server -- config.toml
+cargo run -p thingy-server -- config.toml
 ```
 
 In `config.toml` set `provider_key` (an OpenRouter key, required) and `model`.
@@ -46,10 +46,10 @@ becomes a new account, named from the key (e.g. `mega-fox-trot`).
 Check it with the probe:
 
 ```sh
-export BEEP_IDENTITY=.dev/probe-key
-cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 health
-cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 apps
-cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 chat "What is on my calendar today?"
+export THINGY_IDENTITY=.dev/probe-key
+cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 health
+cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 apps
+cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 chat "What is on my calendar today?"
 ```
 
 The server also answers over iroh, with no address of its own to open. It
@@ -57,7 +57,7 @@ logs `serving the apps over iroh; address=iroh:<endpoint id>` on start, and
 the probe takes that address in place of the URL:
 
 ```sh
-cargo run -q -p beep-server --bin beep-probe -- iroh:<endpoint id> health
+cargo run -q -p thingy-server --bin thingy-probe -- iroh:<endpoint id> health
 ```
 
 `just test` runs the server tests against the same Postgres.
@@ -71,25 +71,25 @@ running on `127.0.0.1:47122`:
 just desktop-dev
 ```
 
-Choose "Use Beep on this computer" to sign in, then ask from the chat and
-connect apps under Apps. `BEEP_SERVER_URL` names another server: a URL, or
+Choose "Use Thingy on this computer" to sign in, then ask from the chat and
+connect apps under Apps. `THINGY_SERVER_URL` names another server: a URL, or
 `iroh:<endpoint id>` for one reached over iroh from any network. Set it at
 build time, or when starting a built app, which wins:
 
 ```sh
-BEEP_SERVER_URL=iroh:<endpoint id> /path/to/beep
+THINGY_SERVER_URL=iroh:<endpoint id> /path/to/thingy
 ```
 
 ## Self-hosting
 
-`deploy/compose.yaml` runs beep-server and Postgres with Docker Compose.
+`deploy/compose.yaml` runs thingy-server and Postgres with Docker Compose.
 
 1. `cp config.example.toml deploy/config.toml` and edit it: set `model` and
    `provider_key`, remove `database_url` (compose passes `DATABASE_URL`), and
    set `secret_key = "/data/iroh-key"` and `http_listen = "0.0.0.0:47122"`.
 2. `POSTGRES_PASSWORD=<something long> docker compose -f deploy/compose.yaml up -d`
 
-The image is built from this checkout; set `BEEP_SERVER_IMAGE` to use one
+The image is built from this checkout; set `THINGY_SERVER_IMAGE` to use one
 you built or pulled elsewhere. The iroh key and logs live in the `data`
 volume.
 

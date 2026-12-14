@@ -10,7 +10,7 @@ import { copy } from "../ui/parts.ts";
 import { $, $$, changed, G, GROUP_VIEWS, S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
 import { dayDiff, esc } from "../ui/format.ts";
-import { BEEP_MARK, ICON } from "../ui/icons.tsx";
+import { THINGY_MARK, ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 
 // ---------- Groups ----------
@@ -30,7 +30,7 @@ export interface GroupMember {
 }
 
 /// Who wrote a group message.
-export type Author = { kind: "member"; name: string; you: boolean } | { kind: "beep" };
+export type Author = { kind: "member"; name: string; you: boolean } | { kind: "thingy" };
 
 /// A picture a message carried (ImageRef).
 export interface GroupImage {
@@ -46,7 +46,7 @@ export interface GroupMessage {
   author: Author;
   /// As written. People's messages show as plain text.
   text: string;
-  /// Beep's replies as sanitized HTML, empty for people's.
+  /// Thingy's replies as sanitized HTML, empty for people's.
   html: string;
   timestamp: number;
   images: GroupImage[];
@@ -59,7 +59,7 @@ export interface GroupSummary {
   members: GroupMember[];
   last: GroupMessage | null;
   updated_at: number;
-  beep_typing: boolean;
+  thingy_typing: boolean;
   pinned: boolean;
   apps_shared: boolean;
 }
@@ -88,7 +88,7 @@ export interface GroupApproval {
   fields: ApprovalField[];
 }
 
-/// A reminder Beep posts into a group when it is due (GroupReminder).
+/// A reminder Thingy posts into a group when it is due (GroupReminder).
 export interface GroupReminder {
   id: string;
   label: string;
@@ -119,22 +119,22 @@ export interface GroupState {
 const GROUP_LIMIT = 8192;
 const AV_COLORS = ["#F0C14B", "#F07A6A", "#7AB8F0", "#C99BF0", "#F0A35E", "#8FD18B"];
 
-export function authorName(a: Author) { return a.kind === "beep" ? "Beep" : a.you ? "You" : a.name; }
+export function authorName(a: Author) { return a.kind === "thingy" ? "Thingy" : a.you ? "You" : a.name; }
 function avColor(name: string) {
-  if (name === "Beep") return "var(--accent)";
+  if (name === "Thingy") return "var(--accent)";
   let n = 0;
   for (const c of name) n = (n * 31 + c.codePointAt(0)!) >>> 0;
   return AV_COLORS[n % AV_COLORS.length];
 }
 function av(name: string, label = name) {
-  return `<span class="dav" style="background:${avColor(name)}">${name === "Beep" ? BEEP_MARK : esc([...label][0]?.toUpperCase() ?? "?")}</span>`;
+  return `<span class="dav" style="background:${avColor(name)}">${name === "Thingy" ? THINGY_MARK : esc([...label][0]?.toUpperCase() ?? "?")}</span>`;
 }
 /// The members with the caller first.
 const youFirst = (members: GroupMember[]) => [...members].sort((a, b) => Number(b.you) - Number(a.you));
-/// "You, Sam and Beep".
+/// "You, Sam and Thingy".
 function people(group: GroupSummary) {
   const names = youFirst(group.members).map(m => m.you ? "You" : m.name);
-  names.push("Beep");
+  names.push("Thingy");
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 }
 function dayLabel(ms: number) {
@@ -144,7 +144,7 @@ function dayLabel(ms: number) {
   if (days === 1) return "Yesterday";
   return d.toLocaleDateString(undefined, days < 7 ? { weekday: "long" } : { day: "numeric", month: "short" });
 }
-function mentions(text: string) { return esc(text).replace(/@beep\b/gi, m => `<span class="dmention">${m}</span>`); }
+function mentions(text: string) { return esc(text).replace(/@thingy\b/gi, m => `<span class="dmention">${m}</span>`); }
 
 function groupHints() {
   if (G.mention) return hintModel([["↑↓", "pick"], [ICON.ret, "insert"], ["esc", "close"]]);
@@ -205,16 +205,16 @@ export async function loadGroup() {
     if (S.view === "group") { drawGroup(); if (G.mention) findMention(); }
     else if (S.view === "ginfo") drawGroupInfo();
 
-    // The local copy does not know whether Beep is typing, so ask the server.
-    if (!chat.group.beep_typing) {
+    // The local copy does not know whether Thingy is typing, so ask the server.
+    if (!chat.group.thingy_typing) {
       const typing = await invoke<boolean>("group_typing", { groupId: id }).catch(() => false);
       if (G.chat !== chat || !typing) return;
-      chat.group.beep_typing = true;
+      chat.group.thingy_typing = true;
       if (S.view === "group") drawGroup();
     }
 
-    // No notice comes while Beep types, so look again until it is done.
-    if (chat.group.beep_typing) G.poll = setTimeout(() => { if (G.id === id && GROUP_VIEWS.has(S.view)) loadGroup(); }, 5000);
+    // No notice comes while Thingy types, so look again until it is done.
+    if (chat.group.thingy_typing) G.poll = setTimeout(() => { if (G.id === id && GROUP_VIEWS.has(S.view)) loadGroup(); }, 5000);
   } catch (e) {
     if (G.id !== id || S.view !== "group") return;
     G.error = String(e);
@@ -276,7 +276,7 @@ export async function sendGroup() {
   }
 }
 
-// @ opens a picker of Beep and the other members, like the phone's.
+// @ opens a picker of Thingy and the other members, like the phone's.
 export function findMention() {
   const ask = $<HTMLTextAreaElement>("#gask");
   if (!ask || !G.chat) return;
@@ -284,7 +284,7 @@ export function findMention() {
   const m = before.match(/(^|\s)@([\p{L}\p{N}_]*)$/u);
   if (!m) return closeMention();
   const typed = m[2].toLowerCase();
-  const items = [{ name: "Beep", note: "Make sure Beep replies" },
+  const items = [{ name: "Thingy", note: "Make sure Thingy replies" },
     ...G.chat.group.members.filter(x => !x.you).map(x => ({ name: x.name, note: "Member" }))]
     .filter(x => x.name.toLowerCase().startsWith(typed));
   if (!items.length) return closeMention();
@@ -297,7 +297,7 @@ function drawGroupRoot(current: NonNullable<typeof messageRoot>) {
   const members = group ? youFirst(group.members).slice(0, 3) : [];
   flushSync(() => current.show({ view: "group", props: {
     name: group?.name ?? "Group", placeholder: group?.name ?? "the group", people: group ? people(group) : "Loading…",
-    avatars: members.map(m => av(m.you ? "You" : m.name, m.name)).join("") + av("Beep"), draft: current.draft,
+    avatars: members.map(m => av(m.you ? "You" : m.name, m.name)).join("") + av("Thingy"), draft: current.draft,
     message: current.message, mention: current.mention, hints: groupHints(), grow,
     input: (ask: HTMLTextAreaElement) => { G.drafts.set(G.id, ask.value); grow(ask); findMention(); },
     find: findMention, info: () => { void renderGroupInfo(); }, invite: () => { if (G.id) void renderInvite(G.id, G.chat?.group.name); },
@@ -311,7 +311,7 @@ export function drawMention() {
     mn.items.map((item, i) => createElement("button", {
       key: `${item.name}-${i}`, role: "option", "aria-selected": i === mn.sel, "data-m": i,
       onMouseDown: (event: MouseEvent) => { event.preventDefault(); insertMention(i); },
-    }, createElement("span", { className: "dav", style: { background: avColor(item.name) }, dangerouslySetInnerHTML: { __html: item.name === "Beep" ? BEEP_MARK : esc([...item.name][0]?.toUpperCase() ?? "?") } }), item.name, createElement("small", null, item.note)))
+    }, createElement("span", { className: "dav", style: { background: avColor(item.name) }, dangerouslySetInnerHTML: { __html: item.name === "Thingy" ? THINGY_MARK : esc([...item.name][0]?.toUpperCase() ?? "?") } }), item.name, createElement("small", null, item.note)))
   ) : null;
   drawGroupRoot(current);
 }
@@ -323,7 +323,7 @@ export function closeMention() {
 export function insertMention(i: number) {
   const ask = $<HTMLTextAreaElement>("#gask"), mn = G.mention;
   if (!ask || !mn) return;
-  const word = mn.items[i].name === "Beep" ? "@beep " : `@${mn.items[i].name} `;
+  const word = mn.items[i].name === "Thingy" ? "@thingy " : `@${mn.items[i].name} `;
   ask.value = ask.value.slice(0, mn.at) + word + ask.value.slice(mn.end);
   const caret = mn.at + word.length;
   ask.setSelectionRange(caret, caret);
@@ -357,7 +357,7 @@ function loadGroupReminders(owner: NonNullable<typeof infoRoot>) {
     .catch(() => { if (infoRoot === owner && G.id === id && (reminderVersions.get(id) ?? 0) === version) { G.reminders = []; drawGroupInfo(); } });
 }
 
-// "Every day at 9:00" for the cron shapes Beep writes, "Tomorrow 10:00" for a one-off.
+// "Every day at 9:00" for the cron shapes Thingy writes, "Tomorrow 10:00" for a one-off.
 function describeSchedule(schedule: string) {
   const clock = (h: number, m: number) => new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const at = new Date(schedule);
@@ -386,7 +386,7 @@ function drawGroupInfo() {
   if (!current?.host.isConnected || S.view !== "ginfo" || G.id !== current.id) return;
   const pending = new Set([...infoBusy].filter(key => key.startsWith(`${current.id}\0`)).map(key => key.slice(current.id.length + 1)));
   const members = group ? youFirst(group.members).slice(0, 3) : [];
-  const header = { name: group?.name ?? "Group", people: group ? people(group) : "Loading…", avatars: members.map(m => av(m.you ? "You" : m.name, m.name)).join("") + av("Beep"), info: () => renderGroupInfo(), invite: () => { if (G.id) void renderInvite(G.id, group?.name); } };
+  const header = { name: group?.name ?? "Group", people: group ? people(group) : "Loading…", avatars: members.map(m => av(m.you ? "You" : m.name, m.name)).join("") + av("Thingy"), info: () => renderGroupInfo(), invite: () => { if (G.id) void renderInvite(G.id, group?.name); } };
   const info = {
     group, reminders: G.reminders ?? null, leave: G.leave, error: current.error, busy: pending, color: avColor, schedule: describeSchedule,
     share: () => { if (group) void changeGroupInfo(current, "share", async () => {
@@ -452,7 +452,7 @@ async function loadInvite(owner: NonNullable<typeof inviteRoot>, reset: boolean)
 
 // ---------- New or join a group ----------
 
-const MEMBER_NAME = "beep.memberName";
+const MEMBER_NAME = "thingy.memberName";
 function memberName() { try { return localStorage.getItem(MEMBER_NAME) ?? ""; } catch { return ""; } }
 function keepMemberName(name: string) { try { localStorage.setItem(MEMBER_NAME, name); } catch {} }
 
@@ -490,7 +490,7 @@ export function renderGroupNew(mode: GroupFormMode = "new") {
   const help = mode === "new" ? [[ICON.ret, "create"], ["tab", "next field"], ["esc", "back"]] : [[ICON.ret, mode === "code" ? "find" : "join"], ["esc", "back"]];
   flushSync(() => page.show({ view: "group-form", props: {
     mode, name: J.name, member: memberName(), error: J.error, preview: J.found?.preview ?? null,
-    avatars: members.slice(0, 3).map(n => av(n)).join("") + av("Beep"), hints: hintModel(help),
+    avatars: members.slice(0, 3).map(n => av(n)).join("") + av("Thingy"), hints: hintModel(help),
     changeMode: renderGroupNew, cancel: renderChats, go: () => void groupFormGo(),
   } }));
 }

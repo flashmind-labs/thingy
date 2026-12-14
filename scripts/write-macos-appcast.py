@@ -17,7 +17,7 @@ from changelog import notes
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ET.register_namespace("sparkle", SPARKLE)
-BASE_URL = "https://releases.flashmind.com/beep/macos"
+BASE_URL = "https://releases.flashmind.com/thingy/macos"
 
 
 def public_key(seed: str) -> str:
@@ -51,7 +51,7 @@ def public_key(seed: str) -> str:
 
 
 def appcast(info: dict, version: str, dmg: Path, signature: str, body: str) -> bytes:
-    arch = dmg.name.removeprefix(f"Beep-{version}-").removesuffix(".dmg")
+    arch = dmg.name.removeprefix(f"Thingy-{version}-").removesuffix(".dmg")
 
     if arch not in {"arm64", "x86_64"} or info.get("CFBundleShortVersionString") != version:
         raise ValueError("Disk image or app version does not match the release")
@@ -60,9 +60,9 @@ def appcast(info: dict, version: str, dmg: Path, signature: str, body: str) -> b
 
     root = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(root, "channel")
-    ET.SubElement(channel, "title").text = "Beep updates"
+    ET.SubElement(channel, "title").text = "Thingy updates"
     item = ET.SubElement(channel, "item")
-    ET.SubElement(item, "title").text = f"Beep {version}"
+    ET.SubElement(item, "title").text = f"Thingy {version}"
     ET.SubElement(item, "pubDate").text = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S %z")
     ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"}).text = body
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = info["CFBundleVersion"]
@@ -92,7 +92,7 @@ def main() -> None:
     if public_key(seed) != info.get("SUPublicEDKey"):
         raise ValueError("Sparkle signing key does not match the app")
 
-    key_path = Path(os.environ["RUNNER_TEMP"]) / "beep-sparkle.key"
+    key_path = Path(os.environ["RUNNER_TEMP"]) / "thingy-sparkle.key"
     descriptor = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 
     try:

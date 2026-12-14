@@ -1,6 +1,6 @@
 //! What the app remembers between launches, in `state.json`.
 
-use crate::beep::sync;
+use crate::thingy::sync;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
@@ -82,7 +82,7 @@ pub struct Saved {
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
-    /// Signed out of the Beep server from Settings: the key and `link` stay,
+    /// Signed out of the Thingy server from Settings: the key and `link` stay,
     /// and this Mac makes no server calls until it signs in again.
     #[serde(default)]
     pub signed_out: bool,
@@ -157,5 +157,5 @@ impl StateFile {
 }
 
 #[cfg(test)]
-#[path = "../tests/beep_state.rs"]
+#[path = "../tests/thingy_state.rs"]
 mod tests;

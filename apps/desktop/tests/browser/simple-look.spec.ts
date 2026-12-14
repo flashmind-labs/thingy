@@ -6,7 +6,7 @@ const linked = { link: "linked", signed_out: false, server: true, live: false, s
 test("a new chat greets with starters, and a starter or the send button sends a prompt", async ({ page }) => {
   await openDesktop(page, { status: linked }, "simple");
   const welcome = page.locator("#welcome");
-  await expect(welcome).toContainText("Hi, I am Beep");
+  await expect(welcome).toContainText("Hi, I am Thingy");
   await expect(page.locator(".dhints")).toBeHidden();
 
   await page.locator("#ask").fill("hello there");
@@ -29,6 +29,6 @@ test("the simple look hides shortcuts and run details until Settings shows every
   const body = await page.locator("#body").boundingBox(), ask = await page.locator("#ask").boundingBox();
   expect(body && ask && ask.y > body.y + body.height - 1).toBe(true);
 
-  await page.evaluate(() => { localStorage.setItem("beep.detail", "full"); window.dispatchEvent(new StorageEvent("storage", { key: "beep.detail", newValue: "full" })); });
+  await page.evaluate(() => { localStorage.setItem("thingy.detail", "full"); window.dispatchEvent(new StorageEvent("storage", { key: "thingy.detail", newValue: "full" })); });
   await expect(page.locator("#body .dcoderturn")).toBeVisible();
 });

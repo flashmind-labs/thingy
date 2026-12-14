@@ -34,7 +34,7 @@ pub(super) async fn dismiss_updates(cx: Cx, DismissUpdates { ids }: DismissUpdat
     Ok(())
 }
 
-/// The chat about an update, opening with Beep telling the user it.
+/// The chat about an update, opening with Thingy telling the user it.
 pub(super) async fn open_update_chat(
     cx: Cx,
     OpenUpdateChat { id }: OpenUpdateChat,

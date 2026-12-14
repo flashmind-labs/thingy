@@ -29,7 +29,7 @@ test("MCP tools update in place, confirm limit and remove", async ({ page }) => 
   await settings.getByRole("button", { name: "Turn on" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_mcp_tool" && call.args.tool === "write" && call.args.enabled === true))).toBe(true);
   await settings.getByRole("button", { name: "Remove server" }).click();
-  await expect(settings.getByText("Beep stops using this server")).toBeVisible();
+  await expect(settings.getByText("Thingy stops using this server")).toBeVisible();
   await settings.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_mcp_server" && call.args.id === "notes"))).toBe(true);
   await expect(settings.getByText("Your MCP servers")).toBeVisible();

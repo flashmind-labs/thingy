@@ -7,7 +7,7 @@ const SIDE_MIN = 180;
 const SIDE_MAX = 420;
 const SIDE_DEFAULT = 184;
 const SIDE_STEP = 16;
-const KEY = "beep.sideWidth";
+const KEY = "thingy.sideWidth";
 
 /// The grip on the sidebar's right edge. It sets `--side-w` on the window it sits in.
 export function SideGrip() {

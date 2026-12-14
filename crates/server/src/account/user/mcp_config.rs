@@ -27,7 +27,7 @@ impl User {
             .await
     }
 
-    /// What Beep may do in each app.
+    /// What Thingy may do in each app.
     pub(crate) async fn app_rules(&self) -> Result<Rules> {
         Ok(Rules::from(self.store.app_permissions(&self.key).await?))
     }

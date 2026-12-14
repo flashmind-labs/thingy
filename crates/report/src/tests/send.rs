@@ -131,7 +131,7 @@ async fn send_says_what_the_server_refused() {
 }
 
 #[tokio::test]
-async fn a_reply_that_is_not_beeps_says_reports_are_not_available() {
+async fn a_reply_that_is_not_thingys_says_reports_are_not_available() {
     let (base, _server) =
         stand_in_typed("404 Not Found", "text/plain", b"404 Not Found".to_vec()).await;
     let got = send(&base, b"zip".to_vec(), &SecretKey::generate()).await;

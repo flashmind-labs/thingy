@@ -1,4 +1,4 @@
-//! When Beep answers in a group, how it answers and what it learns there.
+//! When Thingy answers in a group, how it answers and what it learns there.
 
 use super::{
     super::{
@@ -39,7 +39,7 @@ use std::{
 use tokio::time::{sleep, timeout};
 
 impl App {
-    /// Whether Beep should answer unmentioned message `seq`, once the sender settles.
+    /// Whether Thingy should answer unmentioned message `seq`, once the sender settles.
     pub(super) async fn called_without_mention(&self, joined: &JoinedGroup, seq: i64) -> bool {
         let Some(decision) = self.decision() else {
             return false;
@@ -134,7 +134,7 @@ impl App {
         }
     }
 
-    /// Runs Beep for `actor` on the messages up to `mention` and returns the screened reply.
+    /// Runs Thingy for `actor` on the messages up to `mention` and returns the screened reply.
     pub(super) async fn answer_group(
         self: &Arc<Self>,
         actor: &Arc<User>,
@@ -234,7 +234,7 @@ impl App {
             .map(|row| Said {
                 author: match row.author_id {
                     Some(_) => row.author_name.clone(),
-                    None => "Beep".to_owned(),
+                    None => "Thingy".to_owned(),
                 },
                 text: row.content.clone(),
             })

@@ -35,7 +35,7 @@ export function PaletteView({ input, hits, selected, query, subscribed, searchIc
         <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: icon(hit) }} />
         <span className="t"><span><Marked text={hit.title} query={query} /></span>{detail && <small style={multi ? { whiteSpace: "normal" } : undefined}><Marked text={detail} query={query} /></small>}{hit.snippet && <small style={multi ? { whiteSpace: "normal" } : undefined}><Marked text={hit.snippet} query={query} /></small>}</span>{side && <span className="w">{side}</span>}
       </button></Fragment>;
-    })}{!hits.length && <div className="none">Nothing matches “{query}”.{query && subscribed && <><br /><button type="button" className="dbtn" onClick={() => ask(query)}>Ask Beep “{query}”<kbd>⌘↵</kbd></button></>}</div>}</div>
-    <div className="foot">{[["↑↓", "move"], ["↵", "open"], ...(subscribed ? [["⌘↵", "ask Beep"]] : []), ["esc", "close"]].map(([key, label]) => <span key={key}><kbd>{key}</kbd>{label}</span>)}</div>
+    })}{!hits.length && <div className="none">Nothing matches “{query}”.{query && subscribed && <><br /><button type="button" className="dbtn" onClick={() => ask(query)}>Ask Thingy “{query}”<kbd>⌘↵</kbd></button></>}</div>}</div>
+    <div className="foot">{[["↑↓", "move"], ["↵", "open"], ...(subscribed ? [["⌘↵", "ask Thingy"]] : []), ["esc", "close"]].map(([key, label]) => <span key={key}><kbd>{key}</kbd>{label}</span>)}</div>
   </div>;
 }

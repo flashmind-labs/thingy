@@ -154,8 +154,8 @@ impl Drop for RequestTrace {
     }
 }
 
-/// A log file that starts afresh each day (UTC): `beep.log` is moved to
-/// `beep.<date>.log`, and only the newest `keep` of those stay.
+/// A log file that starts afresh each day (UTC): `thingy.log` is moved to
+/// `thingy.<date>.log`, and only the newest `keep` of those stay.
 pub struct RollingFile {
     current: PathBuf,
     keep: usize,
@@ -254,7 +254,7 @@ impl RollingFile {
         }
     }
 
-    /// `beep` and `.log` for `beep.log`.
+    /// `thingy` and `.log` for `thingy.log`.
     fn stem_and_suffix(&self) -> (String, String) {
         let stem = self
             .current

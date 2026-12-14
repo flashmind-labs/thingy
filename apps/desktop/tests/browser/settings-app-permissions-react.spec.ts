@@ -23,7 +23,7 @@ test("permissions update in place and account removal requires confirmation", as
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_app_permissions" && call.args.slug === "fastmail" && JSON.stringify(call.args.allowed) === JSON.stringify(["send"])))).toBe(true);
   const row = settings.locator(".daction").filter({ hasText: "sample@example.test" });
   await row.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(row.getByText("Beep stops using this account")).toBeVisible();
+  await expect(row.getByText("Thingy stops using this account")).toBeVisible();
   await row.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_app_account" && call.args.id === "one"))).toBe(true);
 });

@@ -100,7 +100,7 @@ fn rules() -> Vec<Rule> {
         whole(r"\bAKIA[0-9A-Z]{16}\b"),
         whole(r"\bAIza[0-9A-Za-z_-]{35}"),
         whole(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
-        whole(r"\bbeepjoin[a-z2-7]{10,}"),
+        whole(r"\bthingyjoin[a-z2-7]{10,}"),
     ]
 }
 

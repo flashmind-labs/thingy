@@ -158,12 +158,12 @@ fn nonempty(text: String, what: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// `inform_beep` and `ignore`.
+/// `inform_thingy` and `ignore`.
 pub(crate) fn decisions() -> Vec<Decision<Triage>> {
     vec![
         Decision {
-            name: "inform_beep",
-            description: "Pass the events that matter on to Beep, with a summary written to \
+            name: "inform_thingy",
+            description: "Pass the events that matter on to Thingy, with a summary written to \
                 the user. Ends your run.",
             parameters: || {
                 json!({
@@ -528,7 +528,7 @@ async fn context(user: &User) -> String {
         .await
     {
         Ok(held) if !held.is_empty() => {
-            ctx.push_str("\nEvents Beep is holding for a later digest:\n");
+            ctx.push_str("\nEvents Thingy is holding for a later digest:\n");
 
             for row in held {
                 let _ = writeln!(ctx, "- {}: {}", row.app.name(), row.summary);

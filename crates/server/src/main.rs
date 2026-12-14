@@ -1,6 +1,18 @@
 use anyhow::{Context, Result};
-use beep_proto::logging::{self, RollingFile};
-use beep_server::{
+use flashmind::{
+    llm::{MistralProvider, OpenRouterProvider},
+    types::{AgentLlmConfig, LlmProvider, Model},
+};
+use iroh::SecretKey;
+use secrecy::SecretString;
+use std::{
+    env, fs,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use thingy_proto::logging::{self, RollingFile};
+use thingy_server::{
     account::credentials::CredentialKey,
     account::instance,
     agent::cache_session::SharedCacheSessions,
@@ -22,20 +34,8 @@ use beep_server::{
     tools::search::SearchTool,
     voice::stt::{MistralStt, RealtimeStt},
 };
-use flashmind::{
-    llm::{MistralProvider, OpenRouterProvider},
-    types::{AgentLlmConfig, LlmProvider, Model},
-};
-use iroh::SecretKey;
-use secrecy::SecretString;
-use std::{
-    env, fs,
-    path::Path,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
 
-/// `beep-server [config]` serves; `beep-server link [config]` prints the link code.
+/// `thingy-server [config]` serves; `thingy-server link [config]` prints the link code.
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -135,22 +135,22 @@ async fn main() -> Result<()> {
     let notices = app.notifications.subscribe();
     app.start_users().await?;
     admin::serve(app.clone(), admin::default_path(Path::new(&config_path)))?;
-    beep_server::agent::compaction::start(app.clone());
-    beep_server::agent::titles::start(app.clone());
-    beep_server::memory::memories::start_purge(app.clone());
-    beep_server::store::start_pruning(app.store.clone());
-    beep_server::routines::events::start(
+    thingy_server::agent::compaction::start(app.clone());
+    thingy_server::agent::titles::start(app.clone());
+    thingy_server::memory::memories::start_purge(app.clone());
+    thingy_server::store::start_pruning(app.store.clone());
+    thingy_server::routines::events::start(
         &app,
-        beep_server::routines::events::Settings {
+        thingy_server::routines::events::Settings {
             triage: config.events.triage_model.clone(),
-            ..beep_server::routines::events::Settings::default()
+            ..thingy_server::routines::events::Settings::default()
         },
     );
-    beep_server::memory::watchers::start(
+    thingy_server::memory::watchers::start(
         &app,
-        beep_server::memory::watchers::Settings::new(&config.watchers, app.llm()),
+        thingy_server::memory::watchers::Settings::new(&config.watchers, app.llm()),
     );
-    let cron_runner = beep_server::routines::cron::start(app.clone(), &config.log_dir());
+    let cron_runner = thingy_server::routines::cron::start(app.clone(), &config.log_dir());
     tokio::spawn(async move {
         if let Err(e) = cron_runner.start().await {
             log::error!("cron runner failed: {e}");
@@ -183,17 +183,17 @@ async fn main() -> Result<()> {
     };
     let fallback = (firebase.is_some() || apns.is_some())
         .then(|| Arc::new(RemotePush::new(app.store.clone(), firebase, apns)) as Arc<dyn Fallback>);
-    let _notices = beep_server::push::notices::start(
+    let _notices = thingy_server::push::notices::start(
         app.store.clone(),
         notices,
         fallback,
-        beep_server::push::notices::ACK_WAIT,
+        thingy_server::push::notices::ACK_WAIT,
     );
     let service = http::service(app.clone(), &secret_key, Pulse::every(HEARTBEAT))
         .await?
         .merge(reports::routes(Reports::new(
             &config.reports,
-            beep_proto::https::client().build()?,
+            thingy_proto::https::client().build()?,
         )?));
     let listen = config.http_listen();
     let listener = tokio::net::TcpListener::bind(listen)
@@ -258,7 +258,7 @@ async fn serve_over_iroh(
 }
 
 /// How often open events streams send a heartbeat.
-const HEARTBEAT: Duration = beep_proto::http::HEARTBEAT;
+const HEARTBEAT: Duration = thingy_proto::http::HEARTBEAT;
 
 /// How long a stopping server lets running turns finish. With the cancel
 /// wait in `App::shutdown`, it stays under compose's `stop_grace_period`.
@@ -298,7 +298,10 @@ fn print_link(config: &Config) -> Result<()> {
         .as_deref()
         .context("set secret_key in the config, or the server's key changes on every start")?;
     let key = config::load_secret_key(Some(path))?;
-    let name = config.instance.as_ref().map_or("Beep", |i| i.name.as_str());
+    let name = config
+        .instance
+        .as_ref()
+        .map_or("Thingy", |i| i.name.as_str());
     println!("{}", instance::link_code(&key, name, SystemTime::now())?);
     Ok(())
 }
@@ -322,7 +325,7 @@ const LOG_FILES_KEPT: usize = 14;
 /// iroh's networking crates. `RUST_LOG` overrides it.
 fn start_logging(config: &Config) -> Result<()> {
     let dir = config.log_dir();
-    let file = RollingFile::new(&dir.join("beep.log"), LOG_FILES_KEPT)?;
+    let file = RollingFile::new(&dir.join("thingy.log"), LOG_FILES_KEPT)?;
     logging::start(
         "debug,html5ever=info,iroh=warn,noq=warn,n0=warn,netwatch=warn,netdev=warn,portmapper=warn,igd_next=warn",
         true,

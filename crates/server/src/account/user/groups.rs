@@ -42,7 +42,7 @@ impl User {
         self.store.pin_group(&self.key, id, pinned).await
     }
 
-    /// Lets Beep use the user's apps in a group when others ask; `false` when not a member.
+    /// Lets Thingy use the user's apps in a group when others ask; `false` when not a member.
     pub async fn share_group_apps(&self, id: Uuid, shared: bool) -> Result<bool> {
         self.store.share_group_apps(&self.key, id, shared).await
     }

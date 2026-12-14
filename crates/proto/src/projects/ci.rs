@@ -101,7 +101,7 @@ wire_structs! {
 
 ffi_enum! {
     /// How a run, job or step stands. `Waiting` waits for an approval or
-    /// a runner; `Unknown` is a state the host names that Beep does not
+    /// a runner; `Unknown` is a state the host names that Thingy does not
     /// know.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr)]
     #[strum(serialize_all = "snake_case")]

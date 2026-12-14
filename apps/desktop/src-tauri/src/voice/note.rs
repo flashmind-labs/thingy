@@ -7,10 +7,10 @@ use super::{
     reader::{Ready, Voiced},
     session::Start,
 };
-use crate::{bar, beep::state::NoticeVoice};
-use beep_live::Input;
-use beep_proto::{Notice, SpeakNotice, VoiceNote};
+use crate::{bar, thingy::state::NoticeVoice};
 use std::sync::Arc;
+use thingy_live::Input;
+use thingy_proto::{Notice, SpeakNotice, VoiceNote};
 use tokio::sync::{mpsc, watch};
 
 impl Voice {
@@ -18,7 +18,7 @@ impl Voice {
     /// Voice notes choice says so, the bar is closed, live mode is off, and
     /// the user is here and not on a call. Otherwise it is only a banner.
     pub fn wants(&self, notice: &Notice) -> NoticeVoice {
-        let choice = self.beep.notice_voice();
+        let choice = self.thingy.notice_voice();
         let fits = choice != NoticeVoice::Off
             && notice.approval.is_none()
             && notice.app.is_none()
@@ -32,7 +32,7 @@ impl Voice {
     /// Reads `notice` out in live mode, or shows its banner when that fails.
     pub async fn speak_notice(self: Arc<Self>, notice: Notice) {
         let note = self
-            .beep
+            .thingy
             .call(SpeakNotice {
                 title: notice.title.clone(),
                 body: notice.body.clone(),

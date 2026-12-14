@@ -68,7 +68,7 @@ function seen(entries: IntersectionObserverEntry[]) {
 let views: IntersectionObserver | null = null;
 const VALUE = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
 
-const draftKeyOf = (draft: string) => `beep.promptDraft.v1.${draft}`;
+const draftKeyOf = (draft: string) => `thingy.promptDraft.v1.${draft}`;
 
 /// Makes `field` a composer. Calling it again on the same field does nothing.
 export function composeField(field: HTMLTextAreaElement, opts: ComposeOptions = {}) {

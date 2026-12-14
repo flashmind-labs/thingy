@@ -8,7 +8,7 @@ after(async () => { await browser?.close(); });
 async function pageFor(t, source, expanded = false) {
   const page = await browser.newPage();
   t.after(() => page.close());
-  await page.addInitScript(() => { window.messages = []; window.beepDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
+  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
   await page.goto(new URL("../assets/index.html", import.meta.url).href);
   await page.evaluate(input => window.renderDiagram(input), { source, expanded });
   return page;

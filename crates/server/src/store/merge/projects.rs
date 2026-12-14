@@ -1,9 +1,9 @@
 //! A merged account's projects, matched by case-insensitive name; a clash renames the moved one via [`copy_name`].
 
 use anyhow::Result;
-use beep_projects::model::{MAX_REPO_PART, RepoName};
 use sqlx::PgConnection;
 use std::collections::HashSet;
+use thingy_projects::model::{MAX_REPO_PART, RepoName};
 
 /// The longest project name.
 const MAX_NAME: usize = 200;

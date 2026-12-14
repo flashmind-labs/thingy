@@ -1,12 +1,12 @@
 [package]
-name = "beep-report"
+name = "thingy-report"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
 
 [dependencies]
-beep-proto = { path = "../proto", features = ["https"] }
+thingy-proto = { path = "../proto", features = ["https"] }
 chrono = "0.4"
 hex = "0.4"
 # Lean for the phone; a node and the server turn on the defaults.

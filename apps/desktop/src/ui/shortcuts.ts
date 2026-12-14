@@ -1,7 +1,7 @@
 // Every keyboard shortcut of the app, by where it works. The Keyboard shortcuts
 // sheet (⌘/ and Settings) draws this list and nothing else does.
 
-/// What a row needs to be shown: the Beep server or live mode. Rows whose feature is off are
+/// What a row needs to be shown: the Thingy server or live mode. Rows whose feature is off are
 /// left out.
 export type Needs = "server" | "live";
 
@@ -28,7 +28,7 @@ export interface Features {
 
 export const SHORTCUTS: readonly ShortcutSection[] = [
   { title: "Anywhere", rows: [
-    { keys: "⌥ ⌥", does: "Open or hide Beep" },
+    { keys: "⌥ ⌥", does: "Open or hide Thingy" },
     { keys: "tap ⌥", does: "Start live mode, in the open bar", needs: "live" },
     { keys: "hold ⌥", does: "Talk while held", needs: "live" },
   ] },
@@ -60,7 +60,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "↑ ↓", does: "Move" },
     { keys: "↩", does: "Open" },
     { keys: "tab", does: "Back to the input" },
-    { keys: "⌘↩", does: "Ask Beep", needs: "server" },
+    { keys: "⌘↩", does: "Ask Thingy", needs: "server" },
     { keys: "esc", does: "Close" },
   ] },
   { title: "Lists", rows: [

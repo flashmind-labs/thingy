@@ -171,7 +171,7 @@ const BOTH: &[&str] = &[
     "INSERT INTO terminals (id, user_id, project, endpoint_id, task_id, name, command, cwd)
      VALUES (gen_random_uuid(), $1, 'acme/app', 'e', 1, 'n', 'c', '/w')",
     "INSERT INTO token_usage (user_id, day, model, agent, calls)
-     VALUES ($1, '2026-01-01', 'opus', 'beep', 2)",
+     VALUES ($1, '2026-01-01', 'opus', 'thingy', 2)",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

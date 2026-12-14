@@ -299,132 +299,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "beep-live"
-version = "0.1.0"
-dependencies = [
- "beep-proto",
- "strum",
-]
-
-[[package]]
-name = "beep-projects"
-version = "0.1.0"
-dependencies = [
- "beep-proto",
- "log",
- "reqwest",
- "secrecy",
- "serde",
- "thiserror 2.0.21",
- "url",
-]
-
-[[package]]
-name = "beep-proto"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "blake3",
- "bytes",
- "chacha20poly1305",
- "curve25519-dalek",
- "ed25519-dalek",
- "flashmind-types",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "iroh",
- "log",
- "reqwest",
- "rmp-serde",
- "rustls",
- "serde",
- "serde_bytes",
- "strum",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-log",
- "tracing-subscriber",
- "uuid",
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "beep-report"
-version = "0.1.0"
-dependencies = [
- "beep-proto",
- "chrono",
- "hex",
- "iroh",
- "regex",
- "reqwest",
- "rmp-serde",
- "serde",
- "serde_json",
- "strum",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "zip",
-]
-
-[[package]]
-name = "beep-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "axum",
- "base64 0.23.1",
- "beep-projects",
- "beep-proto",
- "beep-report",
- "blake3",
- "bytes",
- "chacha20poly1305",
- "chrono",
- "chrono-tz",
- "flashmind",
- "futures",
- "hex",
- "html2text",
- "hyper",
- "hyper-util",
- "imagesize",
- "iroh",
- "jsonwebtoken",
- "log",
- "qrcode",
- "reqwest",
- "rmp-serde",
- "rust_decimal",
- "rustls",
- "rusty-s3",
- "secrecy",
- "serde",
- "serde_bytes",
- "serde_json",
- "sqlx",
- "sqlx-core",
- "sqlx-postgres",
- "strum",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4782,6 +4656,132 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
+]
+
+[[package]]
+name = "thingy-live"
+version = "0.1.0"
+dependencies = [
+ "strum",
+ "thingy-proto",
+]
+
+[[package]]
+name = "thingy-projects"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "thingy-proto",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "thingy-proto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "flashmind-types",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "log",
+ "reqwest",
+ "rmp-serde",
+ "rustls",
+ "serde",
+ "serde_bytes",
+ "strum",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+ "uuid",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "thingy-report"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "iroh",
+ "regex",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "strum",
+ "thingy-proto",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zip",
+]
+
+[[package]]
+name = "thingy-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "chrono-tz",
+ "flashmind",
+ "futures",
+ "hex",
+ "html2text",
+ "hyper",
+ "hyper-util",
+ "imagesize",
+ "iroh",
+ "jsonwebtoken",
+ "log",
+ "qrcode",
+ "reqwest",
+ "rmp-serde",
+ "rust_decimal",
+ "rustls",
+ "rusty-s3",
+ "secrecy",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "sqlx",
+ "sqlx-core",
+ "sqlx-postgres",
+ "strum",
+ "tempfile",
+ "thingy-projects",
+ "thingy-proto",
+ "thingy-report",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml",
+ "url",
+ "uuid",
 ]
 
 [[package]]

@@ -33,8 +33,8 @@ capture. Command wait time includes I/O and scheduling; it is not CPU time.
 Results stay local and may contain diagnostic symbols; keep captures private.
 
 The in-app process collector is off by default. Set
-`BEEP_DESKTOP_RESOURCE_METRICS=1` at startup to enable the legacy minute sampler.
+`THINGY_DESKTOP_RESOURCE_METRICS=1` at startup to enable the legacy minute sampler.
 Lightweight page and command timings remain batched in `node/metrics.log`.
-Per-command log traces are off by default; set `BEEP_DESKTOP_TRACE_COMMANDS=1`
+Per-command log traces are off by default; set `THINGY_DESKTOP_TRACE_COMMANDS=1`
 at startup for receipt/completion traces. The sidecar can summarize these on
 older builds too. Routine profiling should use the batched metrics.

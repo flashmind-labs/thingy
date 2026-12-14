@@ -101,7 +101,7 @@ interface MemFilter {
 type MemMode = "list" | "edit" | "clear";
 export type MemAction = MemMode | "save" | "forget" | "clear-yes";
 
-export const MEM_SOURCE: Record<string, string> = { user: "You told Beep", learned: "Learned in a chat", email: "From your email", slack: "From Slack" };
+export const MEM_SOURCE: Record<string, string> = { user: "You told Thingy", learned: "Learned in a chat", email: "From your email", slack: "From Slack" };
 
 interface MemState extends ListState<Memory> {
   all: Memory[];
@@ -142,7 +142,7 @@ export function memFilters(): MemFilter[] {
 
   for (const sc of M.scopes.values()) {
     const key = scopeKey(sc);
-    subjects.set(key, subjects.get(key) ?? { key, label: scopeLabel(sc), about: `What Beep knows about ${scopeSubject(sc)}.`, ids: new Set() });
+    subjects.set(key, subjects.get(key) ?? { key, label: scopeLabel(sc), about: `What Thingy knows about ${scopeSubject(sc)}.`, ids: new Set() });
   }
 
   for (const m of M.all) { const sc = M.scopes.get(m.id); if (sc) subjects.get(scopeKey(sc))!.ids.add(m.id); }
@@ -151,12 +151,12 @@ export function memFilters(): MemFilter[] {
     const at = new Date(r.finished_at), day = readDay(at);
     const when = day === "today" || day === "yesterday" ? day : `on ${day}`;
     return { key: `read:${r.id}`, label: `${r.source}, ${day}`, read: true, ids: new Set(r.memories.filter(id => have.has(id))),
-      about: `What Beep learned or confirmed reading ${r.source} ${when} at ${clock(at.getHours(), at.getMinutes())}.` };
+      about: `What Thingy learned or confirmed reading ${r.source} ${when} at ${clock(at.getHours(), at.getMinutes())}.` };
   });
   const scoped = [...subjects.values()].filter(f => f.ids.size).sort((a, b) => a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1);
   if (!scoped.length && !reads.length) return [];
   const you = new Set(M.all.filter(m => !M.scopes.has(m.id)).map(m => m.id));
-  return [{ key: "all", label: "Everything" }, { key: "you", label: "You", about: "What Beep knows about you.", ids: you }, ...scoped, ...reads];
+  return [{ key: "all", label: "Everything" }, { key: "you", label: "You", about: "What Thingy knows about you.", ids: you }, ...scoped, ...reads];
 }
 
 /// "2 Sep" from `YYYY-MM-DD`.

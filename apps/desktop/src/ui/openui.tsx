@@ -1,5 +1,5 @@
 // OpenUI blocks in the assistant's replies, drawn by the official OpenUI Lang
-// runtime with Beep's own components (openui-library.tsx).
+// runtime with Thingy's own components (openui-library.tsx).
 // A reply's markup is written as HTML, so each fenced `openui` block in it is
 // found after the write and drawn by React in a host placed before the block,
 // with the skin's tokens and no iframe.
@@ -90,7 +90,7 @@ export function dropOpenUi(reply: HTMLElement) {
 type Runtime = typeof import("./openui-library.tsx");
 let runtime: Promise<Runtime | null> | null = null;
 
-/// The OpenUI runtime and Beep's library load in their own chunk when the
+/// The OpenUI runtime and Thingy's library load in their own chunk when the
 /// first block is drawn, so a chat without blocks does not pay for them.
 /// Null when the chunk did not load: the blocks then show as code.
 function loadRuntime(): Promise<Runtime | null> {
@@ -138,13 +138,13 @@ function LoadedBlock({ source, streaming, onAction }: BlockProps) {
   }, [onAction]);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, beepLibrary } = loaded;
+  const { Renderer, thingyLibrary } = loaded;
   const empty = parsed === "empty";
 
   return (
     <Renderer.Root
       response={source}
-      library={beepLibrary}
+      library={thingyLibrary}
       isStreaming={streaming}
       onAction={act}
       onParseResult={result => setParsed(result?.root || result?.rootExpression ? "drawn" : "empty")}

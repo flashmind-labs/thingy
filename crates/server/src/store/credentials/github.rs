@@ -6,7 +6,7 @@ use crate::account::{
     user::UserKey,
 };
 use anyhow::Result;
-use beep_projects::credentials::Slot;
+use thingy_projects::credentials::Slot;
 use uuid::Uuid;
 
 impl Store {

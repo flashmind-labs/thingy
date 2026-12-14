@@ -27,7 +27,7 @@ fn only_pictures_are_read() {
 
 #[test]
 fn a_picture_is_read_with_its_name_and_type() {
-    let dir = env::temp_dir().join(format!("beep-pasted-{}", std::process::id()));
+    let dir = env::temp_dir().join(format!("thingy-pasted-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("the temp folder is writable");
     let file = dir.join("shot.png");
     fs::write(&file, b"png").expect("the temp folder is writable");

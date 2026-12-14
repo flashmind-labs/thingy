@@ -2,13 +2,13 @@
 //! a QR code.
 
 use crate::{
-    beep::{Beep, identity::secret_key},
     error::{DesktopError, Result},
+    thingy::{Thingy, identity::secret_key},
 };
-use beep_proto::link::LinkOffer;
 use qrcode::{QrCode, render::svg::Color};
 use serde::Serialize;
 use std::time::SystemTime;
+use thingy_proto::link::LinkOffer;
 
 /// A code for the phone to scan.
 #[derive(Debug, Clone, Serialize)]
@@ -19,7 +19,7 @@ pub struct LinkView {
     pub expires_in: u64,
 }
 
-impl Beep {
+impl Thingy {
     /// A fresh offer, signed for this server.
     pub async fn link_offer(&self, name: &str) -> Result<LinkView> {
         let server = self.server_id().await?;

@@ -1,4 +1,4 @@
-# dmgbuild settings for the Beep installer. dmgbuild writes the window layout
+# dmgbuild settings for the Thingy installer. dmgbuild writes the window layout
 # itself, so it needs no Finder or GUI session. Run through
 # scripts/package-macos-dmg.sh, which passes app, background and icon.
 import os.path

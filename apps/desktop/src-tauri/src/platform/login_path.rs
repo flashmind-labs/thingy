@@ -19,7 +19,7 @@ use std::{
 /// How long a login shell may take to print its `PATH`.
 const DEADLINE: Duration = Duration::from_secs(3);
 /// Brackets the `PATH` in the shell's output, past anything rc files print.
-const MARK: &str = "__beep_path__";
+const MARK: &str = "__thingy_path__";
 
 /// The file in the app data folder that keeps the login shell's `PATH`.
 const SAVED: &str = "login-path";

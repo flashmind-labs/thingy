@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Delete earlier versions from an R2 release folder, or list them.
 
-    r2-prune.py <folder> <version>    (beep/macos, flashmind/cli, ...)
+    r2-prune.py <folder> <version>    (thingy/macos, flashmind/cli, ...)
     r2-prune.py list
 
 Removes every object under <folder>/ whose version is below <version>:
-desktop files carry it in the name (Beep-0.6.2-x86_64.deb), CLI releases
-in a folder (0.4.2/SHA256SUMS). Unversioned files (latest.json, Beep-latest.dmg,
+desktop files carry it in the name (Thingy-0.6.2-x86_64.deb), CLI releases
+in a folder (0.4.2/SHA256SUMS). Unversioned files (latest.json, Thingy-latest.dmg,
 install.sh) stay, and so do newer versions. Reads
 ACCOUNT, CF_ACCESS_KEY_ID, CF_SECRET_ACCESS_KEY and CF_BUCKET from the
 environment. Needs only Python and curl.
@@ -20,7 +20,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-VERSIONED = re.compile(r"^(?:Beep[-_](\d+\.\d+\.\d+)[-_.]|(\d+\.\d+\.\d+)/)")
+VERSIONED = re.compile(r"^(?:Thingy[-_](\d+\.\d+\.\d+)[-_.]|(\d+\.\d+\.\d+)/)")
 NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
 
 
@@ -68,7 +68,7 @@ def main(args: list[str]) -> None:
     bucket_url = f"https://{os.environ['ACCOUNT']}.r2.cloudflarestorage.com/{os.environ['CF_BUCKET']}"
 
     if args == ["list"]:
-        for prefix in ("beep/", "flashmind/cli/"):
+        for prefix in ("thingy/", "flashmind/cli/"):
             for key in keys(bucket_url, prefix):
                 print(key)
     else:

@@ -39,7 +39,7 @@ impl User {
         self.store.record_actions(&self.key, descriptions).await
     }
 
-    /// The latest things Beep did in the user's apps, newest first.
+    /// The latest things Thingy did in the user's apps, newest first.
     pub async fn recent_actions(&self, limit: i64) -> Result<Vec<ActionRow>> {
         self.store.recent_actions(&self.key, limit).await
     }

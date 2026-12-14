@@ -3,7 +3,7 @@ use crate::{
     account::user::User,
     apps::permissions::{ApprovalPayload, Approved},
     protocol::PermissionLevel,
-    routines::cron::BeepCronStore,
+    routines::cron::ThingyCronStore,
     store::{AppPermissionRow, Store, TestDb},
 };
 use anyhow::Result;
@@ -236,7 +236,7 @@ async fn fixture() -> Fixture {
     })
     .await
     .expect("saved rules");
-    let routines = CronRegistry::new(Arc::new(BeepCronStore::for_user(store.clone(), "alice")));
+    let routines = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "alice")));
     let routine = routines
         .create_with_metadata(
             JobSchedule::Cron("*/15 * * * *".to_owned()),

@@ -48,7 +48,7 @@ export function AppsListView(p: Props) {
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {!!connected.length && <><div className="dsec">Connected</div>{connected.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
     {!!more.length && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
-    {p.servers && <><div className="dsec">Your MCP servers</div>{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Beep asks before every tool on a server you add.</div></>}
+    {p.servers && <><div className="dsec">Your MCP servers</div>{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Thingy asks before every tool on a server you add.</div></>}
   </div>;
 }
 

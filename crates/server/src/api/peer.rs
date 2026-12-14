@@ -1,4 +1,4 @@
-//! Serves the apps over iroh as well (see `beep_proto::http::IROH_ALPN`): an
+//! Serves the apps over iroh as well (see `thingy_proto::http::IROH_ALPN`): an
 //! app that knows the server's endpoint id reaches it from any network, with
 //! no public address in front. Each stream of a connection carries one
 //! HTTP/1.1 request to the same service the TCP listener serves.

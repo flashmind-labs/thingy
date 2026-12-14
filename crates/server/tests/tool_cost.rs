@@ -3,19 +3,9 @@
 //! server has, and prints the tools the model was offered, largest first:
 //!
 //!     just test-db
-//!     BEEP_TEST_DATABASE_URL=... cargo test -p beep-server --test tool_cost -- --nocapture
+//!     THINGY_TEST_DATABASE_URL=... cargo test -p thingy-server --test tool_cost -- --nocapture
 
 use async_trait::async_trait;
-use beep_server::{
-    agent::decision::DecisionTool,
-    agent::models::ModelChoices,
-    agent::tool_cost::{Cost, Costs, size},
-    app::{App, Draws, Message, ServerTools},
-    protocol::DeviceKind,
-    store::{CreateRun, TestDb},
-    tools::Transitous,
-    tools::search::SearchTool,
-};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
     StreamEvent, ToolDefinition,
@@ -25,6 +15,16 @@ use secrecy::SecretString;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
+};
+use thingy_server::{
+    agent::decision::DecisionTool,
+    agent::models::ModelChoices,
+    agent::tool_cost::{Cost, Costs, size},
+    app::{App, Draws, Message, ServerTools},
+    protocol::DeviceKind,
+    store::{CreateRun, TestDb},
+    tools::Transitous,
+    tools::search::SearchTool,
 };
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;

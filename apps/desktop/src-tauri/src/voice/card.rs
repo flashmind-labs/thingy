@@ -6,13 +6,13 @@
 
 use super::Voice;
 use crate::{bar, voice::orb};
-use beep_proto::Notice;
 use serde::Serialize;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tauri::Emitter;
+use thingy_proto::Notice;
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -49,7 +49,7 @@ impl NoticeCard {
         };
         Self {
             id,
-            title: if title.is_empty() { "Beep" } else { title }.to_owned(),
+            title: if title.is_empty() { "Thingy" } else { title }.to_owned(),
             snippet,
         }
     }
@@ -144,7 +144,7 @@ impl Voice {
     pub(super) fn card_gone(&self, card: Pending) {
         self.emit_card(None);
         let shown = bar::is_open(&self.app)
-            && self.beep.session().as_deref() == Some(card.notice.session_id.as_str());
+            && self.thingy.session().as_deref() == Some(card.notice.session_id.as_str());
         if !shown {
             crate::notices::notify::notice(&self.app, &card.notice);
         }
@@ -200,7 +200,8 @@ impl Voice {
         self.hide_orb_unless_live();
 
         if Uuid::parse_str(&card.notice.session_id).is_ok() {
-            self.beep.set_session(Some(card.notice.session_id.clone()));
+            self.thingy
+                .set_session(Some(card.notice.session_id.clone()));
         }
 
         bar::show(&self.app, Some("open"));

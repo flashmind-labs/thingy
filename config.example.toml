@@ -7,7 +7,7 @@ secret_key = ".dev/iroh-key"
 # port = 4433
 # Postgres with pgvector. Falls back to the DATABASE_URL environment variable.
 # `just test-db` starts one locally.
-database_url = "postgres://beep:beep@127.0.0.1:55432/beep"
+database_url = "postgres://thingy:thingy@127.0.0.1:55432/thingy"
 model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 # Other models users can pick for their own turns.
 # model_choices = ["openrouter:z-ai/glm-5.3-flash", "openrouter:anthropic/claude-sonnet-5.5"]
@@ -24,13 +24,13 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # Optional: enable Composio integration for third-party tools.
 # composio_key = "YOUR-COMPOSIO-KEY"
 # Sends the browser back to the phone app once an app connects.
-# composio_callback_url = "beep://apps/connected"
+# composio_callback_url = "thingy://apps/connected"
 # Optional: a Firebase service account key file. With it the server wakes
 # phones it cannot reach over iroh, sealed so Google cannot read them.
 # fcm_credentials = ".dev/fcm-service-account.json"
 
 # Agents that read admins' chats once they go quiet or a task in them ends:
-# memories, skills, and findings on where Beep failed (ListFindings).
+# memories, skills, and findings on where Thingy failed (ListFindings).
 # [watchers]
 # model = "openrouter:anthropic/claude-haiku-5.5"
 # quiet_minutes = 30

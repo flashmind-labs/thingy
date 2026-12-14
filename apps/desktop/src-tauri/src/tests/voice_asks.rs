@@ -1,5 +1,5 @@
 use super::*;
-use crate::beep::Asking;
+use crate::thingy::Asking;
 
 fn waiting(session: &str, query_id: &str, work: bool) -> Waiting {
     Waiting {

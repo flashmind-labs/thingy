@@ -1,5 +1,5 @@
-//! Sound for live mode: the microphone, cleaned of Beep's own voice by
-//! macOS voice processing, and the player for Beep's answers. Both run in
+//! Sound for live mode: the microphone, cleaned of Thingy's own voice by
+//! macOS voice processing, and the player for Thingy's answers. Both run in
 //! one `AVAudioEngine`, which echo cancellation needs, on a thread of its
 //! own since the engine stays where it was made.
 
@@ -11,7 +11,7 @@ use tokio::sync::{mpsc::Sender, oneshot::Receiver};
 
 /// The rate the server's live transcription takes.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const RATE: u32 = beep_proto::TRANSCRIBE_RATE;
+pub const RATE: u32 = thingy_proto::TRANSCRIBE_RATE;
 /// How finely the loudness of an answer is kept, for the orb.
 pub const ENVELOPE_STEP: Duration = Duration::from_millis(50);
 
@@ -23,9 +23,9 @@ pub struct MicChunk {
     pub level: f32,
 }
 
-/// The user has not let Beep use the microphone.
+/// The user has not let Thingy use the microphone.
 #[derive(Debug, thiserror::Error)]
-#[error("Beep is not allowed to use the microphone")]
+#[error("Thingy is not allowed to use the microphone")]
 pub struct MicDenied;
 
 /// An answer that started playing.
@@ -164,7 +164,7 @@ mod engine {
             let (commands, inbox) = mpsc::channel();
             let (ready, opened) = mpsc::channel();
             thread::Builder::new()
-                .name("beep-audio".into())
+                .name("thingy-audio".into())
                 .spawn(move || run(mic, inbox, ready))
                 .context("starting the audio thread")?;
             opened
@@ -197,7 +197,7 @@ mod engine {
         }
     }
 
-    /// Whether the user already let Beep use the microphone. Never asks.
+    /// Whether the user already let Thingy use the microphone. Never asks.
     pub fn mic_allowed() -> bool {
         // SAFETY: AVMediaTypeAudio is a constant AVFoundation defines.
         let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
@@ -344,7 +344,7 @@ mod engine {
                 match input.setVoiceProcessingEnabled_error(true) {
                     Ok(()) => duck_lightly(&input),
                     Err(e) => log::warn!(
-                        "voice processing is off, so Beep may hear itself: {}",
+                        "voice processing is off, so Thingy may hear itself: {}",
                         e.localizedDescription()
                     ),
                 }
@@ -422,7 +422,7 @@ mod engine {
     }
 
     /// Voice processing turns other apps' sound down, and by default keeps
-    /// it down until Beep quits, even after the engine stops. Advanced
+    /// it down until Thingy quits, even after the engine stops. Advanced
     /// ducking lowers it only while someone speaks, and only a little.
     /// macOS 14 added the setting; older versions keep the default.
     fn duck_lightly(input: &AVAudioInputNode) {

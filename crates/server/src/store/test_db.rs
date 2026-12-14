@@ -27,8 +27,8 @@ use std::{
 use uuid::Uuid;
 
 /// Names the database tests run against, such as
-/// `postgres://beep:beep@127.0.0.1:55432/beep`.
-const URL_VAR: &str = "BEEP_TEST_DATABASE_URL";
+/// `postgres://thingy:thingy@127.0.0.1:55432/thingy`.
+const URL_VAR: &str = "THINGY_TEST_DATABASE_URL";
 
 /// Accounts every test store has, since rows need an account to belong to.
 const TEST_USERS: &[&str] = &["alice", "bob", "user"];
@@ -83,7 +83,7 @@ pub struct TestTurn<'a> {
     pub prompt: &'a str,
     /// When it was sent, in milliseconds.
     pub at: i64,
-    /// Tool calls Beep makes before replying, each one succeeding.
+    /// Tool calls Thingy makes before replying, each one succeeding.
     pub calls: usize,
 }
 
@@ -166,7 +166,7 @@ pub struct TestDb {
 
 impl TestDb {
     /// Creates a migrated database, with the accounts tests use, on the
-    /// server named by `BEEP_TEST_DATABASE_URL`.
+    /// server named by `THINGY_TEST_DATABASE_URL`.
     pub async fn new() -> Result<Self> {
         let server = server()?;
         let mut admin = PgConnection::connect_with(&server).await?;
@@ -232,7 +232,7 @@ impl TestDb {
     }
 }
 
-/// The server `BEEP_TEST_DATABASE_URL` names, connected to its database.
+/// The server `THINGY_TEST_DATABASE_URL` names, connected to its database.
 fn server() -> Result<PgConnectOptions> {
     let url = std::env::var(URL_VAR)
         .with_context(|| format!("{URL_VAR} is not set; run `just test-db` for one"))?;
@@ -254,7 +254,7 @@ async fn template(server: &PgConnectOptions, admin: &mut PgConnection) -> Result
         hash.update(user.as_bytes());
     }
 
-    let name = format!("beep_template_{}", &hash.finalize().to_hex()[..16]);
+    let name = format!("thingy_template_{}", &hash.finalize().to_hex()[..16]);
     let ready = "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1 AND datistemplate)";
 
     if sqlx::query_scalar(ready)

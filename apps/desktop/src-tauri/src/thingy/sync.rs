@@ -4,18 +4,14 @@
 //! the copy, so it shows at once.
 
 use crate::{
-    beep::state::LinkState,
-    beep::{Beep, Field},
     chat::groups::{Author, GroupChatView, GroupView, MessageView},
     chat::history::{self, Turn},
     chat::markdown,
     error::Result,
     notices::alerts,
     palette::PaletteCache,
-};
-use beep_proto::{
-    ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, Update,
-    UpdatePage, search::match_snippet,
+    thingy::state::LinkState,
+    thingy::{Field, Thingy},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,6 +23,10 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
+use thingy_proto::{
+    ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, Update,
+    UpdatePage, search::match_snippet,
+};
 use uuid::Uuid;
 
 /// Sessions a search returns, as many as the server's.
@@ -277,7 +277,7 @@ impl Chats {
         Some(sessions)
     }
 
-    /// The sessions where the user or Beep wrote `query`, newest first,
+    /// The sessions where the user or Thingy wrote `query`, newest first,
     /// each with the latest message that holds it, or `None` before the
     /// copy is worth showing.
     pub fn search(&self, query: &str) -> Option<Vec<SessionMatch>> {
@@ -375,7 +375,7 @@ impl Chats {
     }
 
     /// The groups, newest first, or `None` before the copy is worth
-    /// showing. Whether Beep is typing is not in the copy.
+    /// showing. Whether Thingy is typing is not in the copy.
     pub fn groups(&self) -> Option<Vec<GroupView>> {
         let synced = self.synced();
 
@@ -408,7 +408,7 @@ impl Synced {
             members: chat.members.clone(),
             last,
             updated_at: self.latest(chat.id),
-            beep_typing: false,
+            thingy_typing: false,
             pinned: chat.pinned,
             apps_shared: chat.apps_shared,
         }
@@ -523,7 +523,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                     fields: approval.fields.iter().cloned().map(Field::from).collect(),
                 });
             }
-            MessageBody::Member { .. } | MessageBody::Beep { .. } => {}
+            MessageBody::Member { .. } | MessageBody::Thingy { .. } => {}
         }
     }
 
@@ -588,8 +588,8 @@ fn group_message(message: &ChatMessage) -> Option<MessageView> {
             String::new(),
             images.clone(),
         ),
-        MessageBody::Beep { content } => (
-            Author::Beep,
+        MessageBody::Thingy { content } => (
+            Author::Thingy,
             content.clone(),
             markdown::to_html(content),
             Vec::new(),
@@ -608,16 +608,16 @@ fn group_message(message: &ChatMessage) -> Option<MessageView> {
 
 /// Keeps the copy current for the app's life: catches up whenever the
 /// server says its log moved, and tells the bar which chats changed.
-pub async fn follow(app: AppHandle, beep: Arc<Beep>) {
+pub async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
     let mut wait = FIRST_RETRY;
 
     loop {
-        if beep.link_state() != LinkState::Linked {
-            beep.until_linked().await;
+        if thingy.link_state() != LinkState::Linked {
+            thingy.until_linked().await;
             continue;
         }
 
-        if let Err(e) = follow_once(&app, &beep).await {
+        if let Err(e) = follow_once(&app, &thingy).await {
             log::info!("following chat updates: {e}");
         }
 
@@ -626,16 +626,16 @@ pub async fn follow(app: AppHandle, beep: Arc<Beep>) {
     }
 }
 
-async fn follow_once(app: &AppHandle, beep: &Beep) -> Result<()> {
+async fn follow_once(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     // The lists must leave the alerts out from the first chat they show.
     alerts::refresh(app).await;
-    let mut newest = beep.watch_updates().await?;
+    let mut newest = thingy.watch_updates().await?;
     // Ends once the stream is no longer followed, as after a sign-out.
     while newest.changed().await.is_ok() {
         let last = *newest.borrow_and_update();
 
         match last {
-            Some(last) if last != beep.chats().last() => catch_up(app, beep).await?,
+            Some(last) if last != thingy.chats().last() => catch_up(app, thingy).await?,
             Some(_) => {}
             None => return Ok(()),
         }
@@ -646,20 +646,20 @@ async fn follow_once(app: &AppHandle, beep: &Beep) -> Result<()> {
 
 /// Asks for pages until the copy holds every update, then rebuilds the
 /// tray's Recent from it when a chat changed.
-async fn catch_up(app: &AppHandle, beep: &Beep) -> Result<()> {
+async fn catch_up(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     let mut sessions_changed = false;
     let mut alert_changed = false;
 
     loop {
-        let after = beep.chats().last();
-        let page = beep.call(GetUpdates { after }).await?;
+        let after = thingy.chats().last();
+        let page = thingy.call(GetUpdates { after }).await?;
         let more = page.more;
-        let changed = beep.chats().apply(page);
+        let changed = thingy.chats().apply(page);
 
         for id in changed.sessions {
             sessions_changed = true;
             // A reply from another device makes an alert a chat.
-            alert_changed |= beep.chats().hides(id);
+            alert_changed |= thingy.chats().hides(id);
             let _ = app.emit("sessions-changed", id.to_string());
         }
 
@@ -683,5 +683,5 @@ async fn catch_up(app: &AppHandle, beep: &Beep) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../tests/beep_sync.rs"]
+#[path = "../tests/thingy_sync.rs"]
 mod tests;

@@ -21,7 +21,7 @@ fn inform(urgency: Urgency) -> Triage {
 fn decisions_read_their_arguments() {
     assert_eq!(
         decide(
-            "inform_beep",
+            "inform_thingy",
             json!({"summary": " Ana asked for a review. ", "why": "A person is waiting.", "urgency": "now", "refs": [1, "#2", "[#3]", "x"]})
         ),
         Ok(Triage::Inform {
@@ -39,7 +39,7 @@ fn decisions_read_their_arguments() {
     );
     assert!(
         decide(
-            "inform_beep",
+            "inform_thingy",
             json!({"summary": "x", "why": "y", "urgency": "soon", "refs": []})
         )
         .is_err()

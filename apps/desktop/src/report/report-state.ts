@@ -1,10 +1,10 @@
 // What the "Report a problem" sheet shows, as pure functions so they can be
 // tested without Tauri. report.ts draws it and talks to the app.
 
-/// How far back the logs go (`Period` in beep-report).
+/// How far back the logs go (`Period` in thingy-report).
 export type Period = "hour" | "today" | "day";
 
-/// How a machine answered (`Answer` in beep-report, externally tagged).
+/// How a machine answered (`Answer` in thingy-report, externally tagged).
 export type Answer = "Answered" | "OlderNode" | "Silent" | { Offline: { reason: string } } | { Failed: { reason: string } };
 
 export interface MachineEntry {

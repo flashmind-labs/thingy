@@ -68,7 +68,7 @@ pub enum Input {
     /// The message never reached the server: its words come back, to send
     /// again.
     NotSent,
-    /// Beep finished speaking.
+    /// Thingy finished speaking.
     SpeakDone,
     /// The reply stopped on a tool call that waits for the user's OK, and
     /// everything before it was read out.
@@ -77,7 +77,7 @@ pub enum Input {
     Answered,
     /// Live mode ends for `Leaving`, such as a call taking the audio.
     End(Leaving),
-    /// Esc or Cancel: stops the reply Beep thinks about or speaks and
+    /// Esc or Cancel: stops the reply Thingy thinks about or speaks and
     /// listens again, with the message that asked for it back in the
     /// words. With no reply going on it leaves, like `Escape`.
     Cancel,
@@ -133,7 +133,7 @@ pub enum Effect {
     #[strum(serialize = "stop speaking")]
     StopSpeaking,
     /// Stops the reply on the server and drops the rest of its events: the
-    /// user interrupted it or left while Beep was thinking or speaking. The
+    /// user interrupted it or left while Thingy was thinking or speaking. The
     /// run may have finished already, which makes it a no-op.
     #[strum(serialize = "cancel reply")]
     CancelReply,
@@ -154,8 +154,8 @@ pub struct Live {
     phase: Phase,
     mode: EndMode,
     turn: Turn,
-    /// Words heard while Beep thinks or speaks: only a command counts there,
-    /// since anything else may be Beep's own voice.
+    /// Words heard while Thingy thinks or speaks: only a command counts there,
+    /// since anything else may be Thingy's own voice.
     barge: Turn,
     /// The last message sent, put back when its reply fails or is
     /// cancelled.
@@ -211,7 +211,7 @@ impl Live {
         )
     }
 
-    /// Live mode started by holding Option, as push to talk: once Beep has
+    /// Live mode started by holding Option, as push to talk: once Thingy has
     /// answered, transcription ends until the next hold, so nothing said
     /// between holds is sent.
     pub fn hold_to_talk(mode: EndMode, now: Instant) -> (Self, Vec<Effect>) {
@@ -387,7 +387,7 @@ impl Live {
         out
     }
 
-    /// Stops the reply Beep thinks about or speaks and goes back to the
+    /// Stops the reply Thingy thinks about or speaks and goes back to the
     /// phase that listens. The caller says what the transcription does.
     fn interrupt(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
@@ -464,8 +464,8 @@ impl Live {
         Vec::new()
     }
 
-    /// Checks what was said while Beep thinks or speaks for a command.
-    /// Only whole phrases that are commands count, so Beep's own voice
+    /// Checks what was said while Thingy thinks or speaks for a command.
+    /// Only whole phrases that are commands count, so Thingy's own voice
     /// coming back does nothing.
     fn barge_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
@@ -510,7 +510,7 @@ impl Live {
         self.approval = false;
         self.barge.clear();
         text.clone_into(&mut self.sent);
-        // A fresh transcription, so what is heard while Beep thinks starts
+        // A fresh transcription, so what is heard while Thingy thinks starts
         // clean: only commands count there.
         out.extend([
             Effect::Transcribe,

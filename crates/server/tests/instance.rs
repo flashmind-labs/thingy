@@ -1,19 +1,19 @@
 //! Single-user instance mode: who may sign in.
 
 use async_trait::async_trait;
-use beep_server::{
-    account::instance::InstanceConfig,
-    agent::models::ModelChoices,
-    app::{Admission, App, ServerTools, SignedIn},
-    protocol::DeviceKind,
-    store::{NewKey, Store, TestDb},
-};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
 };
 use iroh::SecretKey;
 use std::sync::Arc;
 use std::time::Duration;
+use thingy_server::{
+    account::instance::InstanceConfig,
+    agent::models::ModelChoices,
+    app::{Admission, App, ServerTools, SignedIn},
+    protocol::DeviceKind,
+    store::{NewKey, Store, TestDb},
+};
 
 /// The instance tests never run a model turn.
 struct NoModel;

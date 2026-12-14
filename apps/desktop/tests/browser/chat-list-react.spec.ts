@@ -115,7 +115,7 @@ test("newer search wins over an earlier delayed result", async ({ page }) => {
 
 // Group chats are off (GROUPS_ENABLED in src/chat/groups.ts); this runs again when they come back.
 test.skip("opening a group cancels a pending chat search", async ({ page }) => {
-  const group = { id: "group", name: "Example group", members: [], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
+  const group = { id: "group", name: "Example group", members: [], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
   // A page fading in would hold the click past the search's delay.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [group], open_group: { group, messages: [] }, group_typing: false });

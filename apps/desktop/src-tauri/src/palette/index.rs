@@ -4,13 +4,13 @@
 
 use super::lists::PaletteLists;
 use crate::{
-    beep::Service,
     error::{Result, section},
+    thingy::Service,
 };
-use beep_proto::{Session, SessionMatch};
 use serde::Serialize;
 use std::cmp::Reverse;
 use strum::IntoEnumIterator;
+use thingy_proto::{Session, SessionMatch};
 
 /// Chat text is searched from this many characters.
 const MIN_TEXT_QUERY: usize = 2;
@@ -225,14 +225,14 @@ pub(crate) fn build_index(lists: &PaletteLists) -> Index {
 
 /// The chats whose messages hold `query`. The window asks one at a time.
 #[tauri::command]
-pub async fn center_find_text(beep: Service<'_>, query: String) -> Result<Vec<Entry>> {
+pub async fn center_find_text(thingy: Service<'_>, query: String) -> Result<Vec<Entry>> {
     let query = query.trim().to_owned();
 
     if query.chars().count() < MIN_TEXT_QUERY {
         return Ok(Vec::new());
     }
 
-    let found = section("chat text", beep.search(query).await).unwrap_or_default();
+    let found = section("chat text", thingy.search(query).await).unwrap_or_default();
     Ok(found.into_iter().map(text_entry).collect())
 }
 

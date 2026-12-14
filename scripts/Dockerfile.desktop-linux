@@ -19,7 +19,7 @@ COPY apps/diagrams/assets apps/diagrams/assets
 COPY scripts/build-desktop-linux.sh /usr/local/bin/build-desktop-linux
 WORKDIR /src/apps/desktop
 RUN npm ci
-ARG BEEP_SERVER_URL
+ARG THINGY_SERVER_URL
 ENV APPIMAGE_EXTRACT_AND_RUN=1
 # The target cache keeps the bundles of earlier versions, so clear them.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \

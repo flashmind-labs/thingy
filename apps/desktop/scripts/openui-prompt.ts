@@ -1,11 +1,11 @@
-// Writes the assistant's instructions for OpenUI blocks from Beep's component
+// Writes the assistant's instructions for OpenUI blocks from Thingy's component
 // library, into the file the server includes in its prompt. The component
 // lines are the library's own signatures, so the prompt cannot teach a
 // component or an argument order the app does not draw.
 // Run with `npm run openui-prompt`; a test fails while the file is stale.
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { beepLibrary } from "../src/ui/openui-library.tsx";
+import { thingyLibrary } from "../src/ui/openui-library.tsx";
 
 export const INTERFACE_BLOCKS_FILE = new URL("../../../crates/server/prompts/interface-blocks.md", import.meta.url);
 
@@ -24,7 +24,7 @@ export const EXAMPLE = [
 ].join("\n");
 
 export function interfaceBlocks(): string {
-  const components = Object.values(beepLibrary.toSpec().components)
+  const components = Object.values(thingyLibrary.toSpec().components)
     .map(({ signature, description }) => description ? `- \`${signature}\`: ${description}` : `- \`${signature}\``)
     .join("\n");
 
@@ -73,7 +73,7 @@ ${EXAMPLE}
 
 /// The tones, as the library's schema lists them.
 const TONES = (() => {
-  const tones = beepLibrary.toJSONSchema().$defs?.Tone?.enum;
+  const tones = thingyLibrary.toJSONSchema().$defs?.Tone?.enum;
   if (!Array.isArray(tones) || !tones.length) throw new Error("The library has no Tone");
   const quoted = tones.map(tone => `\`"${String(tone)}"\``);
   return `${quoted.slice(0, -1).join(", ")} or ${quoted[quoted.length - 1]}`;

@@ -1,14 +1,14 @@
 //! Live mode's controls and its loop: taps, Esc, the sheet, the inputs
-//! `beep_live::Live` takes, the effects it asks for, and the orb's view.
+//! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
 use super::{Voice, audio::MicChunk, event::LiveEvent, hotkey, orb};
 use crate::bar;
-use beep_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
-use beep_proto::CancelRun;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
+use thingy_proto::CancelRun;
 use tokio::{sync::mpsc, time::interval};
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ const NOTHING_TO_REPEAT: &str = "Nothing to repeat";
 
 impl Voice {
     pub(super) fn end_mode(&self) -> EndMode {
-        if self.beep.send_on_pause() {
+        if self.thingy.send_on_pause() {
             EndMode::Pause
         } else {
             EndMode::Word
@@ -133,11 +133,11 @@ impl Voice {
     /// Cancels run `run` on the server, or the run going on in `chat` when
     /// it had not started yet as far as live mode heard.
     fn cancel_run(&self, chat: Option<Uuid>, run: Option<String>) {
-        let beep = self.beep.clone();
+        let thingy = self.thingy.clone();
         tauri::async_runtime::spawn(async move {
             let run = match (run, chat) {
                 (Some(run), _) => run,
-                (None, Some(chat)) => match beep.active_run(&chat.to_string()).await {
+                (None, Some(chat)) => match thingy.active_run(&chat.to_string()).await {
                     Ok(Some(run)) => run,
                     Ok(None) => return,
                     Err(e) => return log::warn!("finding the reply to cancel: {e}"),
@@ -145,7 +145,7 @@ impl Voice {
                 (None, None) => return,
             };
 
-            if let Err(e) = beep.call(CancelRun { id: run }).await {
+            if let Err(e) = thingy.call(CancelRun { id: run }).await {
                 log::warn!("cancelling a spoken reply: {e}");
             }
         });
@@ -166,7 +166,7 @@ impl Voice {
             return None;
         }
 
-        self.beep.session().and_then(|s| Uuid::parse_str(&s).ok())
+        self.thingy.session().and_then(|s| Uuid::parse_str(&s).ok())
     }
 
     /// Hands `input` to the live session running now.
@@ -258,7 +258,7 @@ impl Voice {
     }
 
     pub(super) fn show(&self, id: u64) {
-        let pause_sends = self.beep.send_on_pause();
+        let pause_sends = self.thingy.send_on_pause();
         let view = {
             let state = self.state();
             let Some(s) = state.live.as_ref().filter(|s| s.id == id) else {

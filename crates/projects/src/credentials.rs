@@ -1,9 +1,9 @@
 //! The git credentials a user saved, opened: which token reads which host.
 
 use crate::model::{ForgejoUrl, ForgejoUrlError};
-use beep_proto::{AgentAccount, ApiProvider, CredentialKind, GITHUB_ENV_VAR};
 use secrecy::SecretString;
 use std::str::FromStr;
+use thingy_proto::{AgentAccount, ApiProvider, CredentialKind, GITHUB_ENV_VAR};
 use thiserror::Error;
 
 /// The last four characters of `secret`, never more than a quarter of one shorter than 16.
@@ -29,7 +29,7 @@ pub enum Slot {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SlotError {
-    #[error("Beep does not know the provider {0:?}.")]
+    #[error("Thingy does not know the provider {0:?}.")]
     UnknownProvider(String),
     #[error("{0}")]
     BadUrl(&'static str),

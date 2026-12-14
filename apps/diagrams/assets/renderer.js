@@ -5,7 +5,7 @@
   let source = "", svg = "", imageURL = "", expanded = false, zoom = 1, busy = false;
   let drag = null, queued = null, engine = null, png = "";
   const menu = $("menu");
-  // The chat sends its skin's colors; native clients without one get Beep's default skin.
+  // The chat sends its skin's colors; native clients without one get Thingy's default skin.
   const palettes = {
     dark: { bg: "#151617", fg: "#e3e4e6", muted: "#8a8f98", box: "#1c1d1f", line: "#34363c", accent: "#5e6ad2" },
     light: { bg: "#ffffff", fg: "#242b37", muted: "#6b6f74", box: "#f0f0ee", line: "#d0d0cc", accent: "#5e6ad2" },
@@ -41,9 +41,9 @@
     });
   }
   function send(action, extra = {}) {
-    const message = { kind: "beep-diagram", action, ...extra };
+    const message = { kind: "thingy-diagram", action, ...extra };
     if (window.webkit?.messageHandlers?.diagram) window.webkit.messageHandlers.diagram.postMessage(message);
-    else if (window.beepDiagram?.postMessage) window.beepDiagram.postMessage(JSON.stringify(message));
+    else if (window.thingyDiagram?.postMessage) window.thingyDiagram.postMessage(JSON.stringify(message));
     else if (parent !== window) parent.postMessage(message, "*");
   }
   const resize = () => send("resize", { height: Math.ceil(document.querySelector("main").getBoundingClientRect().height) });
@@ -139,7 +139,7 @@
   // Native clients call this after the local page finishes loading. Source never enters HTML.
   window.renderDiagram = render;
   addEventListener("message", event => {
-    if (event.source === parent && event.data?.kind === "beep-diagram" && event.data.action === "render") render(event.data);
+    if (event.source === parent && event.data?.kind === "thingy-diagram" && event.data.action === "render") render(event.data);
   });
   function setExports(enabled) { for (const id of ["export", "copy-image", "png", "svg"]) $(id).disabled = !enabled; }
   function openMenu(x, y) {

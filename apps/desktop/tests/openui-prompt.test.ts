@@ -6,9 +6,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createParser } from "@openuidev/react-lang";
 import { EXAMPLE, INTERFACE_BLOCKS_FILE, interfaceBlocks } from "../scripts/openui-prompt.ts";
-import { beepLibrary } from "../src/ui/openui-library.tsx";
+import { thingyLibrary } from "../src/ui/openui-library.tsx";
 
-const parser = createParser(beepLibrary.toJSONSchema(), beepLibrary.root);
+const parser = createParser(thingyLibrary.toJSONSchema(), thingyLibrary.root);
 
 test("the server's interface blocks prompt matches the component library", () => {
   assert.equal(readFileSync(INTERFACE_BLOCKS_FILE, "utf8"), interfaceBlocks(), "run `npm run openui-prompt` in apps/desktop");

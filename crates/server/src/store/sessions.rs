@@ -36,7 +36,7 @@ pub enum DeletedTurn {
 pub struct FoundSession {
     pub session: Session,
     pub text: String,
-    /// The user wrote it, rather than Beep.
+    /// The user wrote it, rather than Thingy.
     pub from_user: bool,
 }
 

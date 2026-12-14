@@ -70,7 +70,7 @@ impl App {
         });
     }
 
-    /// Counts Beep's group reply and every `REVIEW_TURNS` reviews the group's skills.
+    /// Counts Thingy's group reply and every `REVIEW_TURNS` reviews the group's skills.
     pub(super) fn count_for_group_skills(
         self: &Arc<Self>,
         actor: &Arc<User>,
@@ -104,7 +104,7 @@ impl App {
             {
                 let author = match message.author_id {
                     Some(_) => message.author_name.as_str(),
-                    None => "Beep",
+                    None => "Thingy",
                 };
                 transcript.push_str(&format!("\n\n{author}: {}", message.content));
             }

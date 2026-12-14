@@ -379,123 +379,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "beep-desktop"
-version = "0.8.15"
-dependencies = [
- "ammonia",
- "anyhow",
- "arboard",
- "base64 0.23.1",
- "battery",
- "beep-live",
- "beep-proto",
- "beep-report",
- "block2",
- "chrono",
- "dirs 7.0.0",
- "image",
- "iroh",
- "log",
- "mac-notification-sys",
- "metrics",
- "metrics-exporter-prometheus",
- "objc2",
- "objc2-app-kit",
- "objc2-av-foundation",
- "objc2-avf-audio",
- "objc2-core-audio",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "open",
- "pulldown-cmark",
- "pulldown-latex",
- "qrcode",
- "secrecy",
- "serde",
- "serde_bytes",
- "serde_json",
- "strum",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-deep-link",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-notification",
- "tauri-plugin-single-instance",
- "tauri-plugin-sparkle-updater",
- "tauri-plugin-updater",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing-appender",
- "tracing-subscriber",
- "url",
- "uuid",
- "webview2-com",
- "which",
-]
-
-[[package]]
-name = "beep-live"
-version = "0.1.0"
-dependencies = [
- "beep-proto",
- "strum",
-]
-
-[[package]]
-name = "beep-proto"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "blake3",
- "bytes",
- "curve25519-dalek",
- "ed25519-dalek",
- "flashmind-types",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "iroh",
- "log",
- "reqwest",
- "rmp-serde",
- "rustls",
- "serde",
- "serde_bytes",
- "strum",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "uuid",
- "webpki-roots",
-]
-
-[[package]]
-name = "beep-report"
-version = "0.1.0"
-dependencies = [
- "beep-proto",
- "chrono",
- "hex",
- "iroh",
- "regex",
- "reqwest",
- "rmp-serde",
- "serde",
- "serde_json",
- "strum",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "zip",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6478,6 +6361,123 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
+]
+
+[[package]]
+name = "thingy-desktop"
+version = "0.8.15"
+dependencies = [
+ "ammonia",
+ "anyhow",
+ "arboard",
+ "base64 0.23.1",
+ "battery",
+ "block2",
+ "chrono",
+ "dirs 7.0.0",
+ "image",
+ "iroh",
+ "log",
+ "mac-notification-sys",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "open",
+ "pulldown-cmark",
+ "pulldown-latex",
+ "qrcode",
+ "secrecy",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "strum",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-notification",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-sparkle-updater",
+ "tauri-plugin-updater",
+ "tempfile",
+ "thingy-live",
+ "thingy-proto",
+ "thingy-report",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing-appender",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "webview2-com",
+ "which",
+]
+
+[[package]]
+name = "thingy-live"
+version = "0.1.0"
+dependencies = [
+ "strum",
+ "thingy-proto",
+]
+
+[[package]]
+name = "thingy-proto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "blake3",
+ "bytes",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "flashmind-types",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "log",
+ "reqwest",
+ "rmp-serde",
+ "rustls",
+ "serde",
+ "serde_bytes",
+ "strum",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "webpki-roots",
+]
+
+[[package]]
+name = "thingy-report"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "iroh",
+ "regex",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "strum",
+ "thingy-proto",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zip",
 ]
 
 [[package]]

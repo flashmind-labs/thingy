@@ -2,19 +2,19 @@
 //! copy or the server, and a tool result as a step of a reply (`tool_step`).
 
 use crate::{
-    beep::{Beep, Field},
     chat::{
         cards, markdown,
         products::{self, ProductCard},
         tool_labels,
     },
     error::Result,
-};
-use beep_proto::{
-    Chart, GetSession, GetSessionImages, GetToolLabels, HistoryEntry, ImageRef, SentImages,
+    thingy::{Field, Thingy},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
+use thingy_proto::{
+    Chart, GetSession, GetSessionImages, GetToolLabels, HistoryEntry, ImageRef, SentImages,
+};
 use tokio::{join, time::timeout};
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ use uuid::Uuid;
 const LABELS_WAIT: Duration = Duration::from_millis(500);
 /// The server saves follow-up replies as this tool's result.
 pub const SUGGEST_REPLIES: &str = "suggest_replies";
-/// Its result names a file Beep sent, which shows as a card.
+/// Its result names a file Thingy sent, which shows as a card.
 const SEND_FILE: &str = "send_file";
 /// Its result lists pictures, from the web or kept with the chat.
 const SEND_IMAGE: &str = "send_image";
@@ -104,7 +104,7 @@ pub struct ToolStep {
     pub code_agent: Option<String>,
 }
 
-/// A file Beep sent in the chat, fetched with `GetFile` when opened.
+/// A file Thingy sent in the chat, fetched with `GetFile` when opened.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SentFile {
     pub id: String,
@@ -113,7 +113,7 @@ pub struct SentFile {
     pub size: u64,
 }
 
-/// A picture Beep sent with `send_image`.
+/// A picture Thingy sent with `send_image`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SentImage {
     #[serde(flatten)]
@@ -153,7 +153,7 @@ impl Pictures {
     }
 }
 
-impl Beep {
+impl Thingy {
     pub async fn history(&self, id: String) -> Result<Vec<Turn>> {
         let session_id = Uuid::parse_str(&id).ok();
 

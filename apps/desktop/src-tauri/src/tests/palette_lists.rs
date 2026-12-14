@@ -1,5 +1,5 @@
 use super::*;
-use beep_proto::MemorySource;
+use thingy_proto::MemorySource;
 
 fn memory(content: &str) -> Memory {
     Memory {

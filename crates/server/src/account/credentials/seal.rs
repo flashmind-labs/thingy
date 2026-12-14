@@ -1,7 +1,6 @@
 //! Seals credentials with a key derived from the server's secret key, so the database alone opens nothing.
 
 use anyhow::{Result, anyhow, ensure};
-use beep_projects::credentials::Slot;
 use chacha20poly1305::{
     ChaCha20Poly1305, Key, KeyInit, Nonce,
     aead::{Aead, Generate, Payload},
@@ -9,6 +8,7 @@ use chacha20poly1305::{
 use iroh::SecretKey;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use std::fmt;
+use thingy_projects::credentials::Slot;
 
 const KEY_CONTEXT: &str = "beep 2026-11-01 credentials at rest";
 const NONCE_LEN: usize = 12;

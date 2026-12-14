@@ -108,7 +108,7 @@ impl EventKind {
     }
 }
 
-/// A group of events the user turns on or off, by asking Beep.
+/// A group of events the user turns on or off, by asking Thingy.
 #[derive(
     Debug,
     Clone,

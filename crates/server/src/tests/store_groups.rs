@@ -80,13 +80,13 @@ async fn messages_post_once_and_only_from_members() {
         .unwrap();
     assert!(first.new && !again.new);
     assert_eq!(first.message.id, again.message.id);
-    store.post_beep(g1, "hello Ali").await.unwrap();
+    store.post_thingy(g1, "hello Ali").await.unwrap();
     let messages = store.group_messages(g1, 10).await.unwrap();
     let texts: Vec<_> = messages
         .iter()
         .map(|m| (m.author_name.as_str(), m.content.as_str()))
         .collect();
-    assert_eq!(texts, [("Ali", "hi"), ("Beep", "hello Ali")]);
+    assert_eq!(texts, [("Ali", "hi"), ("Thingy", "hello Ali")]);
     assert_eq!(messages[1].author_id, None);
     assert_eq!(
         store.group_messages(g1, 1).await.unwrap()[0].content,

@@ -43,6 +43,6 @@ fn links_cannot_replace_the_ui() {
 fn a_hidden_preview_can_go_blank() {
     assert!(allowed(&Url::parse("about:blank").unwrap()));
     assert!(!allowed(
-        &Url::parse("beepview://localhost/example/").unwrap()
+        &Url::parse("thingyview://localhost/example/").unwrap()
     ));
 }

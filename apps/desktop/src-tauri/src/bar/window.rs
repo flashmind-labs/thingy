@@ -1,7 +1,7 @@
 //! The bar's window: showing it on the screen under the mouse, sizing it to
 //! the page, and handing focus back when it hides.
 
-use crate::{beep::Service, error::Result, voice::orb};
+use crate::{error::Result, thingy::Service, voice::orb};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -42,7 +42,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     let _ = app.emit_to(LABEL, "bar-shown", view);
 }
 
-/// Makes Beep the active app, so the bar it shows gets the keyboard. A
+/// Makes Thingy the active app, so the bar it shows gets the keyboard. A
 /// tray app opened from a hotkey is otherwise left behind the app in front:
 /// the bar shows but typing and Escape still go there.
 #[cfg(target_os = "macos")]
@@ -54,7 +54,7 @@ fn activate() {
     let options = NSApplicationActivationOptions::ActivateAllWindows
         | NSApplicationActivationOptions::ActivateIgnoringOtherApps;
     if !NSRunningApplication::currentApplication().activateWithOptions(options) {
-        log::warn!("macOS did not make Beep the active app");
+        log::warn!("macOS did not make Thingy the active app");
     }
 }
 
@@ -142,8 +142,8 @@ fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
 
 /// `height` is the page's, so the window takes it zoomed.
 #[tauri::command]
-pub fn resize_bar(app: AppHandle, beep: Service<'_>, height: f64) -> Result<()> {
-    Ok(resize(&app, height * beep.zoom().factor())?)
+pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()> {
+    Ok(resize(&app, height * thingy.zoom().factor())?)
 }
 
 #[tauri::command]

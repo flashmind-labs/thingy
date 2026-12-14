@@ -681,7 +681,7 @@ impl Tool for CustomTool {
                     return Ok(ToolResult::failure(
                         ctx.tool_call_id,
                         format!(
-                            "{} needs the user to sign in again under Apps in Beep's menu.",
+                            "{} needs the user to sign in again under Apps in Thingy's menu.",
                             self.label
                         ),
                     ));

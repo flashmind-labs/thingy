@@ -1,7 +1,7 @@
 // How a turn's steps and times read in the chat.
-import { BEEP_MARK } from "../ui/icons.tsx";
+import { THINGY_MARK } from "../ui/icons.tsx";
 
-export type ToolKind = "command" | "edit" | "read" | "search" | "web" | "beep" | "mcp" | "other";
+export type ToolKind = "command" | "edit" | "read" | "search" | "web" | "thingy" | "mcp" | "other";
 
 /// An icon for each kind of call, in the row before its verb.
 export const KIND_ICONS: Record<ToolKind, string> = {
@@ -11,7 +11,7 @@ export const KIND_ICONS: Record<ToolKind, string> = {
   search: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
   web: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>',
   mcp: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>',
-  beep: BEEP_MARK,
+  thingy: THINGY_MARK,
   other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>',
 };
 

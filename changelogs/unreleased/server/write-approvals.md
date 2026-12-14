@@ -1,6 +1,6 @@
 ### Changed
 
-- Server: Beep reads from every connected app without asking and asks before
+- Server: Thingy reads from every connected app without asking and asks before
   anything that writes. Marking or labelling Fastmail mail now asks like a
   move does.
 - Server: an approval that sends to other people or deletes says so in its
@@ -9,6 +9,6 @@
 
 ### Security
 
-- Server: a tool Beep does not know, in a connected app or Fastmail, is treated
+- Server: a tool Thingy does not know, in a connected app or Fastmail, is treated
   as a write: it asks first and is left out of read only apps and of turns on
   untrusted text.

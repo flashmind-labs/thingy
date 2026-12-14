@@ -27,7 +27,7 @@ import { AMBIENT_MS, ambient } from "../ui/active.ts";
 followSkin();
 guardClicks();
 mountNotices();
-initPalette({ go, ask: askBeep, settings: openSettings });
+initPalette({ go, ask: askThingy, settings: openSettings });
 
 // ---------- Keys ----------
 
@@ -64,9 +64,9 @@ pane.connect({
 });
 
 /// A new chat that starts with `prompt`, from the palette's ⌘↵ or another window.
-export function askBeep(prompt: string) {
+export function askThingy(prompt: string) {
   go({ chat: { session: null } });
-  pane.compose(prompt).catch(e => console.warn("asking Beep:", e)).finally(reloadChats);
+  pane.compose(prompt).catch(e => console.warn("asking Thingy:", e)).finally(reloadChats);
 }
 
 /// Reads whether this app is signed in, so the first page and the sidebar know.

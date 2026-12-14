@@ -1,4 +1,4 @@
-//! Serves the apps over HTTP (see `beep_proto::http`): plain HTTP/1.1 or
+//! Serves the apps over HTTP (see `thingy_proto::http`): plain HTTP/1.1 or
 //! HTTP/2 without TLS, for Cloudflare or another proxy in front to hold TLS.
 
 use crate::{

@@ -8,7 +8,7 @@ import { invoke } from "../ui/tauri.ts";
 
 // ---------- Files ----------
 
-/// A file Beep sent in the chat (`SentFile`), or one a prompt carried that
+/// A file Thingy sent in the chat (`SentFile`), or one a prompt carried that
 /// the server keeps (`FileRef`).
 export interface SentFile {
   id: string;
@@ -17,7 +17,7 @@ export interface SentFile {
   size: number;
 }
 
-/// A picture Beep sent with `send_image` (`SentImage`): an https image on
+/// A picture Thingy sent with `send_image` (`SentImage`): an https image on
 /// the web, or one kept with the chat.
 export type SentImage = ({ url: string; file?: undefined } | { file: SentFile; url?: undefined }) & { caption: string };
 
@@ -164,7 +164,7 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
   else if (cmd && key === "q") invoke("quit");
 }
 
-/// Saves a picture Beep sent to Downloads and says where it went.
+/// Saves a picture Thingy sent to Downloads and says where it went.
 export async function savePic(file: PicFile) {
   try {
     const path = await invoke<string>("save_file", { id: file.id, name: file.name });

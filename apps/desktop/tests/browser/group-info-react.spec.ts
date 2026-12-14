@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
+const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
 const reminder = { id: "one", label: "Review", message: "Check notes", schedule: "0 9 * * *", next_run_at: null, set_by: "Reader" };
 async function openInfo(page: import("@playwright/test").Page) {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, list_group_reminders: [reminder] });
@@ -11,7 +11,7 @@ async function openInfo(page: import("@playwright/test").Page) {
 }
 test("group info retains controls and scroll while sharing changes", async ({ page }) => {
   await openInfo(page);
-  const body = page.locator("#ginfobody"), share = page.getByRole("switch", { name: "Share my apps with Beep here" });
+  const body = page.locator("#ginfobody"), share = page.getByRole("switch", { name: "Share my apps with Thingy here" });
   await body.evaluate(el => { el.style.height = "100px"; el.style.maxHeight = "100px"; el.style.flex = "0 0 100px"; el.style.overflow = "auto"; el.scrollTop = 30; });
   await share.focus();
   await share.evaluate(el => Reflect.set(window, "groupShare", el));
@@ -59,7 +59,7 @@ test("a stale group refresh cannot undo a completed sharing change", async ({ pa
   await openInfo(page);
   await page.evaluate(() => { window.__navigation.holdNext("open_group"); window.__navigation.emit("group-changed", "group"); });
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_group").length)).toBeGreaterThan(1);
-  const share = page.getByRole("switch", { name: "Share my apps with Beep here" });
+  const share = page.getByRole("switch", { name: "Share my apps with Thingy here" });
   await share.click();
   await expect(share).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => window.__navigation.release("open_group"));

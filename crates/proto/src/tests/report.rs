@@ -10,7 +10,7 @@ fn signed_message_changes_with_body_and_time() {
     assert_ne!(b, later);
 
     for message in [&a, &b, &later] {
-        assert!(message.starts_with(b"beep-report/1\0"));
+        assert!(message.starts_with(b"thingy-report/1\0"));
     }
 }
 

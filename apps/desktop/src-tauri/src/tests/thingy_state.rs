@@ -23,7 +23,7 @@ fn a_notice_is_only_a_notification_until_the_user_picks_otherwise() {
 
 /// A state file in a fresh directory of its own.
 fn state_file(name: &str) -> StateFile {
-    let dir = std::env::temp_dir().join(format!("beep-state-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("thingy-state-{}-{name}", std::process::id()));
     fs::create_dir_all(&dir).expect("the test directory is made");
     let path = dir.join("state.json");
 

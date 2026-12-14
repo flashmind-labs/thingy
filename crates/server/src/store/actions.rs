@@ -1,4 +1,4 @@
-//! What Beep did in the user's apps.
+//! What Thingy did in the user's apps.
 
 use super::Store;
 use crate::account::user::UserKey;
@@ -9,7 +9,7 @@ use sqlx::Row;
 /// Actions older than this are dropped when new ones are saved.
 const KEEP_DAYS: i32 = 30;
 
-/// One thing Beep did, such as "Gmail: send email (To: a@b.c)".
+/// One thing Thingy did, such as "Gmail: send email (To: a@b.c)".
 #[derive(Debug, Clone)]
 pub struct ActionRow {
     pub done_at: DateTime<Utc>,

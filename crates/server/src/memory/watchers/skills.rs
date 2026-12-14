@@ -19,7 +19,7 @@ impl Watcher for SkillsWatcher {
         WatcherKind::Skills
     }
 
-    /// Only a stretch where Beep did real work can hold steps worth keeping.
+    /// Only a stretch where Thingy did real work can hold steps worth keeping.
     fn worth_reading(&self, messages: &[StoredMessage]) -> bool {
         gate::busy(messages)
     }

@@ -1,39 +1,39 @@
 use super::*;
-use crate::beep::identity::load_or_create;
+use crate::thingy::identity::load_or_create;
 use std::future::pending;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
 /// The app with no server, so nothing reaches a network.
-async fn without_server(dir: &TempDir) -> Arc<Beep> {
+async fn without_server(dir: &TempDir) -> Arc<Thingy> {
     app(dir, false).await
 }
 
-async fn app(dir: &TempDir, server: bool) -> Arc<Beep> {
+async fn app(dir: &TempDir, server: bool) -> Arc<Thingy> {
     let identity = load_or_create(&dir.path().join("identity.key")).expect("a key is made");
     let file = StateFile::new(dir.path().join("state.json"));
-    let (beep, _notices) =
-        Beep::start(identity, server, file, Chats::load(dir.path().join("sync")));
-    beep
+    let (thingy, _notices) =
+        Thingy::start(identity, server, file, Chats::load(dir.path().join("sync")));
+    thingy
 }
 
 #[tokio::test]
 async fn a_request_only_a_server_answers_says_there_is_none() {
     let dir = TempDir::new().expect("a temp dir");
-    let beep = without_server(&dir).await;
-    assert!(!beep.has_server());
+    let thingy = without_server(&dir).await;
+    assert!(!thingy.has_server());
     // Linked or not, there is nothing to connect to.
     for link in [LinkState::Unlinked, LinkState::Linked, LinkState::Revoked] {
-        beep.set_link_state(link);
-        let error = beep.call(ListSessions {}).await.expect_err("no server");
+        thingy.set_link_state(link);
+        let error = thingy.call(ListSessions {}).await.expect_err("no server");
         assert!(matches!(error, DesktopError::NoServer), "{error:?}");
     }
 
     assert!(matches!(
-        beep.link_offer("Studio").await,
+        thingy.link_offer("Studio").await,
         Err(DesktopError::NoServer)
     ));
-    assert!(!beep.has_login().await);
+    assert!(!thingy.has_login().await);
 }
 
 #[tokio::test]
@@ -45,30 +45,30 @@ async fn a_signed_out_mac_connects_to_nothing_and_signs_back_in_with_its_key() {
         r#"{"link":"linked","signed_out":true}"#,
     )
     .expect("the state is written");
-    let beep = app(&dir, true).await;
-    assert!(beep.signed_out());
-    assert_eq!(beep.link_state(), LinkState::Unlinked);
-    assert!(!beep.linked());
-    assert!(!beep.has_server());
-    let error = beep.call(ListSessions {}).await.expect_err("signed out");
+    let thingy = app(&dir, true).await;
+    assert!(thingy.signed_out());
+    assert_eq!(thingy.link_state(), LinkState::Unlinked);
+    assert!(!thingy.linked());
+    assert!(!thingy.has_server());
+    let error = thingy.call(ListSessions {}).await.expect_err("signed out");
     assert!(matches!(error, DesktopError::Unlinked), "{error:?}");
-    let error = beep
+    let error = thingy
         .guest_call(ListSessions {})
         .await
         .expect_err("signed out");
     assert!(matches!(error, DesktopError::Unlinked), "{error:?}");
-    assert!(!beep.has_login().await);
-    assert!(!beep.following(), "no events stream was opened");
+    assert!(!thingy.has_login().await);
+    assert!(!thingy.following(), "no events stream was opened");
     // Signing in again is the one change: the same link, the same key.
-    beep.set_signed_out(false);
-    assert!(!beep.signed_out());
-    assert!(beep.linked());
-    assert!(beep.has_server());
+    thingy.set_signed_out(false);
+    assert!(!thingy.signed_out());
+    assert!(thingy.linked());
+    assert!(thingy.has_server());
     // The link set while signed out ends the sign-out.
-    beep.sign_out().await;
-    assert!(beep.signed_out());
-    beep.set_link_state(LinkState::Linked);
-    assert!(!beep.signed_out());
+    thingy.sign_out().await;
+    assert!(thingy.signed_out());
+    thingy.set_link_state(LinkState::Linked);
+    assert!(!thingy.signed_out());
 }
 
 #[tokio::test]
@@ -81,13 +81,13 @@ async fn a_linked_saved_state_with_no_server_is_unlinked_and_calls_nothing() {
         format!(r#"{{"link":"linked","server":"{server}"}}"#),
     )
     .expect("the state is written");
-    let beep = app(&dir, false).await;
-    assert_eq!(beep.link_state(), LinkState::Unlinked);
-    assert!(!beep.linked());
-    assert!(!beep.has_server());
-    let error = beep.call(ListSessions {}).await.expect_err("no server");
+    let thingy = app(&dir, false).await;
+    assert_eq!(thingy.link_state(), LinkState::Unlinked);
+    assert!(!thingy.linked());
+    assert!(!thingy.has_server());
+    let error = thingy.call(ListSessions {}).await.expect_err("no server");
     assert!(matches!(error, DesktopError::NoServer), "{error:?}");
-    assert!(!beep.following(), "no events stream was opened");
+    assert!(!thingy.following(), "no events stream was opened");
     // The saved link is kept for the day the switch is on.
     let saved = fs::read_to_string(dir.path().join("state.json")).expect("state is kept");
     assert!(saved.contains("linked"));
@@ -100,12 +100,12 @@ async fn a_server_is_a_link_only_once_the_app_is_linked() {
     none.set_link_state(LinkState::Linked);
     assert!(!none.linked(), "a link with no server is no link");
     let dir = TempDir::new().expect("a temp dir");
-    let beep = app(&dir, true).await;
-    assert!(!beep.linked(), "a server alone is no link");
-    beep.set_link_state(LinkState::Linked);
-    assert!(beep.linked());
-    beep.set_link_state(LinkState::Revoked);
-    assert!(!beep.linked());
+    let thingy = app(&dir, true).await;
+    assert!(!thingy.linked(), "a server alone is no link");
+    thingy.set_link_state(LinkState::Linked);
+    assert!(thingy.linked());
+    thingy.set_link_state(LinkState::Revoked);
+    assert!(!thingy.linked());
 }
 
 #[tokio::test]
@@ -117,15 +117,15 @@ async fn what_waits_for_a_link_wakes_on_the_sign_in_alone() {
     assert!(waited.is_err(), "with no server it never links");
 
     let dir = TempDir::new().expect("a temp dir");
-    let beep = app(&dir, true).await;
+    let thingy = app(&dir, true).await;
     let waiting = tokio::spawn({
-        let beep = beep.clone();
-        async move { beep.until_linked().await }
+        let thingy = thingy.clone();
+        async move { thingy.until_linked().await }
     });
     tokio::task::yield_now().await;
     assert!(!waiting.is_finished());
 
-    beep.set_link_state(LinkState::Linked);
+    thingy.set_link_state(LinkState::Linked);
     tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
         .expect("it wakes on the link")
@@ -165,10 +165,11 @@ async fn a_failed_connect_keeps_its_error() {
 #[tokio::test]
 async fn chat_lists_and_search_are_empty_without_a_server() {
     let dir = TempDir::new().expect("a temp dir");
-    let beep = without_server(&dir).await;
-    assert!(beep.sessions().await.expect("local sessions").is_empty());
+    let thingy = without_server(&dir).await;
+    assert!(thingy.sessions().await.expect("local sessions").is_empty());
     assert!(
-        beep.search("example".to_owned())
+        thingy
+            .search("example".to_owned())
             .await
             .expect("local search")
             .is_empty()

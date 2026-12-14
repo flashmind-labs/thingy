@@ -26,8 +26,8 @@ fn reads_the_scopes_it_offers() {
     let machines = [machine("build-box", &key)];
     assert_eq!(parse_scope("user", &machines), Some(Scope::User));
     assert_eq!(
-        parse_scope("project: Beep", &machines),
-        Some(Scope::Project("beep".into()))
+        parse_scope("project: Thingy", &machines),
+        Some(Scope::Project("thingy".into()))
     );
     assert_eq!(
         parse_scope("account:GitHub", &machines),
@@ -43,7 +43,7 @@ fn reads_the_scopes_it_offers() {
     for scope in [
         Scope::User,
         Scope::Machine(key),
-        Scope::Project("beep".into()),
+        Scope::Project("thingy".into()),
         Scope::Account("github".into()),
     ] {
         assert_eq!(
@@ -56,10 +56,10 @@ fn reads_the_scopes_it_offers() {
 #[tokio::test]
 async fn files_what_a_conversation_teaches_under_its_scope() {
     let model = Scripted::default().answer(
-            "You keep the long-term memory of Beep, a personal assistant app. \
+            "You keep the long-term memory of Thingy, a personal assistant app. \
 A conversation",
             r#"{"ops":[
-                {"op":"add","content":"The beep repository is tested with just test.","scope":"project:beep","quote":"just test"},
+                {"op":"add","content":"The thingy repository is tested with just test.","scope":"project:thingy","quote":"just test"},
                 {"op":"add","content":"Has a sister named Ana.","scope":"user"},
                 {"op":"add","content":"Lives on Mars.","scope":"planet:mars"}
             ]}"#,
@@ -69,7 +69,7 @@ A conversation",
     h.turn(
         &h.alice,
         chat,
-        "run just test in the beep repo, my sister Ana asked",
+        "run just test in the thingy repo, my sister Ana asked",
     )
     .await;
     let slot = WatcherSettings {
@@ -98,8 +98,8 @@ A conversation",
             .map(|row| row.scope.clone())
     };
     assert_eq!(
-        scope_of("The beep repository is tested with just test."),
-        Some(Scope::Project("beep".into()))
+        scope_of("The thingy repository is tested with just test."),
+        Some(Scope::Project("thingy".into()))
     );
     assert_eq!(scope_of("Has a sister named Ana."), Some(Scope::User));
     // A scope it cannot read files the fact under the user.

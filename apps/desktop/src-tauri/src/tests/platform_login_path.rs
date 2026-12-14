@@ -24,7 +24,7 @@ fn a_login_shell_gives_its_path() {
 #[test]
 fn a_kept_path_comes_back_and_an_empty_one_does_not_count() {
     let file = std::env::temp_dir()
-        .join(format!("beep-login-path-{}", uuid::Uuid::new_v4()))
+        .join(format!("thingy-login-path-{}", uuid::Uuid::new_v4()))
         .join(SAVED);
     assert_eq!(read_saved(&file), None);
 

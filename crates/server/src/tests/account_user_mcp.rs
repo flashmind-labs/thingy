@@ -168,7 +168,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     let auth = oauth.auth_url.expect("Linear asks to sign in");
     assert!(!oauth.server.connected && oauth.server.sign_in);
     assert!(
-        auth.contains("redirect_uri=https%3A%2F%2Fbeep.flashmind.com%2Foauth%2Fcallback"),
+        auth.contains("redirect_uri=https%3A%2F%2Fthingy.flashmind.com%2Foauth%2Fcallback"),
         "{auth}"
     );
 

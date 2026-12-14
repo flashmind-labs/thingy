@@ -19,15 +19,15 @@ const QUERY_CHARS: usize = 2_000;
 /// Known memories each search brings.
 const KNOWN_PER_SEARCH: usize = 20;
 
-const INTRO: &str = "You keep the long-term memory of Beep, a personal assistant app. \
-A conversation between the user and Beep just finished. You get all of it since it was last read, each \
-message numbered, with the tool calls Beep made and what they returned. Decide what it teaches that is \
+const INTRO: &str = "You keep the long-term memory of Thingy, a personal assistant app. \
+A conversation between the user and Thingy just finished. You get all of it since it was last read, each \
+message numbered, with the tool calls Thingy made and what they returned. Decide what it teaches that is \
 worth remembering. A quicker learner already read each turn as it ended and stored the obvious facts; \
 they are among the known memories, so do not add them again, but fix one when the whole conversation shows \
 it is wrong or incomplete. Most conversations teach little; then reply {\"ops\": []}.";
 
 const SCOPES: &str = "Besides facts about the user, keep lasting facts about the user's projects, \
-machines and accounts that Beep will need again, such as how a repository is built and tested, what runs \
+machines and accounts that Thingy will need again, such as how a repository is built and tested, what runs \
 on which machine, or how an account is set up. Never keep how one task went. \
 Give every add and update a \"scope\" saying what the fact is about: \"user\" for the user and their \
 life, \"project:<name>\" for a project such as a repository, \"machine:<name>\" for one of the user's \
@@ -86,7 +86,7 @@ impl Watcher for MemoryWatcher {
     }
 }
 
-/// Memories close to what the user and Beep said, plus who the user is and knows.
+/// Memories close to what the user and Thingy said, plus who the user is and knows.
 async fn known(review: &Review<'_>) -> Result<Vec<Hit>> {
     let user = review.user;
     let text = &review.transcript.text;
@@ -117,7 +117,7 @@ async fn known(review: &Review<'_>) -> Result<Vec<Hit>> {
     Ok(known)
 }
 
-/// What the user said and what Beep said in `transcript`, each clipped.
+/// What the user said and what Thingy said in `transcript`, each clipped.
 fn sides(transcript: &str) -> (String, String) {
     let (mut said, mut replied) = (String::new(), String::new());
 
@@ -126,7 +126,7 @@ fn sides(transcript: &str) -> (String, String) {
         if let Some(text) = line.strip_prefix("User: ") {
             said.push_str(text);
             said.push('\n');
-        } else if let Some(text) = line.strip_prefix("Beep: ") {
+        } else if let Some(text) = line.strip_prefix("Thingy: ") {
             replied.push_str(text);
             replied.push('\n');
         }

@@ -32,7 +32,7 @@ export const SKINS: readonly Skin[] = [
 ];
 
 export const DEFAULT_SKIN = "classic";
-const KEY = "beep.skin";
+const KEY = "thingy.skin";
 
 /// The picked skin's id, the default when none or an unknown one is kept.
 export function skinId(): string {
@@ -41,7 +41,7 @@ export function skinId(): string {
   return SKINS.some(s => s.id === kept) ? kept! : DEFAULT_SKIN;
 }
 
-const DETAIL = "beep.detail";
+const DETAIL = "thingy.detail";
 
 /// Whether the windows show everything: shortcuts, models, how long a reply
 /// took. Off unless the user asked for it, so the app starts simple.

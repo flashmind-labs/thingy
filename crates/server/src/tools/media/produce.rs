@@ -75,7 +75,7 @@ fn openai_compatible(
 }
 
 fn openrouter(key: &SecretString) -> OpenRouterProvider {
-    OpenRouterProvider::new(key.expose_secret().to_owned()).with_app_name("Beep".into())
+    OpenRouterProvider::new(key.expose_secret().to_owned()).with_app_name("Thingy".into())
 }
 
 /// The image request flashmind's providers take.

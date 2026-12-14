@@ -1,7 +1,7 @@
 //! The `live` event: what the bar and the orb hear about live mode.
 
 use super::Waiting;
-use crate::beep::Decision;
+use crate::thingy::Decision;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -11,12 +11,12 @@ pub(super) enum LiveEvent {
         phase: &'static str,
         /// What the user said so far this turn.
         words: String,
-        /// Beep's sentence on screen, and the one before it.
+        /// Thingy's sentence on screen, and the one before it.
         line: Option<String>,
         prev: Option<String>,
         /// The tool step running.
         step: Option<String>,
-        /// Whether Beep's voice is playing, filler or answer.
+        /// Whether Thingy's voice is playing, filler or answer.
         speaking: bool,
         pause_sends: bool,
         session: Option<String>,

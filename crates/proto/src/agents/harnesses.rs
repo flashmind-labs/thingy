@@ -88,7 +88,7 @@ wire_structs! {
         /// When the machine last looked the newest versions up; `None` when it
         /// never did.
         pub checked_at: Option<SystemTime>,
-        /// Every harness Beep knows, installed or not, then any other the
+        /// Every harness Thingy knows, installed or not, then any other the
         /// machine runs.
         pub harnesses: Vec<AgentHarness>,
     }
@@ -119,14 +119,14 @@ wire_structs! {
 }
 
 ffi_enum! {
-    /// How a harness signs in on a machine. `BeepToken` is the token Beep
+    /// How a harness signs in on a machine. `ThingyToken` is the token Thingy
     /// keeps for it (Agent accounts), handed to every session it starts.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum HarnessSignIn {
         0 Unknown {}
         1 SignedIn { account: Option<String>, plan: Option<String> }
         2 SignedOut {}
-        3 BeepToken { last4: String }
+        3 ThingyToken { last4: String }
     }
 }
 
@@ -165,7 +165,7 @@ ffi_structs! {
         pub machines: Vec<AgentMachine>,
     }
 
-    /// A token Beep keeps for a coding agent. The secret stays on the server.
+    /// A token Thingy keeps for a coding agent. The secret stays on the server.
     pub struct AgentToken {
         /// The secret's last four characters.
         pub last4: String,
@@ -183,7 +183,7 @@ ffi_structs! {
         pub claude: bool,
         /// Codex is on it, as it last said.
         pub codex: bool,
-        /// Claude Code sessions Beep runs on it now.
+        /// Claude Code sessions Thingy runs on it now.
         pub claude_sessions: u32,
         /// Whether Codex is signed in there; `None` when not known, such as
         /// while it is offline.
@@ -214,7 +214,7 @@ ffi_enum! {
     }
 }
 
-/// The coding agents Beep can keep a token for. On the wire an agent is
+/// The coding agents Thingy can keep a token for. On the wire an agent is
 /// its slug, the name the node gives the agent.
 #[derive(
     Debug,
@@ -273,8 +273,8 @@ ffi_enum! {
 
 ffi_enum! {
     /// What a coding agent starts on, as `StartAgentSession::checkout`
-    /// asks: a new `beep/<slug>` branch in the checkout itself, or one in a
-    /// new worktree at `.worktrees/beep-<slug>`, made from `base` (the
+    /// asks: a new `thingy/<slug>` branch in the checkout itself, or one in a
+    /// new worktree at `.worktrees/thingy-<slug>`, made from `base` (the
     /// checkout's `HEAD` when `None`). `NamedWorktree` is `NewWorktree` on
     /// a branch named `branch` rather than from the prompt.
     /// `BranchWorktree` starts on the existing branch `branch`: in the
@@ -356,7 +356,7 @@ ffi_structs! {
         /// Its text; `None` when the agent's folder is there but the file is
         /// not.
         pub text: Option<String>,
-        /// It holds the newest instructions between Beep's markers.
+        /// It holds the newest instructions between Thingy's markers.
         pub synced: bool,
     }
 
@@ -384,7 +384,7 @@ ffi_structs! {
 
 ffi_enum! {
     /// What `CheckCredential` found. `machine` is the name of the machine
-    /// that reached the server, `None` when Beep's server did. `message`
+    /// that reached the server, `None` when Thingy's server did. `message`
     /// says what happened, for the user.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum CredentialCheck {

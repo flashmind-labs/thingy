@@ -4,17 +4,17 @@
 use super::clipboard::ImageClipboard;
 use crate::{
     bar::app::open,
-    beep::{Beep, Service},
     error::{DesktopError, Result},
+    thingy::{Service, Thingy},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use beep_proto::ApiError;
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tauri::{AppHandle, Manager, State};
+use thingy_proto::ApiError;
 use uuid::Uuid;
 
 /// What the bar shows for a file or picture the server no longer has.
@@ -26,19 +26,19 @@ fn file_id(id: &str) -> bool {
 }
 
 /// Downloads file `id` to `path` unless an earlier download left it there.
-async fn cached(beep: &Beep, id: &str, path: &Path) -> Result<()> {
+async fn cached(thingy: &Thingy, id: &str, path: &Path) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
 
-    match beep.download(id, path).await {
+    match thingy.download(id, path).await {
         Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(GONE.into())),
         other => other,
     }
 }
 
 /// File `id` in the cache, downloaded the first time it is asked for.
-async fn cached_file(app: &AppHandle, beep: &Beep, id: &str, name: &str) -> Result<PathBuf> {
+async fn cached_file(app: &AppHandle, thingy: &Thingy, id: &str, name: &str) -> Result<PathBuf> {
     if !file_id(id) {
         return Err(DesktopError::BadRequest("bad file".into()));
     }
@@ -46,26 +46,31 @@ async fn cached_file(app: &AppHandle, beep: &Beep, id: &str, name: &str) -> Resu
     let dir = app.path().app_cache_dir()?.join("files").join(id);
     fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
     let path = dir.join(file_name(name));
-    cached(beep, id, &path).await?;
+    cached(thingy, id, &path).await?;
     Ok(path)
 }
 
-/// Opens a file Beep sent, downloading it into the cache the first time.
+/// Opens a file Thingy sent, downloading it into the cache the first time.
 #[tauri::command]
-pub async fn open_file(app: AppHandle, beep: Service<'_>, id: String, name: String) -> Result<()> {
-    open(cached_file(&app, &beep, &id, &name).await?)
+pub async fn open_file(
+    app: AppHandle,
+    thingy: Service<'_>,
+    id: String,
+    name: String,
+) -> Result<()> {
+    open(cached_file(&app, &thingy, &id, &name).await?)
 }
 
-/// Saves a file Beep sent to Downloads, under a name not taken there yet,
+/// Saves a file Thingy sent to Downloads, under a name not taken there yet,
 /// and returns where it went.
 #[tauri::command]
 pub async fn save_file(
     app: AppHandle,
-    beep: Service<'_>,
+    thingy: Service<'_>,
     id: String,
     name: String,
 ) -> Result<PathBuf> {
-    let from = cached_file(&app, &beep, &id, &name).await?;
+    let from = cached_file(&app, &thingy, &id, &name).await?;
     let to = free_name(&app.path().download_dir()?, &file_name(&name));
     fs::copy(&from, &to).map_err(anyhow::Error::from)?;
     Ok(to)
@@ -108,7 +113,7 @@ pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
 #[tauri::command]
 pub async fn picture(
     app: AppHandle,
-    beep: Service<'_>,
+    thingy: Service<'_>,
     id: String,
     mime: String,
 ) -> Result<String> {
@@ -119,7 +124,7 @@ pub async fn picture(
     let dir = app.path().app_cache_dir()?.join("pictures");
     fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
     let path = dir.join(&id);
-    cached(&beep, &id, &path).await?;
+    cached(&thingy, &id, &path).await?;
     let bytes = fs::read(&path).map_err(anyhow::Error::from)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }

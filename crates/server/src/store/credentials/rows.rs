@@ -9,9 +9,9 @@ use crate::{
     protocol::{AgentAccount, ApiProvider, CredentialKind},
 };
 use anyhow::{Context, Result, bail};
-use beep_projects::credentials::Slot;
 use sqlx::{Row, postgres::PgRow};
 use std::str::FromStr;
+use thingy_projects::credentials::Slot;
 
 /// `kind, provider, host_url` of a slot.
 pub(super) struct Columns {

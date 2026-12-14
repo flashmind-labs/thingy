@@ -6,11 +6,11 @@ use super::{
     session::{MIC_CHUNKS, UNAVAILABLE},
 };
 use crate::error::DesktopError;
-use beep_live::Input;
-use beep_live::Phase;
-use beep_proto::{ApiError, Transcription};
 use serde_bytes::ByteBuf;
 use std::{sync::Arc, time::Duration};
+use thingy_live::Input;
+use thingy_live::Phase;
+use thingy_proto::{ApiError, Transcription};
 use tokio::{sync::mpsc, time::sleep};
 
 /// Failed transcriptions in a row before live mode gives up.
@@ -89,7 +89,7 @@ impl Voice {
         run: u64,
         mut sound: mpsc::Receiver<Vec<u8>>,
     ) {
-        let (mut uplink, mut replies) = match self.beep.transcribe().await {
+        let (mut uplink, mut replies) = match self.thingy.transcribe().await {
             Ok(opened) => opened,
             Err(e) => {
                 let api = match &e {

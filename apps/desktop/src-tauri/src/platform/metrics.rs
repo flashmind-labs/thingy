@@ -62,7 +62,7 @@ const COMMANDS: &[&str] = &[
 
 #[tauri::command]
 pub(crate) fn desktop_trace_enabled() -> bool {
-    std::env::var_os("BEEP_DESKTOP_TRACE_COMMANDS").is_some_and(|value| value == "1")
+    std::env::var_os("THINGY_DESKTOP_TRACE_COMMANDS").is_some_and(|value| value == "1")
 }
 
 fn labels(t: &Timing) -> Option<(&'static str, &'static str, &'static str)> {
@@ -92,8 +92,8 @@ pub(crate) fn desktop_timings(samples: Vec<Timing>) {
         let Some((kind, name, outcome)) = labels(&sample) else {
             continue;
         };
-        metrics::counter!("beep_desktop_timings_total", "kind" => kind, "name" => name, "outcome" => outcome).increment(1);
-        metrics::histogram!("beep_desktop_duration_seconds", "kind" => kind, "name" => name, "outcome" => outcome).record(sample.ms / 1000.0);
+        metrics::counter!("thingy_desktop_timings_total", "kind" => kind, "name" => name, "outcome" => outcome).increment(1);
+        metrics::histogram!("thingy_desktop_duration_seconds", "kind" => kind, "name" => name, "outcome" => outcome).record(sample.ms / 1000.0);
         let slow = if kind == "page_mount_painted" {
             250.0
         } else {
@@ -282,7 +282,7 @@ pub(crate) fn desktop_ui_metrics(app: AppHandle, batch: UiBatch) {
         }
     }
 
-    metrics::histogram!("beep_desktop_ui_merge_seconds").record(started.elapsed().as_secs_f64());
+    metrics::histogram!("thingy_desktop_ui_merge_seconds").record(started.elapsed().as_secs_f64());
 
     if let Some(metrics) = app.try_state::<Metrics>() {
         metrics.snapshot();
@@ -348,7 +348,7 @@ fn write_snapshot(handle: &PrometheusHandle, file: &Mutex<RollingFileAppender>) 
 
 fn record_ui(batch: &UiBatch) {
     let window: &'static str = batch.window.into();
-    metrics::counter!("beep_desktop_ui_batches_total", "window" => window).increment(1);
+    metrics::counter!("thingy_desktop_ui_batches_total", "window" => window).increment(1);
 
     for histogram in batch.histograms.iter().take(256) {
         if !histogram.valid() {
@@ -358,7 +358,7 @@ fn record_ui(batch: &UiBatch) {
         let kind: &'static str = histogram.kind.into();
         let view: &'static str = histogram.view.into();
         let input: &'static str = histogram.input.map_or("none", Into::into);
-        let recorded = metrics::histogram!("beep_desktop_ui_seconds", "window" => window, "kind" => kind, "view" => view, "input" => input);
+        let recorded = metrics::histogram!("thingy_desktop_ui_seconds", "window" => window, "kind" => kind, "view" => view, "input" => input);
 
         for (ms, count) in histogram.values() {
             recorded.record_many(ms / 1000.0, usize::try_from(count).unwrap_or(0));
@@ -366,30 +366,30 @@ fn record_ui(batch: &UiBatch) {
 
         let slow = histogram.slow();
         if slow > 0 {
-            metrics::counter!("beep_desktop_ui_slow_total", "window" => window, "kind" => kind, "view" => view).increment(slow);
+            metrics::counter!("thingy_desktop_ui_slow_total", "window" => window, "kind" => kind, "view" => view).increment(slow);
         }
     }
 
     for shown in batch.shown_ms.iter().take(64) {
         if ui_ms(shown.ms) {
             let view: &'static str = shown.view.into();
-            metrics::counter!("beep_desktop_ui_shown_milliseconds_total", "window" => window, "view" => view).increment(whole_ms(shown.ms));
+            metrics::counter!("thingy_desktop_ui_shown_milliseconds_total", "window" => window, "view" => view).increment(whole_ms(shown.ms));
         }
     }
 
     if ui_ms(batch.hidden_ms) {
-        metrics::counter!("beep_desktop_ui_hidden_milliseconds_total", "window" => window)
+        metrics::counter!("thingy_desktop_ui_hidden_milliseconds_total", "window" => window)
             .increment(whole_ms(batch.hidden_ms));
     }
 
     if ui_ms(batch.overhead_ms) {
-        metrics::counter!("beep_desktop_ui_overhead_milliseconds_total", "window" => window)
+        metrics::counter!("thingy_desktop_ui_overhead_milliseconds_total", "window" => window)
             .increment(whole_ms(batch.overhead_ms));
     }
 
     for entry in ALL_ENTRIES {
         let name: &'static str = entry.into();
-        metrics::gauge!("beep_desktop_ui_observed", "window" => window, "entry" => name)
+        metrics::gauge!("thingy_desktop_ui_observed", "window" => window, "entry" => name)
             .set(f64::from(batch.supported.contains(&entry)));
     }
 }

@@ -2,11 +2,11 @@
 //! grant ends, and revoking one so the routine asks again.
 
 use crate::{
-    beep::{Field, Service, epoch_ms},
     error::Result,
+    thingy::{Field, Service, epoch_ms},
 };
-use beep_proto::{Grant, ListGrants, RevokeGrant};
 use serde::Serialize;
+use thingy_proto::{Grant, ListGrants, RevokeGrant};
 
 /// A grant as the bar lists it. Times are in milliseconds since the Unix
 /// epoch.
@@ -44,12 +44,12 @@ impl From<Grant> for GrantView {
 
 /// The grants still in force, newest first.
 #[tauri::command]
-pub async fn list_grants(beep: Service<'_>) -> Result<Vec<GrantView>> {
-    let grants = beep.call(ListGrants {}).await?;
+pub async fn list_grants(thingy: Service<'_>) -> Result<Vec<GrantView>> {
+    let grants = thingy.call(ListGrants {}).await?;
     Ok(grants.into_iter().map(GrantView::from).collect())
 }
 
 #[tauri::command]
-pub async fn revoke_grant(beep: Service<'_>, id: String) -> Result<()> {
-    beep.call(RevokeGrant { id }).await
+pub async fn revoke_grant(thingy: Service<'_>, id: String) -> Result<()> {
+    thingy.call(RevokeGrant { id }).await
 }

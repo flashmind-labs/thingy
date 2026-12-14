@@ -3,7 +3,17 @@
 //! cost money and the model is not deterministic, so they are ignored by
 //! default. `just eval` runs them with the dev config, and `just eval wake`
 //! runs only the woken-agent cases.
-use beep_server::{
+use chrono::{Duration as Days, Local, NaiveDate, Utc};
+use flashmind::{
+    llm::OpenRouterProvider,
+    types::{AgentLlmConfig, Model},
+};
+use futures::{StreamExt, future::join_all, stream};
+use iroh::SecretKey;
+use secrecy::SecretString;
+use serde::Deserialize;
+use std::{env, fs, path::PathBuf, sync::Arc, time::Duration};
+use thingy_server::{
     account::user::User,
     agent::decision::DecisionTool,
     agent::models::ModelChoices,
@@ -19,16 +29,6 @@ use beep_server::{
     tools::Transitous,
     tools::search::SearchTool,
 };
-use chrono::{Duration as Days, Local, NaiveDate, Utc};
-use flashmind::{
-    llm::OpenRouterProvider,
-    types::{AgentLlmConfig, Model},
-};
-use futures::{StreamExt, future::join_all, stream};
-use iroh::SecretKey;
-use secrecy::SecretString;
-use serde::Deserialize;
-use std::{env, fs, path::PathBuf, sync::Arc, time::Duration};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -197,7 +197,7 @@ impl Server {
     async fn start(config: &Config) -> Self {
         let db = TestDb::new()
             .await
-            .expect("BEEP_TEST_DATABASE_URL names a database");
+            .expect("THINGY_TEST_DATABASE_URL names a database");
         // Memory search by meaning needs the embedder production uses.
         let embedder = memories::embedder(config).expect("the embedder builds");
         let store = db
@@ -300,7 +300,7 @@ impl Server {
 }
 
 fn config() -> Config {
-    let path = env::var_os("BEEP_EVAL_CONFIG")
+    let path = env::var_os("THINGY_EVAL_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.dev/android-server.toml")
@@ -320,7 +320,7 @@ async fn prompt_evals() {
     assert_eq!(failed, 0, "{failed} evals failed");
 }
 
-/// How one case went. Cases the `BEEP_EVAL` filter leaves out did not run.
+/// How one case went. Cases the `THINGY_EVAL` filter leaves out did not run.
 #[derive(Default)]
 struct Outcome {
     ran: bool,
@@ -330,7 +330,7 @@ struct Outcome {
 /// Runs `cases` on a fresh server and prints each
 /// verdict. Returns how each case went, in order.
 async fn run_cases(config: &Config, cases: &[&Case]) -> Vec<Outcome> {
-    let only = env::var("BEEP_EVAL").ok();
+    let only = env::var("THINGY_EVAL").ok();
     let picked: Vec<bool> = cases
         .iter()
         .map(|case| only.as_deref().is_none_or(|only| case.name.contains(only)))
@@ -670,7 +670,7 @@ fn wake_report(case: &WakeCase, woken: &Woken) -> String {
 #[ignore = "calls the real model; run with `just eval wake`"]
 async fn wake_evals() {
     let config = config();
-    let only = env::var("BEEP_EVAL").ok();
+    let only = env::var("THINGY_EVAL").ok();
     let cases: Vec<&WakeCase> = WAKE_CASES
         .iter()
         .filter(|case| only.as_deref().is_none_or(|only| case.name.contains(only)))

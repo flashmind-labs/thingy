@@ -25,7 +25,7 @@ final class Assets: NSObject, WKURLSchemeHandler {
             data = Data(html.utf8)
             mime = "text/html"
         case "/boot.js":
-            data = Data("window.results=[];addEventListener('message',e=>{if(e.data?.kind==='beep-diagram')results.push(e.data.action)});".utf8)
+            data = Data("window.results=[];addEventListener('message',e=>{if(e.data?.kind==='thingy-diagram')results.push(e.data.action)});".utf8)
             mime = "text/javascript"
         case "/app.js":
             data = bundle
@@ -39,8 +39,8 @@ final class Assets: NSObject, WKURLSchemeHandler {
 
             const forbidden = document.createElement('script');
             forbidden.src = 'tauri://localhost/unapproved.js';
-            forbidden.onerror = () => parent.postMessage({kind:'beep-diagram',action:'probe-blocked'}, '*');
-            forbidden.onload = () => parent.postMessage({kind:'beep-diagram',action:'probe-loaded'}, '*');
+            forbidden.onerror = () => parent.postMessage({kind:'thingy-diagram',action:'probe-blocked'}, '*');
+            forbidden.onload = () => parent.postMessage({kind:'thingy-diagram',action:'probe-loaded'}, '*');
             document.head.append(forbidden);
             """
             data = script + Data(probe.utf8)

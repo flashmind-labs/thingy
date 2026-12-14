@@ -3,7 +3,16 @@
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use beep_server::{
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
+};
+use iroh::SecretKey;
+use serde_json::{Value, json};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use thingy_server::{
     account::login::LoginConfig,
     agent::models::ModelChoices,
     api::http,
@@ -13,15 +22,6 @@ use beep_server::{
     },
     push::Pulse,
     store::TestDb,
-};
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
-use iroh::SecretKey;
-use serde_json::{Value, json};
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 

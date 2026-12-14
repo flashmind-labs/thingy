@@ -19,7 +19,7 @@ use uuid::Uuid;
 wire_structs! {
     /// What `WatchProject` streams.
     pub struct ProjectChange {
-        /// The host's events reach Beep, so the lists and runs are read again
+        /// The host's events reach Thingy, so the lists and runs are read again
         /// within seconds of a change. False while they are read every few
         /// minutes only, always from servers since #339.
         pub live: bool,
@@ -244,9 +244,9 @@ ffi_structs! {
         pub online: bool,
         /// The project's absolute folder there; `None` without a checkout.
         pub folder: Option<String>,
-        /// Beep is looking through it for a checkout now.
+        /// Thingy is looking through it for a checkout now.
         pub checking: bool,
-        /// When Beep last looked through it, since the project was imported.
+        /// When Thingy last looked through it, since the project was imported.
         pub checked_at: Option<SystemTime>,
     }
 

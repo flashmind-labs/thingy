@@ -18,7 +18,7 @@ fn the_card_shows_the_title_and_the_start_of_the_text() {
     assert_eq!(card.title, "Inbox sweep");
     assert_eq!(card.snippet, "Two emails need a reply.");
     let long = NoticeCard::of(2, &notice("", &"word ".repeat(100)));
-    assert_eq!(long.title, "Beep");
+    assert_eq!(long.title, "Thingy");
     assert!(long.snippet.ends_with('…'));
     assert!(long.snippet.chars().count() <= SNIPPET + 1);
 }

@@ -226,7 +226,7 @@ fn pusher_url(credentials: &Credentials) -> Result<String> {
     }
 
     Ok(format!(
-        "wss://ws-{}.pusher.com/app/{}?protocol=7&client=beep-server&version=1.0&flash=false",
+        "wss://ws-{}.pusher.com/app/{}?protocol=7&client=thingy-server&version=1.0&flash=false",
         credentials.pusher_cluster, credentials.pusher_key
     ))
 }

@@ -3,8 +3,8 @@
 
 use crate::{
     bar,
-    beep::Service,
     error::{DesktopError, Result},
+    thingy::Service,
     voice::{NoticeCard, Voice, Waiting, orb},
 };
 use std::sync::Arc;
@@ -22,9 +22,9 @@ pub fn live_approval(voice: Live<'_>) -> Vec<Waiting> {
 /// A click on the orb's approval card: the bar opens on its chat, where the
 /// whole card is.
 #[tauri::command]
-pub fn open_approval(app: AppHandle, beep: Service<'_>, session: String) -> Result<()> {
+pub fn open_approval(app: AppHandle, thingy: Service<'_>, session: String) -> Result<()> {
     Uuid::parse_str(&session).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
-    beep.set_session(Some(session));
+    thingy.set_session(Some(session));
     bar::show(&app, Some("open"));
     Ok(())
 }
@@ -63,12 +63,12 @@ pub fn hold_notice(voice: Live<'_>, id: u64, held: bool) {
 /// Puts the orb's window at `width` by `height` of its page, zoomed, kept
 /// in the top right.
 #[tauri::command]
-pub fn fit_orb(app: AppHandle, beep: Service<'_>, width: f64, height: f64) -> Result<()> {
-    let zoom = beep.zoom().factor();
+pub fn fit_orb(app: AppHandle, thingy: Service<'_>, width: f64, height: f64) -> Result<()> {
+    let zoom = thingy.zoom().factor();
     Ok(orb::fit(&app, width * zoom, height * zoom)?)
 }
 
-/// A tap in the live view: interrupts Beep, or leaves while listening.
+/// A tap in the live view: interrupts Thingy, or leaves while listening.
 #[tauri::command]
 pub fn live_tap(voice: Live<'_>) {
     voice.tap();
@@ -95,13 +95,13 @@ pub fn live_sheet(voice: Live<'_>, open: Option<bool>) {
 
 /// Chats live mode talked in, for the mic in the chat list.
 #[tauri::command]
-pub fn live_chats(beep: Service<'_>) -> Vec<String> {
-    beep.live_chats().iter().map(Uuid::to_string).collect()
+pub fn live_chats(thingy: Service<'_>) -> Vec<String> {
+    thingy.live_chats().iter().map(Uuid::to_string).collect()
 }
 
 /// Whether a pause sends in live mode, rather than only saying "send".
 #[tauri::command]
-pub fn set_send_on_pause(beep: Service<'_>, voice: Live<'_>, enabled: bool) {
-    beep.set_send_on_pause(enabled);
+pub fn set_send_on_pause(thingy: Service<'_>, voice: Live<'_>, enabled: bool) {
+    thingy.set_send_on_pause(enabled);
     voice.set_end_mode();
 }

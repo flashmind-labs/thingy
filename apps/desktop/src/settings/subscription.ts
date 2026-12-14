@@ -7,8 +7,8 @@ import type { PanePage, PaneTarget } from "../bar/pane.ts";
 /// Why to sign in, as Settings says it.
 export const SUBSCRIPTION_NOTE = "Adds chats, memories, routines, skills and apps.";
 
-/// The window's own pages the Beep group lists: all of them with an account, else Settings.
-export function beepViews<T extends { view: string }>(views: readonly T[], subscribed: boolean) {
+/// The window's own pages the Thingy group lists: all of them with an account, else Settings.
+export function thingyViews<T extends { view: string }>(views: readonly T[], subscribed: boolean) {
   return subscribed ? [...views] : views.filter(v => v.view === "settings");
 }
 

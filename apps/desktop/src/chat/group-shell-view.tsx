@@ -9,7 +9,7 @@ export function GroupShell(p: { name: string; placeholder: string; people: strin
   useLayoutEffect(() => { if (ask.current) p.grow(ask.current); }, []);
   return <><GroupHeader {...p} />
     <div className="dbody pt dgroupbody" id="gbody">{p.message}</div><div id="mention">{p.mention}</div>
-    <div className="dinput small"><textarea ref={ask} id="gask" rows={1} placeholder={`Message ${p.placeholder}, @beep to ask Beep`} autoComplete="off" spellCheck defaultValue={p.draft} onInput={event => p.input(event.currentTarget)} onClick={p.find} /></div>
+    <div className="dinput small"><textarea ref={ask} id="gask" rows={1} placeholder={`Message ${p.placeholder}, @thingy to ask Thingy`} autoComplete="off" spellCheck defaultValue={p.draft} onInput={event => p.input(event.currentTarget)} onClick={p.find} /></div>
     <HintView value={p.hints} />
   </>;
 }

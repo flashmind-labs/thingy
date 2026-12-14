@@ -1,6 +1,6 @@
 //! Updates from the release bucket: checked shortly
 //! after launch and then every few hours, downloaded quietly, and offered
-//! as "Restart to Update Beep" in the tray menu. Quitting installs a
+//! as "Restart to Update Thingy" in the tray menu. Quitting installs a
 //! downloaded update too.
 
 use crate::{notices::notify, tray};
@@ -63,11 +63,11 @@ pub async fn check(app: &AppHandle, asked: bool) {
             tray::refresh(app);
             notify::text(
                 app,
-                &format!("Beep {version} is ready"),
-                "Choose Restart to Update Beep in the menu bar, or it installs the next time Beep quits.",
+                &format!("Thingy {version} is ready"),
+                "Choose Restart to Update Thingy in the menu bar, or it installs the next time Thingy quits.",
             );
         }
-        Ok(None) if asked => notify::text(app, "Beep is up to date", ""),
+        Ok(None) if asked => notify::text(app, "Thingy is up to date", ""),
         Ok(None) => {}
         Err(e) => {
             log::warn!("checking for an update: {e}");
@@ -85,7 +85,7 @@ async fn download(app: &AppHandle) -> tauri_plugin_updater::Result<Option<String
     };
     let bytes = update.download(|_, _| {}, || {}).await?;
     let version = update.version.clone();
-    log::info!("downloaded Beep {version}");
+    log::info!("downloaded Thingy {version}");
     *app.state::<Updates>().lock() = Some(Ready { update, bytes });
     Ok(Some(version))
 }
@@ -97,7 +97,7 @@ pub fn install(app: &AppHandle) {
     };
 
     if let Err(e) = ready.update.install(&ready.bytes) {
-        log::warn!("installing Beep {}: {e}", ready.update.version);
+        log::warn!("installing Thingy {}: {e}", ready.update.version);
     }
 }
 

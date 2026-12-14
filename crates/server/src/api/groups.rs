@@ -18,12 +18,12 @@ fn group_name(name: &str) -> Reply<String> {
     trimmed_name(name, "group name", 60)
 }
 
-/// What a member goes by in a group, trimmed. Nobody may go by Beep.
+/// What a member goes by in a group, trimmed. Nobody may go by Thingy.
 fn group_member_name(name: &str) -> Reply<String> {
     let name = trimmed_name(name, "member name", 30)?;
 
-    if name.eq_ignore_ascii_case("beep") {
-        return Err(ApiError::bad_request("Beep is taken"));
+    if name.eq_ignore_ascii_case("thingy") {
+        return Err(ApiError::bad_request("Thingy is taken"));
     }
 
     Ok(name)
@@ -168,7 +168,7 @@ pub(super) async fn join_group(
         .group_by_invite(&token)
         .await?
         .ok_or(ApiError::NotFound {})?;
-    // Beep tells members apart by name, so two may not share one.
+    // Thingy tells members apart by name, so two may not share one.
     let taken = invited
         .members
         .iter()

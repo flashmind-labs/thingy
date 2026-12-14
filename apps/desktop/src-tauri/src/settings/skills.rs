@@ -1,8 +1,8 @@
 //! Skills: listing, editing, deleting and undoing a change to one.
 
-use crate::{beep::Service, chat::markdown, error::Result};
-use beep_proto::{DeleteSkill, ListSkills, Skill, UndoSkill, UpdateSkill};
+use crate::{chat::markdown, error::Result, thingy::Service};
 use serde::{Deserialize, Serialize};
+use thingy_proto::{DeleteSkill, ListSkills, Skill, UndoSkill, UpdateSkill};
 
 /// A skill as the bar shows it: the server's fields, and the body drawn as HTML.
 #[derive(Serialize)]
@@ -29,14 +29,18 @@ pub struct SkillChange {
 }
 
 #[tauri::command]
-pub async fn list_skills(beep: Service<'_>) -> Result<Vec<SkillView>> {
-    let skills = beep.call(ListSkills {}).await?;
+pub async fn list_skills(thingy: Service<'_>) -> Result<Vec<SkillView>> {
+    let skills = thingy.call(ListSkills {}).await?;
     Ok(skills.into_iter().map(SkillView::from).collect())
 }
 
 #[tauri::command]
-pub async fn update_skill(beep: Service<'_>, id: String, change: SkillChange) -> Result<SkillView> {
-    let skill = beep
+pub async fn update_skill(
+    thingy: Service<'_>,
+    id: String,
+    change: SkillChange,
+) -> Result<SkillView> {
+    let skill = thingy
         .call(UpdateSkill {
             id,
             name: change.name,
@@ -49,12 +53,12 @@ pub async fn update_skill(beep: Service<'_>, id: String, change: SkillChange) ->
 }
 
 #[tauri::command]
-pub async fn delete_skill(beep: Service<'_>, id: String) -> Result<()> {
-    beep.call(DeleteSkill { id }).await
+pub async fn delete_skill(thingy: Service<'_>, id: String) -> Result<()> {
+    thingy.call(DeleteSkill { id }).await
 }
 
 /// Puts back the version before the skill's last change.
 #[tauri::command]
-pub async fn undo_skill(beep: Service<'_>, id: String) -> Result<SkillView> {
-    Ok(beep.call(UndoSkill { id }).await?.into())
+pub async fn undo_skill(thingy: Service<'_>, id: String) -> Result<SkillView> {
+    Ok(thingy.call(UndoSkill { id }).await?.into())
 }

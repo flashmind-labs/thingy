@@ -6,7 +6,7 @@ export const ZOOM_MAX = 200;
 export const ZOOM_STEP = 10;
 
 /// Fired on `window` after the zoom changed, once the page has its new size.
-export const ZOOMED = "beep:zoomed";
+export const ZOOMED = "thingy:zoomed";
 
 export type ZoomKey = "in" | "out" | "reset";
 

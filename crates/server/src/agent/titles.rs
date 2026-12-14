@@ -17,7 +17,7 @@ const MAX_TITLE_CHARS: usize = 60;
 const MAX_CHAT_CHARS: usize = 6_000;
 const MAX_MESSAGE_CHARS: usize = 600;
 
-const SYSTEM: &str = "You name chats in Beep, a personal assistant app, for the user's chat list. \
+const SYSTEM: &str = "You name chats in Thingy, a personal assistant app, for the user's chat list. \
 Reply with only a title of 2 to 6 words that says what the chat is about, in the language the user wrote in. \
 Sentence case, no quotes, no trailing punctuation, no emoji, and never words like \"chat\" or \"conversation\".";
 
@@ -116,7 +116,7 @@ fn render(chat: &[StoredMessage]) -> String {
     for message in chat {
         let (speaker, said) = match &message.body {
             StoredBody::User { content, .. } => ("User", content),
-            StoredBody::Assistant { content } => ("Beep", content),
+            StoredBody::Assistant { content } => ("Thingy", content),
             _ => continue,
         };
         let line = format!("{speaker}: {}\n", clip(said, MAX_MESSAGE_CHARS));

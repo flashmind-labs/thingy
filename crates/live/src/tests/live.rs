@@ -100,7 +100,7 @@ fn a_tap_interrupts_speech() {
 fn saying_stop_interrupts_speech_but_other_words_do_not() {
     let t = Instant::now();
     let (mut live, _) = Live::speaking(EndMode::Pause, t);
-    // Beep's own voice leaking through is ignored.
+    // Thingy's own voice leaking through is ignored.
     says(&mut live, "two emails need a reply", at(t, 100));
     assert!(
         live.input(Input::Tick, at(t, 100) + PHRASE_PAUSE)
@@ -233,7 +233,7 @@ fn thinking(t: Instant) -> Live {
     says(&mut live, "Hi send", at(t, 100));
     let out = live.input(Input::Tick, at(t, 100) + PHRASE_PAUSE);
     assert_eq!(sends(&out), Some("Hi"));
-    // Still listening while Beep thinks, for "stop".
+    // Still listening while Thingy thinks, for "stop".
     assert!(out.contains(&Effect::Transcribe));
     assert!(!out.contains(&Effect::EndTranscription));
     live
@@ -429,7 +429,7 @@ fn hold_to_talk_listens_only_while_held() {
     says(&mut live, "What's on tomorrow", at(t, 300));
     let out = live.input(Input::HoldEnd, at(t, 600));
     assert_eq!(sends(&out), Some("What's on tomorrow"));
-    // "stop" still works while Beep thinks and speaks.
+    // "stop" still works while Thingy thinks and speaks.
     assert!(out.contains(&Effect::Transcribe));
     live.input(Input::ReplyReady, at(t, 2000));
     assert_eq!(

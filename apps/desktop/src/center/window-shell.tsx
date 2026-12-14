@@ -13,7 +13,7 @@ interface Shell {
   parts: Partial<Record<ShellPart, ReactNode>>;
 }
 
-export const shell = createStore<Shell>(() => ({ shown: false, parts: { title: "Beep" } }));
+export const shell = createStore<Shell>(() => ({ shown: false, parts: { title: "Thingy" } }));
 
 /// The window's elements other modules work in.
 type Host = "side" | "pane-box" | "bell";

@@ -99,7 +99,7 @@ pub struct ModelId(String);
 
 text_id!(ModelId);
 
-/// A session's identifier, assigned by Beep or by a coding agent harness.
+/// A session's identifier, assigned by Thingy or by a coding agent harness.
 /// Harnesses do not all use UUIDs, so its text is preserved on the wire.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -1,4 +1,4 @@
-//! Product cards. Beep writes one ```product block of JSON per item, and
+//! Product cards. Thingy writes one ```product block of JSON per item, and
 //! blocks in a row show as a row of cards that scrolls sideways. Clicking a
 //! card opens the shop in the browser; the corner button copies the link.
 //! The `show_products` tool sends the same cards with typed fields, which the

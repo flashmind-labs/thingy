@@ -25,7 +25,7 @@ fn user(id: i64, seconds: i64, content: &str) -> StoredMessage {
     )
 }
 
-fn beep(id: i64, seconds: i64, content: &str) -> StoredMessage {
+fn thingy(id: i64, seconds: i64, content: &str) -> StoredMessage {
     message(
         id,
         seconds,
@@ -38,7 +38,7 @@ fn beep(id: i64, seconds: i64, content: &str) -> StoredMessage {
 #[test]
 fn stops_at_the_budget_but_always_reads_one() {
     let long = "x".repeat(100);
-    let messages = [user(1, 0, &long), beep(2, 1, &long), user(3, 2, &long)];
+    let messages = [user(1, 0, &long), thingy(2, 1, &long), user(3, 2, &long)];
     let read = transcript(&messages, &HashMap::new(), 250);
     assert_eq!((read.first_seq, read.last_seq), (1, 2));
     let one = transcript(&messages, &HashMap::new(), 10);

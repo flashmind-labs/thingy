@@ -335,7 +335,7 @@ fn size(body: &StoredBody) -> usize {
         StoredBody::Scheduled { label, turn } => label.len() + turn.reasoning.len(),
         StoredBody::Assistant { content }
         | StoredBody::Member { content, .. }
-        | StoredBody::Beep { content } => content.len(),
+        | StoredBody::Thingy { content } => content.len(),
         StoredBody::Tool { output, .. } => output.len(),
         StoredBody::Approval { approval, .. } => approval
             .fields

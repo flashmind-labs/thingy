@@ -43,7 +43,7 @@ fn line(message: &StoredMessage) -> Option<Line<'_>> {
     let (from, text) = match &message.body {
         StoredBody::User { content, .. } => ("user".to_owned(), content.as_str()),
         StoredBody::Scheduled { label, .. } => ("routine".to_owned(), label.as_str()),
-        StoredBody::Assistant { content } | StoredBody::Beep { content } => {
+        StoredBody::Assistant { content } | StoredBody::Thingy { content } => {
             ("assistant".to_owned(), content.as_str())
         }
         StoredBody::Tool { name, output, .. } => (format!("tool {name}"), output.as_str()),

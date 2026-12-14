@@ -104,7 +104,7 @@ pub(crate) const FILING: [(&str, &str); 7] = [
     ),
     (
         "preference",
-        "Likes, dislikes, tastes, diet, brands, and how the user wants Beep to answer or act.",
+        "Likes, dislikes, tastes, diet, brands, and how the user wants Thingy to answer or act.",
     ),
     (
         "work",
@@ -127,7 +127,7 @@ pub(crate) const FILING: [(&str, &str); 7] = [
 const MAX_PROFILE_CHARS: usize = 1500;
 /// The line a profile starts with, also how a chat finds the one it last got.
 pub(crate) const PROFILE_HEADER: &str =
-    "What Beep remembers about the user (background, not a topic; `memory` recall finds more):";
+    "What Thingy remembers about the user (background, not a topic; `memory` recall finds more):";
 /// A memory matched against a query.
 #[derive(Debug, Clone)]
 pub struct Hit {
@@ -174,11 +174,11 @@ impl Hit {
     }
 }
 
-/// One user message and Beep's reply to it.
+/// One user message and Thingy's reply to it.
 pub struct Turn {
     pub message: String,
     pub reply: String,
-    /// What Beep did in the user's apps during the turn, such as sending an email.
+    /// What Thingy did in the user's apps during the turn, such as sending an email.
     pub actions: Vec<String>,
 }
 
@@ -195,13 +195,13 @@ impl fmt::Display for Turn {
     }
 }
 
-/// The actions of a turn as a list under "Beep did:".
+/// The actions of a turn as a list under "Thingy did:".
 fn write_actions(out: &mut impl fmt::Write, actions: &[String]) -> fmt::Result {
     if actions.is_empty() {
         return Ok(());
     }
 
-    write!(out, "\n\nBeep did:")?;
+    write!(out, "\n\nThingy did:")?;
 
     for action in actions {
         write!(out, "\n- {action}")?;

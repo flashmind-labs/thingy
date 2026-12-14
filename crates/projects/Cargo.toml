@@ -1,12 +1,12 @@
 [package]
-name = "beep-projects"
+name = "thingy-projects"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
 
 [dependencies]
-beep-proto = { path = "../proto", features = ["https"] }
+thingy-proto = { path = "../proto", features = ["https"] }
 log = "0.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 secrecy = "0.10"

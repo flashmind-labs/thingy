@@ -33,7 +33,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 LABEL,
                 WebviewUrl::App("orb.html".into()),
             ))
-            .title("Beep")
+            .title("Thingy")
             .inner_size(SIZE, SIZE)
             .decorations(false)
             .transparent(true)

@@ -1,13 +1,6 @@
 //! Follow-up evals: fixed turns through the follow-up writer, each chip
 //! checked by a judge model. They call the real model, so they are ignored by
 //! default. `just eval-followups` runs them with the dev config.
-use beep_server::{
-    agent::decision::DecisionTool,
-    agent::followups::{self, Input, ToolOutput},
-    config::Config,
-    memory::memories::Turn,
-    memory::starters::Generator,
-};
 use flashmind::{
     llm::OpenRouterProvider,
     types::{AgentLlmConfig, Model},
@@ -15,6 +8,13 @@ use flashmind::{
 use secrecy::SecretString;
 use serde::Deserialize;
 use std::{env, fs, path::PathBuf};
+use thingy_server::{
+    agent::decision::DecisionTool,
+    agent::followups::{self, Input, ToolOutput},
+    config::Config,
+    memory::memories::Turn,
+    memory::starters::Generator,
+};
 
 /// What `suggest_replies` keeps; the writer is asked for 40.
 const MAX_CHARS: usize = 50;
@@ -48,7 +48,7 @@ const CASES: &[Case] = &[
         context: Some(
             "Time: Thursday 2026-03-12 16:04 +08\nLocation: Singapore\n\
              Connected apps: Gmail, Google Calendar.\n\
-             What Beep remembers about the user:\n\
+             What Thingy remembers about the user:\n\
              - The user has a meeting with Acme Labs on March 12, 2026, from 17:30 to 18:00 at the Grand Hotel.",
         ),
         message: "Meeting with Acme today. Where",
@@ -103,7 +103,7 @@ struct Suggestions {
 }
 
 fn config() -> Config {
-    let path = env::var_os("BEEP_EVAL_CONFIG")
+    let path = env::var_os("THINGY_EVAL_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.dev/android-server.toml")
@@ -131,7 +131,7 @@ async fn follow_up_evals() {
         user: "eval",
     };
     let decision = DecisionTool::new(SecretString::from(key)).expect("Jev builds");
-    let only = env::var("BEEP_EVAL").ok();
+    let only = env::var("THINGY_EVAL").ok();
 
     let mut failed = 0;
     let mut ran = 0;

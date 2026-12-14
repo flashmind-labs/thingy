@@ -49,7 +49,7 @@ pub(crate) struct LearnOp {
     pub(crate) valid_until: Option<String>,
     #[serde(default)]
     pub(crate) quote: Option<String>,
-    /// What the fact is about, such as `project:beep`; only the memory watcher sets it.
+    /// What the fact is about, such as `project:thingy`; only the memory watcher sets it.
     #[serde(default)]
     pub(crate) scope: Option<String>,
 }

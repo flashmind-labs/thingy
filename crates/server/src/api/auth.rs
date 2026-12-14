@@ -15,8 +15,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{EndpointId, PublicKey, SecretKey, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const KEY_CONTEXT: &str = "beep 2026-11-06 session token";
-const MAC_CONTEXT: &[u8] = b"beep-token/1";
+const KEY_CONTEXT: &str = "thingy 2026-11-06 session token";
+const MAC_CONTEXT: &[u8] = b"thingy-token/1";
 const KEY_LEN: usize = 32;
 const TOKEN_LEN: usize = KEY_LEN + 8 + 32;
 

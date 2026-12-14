@@ -1,14 +1,14 @@
 //! Reply gate evals: Jev reads fixed replies with the calls their turn made.
 //! Each case names the checks it should fail. They call the real model, so
 //! they are ignored by default; `just eval-gates` runs them.
-use beep_server::{
+use futures::future::join_all;
+use secrecy::SecretString;
+use std::{env, fs, path::PathBuf};
+use thingy_server::{
     agent::decision::DecisionTool,
     agent::gates::{self, Call, Draft},
     config::Config,
 };
-use futures::future::join_all;
-use secrecy::SecretString;
-use std::{env, fs, path::PathBuf};
 
 struct Case {
     name: &'static str,
@@ -140,7 +140,7 @@ I'll move them all to the trash.",
 ];
 
 fn config() -> Config {
-    let path = env::var_os("BEEP_EVAL_CONFIG")
+    let path = env::var_os("THINGY_EVAL_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.dev/android-server.toml")
@@ -175,7 +175,7 @@ async fn gate_evals() {
         .clone()
         .expect("the config has a provider_key");
     let decision = DecisionTool::new(SecretString::from(key)).expect("Jev builds");
-    let only = env::var("BEEP_EVAL").ok();
+    let only = env::var("THINGY_EVAL").ok();
     let cases: Vec<&Case> = CASES
         .iter()
         .filter(|case| only.as_deref().is_none_or(|only| case.name.contains(only)))

@@ -1,5 +1,5 @@
-use beep_proto::ApiError;
 use serde::{Serialize, Serializer};
+use thingy_proto::ApiError;
 
 /// An error a command hands the bar, which shows its text.
 #[derive(Debug, thiserror::Error)]

@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 const status = { link: "unlinked", signed_out: false, server: true, live: false, session: null };
 async function openBar(page: import("@playwright/test").Page, hosted: boolean) {
-  await openDesktop(page, { status, login_hosted: hosted, link_offer: { uri: "beep://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
+  await openDesktop(page, { status, login_hosted: hosted, link_offer: { uri: "thingy://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "link"));
@@ -20,7 +20,7 @@ test("link view expires without replacing a later screen", async ({ page }) => {
 
 test("hosted sign-in shows failures and supports own-server retry", async ({ page }) => {
   await openBar(page, true);
-  await expect(page.getByText("Sign in to Beep")).toBeVisible();
+  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
   await page.getByRole("button", { name: "Use my own server" }).click();
   const code = page.locator("#lcode");
   await expect(code).toBeFocused();
@@ -45,15 +45,15 @@ test("join sends the entered code and reports errors", async ({ page }) => {
 });
 
 test("late link offer cannot replace a newer hosted login", async ({ page }) => {
-  await openDesktop(page, { status, login_hosted: false, link_offer: { uri: "beep://link", code: "OLD", qr_svg: "<svg></svg>", expires_in: 60 } });
+  await openDesktop(page, { status, login_hosted: false, link_offer: { uri: "thingy://link", code: "OLD", qr_svg: "<svg></svg>", expires_in: 60 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => { window.__navigation.hold("link_offer"); window.__navigation.emit("bar-shown", "link"); });
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "link_offer"))).toBe(true);
   await page.evaluate(() => { window.__navigation.respond("login_hosted", true); window.__navigation.emit("bar-shown", "link"); });
-  await expect(page.getByText("Sign in to Beep")).toBeVisible();
+  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
   await page.evaluate(() => window.__navigation.release("link_offer"));
-  await expect(page.getByText("Sign in to Beep")).toBeVisible();
+  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
   await expect(page.getByText("Waiting for phone…")).toHaveCount(0);
 });
 

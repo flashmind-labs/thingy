@@ -1,12 +1,12 @@
 //! Memories, as the window's Memories view lists, edits and clears them,
 //! with what each is about and the reads that added them.
 
-use crate::{beep::Service, error::Result};
-use beep_proto::{
+use crate::{error::Result, thingy::Service};
+use serde::Serialize;
+use thingy_proto::{
     ClearMemories, DeleteMemory, ListMemories, ListMemoryReads, ListMemoryScopes, Memory,
     MemoryRead, MemoryScope, UpdateMemory,
 };
-use serde::Serialize;
 
 /// A memory as the bar shows it.
 #[derive(Serialize)]
@@ -38,8 +38,8 @@ impl From<Memory> for MemoryView {
 }
 
 #[tauri::command]
-pub async fn list_memories(beep: Service<'_>) -> Result<Vec<MemoryView>> {
-    let memories = beep.call(ListMemories {}).await?;
+pub async fn list_memories(thingy: Service<'_>) -> Result<Vec<MemoryView>> {
+    let memories = thingy.call(ListMemories {}).await?;
     Ok(memories.into_iter().map(MemoryView::from).collect())
 }
 
@@ -81,8 +81,8 @@ pub struct MemoryScopeView {
 /// What each memory that is not about the user is about. A memory missing
 /// here is about the user.
 #[tauri::command]
-pub async fn list_memory_scopes(beep: Service<'_>) -> Result<Vec<MemoryScopeView>> {
-    let scoped = beep.call(ListMemoryScopes {}).await?;
+pub async fn list_memory_scopes(thingy: Service<'_>) -> Result<Vec<MemoryScopeView>> {
+    let scoped = thingy.call(ListMemoryScopes {}).await?;
     Ok(scoped
         .into_iter()
         .map(|memory| MemoryScopeView {
@@ -95,21 +95,21 @@ pub async fn list_memory_scopes(beep: Service<'_>) -> Result<Vec<MemoryScopeView
 /// The reads of mail and calendars that added or confirmed memories, newest
 /// first.
 #[tauri::command]
-pub async fn list_memory_reads(beep: Service<'_>) -> Result<Vec<MemoryRead>> {
-    beep.call(ListMemoryReads {}).await
+pub async fn list_memory_reads(thingy: Service<'_>) -> Result<Vec<MemoryRead>> {
+    thingy.call(ListMemoryReads {}).await
 }
 
 #[tauri::command]
-pub async fn update_memory(beep: Service<'_>, id: String, content: String) -> Result<()> {
-    beep.call(UpdateMemory { id, content }).await
+pub async fn update_memory(thingy: Service<'_>, id: String, content: String) -> Result<()> {
+    thingy.call(UpdateMemory { id, content }).await
 }
 
 #[tauri::command]
-pub async fn delete_memory(beep: Service<'_>, id: String) -> Result<()> {
-    beep.call(DeleteMemory { id }).await
+pub async fn delete_memory(thingy: Service<'_>, id: String) -> Result<()> {
+    thingy.call(DeleteMemory { id }).await
 }
 
 #[tauri::command]
-pub async fn clear_memories(beep: Service<'_>) -> Result<u64> {
-    beep.call(ClearMemories {}).await
+pub async fn clear_memories(thingy: Service<'_>) -> Result<u64> {
+    thingy.call(ClearMemories {}).await
 }

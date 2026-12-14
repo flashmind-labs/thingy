@@ -58,7 +58,7 @@ fn keeps_known_kinds_within_what_was_read() {
 async fn a_problem_seen_in_two_chats_counts_twice() {
     let model = Scripted::default().answer(
             "You review conversations",
-            r#"{"findings":[{"kind":"could_have_found","summary":"Asked for the user's address instead of reading it from memory.","steps":"1. Ask for a taxi home","cause":"prompt","cause_detail":"recall is not suggested","fix":"Tell Beep to recall places before asking.","area":"memory","slug":"asked for known address","first_seq":0,"last_seq":0}]}"#,
+            r#"{"findings":[{"kind":"could_have_found","summary":"Asked for the user's address instead of reading it from memory.","steps":"1. Ask for a taxi home","cause":"prompt","cause_detail":"recall is not suggested","fix":"Tell Thingy to recall places before asking.","area":"memory","slug":"asked for known address","first_seq":0,"last_seq":0}]}"#,
         );
     let h = Harness::new(model).await;
     let (first, second) = (test_chat("taxi-1"), test_chat("taxi-2"));

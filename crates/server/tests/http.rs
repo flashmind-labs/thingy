@@ -2,7 +2,12 @@
 //! follows its events stream, over TCP and over iroh.
 
 use async_trait::async_trait;
-use beep_server::{
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
+};
+use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
+use std::{sync::Arc, time::Duration};
+use thingy_server::{
     agent::models::ModelChoices,
     api::{http, peer},
     app::{App, Reach, ServerTools, UserNotice},
@@ -13,11 +18,6 @@ use beep_server::{
     push::Pulse,
     store::TestDb,
 };
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
-use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
-use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 /// These tests never run a model turn.
@@ -180,7 +180,7 @@ async fn a_request_over_http_gets_its_reply() {
 
 #[tokio::test]
 async fn machine_requests_keep_their_compatibility_replies() {
-    use beep_server::protocol::{
+    use thingy_server::protocol::{
         AddMachineOverSsh, ApiError, CancelWork, CodexLoginState, GetCodexLogin, GetNodeToken,
         ListAgentHosts, ListAgentSessions, ListAllTerminals, ListCustomAgents, ListMachines,
         ListQuestions, ListWork, RevokeNodeToken,
@@ -275,7 +275,7 @@ async fn machine_requests_keep_their_compatibility_replies() {
 
 #[tokio::test]
 async fn a_retired_terminal_stream_ends_offline() {
-    use beep_server::protocol::{AttachTerminal, TerminalEvent, TerminalState};
+    use thingy_server::protocol::{AttachTerminal, TerminalEvent, TerminalState};
     use uuid::Uuid;
 
     let h = Harness::new().await;
@@ -393,7 +393,7 @@ async fn the_events_stream_over_iroh_delivers_notices_and_heartbeats() {
 
 #[tokio::test]
 async fn a_duplex_over_iroh_sends_frames_both_ways() {
-    use beep_server::protocol::{AttachTerminal, TerminalEvent, TerminalState};
+    use thingy_server::protocol::{AttachTerminal, TerminalEvent, TerminalState};
     use uuid::Uuid;
 
     let h = Harness::with_iroh().await;

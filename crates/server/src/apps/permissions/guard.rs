@@ -129,7 +129,7 @@ pub(crate) fn check(rules: &Rules, app: &ToolApp, tool: &str, args: &Value) -> C
         PermissionLevel::Allow {} => Check::Run,
         PermissionLevel::ReadOnly {} => Check::Refuse(format!(
             "{READ_ONLY} {} to read only. Tell them, and that they \
-             can change it under Apps in Beep's menu.",
+             can change it under Apps in Thingy's menu.",
             app.name()
         )),
         PermissionLevel::Ask {} if rules.allows(app.as_ref(), ToolSlug::new(tool).as_ref()) => {
@@ -140,7 +140,7 @@ pub(crate) fn check(rules: &Rules, app: &ToolApp, tool: &str, args: &Value) -> C
 }
 
 /// Added to the description of a tool that waits for the user's OK.
-pub(super) const ASKS_FIRST: &str = "Beep shows the user this call, with its full arguments, \
+pub(super) const ASKS_FIRST: &str = "Thingy shows the user this call, with its full arguments, \
      and it runs only once they allow it.";
 
 pub(super) struct Guarded {

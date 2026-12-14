@@ -46,15 +46,15 @@ function Message({ message, p }: { message: GroupMessage; p: Props }) {
     document.addEventListener("selectionchange", resume);
     return () => document.removeEventListener("selectionchange", resume);
   }, [message, shown]);
-  const m = shown, own = m.author.kind === "member" && m.author.you, beep = m.author.kind === "beep", who = p.author(m);
-  const content = beep ? m.html : p.mentions(m.text);
-  return <div ref={node} className={`dg${own ? " me" : beep ? " beep" : ""}`}>{!own && <span className="who" style={{ color: p.color(who) }}>{who}</span>}{(m.text || !m.images.length) && <div className="b" dangerouslySetInnerHTML={{ __html: content }} />}{m.images.length > 0 && <div className="dpics">{m.images.map(image => <Picture key={image.id} id={image.id} mime={image.mime} revision={p.revision} />)}</div>}</div>;
+  const m = shown, own = m.author.kind === "member" && m.author.you, thingy = m.author.kind === "thingy", who = p.author(m);
+  const content = thingy ? m.html : p.mentions(m.text);
+  return <div ref={node} className={`dg${own ? " me" : thingy ? " thingy" : ""}`}>{!own && <span className="who" style={{ color: p.color(who) }}>{who}</span>}{(m.text || !m.images.length) && <div className="b" dangerouslySetInnerHTML={{ __html: content }} />}{m.images.length > 0 && <div className="dpics">{m.images.map(image => <Picture key={image.id} id={image.id} mime={image.mime} revision={p.revision} />)}</div>}</div>;
 }
 export function GroupMessages(p: Props) {
   if (!p.chat) return p.error ? <div className="derr">{p.error}</div> : null;
   let day = "";
   return <>{p.chat.messages.map(m => { const next = p.day(m.timestamp), show = day !== next; day = next; return <Fragment key={m.seq}>{show && <div className="dday">{next}</div>}<Message message={m} p={p} /></Fragment>; })}
     {p.pending.map(item => <div className="dg me pending" key={item.key}><div className="b" dangerouslySetInnerHTML={{ __html: p.mentions(item.text) }} /></div>)}
-    {!p.chat.messages.length && !p.pending.length && <div className="dmuted dblock dnomsg">{"No messages yet.\nSay hi. Beep joins in when it can help."}</div>}
-    {p.chat.group.beep_typing && <div className="dmuted"><span className="dtyping"><i /><i /><i /></span>Beep is typing</div>}{p.error && <div className="derr">{p.error}</div>}{p.approvals.map(a => <Approval key={a.query_id} approval={a} answer={p.answer} />)}</>;
+    {!p.chat.messages.length && !p.pending.length && <div className="dmuted dblock dnomsg">{"No messages yet.\nSay hi. Thingy joins in when it can help."}</div>}
+    {p.chat.group.thingy_typing && <div className="dmuted"><span className="dtyping"><i /><i /><i /></span>Thingy is typing</div>}{p.error && <div className="derr">{p.error}</div>}{p.approvals.map(a => <Approval key={a.query_id} approval={a} answer={p.answer} />)}</>;
 }

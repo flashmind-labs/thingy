@@ -17,11 +17,11 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn daily_appender_uses_dated_files_and_keeps_three() {
-    let dir = env::temp_dir().join(format!("beep-log-{}", Uuid::new_v4()));
+    let dir = env::temp_dir().join(format!("thingy-log-{}", Uuid::new_v4()));
     fs::create_dir_all(&dir).expect("create log directory");
 
     for day in 1..=4 {
-        fs::write(dir.join(format!("beep.2000-01-{day:02}.log")), "old\n").expect("old log");
+        fs::write(dir.join(format!("thingy.2000-01-{day:02}.log")), "old\n").expect("old log");
     }
 
     let mut writer = appender(&dir).expect("create appender");
@@ -39,7 +39,7 @@ fn daily_appender_uses_dated_files_and_keeps_three() {
 
 #[test]
 fn daily_appender_keeps_large_logs_and_appends_after_restart() {
-    let dir = env::temp_dir().join(format!("beep-log-{}", Uuid::new_v4()));
+    let dir = env::temp_dir().join(format!("thingy-log-{}", Uuid::new_v4()));
     let mut writer = appender(&dir).expect("create appender");
     let data = vec![b'x'; 3 * 1024 * 1024];
     writer.write_all(&data).expect("write log");
@@ -62,7 +62,7 @@ fn daily_appender_keeps_large_logs_and_appends_after_restart() {
 fn the_filter_parses_and_quiets_the_network_crates() {
     let filter = tracing_subscriber::EnvFilter::try_new(LOG_FILTER).expect("log filter");
     let text = filter.to_string();
-    assert!(text.contains("beep_desktop=debug"));
+    assert!(text.contains("thingy_desktop=debug"));
     assert!(text.contains("iroh=warn"));
 }
 
@@ -70,12 +70,12 @@ fn the_filter_parses_and_quiets_the_network_crates() {
 fn the_window_holds_the_lines_since_a_time_and_what_continues_them() {
     let dir = tempfile::tempdir().expect("a temp dir");
     fs::write(
-        dir.path().join("beep.2000-01-01.log"),
+        dir.path().join("thingy.2000-01-01.log"),
         "2000-01-01T23:59:59.5Z  INFO old\n  its second line\n",
     )
     .expect("the first day");
     fs::write(
-        dir.path().join("beep.2000-01-02.log"),
+        dir.path().join("thingy.2000-01-02.log"),
         "2000-01-02T00:00:01.5Z  INFO new\n  continued\n2000-01-02T00:00:02Z  WARN newest\n",
     )
     .expect("the second day");

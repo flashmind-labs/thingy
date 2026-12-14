@@ -8,7 +8,7 @@ const SETTINGS_PAGES = [
   ["models", "Models"],
   ["apps", "Apps"],
 
-  ["devices", "Beep server"],
+  ["devices", "Thingy server"],
 ] as const;
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number][0];
@@ -93,7 +93,7 @@ export function parsePath(key: string | null | undefined): SettingsPath | null {
 }
 
 /// Where the last picked page is kept, per Mac.
-const REMEMBER_KEY = "beep.settings.page";
+const REMEMBER_KEY = "thingy.settings.page";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 

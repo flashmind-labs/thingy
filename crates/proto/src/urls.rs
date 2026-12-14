@@ -2,22 +2,22 @@
 
 /// The web host share and invite links point at. The Cloudflare Worker in
 /// `deploy/links` serves it, and the Android manifest claims it for App Links.
-pub(crate) const LINK_HOST: &str = "beep.flashmind.com";
+pub(crate) const LINK_HOST: &str = "thingy.flashmind.com";
 
 /// The link to the shared session `token`.
 pub fn share_url(token: &str) -> String {
     format!("https://{LINK_HOST}/s/{token}")
 }
 
-/// The token in a shared session's link, if `url` is one. Old `beep://share/`
+/// The token in a shared session's link, if `url` is one. Old `thingy://share/`
 /// links still read.
 pub fn share_token(url: &str) -> Option<&str> {
-    link_token(url, "s", "beep://share/")
+    link_token(url, "s", "thingy://share/")
 }
 
 /// Where MCP sign-ins come back. The Worker hands it to the app: Android
 /// claims it as an App Link, and the page sends other apps on to
-/// `beep://oauth?...`.
+/// `thingy://oauth?...`.
 pub fn mcp_callback_url() -> String {
     format!("https://{LINK_HOST}/oauth/callback")
 }
@@ -31,12 +31,12 @@ pub struct McpCallback {
 }
 
 /// The sign-in result in `url`, if it is `mcp_callback_url()` or
-/// `beep://oauth` with a `code` and a `state`.
+/// `thingy://oauth` with a `code` and a `state`.
 pub fn mcp_callback(url: &str) -> Option<McpCallback> {
     let url = url.trim();
     let query = url
         .strip_prefix(&mcp_callback_url())
-        .or_else(|| url.strip_prefix("beep://oauth"))?;
+        .or_else(|| url.strip_prefix("thingy://oauth"))?;
     let query = query.strip_prefix('/').unwrap_or(query).strip_prefix('?')?;
     let (mut code, mut state, mut issuer) = (None, None, None);
 
@@ -59,9 +59,9 @@ pub fn mcp_callback(url: &str) -> Option<McpCallback> {
     })
 }
 
-/// The token in a `beep://login?token=...` link.
+/// The token in a `thingy://login?token=...` link.
 pub fn login_token(url: &str) -> Option<String> {
-    let query = url.trim().strip_prefix("beep://login")?;
+    let query = url.trim().strip_prefix("thingy://login")?;
     let query = query.strip_prefix('/').unwrap_or(query).strip_prefix('?')?;
     query
         .split('&')
@@ -98,10 +98,10 @@ pub fn group_url(token: &str) -> String {
     format!("https://{LINK_HOST}/g/{token}")
 }
 
-/// The token in a group invite link, if `url` is one. Old `beep://group/`
+/// The token in a group invite link, if `url` is one. Old `thingy://group/`
 /// links still read.
 pub fn group_token(url: &str) -> Option<&str> {
-    link_token(url, "g", "beep://group/")
+    link_token(url, "g", "thingy://group/")
 }
 
 /// The token after `https://LINK_HOST/<path>/` or the older `legacy` prefix.

@@ -8,7 +8,7 @@ use crate::{
 /// Tool calls a stretch needs before skills or improvement reads it.
 pub(super) const MIN_TOOL_CALLS: usize = 3;
 
-/// Whether Beep made at least [`MIN_TOOL_CALLS`] tool calls in `messages`.
+/// Whether Thingy made at least [`MIN_TOOL_CALLS`] tool calls in `messages`.
 pub(super) fn busy(messages: &[StoredMessage]) -> bool {
     let calls = messages
         .iter()

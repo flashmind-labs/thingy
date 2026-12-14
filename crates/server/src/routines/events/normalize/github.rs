@@ -6,10 +6,10 @@ use crate::{
     memory::memories::clip,
     routines::events::model::{AppEvent, DedupeKey, EventApp, EventKind, Source},
 };
-use beep_projects::model::RepoName;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, json};
+use thingy_projects::model::RepoName;
 use url::Url;
 
 /// GitHub's notification schema and the complete original payload kept with the event.

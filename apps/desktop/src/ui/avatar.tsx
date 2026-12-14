@@ -1,4 +1,4 @@
-// Beep's avatar: who it looks like in the sidebar, beside the prompt and in
+// Thingy's avatar: who it looks like in the sidebar, beside the prompt and in
 // Settings. Each one has a loop per mood (dist/avatars). The pick is kept in
 // localStorage, which the app's windows share, like the skin.
 import { useSyncExternalStore } from "react";
@@ -18,7 +18,7 @@ export const AVATARS: readonly AvatarChoice[] = [
 ];
 
 export const DEFAULT_AVATAR: AvatarId = "pager";
-const KEY = "beep.avatar";
+const KEY = "thingy.avatar";
 const picked = new Set<() => void>();
 
 /// The picked avatar, the pager when none or an unknown one is kept.
@@ -51,7 +51,7 @@ export function useAvatar(): AvatarId {
   return useSyncExternalStore(subscribe, avatarId, avatarId);
 }
 
-/// Beep's face, playing the loop for `mood`. It is decoration: the text beside it says what Beep is doing.
+/// Thingy's face, playing the loop for `mood`. It is decoration: the text beside it says what Thingy is doing.
 export function AvatarFace({ mood, id = null, className = "" }: { mood: Mood; id?: AvatarId | null; className?: string }) {
   const own = useAvatar();
 

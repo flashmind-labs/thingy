@@ -6,9 +6,9 @@
 //! source how long ago the last one was: Option used to type a character or
 //! jump a word is not a tap.
 //!
-//! Only two taps open Beep. With the bar open, a single tap starts live
+//! Only two taps open Thingy. With the bar open, a single tap starts live
 //! mode and holding Option talks until it is let go; in live mode a tap
-//! interrupts Beep or leaves. Anywhere else Option alone does nothing, since
+//! interrupts Thingy or leaves. Anywhere else Option alone does nothing, since
 //! it is held for menus, Option-drag and Option-click. The same monitor
 //! drives both, through `Hold`, and `on_single` and `on_held` decide.
 
@@ -392,7 +392,7 @@ mod monitor {
         std::mem::forget(local);
     }
 
-    /// Calls `on` when Escape goes down in one of Beep's windows, until
+    /// Calls `on` when Escape goes down in one of Thingy's windows, until
     /// `unwatch_escape`. Escape in another app never reaches it. `on` says
     /// whether it handled the key; an unhandled Escape goes on to the
     /// window. Call on the main thread.

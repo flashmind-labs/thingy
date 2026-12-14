@@ -34,13 +34,13 @@ pub async fn follow(app: AppHandle) {
 
 #[cfg(not(feature = "sparkle"))]
 pub async fn check(app: &AppHandle, _asked: bool) {
-    crate::notices::notify::text(app, "Updates require an installed Beep app", "");
+    crate::notices::notify::text(app, "Updates require an installed Thingy app", "");
 }
 
 #[cfg(feature = "sparkle")]
 pub async fn check(app: &AppHandle, _asked: bool) {
     let Some(updater) = app.sparkle_updater() else {
-        crate::notices::notify::text(app, "Updates require an installed Beep app", "");
+        crate::notices::notify::text(app, "Updates require an installed Thingy app", "");
         return;
     };
 

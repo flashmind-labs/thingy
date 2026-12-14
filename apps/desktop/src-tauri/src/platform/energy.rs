@@ -29,7 +29,7 @@ impl Drop for Sampling {
 }
 
 pub(crate) fn start(app: AppHandle) -> Option<Sampling> {
-    if std::env::var_os("BEEP_DESKTOP_RESOURCE_METRICS").is_none_or(|value| value != "1") {
+    if std::env::var_os("THINGY_DESKTOP_RESOURCE_METRICS").is_none_or(|value| value != "1") {
         return None;
     }
 
@@ -239,22 +239,22 @@ impl Sampler {
             }
 
             let role: &'static str = role.into();
-            metrics::gauge!("beep_desktop_processes", "role" => role).set(count as f64);
-            metrics::gauge!("beep_desktop_memory_bytes", "role" => role).set(memory as f64);
+            metrics::gauge!("thingy_desktop_processes", "role" => role).set(count as f64);
+            metrics::gauge!("thingy_desktop_memory_bytes", "role" => role).set(memory as f64);
 
             if continuous {
                 let context: &'static str = context.into();
                 let power: &'static str = power.into();
-                metrics::counter!("beep_desktop_cpu_milliseconds_total", "role" => role, "context" => context, "power" => power).increment(cpu_ms);
-                metrics::counter!("beep_desktop_disk_read_bytes_total", "role" => role, "context" => context, "power" => power).increment(read);
-                metrics::counter!("beep_desktop_disk_written_bytes_total", "role" => role, "context" => context, "power" => power).increment(written);
+                metrics::counter!("thingy_desktop_cpu_milliseconds_total", "role" => role, "context" => context, "power" => power).increment(cpu_ms);
+                metrics::counter!("thingy_desktop_disk_read_bytes_total", "role" => role, "context" => context, "power" => power).increment(read);
+                metrics::counter!("thingy_desktop_disk_written_bytes_total", "role" => role, "context" => context, "power" => power).increment(written);
             }
         }
 
         self.previous = next;
         self.sampled_at = Some(now);
         self.previous_context = Some((context, power));
-        metrics::histogram!("beep_desktop_resource_sample_seconds")
+        metrics::histogram!("thingy_desktop_resource_sample_seconds")
             .record(started.elapsed().as_secs_f64());
     }
 }
@@ -304,7 +304,7 @@ fn is_webview(name: &str) -> bool {
 fn record_battery() -> PowerSource {
     let batteries = BatteryManager::new().and_then(|manager| manager.batteries());
     let Ok(batteries) = batteries else {
-        metrics::gauge!("beep_desktop_battery_available").set(0.0);
+        metrics::gauge!("thingy_desktop_battery_available").set(0.0);
         return PowerSource::Unknown;
     };
     let mut count = 0;
@@ -332,14 +332,14 @@ fn record_battery() -> PowerSource {
     }
 
     let available = count > 0 && !unknown && energy.is_finite() && discharge.is_finite();
-    metrics::gauge!("beep_desktop_battery_available").set(f64::from(available));
+    metrics::gauge!("thingy_desktop_battery_available").set(f64::from(available));
 
     if !available {
         return PowerSource::Unknown;
     }
 
-    metrics::gauge!("beep_desktop_device_battery_energy_joules").set(energy);
-    metrics::gauge!("beep_desktop_device_battery_discharge_watts").set(discharge);
+    metrics::gauge!("thingy_desktop_device_battery_energy_joules").set(energy);
+    metrics::gauge!("thingy_desktop_device_battery_discharge_watts").set(discharge);
     if discharging {
         PowerSource::Battery
     } else {

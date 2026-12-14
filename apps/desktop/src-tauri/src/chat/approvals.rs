@@ -2,8 +2,8 @@
 //! command center or a notification, and following the run it resumes.
 
 use crate::{
-    beep::{BarEvent, Beep, Decision, RunNews},
     error::Result,
+    thingy::{BarEvent, Decision, RunNews, Thingy},
     voice::{Answered, Voice},
 };
 use serde::Serialize;
@@ -54,9 +54,9 @@ pub(crate) async fn answer_chat(
         query_id,
         decision,
     } = answer;
-    let beep = app.state::<Arc<Beep>>().inner().clone();
+    let thingy = app.state::<Arc<Thingy>>().inner().clone();
     let voice = app.state::<Arc<Voice>>().inner().clone();
-    let run = beep.approve(&session, query_id.clone(), decision).await?;
+    let run = thingy.approve(&session, query_id.clone(), decision).await?;
     let answered = ApprovalAnswered {
         session: session.clone(),
         query_id: query_id.clone(),
@@ -80,7 +80,7 @@ pub(crate) async fn answer_chat(
         (None, Some(_)) => Channel::new(|_| Ok(())),
         (None, None) => return Ok(()),
     };
-    let followed = beep.follow_answered(run, on_event, news.as_ref()).await;
+    let followed = thingy.follow_answered(run, on_event, news.as_ref()).await;
 
     if let (Err(e), Some(news)) = (&followed, &news) {
         news.tell(RunNews::Failed(e.to_string()));

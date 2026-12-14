@@ -82,7 +82,7 @@ impl User {
             user: self.id().to_owned(),
             notice: Notice {
                 title: format!("Reconnect {app}"),
-                body: format!("Beep lost access to {which}. Tap to connect it again."),
+                body: format!("Thingy lost access to {which}. Tap to connect it again."),
                 session_id: String::new(),
                 // The app's slug, which the phone connects again.
                 app: Some(if is_fastmail(name) { FASTMAIL } else { name }.to_owned()),
@@ -313,7 +313,7 @@ fn server_info(row: &McpServerRow) -> Option<McpServer> {
 /// Why a custom server that offers no usable sign-in was not added.
 fn no_sign_in(label: &str) -> String {
     format!(
-        "Beep could not connect to {label}. It needs a sign-in Beep does not support, \
+        "Thingy could not connect to {label}. It needs a sign-in Thingy does not support, \
          or the URL is wrong."
     )
 }

@@ -304,7 +304,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const sec = (page: LocalView & SettingsPage, title: string) => createElement(SettingsSection, { key: page, page, title, children: localView(page) });
   const host = (page: SettingsPage) => createElement(SettingsHost, { key: page, page, loading: page === "apps" && appsWaiting, hostRef: pageHost, children: page === "apps" ? appsContent : null });
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")], ["appearance", sec("appearance", "Appearance")]];
-  const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Beep server")];
+  const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
   if (!MODELS.info || canPickModel()) out.push(["models", sec("models", "Models")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")], server);

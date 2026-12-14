@@ -6,23 +6,23 @@ import { type PaneTarget, pane } from "../bar/pane.ts";
 import { bar, type PaneNow, type View } from "../bar/core.ts";
 import { formatAgo } from "../ui/format.ts";
 import { openReport } from "../report/report.ts";
-import { askBeep } from "./center.ts";
+import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
 import { paneOn, chatList, drawSide, setPinned } from "./sidebar.ts";
 import { showNotices } from "./notices.ts";
 
-const ROUTINES_TITLE: [string, string] = ["Routines", "What Beep does on its own"];
-const APPS_TITLE: [string, string] = ["Apps", "What Beep can use for you"];
+const ROUTINES_TITLE: [string, string] = ["Routines", "What Thingy does on its own"];
+const APPS_TITLE: [string, string] = ["Apps", "What Thingy can use for you"];
 
 /// Titles of the pane's views; a chat or group takes its own name.
 const PANE_TITLES: Partial<Record<View, [string, string]>> = {
   chats: ["Chats", "Every chat, from the bar, this window and your phone"],
-  memories: ["Memories", "What Beep knows about you"],
+  memories: ["Memories", "What Thingy knows about you"],
   routines: ROUTINES_TITLE,
   rnew: ROUTINES_TITLE,
   grants: ROUTINES_TITLE,
-  skills: ["Skills", "What Beep knows how to do"],
+  skills: ["Skills", "What Thingy knows how to do"],
   apps: APPS_TITLE,
   mcp: APPS_TITLE,
   appperms: APPS_TITLE,
@@ -44,7 +44,7 @@ export function paneTitle(): ViewHead {
     return { title: g?.title ?? "Group", sub: "", tools: g ? pinButton(g) : null };
   }
 
-  const [title, sub] = (on.view ? PANE_TITLES[on.view] : null) ?? ["Beep", ""];
+  const [title, sub] = (on.view ? PANE_TITLES[on.view] : null) ?? ["Thingy", ""];
   return { title, sub, tools: null };
 }
 
@@ -71,7 +71,7 @@ export function showPending(target: CenterTarget | null, home: boolean) {
     return openReport(document.body);
   }
 
-  if (typeof target === "object" && "ask" in target) return askBeep(target.ask.prompt);
+  if (typeof target === "object" && "ask" in target) return askThingy(target.ask.prompt);
 
   // A notification's click: the page behind stays, the pane opens over it.
   if (typeof target === "object" && "notice" in target) {

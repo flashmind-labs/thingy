@@ -5,16 +5,16 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use beep_proto::ApiError;
-use beep_proto::report::{
-    KEY_HEADER, MAX_BODY, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, report_id, signed_message,
-};
-use beep_report::{Manifest, Period, SendError, Sender, draft, send, zip};
-use beep_server::config::ReportsConfig;
-use beep_server::reports::{Reports, routes};
 use iroh::{EndpointId, SecretKey};
 use reqwest::StatusCode;
 use tempfile::TempDir;
+use thingy_proto::ApiError;
+use thingy_proto::report::{
+    KEY_HEADER, MAX_BODY, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, report_id, signed_message,
+};
+use thingy_report::{Manifest, Period, SendError, Sender, draft, send, zip};
+use thingy_server::config::ReportsConfig;
+use thingy_server::reports::{Reports, routes};
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -45,7 +45,7 @@ async fn serve(config: ReportsConfig) -> Server {
 async fn serve_with(config: &ReportsConfig) -> Url {
     let reports = Reports::new(
         config,
-        beep_proto::https::client().build().expect("a client"),
+        thingy_proto::https::client().build().expect("a client"),
     )
     .expect("the reports config is valid");
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -98,7 +98,7 @@ impl<'a> Post<'a> {
 
     async fn send(self, server: &Url, body: Vec<u8>) -> (StatusCode, String) {
         let signature = self.signer.sign(&signed_message(&body, self.at_ms));
-        let mut request = beep_proto::https::client()
+        let mut request = thingy_proto::https::client()
             .build()
             .expect("a client")
             .post(format!("{}{PATH}", server.as_str().trim_end_matches('/')))
@@ -330,7 +330,7 @@ fn reports_outside_a_runtime_is_an_error() {
     assert!(
         Reports::new(
             &ReportsConfig::default(),
-            beep_proto::https::client().build().expect("a client")
+            thingy_proto::https::client().build().expect("a client")
         )
         .is_err()
     );

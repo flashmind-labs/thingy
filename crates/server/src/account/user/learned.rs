@@ -149,7 +149,7 @@ impl User {
         self.store.forget_all(&self.key).await
     }
 
-    /// The user's own skills, as Beep reads and learns them.
+    /// The user's own skills, as Thingy reads and learns them.
     pub fn skill_owner(&self) -> SkillOwner {
         SkillOwner::User(self.key.clone())
     }

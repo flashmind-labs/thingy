@@ -86,7 +86,7 @@ impl SearchTool {
             "invalid Firecrawl key"
         );
         Ok(Self {
-            client: beep_proto::https::client()
+            client: thingy_proto::https::client()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(45))
                 .redirect(Policy::none())

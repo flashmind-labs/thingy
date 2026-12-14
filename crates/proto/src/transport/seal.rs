@@ -18,7 +18,7 @@ use iroh::{EndpointId, SecretKey};
 const POINT_LEN: usize = 32;
 /// The Poly1305 tag every sealed notice ends with.
 const TAG_LEN: usize = 16;
-const KEY_CONTEXT: &str = "beep 2026-10-07 sealed push notice";
+const KEY_CONTEXT: &str = "thingy 2026-10-07 sealed push notice";
 
 /// The encryption key for one seal. Each seal has a fresh one-off key, so
 /// the nonce can stay zero.

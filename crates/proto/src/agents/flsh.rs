@@ -1,17 +1,17 @@
-//! flsh's own settings, which Beep sets for the user on every machine:
+//! flsh's own settings, which Thingy sets for the user on every machine:
 //! OpenRouter provider routing (zero data retention, allowed quantizations,
 //! provider sort, fallbacks) and when flsh compacts a conversation, for all
 //! models and per model.
 //!
 //! Each field is one key of flsh's `config.toml`. Unset (`None`, or empty
-//! for a list) means Beep leaves that key to flsh's own default.
+//! for a list) means Thingy leaves that key to flsh's own default.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
 
 /// A model as flsh names it, `provider:name` such as
-/// `openrouter:moonshotai/kimi-k2`: flsh's own type, so a model Beep writes
+/// `openrouter:moonshotai/kimi-k2`: flsh's own type, so a model Thingy writes
 /// is one flsh reads.
 pub use flashmind_types::Model as FlshModel;
 
@@ -27,7 +27,7 @@ const MAX_MODEL_RULES: usize = 64;
 const MAX_MODEL_LEN: usize = 200;
 
 wire_structs! {
-    /// flsh's settings as the user set them in Beep.
+    /// flsh's settings as the user set them in Thingy.
     #[derive(Default)]
     #[serde(default)]
     pub struct FlshSettings {

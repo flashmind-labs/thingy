@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assistantHome, beepViews, keyHidden, pageHidden, signInWay } from "../src/settings/subscription.ts";
+import { assistantHome, thingyViews, keyHidden, pageHidden, signInWay } from "../src/settings/subscription.ts";
 
-test("with no account the Beep group lists Settings alone", () => {
+test("with no account the Thingy group lists Settings alone", () => {
   const views = [{ view: "memories" }, { view: "routines" }, { view: "settings" }];
-  assert.deepEqual(beepViews(views, false), [{ view: "settings" }]);
-  assert.equal(beepViews(views, true).length, 3);
+  assert.deepEqual(thingyViews(views, false), [{ view: "settings" }]);
+  assert.equal(thingyViews(views, true).length, 3);
 });
 
 test("a hosted server signs in through the browser, any other starts the account here", () => {

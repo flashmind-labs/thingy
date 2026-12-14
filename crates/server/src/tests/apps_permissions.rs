@@ -700,7 +700,7 @@ async fn an_unknown_tool_is_a_write() {
         assert_eq!(decide(tool, read_only, None).await, None, "{tool}");
     }
 
-    // Beep's own tools are not an app's, and a name that only starts like one is not either.
+    // Thingy's own tools are not an app's, and a name that only starts like one is not either.
     for tool in ["open_maps", "web_search", "GMAILER_SEND", "SLACK", "SLACK_"] {
         assert!(lookup(tool).is_none(), "{tool}");
         assert_eq!(
@@ -885,7 +885,7 @@ async fn mail_flags_and_labels_run_and_moves_ask() {
             json!({"ids": ["M1"], "isRead": true, "folder": "Archive"}),
             "asks",
         ),
-        // Arguments Beep cannot read are taken to move.
+        // Arguments Thingy cannot read are taken to move.
         (FASTMAIL, json!("folder=Trash"), "asks"),
         (
             GMAIL,

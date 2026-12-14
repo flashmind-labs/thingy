@@ -1,8 +1,8 @@
 //! Tests of the app protocol's root modules through the public API.
 
 mod names {
-    use beep_proto::names::*;
     use iroh::SecretKey;
+    use thingy_proto::names::*;
 
     #[test]
     fn names_are_stable() {
@@ -12,9 +12,9 @@ mod names {
 }
 
 mod link {
-    use beep_proto::link::*;
     use iroh::{EndpointId, SecretKey};
     use std::time::{Duration, SystemTime};
+    use thingy_proto::link::*;
 
     fn keys() -> (SecretKey, EndpointId) {
         let device = SecretKey::from_bytes(&[3; 32]);
@@ -75,7 +75,7 @@ mod link {
         assert_eq!(join_code(&uri).as_deref(), Some("K7QM4X9TRP"));
         assert_eq!(join_code(" k7qm4-x9trp ").as_deref(), Some("K7QM4X9TRP"));
         assert_eq!(format_join_code("K7QM4X9TRP"), "K7QM4-X9TRP");
-        assert_eq!(join_code("beep-link:abc"), None);
+        assert_eq!(join_code("thingy-link:abc"), None);
         assert_eq!(join_code("short"), None);
     }
 
@@ -83,7 +83,7 @@ mod link {
     fn a_server_offer_names_the_server() {
         let (device, server) = keys();
         let now = SystemTime::now();
-        let own = LinkOffer::for_server(&device, "Beep", now).unwrap();
+        let own = LinkOffer::for_server(&device, "Thingy", now).unwrap();
         let parsed = LinkOffer::parse(&own.to_uri()).unwrap();
         assert_eq!(parsed.server(now), Some(device.public()));
         // A device's offer for another server is not a server's.
@@ -94,29 +94,29 @@ mod link {
 }
 
 mod urls {
-    use beep_proto::*;
+    use thingy_proto::*;
 
     #[test]
     fn a_login_link_gives_its_token() {
         assert_eq!(
-            login_token("beep://login?token=abc.def").as_deref(),
+            login_token("thingy://login?token=abc.def").as_deref(),
             Some("abc.def")
         );
         assert_eq!(
-            login_token("beep://login/?x=1&token=a%2Db.c").as_deref(),
+            login_token("thingy://login/?x=1&token=a%2Db.c").as_deref(),
             Some("a-b.c")
         );
-        assert_eq!(login_token("beep://login"), None);
-        assert_eq!(login_token("beep://login?token="), None);
-        assert_eq!(login_token("beep://oauth?token=abc"), None);
+        assert_eq!(login_token("thingy://login"), None);
+        assert_eq!(login_token("thingy://login?token="), None);
+        assert_eq!(login_token("thingy://oauth?token=abc"), None);
     }
 
     #[test]
     fn share_token_reads_only_share_links() {
-        assert_eq!(share_url("ab12"), "https://beep.flashmind.com/s/ab12");
+        assert_eq!(share_url("ab12"), "https://thingy.flashmind.com/s/ab12");
         assert_eq!(
             mcp_callback(
-                "https://beep.flashmind.com/oauth/callback?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"
+                "https://thingy.flashmind.com/oauth/callback?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"
             ),
             Some(McpCallback {
                 code: "a/b".to_owned(),
@@ -125,7 +125,7 @@ mod urls {
             })
         );
         assert_eq!(
-            mcp_callback("beep://oauth?state=s1&code=c"),
+            mcp_callback("thingy://oauth?state=s1&code=c"),
             Some(McpCallback {
                 code: "c".to_owned(),
                 state: "s1".to_owned(),
@@ -133,28 +133,31 @@ mod urls {
             })
         );
         assert_eq!(
-            mcp_callback("https://beep.flashmind.com/oauth/callback?code=c"),
+            mcp_callback("https://thingy.flashmind.com/oauth/callback?code=c"),
             None
         );
         assert_eq!(
-            mcp_callback("https://beep.flashmind.com.evil/oauth/callback?code=c&state=s"),
+            mcp_callback("https://thingy.flashmind.com.evil/oauth/callback?code=c&state=s"),
             None
         );
-        assert_eq!(mcp_callback("beep://oauth?code=%zz&state=s"), None);
+        assert_eq!(mcp_callback("thingy://oauth?code=%zz&state=s"), None);
         assert_eq!(share_token(&share_url("ab12")), Some("ab12"));
         assert_eq!(
-            share_token(" https://beep.flashmind.com/s/ab12/\n"),
+            share_token(" https://thingy.flashmind.com/s/ab12/\n"),
             Some("ab12")
         );
-        assert_eq!(share_token(" beep://share/ab12\n"), Some("ab12"));
-        assert_eq!(share_token("beep://share/"), None);
-        assert_eq!(share_token("beep://share/../x"), None);
-        assert_eq!(share_token("https://beep.flashmind.com/s/"), None);
-        assert_eq!(share_token("https://beep.flashmind.com.evil/s/ab12"), None);
-        assert_eq!(share_token("http://beep.flashmind.com/s/ab12"), None);
-        assert_eq!(share_token("beep://apps"), None);
+        assert_eq!(share_token(" thingy://share/ab12\n"), Some("ab12"));
+        assert_eq!(share_token("thingy://share/"), None);
+        assert_eq!(share_token("thingy://share/../x"), None);
+        assert_eq!(share_token("https://thingy.flashmind.com/s/"), None);
+        assert_eq!(
+            share_token("https://thingy.flashmind.com.evil/s/ab12"),
+            None
+        );
+        assert_eq!(share_token("http://thingy.flashmind.com/s/ab12"), None);
+        assert_eq!(share_token("thingy://apps"), None);
         assert_eq!(group_token(&group_url("cd34")), Some("cd34"));
-        assert_eq!(group_token("beep://group/cd34"), Some("cd34"));
+        assert_eq!(group_token("thingy://group/cd34"), Some("cd34"));
         assert_eq!(group_token(&share_url("cd34")), None);
     }
 
@@ -167,7 +170,7 @@ mod urls {
             Some("7A2D5F90BE13")
         );
         assert_eq!(
-            group_code("beep://group/7a2d5f90be13").as_deref(),
+            group_code("thingy://group/7a2d5f90be13").as_deref(),
             Some("7A2D5F90BE13")
         );
         assert_eq!(group_code("hey there!"), None);
@@ -179,7 +182,7 @@ mod urls {
 }
 
 mod secret {
-    use beep_proto::secret::*;
+    use thingy_proto::secret::*;
 
     #[test]
     fn debug_hides_the_secret() {
@@ -194,11 +197,11 @@ mod secret {
 }
 
 mod requests {
-    use beep_proto::{
+    use serde::Serialize;
+    use thingy_proto::{
         http::{decode, encode},
         *,
     };
-    use serde::Serialize;
     use uuid::Uuid;
 
     #[test]
@@ -262,7 +265,7 @@ mod requests {
 }
 
 mod chat {
-    use beep_proto::*;
+    use thingy_proto::*;
 
     #[test]
     fn only_a_resolved_notice_names_a_question() {
@@ -294,7 +297,7 @@ mod chat {
 
 mod agents {
     mod flsh {
-        use beep_proto::*;
+        use thingy_proto::*;
 
         #[test]
         fn sorts_and_quantizations_spell_as_flsh_does() {
@@ -308,7 +311,7 @@ mod agents {
             }
 
             assert!("fp7".parse::<FlshQuantization>().is_err());
-            // flsh's own enum reads what Beep writes.
+            // flsh's own enum reads what Thingy writes.
             for sort in FlshSort::VARIANTS {
                 let text: &str = sort.into();
                 let wire = rmp_serde::to_vec(sort).expect("encodes");
@@ -321,7 +324,7 @@ mod agents {
     }
 
     mod sessions {
-        use beep_proto::*;
+        use thingy_proto::*;
 
         fn image(name: &str, mime: &str, data: Vec<u8>) -> Upload {
             Upload {
@@ -386,8 +389,8 @@ mod agents {
 }
 
 mod tool_details {
-    use beep_proto::{AgentEntry, AgentEntryKind, AgentToolCall};
     use serde::{Deserialize, Serialize};
+    use thingy_proto::{AgentEntry, AgentEntryKind, AgentToolCall};
 
     #[test]
     fn named_transcript_entries_work_with_released_readers_and_older_nodes() {

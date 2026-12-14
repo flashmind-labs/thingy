@@ -1,4 +1,4 @@
-// Markdown answers in a Beep chat and a coding agent's session: copy
+// Markdown answers in a Thingy chat and a coding agent's session: copy
 // controls for their code blocks and quotes.
 import { quotedMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";

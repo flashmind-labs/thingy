@@ -27,7 +27,7 @@ const MAX_SEALED: usize = 3600;
 /// How long APNs keeps trying a phone that is off.
 const EXPIRES_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// What the phone shows when its extension cannot open the notice.
-const PLACEHOLDER_TITLE: &str = "Beep";
+const PLACEHOLDER_TITLE: &str = "Thingy";
 const PLACEHOLDER_BODY: &str = "New message";
 
 /// Which APNs server a token belongs to.
@@ -123,7 +123,7 @@ impl Apns {
             config.key_id
         );
         Ok(Self {
-            client: beep_proto::https::client()
+            client: thingy_proto::https::client()
                 .timeout(Duration::from_secs(20))
                 .http2_adaptive_window(true)
                 .build()?,

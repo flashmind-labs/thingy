@@ -1,4 +1,4 @@
-// What Settings' Beep server section offers and shows, and what says a Mac is
+// What Settings' Thingy server section offers and shows, and what says a Mac is
 // signed out in the bar and the window. Pure; settings.ts draws it.
 
 import { SUBSCRIPTION_NOTE } from "./subscription.ts";
@@ -6,7 +6,7 @@ import { SUBSCRIPTION_NOTE } from "./subscription.ts";
 /// Whether the server answered the last list of its devices (`list_devices`).
 export type Reach = "none" | "answered" | "unreachable";
 
-/// Where this Mac stands with the Beep server.
+/// Where this Mac stands with the Thingy server.
 export type ServerKind = "signed-in" | "unreachable" | "signed-out" | "no-account";
 
 /// A button of the section.
@@ -37,7 +37,7 @@ export function serverView(kind: ServerKind): ServerView {
     case "signed-in":
       return { title: "Signed in", note: "Chats, memories and routines sync with the server.", dot: "ok", actions: ["sign-out"], devices: true };
     case "unreachable":
-      return { title: "Not reachable", note: "Beep cannot reach the server. Try again, or sign out.", dot: "bad", actions: ["retry", "sign-out"], devices: false };
+      return { title: "Not reachable", note: "Thingy cannot reach the server. Try again, or sign out.", dot: "bad", actions: ["retry", "sign-out"], devices: false };
     case "signed-out":
       return { title: "Signed out", note: "The assistant and voice are off until you sign in.", dot: "off", actions: ["sign-in"], devices: false };
     case "no-account":
@@ -53,7 +53,7 @@ export const ACTION_LABEL: Record<ServerAction, string> = {
 
 /// The question before signing out: what stops, in a line.
 export const SIGN_OUT_ASK = {
-  title: "Sign out of Beep server?",
+  title: "Sign out of Thingy server?",
   note: "This computer stops using the server, so the assistant and voice go off. Signing in brings it all back.",
   confirm: "Sign out",
   cancel: "Cancel",

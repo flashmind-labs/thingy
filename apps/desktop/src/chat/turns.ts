@@ -68,7 +68,7 @@ export function ranOn(turn: Turn, model: string, thinking: string) {
 /// What the prompt of `turn` says.
 export const askText = (turn: Turn) => turnState(turn).question ?? "";
 
-/// The log's kind of call for a Beep tool, for its row's icon.
+/// The log's kind of call for a Thingy tool, for its row's icon.
 function stepKind(name: string): ToolKind {
   if (/^(web_search|browser|open_browser)$/.test(name)) return "web";
   if (/^(exec|node|desktop)$/.test(name)) return "command";

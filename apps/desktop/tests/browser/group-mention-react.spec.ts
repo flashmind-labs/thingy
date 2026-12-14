@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
+const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
 
 test("mention picker preserves composer focus and inserts with keyboard or pointer", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false });
@@ -17,7 +17,7 @@ test("mention picker preserves composer focus and inserts with keyboard or point
   await expect(picker.getByRole("option")).toHaveCount(2);
   const composing = await ask.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true, isComposing: true })));
   expect(composing).toBe(true);
-  await expect(picker.getByRole("option", { name: /Beep/ })).toHaveAttribute("aria-selected", "true");
+  await expect(picker.getByRole("option", { name: /Thingy/ })).toHaveAttribute("aria-selected", "true");
   await ask.press("ArrowDown");
   await expect(picker.getByRole("option", { name: /Writer/ })).toHaveAttribute("aria-selected", "true");
   await ask.press("Enter");
@@ -31,9 +31,9 @@ test("mention picker preserves composer focus and inserts with keyboard or point
   await ask.press("Enter");
   await expect(ask).toHaveValue("before @Writer  after");
   expect(await ask.evaluate(el => el instanceof HTMLTextAreaElement ? el.selectionStart : -1)).toBe(15);
-  await ask.fill("@b");
-  await picker.getByRole("option", { name: /Beep/ }).click();
-  await expect(ask).toHaveValue("@beep ");
+  await ask.fill("@t");
+  await picker.getByRole("option", { name: /Thingy/ }).click();
+  await expect(ask).toHaveValue("@thingy ");
   await expect(ask).toBeFocused();
   await expect(picker).toHaveCount(0);
   await ask.fill("@");

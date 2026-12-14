@@ -40,7 +40,7 @@ const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned
 export function rows(sessions: SessionSummary[], groups: GroupSummary[]) {
   const all: ChatRow[] = [
     ...sessions.map(s => ({ kind: "chat" as const, id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, snippet: s.snippet })),
-    ...(GROUPS_ENABLED ? groups : []).map(g => ({ kind: "group" as const, id: g.id, title: g.name, pinned: g.pinned, updated_at: g.updated_at, typing: g.beep_typing, snippet: g.last ? `${authorName(g.last.author)}: ${g.last.text}` : "" })),
+    ...(GROUPS_ENABLED ? groups : []).map(g => ({ kind: "group" as const, id: g.id, title: g.name, pinned: g.pinned, updated_at: g.updated_at, typing: g.thingy_typing, snippet: g.last ? `${authorName(g.last.author)}: ${g.last.text}` : "" })),
   ];
   return all.sort(byRecent).slice(0, 50);
 }

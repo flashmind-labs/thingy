@@ -129,7 +129,7 @@ class ReleaseNotes(unittest.TestCase):
         body = "### Fixed\n\n- Keep <notes> & release details."
 
         with tempfile.TemporaryDirectory() as directory:
-            dmg = Path(directory) / "Beep-0.2.0-arm64.dmg"
+            dmg = Path(directory) / "Thingy-0.2.0-arm64.dmg"
             dmg.write_bytes(b"signed disk image")
             feed = ET.fromstring(appcast.appcast(info, "0.2.0", dmg, "signature", body))
             item = feed.find("channel/item")

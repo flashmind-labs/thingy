@@ -69,7 +69,7 @@ pub(crate) fn transcript(
                 let _ = write!(line, "\n\n[#{id}] Task started: {}", clip(label, 200));
             }
             StoredBody::Assistant { content } => {
-                let _ = write!(line, "\n[#{id}] Beep: {}", clip(content, MESSAGE_CLIP));
+                let _ = write!(line, "\n[#{id}] Thingy: {}", clip(content, MESSAGE_CLIP));
             }
             StoredBody::Tool {
                 call_id,
@@ -97,7 +97,7 @@ pub(crate) fn transcript(
                 );
             }
             // Group messages are not watched.
-            StoredBody::Member { .. } | StoredBody::Beep { .. } => continue,
+            StoredBody::Member { .. } | StoredBody::Thingy { .. } => continue,
         }
 
         if first_seq != 0 && text.len() + line.len() > budget {

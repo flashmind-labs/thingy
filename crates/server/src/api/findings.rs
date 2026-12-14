@@ -1,4 +1,4 @@
-//! Findings: where the improvement watcher saw Beep fail the user.
+//! Findings: where the improvement watcher saw Thingy fail the user.
 
 use super::Reply;
 use crate::{

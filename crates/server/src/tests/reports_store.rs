@@ -18,7 +18,7 @@ async fn failed_put(endpoint: &str) -> String {
     let r2 = R2::at(
         endpoint,
         &config(),
-        beep_proto::https::client().build().expect("a client"),
+        thingy_proto::https::client().build().expect("a client"),
     )
     .expect("a valid R2 config");
     let error = r2
@@ -70,7 +70,7 @@ async fn a_failed_r2_put_does_not_log_the_signed_url() {
 fn r2_uploads_go_to_the_account_endpoint_path_style_and_signed() {
     let r2 = R2::new(
         &config(),
-        beep_proto::https::client().build().expect("a client"),
+        thingy_proto::https::client().build().expect("a client"),
     )
     .expect("a valid R2 config");
     let url = r2.upload_url("reports/mesh/abc.zip", "application/zip");

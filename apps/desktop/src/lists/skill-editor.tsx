@@ -6,7 +6,7 @@ import { ICON } from "../ui/icons.tsx";
 export function SkillEditor({ skill, error, hints, save, cancel }: { skill: Skill; error: string; hints: HintViewModel; save(): void; cancel(): void }) {
   const body = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { body.current?.focus(); }, []);
-  return <><div className="dhead"><span className="tt"><b>Edit skill</b><small>Beep keeps the old version, so you can undo</small></span></div>
+  return <><div className="dhead"><span className="tt"><b>Edit skill</b><small>Thingy keeps the old version, so you can undo</small></span></div>
     {error && <div className="derr dpadx">{error}</div>}
     <div className="dform dscroll">
       <label className="dfield"><span>Name</span><input id="kname" maxLength={60} defaultValue={skill.name} spellCheck={false} /></label>

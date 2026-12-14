@@ -1,8 +1,8 @@
 //! Reading a reply aloud as it streams: the text cut into sentences to
 //! speak one at a time, and when to fill a long quiet while tools run.
 
-use beep_proto::MAX_SAY_CHARS;
 use std::time::{Duration, Instant};
+use thingy_proto::MAX_SAY_CHARS;
 
 /// Cuts streamed reply text into sentences fit to be spoken: markdown
 /// taken out, code and tables skipped.
@@ -146,7 +146,7 @@ fn fit(text: &str) -> Vec<String> {
 
 /// Quiet before a tool step gets a line of its own.
 pub const STEP_QUIET: Duration = Duration::from_secs(2);
-/// Quiet before Beep says the work goes on.
+/// Quiet before Thingy says the work goes on.
 pub const STILL_QUIET: Duration = Duration::from_secs(10);
 /// No filler before the run is this old: a quick answer needs none.
 pub const FIRST_FILLER: Duration = Duration::from_millis(1500);

@@ -34,7 +34,7 @@ test.skip("joining a group follows the preview and sends its token", async ({ pa
   await expect(page.getByText("Join Example group?")).toBeVisible();
   await expect(page.locator("#jme")).toBeFocused();
   await page.locator("#jme").fill("Reader");
-  await page.evaluate(() => { window.__navigation.respond("join_group", { id: "group" }); window.__navigation.respond("open_group", { group: { id: "group", name: "Example group", members: [], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false }, messages: [] }); });
+  await page.evaluate(() => { window.__navigation.respond("join_group", { id: "group" }); window.__navigation.respond("open_group", { group: { id: "group", name: "Example group", members: [], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false }, messages: [] }); });
   await page.locator("#jgo").click();
   await expect(page.locator("#gask")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "join_group").map(call => call.args))).toEqual([{ token: "ticket", memberName: "Reader" }]);

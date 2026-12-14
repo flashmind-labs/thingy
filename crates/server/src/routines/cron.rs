@@ -25,12 +25,12 @@ use crate::{
 };
 
 /// Cron jobs kept in the `crons` table, all of them or one user's.
-pub struct BeepCronStore {
+pub struct ThingyCronStore {
     store: Store,
     user: Option<String>,
 }
 
-impl BeepCronStore {
+impl ThingyCronStore {
     pub fn for_user(store: Store, user: &str) -> Self {
         Self {
             store,
@@ -40,7 +40,7 @@ impl BeepCronStore {
 }
 
 #[async_trait]
-impl CronStore for BeepCronStore {
+impl CronStore for ThingyCronStore {
     async fn list(&self) -> Result<Vec<CronJob>> {
         self.store.cron_jobs(self.user.as_deref()).await
     }
@@ -333,12 +333,12 @@ impl Tool for EndRoutineTool {
     }
 }
 
-struct BeepCronHandler {
+struct ThingyCronHandler {
     app: Arc<App>,
 }
 
 #[async_trait]
-impl CronHandler for BeepCronHandler {
+impl CronHandler for ThingyCronHandler {
     async fn execute(self: Arc<Self>, job: &CronJob) -> Result<Option<String>> {
         let user_id = job
             .metadata
@@ -367,12 +367,12 @@ impl CronHandler for BeepCronHandler {
     }
 }
 
-struct BeepTimezoneResolver {
+struct ThingyTimezoneResolver {
     app: Arc<App>,
 }
 
 #[async_trait]
-impl TimezoneResolver for BeepTimezoneResolver {
+impl TimezoneResolver for ThingyTimezoneResolver {
     async fn resolve(&self, job: &CronJob) -> Option<chrono_tz::Tz> {
         let user_id = job.metadata.get("user_id")?.as_str()?;
         let tz_name = self.app.user(user_id)?.get_timezone().await.ok()?;
@@ -385,13 +385,13 @@ pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
         store: app.store.clone(),
     });
     let registry = Arc::new(CronRegistry::new(store));
-    let handler = Arc::new(BeepCronHandler { app: app.clone() });
+    let handler = Arc::new(ThingyCronHandler { app: app.clone() });
     let cancel = CancellationToken::new();
 
     let log_path = log_dir.join("cron.log");
     let log = Arc::new(CronLog::new(log_path));
 
-    let tz = Arc::new(BeepTimezoneResolver { app: app.clone() });
+    let tz = Arc::new(ThingyTimezoneResolver { app: app.clone() });
 
     // The agent's tools and the API write through their own stores, whose
     // registries the runner never hears from. Pass their writes on to it.
@@ -416,7 +416,7 @@ pub fn register_tools(
     session_id: &str,
     timezone: Option<&str>,
 ) {
-    let cron_store = Arc::new(BeepCronStore::for_user(store, user));
+    let cron_store = Arc::new(ThingyCronStore::for_user(store, user));
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
     let user_meta = json!({"user_id": user, "session_id": session_id});
 

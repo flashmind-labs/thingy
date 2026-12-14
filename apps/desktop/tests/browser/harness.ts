@@ -56,7 +56,7 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
     catch { await route.fulfill({ status: 404 }); }
   });
   await page.addInitScript(installNativeBoundary, responses);
-  await page.addInitScript(kept => { if (localStorage.getItem("beep.detail") === null) localStorage.setItem("beep.detail", kept); }, detail);
+  await page.addInitScript(kept => { if (localStorage.getItem("thingy.detail") === null) localStorage.setItem("thingy.detail", kept); }, detail);
   await page.goto("https://app.test/center.html");
   await page.waitForFunction(() => window.__navigation.ready());
 }

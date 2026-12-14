@@ -3,7 +3,7 @@
 //! text that arrives while the reader is behind joins the text still
 //! waiting, so the queue holds no more than the reply itself.
 
-use crate::beep::RunNews;
+use crate::thingy::RunNews;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, MutexGuard, PoisonError},

@@ -53,32 +53,36 @@ fn merges_ui_batches_into_the_metrics() {
             .to_owned()
     };
     let session = r#"window="main",kind="interaction",view="session",input="key""#;
-    assert!(line(&format!("beep_desktop_ui_seconds_count{{{session}}}")).ends_with(" 6"));
+    assert!(line(&format!("thingy_desktop_ui_seconds_count{{{session}}}")).ends_with(" 6"));
     // Three at 8 ms, one at 75 ms and two at 750 ms.
-    let sum: f64 = line(&format!("beep_desktop_ui_seconds_sum{{{session}}}"))
+    let sum: f64 = line(&format!("thingy_desktop_ui_seconds_sum{{{session}}}"))
         .rsplit_once(' ')
         .and_then(|(_, value)| value.parse().ok())
         .expect("a sum");
     assert!((sum - 1.599).abs() < 1e-9, "{sum}");
     assert!(
-        line(r#"beep_desktop_ui_slow_total{window="main",kind="interaction",view="session"}"#)
+        line(r#"thingy_desktop_ui_slow_total{window="main",kind="interaction",view="session"}"#)
             .ends_with(" 2")
     );
     assert!(
-        line(r#"beep_desktop_ui_slow_total{window="main",kind="long_task",view="list"}"#)
+        line(r#"thingy_desktop_ui_slow_total{window="main",kind="long_task",view="list"}"#)
             .ends_with(" 2")
     );
     assert!(
-        line(r#"beep_desktop_ui_shown_milliseconds_total{window="main",view="session"}"#)
+        line(r#"thingy_desktop_ui_shown_milliseconds_total{window="main",view="session"}"#)
             .ends_with(" 59500")
     );
-    assert!(line(r#"beep_desktop_ui_hidden_milliseconds_total{window="main"}"#).ends_with(" 500"));
-    assert!(line(r#"beep_desktop_ui_overhead_milliseconds_total{window="main"}"#).ends_with(" 2"));
     assert!(
-        line(r#"beep_desktop_ui_observed{window="main",entry="long_animation_frame"}"#)
+        line(r#"thingy_desktop_ui_hidden_milliseconds_total{window="main"}"#).ends_with(" 500")
+    );
+    assert!(
+        line(r#"thingy_desktop_ui_overhead_milliseconds_total{window="main"}"#).ends_with(" 2")
+    );
+    assert!(
+        line(r#"thingy_desktop_ui_observed{window="main",entry="long_animation_frame"}"#)
             .ends_with(" 1")
     );
-    assert!(line(r#"beep_desktop_ui_observed{window="main",entry="longtask"}"#).ends_with(" 0"));
+    assert!(line(r#"thingy_desktop_ui_observed{window="main",entry="longtask"}"#).ends_with(" 0"));
     // An open time cannot carry an input type.
     assert!(!text.contains(r#"view="settings""#));
 }
@@ -130,6 +134,6 @@ fn merged_ui_metrics_are_written_as_snapshots() {
         .path();
     let text = std::fs::read_to_string(file).unwrap();
     assert!(text.starts_with("# snapshot unix_seconds="));
-    assert!(text.contains(r#"beep_desktop_ui_seconds_count{window="main",kind="interaction",view="list",input="pointer"} 1"#));
+    assert!(text.contains(r#"thingy_desktop_ui_seconds_count{window="main",kind="interaction",view="list",input="pointer"} 1"#));
     assert!(text.ends_with("# end snapshot\n"));
 }

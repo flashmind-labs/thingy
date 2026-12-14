@@ -2,11 +2,11 @@ set dotenv-load
 
 server_config := ".dev/android-server.toml"
 # The local Postgres `test-db` starts, which the server tests use.
-test_db_url := "postgres://beep:beep@127.0.0.1:55432/beep"
+test_db_url := "postgres://thingy:thingy@127.0.0.1:55432/thingy"
 
 # Build the server
 build-server:
-    cargo build --package beep-server
+    cargo build --package thingy-server
 
 # Run the macOS desktop app from source
 desktop-dev:
@@ -17,7 +17,7 @@ desktop-dev:
 desktop-build:
     cd apps/desktop && npm ci --silent
     cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app
-    bash scripts/package-macos-dmg.sh "${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Beep.app" target/beep-macos.dmg
+    bash scripts/package-macos-dmg.sh "${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Thingy.app" target/thingy-macos.dmg
 
 # Build the desktop DMG signed with a Developer ID from the keychain, with
 # the native updater as the release workflow builds it.
@@ -35,9 +35,9 @@ desktop-build-signed:
     (cd apps/desktop && npm ci --silent)
     (cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app --features sparkle --config tauri.sparkle.conf.json)
 
-    app="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Beep.app"
+    app="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Thingy.app"
     codesign --verify --deep --strict "$app"
-    bash scripts/package-macos-dmg.sh "$app" target/beep-macos.dmg
+    bash scripts/package-macos-dmg.sh "$app" target/thingy-macos.dmg
 
 # Tag HEAD server-v<version> and push the tag
 server-release version:
@@ -47,7 +47,7 @@ server-release version:
     [[ $(git branch --show-current) == main ]] || { echo "release from main" >&2; exit 1; }
     [[ -z $(git status --porcelain) ]] || { echo "commit or stash your changes first" >&2; exit 1; }
     python3 scripts/changelog.py notes {{version}} --path changelogs/server.md > /dev/null
-    git tag -a "server-v{{version}}" -m "Beep server {{version}}"
+    git tag -a "server-v{{version}}" -m "Thingy server {{version}}"
     git push origin "server-v{{version}}"
     git push forgejo "server-v{{version}}"
 
@@ -63,8 +63,8 @@ desktop-release version:
     python3 scripts/changelog.py freeze {{version}}
     sed -i.bak '1,/^version = /s/^version = ".*"$/version = "{{version}}"/' apps/desktop/src-tauri/Cargo.toml && rm apps/desktop/src-tauri/Cargo.toml.bak
     (cd apps/desktop/src-tauri && cargo update --workspace --offline --quiet)
-    git commit --quiet -m "Release Beep desktop {{version}}" changelogs/desktop.md changelogs/unreleased/desktop apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
-    git tag -a "desktop-v{{version}}" -m "Beep desktop {{version}}"
+    git commit --quiet -m "Release Thingy desktop {{version}}" changelogs/desktop.md changelogs/unreleased/desktop apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
+    git tag -a "desktop-v{{version}}" -m "Thingy desktop {{version}}"
     echo "Tagged desktop-v{{version}}. Publish it with: git push forgejo main desktop-v{{version}}"
 
 # Bump the desktop app, commit and publish main plus its release tag: just patch desktop.
@@ -103,35 +103,35 @@ desktop-check:
 
 # Restart the server (kill old, start new)
 restart-server:
-    -pkill -f "beep-server {{server_config}}"
+    -pkill -f "thingy-server {{server_config}}"
     @sleep 1
-    bash -c 'target/debug/beep-server {{server_config}} > .dev/server.log 2>&1 & disown'
+    bash -c 'target/debug/thingy-server {{server_config}} > .dev/server.log 2>&1 & disown'
     @sleep 2
-    @pgrep -f "beep-server {{server_config}}" > /dev/null && echo "Server started" || (echo "Server failed to start, check .dev/server.log"; exit 1)
+    @pgrep -f "thingy-server {{server_config}}" > /dev/null && echo "Server started" || (echo "Server failed to start, check .dev/server.log"; exit 1)
 
 # Stop the local server
 stop-server:
-    -pkill -f "beep-server {{server_config}}"
+    -pkill -f "thingy-server {{server_config}}"
 
 # Start a local Postgres with pgvector for the server and the tests
 test-db:
     #!/usr/bin/env bash
     set -euo pipefail
     # Disposable and tuned for speed: data in memory, nothing synced to disk,
-    # and connections for every test thread. An older beep-pg is replaced.
-    if ! docker inspect -f '{{{{.Config.Cmd}}' beep-pg 2>/dev/null | grep -q fsync=off; then
-        docker rm -f beep-pg >/dev/null 2>&1 || true
-        docker run -d --name beep-pg -e POSTGRES_USER=beep -e POSTGRES_PASSWORD=beep -e POSTGRES_DB=beep \
+    # and connections for every test thread. An older thingy-pg is replaced.
+    if ! docker inspect -f '{{{{.Config.Cmd}}' thingy-pg 2>/dev/null | grep -q fsync=off; then
+        docker rm -f thingy-pg >/dev/null 2>&1 || true
+        docker run -d --name thingy-pg -e POSTGRES_USER=thingy -e POSTGRES_PASSWORD=thingy -e POSTGRES_DB=thingy \
             -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data --shm-size 1g pgvector/pgvector:pg17 \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=1000 >/dev/null
     fi
-    docker start beep-pg >/dev/null
-    until docker exec beep-pg pg_isready -h 127.0.0.1 -U beep >/dev/null 2>&1; do sleep 1; done
-    echo "export BEEP_TEST_DATABASE_URL={{test_db_url}}"
+    docker start thingy-pg >/dev/null
+    until docker exec thingy-pg pg_isready -h 127.0.0.1 -U thingy >/dev/null 2>&1; do sleep 1; done
+    echo "export THINGY_TEST_DATABASE_URL={{test_db_url}}"
 
 # Run the server tests against the local Postgres
 test: test-db
-    BEEP_TEST_DATABASE_URL={{test_db_url}} cargo test -p beep-server
+    THINGY_TEST_DATABASE_URL={{test_db_url}} cargo test -p thingy-server
 
 # Print app tools' arguments: `just tool-schema GMAIL_MOVE_TO_TRASH
 # FASTMAIL_DELETE_EMAIL`, or `just tool-schema --list outlook` for a toolkit.
@@ -157,24 +157,24 @@ report-solved id:
 # Run the prompt evals against the real model in the dev config. They cost
 # money. `just eval search` runs the cases whose name contains "search".
 eval filter="": test-db
-    BEEP_TEST_DATABASE_URL={{test_db_url}} BEEP_EVAL="{{filter}}" \
-        cargo test -p beep-server --test evals -- --ignored --nocapture
+    THINGY_TEST_DATABASE_URL={{test_db_url}} THINGY_EVAL="{{filter}}" \
+        cargo test -p thingy-server --test evals -- --ignored --nocapture
 
 # Follow-up chips for fixed turns, each graded by a judge model: just eval-followups [filter]
 eval-followups filter="":
-    BEEP_EVAL="{{filter}}" cargo test -p beep-server --test followups -- --ignored --nocapture
+    THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test followups -- --ignored --nocapture
 
 # The group leak gate on fixed replies, judged by Jev: just eval-leak [filter]
 eval-leak filter="":
-    BEEP_EVAL="{{filter}}" cargo test -p beep-server --test leak -- --ignored --nocapture
+    THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test leak -- --ignored --nocapture
 
 # The reply gates on fixed replies, judged by Jev: just eval-gates [filter]
 eval-gates filter="":
-    BEEP_EVAL="{{filter}}" cargo test -p beep-server --test gates -- --ignored --nocapture
+    THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test gates -- --ignored --nocapture
 
-# List the OpenRouter models Beep could use, newest first: just models [max-output-price] [filter]
+# List the OpenRouter models Thingy could use, newest first: just models [max-output-price] [filter]
 models *args:
-    cargo run -q --package beep-server --bin beep-models -- {{args}}
+    cargo run -q --package thingy-server --bin thingy-models -- {{args}}
 
 # Tail server logs
 logs:

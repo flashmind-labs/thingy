@@ -1,4 +1,4 @@
-//! The Beep wire: the app protocol (messages, framing, client) and the link
+//! The Thingy wire: the app protocol (messages, framing, client) and the link
 //! that signs a device in.
 //!
 //! Each request is a struct declared in `requests!` with its op and reply

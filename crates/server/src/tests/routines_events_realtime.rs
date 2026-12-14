@@ -41,7 +41,7 @@ fn the_socket_url_takes_only_plain_credentials() {
     };
     assert_eq!(
         pusher_url(&credentials("mt1")).unwrap(),
-        "wss://ws-mt1.pusher.com/app/abc123?protocol=7&client=beep-server&version=1.0&flash=false"
+        "wss://ws-mt1.pusher.com/app/abc123?protocol=7&client=thingy-server&version=1.0&flash=false"
     );
     assert!(pusher_url(&credentials("evil.example.com/x")).is_err());
 }

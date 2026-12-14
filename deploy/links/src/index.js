@@ -4,9 +4,9 @@
 //
 // /oauth/callback is where MCP server sign-ins come back. Android opens it in
 // the app as an App Link; anywhere else this page passes the query on to
-// beep://oauth, and the app hands the code to the server. Nothing is kept here.
+// thingy://oauth, and the app hands the code to the server. Nothing is kept here.
 
-const PACKAGE = "com.flashmind.beep";
+const PACKAGE = "com.flashmind.thingy";
 // SHA-256 of the certificates that sign the app: the upload key CI signs with,
 // and the debug key of the Mac that builds the APKs installed by hand. Add the
 // Play app signing key from Play Console > Test and release > App signing, or
@@ -18,8 +18,8 @@ const FINGERPRINTS = [
 const PLAY = `https://play.google.com/store/apps/details?id=${PACKAGE}`;
 
 const KINDS = {
-  s: { scheme: "beep://share/", title: "A shared Beep chat", text: "Someone shared a chat with you." },
-  g: { scheme: "beep://group/", title: "A Beep group invite", text: "You were invited to a group." },
+  s: { scheme: "thingy://share/", title: "A shared Thingy chat", text: "Someone shared a chat with you." },
+  g: { scheme: "thingy://group/", title: "A Thingy group invite", text: "You were invited to a group." },
 };
 
 export default {
@@ -68,7 +68,7 @@ function page(kind, appLink) {
 <meta name="robots" content="noindex">
 <title>${kind.title}</title>
 <meta property="og:title" content="${kind.title}">
-<meta property="og:description" content="${kind.text} Open it in Beep.">
+<meta property="og:description" content="${kind.text} Open it in Thingy.">
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 0 16px;
@@ -86,8 +86,8 @@ function page(kind, appLink) {
 <main>
   <h1>${kind.title}</h1>
   <p>${kind.text}</p>
-  <a class="open" href="${appLink}">Open in Beep</a>
-  <a class="get" href="${PLAY}">Get Beep</a>
+  <a class="open" href="${appLink}">Open in Thingy</a>
+  <a class="get" href="${PLAY}">Get Thingy</a>
 </main>
 </body>
 </html>`;
@@ -102,7 +102,7 @@ const OAUTH_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#2F8A69">
-<title>Back to Beep</title>
+<title>Back to Thingy</title>
 <style>
   :root {
     color-scheme: light;
@@ -190,10 +190,10 @@ const OAUTH_PAGE = `<!doctype html>
       </g>
     </svg>
   </div>
-  <div class="status" id="status"><span class="dots"><i></i><i></i><i></i></span>Opening Beep</div>
+  <div class="status" id="status"><span class="dots"><i></i><i></i><i></i></span>Opening Thingy</div>
   <h1 id="title">You're signed in</h1>
-  <p id="text">Beep is finishing the connection. You can head back to the app.</p>
-  <a class="btn" id="open" href="beep://oauth">Open Beep</a>
+  <p id="text">Thingy is finishing the connection. You can head back to the app.</p>
+  <a class="btn" id="open" href="thingy://oauth">Open Thingy</a>
   <p class="foot" id="foot">Nothing from this sign-in is kept on this page.</p>
 </main>
 <script>
@@ -203,16 +203,16 @@ const OAUTH_PAGE = `<!doctype html>
     document.body.classList.add("sad");
     $("status").hidden = true;
     $("title").textContent = query.get("error") ? "Sign-in cancelled" : "Nothing to finish here";
-    $("text").textContent = "No server was connected. You can close this page and try again from Beep.";
-    $("open").textContent = "Back to Beep";
+    $("text").textContent = "No server was connected. You can close this page and try again from Thingy.";
+    $("open").textContent = "Back to Thingy";
   } else {
-    const link = "beep://oauth" + location.search;
+    const link = "thingy://oauth" + location.search;
     $("open").href = link;
     location.replace(link);
     // Still here after a moment: the app did not take the link, so leave the button to it.
     setTimeout(() => {
       $("status").hidden = true;
-      $("text").textContent = "Tap below to finish connecting the server in Beep.";
+      $("text").textContent = "Tap below to finish connecting the server in Thingy.";
     }, 2500);
   }
 </script>

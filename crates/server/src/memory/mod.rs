@@ -1,4 +1,4 @@
-//! What Beep learns about its users: long-term memories, skills, the mail and calendar profile,
+//! What Thingy learns about its users: long-term memories, skills, the mail and calendar profile,
 //! conversation starters, the watchers that learn after each chat, and the group leak check.
 
 pub mod leak;

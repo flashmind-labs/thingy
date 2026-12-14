@@ -1,5 +1,5 @@
 use super::*;
-use crate::beep::{Asking, Field};
+use crate::thingy::{Asking, Field};
 use serde_json::json;
 
 #[test]

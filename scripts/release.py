@@ -67,7 +67,7 @@ class App:
 
 
 APPS = (
-    App("desktop", "desktop", "apps/desktop/src-tauri/Cargo.toml", "beep-desktop"),
+    App("desktop", "desktop", "apps/desktop/src-tauri/Cargo.toml", "thingy-desktop"),
 )
 
 

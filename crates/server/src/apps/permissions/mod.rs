@@ -1,5 +1,5 @@
-//! What Beep may do in each connected app: reads always, writes by the app's level (ask, allow, read only).
-//! A tool Beep does not know is taken to write.
+//! What Thingy may do in each connected app: reads always, writes by the app's level (ask, allow, read only).
+//! A tool Thingy does not know is taken to write.
 
 mod actions;
 mod guard;
@@ -119,7 +119,7 @@ impl AsRef<str> for ToolSlug {
 pub(crate) enum ToolApp {
     Catalog(&'static CatalogApp),
     Added(String),
-    /// Beep's media tools that spend the user's own API keys.
+    /// Thingy's media tools that spend the user's own API keys.
     Media,
 }
 
@@ -210,7 +210,7 @@ fn app_of_unlisted(slug: &str) -> Option<&'static CatalogApp> {
     })
 }
 
-/// Whether Beep knows `tool` of `app`, rather than taking it to write.
+/// Whether Thingy knows `tool` of `app`, rather than taking it to write.
 fn is_listed(app: &CatalogApp, tool: &ToolSlug) -> bool {
     app.tools.iter().any(|picked| picked.slug == tool.as_ref())
         || fastmail_acts(tool.as_ref()).is_some()

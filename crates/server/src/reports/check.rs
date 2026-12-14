@@ -4,11 +4,11 @@
 use std::str::FromStr;
 
 use axum::http::{HeaderMap, StatusCode};
-use beep_proto::report::{
+use iroh::{EndpointId, Signature};
+use thingy_proto::report::{
     KEY_HEADER, MAX_AGE, MAX_BODY, SIGNATURE_HEADER, TIME_HEADER, signed_message,
 };
-use beep_report::{Manifest, read_manifest};
-use iroh::{EndpointId, Signature};
+use thingy_report::{Manifest, read_manifest};
 use thiserror::Error;
 
 /// Why a report was refused; the text is what the sender sees.
@@ -34,7 +34,7 @@ pub(crate) enum Refused {
     OverLimit,
     #[error("Problem reports are not set up on this server yet.")]
     NotSetUp,
-    #[error("Beep is taking in many reports right now; try again in a minute.")]
+    #[error("Thingy is taking in many reports right now; try again in a minute.")]
     Busy,
 }
 

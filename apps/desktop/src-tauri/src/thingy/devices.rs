@@ -2,18 +2,18 @@
 //! joining another by its code and showing a code a phone joins with.
 
 use crate::{
-    beep::state::LinkState,
-    beep::{Beep, Service, qr_svg},
     error::{DesktopError, Result},
-};
-use beep_proto::{
-    DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
-    LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
-    link::{format_join_code, join_code},
+    thingy::state::LinkState,
+    thingy::{Service, Thingy, qr_svg},
 };
 use serde::Serialize;
 use std::time::SystemTime;
 use tauri::AppHandle;
+use thingy_proto::{
+    DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
+    LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
+    link::{format_join_code, join_code},
+};
 
 /// A join code for a phone to scan or type.
 #[derive(Serialize)]
@@ -26,24 +26,24 @@ pub struct PhoneInvite {
 /// Starts an account on this Mac instead of linking it to a phone. The
 /// server makes it on the first connection.
 #[tauri::command]
-pub async fn use_here(app: AppHandle, beep: Service<'_>) -> Result<()> {
-    start_here(&app, &beep).await
+pub async fn use_here(app: AppHandle, thingy: Service<'_>) -> Result<()> {
+    start_here(&app, &thingy).await
 }
 
-async fn start_here(app: &AppHandle, beep: &Beep) -> Result<()> {
+async fn start_here(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     // A Mac signed out has an account: signing in is the same key again.
-    if beep.signed_out() {
-        return super::signout::resume(app, beep).await;
+    if thingy.signed_out() {
+        return super::signout::resume(app, thingy).await;
     }
 
-    if beep.link_state() != LinkState::Unlinked {
+    if thingy.link_state() != LinkState::Unlinked {
         return Ok(());
     }
 
-    beep.set_link_state(LinkState::Linked);
+    thingy.set_link_state(LinkState::Linked);
 
-    if let Err(e) = beep.call(ListDevices {}).await {
-        beep.set_link_state(LinkState::Unlinked);
+    if let Err(e) = thingy.call(ListDevices {}).await {
+        thingy.set_link_state(LinkState::Unlinked);
         return Err(e);
     }
 
@@ -102,15 +102,15 @@ pub struct Devices {
 
 /// The devices the server links, when there is a server.
 #[tauri::command]
-pub async fn list_devices(beep: Service<'_>) -> Result<Devices> {
-    if !beep.has_server() {
+pub async fn list_devices(thingy: Service<'_>) -> Result<Devices> {
+    if !thingy.has_server() {
         return Ok(Devices {
             devices: Vec::new(),
             server: ServerReach::None,
         });
     }
 
-    Ok(match beep.call(ListDevices {}).await {
+    Ok(match thingy.call(ListDevices {}).await {
         Ok(linked) => Devices {
             devices: linked.into_iter().map(DeviceView::from).collect(),
             server: ServerReach::Answered,
@@ -128,13 +128,13 @@ pub async fn list_devices(beep: Service<'_>) -> Result<Devices> {
 /// A code that moves the phone that scans it, with its chats, into this
 /// Mac's account.
 #[tauri::command]
-pub async fn invite_phone(beep: Service<'_>) -> Result<PhoneInvite> {
-    let name = crate::beep::identity::computer_name();
+pub async fn invite_phone(thingy: Service<'_>) -> Result<PhoneInvite> {
+    let name = crate::thingy::identity::computer_name();
     let DeviceInvite {
         code,
         uri,
         expires_at,
-    } = beep.call(InviteDevice { name }).await?;
+    } = thingy.call(InviteDevice { name }).await?;
     let expires_in = expires_at
         .duration_since(SystemTime::now())
         .map(|d| d.as_secs())
@@ -148,20 +148,20 @@ pub async fn invite_phone(beep: Service<'_>) -> Result<PhoneInvite> {
 
 /// Unlinks a device from the account.
 #[tauri::command]
-pub async fn remove_device(beep: Service<'_>, id: String) -> Result<()> {
-    beep.call(RemoveDevice { id }).await
+pub async fn remove_device(thingy: Service<'_>, id: String) -> Result<()> {
+    thingy.call(RemoveDevice { id }).await
 }
 
 /// Moves this Mac's account into the one that showed `code`, starting one
 /// here first when it has none. Returns the name of the device that showed
 /// the code.
 #[tauri::command]
-pub async fn join_account(app: AppHandle, beep: Service<'_>, code: String) -> Result<String> {
+pub async fn join_account(app: AppHandle, thingy: Service<'_>, code: String) -> Result<String> {
     let code = join_code(&code)
         .ok_or_else(|| DesktopError::BadRequest("that is not a join code".into()))?;
-    start_here(&app, &beep).await?;
-    let JoinPreview { name, .. } = beep.call(PeekInvite { code: code.clone() }).await?;
-    beep.call(JoinAccount { code }).await?;
+    start_here(&app, &thingy).await?;
+    let JoinPreview { name, .. } = thingy.call(PeekInvite { code: code.clone() }).await?;
+    thingy.call(JoinAccount { code }).await?;
     // The server closes this connection; the next call signs in again, now
     // into the account joined, and the copy of the chats starts over.
     crate::tray::became_linked(&app);

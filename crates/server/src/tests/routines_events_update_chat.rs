@@ -36,7 +36,7 @@ async fn inform(store: &Store, user: &UserKey, summary: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn an_update_opens_one_chat_that_starts_with_beep() {
+async fn an_update_opens_one_chat_that_starts_with_thingy() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let key = UserKey::for_test("alice");
@@ -58,7 +58,7 @@ async fn an_update_opens_one_chat_that_starts_with_beep() {
             content: summary.to_owned()
         }]
     );
-    // Beep answers a reply with the event in what it reads.
+    // Thingy answers a reply with the event in what it reads.
     let context = store.context(&key, chat).await.unwrap().unwrap();
     assert!(
         context.conversation.entries()[0]

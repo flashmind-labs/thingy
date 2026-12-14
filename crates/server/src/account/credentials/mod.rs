@@ -7,7 +7,7 @@ mod seal;
 pub use check::host_client;
 pub use seal::{CredentialKey, Owner};
 
-use beep_projects::model::ForgejoUrl;
+use thingy_projects::model::ForgejoUrl;
 
 /// Whether every address `url`'s host resolves to is public.
 pub async fn is_public(url: &ForgejoUrl) -> bool {

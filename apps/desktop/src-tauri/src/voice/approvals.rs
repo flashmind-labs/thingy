@@ -8,16 +8,16 @@ use super::{
 };
 use crate::{
     bar,
-    beep::{Asking, Decision, Field},
+    thingy::{Asking, Decision, Field},
 };
 use anyhow::Context;
-use beep_live::{Input, Phase};
-use beep_proto::{Notice, Say};
 use serde::Serialize;
 use std::sync::Arc;
+use thingy_live::{Input, Phase};
+use thingy_proto::{Notice, Say};
 
 /// What a toast says when an approval comes while live mode is on.
-const NEEDS_OK: &str = "Beep needs your OK";
+const NEEDS_OK: &str = "Thingy needs your OK";
 
 /// An approval the user answered, and the run the answer resumed.
 pub struct Answered {
@@ -162,7 +162,7 @@ impl Voice {
 
     /// Plays `text` once, outside the reader: nothing follows it.
     async fn say_once(&self, id: u64, text: String) -> anyhow::Result<()> {
-        let note = self.beep.call(Say { text }).await?;
+        let note = self.thingy.call(Say { text }).await?;
         let audio = self.audio(id).await.context("live mode ended")?;
         let path = self.line_path()?;
         tokio::fs::write(&path, &note.audio.data)

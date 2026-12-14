@@ -43,7 +43,7 @@ export interface McpServer {
   tools: string[];
 }
 
-/// Every tool a server lists, and how many Beep works well with.
+/// Every tool a server lists, and how many Thingy works well with.
 export interface McpTools {
   tools: { name: string; description: string; enabled: boolean; usable: boolean }[];
   limit: number;
@@ -51,7 +51,7 @@ export interface McpTools {
 
 export type Level = "ask" | "allow" | "read";
 
-/// What Beep may do in one app.
+/// What Thingy may do in one app.
 export interface AppPermissions {
   level: Level;
   actions: { tool: string; label: string; allowed: boolean }[];

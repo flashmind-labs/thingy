@@ -75,7 +75,7 @@ impl Firebase {
             account.client_email
         );
         Ok(Self {
-            client: beep_proto::https::client()
+            client: thingy_proto::https::client()
                 .timeout(Duration::from_secs(20))
                 .build()?,
             account,

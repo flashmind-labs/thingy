@@ -10,9 +10,9 @@ pub(crate) enum UrlError {
     NotHttps,
     #[error("The address must not carry a user name or password.")]
     Credentials,
-    #[error("Beep could not find that server.")]
+    #[error("Thingy could not find that server.")]
     Unresolved,
-    #[error("That address is on a private network, which Beep cannot reach.")]
+    #[error("That address is on a private network, which Thingy cannot reach.")]
     Private,
 }
 

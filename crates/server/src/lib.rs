@@ -1,4 +1,4 @@
-//! beep-server: the agent server behind the Beep apps. `main.rs` starts it; `app::App` is the hub
+//! thingy-server: the agent server behind the Thingy apps. `main.rs` starts it; `app::App` is the hub
 //! every request handler (`api`) and background task reaches the rest through.
 
 pub mod account;
@@ -15,7 +15,7 @@ pub mod store;
 pub mod tools;
 pub mod voice;
 
-pub use beep_proto as protocol;
+pub use thingy_proto as protocol;
 
 pub type AsyncMutex<T> = tokio::sync::Mutex<T>;
 

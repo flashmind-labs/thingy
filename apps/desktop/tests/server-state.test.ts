@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { ACTION_LABEL, assistantFooter, linkChip, serverKind, serverView, SIGN_OUT_ASK, signedOutFooter } from "../src/settings/server-state.ts";
 import { pageLabel } from "../src/settings/settings-nav.ts";
 
-test("the section is called Beep server", () => {
-  assert.equal(pageLabel("devices"), "Beep server");
+test("the section is called Thingy server", () => {
+  assert.equal(pageLabel("devices"), "Thingy server");
 });
 
 test("a signed out Mac is signed out whatever else is known", () => {

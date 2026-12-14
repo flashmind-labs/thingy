@@ -54,9 +54,9 @@ const STARTERS: readonly string[] = [
   "Remind me to call home tomorrow at 10",
 ];
 
-/// A new chat's greeting: Beep's face and a few things to ask.
+/// A new chat's greeting: Thingy's face and a few things to ask.
 function Welcome() {
-  return <div className="dwelcome" id="welcome"><AvatarFace mood="idle" /><h1>Hi, I am Beep</h1><p>Ask me anything, or pick one of these to start.</p><div className="dstarters">{STARTERS.map(text => <button type="button" className="dbtn" key={text} onClick={() => void send(text)}>{text}</button>)}</div></div>;
+  return <div className="dwelcome" id="welcome"><AvatarFace mood="idle" /><h1>Hi, I am Thingy</h1><p>Ask me anything, or pick one of these to start.</p><div className="dstarters">{STARTERS.map(text => <button type="button" className="dbtn" key={text} onClick={() => void send(text)}>{text}</button>)}</div></div>;
 }
 
 interface Attachments { pics: string[]; files: Attachment[]; error: string }
@@ -66,7 +66,7 @@ interface Queue { list: readonly string[]; held: boolean }
 function askPlaceholder({ pics, files }: Attachments, followUp: boolean) {
   const n = pics.length + files.length;
   if (n) return `Ask about ${files.length ? (n > 1 ? "these" : "this file") : (n > 1 ? "these images" : "this image")}…`;
-  return followUp ? "Ask a follow-up…" : "Ask Beep…";
+  return followUp ? "Ask a follow-up…" : "Ask Thingy…";
 }
 
 export function ChatShell({ body, hints, running, followUp, queue, attachments, dock, unattach, edit, remove, send }: { body: ChatBody; hints: HintViewModel; running: boolean; followUp: boolean; queue: Queue | null; attachments: Attachments; dock: LiveView | null; unattach(index: number): void; edit(index: number): void; remove(index: number): void; send(): void }) {

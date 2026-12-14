@@ -18,7 +18,7 @@ pub(crate) enum Risk {
     Sends,
     #[strum(serialize = "Deletes or moves to the bin")]
     Deletes,
-    #[strum(serialize = "Beep does not know this tool, so it may change or delete things")]
+    #[strum(serialize = "Thingy does not know this tool, so it may change or delete things")]
     Unknown,
 }
 

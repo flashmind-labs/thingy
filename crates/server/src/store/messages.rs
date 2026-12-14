@@ -34,7 +34,9 @@ pub enum Role {
     Scheduled,
     Approval,
     Member,
-    Beep,
+    /// Stored as `beep`, the value the `message_role` type has.
+    #[strum(serialize = "beep")]
+    Thingy,
 }
 
 /// What a turn ran with.
@@ -139,7 +141,7 @@ pub struct StoredMessage {
     pub chat_id: Uuid,
     pub turn_id: Option<i64>,
     pub sent_at: DateTime<Utc>,
-    /// Who wrote it; `None` for Beep and its steps.
+    /// Who wrote it; `None` for Thingy and its steps.
     pub author_id: Option<String>,
     pub body: StoredBody,
     /// The pictures sent with it, in order.
@@ -176,8 +178,8 @@ pub enum StoredBody {
         name: String,
         content: String,
     },
-    /// Beep's reply in a group.
-    Beep {
+    /// Thingy's reply in a group.
+    Thingy {
         content: String,
     },
 }
@@ -249,7 +251,7 @@ impl StoredMessage {
                 content: content.clone(),
                 images: self.images.clone(),
             },
-            StoredBody::Beep { content } => MessageBody::Beep {
+            StoredBody::Thingy { content } => MessageBody::Thingy {
                 content: content.clone(),
             },
         };
@@ -267,7 +269,7 @@ impl StoredMessage {
             StoredBody::User { content, .. }
             | StoredBody::Assistant { content }
             | StoredBody::Member { content, .. }
-            | StoredBody::Beep { content } => content,
+            | StoredBody::Thingy { content } => content,
             StoredBody::Scheduled { label, .. } => label,
             StoredBody::Tool { .. } | StoredBody::Approval { .. } => "",
         }
@@ -330,7 +332,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
             name: row.try_get::<Option<String>, _>(5)?.unwrap_or_default(),
             content,
         },
-        Role::Beep => StoredBody::Beep { content },
+        Role::Thingy => StoredBody::Thingy { content },
     };
     Ok(StoredMessage {
         id: row.try_get(0)?,

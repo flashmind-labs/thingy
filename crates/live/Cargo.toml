@@ -1,5 +1,5 @@
 [package]
-name = "beep-live"
+name = "thingy-live"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -7,5 +7,5 @@ description = "Live voice mode's decisions, shared by the Mac app and the phone 
 publish = false
 
 [dependencies]
-beep-proto = { path = "../proto" }
+thingy-proto = { path = "../proto" }
 strum = { version = "0.28", features = ["derive"] }

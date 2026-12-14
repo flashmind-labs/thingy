@@ -7,7 +7,7 @@
 pub enum Command {
     /// Send what was said.
     Send,
-    /// Stop Beep speaking; while the user talks, send what was said.
+    /// Stop Thingy speaking; while the user talks, send what was said.
     Stop,
 }
 

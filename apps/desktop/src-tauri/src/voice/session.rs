@@ -13,12 +13,12 @@ use super::{
     reader::Reader,
 };
 use crate::bar;
-use beep_live::{Input, Leaving, Live};
-use beep_proto::{Notice, VoiceNote};
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
+use thingy_live::{Input, Leaving, Live};
+use thingy_proto::{Notice, VoiceNote};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::AbortHandle,
@@ -30,7 +30,7 @@ use uuid::Uuid;
 pub(super) const MIC_CHUNKS: usize = 64;
 pub(super) const UNAVAILABLE: &str = "Voice is not available right now. Try again in a moment.";
 const MIC_DENIED: &str =
-    "Beep cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
+    "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
 const QUIET: &str = "Live mode ended after 2 minutes quiet.";
 
 /// How live mode starts.
@@ -337,7 +337,7 @@ impl Voice {
         let chat = session.chat.or_else(|| self.open_chat());
 
         if let Some(chat) = chat {
-            self.beep.set_session(Some(chat.to_string()));
+            self.thingy.set_session(Some(chat.to_string()));
         }
         // The bar stays on the chat when the user has it up. From the orb,
         // a draft waits in the chat's box for the next time it opens.
@@ -360,7 +360,7 @@ impl Voice {
         let asks = std::mem::take(&mut session.asks);
         // Dropping the session closes the microphone.
         drop(session);
-        let shown = reopen.then(|| self.beep.session()).flatten();
+        let shown = reopen.then(|| self.thingy.session()).flatten();
 
         for notice in asks.into_notices() {
             if shown.as_deref() != Some(notice.session_id.as_str()) {

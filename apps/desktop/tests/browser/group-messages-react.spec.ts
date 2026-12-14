@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const group = { id: 'group', name: 'Example group', members: [{ name: 'Reader', you: true, creator: true, joined_at: 1 }], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
+const group = { id: 'group', name: 'Example group', members: [{ name: 'Reader', you: true, creator: true, joined_at: 1 }], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
 const message = (seq: number) => ({ seq, author: { kind: 'member', name: 'Writer', you: false }, text: `Message ${seq}`, html: '', timestamp: 1, images: [] });
 
 test("group refresh preserves selected messages, composer draft and scroll", async ({ page }) => {

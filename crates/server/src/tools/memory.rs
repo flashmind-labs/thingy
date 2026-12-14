@@ -349,7 +349,7 @@ impl MemoryTool {
 
     async fn recall(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
         let query = opt_arg(&ctx.args, "query").unwrap_or_default();
-        // An empty query is a request to see what Beep knows.
+        // An empty query is a request to see what Thingy knows.
         let limit = if query.trim().is_empty() { 100 } else { 30 };
         let category = opt_arg(&ctx.args, "category");
         let names = ScopeNames::load(&self.user).await?;

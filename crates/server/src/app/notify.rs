@@ -16,14 +16,14 @@ impl App {
         status: RunStatus,
         reply: &str,
     ) {
-        // Titled after the session, or "Beep" when it cannot be found.
+        // Titled after the session, or "Thingy" when it cannot be found.
         let title = match user.sessions().await {
             Ok(sessions) => sessions
                 .into_iter()
                 .find(|s| s.id == run.session_id)
                 .map(|s| s.title)
-                .unwrap_or_else(|| "Beep".to_owned()),
-            Err(_) => "Beep".to_owned(),
+                .unwrap_or_else(|| "Thingy".to_owned()),
+            Err(_) => "Thingy".to_owned(),
         };
         let reply = notification_text(reply);
         let body = match status {

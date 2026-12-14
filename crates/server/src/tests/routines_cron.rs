@@ -25,7 +25,7 @@ async fn a_reminder_from_the_tools_wakes_the_scheduler() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
     let changed = store.crons_changed();
-    let tools = CronRegistry::new(Arc::new(BeepCronStore::for_user(store, "user")));
+    let tools = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store, "user")));
 
     let at = Utc::now() + TimeDelta::minutes(1);
     tools
@@ -94,7 +94,7 @@ async fn a_local_reminder_time_is_read_in_the_users_timezone() {
 async fn a_routine_made_outside_a_chat_keeps_its_first_chat() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
-    let tools = CronRegistry::new(Arc::new(BeepCronStore::for_user(store.clone(), "user")));
+    let tools = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "user")));
     let job = tools
         .create_with_metadata(
             JobSchedule::Cron("0 20 * * *".to_owned()),
@@ -123,7 +123,7 @@ async fn a_routine_made_outside_a_chat_keeps_its_first_chat() {
 async fn the_scheduler_never_brings_back_or_undoes_a_routine() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
-    let tools = CronRegistry::new(Arc::new(BeepCronStore::for_user(store.clone(), "user")));
+    let tools = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "user")));
     let scheduler = CronRegistry::new(Arc::new(SchedulerStore {
         store: store.clone(),
     }));
@@ -177,7 +177,7 @@ async fn a_routine_ends_itself_and_no_other() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
     let routine = |user: &str| {
-        let tools = CronRegistry::new(Arc::new(BeepCronStore::for_user(store.clone(), user)));
+        let tools = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), user)));
         let user = user.to_owned();
         async move {
             tools

@@ -1,5 +1,5 @@
 [package]
-name = "beep-server"
+name = "thingy-server"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -11,9 +11,9 @@ async-trait = "0.1"
 # The apps' HTTP; TLS is the proxy's in front.
 axum = { version = "0.8", features = ["http2"] }
 base64 = "0.23"
-beep-proto = { path = "../proto", features = ["logging", "client", "http2", "seal"] }
-beep-projects = { path = "../projects" }
-beep-report = { path = "../report" }
+thingy-proto = { path = "../proto", features = ["logging", "client", "http2", "seal"] }
+thingy-projects = { path = "../projects" }
+thingy-report = { path = "../report" }
 blake3 = "1"
 bytes = "1"
 chacha20poly1305 = "0.11"

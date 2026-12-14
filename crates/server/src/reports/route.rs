@@ -15,13 +15,13 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Router};
-use beep_proto::ApiError;
-use beep_proto::report::{MAX_BODY, PATH, Receipt, report_id};
-use beep_report::Manifest;
 use chrono::{DateTime, NaiveDate};
 use iroh::EndpointId;
 use reqwest::Client;
 use serde::Serialize;
+use thingy_proto::ApiError;
+use thingy_proto::report::{MAX_BODY, PATH, Receipt, report_id};
+use thingy_report::Manifest;
 use tokio::sync::Semaphore;
 
 use super::check::{Refused, check};

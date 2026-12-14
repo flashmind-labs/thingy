@@ -13,7 +13,7 @@ fn image_mime_takes_picture_types_only() {
 
 #[test]
 fn free_name_numbers_a_taken_name() {
-    let dir = env::temp_dir().join(format!("beep-free-{}", Uuid::new_v4()));
+    let dir = env::temp_dir().join(format!("thingy-free-{}", Uuid::new_v4()));
     fs::create_dir_all(&dir).expect("the temp folder is writable");
     assert_eq!(free_name(&dir, "chart.png"), dir.join("chart.png"));
     fs::write(dir.join("chart.png"), b"x").expect("the temp folder is writable");

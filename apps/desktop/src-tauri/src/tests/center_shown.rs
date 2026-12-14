@@ -3,7 +3,7 @@ use crate::center::window::LABEL;
 use uuid::Uuid;
 
 /// The bar's current chat stands in as one more window of `Shown`:
-/// the real one lives in `Beep`, which needs a network node to build.
+/// the real one lives in `Thingy`, which needs a network node to build.
 const BAR: &str = "bar";
 /// One more entry of `Shown`, to tell the windows apart.
 const OTHER: &str = "other";

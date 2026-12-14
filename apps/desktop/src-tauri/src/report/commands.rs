@@ -3,15 +3,11 @@
 //! Sending signs with the device key and needs no server link.
 
 use crate::{
-    beep::Service,
     error::{DesktopError, Result},
     platform::logfile,
+    thingy::Service,
 };
 use anyhow::Context;
-use beep_report::{
-    Answer, BundleError, DeviceKind, Draft, MAX_LOG, Manifest, Period, Sender, Share, draft,
-    find_gh, gh_signed_in, issue, open_issue, redact, send, server_url, zip,
-};
 use serde::Serialize;
 use std::{
     env::{self, consts::OS},
@@ -20,6 +16,10 @@ use std::{
 };
 use sysinfo::System;
 use tauri::async_runtime::spawn_blocking;
+use thingy_report::{
+    Answer, BundleError, DeviceKind, Draft, MAX_LOG, Manifest, Period, Sender, Share, draft,
+    find_gh, gh_signed_in, issue, open_issue, redact, send, server_url, zip,
+};
 
 /// Where Homebrew and installers put tools, for an app that did not get
 /// the login shell's `PATH`.
@@ -37,10 +37,10 @@ pub(crate) struct Sent {
 /// This Mac's share of the report for `period`, redacted, with no text yet:
 /// the text is added at send time.
 #[tauri::command]
-pub async fn report_collect(beep: Service<'_>, period: Period) -> Result<Draft> {
+pub async fn report_collect(thingy: Service<'_>, period: Period) -> Result<Draft> {
     let since = period.since_now();
-    let id = beep.id();
-    let status = format!("link: {:?}", beep.link_state());
+    let id = thingy.id();
+    let status = format!("link: {:?}", thingy.link_state());
     let sender = Sender {
         id,
         mesh: None,
@@ -54,7 +54,7 @@ pub async fn report_collect(beep: Service<'_>, period: Period) -> Result<Draft> 
             .unwrap_or_else(|e| format!("the log could not be read: {e}"));
         let share = Share {
             id,
-            name: crate::beep::identity::computer_name(),
+            name: crate::thingy::identity::computer_name(),
             kind: DeviceKind::Desktop,
             answer: Answer::Answered,
             log,
@@ -72,7 +72,7 @@ pub async fn report_collect(beep: Service<'_>, period: Period) -> Result<Draft> 
 /// Sends `draft` with `text`, signed by this Mac's key, straight to the
 /// report endpoint.
 #[tauri::command]
-pub async fn report_send(beep: Service<'_>, draft: Draft, text: String) -> Result<Sent> {
+pub async fn report_send(thingy: Service<'_>, draft: Draft, text: String) -> Result<Sent> {
     // Redacting every file again and deflating them is CPU work: off the async workers.
     let body = spawn_blocking(move || -> Result<Vec<u8>, BundleError> {
         let mut draft = draft;
@@ -82,7 +82,7 @@ pub async fn report_send(beep: Service<'_>, draft: Draft, text: String) -> Resul
     .await?
     .map_err(anyhow::Error::from)?;
     let url = server_url().map_err(anyhow::Error::from)?;
-    let receipt = send(&url, body, &beep.device_key())
+    let receipt = send(&url, body, &thingy.device_key())
         .await
         .map_err(anyhow::Error::from)?;
     Ok(Sent {

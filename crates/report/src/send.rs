@@ -1,13 +1,13 @@
 //! Posts a report zip to the server, signed by the device key.
 
-use beep_proto::ApiError;
-use beep_proto::report::{
-    KEY_HEADER, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, default_server, signed_message,
-};
 use iroh::SecretKey;
 use reqwest::header::CONTENT_TYPE;
 use std::env::{self, VarError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use thingy_proto::ApiError;
+use thingy_proto::report::{
+    KEY_HEADER, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, default_server, signed_message,
+};
 use thiserror::Error;
 use url::{ParseError, Url};
 
@@ -16,27 +16,27 @@ pub enum SendError {
     /// The server's `ApiError` text.
     #[error("{0}")]
     Refused(String),
-    #[error("could not reach Beep: {0}")]
+    #[error("could not reach Thingy: {0}")]
     Net(#[from] reqwest::Error),
-    /// A reply that is not Beep's: nothing answers reports at that address yet.
+    /// A reply that is not Thingy's: nothing answers reports at that address yet.
     #[error("Problem reports are not available yet.")]
     Unavailable,
-    #[error("BEEP_REPORT_URL is not a URL: {0}")]
+    #[error("THINGY_REPORT_URL is not a URL: {0}")]
     Url(String),
 }
 
 /// How long a report may take to post, the server's answer included.
 const SEND_LIMIT: Duration = Duration::from_secs(60);
 
-/// Where reports go: `BEEP_REPORT_URL` when set, else the server
-/// `BEEP_SERVER_URL` names, as the app was started or else as it was built,
-/// else the Beep server.
+/// Where reports go: `THINGY_REPORT_URL` when set, else the server
+/// `THINGY_SERVER_URL` names, as the app was started or else as it was built,
+/// else the Thingy server.
 pub fn server_url() -> Result<Url, SendError> {
-    let url = match env::var("BEEP_REPORT_URL") {
+    let url = match env::var("THINGY_REPORT_URL") {
         Ok(url) => url,
         Err(VarError::NotPresent) => {
-            let started_with = env::var("BEEP_SERVER_URL").ok();
-            named_server(started_with, option_env!("BEEP_SERVER_URL"))
+            let started_with = env::var("THINGY_SERVER_URL").ok();
+            named_server(started_with, option_env!("THINGY_SERVER_URL"))
                 .unwrap_or_else(default_server)
         }
         Err(e) => return Err(SendError::Url(e.to_string())),
@@ -64,7 +64,7 @@ pub async fn send(base: &Url, body: Vec<u8>, key: &SecretKey) -> Result<Receipt,
         .unwrap_or(0);
     let signature = key.sign(&signed_message(&body, at_ms));
     let url = format!("{}{PATH}", base.as_str().trim_end_matches('/'));
-    let reply = beep_proto::https::client()
+    let reply = thingy_proto::https::client()
         .timeout(SEND_LIMIT)
         .build()?
         .post(url)

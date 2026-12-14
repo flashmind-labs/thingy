@@ -125,7 +125,7 @@ requests! {
     /// Runs a cron now, keeping its schedule; a one-off reminder is used up.
     /// Returns the session the run went to.
     37 RunCron { id: String } => Call<String>
-    /// What Beep may do in a connected app, and which of its actions act.
+    /// What Thingy may do in a connected app, and which of its actions act.
     38 GetAppPermissions { slug: String } => Call<AppPermissions>
     /// `allowed` names the actions, by tool, that run without asking under
     /// `Ask`.
@@ -154,7 +154,7 @@ requests! {
     /// Like `DeleteTurn`, and also removes every turn after it, so the chat
     /// ends before that prompt. A rerun sends the prompt again after this.
     46 DeleteTurnsFrom { session_id: String, timestamp: i64 } => Call<()>
-    /// The sessions where the user or Beep wrote `query`, ignoring case,
+    /// The sessions where the user or Thingy wrote `query`, ignoring case,
     /// most recently changed first.
     47 SearchSessions { query: String } => Call<Vec<SessionMatch>>
     /// Turns Auto on or off for the caller: Jev then picks the model and
@@ -189,7 +189,7 @@ requests! {
     58 ListGroups {} => Call<Vec<Group>>
     /// A group with its latest messages, oldest first.
     59 GetGroup { id: String } => Call<GroupChat>
-    /// Posts to a group. A message that mentions `@beep` asks Beep to
+    /// Posts to a group. A message that mentions `@thingy` asks Thingy to
     /// reply, running as the sender. Sending the same `request_id` twice
     /// posts once. `images` are `data:image/...;base64,` URIs, kept with the
     /// group and listed by `GetGroupImages`; older clients send none.
@@ -205,14 +205,14 @@ requests! {
     64 LeaveGroup { id: String } => Call<()>
     /// Pins a group to the top of the caller's list, as `PinSession` does a chat.
     65 PinGroup { id: String, pinned: bool } => Call<()>
-    /// Lets Beep use the caller's apps in a group when other members ask, or
+    /// Lets Thingy use the caller's apps in a group when other members ask, or
     /// stops it. Their own asks always may.
     66 ShareGroupApps { id: String, shared: bool } => Call<()>
-    /// Answers an app action Beep asked to take for the caller from a group,
-    /// sent as a `Notice` with `group` set. Allowing runs it, and Beep tells
+    /// Answers an app action Thingy asked to take for the caller from a group,
+    /// sent as a `Notice` with `group` set. Allowing runs it, and Thingy tells
     /// the group how it went.
     67 AnswerGroupApproval { query_id: String, allow: bool } => Call<()>
-    /// Up to `FILE_PART` bytes of a file Beep sent, from `offset` on, as a
+    /// Up to `FILE_PART` bytes of a file Thingy sent, from `offset` on, as a
     /// `send_file` tool result names it by `id`.
     68 GetFile { id: String, offset: u64 } => Call<FilePart>
     /// The reminders set in a group, soonest first. Members only.
@@ -305,12 +305,12 @@ requests! {
     /// devices, to follow with `GetEvents` from 0. `None` when it is idle.
     99 ActiveRun { session_id: Uuid } => Call<Option<Run>>
     /// The accounts of an app that connects several, such as Fastmail, in
-    /// the order Beep uses them: the agent's default account comes first.
+    /// the order Thingy uses them: the agent's default account comes first.
     /// Empty when none is connected.
     100 ListAppAccounts { slug: String } => Call<Vec<AppAccount>>
     /// Like `StartAppAuth`, but signs in another account instead of
     /// reconnecting the first. `FinishAppAuth` completes it. Signing in to an
-    /// account Beep already has replaces its old login.
+    /// account Thingy already has replaces its old login.
     101 AddAppAccount { slug: String, redirect_uri: String } => Call<ConnectLink>
     /// Disconnects one account, by `AppAccount::id`. `DisconnectApp` still
     /// disconnects them all.
@@ -393,13 +393,13 @@ requests! {
     /// left out, as are steps that had none. `NotFound` when the caller has
     /// no such session.
     126 GetToolLabels { session_id: Uuid } => Call<Vec<ToolLabel>>
-    /// Where Beep failed the caller, as the improvement watcher found it
+    /// Where Thingy failed the caller, as the improvement watcher found it
     /// after their chats, most recently seen first: only those with `status`
     /// when given. Servers from before every user got findings answer
     /// `Unauthorized` to anyone but an admin.
     127 ListFindings { status: Option<FindingStatus> } => Call<Vec<Finding>>
     /// Resolves or dismisses a finding, by `Finding::id`, or opens it again.
-    /// Nothing in Beep changes by itself. `NotFound` when the caller has no
+    /// Nothing in Thingy changes by itself. `NotFound` when the caller has no
     /// such finding.
     128 UpdateFinding { id: String, status: FindingStatus } => Call<Finding>
     /// The web pages each turn of a session used, by the `timestamp` of the
@@ -411,11 +411,11 @@ requests! {
     /// command center. A machine that has not reported yet has empty lists.
     130 ListMachineDetails {} => Call<Vec<MachineDetails>>
     /// The coding-agent sessions on the caller's online machines, newest
-    /// activity first: those Beep started, and those started outside Beep
+    /// activity first: those Thingy started, and those started outside Thingy
     /// that something runs now. A machine that does not answer in time is
     /// left out.
     131 ListAgentSessions {} => Call<Vec<MachineSession>>
-    /// Answers the question a session Beep started asks, by
+    /// Answers the question a session Thingy started asks, by
     /// `AgentQuestion::id`. `reply` is one of its options, by id or name;
     /// anything else declines and goes to the agent as its next prompt.
     /// `NotFound` when the machine is not one of the caller's online ones
@@ -491,7 +491,7 @@ requests! {
         #[serde(default)]
         before: Option<u64>,
     } => Call<AgentSessionView>
-    /// Sends a session Beep started a message, stops its turn or ends it.
+    /// Sends a session Thingy started a message, stops its turn or ends it.
     /// A message waits for a running turn to end. `NotFound` as for
     /// `GetAgentSession`; `BadRequest` saying why when the node refuses.
     143 SteerAgentSession { machine_id: String, agent: String, session: String, steer: AgentSteer } => Call<()>
@@ -535,7 +535,7 @@ requests! {
     /// key only with `to_machines`, as its provider's env var.
     163 SaveCredential { kind: CredentialKind, secret: SecretText, to_machines: bool } => Call<Credential>
     /// Removes one of the caller's credentials, by `Credential::id`, from
-    /// Beep and their machines. `NotFound` when the caller has no such one.
+    /// Thingy and their machines. `NotFound` when the caller has no such one.
     164 RemoveCredential { id: String } => Call<()>
     /// What each of the caller's online machines last said it has free:
     /// disk, memory and load, sampled about once a minute. A machine that
@@ -560,7 +560,7 @@ requests! {
     /// absolute or under the home folder; `folder` wins when both are
     /// given. Apps from before it send none.
     /// `BadRequest` saying why: the repo is malformed or on an unknown host,
-    /// the folder is not one Beep takes, it is not found or the token has
+    /// the folder is not one Thingy takes, it is not found or the token has
     /// no access, the machine is offline, or the clone failed.
     166 ImportProject { repo: String, machine_id: Option<String>, #[serde(default)] folder: Option<String>, #[serde(default)] worktrees: Vec<BranchPlace>, #[serde(default)] parent: Option<String> } => Call<ImportedProject>
     /// The projects the caller imported, by name, then machine; those on
@@ -587,20 +587,20 @@ requests! {
     169 ListFoundFolders {} => Call<Vec<FoundProject>>
     /// The coding-agent sessions that ran in `project`'s folders on the
     /// caller's online machines, newest activity first, at most 50: those
-    /// started outside Beep, such as Claude Code in a terminal. `title` is
+    /// started outside Thingy, such as Claude Code in a terminal. `title` is
     /// the session's title, else its first prompt. One nothing runs any
     /// more has status `Ended`; `ResumeAgentSession` picks it up. `NotFound`
     /// when the caller has not imported `project`.
     170 ListProjectSessions { project: String } => Call<Vec<MachineSession>>
-    /// Resumes a session started outside Beep, by the agent's own id, as
-    /// `ListProjectSessions` lists it: it then runs as a session Beep
+    /// Resumes a session started outside Thingy, by the agent's own id, as
+    /// `ListProjectSessions` lists it: it then runs as a session Thingy
     /// started, in its folder, on `prompt` when given. `NotFound` when the
     /// machine is not one of the caller's online ones; `BadRequest` saying
     /// why when the node refuses, such as when the session still runs in a
     /// terminal.
     171 ResumeAgentSession { machine_id: String, agent: String, session: String, prompt: Option<String> } => Call<StartedAgent>
     /// Every machine of the caller's, as `project`'s page lists it: its
-    /// folder there, whether Beep is looking through it for a checkout now,
+    /// folder there, whether Thingy is looking through it for a checkout now,
     /// and when it last did since the project was imported. A machine with
     /// a checkout first, then those online, each by name. Asking starts a
     /// look on an online machine not looked through since the import.
@@ -678,7 +678,7 @@ requests! {
     /// Projects overview shows, in one call instead of one per project.
     195 ListProjectOverview {} => Call<Vec<ProjectOverview>>
     /// The newest version of the caller's instructions for every agent
-    /// Beep runs, or `None` before the first save.
+    /// Thingy runs, or `None` before the first save.
     196 GetInstructions {} => Call<Option<InstructionsVersion>>
     /// Saves `text` as the next version of the caller's instructions, at
     /// most 16 KB. `base` is the version the text was edited from (`None`
@@ -765,7 +765,7 @@ requests! {
     212 MergeReviewedBranch { review: Uuid } => Call<Uuid>
     /// How the caller's coding agents sign in on their machines, for the
     /// Agent accounts section of Settings: the Claude Code token and Codex
-    /// API key Beep keeps (never the secrets) and each machine that has
+    /// API key Thingy keeps (never the secrets) and each machine that has
     /// Claude Code or Codex.
     213 GetAgentAccounts {} => Call<AgentAccounts>
     /// Saves the token `agent` (an `AgentAccount` slug: `claude` or
@@ -773,7 +773,7 @@ requests! {
     /// The machines get it as the agent's env var when they start it.
     /// `BadRequest` for an unknown agent or a secret that is not a token.
     214 SaveAgentToken { agent: String, secret: SecretText } => Call<AgentToken>
-    /// Removes `agent`'s token from Beep and the caller's machines; running
+    /// Removes `agent`'s token from Thingy and the caller's machines; running
     /// sessions keep it until they end. `NotFound` when there is none.
     215 RevokeAgentToken { agent: String } => Call<()>
     /// Starts Codex's device sign-in (`codex login --device-auth`) on one
@@ -865,7 +865,7 @@ requests! {
     /// the caller's has that id; `BadRequest` for the caller's own key,
     /// which `RemoveDevice` unlinks.
     251 RemoveMachine { machine_id: String } => Call<()>
-    /// Removes `project` (`org/repo`) from Beep for the caller, deleting no
+    /// Removes `project` (`org/repo`) from Thingy for the caller, deleting no
     /// files on any machine: its imports go, every machine stops syncing it
     /// (as `SetProjectSync` with `on` false does), its live workers and
     /// terminals are stopped, and its agent chat, thread chats, tasks,
@@ -887,7 +887,7 @@ requests! {
     /// `BadRequest` saying why when the node cannot be asked.
     260 GetAgentImage { machine_id: String, session: String, key: String } => Call<AgentImageData>
     /// The caller's machines on which `project`'s folder is kept in step by
-    /// Syncthing, as each machine last reported its Syncthing folders. Beep
+    /// Syncthing, as each machine last reported its Syncthing folders. Thingy
     /// does not sync such a folder: `SetProjectSync` refuses it, and a
     /// machine already syncing it stops. Empty when there is none or the
     /// caller has not imported `project`.
@@ -1032,13 +1032,13 @@ requests! {
     /// What the caller's coding agents cost today, this week (from Monday)
     /// and this month, in the caller's timezone, by project and by
     /// harness, and how much of each agent's plan is used. Unlike
-    /// `GetUsage` it counts sessions started outside Beep too, as the
+    /// `GetUsage` it counts sessions started outside Thingy too, as the
     /// machines read them from the agents' own logs. `refresh` as in
     /// `GetUsage`.
     304 GetUsageReport { refresh: bool } => Call<UsageReport>
     /// The chat about the update `id`, as `ListUpdates` gave it, made on
-    /// the first ask and the same chat after. A new chat opens with Beep
-    /// telling the user the update, so they can reply; Beep answers with
+    /// the first ask and the same chat after. A new chat opens with Thingy
+    /// telling the user the update, so they can reply; Thingy answers with
     /// the update's events in its context. Opening it dismisses the update.
     /// `NotFound` when the caller has no such update, or it is gone.
     305 OpenUpdateChat { id: i64 } => Call<Session>
@@ -1085,7 +1085,7 @@ requests! {
     /// subscription, the other harnesses as metered.
     310 GetSpendReport { refresh: bool } => Call<SpendReport>
     /// Follows `project_id` while its page is open: the first reply says
-    /// whether its host's events reach Beep now, and each later one comes
+    /// whether its host's events reach Thingy now, and each later one comes
     /// when the server read its lists or runs again. Servers since #339
     /// poll the host and never say live; older ones forwarded a webhook.
     /// `NotFound` when the caller has no such project.
@@ -1150,7 +1150,7 @@ requests! {
     /// checkout is online or the node refuses.
     381 GetBranchDiff { project: String, branch: String, only: Vec<String>, lockfiles: bool } => Call<WorkDiff>
     /// Checks the caller's saved Forgejo or Gitea token `id` (a
-    /// `Credential::id`) from where its server can be reached: Beep's
+    /// `Credential::id`) from where its server can be reached: Thingy's
     /// server when it can reach it, else the caller's online machines with
     /// teacli, which hold the token in teacli's config. A login found is
     /// kept as the credential's `account`. `NotFound` when the caller has
@@ -1195,7 +1195,7 @@ requests! {
     400 ListToolUpdates {} => Call<Vec<ToolUpdate>>
     /// Has one of the caller's online machines install the newest release
     /// of `tool` into beep-node's own tools folder, which comes first on
-    /// the `PATH` of what Beep runs there. Gives the version installed.
+    /// the `PATH` of what Thingy runs there. Gives the version installed.
     /// `NotFound` when the machine is not the caller's; `BadRequest`
     /// saying why when it is offline, too old, or the install failed.
     401 UpdateMachineTool { machine_id: String, tool: String } => Call<String>
@@ -1220,10 +1220,10 @@ requests! {
     406 GetLabeledProjectLists { project_id: Uuid, refresh: bool } => Call<LabeledProjectLists>
     /// `ListGitItems` with the labels of each item.
     407 ListLabeledGitItems {} => Call<LabeledGitItems>
-    /// What a session Beep runs has used: how full its context is, and the
+    /// What a session Thingy runs has used: how full its context is, and the
     /// tokens and cost of its finished turns. Empty from a node too old to
     /// say. `NotFound` as for `GetAgentSession`, and for a session started
-    /// outside Beep.
+    /// outside Thingy.
     408 GetAgentSessionUsage { machine_id: String, agent: String, session: String } => Call<AgentSessionUsage>
     /// What each of the caller's machines moved over iroh since it first
     /// reported, online or not. A machine that never reported is left out.
@@ -1237,7 +1237,7 @@ requests! {
     /// `NotFound` when the machine is not the caller's; `BadRequest` saying
     /// why when it is offline, too old or has no log to read.
     411 GetMachineLog { machine_id: String, lines: u32 } => Call<String>
-    /// The modes of a session Beep runs, the one it is in, and the plan it
+    /// The modes of a session Thingy runs, the one it is in, and the plan it
     /// waits on approval of. `NotFound` as for `GetAgentSessionUsage`.
     412 GetAgentSessionModes { machine_id: String, agent: String, session: String } => Call<AgentSessionModes>
     /// The git hosts the caller has a token for, for the New project sheet,
@@ -1275,7 +1275,7 @@ requests! {
     /// page, empty for a local project. Sending it again changes nothing.
     /// `NotFound` when `machine_id` is not one of the caller's machines.
     418 MirrorImport { project: String, machine_id: String, folder: String, url: String } => Call<()>
-    /// The commands a session Beep runs has in the background, running or
+    /// The commands a session Thingy runs has in the background, running or
     /// ended. `NotFound` as for `GetAgentSessionUsage`; none from an agent
     /// that reports none.
     419 GetAgentSessionTasks { machine_id: String, agent: String, session: String } => Call<AgentSessionTasks>

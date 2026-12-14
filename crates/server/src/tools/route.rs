@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 const BASE: &str = "https://api.transitous.org/api";
 /// Transitous asks callers to name themselves.
-const USER_AGENT: &str = "Beep/0.1 (+https://flashmind.com)";
+const USER_AGENT: &str = "Thingy/0.1 (+https://flashmind.com)";
 /// How long an answer is reused for the same question.
 const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
 /// Requests in flight at once, across every user: it is a shared service.
@@ -51,7 +51,7 @@ struct Cached {
 impl Transitous {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            client: beep_proto::https::client()
+            client: thingy_proto::https::client()
                 .user_agent(USER_AGENT)
                 .timeout(Duration::from_secs(20))
                 .build()?,

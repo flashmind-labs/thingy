@@ -205,7 +205,7 @@ fn apps_line(apps: &[AppIntegration]) -> Option<String> {
     if !available.is_empty() {
         let _ = write!(
             line,
-            " Not connected: {available}. The user connects these from Apps in Beep's menu."
+            " Not connected: {available}. The user connects these from Apps in Thingy's menu."
         );
     }
 

@@ -108,7 +108,7 @@ pub(crate) async fn fetch_public(url: &str) -> Result<Fetched> {
 /// One request to `url` without redirects, pinned to its checked public address.
 async fn fetch(url: &Url) -> Result<Response> {
     let Resolved { domain, addrs } = public_addresses(url).await?;
-    let mut client = beep_proto::https::client().redirect(Policy::none());
+    let mut client = thingy_proto::https::client().redirect(Policy::none());
 
     if let Some(domain) = domain {
         client = client.resolve(domain, addrs[0]);
@@ -117,7 +117,7 @@ async fn fetch(url: &Url) -> Result<Response> {
     let client = client
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(90))
-        .user_agent("Beep")
+        .user_agent("Thingy")
         .build()?;
     Ok(client.get(url.clone()).send().await?)
 }

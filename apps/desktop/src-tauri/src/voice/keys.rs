@@ -7,11 +7,11 @@ use super::{
     session::{Start, open_audio},
 };
 use crate::bar;
-use beep_live::Input;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use thingy_live::Input;
 use tokio::time::sleep;
 
 /// How long the microphone opened when Option went down stays open for a
@@ -38,7 +38,7 @@ impl Voice {
         }
         // Two taps always open the bar. Holding Option says nothing unless live mode is on and
         // there is a server: talking needs it.
-        if !(LIVE_ENABLED && self.beep.linked()) {
+        if !(LIVE_ENABLED && self.thingy.linked()) {
             return;
         }
 

@@ -1,16 +1,16 @@
 use anyhow::{Context, Result, bail, ensure};
-use beep_server::{
+use std::{fmt::Debug, path::Path, time::Duration};
+use thingy_server::{
     config::load_secret_key,
     protocol::{
         AppEvent, Chat, GetEvents, Health, ListApps, ListCrons, ListMemories, ListSessions,
         RunEvent, client::Client,
     },
 };
-use std::{fmt::Debug, path::Path, time::Duration};
 use uuid::Uuid;
 
 const USAGE: &str =
-    "usage: beep-probe SERVER_URL COMMAND [ARGS]; key file from BEEP_IDENTITY, made if missing
+    "usage: thingy-probe SERVER_URL COMMAND [ARGS]; key file from THINGY_IDENTITY, made if missing
 
 commands:
   health | sessions | memories | crons | apps | notifications
@@ -21,7 +21,7 @@ commands:
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     ensure!(args.len() >= 2, USAGE);
-    let identity = std::env::var_os("BEEP_IDENTITY").context("set BEEP_IDENTITY")?;
+    let identity = std::env::var_os("THINGY_IDENTITY").context("set THINGY_IDENTITY")?;
     let identity = load_secret_key(Some(Path::new(&identity)))?;
     let c = Client::new(&args[0], identity)?;
     let rest: Vec<&str> = args[2..].iter().map(String::as_str).collect();

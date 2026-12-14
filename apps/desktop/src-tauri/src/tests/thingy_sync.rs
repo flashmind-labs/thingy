@@ -1,5 +1,5 @@
 use super::*;
-use beep_proto::{GroupMember, TurnInfo};
+use thingy_proto::{GroupMember, TurnInfo};
 
 fn message(id: i64, body: MessageBody) -> ChatMessage {
     ChatMessage {
@@ -79,7 +79,7 @@ fn page(last: i64, updates: Vec<Update>) -> UpdatePage {
 }
 
 fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("beep-sync-{name}-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("thingy-sync-{name}-{}", Uuid::new_v4()));
     let _ = fs::remove_dir_all(&dir);
     dir
 }
@@ -226,7 +226,7 @@ fn the_copy_follows_the_log_and_survives_a_restart() {
                 chat_id: group,
                 message: message(
                     12,
-                    MessageBody::Beep {
+                    MessageBody::Thingy {
                         content: "**hey**".into(),
                     },
                 ),

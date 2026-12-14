@@ -3,24 +3,24 @@
 //! (`RunNews`).
 
 use crate::{
-    beep::Beep,
     chat::{
         history::{SUGGEST_REPLIES, SentFile, SentImage, suggested_replies, tool_step},
         markdown,
         products::ProductCard,
     },
     error::{DesktopError, Result},
+    thingy::Thingy,
     voice::news::Teller,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use beep_proto::{
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tauri::ipc::Channel;
+use thingy_proto::{
     ActiveRun, AnswerApproval, ApprovalDecision, ApprovalField, Chart, Chat, DeleteTurnsFrom,
     DeviceAnswer, DeviceQuery, DeviceResult, Event, GetEvents, GetSession, HistoryEntry,
     MAX_UPLOAD, Platform, ReasoningLevel, RunEvent, Upload, WebSource, client::Replies,
 };
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tauri::ipc::Channel;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -298,7 +298,7 @@ pub fn session_uuid(session: &str) -> Result<Uuid> {
     Uuid::parse_str(session).map_err(|_| DesktopError::BadRequest("bad session".into()))
 }
 
-impl Beep {
+impl Thingy {
     /// Sends `sent` to `session_id` and streams the run into `channel`,
     /// leaving the bar's chat as it is. Returns the reply's text.
     pub async fn post(

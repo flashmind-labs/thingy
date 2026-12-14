@@ -1,4 +1,4 @@
-//! The improvement watcher: finds where Beep failed the user and proposes fixes, applying nothing.
+//! The improvement watcher: finds where Thingy failed the user and proposes fixes, applying nothing.
 
 use super::{
     WatcherKind, gate,
@@ -30,15 +30,15 @@ const NAME_MAX: usize = 80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum FindingKind {
-    /// The user corrected Beep, as in "no, I meant".
+    /// The user corrected Thingy, as in "no, I meant".
     Correction,
     /// A tool call failed or had to be retried.
     FailedTool,
-    /// Beep used the wrong tool for the job.
+    /// Thingy used the wrong tool for the job.
     WrongTool,
-    /// Beep asked for something it could have found itself.
+    /// Thingy asked for something it could have found itself.
     CouldHaveFound,
-    /// Beep went round in circles.
+    /// Thingy went round in circles.
     Loop,
     /// A turn took much longer than it needed to.
     Slow,
@@ -67,21 +67,21 @@ pub enum FindingStatus {
     Dismissed,
 }
 
-const SYSTEM: &str = "You review conversations between a user and Beep, a personal assistant app, to find where \
-Beep failed the user, so its developers can fix Beep itself. Look for: the user correcting Beep (\"no, I meant\"), \
-tool calls that failed or were retried, the wrong tool for the job, Beep asking the user for something it could \
-have looked up, Beep going round in circles, turns that took far longer than needed, and the user giving up or \
+const SYSTEM: &str = "You review conversations between a user and Thingy, a personal assistant app, to find where \
+Thingy failed the user, so its developers can fix Thingy itself. Look for: the user correcting Thingy (\"no, I meant\"), \
+tool calls that failed or were retried, the wrong tool for the job, Thingy asking the user for something it could \
+have looked up, Thingy going round in circles, turns that took far longer than needed, and the user giving up or \
 doing it themselves. Only report real failures the conversation shows; most conversations have none, and then \
-reply {\"findings\": []}. Never report the user's own mistakes or things outside Beep's control.
+reply {\"findings\": []}. Never report the user's own mistakes or things outside Thingy's control.
 For each failure give:
 - kind: correction, failed_tool, wrong_tool, could_have_found, loop, slow, gave_up or other.
-- summary: one or two sentences on what went wrong, about Beep, not about the user's life.
+- summary: one or two sentences on what went wrong, about Thingy, not about the user's life.
 - steps: how a developer could make it happen again, as short numbered steps with a made-up example request \
 that has the same shape as the user's, not their real details.
 - cause: prompt, tool_schema, missing_tool, model or other; cause_detail: one sentence on why you think so, \
 naming the tool or the part of the prompt.
-- fix: what to change in Beep, concretely.
-- area: the tool name, such as GMAIL_SEND_EMAIL, or the part of Beep, such as system prompt or memory.
+- fix: what to change in Thingy, concretely.
+- area: the tool name, such as GMAIL_SEND_EMAIL, or the part of Thingy, such as system prompt or memory.
 - slug: 3 to 6 lowercase words naming the problem, the same words every time it comes up. When it is one of the \
 known findings listed, copy its kind, area and slug exactly.
 - first_seq and last_seq: the numbers of the first and last messages that show it.

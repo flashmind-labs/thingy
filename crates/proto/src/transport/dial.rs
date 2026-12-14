@@ -32,7 +32,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// What starts an address that names an endpoint: `iroh:<endpoint id>`.
 const IROH_PREFIX: &str = "iroh:";
 /// The `Host` of a request on an iroh stream, where no host is asked for.
-const HOST_NAME: &str = "beep";
+const HOST_NAME: &str = "thingy";
 
 /// Where a server answers: a URL, or its iroh endpoint.
 ///

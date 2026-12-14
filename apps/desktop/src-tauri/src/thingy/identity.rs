@@ -1,7 +1,6 @@
 //! This computer's key, in a file only the user can read.
 
 use anyhow::{Context, Result};
-use beep_proto::link::MAX_NAME;
 use iroh::SecretKey;
 use secrecy::{ExposeSecret, SecretBox};
 #[cfg(target_os = "macos")]
@@ -12,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, Manager};
+use thingy_proto::link::MAX_NAME;
 
 /// The key's 32 bytes, which never print.
 pub type Identity = SecretBox<[u8; 32]>;
@@ -49,7 +49,7 @@ pub fn secret_key(identity: &Identity) -> SecretKey {
     SecretKey::from_bytes(identity.expose_secret())
 }
 
-/// Beep's folder under Application Support, made on first use.
+/// Thingy's folder under Application Support, made on first use.
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf> {
     let dir = app.path().app_data_dir()?;
     fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;

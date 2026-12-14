@@ -10,7 +10,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 
 // ---------- Skills ----------
 
-// How the user, or a group, likes a task done. Beep writes them on its own;
+// How the user, or a group, likes a task done. Thingy writes them on its own;
 // here they can be read, edited, paused, undone and deleted.
 
 /// A skill as `list_skills` sends it: the server's fields and its body as HTML.
@@ -30,7 +30,7 @@ export interface Skill {
   /// RFC 3339, as is `updated_at`.
   last_used: string | null;
   updated_at: string;
-  /// Whether the user changed it last, rather than Beep.
+  /// Whether the user changed it last, rather than Thingy.
   edited: boolean;
   can_undo: boolean;
 }
@@ -145,7 +145,7 @@ export function putSkill(k: Skill) { K.list[K.sel] = k; }
 function editedSkill(k: Skill): SkillChange | null {
   const value = (id: string) => $$<HTMLInputElement>(id).value.trim();
   const name = value("#kname"), description = value("#kdesc"), body = value("#kbody");
-  if (!name || !body) { K.error = name ? "Write what Beep should do." : "Give the skill a name."; return null; }
+  if (!name || !body) { K.error = name ? "Write what Thingy should do." : "Give the skill a name."; return null; }
   const change: SkillChange = {};
   if (name !== k.name) change.name = name;
   if (description !== k.description) change.description = description;

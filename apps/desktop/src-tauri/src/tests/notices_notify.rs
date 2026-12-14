@@ -1,5 +1,5 @@
 use super::*;
-use beep_proto::{Approval, PendingApproval};
+use thingy_proto::{Approval, PendingApproval};
 
 fn sample(session: &str, run: Option<&str>, group: bool) -> Notice {
     Notice {

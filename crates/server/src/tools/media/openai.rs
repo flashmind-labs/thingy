@@ -105,7 +105,9 @@ pub(super) fn generate(base: &Url, key: SecretString, body: ImageBody) -> Comple
 }
 
 async fn request(url: &str, key: &SecretString, body: &ImageBody) -> Result<Produced> {
-    let client = beep_proto::https::client().timeout(REQUEST_TIME).build()?;
+    let client = thingy_proto::https::client()
+        .timeout(REQUEST_TIME)
+        .build()?;
     let response = client
         .post(url)
         .bearer_auth(key.expose_secret())

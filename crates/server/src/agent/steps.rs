@@ -144,7 +144,7 @@ pub fn steps(
     out
 }
 
-/// Tools whose results the apps show as what Beep sent.
+/// Tools whose results the apps show as what Thingy sent.
 const SENT_TOOLS: &[&str] = &[
     tools::SEND_IMAGE,
     tools::file::NAME,
@@ -276,7 +276,7 @@ pub fn history(messages: &[StoredMessage]) -> Vec<HistoryEntry> {
                     approval: approval.clone(),
                 });
             }
-            StoredBody::Member { .. } | StoredBody::Beep { .. } => {}
+            StoredBody::Member { .. } | StoredBody::Thingy { .. } => {}
         }
     }
 

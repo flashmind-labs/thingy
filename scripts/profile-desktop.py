@@ -187,7 +187,7 @@ def metric_snapshot(path):
         commands = {}
         pages = {}
         for line in snapshot.splitlines():
-            match = re.fullmatch(r'beep_desktop_duration_seconds_(count|sum)\{([^}]*)\} ([0-9.eE+\-]+)', line)
+            match = re.fullmatch(r'thingy_desktop_duration_seconds_(count|sum)\{([^}]*)\} ([0-9.eE+\-]+)', line)
             if match is None:
                 continue
             field, labels, raw = match.groups()
@@ -321,9 +321,9 @@ def main():
     parser.add_argument("--label", default="unspecified", help="test condition, such as home-idle")
     parser.add_argument("--sample-above", type=positive, help="opt in to stack sampling above this CPU percent")
     parser.add_argument("--sample-count", type=int, choices=range(1, 11), default=2)
-    parser.add_argument("--log", type=pathlib.Path, default=pathlib.Path.home() / "Library/Logs/Beep/beep.log")
+    parser.add_argument("--log", type=pathlib.Path, default=pathlib.Path.home() / "Library/Logs/Thingy/thingy.log")
     parser.add_argument("--metrics", type=pathlib.Path,
-                        default=pathlib.Path.home() / "Library/Application Support/com.flashmind.beep.desktop/node/metrics.log")
+                        default=pathlib.Path.home() / "Library/Application Support/com.flashmind.thingy.desktop/node/metrics.log")
     parser.add_argument("--no-battery", action="store_true")
     args = parser.parse_args()
     if sys.platform != "darwin":
@@ -334,7 +334,7 @@ def main():
     api = Darwin()
     rows = processes()
     roots = [pid for pid, (parent, name) in rows.items()
-             if pathlib.Path(name).name == "beep-desktop" and parent == 1]
+             if pathlib.Path(name).name == "thingy-desktop" and parent == 1]
     if args.pid is None and len(roots) != 1:
         parser.error("could not identify one desktop process; pass --pid")
     root = args.pid if args.pid is not None else roots[0]

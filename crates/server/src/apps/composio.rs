@@ -106,7 +106,7 @@ impl Composio {
         Self {
             settings,
             // Panics only as `Client::new` would.
-            http: beep_proto::https::client()
+            http: thingy_proto::https::client()
                 .build()
                 .expect("an HTTPS client"),
             logos: AsyncMutex::new(None),

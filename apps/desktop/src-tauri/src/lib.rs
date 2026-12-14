@@ -1,7 +1,6 @@
-//! Beep desktop. A tray app whose bar opens on a double tap of Option.
+//! Thingy desktop. A tray app whose bar opens on a double tap of Option.
 
 mod bar;
-mod beep;
 mod center;
 mod chat;
 mod error;
@@ -11,24 +10,25 @@ mod palette;
 mod platform;
 mod report;
 mod settings;
+mod thingy;
 mod tray;
 mod voice;
 
-use beep::{Beep, state::StateFile};
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use tauri::ActivationPolicy;
 use tauri::{App, AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
+use thingy::{Thingy, state::StateFile};
 use voice::Voice;
 
-/// Passed to Beep when it starts as a login item, so it stays in the tray.
+/// Passed to Thingy when it starts as a login item, so it stays in the tray.
 const LOGIN_ARG: &str = "--login";
 
 pub fn run() {
     let _log = platform::logfile::start();
-    log::info!("Beep {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("Thingy {} starting", env!("CARGO_PKG_VERSION"));
     let context = tauri::generate_context!();
     // SAFETY: nothing else runs yet; Tauri starts its threads below.
     #[cfg(unix)]
@@ -125,17 +125,17 @@ pub fn run() {
             bar::window::show_bar,
             bar::zoom::set_zoom_level,
             bar::zoom::zoom_level,
-            beep::devices::invite_phone,
-            beep::devices::join_account,
-            beep::devices::list_devices,
-            beep::devices::remove_device,
-            beep::devices::use_here,
-            beep::login::complete_login,
-            beep::signout::sign_in,
-            beep::signout::sign_out,
-            beep::login::login_hosted,
-            beep::login::start_login,
-            beep::login::use_own_server,
+            thingy::devices::invite_phone,
+            thingy::devices::join_account,
+            thingy::devices::list_devices,
+            thingy::devices::remove_device,
+            thingy::devices::use_here,
+            thingy::login::complete_login,
+            thingy::signout::sign_in,
+            thingy::signout::sign_out,
+            thingy::login::login_hosted,
+            thingy::login::start_login,
+            thingy::login::use_own_server,
             notices::alerts::alerts_dismiss,
             notices::alerts::alerts_list,
             notices::alerts::alerts_read,
@@ -240,7 +240,7 @@ pub fn run() {
         .expect("the app failed to start")
         .run(|app, event| {
             match event {
-                // Closing the last window leaves Beep in the menu bar; only
+                // Closing the last window leaves Thingy in the menu bar; only
                 // Quit (an exit with a code) ends it.
                 RunEvent::ExitRequested {
                     code: None, api, ..
@@ -252,7 +252,7 @@ pub fn run() {
                 // Quitting: the windows go at once, whatever stopping takes.
                 RunEvent::ExitRequested { code: Some(_), .. } => hide_windows(app),
                 RunEvent::Exit => quit(app),
-                // Opening Beep again while it runs shows the window.
+                // Opening Thingy again while it runs shows the window.
                 #[cfg(target_os = "macos")]
                 RunEvent::Reopen { .. } => {
                     if let Err(e) = center::open(app) {
@@ -273,7 +273,7 @@ fn counted(
         let handled = handler(invoke);
 
         if handled {
-            metrics::counter!("beep_command_total", "name" => name).increment(1);
+            metrics::counter!("thingy_command_total", "name" => name).increment(1);
         }
 
         handled
@@ -295,7 +295,7 @@ fn quit(app: &AppHandle) {
     }
 
     hide_windows(app);
-    // However Beep quits, a downloaded update is installed for next time.
+    // However Thingy quits, a downloaded update is installed for next time.
     // With none this returns at once.
     platform::update::install(app);
     // The lists the palette searches are kept for the next start.
@@ -323,16 +323,16 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         }
     }
     let handle = app.handle().clone();
-    let dir = beep::identity::data_dir(&handle)?;
-    let identity = beep::identity::load_or_create(&dir.join("identity.key"))?;
+    let dir = thingy::identity::data_dir(&handle)?;
+    let identity = thingy::identity::load_or_create(&dir.join("identity.key"))?;
     let file = StateFile::new(dir.join("state.json"));
-    let chats = beep::sync::Chats::load(dir.join("sync"));
+    let chats = thingy::sync::Chats::load(dir.join("sync"));
     let views = Arc::new(center::view_cache::ViewCache::load(
         dir.join("views.json"),
         env!("CARGO_PKG_VERSION"),
     ));
 
-    if !beep::SERVER_ENABLED {
+    if !thingy::SERVER_ENABLED {
         chats.clear();
     }
 
@@ -350,31 +350,31 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         Err(e) => log::warn!("metrics unavailable: {e:#}"),
     }
 
-    let (beep, notices) = Beep::start(identity, beep::SERVER_ENABLED, file, chats);
-    app.manage(beep.clone());
-    bar::zoom::apply_saved(&handle, &beep);
+    let (thingy, notices) = Thingy::start(identity, thingy::SERVER_ENABLED, file, chats);
+    app.manage(thingy.clone());
+    bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
     app.manage(settings::apps::SignIn::default());
     app.manage(platform::update::Updates::default());
     app.manage(center::Shown::default());
     app.manage(center::window::OnScreen::default());
     app.manage(center::Pending::default());
-    let voice = Voice::new(handle.clone(), beep.clone());
+    let voice = Voice::new(handle.clone(), thingy.clone());
     app.manage(voice.clone());
 
     tauri::async_runtime::spawn(notices::serve(
         handle.clone(),
-        beep.clone(),
+        thingy.clone(),
         voice.clone(),
         notices,
     ));
-    tauri::async_runtime::spawn(beep::sync::follow(handle.clone(), beep.clone()));
-    tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), beep.clone()));
+    tauri::async_runtime::spawn(thingy::sync::follow(handle.clone(), thingy.clone()));
+    tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(platform::update::follow(handle.clone()));
     voice::hotkey::start(move |input| voice.on_input(input));
 
-    // Sign-ins come back as beep:// links, while running or as the reason
-    // macOS started Beep.
+    // Sign-ins come back as thingy:// links, while running or as the reason
+    // macOS started Thingy.
     let links = handle.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
@@ -383,7 +383,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     });
 
     center::app_menu::install(app)?;
-    tray::install(app, &beep)?;
+    tray::install(app, &thingy)?;
 
     let as_login_item = std::env::args().any(|arg| arg == LOGIN_ARG);
 
@@ -405,7 +405,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("bar window config missing"))?;
     navigation::guard(tauri::WebviewWindowBuilder::from_config(app, bar)?).build()?;
 
-    // A sign-in link that started Beep may show the bar, so it waits for it.
+    // A sign-in link that started Thingy may show the bar, so it waits for it.
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in urls {
             settings::apps::open_link(&handle, url.as_str());

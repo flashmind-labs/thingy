@@ -31,7 +31,7 @@ pub struct MemberRow {
     pub joined_at: DateTime<Utc>,
     /// Pinned to the top of this member's list.
     pub pinned: bool,
-    /// Beep may use this member's apps when someone else asks.
+    /// Thingy may use this member's apps when someone else asks.
     pub shares_apps: bool,
 }
 
@@ -39,7 +39,7 @@ pub struct MemberRow {
 pub struct MessageRow {
     /// Grows with each message, so it orders the group's messages.
     pub id: i64,
-    /// `None` for Beep.
+    /// `None` for Thingy.
     pub author_id: Option<String>,
     pub author_name: String,
     pub content: String,
@@ -372,12 +372,12 @@ impl Store {
         }))
     }
 
-    /// Posts Beep's reply to group `id`.
-    pub(crate) async fn post_beep(&self, id: Uuid, content: &str) -> Result<MessageRow> {
+    /// Posts Thingy's reply to group `id`.
+    pub(crate) async fn post_thingy(&self, id: Uuid, content: &str) -> Result<MessageRow> {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(&format!(
             "INSERT INTO messages (chat_id, role, author_name, content)
-             VALUES ($1, 'beep', 'Beep', $2) RETURNING {MESSAGE_COLUMNS}"
+             VALUES ($1, 'beep', 'Thingy', $2) RETURNING {MESSAGE_COLUMNS}"
         ))
         .bind(id)
         .bind(content)
@@ -489,7 +489,7 @@ impl Store {
         self.set_member_flag(user, id, "pinned", pinned).await
     }
 
-    /// Lets Beep use `user`'s apps in group `id`, or stops it; false when not a member.
+    /// Lets Thingy use `user`'s apps in group `id`, or stops it; false when not a member.
     pub(crate) async fn share_group_apps(
         &self,
         user: &UserKey,

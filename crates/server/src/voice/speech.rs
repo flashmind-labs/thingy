@@ -52,8 +52,8 @@ pub(super) const MAX_INPUT_CHARS: usize = 4000;
 /// Longest text spoken, in characters: about half a minute.
 pub(super) const MAX_SPOKEN_CHARS: usize = 500;
 
-pub(super) const REWRITE: &str = "You turn a message from Beep, a personal assistant, into a short voice note \
-that Beep speaks to the user. Write one to three short sentences of plain spoken text: no markdown, \
+pub(super) const REWRITE: &str = "You turn a message from Thingy, a personal assistant, into a short voice note \
+that Thingy speaks to the user. Write one to three short sentences of plain spoken text: no markdown, \
 lists, emoji, links or URLs. Say numbers, times, dates and amounts the way a person says them aloud. \
 Keep the names and the one thing the user may want to act on, and drop details a listener cannot use. \
 When the message asks the user something or offers to do something, end with that question. \
@@ -104,7 +104,7 @@ pub enum VoiceError {
     RateLimited,
     #[error("voice notes are busy")]
     Busy,
-    #[error("the recording is not audio Beep can read")]
+    #[error("the recording is not audio Thingy can read")]
     BadAudio,
     #[error("nothing was heard in the recording")]
     Silent,

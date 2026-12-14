@@ -4,7 +4,7 @@ import { AVATARS, AvatarFace, setAvatar, useAvatar } from "../ui/avatar.tsx";
 
 export function AppearanceView() {
   const [selected, setSelected] = useState(skinId);
-  useEffect(() => { const changed = (event: StorageEvent) => { if (event.key === "beep.skin") setSelected(skinId()); }; window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, []);
+  useEffect(() => { const changed = (event: StorageEvent) => { if (event.key === "thingy.skin") setSelected(skinId()); }; window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, []);
   const avatar = useAvatar();
   const [full, setFull] = useState(detailed);
 

@@ -5,7 +5,7 @@ use uuid::Uuid;
 /// A path in a fresh directory of its own.
 fn path() -> PathBuf {
     std::env::temp_dir()
-        .join(format!("beep-views-{}", Uuid::new_v4()))
+        .join(format!("thingy-views-{}", Uuid::new_v4()))
         .join("views.json")
 }
 

@@ -1,4 +1,4 @@
-//! Group chats: an @beep message, or one Jev thinks Beep can help with, starts a run whose reply
+//! Group chats: an @thingy message, or one Jev thinks Thingy can help with, starts a run whose reply
 //! passes the leak gate.
 
 mod answer;
@@ -24,42 +24,41 @@ const HISTORY: i64 = 40;
 const MAX_RUN: Duration = Duration::from_secs(5 * 60);
 /// How long the run may go without an event.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(150);
-/// What Beep posts when the run fails.
+/// What Thingy posts when the run fails.
 const FAILED: &str = "Sorry, I couldn't answer that just now. Try again in a bit.";
-/// What Beep posts when an app call needs the sender's approval.
+/// What Thingy posts when an app call needs the sender's approval.
 const NEEDS_APPROVAL: &str =
     "That needs your OK first. Ask me in our own chat and you can approve it there.";
 
-/// How long Beep waits after a message without @beep, so a burst finishes first.
+/// How long Thingy waits after a message without @thingy, so a burst finishes first.
 const SETTLE: Duration = Duration::from_secs(3);
-/// Messages Jev reads to judge whether Beep should answer.
+/// Messages Jev reads to judge whether Thingy should answer.
 const CALL_CONTEXT: i64 = 15;
-/// How sure Jev must be before Beep answers without being mentioned.
+/// How sure Jev must be before Thingy answers without being mentioned.
 const CALL_THRESHOLD: f64 = 0.5;
-const CALL_QUESTION: &str =
-    "Nobody wrote @beep. Should Beep, the group's assistant, answer the latest message on its own?";
+const CALL_QUESTION: &str = "Nobody wrote @thingy. Should Thingy, the group's assistant, answer the latest message on its own?";
 const CALL_CRITERIA: Criteria = Criteria {
-    yes: "The latest message asks Beep, or asks the group something Beep can answer, find or do now: where to eat or stay, what to do on a day, opening hours, how to get somewhere, prices, weather, a fact, a plan, an itinerary or a list; or a recent question like that is still open because nobody knows the answer; or the group is planning something Beep could help with; or it asks Beep to remember, note or write down something, or asks for the group or everyone to be reminded of something (\"remind everyone\", \"recuérdanoslo\", \"avísanos a las 10\") (\"apúntalo\", \"remember this\"); or it replies to what Beep said, including a correction, a complaint that Beep was wrong, an objection or a new constraint on Beep's suggestion (an allergy, a diet, a date, a budget) that calls for a better answer.",
-    no: "People talking to each other: greetings, jokes, news, feelings, a question only another member can answer (their plans, opinions or whereabouts), a reply to another member that does not need Beep, members deciding among themselves or discussing Beep's suggestion with each other, a rhetorical question or a complaint about the world, thanks, or something already answered.",
+    yes: "The latest message asks Thingy, or asks the group something Thingy can answer, find or do now: where to eat or stay, what to do on a day, opening hours, how to get somewhere, prices, weather, a fact, a plan, an itinerary or a list; or a recent question like that is still open because nobody knows the answer; or the group is planning something Thingy could help with; or it asks Thingy to remember, note or write down something, or asks for the group or everyone to be reminded of something (\"remind everyone\", \"recuérdanoslo\", \"avísanos a las 10\") (\"apúntalo\", \"remember this\"); or it replies to what Thingy said, including a correction, a complaint that Thingy was wrong, an objection or a new constraint on Thingy's suggestion (an allergy, a diet, a date, a budget) that calls for a better answer.",
+    no: "People talking to each other: greetings, jokes, news, feelings, a question only another member can answer (their plans, opinions or whereabouts), a reply to another member that does not need Thingy, members deciding among themselves or discussing Thingy's suggestion with each other, a rhetorical question or a complaint about the world, thanks, or something already answered.",
 };
 /// Messages the learner reads around a new one.
 const LEARN_CONTEXT: i64 = 10;
-const MEMORY_QUESTION: &str = "Does the latest message reveal something lasting about one of the members that Beep should remember about them?";
+const MEMORY_QUESTION: &str = "Does the latest message reveal something lasting about one of the members that Thingy should remember about them?";
 const MEMORY_CRITERIA: Criteria = Criteria {
     yes: "A lasting fact about a member, said by them or by someone else about them: diet, allergies and intolerances, \
 health, preferences and dislikes, people in their life, where they live, work, hobbies, routines, or plans they take part in, \
-like a trip; or a request for Beep to remember or note something said earlier in the chat (\"apúntalo\", \"remember this\")",
-    no: "Greetings, jokes, logistics of the moment, questions, Beep's own replies, opinions about the world, or anything \
+like a trip; or a request for Thingy to remember or note something said earlier in the chat (\"apúntalo\", \"remember this\")",
+    no: "Greetings, jokes, logistics of the moment, questions, Thingy's own replies, opinions about the world, or anything \
 that says nothing lasting about a member",
 };
 
-/// Whether `text` calls Beep.
-pub(crate) fn mentions_beep(text: &str) -> bool {
+/// Whether `text` calls Thingy.
+pub(crate) fn mentions_thingy(text: &str) -> bool {
     // ASCII lowercasing keeps byte offsets, so `at` indexes `text` too.
     text.to_ascii_lowercase()
-        .match_indices("@beep")
+        .match_indices("@thingy")
         .any(|(at, _)| {
-            text[at + "@beep".len()..]
+            text[at + "@thingy".len()..]
                 .chars()
                 .next()
                 .is_none_or(|next| !next.is_alphanumeric())
@@ -79,7 +78,7 @@ pub(crate) fn group_message(row: &MessageRow, user_id: &str) -> GroupMessage {
                 name: row.author_name.clone(),
                 you: author == user_id,
             },
-            None => GroupAuthor::Beep {},
+            None => GroupAuthor::Thingy {},
         },
         content: row.content.clone(),
         timestamp: millis(row.sent_at),
@@ -111,7 +110,7 @@ impl Drop for Typing {
 fn call_state(joined: &JoinedGroup, history: &[MessageRow]) -> String {
     let names: Vec<&str> = joined.members.iter().map(|m| m.name.as_str()).collect();
     let mut state = format!(
-        "Group chat \"{}\" with {} and Beep, an assistant that searches the web and knows \
+        "Group chat \"{}\" with {} and Thingy, an assistant that searches the web and knows \
          the members.\n\nMessages, oldest first:",
         joined.group.name,
         names.join(", ")
@@ -148,7 +147,7 @@ fn learn_text(joined: &JoinedGroup, history: &[MessageRow], member: &MemberRow) 
         let author = match &row.author_id {
             Some(id) if *id == member.user_id => format!("{} (the user)", row.author_name),
             Some(_) => row.author_name.clone(),
-            None => "Beep".to_owned(),
+            None => "Thingy".to_owned(),
         };
         let new = if i + 1 == history.len() { " (new)" } else { "" };
         let _ = write!(text, "\n{author}{new}: {}", row.content);
@@ -174,7 +173,7 @@ impl App {
                 .collect(),
             last: joined.last.as_ref().map(|row| group_message(row, user_id)),
             updated_at: millis(joined.group.updated_at),
-            beep_typing: self.beep_typing(joined.group.id),
+            thingy_typing: self.thingy_typing(joined.group.id),
             pinned: joined
                 .members
                 .iter()
@@ -186,15 +185,15 @@ impl App {
         }
     }
 
-    /// Beep is writing in group `id`.
-    pub(crate) fn beep_typing(&self, id: Uuid) -> bool {
+    /// Thingy is writing in group `id`.
+    pub(crate) fn thingy_typing(&self, id: Uuid) -> bool {
         self.groups_busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(&id)
     }
 
-    /// Marks group `id` busy; `false` when Beep is already answering there.
+    /// Marks group `id` busy; `false` when Thingy is already answering there.
     fn start_typing(&self, id: Uuid) -> bool {
         self.groups_busy
             .lock()

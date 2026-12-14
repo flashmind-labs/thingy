@@ -79,12 +79,12 @@ func render(scale: Int) -> NSBitmapImageRep {
 
   let icon = NSImage(contentsOf: root.appendingPathComponent("src-tauri/icons/icon.png"))!
   icon.draw(in: rect(44, 32, 52, 52))
-  text("Beep", x: 108, y: 38, width: 260, font: rounded(30, .bold), ink: fg)
+  text("Thingy", x: 108, y: 38, width: 260, font: rounded(30, .bold), ink: fg)
   text(
     "Your assistant, one tap away.", x: 48, y: 112, width: 624,
     font: rounded(28, .semibold), ink: fg)
   text(
-    "Double-tap Option anywhere on this Mac to ask Beep.",
+    "Double-tap Option anywhere on this Mac to ask Thingy.",
     x: 48, y: 154, width: 624, font: rounded(16, .regular), ink: muted)
 
   // Light wells, because Finder draws the icon labels in dark text.
@@ -106,7 +106,7 @@ func render(scale: Int) -> NSBitmapImageRep {
   arrow.stroke()
 
   text(
-    "Drag Beep into Applications", x: 48, y: 382, width: 624,
+    "Drag Thingy into Applications", x: 48, y: 382, width: 624,
     font: rounded(20, .semibold), ink: fg, centered: true)
   text(
     "Then open it from Applications. It lives in the menu bar.",

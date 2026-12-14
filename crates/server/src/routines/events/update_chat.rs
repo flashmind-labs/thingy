@@ -1,4 +1,4 @@
-//! A chat about one item in the Updates list, opened by Beep and carrying its events as context.
+//! A chat about one item in the Updates list, opened by Thingy and carrying its events as context.
 
 use super::pipeline::{clipped, write_event};
 use crate::{
@@ -33,7 +33,7 @@ pub async fn open(user: &User, id: i64) -> Result<Option<Uuid>> {
         .map(|opened| opened.chat))
 }
 
-/// What the agent reads: the update and its events, the user opening it, and Beep's `message`.
+/// What the agent reads: the update and its events, the user opening it, and Thingy's `message`.
 fn conversation(detail: &UpdateDetail, message: &str) -> Conversation {
     let mut chat = Conversation::new();
     chat.add(ConversationEntry::system_message(context(detail)));

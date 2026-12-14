@@ -2,7 +2,7 @@
 
 ## Project
 
-Beep is a personal assistant: a desktop app that chats with `beep-server`.
+Thingy is a personal assistant: a desktop app that chats with `thingy-server`.
 The server holds the model key, the chats, memory, routines, skills and the
 connected apps (Composio apps such as Gmail, Fastmail over MCP, and custom MCP
 servers). It reads freely and asks before a call that acts; a tool it does not
@@ -82,8 +82,8 @@ and wire representations independently. Prefer explicit
 
 ## Tests and development
 
-- Server tests need Postgres: use `just test`; plain `cargo test -p beep-server`
-  needs `BEEP_TEST_DATABASE_URL`.
+- Server tests need Postgres: use `just test`; plain `cargo test -p thingy-server`
+  needs `THINGY_TEST_DATABASE_URL`.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
   `just desktop-check` and `just desktop-build`.
 - For app tools, check actual arguments with `just tool-schema` before coding.
@@ -133,7 +133,7 @@ Released apps must keep working. App messages use named msgpack:
 - Add reply enum or `AppEvent` variants only behind a new request. Never reuse
   request numbers or change request path names.
 - Keep the fixtures in `crates/proto/tests/wire/named/` unchanged. Create a
-  fixture for each new request with `BEEP_WIRE_BLESS=1 cargo test -p beep-proto compat`.
+  fixture for each new request with `THINGY_WIRE_BLESS=1 cargo test -p thingy-proto compat`.
 
 ## Reports
 

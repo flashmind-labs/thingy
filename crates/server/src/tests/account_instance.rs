@@ -9,14 +9,14 @@ fn retired_keys_still_load() {
     let instance = Instance::new(config(
         "agents = false\nbackground = false\nevents = false\nnodes = false",
     ));
-    assert_eq!(instance.name(), "Beep");
+    assert_eq!(instance.name(), "Thingy");
 }
 
 #[test]
 fn the_link_code_names_this_server() {
     let key = SecretKey::generate();
     let now = SystemTime::now();
-    let text = link_code(&key, "Beep", now).expect("a link code");
+    let text = link_code(&key, "Thingy", now).expect("a link code");
     let uri = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("Link: "))

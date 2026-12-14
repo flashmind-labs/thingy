@@ -2,16 +2,16 @@
 //! plays, fillers in quiet stretches, and captions for lines without voice.
 
 use super::{Voice, audio::Audio, news::Heard, reply::Outcome, session::Playing};
-use crate::beep::RunNews;
+use crate::thingy::RunNews;
 use anyhow::Context;
-use beep_live::{Filler, Fillers, Input, Phase, Reading};
-use beep_proto::{Filler as FillerLine, Say};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tauri::Manager;
+use thingy_live::{Filler, Fillers, Input, Phase, Reading};
+use thingy_proto::{Filler as FillerLine, Say};
 use tokio::{
     sync::{mpsc, watch},
     task::AbortHandle,
@@ -232,12 +232,12 @@ impl Voice {
         while let Some(line) = todo.recv().await {
             let (text, filler, note) = match line {
                 Line::Answer(text) => {
-                    let note = self.beep.call(Say { text: text.clone() }).await;
+                    let note = self.thingy.call(Say { text: text.clone() }).await;
                     (text, false, note)
                 }
                 Line::Filler(Filler { step, still }) => {
                     let note = self
-                        .beep
+                        .thingy
                         .call(FillerLine {
                             step,
                             said: said.clone(),
@@ -348,7 +348,7 @@ impl Voice {
         spoke
     }
 
-    /// Shows `text` as Beep's line without its voice, for as long as it
+    /// Shows `text` as Thingy's line without its voice, for as long as it
     /// takes to read.
     async fn caption(&self, id: u64, text: &str) {
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {

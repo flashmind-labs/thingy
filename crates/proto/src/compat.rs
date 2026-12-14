@@ -5,7 +5,7 @@
 //! checks that each still decodes, so a request only gains fields that
 //! default. Replies are not frozen: a reader skips fields it does not know,
 //! so a reply only must not lose or rename a field. Fixtures are
-//! append-only: run with `BEEP_WIRE_BLESS=1` to write the ones a new request
+//! append-only: run with `THINGY_WIRE_BLESS=1` to write the ones a new request
 //! lacks. It never overwrites a fixture.
 
 use crate::{http, link::LinkOffer, requests::each_request, *};
@@ -169,7 +169,7 @@ impl Sample for LinkOffer {
     }
 }
 
-const BLESS: &str = "BEEP_WIRE_BLESS";
+const BLESS: &str = "THINGY_WIRE_BLESS";
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wire/named")
@@ -250,7 +250,7 @@ impl Visit for Fixtures {
                 );
             } else {
                 self.problems.push(format!(
-                    "{:?} has no fixture in named/: run `{BLESS}=1 cargo test -p beep-proto \
+                    "{:?} has no fixture in named/: run `{BLESS}=1 cargo test -p thingy-proto \
                      compat` and commit it",
                     R::OP
                 ));

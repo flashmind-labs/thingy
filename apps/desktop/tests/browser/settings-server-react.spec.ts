@@ -6,7 +6,7 @@ async function openServer(page: Page, extra: Record<string, unknown>) {
   await openDesktop(page, { ...base, ...extra });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Beep server", exact: true }).click();
+  await settings.getByRole("button", { name: "Thingy server", exact: true }).click();
   return settings;
 }
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
@@ -17,11 +17,11 @@ test("device controls and sign-out confirmation survive refresh", async ({ page 
   await settings.getByRole("button", { name: "Remove Phone" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_device" && call.args.id === "two"))).toBe(true);
   await settings.getByRole("button", { name: "Sign out…" }).click();
-  await expect(settings.getByText("Sign out of Beep server?")).toBeVisible();
+  await expect(settings.getByText("Sign out of Thingy server?")).toBeVisible();
   const reads = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length);
   await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length)).toBeGreaterThan(reads);
-  await expect(settings.getByText("Sign out of Beep server?")).toBeVisible();
+  await expect(settings.getByText("Sign out of Thingy server?")).toBeVisible();
   await settings.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "sign_out"))).toBe(true);
 });

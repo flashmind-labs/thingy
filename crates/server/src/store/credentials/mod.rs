@@ -14,10 +14,10 @@ use crate::{
     protocol::{AgentAccount, ApiProvider, CredentialKind},
 };
 use anyhow::{Result, bail};
-use beep_projects::credentials::Slot;
 use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use sqlx::{PgConnection, Row};
+use thingy_projects::credentials::Slot;
 use uuid::Uuid;
 
 /// A credential as the apps see it: everything but the secret.

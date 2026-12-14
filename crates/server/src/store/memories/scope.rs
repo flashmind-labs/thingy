@@ -11,14 +11,14 @@ pub enum Scope {
     User,
     /// A beep-node machine by key, so renaming keeps its memories.
     Machine(EndpointId),
-    /// A project, such as a repository, by the name Beep knows it by.
+    /// A project, such as a repository, by the name Thingy knows it by.
     Project(String),
     /// One of the user's accounts, by app, such as `github`.
     Account(String),
 }
 
 impl Scope {
-    /// A project scope, its name trimmed and lowercased so "Beep" and "beep" are one.
+    /// A project scope, its name trimmed and lowercased so "Thingy" and "thingy" are one.
     pub fn project(name: &str) -> Result<Self> {
         Ok(Self::Project(scope_name(name)?))
     }

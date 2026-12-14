@@ -38,16 +38,16 @@ fn a_long_notice_still_fits_a_push() {
     assert!(push.payload.to_string().len() <= 4096);
 }
 
-/// Checks a real key against Apple, named by the `BEEP_APNS_*` env vars.
+/// Checks a real key against Apple, named by the `THINGY_APNS_*` env vars.
 #[tokio::test]
 #[ignore = "talks to Apple"]
 async fn apple_takes_the_key() {
     let var = |name| std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
     let apns = Apns::new(&ApnsConfig {
-        key_file: var("BEEP_APNS_KEY_FILE").into(),
-        key_id: var("BEEP_APNS_KEY_ID"),
-        team_id: var("BEEP_APNS_TEAM_ID"),
-        topic: var("BEEP_APNS_TOPIC"),
+        key_file: var("THINGY_APNS_KEY_FILE").into(),
+        key_id: var("THINGY_APNS_KEY_ID"),
+        team_id: var("THINGY_APNS_TEAM_ID"),
+        topic: var("THINGY_APNS_TOPIC"),
     })
     .unwrap();
     let token = "00".repeat(32);

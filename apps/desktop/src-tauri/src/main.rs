@@ -1,5 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn main() {
-    beep_desktop_lib::run();
+    thingy_desktop_lib::run();
 }

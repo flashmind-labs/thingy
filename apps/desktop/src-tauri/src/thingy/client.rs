@@ -1,20 +1,12 @@
-//! `Beep`: the server's client, made once and reached over HTTPS or iroh
+//! `Thingy`: the server's client, made once and reached over HTTPS or iroh
 //! when a call needs it, its events stream while linked, and the state saved between
 //! launches.
 
 use crate::{
-    beep::identity::{Identity, secret_key},
-    beep::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
-    beep::sync::Chats,
     error::{DesktopError, Result, known},
-};
-use beep_proto::{
-    AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform, RemoveDevice,
-    SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe,
-    Transcription,
-    client::{Client, Replies, Uplink, refusal},
-    follow::{Follow, OnEvent},
-    http::Refusal,
+    thingy::identity::{Identity, secret_key},
+    thingy::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
+    thingy::sync::Chats,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
@@ -25,6 +17,14 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
+};
+use thingy_proto::{
+    AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform, RemoveDevice,
+    SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe,
+    Transcription,
+    client::{Client, Replies, Uplink, refusal},
+    follow::{Follow, OnEvent},
+    http::Refusal,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -44,16 +44,16 @@ const MAX_LIVE_CHATS: usize = 200;
 
 /// The variable that names the server: a URL, or `iroh:<endpoint id>` for
 /// one reached by its iroh endpoint (see `ServerAddress`).
-const SERVER_VARIABLE: &str = "BEEP_SERVER_URL";
+const SERVER_VARIABLE: &str = "THINGY_SERVER_URL";
 const LOCAL_SERVER: &str = "http://127.0.0.1:47122";
 
-/// Where the server answers: `BEEP_SERVER_URL` as the app was started with
+/// Where the server answers: `THINGY_SERVER_URL` as the app was started with
 /// it, so a built app is pointed at a server without building it again, else
 /// as it was built, else a server on this Mac.
 fn server_url() -> String {
     chosen_server(
         env::var(SERVER_VARIABLE).ok(),
-        option_env!("BEEP_SERVER_URL"),
+        option_env!("THINGY_SERVER_URL"),
     )
 }
 
@@ -64,7 +64,7 @@ fn chosen_server(started_with: Option<String>, built_with: Option<&str>) -> Stri
         .unwrap_or_else(|| built_with.unwrap_or(LOCAL_SERVER).to_owned())
 }
 
-pub struct Beep {
+pub struct Thingy {
     /// The server's client, if this app has a server.
     server: Option<Arc<Client>>,
     pub(super) identity: Identity,
@@ -84,7 +84,7 @@ pub struct Beep {
     chats: Chats,
 }
 
-impl Beep {
+impl Thingy {
     /// The app, with the server at its address or none.
     /// Reaches nothing: a call reaches the server when it needs it.
     pub fn start(
@@ -586,5 +586,5 @@ async fn connect_in_time<T>(
 }
 
 #[cfg(test)]
-#[path = "../tests/beep_client.rs"]
+#[path = "../tests/thingy_client.rs"]
 mod tests;

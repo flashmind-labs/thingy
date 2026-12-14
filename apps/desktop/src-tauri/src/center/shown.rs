@@ -3,7 +3,7 @@
 //! points: `remember_for`, `on_screen`.
 
 use super::window::is_center;
-use crate::beep::Beep;
+use crate::thingy::Thingy;
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -11,7 +11,7 @@ use std::{
 use tauri::{Manager, Runtime, WebviewWindow};
 
 /// Which webview a chat command came from. Each keeps its own current chat:
-/// the bar's lives in `Beep`, the window's in `Shown`.
+/// the bar's lives in `Thingy`, the window's in `Shown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holder {
     Bar,
@@ -98,13 +98,13 @@ trait Current {
     fn set_group(&self, group: Option<String>);
 }
 
-impl Current for Beep {
+impl Current for Thingy {
     fn set_session(&self, session: Option<String>) {
-        Beep::set_session(self, session);
+        Thingy::set_session(self, session);
     }
 
     fn set_group(&self, group: Option<String>) {
-        Beep::set_group(self, group);
+        Thingy::set_group(self, group);
     }
 }
 
@@ -126,10 +126,10 @@ impl Current for ShownIn<'_> {
 /// keeps no such chat, so a group it opens replaces its session.
 /// The holder is the webview a command came from, with that window's entry
 /// in `Shown` from the app's state.
-pub(crate) fn remember_for<R: Runtime>(window: &WebviewWindow<R>, beep: &Beep, chat: Chat) {
+pub(crate) fn remember_for<R: Runtime>(window: &WebviewWindow<R>, thingy: &Thingy, chat: Chat) {
     let shown = window.state::<Shown>();
     let label = window.label();
-    remember_in(holder(label), beep, &shown.window(label), chat);
+    remember_in(holder(label), thingy, &shown.window(label), chat);
 }
 
 fn remember_in(holder: Holder, bar: &impl Current, shown: &ShownIn<'_>, chat: Chat) {

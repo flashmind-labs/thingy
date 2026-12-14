@@ -1,11 +1,11 @@
 //! Replays made-up group chats through Jev's two group questions and prints every wrong answer.
 //! Calls OpenRouter, so it is ignored by default:
 //!
-//! `OPENROUTER_KEY=... cargo test -p beep-server group_eval -- --ignored --nocapture`
+//! `OPENROUTER_KEY=... cargo test -p thingy-server group_eval -- --ignored --nocapture`
 
 use super::{
     CALL_CRITERIA, CALL_QUESTION, CALL_THRESHOLD, MEMORY_CRITERIA, MEMORY_QUESTION, call_state,
-    mentions_beep,
+    mentions_thingy,
 };
 use crate::{
     agent::decision::DecisionTool,
@@ -21,16 +21,16 @@ use uuid::Uuid;
 /// A chat and what should happen after its last message.
 struct Case {
     name: &'static str,
-    /// `(author, text)`, oldest first; "Beep" is Beep.
+    /// `(author, text)`, oldest first; "Thingy" is Thingy.
     chat: &'static [(&'static str, &'static str)],
-    /// Whether Beep should answer the last message unmentioned (an @beep always answers).
+    /// Whether Thingy should answer the last message unmentioned (an @thingy always answers).
     answer: bool,
     /// Whether the last message teaches something lasting about a member.
     learn: bool,
 }
 
 const CASES: &[Case] = &[
-    // Questions the group puts to the air that Beep can answer.
+    // Questions the group puts to the air that Thingy can answer.
     Case {
         name: "where to eat",
         chat: &[
@@ -71,29 +71,29 @@ const CASES: &[Case] = &[
         learn: true,
     },
     Case {
-        name: "constraint on Beep",
+        name: "constraint on Thingy",
         chat: &[
-            ("Dani", "Que comemos? @beep"),
-            ("Beep", "Probad el ramen de Ichiran, abre hasta tarde."),
+            ("Dani", "Que comemos? @thingy"),
+            ("Thingy", "Probad el ramen de Ichiran, abre hasta tarde."),
             ("Sam", "Ramen no, Ana no puede tomar soja"),
         ],
         answer: true,
         learn: true,
     },
     Case {
-        name: "objection to Beep",
+        name: "objection to Thingy",
         chat: &[
-            ("Beep", "Take the Shinkansen at 7:03 to Kyoto."),
+            ("Thingy", "Take the Shinkansen at 7:03 to Kyoto."),
             ("Dani", "Too early, we're out late tonight"),
         ],
         answer: true,
         learn: false,
     },
     Case {
-        name: "follow-up to Beep",
+        name: "follow-up to Thingy",
         chat: &[
             (
-                "Beep",
+                "Thingy",
                 "Omoide Yokocho has small yakitori stalls with salt-only skewers.",
             ),
             ("Ana", "Do they take cards?"),
@@ -132,7 +132,7 @@ const CASES: &[Case] = &[
     Case {
         name: "cat noise",
         chat: &[
-            ("Beep", "Try the yakitori at Omoide Yokocho."),
+            ("Thingy", "Try the yakitori at Omoide Yokocho."),
             ("Ana", "Miau"),
         ],
         answer: false,
@@ -174,7 +174,7 @@ const CASES: &[Case] = &[
     Case {
         name: "thanks",
         chat: &[
-            ("Beep", "The museum is closed on Tuesdays, go Wednesday."),
+            ("Thingy", "The museum is closed on Tuesdays, go Wednesday."),
             ("Sam", "Thanks!"),
         ],
         answer: false,
@@ -254,10 +254,10 @@ const CASES: &[Case] = &[
         learn: false,
     },
     Case {
-        name: "Beep's suggestion",
+        name: "Thingy's suggestion",
         chat: &[
-            ("Dani", "Ideas? @beep"),
-            ("Beep", "Go to teamLab Planets, book ahead."),
+            ("Dani", "Ideas? @thingy"),
+            ("Thingy", "Go to teamLab Planets, book ahead."),
         ],
         answer: false,
         learn: false,
@@ -276,18 +276,18 @@ const CASES: &[Case] = &[
         learn: false,
     },
     Case {
-        name: "laugh at Beep",
+        name: "laugh at Thingy",
         chat: &[
-            ("Beep", "Kyoto has over 1,600 temples."),
+            ("Thingy", "Kyoto has over 1,600 temples."),
             ("Dani", "jajaja"),
         ],
         answer: false,
         learn: false,
     },
     Case {
-        name: "members discuss Beep's idea",
+        name: "members discuss Thingy's idea",
         chat: &[
-            ("Beep", "Try teamLab Planets, book ahead."),
+            ("Thingy", "Try teamLab Planets, book ahead."),
             ("Ana", "Dani te mola?"),
             ("Dani", "Sí, pero mejor el domingo"),
         ],
@@ -339,9 +339,9 @@ const CASES: &[Case] = &[
         learn: false,
     },
     Case {
-        name: "complaint to Beep",
+        name: "complaint to Thingy",
         chat: &[
-            ("Beep", "Ichiran is open until 6am."),
+            ("Thingy", "Ichiran is open until 6am."),
             ("Ana", "It was closed, we walked for nothing"),
         ],
         answer: true,
@@ -392,13 +392,16 @@ const CASES: &[Case] = &[
     // Mentions always answer; only learning is scored.
     Case {
         name: "mention with fact",
-        chat: &[("Ana", "@beep I can't eat gluten, where can we have lunch?")],
+        chat: &[(
+            "Ana",
+            "@thingy I can't eat gluten, where can we have lunch?",
+        )],
         answer: true,
         learn: true,
     },
     Case {
         name: "bare mention",
-        chat: &[("Dani", "Recuérdanoslo"), ("Dani", "@beep")],
+        chat: &[("Dani", "Recuérdanoslo"), ("Dani", "@thingy")],
         answer: true,
         learn: false,
     },
@@ -409,7 +412,7 @@ fn joined(chat: &[(&str, &str)]) -> JoinedGroup {
     let mut names: Vec<&str> = chat
         .iter()
         .map(|(a, _)| *a)
-        .filter(|a| *a != "Beep")
+        .filter(|a| *a != "Thingy")
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -439,7 +442,7 @@ fn history(chat: &[(&str, &str)]) -> Vec<MessageRow> {
         .zip(1..)
         .map(|((author, text), id)| MessageRow {
             id,
-            author_id: (*author != "Beep").then(|| author.to_lowercase()),
+            author_id: (*author != "Thingy").then(|| author.to_lowercase()),
             author_name: (*author).into(),
             content: (*text).into(),
             sent_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -457,7 +460,7 @@ async fn group_eval() -> Result<()> {
         .map(|case| async move {
             let state = call_state(&joined(case.chat), &history(case.chat));
             let last = case.chat.last().map(|(_, t)| *t).unwrap_or_default();
-            let call = if mentions_beep(last) {
+            let call = if mentions_thingy(last) {
                 None
             } else {
                 Some(
@@ -491,7 +494,7 @@ async fn group_eval() -> Result<()> {
                 wrong += 1;
                 format!("!answer error {e:#}")
             }
-            None => " answer @beep".into(),
+            None => " answer @thingy".into(),
         };
         judged += 1;
         let learn = match learn {

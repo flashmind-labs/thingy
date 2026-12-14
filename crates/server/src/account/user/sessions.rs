@@ -139,7 +139,7 @@ impl User {
         Ok(pinned)
     }
 
-    /// Keeps a file Beep sends in `session_id` and returns its id.
+    /// Keeps a file Thingy sends in `session_id` and returns its id.
     pub(crate) async fn save_file(
         &self,
         chat: Uuid,

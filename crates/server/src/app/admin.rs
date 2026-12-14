@@ -1,4 +1,4 @@
-//! Admin commands over a local Unix socket (`beep-admin`): one command line in, reply lines out.
+//! Admin commands over a local Unix socket (`thingy-admin`): one command line in, reply lines out.
 //!
 //! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `split-memories USER_ID`
 //! reviews one user's memories in batches.

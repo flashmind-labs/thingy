@@ -1,4 +1,4 @@
-//! Files kept for a chat: ones Beep sent (until deletion or `FILE_KEEP`) and ones users sent (as long as their message).
+//! Files kept for a chat: ones Thingy sent (until deletion or `FILE_KEEP`) and ones users sent (as long as their message).
 
 use super::{
     Store,

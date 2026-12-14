@@ -28,8 +28,8 @@ fn table() -> Vec<(String, String)> {
         t("g AIzaabcdefghijklmnopqrstuvwxyz012345678", "g [redacted]"),
         t(&format!("jwt {JWT}"), "jwt [redacted]"),
         t(PEM_IN, "[redacted]"),
-        t("join beepjoin2abcdefghijklmnop", "join [redacted]"),
-        t("join beepjoinabcdefghijklmnop", "join [redacted]"),
+        t("join thingyjoin2abcdefghijklmnop", "join [redacted]"),
+        t("join thingyjoinabcdefghijklmnop", "join [redacted]"),
         t(
             "Creds { token: Some(\"opaque-value-123\") }",
             "Creds { token: Some(\"[redacted]\") }",

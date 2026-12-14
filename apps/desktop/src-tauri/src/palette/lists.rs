@@ -5,17 +5,17 @@
 
 use super::index::build_index;
 use crate::{
-    beep::{Beep, state::LinkState},
     center::view_cache::{View, ViewCache, cache_view},
     error::section,
+    thingy::{Thingy, state::LinkState},
 };
-use beep_proto::{Cron, ListCrons, ListMemories, Memory, Session};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response};
+use thingy_proto::{Cron, ListCrons, ListMemories, Memory, Session};
 use tokio::{join, select, sync::Notify, time::sleep};
 
 /// Tells the windows to read the index again.
@@ -69,7 +69,7 @@ impl PaletteCache {
             }
             None => PaletteLists::default(),
         };
-        lists.without_subscription = !crate::beep::SERVER_ENABLED;
+        lists.without_subscription = !crate::thingy::SERVER_ENABLED;
         let index = index_json(&lists)?;
         Ok(Self {
             held: Mutex::new(Held { lists, index }),
@@ -133,17 +133,17 @@ pub fn center_palette_refresh(cache: State<'_, PaletteCache>) {
 }
 
 /// Keeps the index current for the app's life.
-pub(crate) async fn follow(app: AppHandle, beep: Arc<Beep>) {
-    join!(follow_lists(&app, &beep), follow_chats(&app, &beep));
+pub(crate) async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
+    join!(follow_lists(&app, &thingy), follow_chats(&app, &thingy));
 }
 
-async fn follow_lists(app: &AppHandle, beep: &Arc<Beep>) {
+async fn follow_lists(app: &AppHandle, thingy: &Arc<Thingy>) {
     let cache = app.state::<PaletteCache>();
 
     loop {
-        let without = beep.link_state() != LinkState::Linked;
+        let without = thingy.link_state() != LinkState::Linked;
         cache.update(app, |lists| lists.without_subscription = without);
-        read_server_lists(app, beep).await;
+        read_server_lists(app, thingy).await;
         sleep(READ_GAP).await;
         select! {
             () = sleep(READ_EVERY) => {}
@@ -152,19 +152,19 @@ async fn follow_lists(app: &AppHandle, beep: &Arc<Beep>) {
     }
 }
 
-async fn follow_chats(app: &AppHandle, beep: &Arc<Beep>) {
+async fn follow_chats(app: &AppHandle, thingy: &Arc<Thingy>) {
     let cache = app.state::<PaletteCache>();
 
     loop {
         // Walks every chat's messages, so off the async workers.
-        let reader = Arc::clone(beep);
+        let reader = Arc::clone(thingy);
         let copy = tauri::async_runtime::spawn_blocking(move || reader.chats().sessions()).await;
         let chats = match copy {
             // The chats are the assistant's: none without a subscription.
-            Ok(_) if beep.link_state() != LinkState::Linked => Some(Vec::new()),
+            Ok(_) if thingy.link_state() != LinkState::Linked => Some(Vec::new()),
             Ok(Some(chats)) => Some(chats),
-            Ok(None) if beep.link_state() == LinkState::Linked => {
-                section("chats", beep.sessions().await)
+            Ok(None) if thingy.link_state() == LinkState::Linked => {
+                section("chats", thingy.sessions().await)
             }
             Ok(None) => None,
             Err(e) => {
@@ -180,12 +180,12 @@ async fn follow_chats(app: &AppHandle, beep: &Arc<Beep>) {
     }
 }
 
-async fn read_server_lists(app: &AppHandle, beep: &Beep) {
-    if beep.link_state() != LinkState::Linked {
+async fn read_server_lists(app: &AppHandle, thingy: &Thingy) {
+    if thingy.link_state() != LinkState::Linked {
         return;
     }
 
-    let (memories, routines) = join!(beep.call(ListMemories {}), beep.call(ListCrons {}));
+    let (memories, routines) = join!(thingy.call(ListMemories {}), thingy.call(ListCrons {}));
     let memories = section("memories", memories);
     let routines = section("routines", routines);
     app.state::<PaletteCache>().update(app, |lists| {

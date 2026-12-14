@@ -1,4 +1,4 @@
-//! The apps Beep can use: connecting them, and what Beep may do in each.
+//! The apps Thingy can use: connecting them, and what Thingy may do in each.
 //!
 //! Composio apps sign in on a web page the server hands out, and the bar
 //! looks again until the app shows as connected. Fastmail only redirects to
@@ -6,21 +6,14 @@
 //! passes it to the server, which keeps the tokens.
 //!
 //! MCP servers the user adds by URL sign in through the web page at
-//! `mcp_callback_url()`, which hands the code to `beep://oauth`; `open_link`
+//! `mcp_callback_url()`, which hands the code to `thingy://oauth`; `open_link`
 //! passes it on to the server.
 
 use crate::{
     bar,
     bar::app::open_url,
-    beep::{Beep, Service},
     error::{DesktopError, Result},
-};
-use beep_proto::{
-    AddAppAccount, AddMcpServer, AppAccount, AppIntegration, AppKind, AppPermissions, ConnectApp,
-    ConnectLink, ConnectMcpServer, DisconnectApp, FinishAppAuth, FinishMcpAuth, GetAppPermissions,
-    ListAppAccounts, ListApps, ListMcpServers, ListMcpTools, McpCallback, McpConnect, McpServer,
-    McpTools, PermissionLevel, RemoveAppAccount, RemoveMcpServer, SetAppPermissions, SetMcpTool,
-    StartAppAuth, mcp_callback,
+    thingy::{Service, Thingy},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,6 +21,13 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+use thingy_proto::{
+    AddAppAccount, AddMcpServer, AppAccount, AppIntegration, AppKind, AppPermissions, ConnectApp,
+    ConnectLink, ConnectMcpServer, DisconnectApp, FinishAppAuth, FinishMcpAuth, GetAppPermissions,
+    ListAppAccounts, ListApps, ListMcpServers, ListMcpTools, McpCallback, McpConnect, McpServer,
+    McpTools, PermissionLevel, RemoveAppAccount, RemoveMcpServer, SetAppPermissions, SetMcpTool,
+    StartAppAuth, mcp_callback,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -89,7 +89,7 @@ impl From<AppIntegration> for AppView {
     }
 }
 
-/// What Beep may do in one app, as the permissions view shows it.
+/// What Thingy may do in one app, as the permissions view shows it.
 #[derive(Serialize)]
 pub struct PermissionsView {
     /// `ask`, `allow` or `read`.
@@ -138,8 +138,8 @@ impl SignIn {
 }
 
 #[tauri::command]
-pub async fn list_apps(beep: Service<'_>) -> Result<Vec<AppView>> {
-    let apps = beep.call(ListApps {}).await?;
+pub async fn list_apps(thingy: Service<'_>) -> Result<Vec<AppView>> {
+    let apps = thingy.call(ListApps {}).await?;
     Ok(apps.into_iter().map(AppView::from).collect())
 }
 
@@ -149,19 +149,19 @@ pub async fn list_apps(beep: Service<'_>) -> Result<Vec<AppView>> {
 /// of reconnecting the first.
 #[tauri::command]
 pub async fn connect_app(
-    beep: Service<'_>,
+    thingy: Service<'_>,
     sign_in: State<'_, SignIn>,
     slug: String,
     kind: Kind,
     add: Option<bool>,
 ) -> Result<()> {
     if kind == Kind::Composio {
-        let ConnectLink { url } = beep.call(ConnectApp { slug }).await?;
+        let ConnectLink { url } = thingy.call(ConnectApp { slug }).await?;
         return open_url(url);
     }
 
     let task = tokio::spawn(sign_in_here(
-        beep.inner().clone(),
+        thingy.inner().clone(),
         slug,
         add.unwrap_or(false),
     ));
@@ -181,33 +181,33 @@ pub fn cancel_app_sign_in(sign_in: State<'_, SignIn>) {
 }
 
 #[tauri::command]
-pub async fn disconnect_app(beep: Service<'_>, slug: String) -> Result<()> {
-    beep.call(DisconnectApp { slug }).await
+pub async fn disconnect_app(thingy: Service<'_>, slug: String) -> Result<()> {
+    thingy.call(DisconnectApp { slug }).await
 }
 
 /// The accounts of an app that connects several, such as Fastmail, the
 /// agent's default first.
 #[tauri::command]
-pub async fn list_app_accounts(beep: Service<'_>, slug: String) -> Result<Vec<AppAccount>> {
-    beep.call(ListAppAccounts { slug }).await
+pub async fn list_app_accounts(thingy: Service<'_>, slug: String) -> Result<Vec<AppAccount>> {
+    thingy.call(ListAppAccounts { slug }).await
 }
 
 /// Disconnects one account of `slug`, by `AppAccount::id`.
 #[tauri::command]
-pub async fn remove_app_account(beep: Service<'_>, slug: String, id: String) -> Result<()> {
-    beep.call(RemoveAppAccount { slug, id }).await
+pub async fn remove_app_account(thingy: Service<'_>, slug: String, id: String) -> Result<()> {
+    thingy.call(RemoveAppAccount { slug, id }).await
 }
 
 #[tauri::command]
-pub async fn app_permissions(beep: Service<'_>, slug: String) -> Result<PermissionsView> {
-    Ok(beep.call(GetAppPermissions { slug }).await?.into())
+pub async fn app_permissions(thingy: Service<'_>, slug: String) -> Result<PermissionsView> {
+    Ok(thingy.call(GetAppPermissions { slug }).await?.into())
 }
 
 /// `level` is `ask`, `allow` or `read`; `allowed` names the actions that
 /// skip asking under `ask`.
 #[tauri::command]
 pub async fn set_app_permissions(
-    beep: Service<'_>,
+    thingy: Service<'_>,
     slug: String,
     level: String,
     allowed: Vec<String>,
@@ -215,52 +215,53 @@ pub async fn set_app_permissions(
     let level = level
         .parse::<PermissionLevel>()
         .map_err(|_| DesktopError::BadRequest(format!("no permission level {level}")))?;
-    beep.call(SetAppPermissions {
-        slug,
-        level,
-        allowed,
-    })
-    .await
+    thingy
+        .call(SetAppPermissions {
+            slug,
+            level,
+            allowed,
+        })
+        .await
 }
 
 #[tauri::command]
-pub async fn list_mcp_servers(beep: Service<'_>) -> Result<Vec<McpServer>> {
-    beep.call(ListMcpServers {}).await
+pub async fn list_mcp_servers(thingy: Service<'_>) -> Result<Vec<McpServer>> {
+    thingy.call(ListMcpServers {}).await
 }
 
 /// Adds a server by its URL. One that needs a sign-in opens it in the
 /// browser and comes back not connected yet; the link back finishes it.
 #[tauri::command]
-pub async fn add_mcp_server(beep: Service<'_>, name: String, url: String) -> Result<McpServer> {
-    open_sign_in(beep.call(AddMcpServer { name, url }).await?)
+pub async fn add_mcp_server(thingy: Service<'_>, name: String, url: String) -> Result<McpServer> {
+    open_sign_in(thingy.call(AddMcpServer { name, url }).await?)
 }
 
 /// Connects server `id` again, signing in again when it has to.
 #[tauri::command]
-pub async fn connect_mcp_server(beep: Service<'_>, id: String) -> Result<McpServer> {
-    open_sign_in(beep.call(ConnectMcpServer { id }).await?)
+pub async fn connect_mcp_server(thingy: Service<'_>, id: String) -> Result<McpServer> {
+    open_sign_in(thingy.call(ConnectMcpServer { id }).await?)
 }
 
-/// Every tool server `id` lists, and which of them Beep uses.
+/// Every tool server `id` lists, and which of them Thingy uses.
 #[tauri::command]
-pub async fn list_mcp_tools(beep: Service<'_>, id: String) -> Result<McpTools> {
-    beep.call(ListMcpTools { id }).await
+pub async fn list_mcp_tools(thingy: Service<'_>, id: String) -> Result<McpTools> {
+    thingy.call(ListMcpTools { id }).await
 }
 
-/// Turns one tool of server `id` on or off for Beep.
+/// Turns one tool of server `id` on or off for Thingy.
 #[tauri::command]
 pub async fn set_mcp_tool(
-    beep: Service<'_>,
+    thingy: Service<'_>,
     id: String,
     tool: String,
     enabled: bool,
 ) -> Result<McpTools> {
-    beep.call(SetMcpTool { id, tool, enabled }).await
+    thingy.call(SetMcpTool { id, tool, enabled }).await
 }
 
 #[tauri::command]
-pub async fn remove_mcp_server(beep: Service<'_>, id: String) -> Result<()> {
-    beep.call(RemoveMcpServer { id }).await
+pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
+    thingy.call(RemoveMcpServer { id }).await
 }
 
 fn open_sign_in(connect: McpConnect) -> Result<McpServer> {
@@ -271,15 +272,15 @@ fn open_sign_in(connect: McpConnect) -> Result<McpServer> {
     Ok(connect.server)
 }
 
-/// Takes a `beep://` link macOS opened Beep with. An MCP sign-in goes to
+/// Takes a `thingy://` link macOS opened Thingy with. An MCP sign-in goes to
 /// the server, then Apps opens and the bar hears `mcp-signed-in` with
 /// `null`, or why it failed.
 pub fn open_link(app: &AppHandle, url: &str) {
-    if url.starts_with("beep://login") {
-        return crate::beep::login::open_link(app, url);
+    if url.starts_with("thingy://login") {
+        return crate::thingy::login::open_link(app, url);
     }
 
-    if !url.starts_with("beep://oauth") {
+    if !url.starts_with("thingy://oauth") {
         return;
     }
 
@@ -295,8 +296,8 @@ pub fn open_link(app: &AppHandle, url: &str) {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let beep = app.state::<Arc<Beep>>().inner().clone();
-        let finished = beep
+        let thingy = app.state::<Arc<Thingy>>().inner().clone();
+        let finished = thingy
             .call(FinishMcpAuth {
                 code,
                 state,
@@ -325,24 +326,26 @@ enum Redirect {
 
 /// Listens on a loopback port, starts the sign-in with it and passes the
 /// code that comes back to the server. `add` signs in another account.
-async fn sign_in_here(beep: Arc<Beep>, slug: String, add: bool) -> Result<()> {
+async fn sign_in_here(thingy: Arc<Thingy>, slug: String, add: bool) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(anyhow::Error::from)?;
     let port = listener.local_addr().map_err(anyhow::Error::from)?.port();
     let redirect_uri = format!("http://localhost:{port}/callback");
     let ConnectLink { url } = if add {
-        beep.call(AddAppAccount {
-            slug: slug.clone(),
-            redirect_uri,
-        })
-        .await?
+        thingy
+            .call(AddAppAccount {
+                slug: slug.clone(),
+                redirect_uri,
+            })
+            .await?
     } else {
-        beep.call(StartAppAuth {
-            slug: slug.clone(),
-            redirect_uri,
-        })
-        .await?
+        thingy
+            .call(StartAppAuth {
+                slug: slug.clone(),
+                redirect_uri,
+            })
+            .await?
     };
     open_url(url)?;
     timeout(SIGN_IN_TIMEOUT, async {
@@ -359,7 +362,7 @@ async fn sign_in_here(beep: Arc<Beep>, slug: String, add: bool) -> Result<()> {
                     reply(
                         &mut stream,
                         400,
-                        "Sign-in was cancelled. You can close this tab and try again in Beep.",
+                        "Sign-in was cancelled. You can close this tab and try again in Thingy.",
                     )
                     .await;
                     return Err(DesktopError::BadRequest(why));
@@ -369,7 +372,7 @@ async fn sign_in_here(beep: Arc<Beep>, slug: String, add: bool) -> Result<()> {
                     state,
                     issuer,
                 } => {
-                    let finished = beep
+                    let finished = thingy
                         .call(FinishAppAuth {
                             slug,
                             code,
@@ -378,10 +381,10 @@ async fn sign_in_here(beep: Arc<Beep>, slug: String, add: bool) -> Result<()> {
                         })
                         .await;
                     let (status, text) = match finished {
-                        Ok(()) => (200, "Connected. You can go back to Beep."),
+                        Ok(()) => (200, "Connected. You can go back to Thingy."),
                         Err(_) => (
                             500,
-                            "Beep could not finish connecting. Go back to Beep and try again.",
+                            "Thingy could not finish connecting. Go back to Thingy and try again.",
                         ),
                     };
                     reply(&mut stream, status, text).await;
@@ -452,7 +455,7 @@ async fn reply(stream: &mut TcpStream, status: u16, text: &str) {
         _ => "Internal Server Error",
     };
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Beep</title>\
+        "<!doctype html><meta charset=utf-8><title>Thingy</title>\
          <body style=\"font:16px -apple-system,sans-serif;padding:48px\">{text}</body>"
     );
     let response = format!(

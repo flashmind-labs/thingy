@@ -112,7 +112,7 @@ ffi_structs! {
         pub model: Option<String>,
     }
 
-    /// What a session Beep runs has used, as `GetAgentSessionUsage` gives it.
+    /// What a session Thingy runs has used, as `GetAgentSessionUsage` gives it.
     #[derive(Default)]
     pub struct AgentSessionUsage {
         /// How full its context window is, as the agent last said; `None`
@@ -128,7 +128,7 @@ ffi_structs! {
         pub credits: Vec<ProviderCredits>,
     }
 
-    /// The modes a session Beep runs can be switched between, as
+    /// The modes a session Thingy runs can be switched between, as
     /// `GetAgentSessionModes` gives them. Empty from a node too old to say.
     #[derive(Default)]
     pub struct AgentSessionModes {
@@ -140,7 +140,7 @@ ffi_structs! {
         pub plan: Option<String>,
     }
 
-    /// The commands a session Beep runs has in the background, as
+    /// The commands a session Thingy runs has in the background, as
     /// `GetAgentSessionTasks` gives them. Empty from a node too old to say.
     #[derive(Default)]
     pub struct AgentSessionTasks {
@@ -372,7 +372,7 @@ ffi_structs! {
         pub doing: Option<String>,
         pub started_at: SystemTime,
         pub last_activity: SystemTime,
-        /// Started outside Beep, such as Claude Code in a terminal.
+        /// Started outside Thingy, such as Claude Code in a terminal.
         pub external: bool,
         /// What it waits on an answer to; never set for an external session.
         pub question: Option<AgentQuestion>,

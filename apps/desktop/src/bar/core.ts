@@ -29,7 +29,7 @@ export interface ChatRow {
   pinned: boolean;
   updated_at: number;
   snippet?: string;
-  /// Beep is typing in the group.
+  /// Thingy is typing in the group.
   typing?: boolean;
 }
 

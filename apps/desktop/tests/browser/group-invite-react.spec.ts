@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const group = { id: "group", name: "Example group", members: [], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
+const group = { id: "group", name: "Example group", members: [], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
 const invite = { code: "ABC123", url: "https://example.test/invite", qr_svg: '<svg aria-label="Invite code"></svg>' };
 
 test("group invite loads, copies and resets its code", async ({ page }) => {

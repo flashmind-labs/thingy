@@ -38,9 +38,9 @@ pub struct UpdateEvent {
 /// What a new update chat starts with.
 pub(crate) struct UpdateChatSeed<'a> {
     pub(crate) title: &'a str,
-    /// What the agent reads, ending in Beep's message.
+    /// What the agent reads, ending in Thingy's message.
     pub(crate) conversation: &'a Conversation,
-    /// Beep's message, the one message the apps show.
+    /// Thingy's message, the one message the apps show.
     pub(crate) message: &'a str,
 }
 
@@ -141,7 +141,7 @@ impl Store {
             .bind(serde_json::to_string(seed.conversation)?)
             .execute(&mut *tx)
             .await?;
-        // Beep's message stands alone, before any turn, as a routine's
+        // Thingy's message stands alone, before any turn, as a routine's
         // notice does.
         let step = Step {
             sent_at: Utc::now(),

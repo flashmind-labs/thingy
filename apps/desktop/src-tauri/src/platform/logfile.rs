@@ -1,5 +1,5 @@
-//! The app's log, under `~/Library/Logs/Beep`, the place macOS keeps logs
-//! and Console shows them, so a user can send it. Beep's own lines from
+//! The app's log, under `~/Library/Logs/Thingy`, the place macOS keeps logs
+//! and Console shows them, so a user can send it. Thingy's own lines from
 //! debug up, iroh and the networking crates under it only when something
 //! goes wrong. `RUST_LOG` overrides it. `window` reads it back for a
 //! problem report.
@@ -15,10 +15,10 @@ use tracing_appender::{
 };
 use tracing_subscriber::EnvFilter;
 
-const LOG_FILTER: &str = "info,beep_desktop=debug,iroh=warn,noq=warn,n0=warn,\
+const LOG_FILTER: &str = "info,thingy_desktop=debug,iroh=warn,noq=warn,n0=warn,\
                           netwatch=warn,netdev=warn";
-/// The log files are `beep.<date>.log`.
-const PREFIX: &str = "beep";
+/// The log files are `thingy.<date>.log`.
+const PREFIX: &str = "thingy";
 const SUFFIX: &str = "log";
 /// The current daily log and the two previous daily logs.
 const FILES_KEPT: usize = 3;
@@ -28,12 +28,12 @@ const WEBVIEW_CHARS: usize = 4000;
 pub(crate) fn dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Beep/Logs"))
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Thingy/Logs"))
     }
     #[cfg(not(windows))]
     {
         let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join("Library/Logs/Beep"))
+        Some(PathBuf::from(home).join("Library/Logs/Thingy"))
     }
 }
 
@@ -50,7 +50,7 @@ pub fn start() -> Option<WorkerGuard> {
     };
     let (writer, guard) = tracing_appender::non_blocking(file);
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
-    // Also takes the `log` crate's lines, which Beep writes.
+    // Also takes the `log` crate's lines, which Thingy writes.
     if let Err(e) = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)

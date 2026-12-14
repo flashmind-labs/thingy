@@ -1,11 +1,11 @@
 //! Group chats.
 
 ffi_structs! {
-    /// A reminder Beep posts into a group when it is due.
+    /// A reminder Thingy posts into a group when it is due.
     pub struct GroupReminder {
         pub id: String,
         pub label: String,
-        /// What Beep posts.
+        /// What Thingy posts.
         pub message: String,
         /// RFC 3339 for a one-off, else a cron expression in `set_by`'s timezone.
         pub schedule: String,
@@ -18,17 +18,18 @@ ffi_structs! {
     pub struct Group {
         pub id: String,
         pub name: String,
-        /// Oldest first; Beep is not listed.
+        /// Oldest first; Thingy is not listed.
         pub members: Vec<GroupMember>,
         pub last: Option<GroupMessage>,
         /// When the last message came in, in milliseconds since the Unix epoch.
         pub updated_at: i64,
-        /// Beep is writing a reply.
-        pub beep_typing: bool,
+        /// Thingy is writing a reply.
+        #[serde(rename = "beep_typing")]
+        pub thingy_typing: bool,
         /// Pinned to the top of the caller's list.
         #[serde(default)]
         pub pinned: bool,
-        /// Beep may use the caller's apps here when other members ask.
+        /// Thingy may use the caller's apps here when other members ask.
         #[serde(default = "shared_by_default")]
         pub apps_shared: bool,
     }
@@ -55,7 +56,7 @@ ffi_structs! {
         pub messages: Vec<GroupMessage>,
     }
 
-    /// One message in a group. Beep's replies hold text only: its thinking and
+    /// One message in a group. Thingy's replies hold text only: its thinking and
     /// tool calls never reach the group.
     pub struct GroupMessage {
         /// Grows with each message in the group.
@@ -72,7 +73,7 @@ ffi_enum! {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum GroupAuthor {
         0 Member { name: String, you: bool }
-        1 Beep {}
+        1 Thingy {}
     }
 }
 

@@ -10,7 +10,7 @@ interface NavigationProps {
 export function SettingsNavigation(p: NavigationProps) {
   return <><b>Settings</b><div className="dset-pages">{navEntries(p.pages, p.path, p.subs).map(entry => entry.sub
     ? <button className="cc-si sub" key={subKey(entry.sub)} data-sub={subKey(entry.sub)} aria-current={entry.current ? "true" : undefined} onClick={() => { if (entry.sub) p.openSub(entry.sub); }}><span className="tt">{p.subName(entry.sub)}</span></button>
-    : <button className="cc-si" key={entry.page} data-goto={entry.page} aria-current={entry.current ? "true" : undefined} onClick={() => p.openPage(entry.page)}><span className="tt">{p.pageName(entry.page)}</span>{p.count(entry.page) > 0 && <span className="n">{p.count(entry.page)}</span>}</button>)}</div><small className="dset-ver">Beep desktop {p.version}</small></>;
+    : <button className="cc-si" key={entry.page} data-goto={entry.page} aria-current={entry.current ? "true" : undefined} onClick={() => p.openPage(entry.page)}><span className="tt">{p.pageName(entry.page)}</span>{p.count(entry.page) > 0 && <span className="n">{p.count(entry.page)}</span>}</button>)}</div><small className="dset-ver">Thingy desktop {p.version}</small></>;
 }
 export function SettingsBreadcrumb({ path, page, sub, openPage }: { path: SettingsPath; page: string; sub: string | null; openPage(page: SettingsPage): void }) {
   if (sub === null) return <b>{page}</b>;
@@ -23,7 +23,7 @@ export function SettingsShell({ navigation, breadcrumb, children }: { navigation
 }
 
 export function SettingsBarShell({ version, sections, hints }: { version: string; sections: ReactNode; hints: HintViewModel }) {
-  return <><div className="dhead"><span className="tt"><b>Settings</b><small>Beep desktop {version}</small></span></div><div className="dform dformcol">{sections}</div><HintView value={hints} /></>;
+  return <><div className="dhead"><span className="tt"><b>Settings</b><small>Thingy desktop {version}</small></span></div><div className="dform dformcol">{sections}</div><HintView value={hints} /></>;
 }
 
 export function SettingsSection({ page, title, children }: { page: SettingsPage; title: string; children: ReactNode }) {

@@ -65,7 +65,7 @@ pub fn transcript<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) 
                 ..
             } => {
                 if !content.is_empty() {
-                    let _ = write!(text, "\n\nBeep: {content}");
+                    let _ = write!(text, "\n\nThingy: {content}");
                 }
 
                 for call in tool_calls.iter().flatten() {

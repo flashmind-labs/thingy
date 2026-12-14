@@ -22,7 +22,7 @@ import { chatAsk } from "../chat/chat-shell.tsx";
 // Live mode keeps the chat on screen as it always is: turns stream in, it
 // scrolls, and links, cards and the approval card work as usual. A dock takes
 // the field's place: a small orb that follows the microphone while listening
-// and Beep's voice while speaking, one status word, the caption, the hint
+// and Thingy's voice while speaking, one status word, the caption, the hint
 // and the way out. Rust runs the microphone, the server's live transcription
 // and the player; this draws.
 /// What live mode shows (LiveEvent::View).
@@ -31,7 +31,7 @@ export interface LiveView {
   phase: string;
   /// What the user said so far this turn.
   words: string;
-  /// Beep's sentence on screen, and the one before it.
+  /// Thingy's sentence on screen, and the one before it.
   line: string | null;
   prev: string | null;
   /// The tool step running.
@@ -92,7 +92,7 @@ export const LIVE_PTT_KEYS = [["hold ⌥", "reply"], ["tap ⌥", "leave"], ["esc
 export function liveParts(v: LiveView) {
   const mode = v.speaking || (v.phase === "speaking" && v.line) ? "speak" : v.phase === "thinking" ? "think" : "listen";
   const holding = v.phase === "holding";
-  // A voice note is only read out; answering means opening Beep.
+  // A voice note is only read out; answering means opening Thingy.
   const note = !!v.title && mode !== "listen";
   // The reply waits on the approval card in the chat.
   const e = here(), asked = !note && (e?.approval ?? (v.phase === "waiting" && !e?.run && waitingQuestion(S.session)));
@@ -108,13 +108,13 @@ export function liveParts(v: LiveView) {
     : mode === "think" ? (v.step ? `${prev(LV.sent)}${step}` : prev(LV.sent))
     : `${prev(v.prev ?? (v.phase === "thinking" ? LV.sent : ""))}${esc(v.line ?? "")}${v.phase === "thinking" ? step : ""}`;
   const hint = note ? "Tap Option to stop"
-    : waiting ? "Beep goes on once you answer"
+    : waiting ? "Thingy goes on once you answer"
     : v.finishing ? "Sending…"
     : holding ? "Let go of Option to send"
     : mode === "listen" && v.hold_only ? "hold ⌥ to reply · tap ⌥ to leave"
     : mode === "listen" ? (v.pause_sends ? "Pause to send · tap ⌥ to leave" : "Say “send” or “stop” to send · tap ⌥ to leave")
     : mode === "think" ? "Option to skip the spoken answer"
-    : v.phase === "thinking" ? "Beep reads the answer when it is ready · Option to stop"
+    : v.phase === "thinking" ? "Thingy reads the answer when it is ready · Option to stop"
     : "Say “stop” or tap Option to talk";
   const grant = asked && (e?.approval ? e.approval.grant : forRoutine((asked as HeldQuestion).action));
   const keys = note ? [["tap ⌥", "stop"], ["⌥ ⌥", "open the chat"], ["esc", "dismiss"]]
@@ -127,7 +127,7 @@ export function liveParts(v: LiveView) {
     : [["tap ⌥", "interrupt"], ["hold ⌥", "reply"], ["esc", "cancel reply"]];
   // While a reply is written or read out it can be cancelled, on the server too.
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
-  const label = mode === "speak" ? "Stop Beep speaking" : mode === "think" ? "Skip the spoken answer" : "Leave live mode";
+  const label = mode === "speak" ? "Stop Thingy speaking" : mode === "think" ? "Skip the spoken answer" : "Leave live mode";
   return { mode, word, orb, cap, hint, keys, replying, label, title: v.title ? esc(v.title) : "" };
 }
 /// Draws live mode: the live chat with the dock, built once, then only the

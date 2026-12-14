@@ -1,4 +1,4 @@
-//! What the assistant keeps for the user: what Beep remembers about them,
+//! What the assistant keeps for the user: what Thingy remembers about them,
 //! the skills it learns, and crons with the places they can start on.
 
 ffi_structs! {
@@ -31,8 +31,8 @@ ffi_structs! {
 }
 
 ffi_enum! {
-    /// Who a memory came from: the user saying so, Beep picking it up from a
-    /// chat, or Beep reading it in the user's email or Slack.
+    /// Who a memory came from: the user saying so, Thingy picking it up from a
+    /// chat, or Thingy reading it in the user's email or Slack.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[derive(strum::AsRefStr, strum::IntoStaticStr)]
     #[derive(strum::EnumString)]
@@ -49,8 +49,8 @@ ffi_enum! {
 }
 
 ffi_structs! {
-    /// A way of doing something that Beep learned from how the user, or a
-    /// group, asks for it. Beep writes and updates them on its own.
+    /// A way of doing something that Thingy learned from how the user, or a
+    /// group, asks for it. Thingy writes and updates them on its own.
     pub struct Skill {
         pub id: String,
         pub name: String,
@@ -61,15 +61,15 @@ ffi_structs! {
         /// The group it belongs to; both `None` for the user's own.
         pub group_id: Option<String>,
         pub group_name: Option<String>,
-        /// A paused skill stays, but Beep does not use it.
+        /// A paused skill stays, but Thingy does not use it.
         pub enabled: bool,
-        /// How many times Beep used it.
+        /// How many times Thingy used it.
         pub uses: u32,
         /// RFC 3339.
         pub last_used: Option<String>,
         /// RFC 3339 of the last change.
         pub updated_at: String,
-        /// Whether the user changed it last, rather than Beep.
+        /// Whether the user changed it last, rather than Thingy.
         pub edited: bool,
         /// Whether an earlier version is kept for `UndoSkill`.
         pub can_undo: bool,
@@ -86,7 +86,7 @@ ffi_structs! {
 ffi_enum! {
     /// What a memory is about when it is not the user: a machine by its key,
     /// with its name while the machine is known; a project, such as a
-    /// repository, by the name Beep knows it by; or one of the user's
+    /// repository, by the name Thingy knows it by; or one of the user's
     /// accounts by app, such as `github`.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum MemoryScope {

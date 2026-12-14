@@ -69,7 +69,7 @@ pub(crate) fn join_dock<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn join_dock<R: Runtime>(_: &AppHandle<R>) {}
 
-/// Builds the command center window. While it is open Beep sits in the Dock.
+/// Builds the command center window. While it is open Thingy sits in the Dock.
 fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
     join_dock(app);
     let mut builder = crate::navigation::guard(WebviewWindowBuilder::new(
@@ -77,7 +77,7 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
         LABEL,
         WebviewUrl::App("center.html".into()),
     ))
-    .title("Beep")
+    .title("Thingy")
     .resizable(true)
     // Files dragged in from Finder reach the page as HTML drops, as in the bar.
     .disable_drag_drop_handler()
@@ -167,7 +167,7 @@ fn center_open<R: Runtime>(app: &AppHandle<R>, closing: &str) -> bool {
     })
 }
 
-/// The command center is an ordinary window: while it is open Beep sits in
+/// The command center is an ordinary window: while it is open Thingy sits in
 /// the Dock and Cmd-Tab, and goes back to the menu bar once it closes.
 #[cfg(target_os = "macos")]
 pub(crate) fn closed<R: Runtime>(app: &AppHandle<R>, label: &str) {

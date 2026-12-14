@@ -84,9 +84,9 @@ pub struct App {
     runs: AsyncMutex<HashMap<String, Arc<LiveRun>>>,
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
     device_queries: device::DeviceQueries,
-    /// Groups Beep is writing a reply in.
+    /// Groups Thingy is writing a reply in.
     groups_busy: Mutex<HashSet<Uuid>>,
-    /// Actions Beep asked a group member to allow, keyed by query id.
+    /// Actions Thingy asked a group member to allow, keyed by query id.
     group_actions: Mutex<HashMap<String, group_tools::GroupAction>>,
     /// Set once the server starts stopping.
     shutting_down: AtomicBool,

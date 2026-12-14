@@ -39,7 +39,7 @@ def stage(platform: str, source: Path, output: Path) -> None:
             raise ValueError(f"Expected one {suffix} installer, found {len(matches)}")
 
         installer = matches[0]
-        name = f"Beep-{version}-x86_64{suffix}"
+        name = f"Thingy-{version}-x86_64{suffix}"
         shutil.copyfile(installer, files / name)
         with installer.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -55,7 +55,7 @@ def stage(platform: str, source: Path, output: Path) -> None:
             shutil.copyfile(signature_path, files / (name + ".sig"))
             updater = {
                 "signature": signature,
-                "url": f"https://releases.flashmind.com/beep/{platform}/{name}",
+                "url": f"https://releases.flashmind.com/thingy/{platform}/{name}",
             }
 
     (files / f"SHA256SUMS-{platform}").write_text("".join(checksums))

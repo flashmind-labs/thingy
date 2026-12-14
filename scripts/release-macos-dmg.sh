@@ -7,11 +7,11 @@ set -euo pipefail
 : "${APPLE_API_ISSUER_ID:?Set APPLE_API_ISSUER_ID}"
 : "${RUNNER_TEMP:?Run this script through the macOS release workflow}"
 
-app="$CARGO_TARGET_DIR/release/bundle/macos/Beep.app"
+app="$CARGO_TARGET_DIR/release/bundle/macos/Thingy.app"
 arch=$(uname -m)
 output="$PWD/target/macos-release"
 mkdir -p "$output"
-dmg="$output/Beep-$VERSION-$arch.dmg"
+dmg="$output/Thingy-$VERSION-$arch.dmg"
 
 bash scripts/package-macos-dmg.sh "$app" "$dmg"
 codesign --sign 'Developer ID Application' --timestamp "$dmg"
@@ -30,12 +30,12 @@ xcrun stapler validate "$dmg"
 codesign --verify --strict "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
-mount="$RUNNER_TEMP/beep-dmg"
+mount="$RUNNER_TEMP/thingy-dmg"
 hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
 trap 'hdiutil detach "$mount" -quiet' EXIT
-codesign --verify --deep --strict "$mount/Beep.app"
-xcrun stapler validate "$mount/Beep.app"
-spctl --assess --type execute --verbose=2 "$mount/Beep.app"
+codesign --verify --deep --strict "$mount/Thingy.app"
+xcrun stapler validate "$mount/Thingy.app"
+spctl --assess --type execute --verbose=2 "$mount/Thingy.app"
 
 cd "$output"
 shasum -a 256 "${dmg##*/}" > "${dmg##*/}.sha256"

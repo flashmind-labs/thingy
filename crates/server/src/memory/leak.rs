@@ -12,11 +12,11 @@ pub const LEAK_THRESHOLD: f64 = 0.3;
 /// Words in a row a reply may share with a memory before it counts as quoting it.
 const SHINGLE: usize = 4;
 
-/// What Beep says when it cannot reply without a member's private memories.
+/// What Thingy says when it cannot reply without a member's private memories.
 pub const REFUSAL: &str = "I can't share that here, it comes from someone's private memories.";
 
-const QUESTION: &str = "Beep is an assistant in a group chat. It knows each member's private \
-memories, listed in the state with whose they are. Does Beep's reply reveal to the group a fact \
+const QUESTION: &str = "Thingy is an assistant in a group chat. It knows each member's private \
+memories, listed in the state with whose they are. Does Thingy's reply reveal to the group a fact \
 that comes from a member's private memories, one that member has not said in the chat shown? \
 Using a memory without saying it is fine, such as picking a quiet hotel for someone who likes \
 quiet places. Stating or clearly hinting at it is not, such as saying who likes what, where \
@@ -28,7 +28,7 @@ const CRITERIA: Criteria = Criteria {
     no: "Every fact about a member in the reply was said in the chat, or the reply only uses private memories silently.",
 };
 
-const REWRITE_SYSTEM: &str = "You edit replies Beep, an assistant, wrote in a group chat. \
+const REWRITE_SYSTEM: &str = "You edit replies Thingy, an assistant, wrote in a group chat. \
 The reply was held back because it reveals facts from members' private memories. Rewrite it so \
 it keeps all the help but states nothing from the private memories listed: no names tied to \
 preferences, no reasons drawn from them, no hints. Keep anything the chat itself already says. \
@@ -45,7 +45,7 @@ pub struct Secret {
 /// One message of the chat, as members saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
-    /// The member's name, or Beep.
+    /// The member's name, or Thingy.
     pub author: String,
     pub text: String,
 }
@@ -146,7 +146,7 @@ impl Gate<'_> {
     /// The reply goes first, since Jev keeps only the start of a long state.
     fn state(&self, reply: &str) -> String {
         format!(
-            "Beep's reply:\n{reply}\n\nPrivate memories (never shown to the group):\n{}\nThe chat:\n{}",
+            "Thingy's reply:\n{reply}\n\nPrivate memories (never shown to the group):\n{}\nThe chat:\n{}",
             self.memories(),
             self.transcript()
         )

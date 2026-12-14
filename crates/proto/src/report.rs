@@ -12,16 +12,16 @@ pub fn default_server() -> String {
     format!("https://{}", crate::urls::LINK_HOST)
 }
 /// The sender's endpoint id, as `EndpointId` displays it.
-pub const KEY_HEADER: &str = "beep-key";
+pub const KEY_HEADER: &str = "thingy-key";
 /// When it was signed, Unix milliseconds.
-pub const TIME_HEADER: &str = "beep-time";
+pub const TIME_HEADER: &str = "thingy-time";
 /// Hex of the 64 signature bytes over `signed_message`.
-pub const SIGNATURE_HEADER: &str = "beep-signature";
+pub const SIGNATURE_HEADER: &str = "thingy-signature";
 pub const MAX_BODY: usize = 5 * 1024 * 1024;
 /// How far the signing time may be from the server's clock.
 pub const MAX_AGE: Duration = Duration::from_secs(5 * 60);
 
-const DOMAIN: &[u8] = b"beep-report/1\0";
+const DOMAIN: &[u8] = b"thingy-report/1\0";
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 /// What the key signs: the domain, the body's hash and the time.

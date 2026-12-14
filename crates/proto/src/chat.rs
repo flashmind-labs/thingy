@@ -39,7 +39,7 @@ ffi_structs! {
         pub title: String,
         /// Where it came from, such as "Places".
         pub source: String,
-        /// What Beep said, in plain text.
+        /// What Thingy said, in plain text.
         pub text: String,
         pub read: bool,
         pub at: SystemTime,
@@ -139,7 +139,7 @@ ffi_enum! {
 }
 
 ffi_structs! {
-    /// A web page a reply used: one Beep read, or a search result.
+    /// A web page a reply used: one Thingy read, or a search result.
     pub struct WebSource {
         /// An http(s) URL.
         pub url: String,
@@ -208,7 +208,7 @@ ffi_enum! {
 }
 
 ffi_enum! {
-    /// What Beep asks the Mac app to do with the user's files. Paths are
+    /// What Thingy asks the Mac app to do with the user's files. Paths are
     /// absolute or start at `~`, and stay under the home folder. `List`
     /// answers a folder's entries as a JSON list of `name`, `folder`, `size`
     /// and `modified`; `Find` the paths under `folder` whose name contains
@@ -397,7 +397,7 @@ ffi_structs! {
         pub session: Session,
         /// The words around the latest match, cut short with `...`.
         pub snippet: String,
-        /// Whether the user wrote the matching message, rather than Beep.
+        /// Whether the user wrote the matching message, rather than Thingy.
         pub from_user: bool,
     }
 }
@@ -421,7 +421,7 @@ ffi_structs! {
         pub pinned: bool,
         /// A group's members, oldest first; empty for a session.
         pub members: Vec<GroupMember>,
-        /// Beep may use the caller's apps in this group when others ask.
+        /// Thingy may use the caller's apps in this group when others ask.
         pub apps_shared: bool,
     }
 
@@ -451,7 +451,7 @@ ffi_structs! {
 }
 
 ffi_enum! {
-    /// `User` and `Scheduled` open a turn and carry it. `Member` and `Beep`
+    /// `User` and `Scheduled` open a turn and carry it. `Member` and `Thingy`
     /// are group messages; `you` marks the caller's own.
     #[derive(Debug, Clone, PartialEq)]
     pub enum MessageBody {
@@ -461,7 +461,7 @@ ffi_enum! {
         3 Tool { call_id: String, name: String, output: String, success: bool }
         4 Approval { query_id: String, approval: Approval }
         5 Member { name: String, you: bool, content: String, images: Vec<ImageRef> }
-        6 Beep { content: String }
+        6 Thingy { content: String }
     }
 }
 

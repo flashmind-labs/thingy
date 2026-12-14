@@ -10,7 +10,7 @@ import { openInWindow } from "../chat/chat.ts";
 import { renderGroup, renderInvite } from "../chat/groups.ts";
 import { type ChatItem, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
-import { beepViews } from "../settings/subscription.ts";
+import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
 import { openSettings } from "../settings/sheet.ts";
 import { IC } from "../ui/icons.tsx";
@@ -209,11 +209,11 @@ registerSidebarGroup<ChatItem>("chats", {
 
 registerSidebarGroup("views", {
   order: 6,
-  title: "Beep",
+  title: "Thingy",
   onTitle: null,
   action: null,
   empty: null,
-  load: async () => beepViews([
+  load: async () => thingyViews([
     { view: "memories" as const, label: "Memories", svg: IC.mem },
     { view: "routines" as const, label: "Routines", svg: IC.loop },
     { view: "skills" as const, label: "Skills", svg: IC.doc },

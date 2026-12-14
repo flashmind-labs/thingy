@@ -32,7 +32,7 @@ fn skills_runner(h: &Harness) -> Runner {
 #[tokio::test]
 async fn a_finished_chat_becomes_a_skill() {
     let model = Scripted::default().answer(
-            "You keep Beep's skills",
+            "You keep Thingy's skills",
             r#"{"changes":[{"op":"create","name":"Book padel","description":"Booking a padel court","body":"1. Ask for 19:00 at Club Norte."}]}"#,
         );
     let h = Harness::new(model).await;

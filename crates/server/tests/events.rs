@@ -5,7 +5,15 @@
 //! logged, and a failed triage passes on just the urgent-looking events.
 
 use async_trait::async_trait;
-use beep_server::{
+use chrono::{SecondsFormat, Utc};
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
+    StreamEvent,
+};
+use iroh::SecretKey;
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
     agent::subagents::Pool,
@@ -16,14 +24,6 @@ use beep_server::{
     },
     store::{EventState, TestDb},
 };
-use chrono::{SecondsFormat, Utc};
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent,
-};
-use iroh::SecretKey;
-use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::broadcast,
     time::{sleep, timeout},
@@ -100,14 +100,14 @@ fn triage(request: &CompletionRequest) -> CompletionStream {
 
     if batch.contains("review requested") {
         return call(
-            "inform_beep",
+            "inform_thingy",
             json!({"summary": REVIEW_SUMMARY, "why": "A person is waiting.", "urgency": "now", "refs": [id]}),
         );
     }
 
     if batch.contains("Newsletter") {
         return call(
-            "inform_beep",
+            "inform_thingy",
             json!({"summary": "A newsletter came in.", "why": "The user reads it.", "urgency": "later", "refs": [id]}),
         );
     }
@@ -529,7 +529,7 @@ async fn a_notified_wake_is_an_alert_until_the_user_replies() {
     let chat = Uuid::parse_str(&notice.notice.session_id).expect("a session id");
 
     // The alert exists by the time the notice goes out, unread, with what
-    // Beep said.
+    // Thingy said.
     let alerts = alice.alerts().await.unwrap();
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0].chat, chat);

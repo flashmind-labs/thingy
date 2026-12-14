@@ -1,4 +1,4 @@
-//! Files the user hands Beep, shown to the model.
+//! Files the user hands Thingy, shown to the model.
 
 use flashmind::types::ContentPart;
 

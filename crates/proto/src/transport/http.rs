@@ -1,4 +1,4 @@
-//! How the apps reach beep-server: HTTP, behind a proxy such as Cloudflare
+//! How the apps reach thingy-server: HTTP, behind a proxy such as Cloudflare
 //! that holds TLS, or the same HTTP over iroh (`IROH_ALPN`) for a server
 //! with no public address.
 //!
@@ -39,7 +39,7 @@ pub const SERVER_HTTP_PORT: u16 = 47122;
 /// The iroh protocol the server also takes the apps on: each stream of a
 /// connection carries one HTTP/1.1 request and its reply, the same ones as
 /// over TCP. iroh encrypts the connection, so there is no TLS inside it.
-pub const IROH_ALPN: &[u8] = b"beep-app-http/1";
+pub const IROH_ALPN: &[u8] = b"thingy-app-http/1";
 
 pub const PREFIX: &str = "/v1/";
 /// `GET`: `ServerInfo`, with no sign-in.
@@ -50,11 +50,11 @@ pub const SESSION_PATH: &str = "/v1/session";
 pub const EVENTS_PATH: &str = "/v1/events";
 pub const CONTENT_TYPE: &str = "application/msgpack";
 /// Which app sends the request (`Platform`).
-pub const PLATFORM_HEADER: &str = "beep-platform";
+pub const PLATFORM_HEADER: &str = "thingy-platform";
 /// The app's own version, such as "0.1.0 (142)".
-pub const VERSION_HEADER: &str = "beep-version";
+pub const VERSION_HEADER: &str = "thingy-version";
 /// On a 403 for the key itself: `Refusal`.
-pub const REFUSED_HEADER: &str = "beep-refused";
+pub const REFUSED_HEADER: &str = "thingy-refused";
 
 /// How long a `SessionToken` is good for.
 pub const SESSION_TTL: Duration = Duration::from_secs(60 * 60);
@@ -70,7 +70,7 @@ pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 pub const OK: u8 = 0;
 pub const ERR: u8 = 1;
 
-const SESSION_CONTEXT: &[u8] = b"beep-session/1\0";
+const SESSION_CONTEXT: &[u8] = b"thingy-session/1\0";
 
 /// The path of request `op`, such as `/v1/ListSessions`.
 pub fn path(op: Op) -> String {

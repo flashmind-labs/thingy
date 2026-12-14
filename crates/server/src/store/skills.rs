@@ -1,4 +1,4 @@
-//! Skills Beep learned with earlier versions, and each chat's skill review progress.
+//! Skills Thingy learned with earlier versions, and each chat's skill review progress.
 
 use super::Store;
 use crate::account::user::UserKey;
@@ -250,7 +250,7 @@ impl Store {
         Ok((added.rows_affected() == 1).then_some(id))
     }
 
-    /// Changes one of the owner's skills on Beep's behalf.
+    /// Changes one of the owner's skills on Thingy's behalf.
     pub(crate) async fn learn_skill_change(
         &self,
         owner: &SkillOwner,

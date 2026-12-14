@@ -1,5 +1,5 @@
 //! Live voice: live mode in the bar and the orb, push to talk, voice notes
-//! and the notice card. `beep_live::Live` decides; `control` runs its
+//! and the notice card. `thingy_live::Live` decides; `control` runs its
 //! effects, with sound from `audio` and words from the server.
 
 mod approvals;
@@ -19,7 +19,7 @@ mod reply;
 mod session;
 mod transcribe;
 
-use crate::{bar, beep::Beep};
+use crate::{bar, thingy::Thingy};
 use event::LiveEvent;
 use session::State;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
@@ -34,7 +34,7 @@ pub use card::NoticeCard;
 
 pub struct Voice {
     app: AppHandle,
-    beep: Arc<Beep>,
+    thingy: Arc<Thingy>,
     state: Mutex<State>,
     /// Counts live sessions.
     lives: AtomicU64,
@@ -43,10 +43,10 @@ pub struct Voice {
 }
 
 impl Voice {
-    pub fn new(app: AppHandle, beep: Arc<Beep>) -> Arc<Self> {
+    pub fn new(app: AppHandle, thingy: Arc<Thingy>) -> Arc<Self> {
         Arc::new(Self {
             app,
-            beep,
+            thingy,
             state: Mutex::new(State::default()),
             lives: AtomicU64::new(0),
             files: AtomicU64::new(0),

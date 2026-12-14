@@ -105,7 +105,7 @@ export function Orb() {
   const behind = asks.current.count - 1;
   const grant = /for a routine$/.test(waiting?.approval.action ?? "");
   return <>
-    <div className="ospot"><div className={`omini${live.current && view?.phase === "holding" ? " hold" : ""}`} id="mini" role="button" aria-label="Open Beep" onClick={() => currentNotice.current && !live.current ? noticeAction("open") : void invoke("show_bar").catch(ignore)}>
+    <div className="ospot"><div className={`omini${live.current && view?.phase === "holding" ? " hold" : ""}`} id="mini" role="button" aria-label="Open Thingy" onClick={() => currentNotice.current && !live.current ? noticeAction("open") : void invoke("show_bar").catch(ignore)}>
       <div className={`dorb ${mode}`} id="orb" ref={orb} aria-hidden="true"><span className="ring b"/><span className="ring"/><span className="core"/></div>
       {ring && <svg key={ring.key} className="oring" id="ring" viewBox="0 0 70 70" aria-hidden="true" style={ringStyle(ring.ms)}><circle cx="35" cy="35" r="33"/></svg>}
       <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onClick={e => { e.stopPropagation(); if (currentNotice.current && !live.current) noticeAction("dismiss"); else void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>

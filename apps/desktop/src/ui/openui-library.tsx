@@ -1,4 +1,4 @@
-// Beep's OpenUI component library, for the official OpenUI Lang runtime.
+// Thingy's OpenUI component library, for the official OpenUI Lang runtime.
 // The runtime parses a block, keeps its `$state` and runs its actions; these
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
@@ -412,8 +412,8 @@ const Toggle = defineComponent({
 
 // ---------- The library and its prompt ----------
 
-export const beepLibrary = createLibrary({
-  id: "beep",
+export const thingyLibrary = createLibrary({
+  id: "thingy",
   root: "Stack",
   components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle],
 });

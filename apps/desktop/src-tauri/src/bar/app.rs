@@ -2,10 +2,10 @@
 //! the log, starting over and quitting.
 
 use crate::{
-    beep::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
     center::view_cache::ViewCache,
     error::{DesktopError, Result},
     platform::logfile,
+    thingy::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
     tray,
     voice::LIVE_ENABLED,
 };
@@ -29,26 +29,26 @@ pub struct Status {
 }
 
 #[tauri::command]
-pub fn status(beep: Service<'_>) -> Status {
+pub fn status(thingy: Service<'_>) -> Status {
     Status {
-        link: beep.link_state(),
-        session: beep.session(),
-        signed_out: SERVER_ENABLED && beep.signed_out(),
+        link: thingy.link_state(),
+        session: thingy.session(),
+        signed_out: SERVER_ENABLED && thingy.signed_out(),
         server: SERVER_ENABLED,
         live: SERVER_ENABLED && LIVE_ENABLED,
     }
 }
 
 #[tauri::command]
-pub async fn link_offer(beep: Service<'_>) -> Result<LinkView> {
-    beep.link_offer(&identity::computer_name()).await
+pub async fn link_offer(thingy: Service<'_>) -> Result<LinkView> {
+    thingy.link_offer(&identity::computer_name()).await
 }
 
 #[tauri::command]
-pub async fn unlink(app: AppHandle, beep: Service<'_>) -> Result<()> {
-    beep.unlink().await?;
+pub async fn unlink(app: AppHandle, thingy: Service<'_>) -> Result<()> {
+    thingy.unlink().await?;
     // Only the open webviews listen; there is nothing to do if none does.
-    let _ = app.emit("link-state", beep.link_state());
+    let _ = app.emit("link-state", thingy.link_state());
     tray::refresh(&app);
     Ok(())
 }
@@ -58,10 +58,10 @@ pub async fn unlink(app: AppHandle, beep: Service<'_>) -> Result<()> {
 #[tauri::command]
 pub fn start_over(
     app: AppHandle,
-    beep: Service<'_>,
+    thingy: Service<'_>,
     views: State<'_, Arc<ViewCache>>,
 ) -> Result<()> {
-    beep.chats().clear();
+    thingy.chats().clear();
     views.clear();
     identity::forget(&app)?;
     app.restart()
@@ -78,20 +78,20 @@ pub struct Settings {
 }
 
 #[tauri::command]
-pub fn settings(app: AppHandle, beep: Service<'_>) -> Settings {
+pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
     Settings {
         name: identity::computer_name(),
         version: app.package_info().version.to_string(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        notice_voice: beep.notice_voice(),
-        send_on_pause: beep.send_on_pause(),
+        notice_voice: thingy.notice_voice(),
+        send_on_pause: thingy.send_on_pause(),
     }
 }
 
 /// Voice notes: ask first, read aloud right away, or off.
 #[tauri::command]
-pub fn set_notice_voice(beep: Service<'_>, choice: NoticeVoice) {
-    beep.set_notice_voice(choice);
+pub fn set_notice_voice(thingy: Service<'_>, choice: NoticeVoice) {
+    thingy.set_notice_voice(choice);
 }
 
 #[tauri::command]

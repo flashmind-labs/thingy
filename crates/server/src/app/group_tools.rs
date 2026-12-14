@@ -1,4 +1,4 @@
-//! What Beep reaches from a group: the web, and members' apps by a `member` argument. Acting calls
+//! What Thingy reaches from a group: the web, and members' apps by a `member` argument. Acting calls
 //! ask that member first.
 //!
 //! Text a call sends out goes through the leak gate, and other members' app results join the
@@ -81,7 +81,7 @@ pub(super) struct GroupRun {
     pub app: Arc<App>,
     pub group_id: Uuid,
     pub group_name: String,
-    /// Who sent the message Beep is answering.
+    /// Who sent the message Thingy is answering.
     pub actor: Member,
     pub secrets: Secrets,
     pub chat: Vec<Said>,
@@ -130,7 +130,7 @@ pub(super) async fn register(
             run: run.clone(),
         }));
     }
-    /// A member Beep may use the apps of in this run.
+    /// A member Thingy may use the apps of in this run.
     struct AppsOf {
         member: Member,
         /// The apps each tool of theirs belongs to, and what they allow there.
@@ -251,7 +251,7 @@ impl MemberTool {
         if acts {
             description.push_str(
                 " It asks that member on their phone first and runs once they allow it; \
-                 Beep tells the group then.",
+                 Thingy tells the group then.",
             );
         }
         Self {
@@ -341,7 +341,7 @@ impl Tool for MemberTool {
             return Ok(ToolResult::success(
                 ctx.tool_call_id,
                 format!(
-                    "Asked {} to allow it on their phone. It runs once they do, and Beep \
+                    "Asked {} to allow it on their phone. It runs once they do, and Thingy \
                      tells the group. Say you asked; do not say it is done.",
                     owner.member.name
                 ),
@@ -406,7 +406,7 @@ impl App {
             user: owner_id,
             notice: Notice {
                 title: format!("Allow {}: {}?", approval.app, approval.action),
-                body: format!("{asker} asked Beep in {}", run.group_name),
+                body: format!("{asker} asked Thingy in {}", run.group_name),
                 session_id: run.group_id.to_string(),
                 app: None,
                 approval: Some(PendingApproval {
@@ -472,10 +472,10 @@ impl App {
         } else {
             format!("{owner_name} didn't allow {action} in {app}.")
         };
-        self.store.post_beep(group_id, &text).await?;
+        self.store.post_thingy(group_id, &text).await?;
 
         if let Some(joined) = user.group(group_id).await? {
-            self.group_notice(&joined.members, &joined, None, &said("Beep", &text));
+            self.group_notice(&joined.members, &joined, None, &said("Thingy", &text));
         }
 
         Ok(true)

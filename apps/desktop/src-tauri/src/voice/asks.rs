@@ -3,7 +3,7 @@
 //! one still waiting when live mode ends shows as its notification.
 
 use super::Waiting;
-use beep_proto::Notice;
+use thingy_proto::Notice;
 
 /// One approval, and the notice that asked it, held back while live mode
 /// shows it.

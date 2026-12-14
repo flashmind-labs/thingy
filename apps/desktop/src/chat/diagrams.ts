@@ -44,7 +44,7 @@ function expand(source: string) {
   dialog.showModal(); frame.focus();
 }
 function render(diagram: Diagram) {
-  diagram.frame.contentWindow?.postMessage({ kind: "beep-diagram", action: "render", source: diagram.source,
+  diagram.frame.contentWindow?.postMessage({ kind: "thingy-diagram", action: "render", source: diagram.source,
     expanded: diagram.expanded, desktop: true, dark: getComputedStyle(document.documentElement).colorScheme === "dark",
     palette: palette(), ...(diagram.worker ? {} : cache.get(diagram.source)) }, "*");
 }
@@ -137,7 +137,7 @@ addEventListener("message", event => {
   const diagram = [...diagrams.values()].find(d => d.frame.contentWindow === event.source);
   if (!diagram || !diagram.frame.isConnected) return;
   const data = event.data;
-  if (data?.kind !== "beep-diagram") return;
+  if (data?.kind !== "thingy-diagram") return;
 
   if (diagram.worker) {
     if (data.source !== diagram.source) return;

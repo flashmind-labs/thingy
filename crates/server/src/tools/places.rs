@@ -175,7 +175,7 @@ impl PlaceTool {
             (None, None) => {
                 return Ok(Err(
                     "the phone has not shared its location, so location may be \
-                    off for Beep. Ask the user to turn it on and say it again."
+                    off for Thingy. Ask the user to turn it on and say it again."
                         .into(),
                 ));
             }

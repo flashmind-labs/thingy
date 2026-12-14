@@ -1,22 +1,22 @@
-//! Signing out of the Beep server and back in, from Settings. A Mac signed
+//! Signing out of the Thingy server and back in, from Settings. A Mac signed
 //! out keeps its key and its link, makes no server calls and takes no
 //! notices; signing in is the same account again.
 
 use crate::{
-    beep::{Beep, Service, state::LinkState},
     error::Result,
     palette::PaletteCache,
+    thingy::{Service, Thingy, state::LinkState},
     tray,
     voice::Voice,
 };
-use beep_proto::ListDevices;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
+use thingy_proto::ListDevices;
 
 /// Stops using the server: the assistant and voice go off.
 #[tauri::command]
-pub async fn sign_out(app: AppHandle, beep: Service<'_>) -> Result<()> {
-    beep.sign_out().await;
+pub async fn sign_out(app: AppHandle, thingy: Service<'_>) -> Result<()> {
+    thingy.sign_out().await;
     let voice = app.state::<Arc<Voice>>();
 
     if voice.is_live() {
@@ -26,7 +26,7 @@ pub async fn sign_out(app: AppHandle, beep: Service<'_>) -> Result<()> {
     app.state::<PaletteCache>().link_changed();
     // Only the open webviews listen; there is nothing to do if none does.
     let _ = app.emit("signed-out", true);
-    let _ = app.emit("link-state", beep.link_state());
+    let _ = app.emit("link-state", thingy.link_state());
     tray::refresh(&app);
     Ok(())
 }
@@ -35,24 +35,24 @@ pub async fn sign_out(app: AppHandle, beep: Service<'_>) -> Result<()> {
 /// the sync that follows the link, with no restart. A server that does not
 /// answer leaves this Mac signed out, and says why.
 #[tauri::command]
-pub async fn sign_in(app: AppHandle, beep: Service<'_>) -> Result<()> {
-    resume(&app, &beep).await
+pub async fn sign_in(app: AppHandle, thingy: Service<'_>) -> Result<()> {
+    resume(&app, &thingy).await
 }
 
 /// `sign_in`, for the flows that start an account on this Mac.
-pub(super) async fn resume(app: &AppHandle, beep: &Beep) -> Result<()> {
-    if !beep.signed_out() {
+pub(super) async fn resume(app: &AppHandle, thingy: &Thingy) -> Result<()> {
+    if !thingy.signed_out() {
         return Ok(());
     }
 
-    beep.set_signed_out(false);
+    thingy.set_signed_out(false);
 
-    if let Err(e) = beep.call(ListDevices {}).await {
+    if let Err(e) = thingy.call(ListDevices {}).await {
         // A key the server dropped is not signed out, it is removed.
-        if beep.link_state() == LinkState::Revoked {
+        if thingy.link_state() == LinkState::Revoked {
             let _ = app.emit("link-state", LinkState::Revoked);
         } else {
-            beep.set_signed_out(true);
+            thingy.set_signed_out(true);
         }
 
         return Err(e);

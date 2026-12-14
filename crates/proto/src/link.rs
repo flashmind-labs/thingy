@@ -27,11 +27,11 @@ pub const OFFER_TTL: Duration = Duration::from_secs(10 * 60);
 /// The longest device name an offer may carry, in bytes.
 pub const MAX_NAME: usize = 64;
 
-const CONTEXT: &[u8] = b"beep-link/1";
+const CONTEXT: &[u8] = b"thingy-link/1";
 /// Crockford's base32, which leaves out letters that look like digits.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const SCHEME: &str = "beep-link:";
-const JOIN_SCHEME: &str = "beep-join:";
+const SCHEME: &str = "thingy-link:";
+const JOIN_SCHEME: &str = "thingy-join:";
 
 /// A device asking to join the account of whoever scans it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,7 +159,7 @@ pub fn join_uri(code: &str) -> String {
     format!("{JOIN_SCHEME}{code}")
 }
 
-/// The join code in what someone scanned, typed or pasted: a `beep-join:`
+/// The join code in what someone scanned, typed or pasted: a `thingy-join:`
 /// QR code, or the code itself with any case, spaces or dashes. None for
 /// other text, such as a link offer.
 pub fn join_code(input: &str) -> Option<String> {

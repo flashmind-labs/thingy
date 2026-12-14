@@ -72,7 +72,7 @@ impl DecisionTool {
             !raw.is_empty() && !raw.chars().any(char::is_whitespace),
             "invalid OpenRouter key"
         );
-        let provider = OpenRouterProvider::new(raw.to_owned()).with_app_name("Beep".into());
+        let provider = OpenRouterProvider::new(raw.to_owned()).with_app_name("Thingy".into());
         Ok(Self { provider })
     }
 

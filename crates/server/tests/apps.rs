@@ -1,5 +1,21 @@
 use async_trait::async_trait;
-use beep_server::{
+use chrono::Utc;
+use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
+    StreamEvent, SttRequest, TtsRequest,
+};
+use iroh::{EndpointId, SecretKey};
+use serde_json::json;
+use std::{
+    ops::Deref,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, SystemTime},
+};
+use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
     api::http,
@@ -22,22 +38,6 @@ use beep_server::{
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
     store::{CreateRun, Fact, NewPlace, NewSkill, SignIn, TestDb},
-};
-use chrono::Utc;
-use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent, SttRequest, TtsRequest,
-};
-use iroh::{EndpointId, SecretKey};
-use serde_json::json;
-use std::{
-    ops::Deref,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::{Duration, SystemTime},
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -77,7 +77,7 @@ impl LlmProvider for ProviderStub {
             });
         }
 
-        if system.starts_with("You turn a message from Beep") {
+        if system.starts_with("You turn a message from Thingy") {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta("Your tea order is ready. Want me to pay?".into()));
                 yield Ok(StreamEvent::Finished(FinishReason::Stop));
@@ -861,7 +861,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
 /// A routine of Alice's checking every 15 minutes with `task`, saved, set
 /// up from `session` when there is one.
 async fn watch(h: &Harness, task: &str, session: Option<Uuid>) -> CronJob {
-    let tools = CronRegistry::new(Arc::new(cron::BeepCronStore::for_user(
+    let tools = CronRegistry::new(Arc::new(cron::ThingyCronStore::for_user(
         h.app.store.clone(),
         &h.alice_id,
     )));

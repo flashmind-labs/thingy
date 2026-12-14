@@ -1,6 +1,6 @@
 //! Posting to a group: members' messages and reminders.
 
-use super::{super::App, FAILED, Typing, group_message, mentions_beep, said};
+use super::{super::App, FAILED, Typing, group_message, mentions_thingy, said};
 use crate::{
     account::user::User,
     agent::images::Picture,
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 impl App {
-    /// Posts `user`'s message to a group and starts Beep's reply on @beep; `None` when not a member.
+    /// Posts `user`'s message to a group and starts Thingy's reply on @thingy; `None` when not a member.
     pub async fn send_to_group(
         self: &Arc<Self>,
         user: &Arc<User>,
@@ -67,7 +67,7 @@ impl App {
             tokio::spawn(async move { app.learn_from_group(&joined, seq).await });
         }
 
-        let mentioned = mentions_beep(text);
+        let mentioned = mentions_thingy(text);
 
         if !mentioned && self.decision().is_none() {
             return Ok(Some(message));
@@ -99,7 +99,7 @@ impl App {
                     FAILED.to_owned()
                 }
             };
-            let posted = app.store.post_beep(group_id, &reply).await;
+            let posted = app.store.post_thingy(group_id, &reply).await;
             drop(typing);
             // Someone may have left or joined during the run.
             let members = match app.store.group_members(group_id).await {
@@ -112,11 +112,11 @@ impl App {
 
             match posted {
                 Ok(_) => {
-                    app.group_notice(&members, &joined, None, &said("Beep", &reply));
+                    app.group_notice(&members, &joined, None, &said("Thingy", &reply));
                     app.count_for_group_skills(&actor, &joined);
                 }
                 Err(error) => {
-                    log::warn!("unable to post Beep's reply; group={group_id}: {error:#}");
+                    log::warn!("unable to post Thingy's reply; group={group_id}: {error:#}");
                     app.group_changed(&members, group_id);
                 }
             }
@@ -135,8 +135,8 @@ impl App {
             log::info!("group reminder skipped, its maker left; group={group_id}");
             return Ok(());
         };
-        self.store.post_beep(group_id, message).await?;
-        self.group_notice(&joined.members, &joined, None, &said("Beep", message));
+        self.store.post_thingy(group_id, message).await?;
+        self.group_notice(&joined.members, &joined, None, &said("Thingy", message));
         Ok(())
     }
 }

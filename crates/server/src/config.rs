@@ -188,7 +188,7 @@ impl Config {
     pub fn http_listen(&self) -> SocketAddr {
         self.http_listen.unwrap_or(SocketAddr::from((
             Ipv4Addr::LOCALHOST,
-            beep_proto::http::SERVER_HTTP_PORT,
+            thingy_proto::http::SERVER_HTTP_PORT,
         )))
     }
 

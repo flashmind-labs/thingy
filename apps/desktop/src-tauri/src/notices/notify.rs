@@ -5,17 +5,17 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::{
-    beep::{Beep, Decision},
     center::{self, CenterTarget},
     chat::approvals::{self, ChatAnswer},
     error::{DesktopError, Result},
     notices::work,
+    thingy::{Decision, Thingy},
 };
-use beep_proto::{AnswerGroupApproval, ApiError, Notice};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(target_os = "macos"))]
 use tauri_plugin_notification::NotificationExt;
+use thingy_proto::{AnswerGroupApproval, ApiError, Notice};
 use uuid::Uuid;
 
 /// The buttons on a notification that asks.
@@ -100,7 +100,7 @@ enum Ask {
     Turn { session: String, query_id: String },
     /// Background work in chat `session` asked it.
     Work { session: String, query_id: String },
-    /// Someone in group `group` asked Beep for it.
+    /// Someone in group `group` asked Thingy for it.
     Group { group: String, query_id: String },
 }
 
@@ -154,7 +154,7 @@ async fn answer(app: AppHandle, ask: Ask, allow: bool) {
         }
         Err(e) => {
             log::warn!("answering from a notification: {e}");
-            text(&app, "Beep could not send your answer", &e.to_string());
+            text(&app, "Thingy could not send your answer", &e.to_string());
         }
     }
 }
@@ -165,7 +165,7 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
     } else {
         Decision::Deny
     };
-    let beep = app.state::<Arc<Beep>>().inner().clone();
+    let thingy = app.state::<Arc<Thingy>>().inner().clone();
 
     match ask {
         Ask::Turn { session, query_id } => {
@@ -178,11 +178,11 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
         }
         // A withdrawn question is fine too: the work stopped or someone
         // answered it, and its resolved notice clears the card.
-        Ask::Work { session, query_id } => work::answer(&beep, &session, query_id, decision)
+        Ask::Work { session, query_id } => work::answer(&thingy, &session, query_id, decision)
             .await
             .map(|_| ()),
         Ask::Group { group, query_id } => {
-            beep.call(AnswerGroupApproval { query_id, allow }).await?;
+            thingy.call(AnswerGroupApproval { query_id, allow }).await?;
 
             if let Err(e) = app.emit("group-changed", &group) {
                 log::warn!("telling the windows a group approval was answered: {e}");
@@ -197,7 +197,6 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
 mod mac {
     use super::{ALLOW, DENY, answer, ask, notification_icon, open};
     use crate::center::CenterTarget;
-    use beep_proto::Notice;
     use mac_notification_sys::{
         MainButton, Notification, NotificationResponse, error::NotificationResult,
     };
@@ -209,6 +208,7 @@ mod mac {
         thread,
     };
     use tauri::AppHandle;
+    use thingy_proto::Notice;
 
     /// Notifications waiting for a click at once. Each holds a thread until
     /// it is clicked or cleared from Notification Center; past this many a
@@ -335,8 +335,8 @@ mod mac {
         notification.send()
     }
 
-    /// Notifications come from Beep, as the notification plugin's do;
-    /// from Terminal in development, where Beep has no bundle.
+    /// Notifications come from Thingy, as the notification plugin's do;
+    /// from Terminal in development, where Thingy has no bundle.
     fn sender(app: &AppHandle) {
         static SET: Once = Once::new();
         SET.call_once(|| {

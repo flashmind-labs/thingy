@@ -502,7 +502,7 @@ impl Tool for AppTool {
     }
 }
 
-/// Removes and returns the `account` argument, which only Beep reads.
+/// Removes and returns the `account` argument, which only Thingy reads.
 pub(crate) fn take_account(args: &mut Value) -> Option<String> {
     let taken = args.as_object_mut()?.remove(ACCOUNT)?;
     taken.as_str().map(str::to_owned)

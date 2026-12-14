@@ -86,10 +86,10 @@ function fadeIn(box: HTMLElement) {
 }
 
 export function drawTop() {
-  const head = currentPage ? paneTitle() : { title: "Beep", sub: "", tools: null };
+  const head = currentPage ? paneTitle() : { title: "Thingy", sub: "", tools: null };
   const page = JSON.stringify([currentPage, S.view, S.session, G.id]);
   placeWindowParts({
-    title: head.title || "Beep",
+    title: head.title || "Thingy",
     date: head.sub,
     tools: head.tools ? createElement(Fragment, { key: page }, head.tools) : null,
   });

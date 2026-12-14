@@ -180,7 +180,7 @@ fn notify(user: &User, source: Source, summary: &Summary, learned: usize) {
     let notice = UserNotice {
         user: user.id().to_owned(),
         notice: Notice {
-            title: "Beep got to know you".to_owned(),
+            title: "Thingy got to know you".to_owned(),
             body: format!("Read {read} and learned {learned} things. See Memories."),
             session_id: String::new(),
             app: None,

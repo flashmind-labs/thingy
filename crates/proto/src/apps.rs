@@ -1,4 +1,4 @@
-//! Connected apps, their MCP servers and how freely Beep acts in them.
+//! Connected apps, their MCP servers and how freely Thingy acts in them.
 
 use crate::ApprovalField;
 use std::time::SystemTime;
@@ -20,7 +20,7 @@ ffi_structs! {
         pub connected: bool,
         /// Whether it signs in with OAuth.
         pub sign_in: bool,
-        /// The tools Beep gets from it, as the server names them.
+        /// The tools Thingy gets from it, as the server names them.
         pub tools: Vec<String>,
     }
 
@@ -38,7 +38,7 @@ ffi_structs! {
         pub description: String,
         /// Whether the agent gets it.
         pub enabled: bool,
-        /// False when Beep cannot use it, such as a schema too large to send
+        /// False when Thingy cannot use it, such as a schema too large to send
         /// the model. It stays off.
         pub usable: bool,
     }
@@ -52,7 +52,7 @@ ffi_structs! {
 }
 
 ffi_enum! {
-    /// How freely Beep acts in an app. Reading is always allowed; the level
+    /// How freely Thingy acts in an app. Reading is always allowed; the level
     /// covers tools that send, change or delete.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[derive(strum::AsRefStr, strum::IntoStaticStr)]
@@ -71,7 +71,7 @@ ffi_structs! {
     /// One app's permissions.
     pub struct AppPermissions {
         pub level: PermissionLevel,
-        /// The app's tools that act, in the order Beep lists them.
+        /// The app's tools that act, in the order Thingy lists them.
         pub actions: Vec<AppAction>,
     }
 

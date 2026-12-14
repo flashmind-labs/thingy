@@ -4,10 +4,10 @@
 use crate::period::Period;
 use crate::redact::{RedactError, redact};
 use crate::share::{Answer, DeviceKind, Share, newest_lines};
-use beep_proto::report::MAX_BODY;
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Write};
+use thingy_proto::report::MAX_BODY;
 use thiserror::Error;
 use zip::result::ZipError;
 use zip::write::SimpleFileOptions;

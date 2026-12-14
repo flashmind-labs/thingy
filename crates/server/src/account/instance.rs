@@ -1,7 +1,6 @@
 //! Single-user instance mode: one owner account; other keys need `LinkDevice`.
 
 use anyhow::{Context, Result};
-use beep_proto::link::LinkOffer;
 use iroh::{EndpointId, SecretKey};
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use serde::Deserialize;
@@ -10,6 +9,7 @@ use std::{
     sync::{PoisonError, RwLock},
     time::SystemTime,
 };
+use thingy_proto::link::LinkOffer;
 
 /// The config's `[instance]` table. Its presence turns instance mode on.
 #[derive(Debug, Clone, Deserialize)]
@@ -41,7 +41,7 @@ fn on() -> bool {
 }
 
 fn default_name() -> String {
-    "Beep".to_owned()
+    "Thingy".to_owned()
 }
 
 /// A running instance: its settings and its owner once known.
@@ -91,10 +91,10 @@ pub fn link_code(key: &SecretKey, name: &str, now: SystemTime) -> Result<String>
         .quiet_zone(true)
         .build();
     Ok(format!(
-        "Scan this with Beep on your phone to connect it to this server.\n\
+        "Scan this with Thingy on your phone to connect it to this server.\n\
          The first phone to connect owns the server.\n\n\
          {qr}\n\n  Code: {code}\n  Link: {uri}\n  Server: {server}\n\n\
-         The code works for 10 minutes; `beep-server link` shows a new one.\n",
+         The code works for 10 minutes; `thingy-server link` shows a new one.\n",
         code = offer.code(),
         server = key.public(),
     ))
