@@ -31,7 +31,7 @@ export const SKINS: readonly Skin[] = [
   { id: "warm", name: "Warm", swatch: "#f3efe8", light: true },
 ];
 
-export const DEFAULT_SKIN = "linear";
+export const DEFAULT_SKIN = "classic";
 const KEY = "beep.skin";
 
 /// The picked skin's id, the default when none or an unknown one is kept.
@@ -42,9 +42,7 @@ export function skinId(): string {
 }
 
 function apply() {
-  const id = skinId();
-  if (id === DEFAULT_SKIN) delete document.documentElement.dataset.skin;
-  else document.documentElement.dataset.skin = id;
+  document.documentElement.dataset.skin = skinId();
 }
 
 /// Picks skin `id` for every window.

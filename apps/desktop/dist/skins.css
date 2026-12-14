@@ -1,5 +1,6 @@
-/* Skins: every color, corner, font and label style the windows use. The
-   default is Linear; `data-skin` on <html> picks another (src/ui/skin.ts). */
+/* Skins: every color, corner, font and label style the windows use.
+   `data-skin` on <html> picks one (src/ui/skin.ts): Classic unless the user
+   chose another. `:root` holds Linear's tokens, which the others start from. */
 :root {
   --ink: #0f1011; --surface: #151617; --elev: #1c1d1f; --border: #222326;
   --fg: #e3e4e6; --muted: #8a8f98; --accent: #5e6ad2; --on-accent: #fff; --hot: #f2994a;
@@ -24,14 +25,14 @@
   --body: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --radius: 8px;
 }
-/* Beep's look before skins: green-tinted, rounded, Rubik and Bricolage. */
+/* Beep's own look and the default: green and coral, rounded, Rubik and Bricolage. */
 :root[data-skin="classic"] {
   --ink: #0A0E0C; --surface: #121916; --elev: #1A231E; --border: #243028;
   --fg: #E4EEE8; --muted: #92A59A; --dim: #5E6F66; --accent: #3B9B7A; --on-accent: #0A0E0C; --hot: #F07A6A;
   --ok: #6FCF97; --err: #E8685A; --warn: #E9B949; --link: #9DC3F0; --deep: #0B100E; --border-hi: #3A4A41;
   --body: "Rubik", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --display: "Bricolage Grotesque", ui-rounded, -apple-system, sans-serif;
-  --radius: 11px; --radius-sm: 8px; --label-case: uppercase; --label-track: .07em; --label-size: 10.5px;
+  --radius: 14px; --radius-sm: 10px; --label-case: uppercase; --label-track: .07em; --label-size: 10.5px;
 }
 :root[data-skin="quiet"] {
   --ink: #121614; --surface: #161b18; --elev: #1f2622; --border: #232a26;

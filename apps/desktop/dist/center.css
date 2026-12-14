@@ -11,6 +11,8 @@ html, body.cbody { background: var(--ink) }
 .cc-side-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-bottom: 10px; overflow-y: auto; scrollbar-width: none }
 .cc-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px }
 .cc-brand b { font-family: var(--display); font-weight: 800; font-size: 18px; letter-spacing: -0.03em }
+.cc-mark { display: flex; align-items: center; gap: 9px; min-width: 0 }
+.cc-mark .dlogo { width: 24px; height: 24px; font-size: 14px }
 .cc-grp { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px }
 .cc-grp h3 { margin: 0 0 3px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between }
 .cc-si { cursor: default; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm); border: 0; background: transparent; text-align: left; width: 100%; font-size: 13px; color: color-mix(in srgb, var(--fg) 86%, transparent); white-space: nowrap }
@@ -1023,7 +1025,7 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cc-side-toggle:active { transform: scale(.98) }
 .cc-side-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .cwin.side-collapsed { grid-template-columns: 80px minmax(0, 1fr) }
-.side-collapsed .cc-brand b, .side-collapsed > .cc-grip,
+.side-collapsed .cc-mark, .side-collapsed > .cc-grip,
 .side-collapsed .cc-foot, .side-collapsed .cc-grp h3,
 .side-collapsed .cc-si.none, .side-collapsed .cc-thread,
 .side-collapsed .cc-si > :not(svg):not(.sidebar-icon):not(.cc-pdot):not(.ddot):not(.open),
