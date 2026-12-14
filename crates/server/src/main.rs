@@ -7,7 +7,7 @@ use beep_server::{
     agent::decision::DecisionTool,
     agent::metering::Metered,
     agent::models::ModelChoices,
-    api::http,
+    api::{http, peer},
     app::{App, ServerTools, admin},
     apps::ComposioSettings,
     config::{self, Config},
@@ -26,6 +26,7 @@ use flashmind::{
     llm::{MistralProvider, OpenRouterProvider},
     types::{AgentLlmConfig, LlmProvider, Model},
 };
+use iroh::SecretKey;
 use secrecy::SecretString;
 use std::{
     env, fs,
@@ -102,12 +103,6 @@ async fn main() -> Result<()> {
         log::warn!(
             "sandbox_dir is no longer used: code and files go to the user's environment, a \
              node started with --workspace; remove it from the config"
-        );
-    }
-
-    if config.port.is_some() {
-        log::warn!(
-            "port is no longer used: the server binds no iroh port; remove it from the config"
         );
     }
 
@@ -206,6 +201,12 @@ async fn main() -> Result<()> {
         .with_context(|| format!("binding the apps' HTTP on {listen}"))?;
     log::info!("serving the apps; http={listen}");
     let (stopped, stop) = tokio::sync::oneshot::channel::<()>();
+    let over_iroh = if config.iroh {
+        serve_over_iroh(&config, &secret_key, service.clone()).await
+    } else {
+        log::info!("iroh is off: the apps reach the server over HTTP only");
+        None
+    };
     let serving = tokio::spawn(http::serve(listener, service, async {
         // A dropped sender stops it too.
         let _ = stop.await;
@@ -224,7 +225,36 @@ async fn main() -> Result<()> {
         Err(e) => log::warn!("the apps' HTTP ended badly: {e}"),
     }
 
+    if let Some(router) = over_iroh
+        && let Err(e) = router.shutdown().await
+    {
+        log::warn!("the apps' iroh connections ended badly: {e}");
+    }
+
     Ok(())
+}
+
+/// Serves the apps over iroh too. A server that cannot start iroh keeps
+/// serving HTTP, so this only warns.
+async fn serve_over_iroh(
+    config: &Config,
+    key: &SecretKey,
+    service: axum::Router,
+) -> Option<iroh::protocol::Router> {
+    if config.secret_key.is_none() {
+        log::warn!("secret_key is not set: the server's endpoint id changes on every start");
+    }
+
+    match peer::bind(key.clone(), config.port).await {
+        Ok(endpoint) => {
+            log::info!("serving the apps over iroh; address=iroh:{}", endpoint.id());
+            Some(peer::serve(endpoint, service))
+        }
+        Err(e) => {
+            log::warn!("the apps cannot reach the server over iroh: {e:#}");
+            None
+        }
+    }
 }
 
 /// How often open events streams send a heartbeat.

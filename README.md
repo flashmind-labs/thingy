@@ -52,6 +52,14 @@ cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 apps
 cargo run -q -p beep-server --bin beep-probe -- http://127.0.0.1:47122 chat "What is on my calendar today?"
 ```
 
+The server also answers over iroh, with no address of its own to open. It
+logs `serving the apps over iroh; address=iroh:<endpoint id>` on start, and
+the probe takes that address in place of the URL:
+
+```sh
+cargo run -q -p beep-server --bin beep-probe -- iroh:<endpoint id> health
+```
+
 `just test` runs the server tests against the same Postgres.
 
 ## Run the desktop
@@ -64,8 +72,13 @@ just desktop-dev
 ```
 
 Choose "Use Beep on this computer" to sign in, then ask from the chat and
-connect apps under Apps. A build reaches another server with `BEEP_SERVER_URL`
-set at build time.
+connect apps under Apps. `BEEP_SERVER_URL` names another server: a URL, or
+`iroh:<endpoint id>` for one reached over iroh from any network. Set it at
+build time, or when starting a built app, which wins:
+
+```sh
+BEEP_SERVER_URL=iroh:<endpoint id> /path/to/beep
+```
 
 ## Self-hosting
 
@@ -85,6 +98,11 @@ Ports:
 - HTTP for the apps on `http_listen`, default `127.0.0.1:47122`. Compose
   publishes it on the host's loopback only. How it reaches the internet (a
   tunnel, or a reverse proxy with TLS) is your choice.
+- iroh for the apps on a UDP port, a free one unless `port` names it. Apps
+  find the server by the endpoint id of `secret_key` and connect through
+  iroh's relays when no direct path opens, so nothing has to be published.
+  Publishing the UDP port lets more connections go direct. `iroh = false`
+  turns it off.
 
 ## Wire protocol
 

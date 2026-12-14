@@ -87,3 +87,16 @@ fn provider_order_keeps_the_rest_of_the_routing() {
     assert_eq!(routing.zdr, Some(true));
     assert!(matches!(routing.sort, Some(ProviderSort::Throughput)));
 }
+
+#[test]
+fn iroh_is_on_unless_the_config_turns_it_off() {
+    let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
+    let config: Config = toml::from_str(model).expect("a config without iroh loads");
+    assert!(config.iroh);
+    assert_eq!(config.port, None);
+
+    let config: Config =
+        toml::from_str(&format!("{model}\niroh = false\nport = 4433")).expect("iroh loads");
+    assert!(!config.iroh);
+    assert_eq!(config.port, Some(4433));
+}

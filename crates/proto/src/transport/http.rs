@@ -1,5 +1,6 @@
 //! How the apps reach beep-server: HTTP, behind a proxy such as Cloudflare
-//! that holds TLS.
+//! that holds TLS, or the same HTTP over iroh (`IROH_ALPN`) for a server
+//! with no public address.
 //!
 //! Each request is `POST /v1/<Request>` (`path`) with the request as its
 //! msgpack body. Every message is encoded with field names (`encode`), so a
@@ -34,6 +35,11 @@ use tokio_util::codec::LengthDelimitedCodec;
 /// The TCP port the server serves the apps' HTTP on unless its config names
 /// another.
 pub const SERVER_HTTP_PORT: u16 = 47122;
+
+/// The iroh protocol the server also takes the apps on: each stream of a
+/// connection carries one HTTP/1.1 request and its reply, the same ones as
+/// over TCP. iroh encrypts the connection, so there is no TLS inside it.
+pub const IROH_ALPN: &[u8] = b"beep-app-http/1";
 
 pub const PREFIX: &str = "/v1/";
 /// `GET`: `ServerInfo`, with no sign-in.

@@ -12,6 +12,7 @@ use runs::{
 
 mod auth;
 pub mod http;
+pub mod peer;
 pub mod router;
 
 use crate::{api::router::Cx, protocol::*};

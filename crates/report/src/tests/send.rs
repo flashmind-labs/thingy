@@ -170,3 +170,19 @@ async fn a_server_that_never_answers_gives_up_after_the_limit() {
         other => panic!("expected a timeout, got {other:?}"),
     }
 }
+
+#[test]
+fn reports_go_to_the_apps_server_only_when_it_has_a_url() {
+    let built = Some("https://example.com");
+    assert_eq!(named_server(None, built).as_deref(), built);
+    assert_eq!(
+        named_server(Some("http://127.0.0.1:47122".into()), built).as_deref(),
+        Some("http://127.0.0.1:47122")
+    );
+    assert_eq!(named_server(Some(String::new()), built).as_deref(), built);
+    // An iroh server takes no posted report, whatever the build names.
+    assert_eq!(named_server(Some("iroh:placeholder".into()), built), None);
+    assert_eq!(named_server(None, Some("iroh:placeholder")), None);
+    assert_eq!(named_server(None, Some("")), None);
+    assert_eq!(named_server(None, None), None);
+}

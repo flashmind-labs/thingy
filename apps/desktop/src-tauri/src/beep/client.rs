@@ -1,5 +1,5 @@
-//! `Beep`: the server's client, made once and reached over HTTPS when a call
-//! needs it, its events stream while linked, and the state saved between
+//! `Beep`: the server's client, made once and reached over HTTPS or iroh
+//! when a call needs it, its events stream while linked, and the state saved between
 //! launches.
 
 use crate::{
@@ -19,6 +19,7 @@ use beep_proto::{
 use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
 use std::{
+    env,
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -41,10 +42,26 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Chats remembered as live ones, for the mic in the chat list.
 const MAX_LIVE_CHATS: usize = 200;
 
-/// Where the server answers: `BEEP_SERVER_URL` at build time, else a
-/// server on this Mac.
-fn server_url() -> &'static str {
-    option_env!("BEEP_SERVER_URL").unwrap_or("http://127.0.0.1:47122")
+/// The variable that names the server: a URL, or `iroh:<endpoint id>` for
+/// one reached by its iroh endpoint (see `ServerAddress`).
+const SERVER_VARIABLE: &str = "BEEP_SERVER_URL";
+const LOCAL_SERVER: &str = "http://127.0.0.1:47122";
+
+/// Where the server answers: `BEEP_SERVER_URL` as the app was started with
+/// it, so a built app is pointed at a server without building it again, else
+/// as it was built, else a server on this Mac.
+fn server_url() -> String {
+    chosen_server(
+        env::var(SERVER_VARIABLE).ok(),
+        option_env!("BEEP_SERVER_URL"),
+    )
+}
+
+/// The address started with, unless it is empty, before the one built in.
+fn chosen_server(started_with: Option<String>, built_with: Option<&str>) -> String {
+    started_with
+        .filter(|address| !address.trim().is_empty())
+        .unwrap_or_else(|| built_with.unwrap_or(LOCAL_SERVER).to_owned())
 }
 
 pub struct Beep {
@@ -550,7 +567,7 @@ impl Beep {
 
 /// The server's client, signing as `identity`.
 fn new_client(identity: &Identity) -> Result<Client> {
-    Ok(Client::new(server_url(), secret_key(identity))?
+    Ok(Client::new(&server_url(), secret_key(identity))?
         .with_app(Platform::Macos {}, env!("CARGO_PKG_VERSION")))
 }
 

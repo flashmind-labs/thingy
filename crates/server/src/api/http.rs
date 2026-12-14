@@ -6,6 +6,7 @@ use crate::{
     api::{
         self,
         auth::Tokens,
+        peer,
         router::{Answer, Cx, Kind, Router, UpFrames},
     },
     app::{Admission, App},
@@ -28,7 +29,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
-use iroh::{EndpointId, SecretKey};
+use iroh::{EndpointAddr, EndpointId, SecretKey, protocol::Router as IrohRouter};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -103,12 +104,23 @@ pub async fn serve(
 /// it stops both.
 pub struct Local {
     url: String,
+    iroh: Option<IrohRouter>,
     _serving: AbortOnDropHandle<Result<()>>,
     _notices: AbortOnDropHandle<()>,
 }
 
 impl Local {
     pub async fn start(app: Arc<App>, key: &SecretKey, pulse: Pulse) -> Result<Self> {
+        Self::start_on(app, key, pulse, false).await
+    }
+
+    /// `start`, also serving over an iroh endpoint of this machine with no
+    /// relays (`peer::bind_local`).
+    pub async fn start_with_iroh(app: Arc<App>, key: &SecretKey, pulse: Pulse) -> Result<Self> {
+        Self::start_on(app, key, pulse, true).await
+    }
+
+    async fn start_on(app: Arc<App>, key: &SecretKey, pulse: Pulse, iroh: bool) -> Result<Self> {
         let notices = notices::start(
             app.store.clone(),
             app.notifications.subscribe(),
@@ -118,9 +130,17 @@ impl Local {
         let service = service(app, key, pulse).await?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let url = format!("http://{}", listener.local_addr()?);
+        let iroh = match iroh {
+            true => Some(peer::serve(
+                peer::bind_local(key.clone(), 0).await?,
+                service.clone(),
+            )),
+            false => None,
+        };
         let serving = tokio::spawn(serve(listener, service, pending()));
         Ok(Self {
             url,
+            iroh,
             _serving: AbortOnDropHandle::new(serving),
             _notices: AbortOnDropHandle::new(notices),
         })
@@ -129,6 +149,12 @@ impl Local {
     /// Where a client reaches it: `http://127.0.0.1:<port>`.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Where a client reaches it over iroh, when started with it: the
+    /// endpoint id and the local addresses to dial.
+    pub fn iroh_addr(&self) -> Option<EndpointAddr> {
+        self.iroh.as_ref().map(|router| router.endpoint().addr())
     }
 }
 

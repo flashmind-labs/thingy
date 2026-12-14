@@ -174,3 +174,16 @@ async fn chat_lists_and_search_are_empty_without_a_server() {
             .is_empty()
     );
 }
+
+#[test]
+fn the_address_the_app_is_started_with_wins_over_the_one_built_in() {
+    let built = Some("https://example.com");
+    let started = Some("iroh:placeholder".to_owned());
+    assert_eq!(chosen_server(started, built), "iroh:placeholder");
+    assert_eq!(chosen_server(None, built), "https://example.com");
+    assert_eq!(
+        chosen_server(Some("  ".into()), built),
+        "https://example.com"
+    );
+    assert_eq!(chosen_server(None, None), LOCAL_SERVER);
+}

@@ -28,20 +28,31 @@ pub enum SendError {
 /// How long a report may take to post, the server's answer included.
 const SEND_LIMIT: Duration = Duration::from_secs(60);
 
-/// Where reports go: `BEEP_REPORT_URL` when set, else the server the build
-/// names in `BEEP_SERVER_URL`, else the Beep server.
+/// Where reports go: `BEEP_REPORT_URL` when set, else the server
+/// `BEEP_SERVER_URL` names, as the app was started or else as it was built,
+/// else the Beep server.
 pub fn server_url() -> Result<Url, SendError> {
     let url = match env::var("BEEP_REPORT_URL") {
         Ok(url) => url,
         Err(VarError::NotPresent) => {
-            // A build without the variable, or with it empty, leaves the default.
-            option_env!("BEEP_SERVER_URL")
-                .filter(|url| !url.is_empty())
-                .map_or_else(default_server, str::to_owned)
+            let started_with = env::var("BEEP_SERVER_URL").ok();
+            named_server(started_with, option_env!("BEEP_SERVER_URL"))
+                .unwrap_or_else(default_server)
         }
         Err(e) => return Err(SendError::Url(e.to_string())),
     };
     Url::parse(&url).map_err(|e: ParseError| SendError::Url(e.to_string()))
+}
+
+/// The server the app uses, when a report can be posted to it: the address
+/// it was started with before the one built in. None when neither is set,
+/// and for a server reached by its iroh endpoint id (`iroh:...`), which has
+/// no URL to post to.
+fn named_server(started_with: Option<String>, built_with: Option<&str>) -> Option<String> {
+    started_with
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| built_with.map(str::to_owned))
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
 }
 
 /// Posts `body` to `base` + `/v1/reports`, signed by `key`.

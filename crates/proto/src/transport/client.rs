@@ -1,20 +1,22 @@
 //! The apps' side of `http`: one `Client` per server, signed in as this
-//! device's key.
+//! device's key. It reaches the server at a URL or, with `dial`, by its
+//! iroh endpoint id.
 
 use crate::{
     ApiError, AppEvent, Call, Duplex, Platform, Stream,
+    dial::{Dial, Payload, Reply, ServerAddress},
     http::{
         self, CONTENT_TYPE, ERR, EVENTS_PATH, HEARTBEAT, OK, PLATFORM_HEADER, REFUSED_HEADER,
         Refusal, SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, SessionToken, VERSION_HEADER,
     },
 };
 use anyhow::{Context, Result, anyhow, bail};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures::{StreamExt, TryStreamExt, stream::BoxStream};
-use iroh::{EndpointId, SecretKey};
+use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use reqwest::{
-    Body, Method, RequestBuilder, Response, StatusCode,
-    header::{AUTHORIZATION, CONTENT_TYPE as CONTENT_TYPE_HEADER},
+    Body, Method, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE as CONTENT_TYPE_HEADER, HeaderMap, HeaderValue},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -44,11 +46,21 @@ struct Token {
     renew_at: Instant,
 }
 
+/// How requests get to the server.
+enum Transport {
+    Http {
+        client: reqwest::Client,
+        base: String,
+    },
+    Iroh(Box<Dial>),
+}
+
 /// One server, reached over HTTP as `identity`. Requests run concurrently;
 /// errors the server sends back are `ApiError`, and a refused key is
 /// `Refusal`, both recoverable by downcast.
 pub struct Client {
-    http: reqwest::Client,
+    transport: Transport,
+    /// The server's address as text.
     base: String,
     identity: SecretKey,
     platform: Option<Platform>,
@@ -59,26 +71,53 @@ pub struct Client {
 }
 
 impl Client {
-    /// A client of the server at `base`, such as `https://example.com`. Plain
-    /// `http://` is for a server on this machine.
+    /// A client of the server at `base` (see `ServerAddress`), such as
+    /// `https://example.com` or `iroh:<endpoint id>`. Plain `http://` is for
+    /// a server on this machine. An iroh server is dialed by the first
+    /// request, from an endpoint with `identity` as its key.
     pub fn new(base: &str, identity: SecretKey) -> Result<Self> {
-        let base = base.trim().trim_end_matches('/').to_owned();
+        let address = base.parse::<ServerAddress>()?;
+        let base = address.to_string();
+        let transport = match address {
+            ServerAddress::Http(base) => Transport::Http {
+                client: crate::https::client()
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .build()?,
+                base,
+            },
+            ServerAddress::Iroh(server) => {
+                Transport::Iroh(Box::new(Dial::new(server, identity.clone())))
+            }
+        };
+        Ok(Self::over(transport, base, identity))
+    }
 
-        if !base.starts_with("https://") && !base.starts_with("http://") {
-            bail!("the server address must start with https://");
-        }
+    /// A client of the iroh server at `server`, dialed from `endpoint`: for
+    /// an app that has an endpoint already, or one set up without relays.
+    pub fn with_endpoint(
+        endpoint: Endpoint,
+        server: impl Into<EndpointAddr>,
+        identity: SecretKey,
+    ) -> Self {
+        let server = Into::<EndpointAddr>::into(server);
+        let base = ServerAddress::Iroh(server.clone()).to_string();
+        Self::over(
+            Transport::Iroh(Box::new(Dial::from_endpoint(endpoint, server))),
+            base,
+            identity,
+        )
+    }
 
-        Ok(Self {
-            http: crate::https::client()
-                .connect_timeout(CONNECT_TIMEOUT)
-                .build()?,
+    fn over(transport: Transport, base: String, identity: SecretKey) -> Self {
+        Self {
+            transport,
             base,
             identity,
             platform: None,
             version: None,
             server: OnceCell::new(),
             token: AsyncMutex::new(None),
-        })
+        }
     }
 
     /// Names the app on each request: which one it is and its own version,
@@ -104,11 +143,8 @@ impl Client {
         self.server
             .get_or_try_init(|| async {
                 let response = self
-                    .http
-                    .get(self.url(SERVER_PATH))
-                    .send()
-                    .await
-                    .context("the server did not answer")?;
+                    .deliver(Method::GET, SERVER_PATH, None, Payload::Empty)
+                    .await?;
                 let body = ok_body(response).await?;
                 http::decode(&body).context("could not read the server's reply")
             })
@@ -155,13 +191,15 @@ impl Client {
         uplink.send_bytes(&http::encode(request)?).await?;
         // The body cannot be sent twice, so the token is made first.
         let token = self.bearer().await?;
-        let body = Body::wrap_stream(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)));
+        let body = futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed();
         let response = self
-            .request(Method::POST, &http::path(R::OP), &token)
-            .body(body)
-            .send()
-            .await
-            .context("the server did not answer")?;
+            .deliver(
+                Method::POST,
+                &http::path(R::OP),
+                Some(&token),
+                Payload::Stream(body),
+            )
+            .await?;
         Ok((uplink, Replies::new(checked(response).await?)))
     }
 
@@ -178,24 +216,21 @@ impl Client {
         })
     }
 
-    async fn post(&self, path: &str, body: Vec<u8>) -> Result<Response> {
+    async fn post(&self, path: &str, body: Vec<u8>) -> Result<Reply> {
         self.send(Method::POST, path, Some(Bytes::from(body))).await
     }
 
     /// Sends with the session token, making a new one once when the server
     /// says it is stale.
-    async fn send(&self, method: Method, path: &str, body: Option<Bytes>) -> Result<Response> {
+    async fn send(&self, method: Method, path: &str, body: Option<Bytes>) -> Result<Reply> {
         for attempt in 0..2 {
             let token = self.bearer().await?;
-            let mut request = self.request(method.clone(), path, &token);
+            let payload = body.clone().map_or(Payload::Empty, Payload::Whole);
+            let response = self
+                .deliver(method.clone(), path, Some(&token), payload)
+                .await?;
 
-            if let Some(body) = &body {
-                request = request.body(body.clone());
-            }
-
-            let response = request.send().await.context("the server did not answer")?;
-
-            if response.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if response.status == StatusCode::UNAUTHORIZED && attempt == 0 {
                 self.forget_token(&token).await;
                 continue;
             }
@@ -206,25 +241,41 @@ impl Client {
         bail!("the server refused every session token")
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
-    }
+    /// Sends one request, signed in with `token` when given, and returns
+    /// the reply as it starts.
+    async fn deliver(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        payload: Payload,
+    ) -> Result<Reply> {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE_HEADER, HeaderValue::from_static(CONTENT_TYPE));
 
-    fn request(&self, method: Method, path: &str, token: &str) -> RequestBuilder {
-        let mut request = self
-            .http
-            .request(method, self.url(path))
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .header(CONTENT_TYPE_HEADER, CONTENT_TYPE);
-        if let Some(platform) = self.platform {
-            request = request.header(PLATFORM_HEADER, platform.as_ref());
+        if let Some(token) = token {
+            let mut bearer = HeaderValue::try_from(format!("Bearer {token}"))
+                .context("the session token is not header text")?;
+            bearer.set_sensitive(true);
+            headers.insert(AUTHORIZATION, bearer);
+
+            if let Some(platform) = self.platform {
+                let platform = HeaderValue::try_from(platform.as_ref())
+                    .context("the platform is not header text")?;
+                headers.insert(PLATFORM_HEADER, platform);
+            }
+
+            if let Some(version) = &self.version {
+                let version = HeaderValue::try_from(version.as_str())
+                    .context("the app's version is not header text")?;
+                headers.insert(VERSION_HEADER, version);
+            }
         }
 
-        if let Some(version) = &self.version {
-            request = request.header(VERSION_HEADER, version);
-        }
-
-        request
+        self.transport
+            .send(method, path, headers, payload)
+            .await
+            .context("the server did not answer")
     }
 
     /// A session token good for now, made if there is none.
@@ -265,13 +316,13 @@ impl Client {
             signature: signature.to_bytes().to_vec(),
         };
         let response = self
-            .http
-            .post(self.url(SESSION_PATH))
-            .header(CONTENT_TYPE_HEADER, CONTENT_TYPE)
-            .body(http::encode(&start)?)
-            .send()
-            .await
-            .context("the server did not answer")?;
+            .deliver(
+                Method::POST,
+                SESSION_PATH,
+                None,
+                Payload::Whole(Bytes::from(http::encode(&start)?)),
+            )
+            .await?;
         let body = ok_body(response).await?;
         let session: SessionToken =
             http::decode(&body).context("could not read the session token")?;
@@ -283,16 +334,59 @@ impl Client {
     }
 }
 
+impl Transport {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        headers: HeaderMap,
+        payload: Payload,
+    ) -> Result<Reply> {
+        let (client, base) = match self {
+            Self::Http { client, base } => (client, base),
+            Self::Iroh(dial) => return dial.send(method, path, headers, payload).await,
+        };
+        let request = client
+            .request(method, format!("{base}{path}"))
+            .headers(headers);
+        let request = match payload {
+            Payload::Empty => request,
+            Payload::Whole(bytes) => request.body(bytes),
+            Payload::Stream(stream) => request.body(Body::wrap_stream(stream)),
+        };
+        let response = request.send().await?;
+        Ok(Reply {
+            status: response.status(),
+            headers: response.headers().clone(),
+            body: response.bytes_stream().map_err(io::Error::other).boxed(),
+        })
+    }
+}
+
+impl Reply {
+    /// The whole body.
+    async fn bytes(self) -> io::Result<Bytes> {
+        let whole = self
+            .body
+            .try_fold(BytesMut::new(), |mut whole, chunk| async move {
+                whole.extend_from_slice(&chunk);
+                Ok(whole)
+            })
+            .await?;
+        Ok(whole.freeze())
+    }
+}
+
 /// The response when it succeeded, else the error it carries.
-async fn checked(response: Response) -> Result<Response> {
-    let status = response.status();
+async fn checked(response: Reply) -> Result<Reply> {
+    let status = response.status;
 
     if status.is_success() {
         return Ok(response);
     }
 
     if let Some(refusal) = response
-        .headers()
+        .headers
         .get(REFUSED_HEADER)
         .and_then(|value| value.to_str().ok())
         .and_then(|text| text.parse::<Refusal>().ok())
@@ -308,7 +402,7 @@ async fn checked(response: Response) -> Result<Response> {
     }
 }
 
-async fn ok_body(response: Response) -> Result<Bytes> {
+async fn ok_body(response: Reply) -> Result<Bytes> {
     let response = checked(response).await?;
     Ok(response.bytes().await?)
 }
@@ -318,9 +412,8 @@ type Frames = FramedRead<
     tokio_util::codec::LengthDelimitedCodec,
 >;
 
-fn frames(response: Response) -> Frames {
-    let body = response.bytes_stream().map_err(io::Error::other).boxed();
-    FramedRead::new(StreamReader::new(body), http::codec())
+fn frames(response: Reply) -> Frames {
+    FramedRead::new(StreamReader::new(response.body), http::codec())
 }
 
 /// The replies of a `Stream` or `Duplex` request.
@@ -330,7 +423,7 @@ pub struct Replies<T> {
 }
 
 impl<T: DeserializeOwned> Replies<T> {
-    fn new(response: Response) -> Self {
+    fn new(response: Reply) -> Self {
         Self {
             frames: frames(response),
             _reply: PhantomData,

@@ -27,7 +27,12 @@ use serde::{Deserialize, de::IgnoredAny};
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub secret_key: Option<PathBuf>,
-    /// Unused, kept so old configs load: the server binds no iroh port.
+    /// Whether apps also reach the server over iroh, by the endpoint id of
+    /// `secret_key`, with no address of the server's to open. On unless set
+    /// to false; the HTTP listener serves either way.
+    #[serde(default = "default_iroh")]
+    pub iroh: bool,
+    /// The UDP port iroh binds: a free one unset.
     pub port: Option<u16>,
     /// Where the apps' plain HTTP listens, for Cloudflare or another proxy in
     /// front that holds TLS: `127.0.0.1:SERVER_HTTP_PORT` unset.
@@ -196,6 +201,10 @@ impl Config {
             .map(SecretString::from)
             .context("set database_url in the config or DATABASE_URL")
     }
+}
+
+fn default_iroh() -> bool {
+    true
 }
 
 fn default_reasoning() -> ReasoningLevel {

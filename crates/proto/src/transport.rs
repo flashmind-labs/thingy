@@ -3,6 +3,8 @@
 #[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "client")]
+pub mod dial;
+#[cfg(feature = "client")]
 pub mod follow;
 pub mod http;
 #[cfg(feature = "seal")]
