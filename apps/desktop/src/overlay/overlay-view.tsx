@@ -1,6 +1,6 @@
 import { useEffect, useReducer, type CSSProperties } from "react";
 import { AvatarFace } from "../ui/avatar.tsx";
-import { invoke, listen } from "../ui/tauri.ts";
+import { invoke } from "../ui/tauri.ts";
 import { IDLE, type Part, type Shown, type Spot, type Work, goalLine, readWork, step } from "./overlay-state.ts";
 
 const ignore = () => {};
@@ -12,7 +12,8 @@ export function Overlay({ part }: { part: Part }) {
   useEffect(() => {
     let closed = false;
     let stop: (() => void) | null = null;
-    void listen<unknown>("desktop-work", ({ payload }) => {
+    // The app sends work to each overlay window by its label, so only this window's events count.
+    void window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen<unknown>("desktop-work", ({ payload }) => {
       const work = readWork(payload);
       if (work) apply(work);
     }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(ignore);

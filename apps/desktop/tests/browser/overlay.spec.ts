@@ -21,11 +21,13 @@ async function openOverlay(page: Page, part: "ring" | "strip", goal: string | nu
   await page.addInitScript(working => {
     const handlers = new Map<string, (event: { payload: unknown }) => void>();
     const listen = async (name: string, handler: (event: { payload: unknown }) => void) => { handlers.set(name, handler); return () => handlers.delete(name); };
+    // Work comes to the window by its label; a page that heard every window's events would see it twice.
+    const everyWindow = async () => { throw new Error("the overlay listens to its own window only"); };
     const calls: string[] = [];
     window.__overlay = { emit: (name, payload) => handlers.get(name)?.({ payload }), calls };
     Object.assign(window, { __TAURI__: {
       core: { invoke: async (command: string) => { calls.push(command); return command === "desktop_work" ? working : null; }, Channel: class {} },
-      event: { listen },
+      event: { listen: everyWindow },
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen }) },
     } });
   }, goal);
