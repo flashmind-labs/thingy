@@ -8,7 +8,7 @@ secret_key = ".dev/iroh-key"
 # Postgres with pgvector. Falls back to the DATABASE_URL environment variable.
 # `just test-db` starts one locally.
 database_url = "postgres://beep:beep@127.0.0.1:55432/beep"
-model = "openrouter:openai/gpt-6-luna"
+model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 # Other models users can pick for their own turns.
 # model_choices = ["openrouter:z-ai/glm-5.3-flash", "openrouter:anthropic/claude-sonnet-5.5"]
 # Auto: Jev picks each prompt's thinking on the user's model. Users have it
