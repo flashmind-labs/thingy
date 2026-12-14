@@ -7,7 +7,7 @@ import { invoke } from "../ui/tauri.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 import { fileKind, fileSize, GONE_PIC, loadPic, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
 import { useDialogRef } from "../ui/parts.ts";
-import { pinchStep, zoomAt, type ImageView, type Touches } from "../agentpane/media-state.ts";
+import { pinchStep, zoomAt, type ImageView, type Touches } from "./viewer-state.ts";
 
 function ViewerImage({ picture }: { picture: ViewerPic }) {
   const file = picture.file;

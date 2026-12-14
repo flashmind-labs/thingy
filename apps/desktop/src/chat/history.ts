@@ -1,5 +1,5 @@
 import { turnState } from "./turn-state.ts";
-import { batchViews, placeTurns, prependTurns, setChatTop, setView, shownTurn, transcriptRevision, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { appendChatReply, askText, chatReplyHtml, drawWork, failed, makeTurn, newTurn, ranOn, suggestions, toolOutput } from "./turns.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, renderChat, scrollDown } from "./chat.ts";
@@ -7,14 +7,14 @@ import { sendQueued } from "./queue.ts";
 import { watchRun } from "./runs.ts";
 import type { Asking } from "./approval-cards.ts";
 import type { ToolOutput } from "./turns.ts";
-import { answerHtml } from "../agents/turnrows.ts";
-import { changed, live, queued, S, windowHooks } from "../bar/core.ts";
+import { answerHtml } from "./turnrows.ts";
+import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
 import { replyActs } from "./rerun.ts";
 import { QUIET_TOOLS, toolLabel } from "./tools.ts";
 import { HISTORY_CHUNK, windowStart } from "./history-state.ts";
-import { keepWaitingQuestions, loadQuestions } from "../bar/work.ts";
+import { keepWaitingQuestions } from "../bar/work.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody, Step } from "../ui/turn.ts";
 
@@ -44,14 +44,12 @@ export interface WebSource {
 
 export async function openSession(id: string) {
   S.session = id;
-  loadQuestions(id);
   // A chat still answering keeps its body; anything else comes from the server.
   const running = live.get(id)?.run;
   if (!running) forgetChat(id);
   renderChat();
 
   if (running) {
-    drawChatTop();
     // renderChat put the kept body back where the reader left it.
     if (body()?.stuck !== false) scrollDown();
     invoke("open_session", { id }).catch(() => {});
@@ -124,7 +122,6 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
   // A full snapshot can repeat without changing any turn. Side data still
   // refreshes independently, while the existing rendered turns stay intact.
   if (previous && previous.id === id && previous.contents === contents && previous.revision === revision) {
-    drawChatTop();
     loadSides(id, b);
     keepWaitingQuestions(id);
     return;
@@ -153,7 +150,6 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
     e.body ??= b;
   }
 
-  drawChatTop();
   scrollDown();
   loadSides(id, b);
   keepWaitingQuestions(id);
@@ -302,7 +298,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
     pictures: was.pictures ?? next.pictures,
     files: was.files ?? next.files,
     rerunOf: next.rerunOf ?? was.rerunOf,
-    coders: next.coders.length ? changedPart(was.coders, next.coders) : was.coders,
+
     reply: next.reply ?? was.reply,
     sent: next.sent ? changedPart(was.sent, next.sent) : was.sent,
     approval: next.approval,
@@ -321,13 +317,6 @@ function mergeTurn(old: Turn, fresh: Turn) {
   replyActs(old);
 }
 
-/// Puts what the window shows atop the open chat first in its body, such
-/// as the card of the pull request it is about.
-export function drawChatTop() {
-  const b = body();
-  if (!b || S.view !== "chat" || !S.session) return;
-  setChatTop(b, windowHooks?.chatTop?.(S.session) ?? null);
-}
 
 /// Calls `draw` with each turn of session `id` that `list` names by its
 /// `at`, once the server lists them. The chat may have been left or redrawn meanwhile.

@@ -1,16 +1,11 @@
-// Names never contain a project's name, a session id, or another page argument.
-export function pageName(name: string, arg: unknown): string {
-  if (name !== "pane") return name;
+import type { PaneTarget } from "../bar/pane.ts";
+import type { View } from "../bar/core.ts";
 
-  if (arg && typeof arg === "object") {
-    if ("agent" in arg || "draft" in arg) return "agent";
-    if ("agentnew" in arg) return "agentnew";
-    if ("chat" in arg) return "chat";
-    if ("group" in arg) return "group";
-  }
-
-  if (typeof arg === "string" && ["agent", "agentnew", "agents", "chat", "chats", "group", "ginfo", "gnew", "invite", "memories", "routines", "rnew", "grants", "skills", "apps", "appperms", "mcp", "machines", "settings", "model", "link", "login", "starting", "joincode", "joining", "invite-phone", "revoked", "research"].includes(arg)) return arg;
-  return "pane";
+/// A page's name for timings: never a chat's or group's id.
+export function pageName(target: PaneTarget | View): string {
+  if (target === null) return "pane";
+  if (typeof target === "string") return target;
+  return "chat" in target ? "chat" : "group";
 }
 
 /// Times the first painted frame after the current page's mount finishes.

@@ -5,9 +5,7 @@
 // shows again, and when the bar hides and shows: a hidden WKWebView may still
 // call itself visible.
 let windowHidden: boolean | null = null;
-let nativeHidden: boolean | null = null;
 let paneOff = false;
-let lastEvent = "initial";
 const told: (() => void)[] = [];
 
 /// Native events and interaction take precedence over WebKit's visibility
@@ -19,12 +17,6 @@ export const pageShown = () => windowHidden === null
 /// Whether the bar's views show: the window does and, in the command
 /// center, the pane is mounted.
 export const paneShown = () => pageShown() && !paneOff;
-
-/// The separate inputs to visibility, for diagnosing a session that stops reading.
-export const visibilitySnapshot = () => ({
-  windowHidden, nativeHidden, paneOff, visibility: document.visibilityState,
-  focused: !!document.hasFocus?.(), pageShown: pageShown(), paneShown: paneShown(), lastEvent,
-});
 
 /// Runs `fn` each time the window shows or hides, or with `pane` each
 /// time `paneShown()` changes.
@@ -70,21 +62,6 @@ export function ambient(fn: () => unknown, ms: number, when: () => boolean = () 
   };
 }
 
-/// Calls during a read share its promise and request one fresh read after it.
-export function single(load: () => Promise<void>) {
-  let running: Promise<void> | undefined;
-  let dirty = false;
-  return async () => {
-    if (running) { dirty = true; return running; }
-    running = (async () => {
-      do { dirty = false; await load(); } while (dirty);
-    })();
-
-    try { await running; }
-    finally { running = undefined; }
-  };
-}
-
 /// What `latest().run` gives a read that a newer one, or `cancel()`, replaced.
 export const STALE: unique symbol = Symbol("stale");
 
@@ -114,14 +91,12 @@ export function shownChanged() { for (const resume of ambients) resume(); }
 
 /// The command center mounted or unmounted the pane.
 export function setPaneShown(on: boolean) {
-  lastEvent = on ? "pane-mounted" : "pane-unmounted";
   if (paneOff !== on) return;
   paneOff = !on;
   changed();
 }
 
-function setHidden(hidden: boolean, event: string) {
-  lastEvent = event;
+function setHidden(hidden: boolean) {
   if (windowHidden === hidden) return;
   windowHidden = hidden;
   changed();
@@ -133,12 +108,12 @@ if (typeof window !== "undefined") {
   // `event.listen` would also hear other windows hiding and pause this one.
   const own = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
   for (const [name, hidden] of [["center-hidden", true], ["center-shown", false], ["bar-hidden", true], ["bar-shown", false]] as const) {
-    void own.listen(name, () => { nativeHidden = hidden; setHidden(hidden, name); });
+    void own.listen(name, () => setHidden(hidden));
   }
 
-  document.addEventListener("visibilitychange", () => { lastEvent = "visibilitychange"; changed(); });
+  document.addEventListener("visibilitychange", changed);
   // Focus, a key or a click means the window is on screen.
-  for (const name of ["focus", "keydown", "pointerdown"]) window.addEventListener?.(name, () => { setHidden(false, name); changed(); }, true);
+  for (const name of ["focus", "keydown", "pointerdown"]) window.addEventListener?.(name, () => { setHidden(false); changed(); }, true);
 
   // Spinners stop while the window is hidden (style.css). Test pages may have no root.
   const mark = () => document.documentElement?.toggleAttribute?.("data-hidden", !pageShown());

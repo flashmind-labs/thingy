@@ -1,34 +1,34 @@
 import { AppLogo } from "./applogo-view.tsx";
 import { BackgroundView } from "./background-view.tsx";
-import { CoderCard } from "./codercard-view.tsx";
+
 import { Fragment, memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { writeClipboard } from "../ui/parts.ts";
-import { liveText } from "../agents/karaoke.ts";
-import { thoughtLabel } from "../agents/agentturns.ts";
-import { KIND_ICONS } from "../agents/agentturns.ts";
-import { attachLive } from "../agents/thoughtlive.ts";
-import { AgentTurnHeading, Since, StepMarkView, tickClocks } from "../agents/turn-heading-view.tsx";
+import { liveText } from "./karaoke.ts";
+import { thoughtLabel } from "./turn-format.ts";
+import { KIND_ICONS } from "./turn-format.ts";
+import { attachLive } from "./thoughtlive.ts";
+import { AgentTurnHeading, Since, StepMarkView, tickClocks } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import type { AskFile } from "./attach.ts";
 import { placeReplyElement, placeTurnElement, type Turn, type ApprovalView, type ReplyActions, type RerunView, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
-import { cardKey } from "./agentcard.ts";
+
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
 // its view in the transcript store, then the background work waiting on the
 // chat. A turn draws again only when its view changes.
 
 export function TranscriptView({ store }: { store: StoreApi<TranscriptState> }) {
-  const { turns, background, shown, top } = useStore(store);
-  return <>{top}{turns.map(view => <TurnRow key={view.turn.key} view={view} shown={shown} />)}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
+  const { turns, background } = useStore(store);
+  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} />)}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
 }
 
-const TurnRow = memo(function TurnRow({ view, shown }: { view: TurnView; shown: number }) {
+const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
   const { turn } = view;
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem">{view.system}</div>}
@@ -38,7 +38,7 @@ const TurnRow = memo(function TurnRow({ view, shown }: { view: TurnView; shown: 
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.rerunOf !== null && <div className="drerunof">{view.rerunOf}</div>}
     {view.work && <WorkBox value={view.work} />}
-    {view.coders.map(report => <CoderCard key={cardKey(report)} report={report} shown={shown} />)}
+
     {view.reply !== null && <Reply turn={turn} html={view.reply} />}
     {view.sent && <SentBox sent={view.sent} />}
     {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} /></div>}

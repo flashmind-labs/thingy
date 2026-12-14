@@ -18,17 +18,17 @@ async function runOrder(entry: string) {
   return order;
 }
 
-test("the command center runs its state before any page", async () => {
+test("the window runs its state before its pages", async () => {
   const order = await runOrder("src/center/center.ts");
   const state = order.indexOf("src/center/state.ts");
   assert.ok(state >= 0);
 
-  for (const page of ["src/project/page.ts", "src/center/views.ts", "src/center/home.ts"]) {
+  for (const page of ["src/center/views.ts", "src/center/sidebar.ts", "src/center/pane.ts"]) {
     assert.ok(order.indexOf(page) > state, `${page} runs before center/state.ts`);
   }
 });
 
-test("the bar's window loads no command center page", async () => {
+test("the bar's window loads none of the main window", async () => {
   const order = await runOrder("src/bar/app.ts");
-  assert.deepEqual(order.filter(file => file.startsWith("src/center/") || file === "src/project/page.ts"), []);
+  assert.deepEqual(order.filter(file => file.startsWith("src/center/")), []);
 });

@@ -1,12 +1,11 @@
 import { closeChatFind, openChatFind, stepChatFind } from "../chat/find.ts";
 import { drawThrough } from "../chat/history.ts";
-import { loadOlder } from "../agents/older.ts";
-import { logSearchSources, revealLogUnit, watchLogSearch } from "../agents/logwindow.ts";
+
 import type { ChatBody } from "../ui/turn.ts";
-import { commandKey, WINDOWS } from "../ui/platform.ts";
-import { closeAgentNewMenus, renderAgentNew } from "../agents/agentnew.ts";
+import { commandKey } from "../ui/platform.ts";
+
 import { keyHidden } from "../settings/subscription.ts";
-import { agentBack, agentKeys } from "../agents/agents.ts";
+
 import { A, addServer, cancelServerAdd, drawMcpTools, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
@@ -14,27 +13,27 @@ import { newChat, openInWindow, renderChat, toWindow } from "../chat/chat.ts";
 import { popQueued, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
-import { $, $$, bar, G, here, PANE, queued, S, windowHooks } from "./core.ts";
+import { $, $$, bar, G, here, PANE, queued, S } from "./core.ts";
 import { composeMessage } from "../chat/compose.ts";
 import { closeMention, drawMention, findMention, groupFormGo, insertMention, J, renderGroup, renderGroupInfo, renderGroupNew, sendGroup } from "../chat/groups.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { openSession } from "../chat/history.ts";
 import { LV, VN } from "./live.ts";
-import { closeFilesMenu } from "../agentpane/files.ts";
+
 import { viewerKeys } from "../chat/media.ts";
-import { newTerminal } from "../agentpane/media.ts";
+
 import { arrowKey, drawMemories, M, memKeys, renderMemories } from "../lists/memories.ts";
 import { canPickModel, modelKeys, renderModel } from "../settings/model.ts";
 import { closeRerunMenu } from "../chat/rerun.ts";
-import { drawResearches, research, researchKeys, researchShortcut, RL } from "../research/researches.ts";
+
 import { createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { K, renderSkills, skillAction, skillKeys } from "../lists/skills.ts";
 import { answerWork, waitingQuestion } from "./work.ts";
-import { waitingBack, waitingKeys } from "./waiting.ts";
+
 import { windowTakes } from "../ui/windowkeys.ts";
 import { invoke } from "../ui/tauri.ts";
-import { chatAsk } from "../chat/chat-shell.tsx";
+
 import { dialogOpen } from "../ui/parts.ts";
 
 // ---------- Keys ----------
@@ -46,10 +45,6 @@ const decision = (e: KeyboardEvent) => e.altKey ? "always" : e.shiftKey ? "sessi
 const backToChat = () => S.session ? openSession(S.session) : renderChat();
 
 export function back() {
-  if (closeAgentNewMenus()) return;
-  if (S.view === "agent" || S.view === "agentnew" || S.view === "agents") return agentBack();
-
-  if (S.view === "waiting" && waitingBack()) return;
 
   if (S.view === "chats") {
     if (S.chats.mode !== "list") return chatMode("list");
@@ -62,16 +57,16 @@ export function back() {
   if (S.view === "routines" && R.mode !== "list") return routineAction("list");
   if (S.view === "grants" && GR.mode !== "list") { GR.mode = "list"; return drawGrants(); }
   if (S.view === "grants") return renderRoutines();
-  if (S.view === "research" && RL.mode !== "list") { RL.mode = "list"; return drawResearches(); }
+
   if (S.view === "skills" && K.mode !== "list") return skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
   if (S.view === "rnew") return renderRoutines();
   if (S.view === "appperms") return renderApps();
   if (S.view === "mcp" && A.asking) { A.asking = null; return drawMcpTools(); }
   if (S.view === "mcp") return renderApps();
   if (S.view === "apps" && A.adding) return cancelServerAdd();
-  if (S.view === "apps" || S.view === "machines") return renderSettings();
+  if (S.view === "apps") return renderSettings();
   if (S.view === "model") return backToChat();
-  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "research" || S.view === "settings") && S.link === "linked") return backToChat();
+  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "settings") && S.link === "linked") return backToChat();
   if (S.view === "ginfo" || S.view === "invite") return renderGroup(G.id!);
 
   if (S.view === "gnew") {
@@ -141,44 +136,35 @@ export function liveKeys(e: KeyboardEvent, cmd: boolean) {
   return false;
 }
 
-/// In the window, whether the pane is the view on screen; Home takes the keys
-/// while it shows.
+/// In the window, whether the pane is on screen and takes the keys.
 let paneMounted = false;
 export function mountPane(on: boolean) { paneMounted = on; }
 document.addEventListener("keydown", e => {
-  const cmd = commandKey(e) && !(WINDOWS && e.target instanceof Element && e.target.closest(".tm-term"));
+  const cmd = commandKey(e);
   if (PANE && !paneMounted) return;
   // A key meant for the sidebar (Enter on a row) is not the pane's.
   const t = target(e);
   if (PANE && !cmd && t !== document.body && !bar.contains(t)) return;
-  // The window's palette and pages, Research among them, are the window's.
-  if (PANE && cmd && windowTakes(e.key, S.view)) return;
-  // ⌃` opens a terminal in the session's folder, in its pane.
-  if (S.view === "agent" && e.ctrlKey && !cmd && e.key === "`") { e.preventDefault(); return newTerminal(); }
-  // Keys typed into a terminal of the pane are the terminal's: Tab, Esc
-  // and the arrows go to the shell.
-  if (!cmd && t instanceof Element && t.closest(".tm-term")) return;
+  // The window's palette and pages are the window's.
+  if (PANE && cmd && windowTakes(e.key)) return;
   if (!e.isComposing && e.key === "Escape" && closeChatFind()) { e.preventDefault(); return; }
   if (cmd && !e.altKey && !e.isComposing && e.key.toLowerCase() === "g" && stepChatFind(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
 
-  if (cmd && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === "f" && ["agent", "chat", "group"].includes(S.view) && !dialogOpen()) {
-    const body = $<ChatBody>(S.view === "agent" ? "#agbody" : S.view === "group" ? "#gbody" : "#body");
+  if (cmd && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === "f" && (S.view === "chat" || S.view === "group") && !dialogOpen()) {
+    const body = $<ChatBody>(S.view === "group" ? "#gbody" : "#body");
 
     if (body) {
       e.preventDefault();
-      const agent = S.view === "agent";
       openChatFind({
         body,
-        sources: () => { const log = agent ? body.querySelector<HTMLElement>(".dcoderlog") : null; return log ? logSearchSources(log) : [{ key: "chat", root: body }]; },
-        reveal: key => agent ? revealLogUnit(body, key) : body,
-        watch: changed => { const log = agent ? body.querySelector<HTMLElement>(".dcoderlog") : null; return log ? watchLogSearch(log, changed) : () => {}; },
-        prepare: agent ? () => loadOlder("all") : S.view === "chat" ? async () => { drawThrough(body, -1); } : undefined,
+        sources: () => [{ key: "chat", root: body }],
+        reveal: () => body,
+        watch: () => () => {},
+        prepare: S.view === "chat" ? async () => { drawThrough(body, -1); } : undefined,
       });
       return;
     }
   }
-
-  if (e.key === "Escape" && closeFilesMenu()) { e.preventDefault(); return; }
   if ($("#viewer")) return viewerKeys(e, cmd);
   if (LV.on && liveKeys(e, cmd)) return;
   if (cmd && e.key === "/") { e.preventDefault(); return toggleShortcuts(); }
@@ -186,14 +172,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && closeRerunMenu()) { e.preventDefault(); return; }
   if (e.key === "Escape") { e.preventDefault(); return back(); }
   if (S.view === "link" || S.view === "login" || S.view === "revoked") return;
-  if (agentKeys(e, cmd) || waitingKeys(e, cmd)) return;
   const key = e.key.toLowerCase();
-
-  if (cmd && e.shiftKey && key === "a" && S.link !== "revoked" && !S.assistantOnly) {
-    e.preventDefault();
-    return renderAgentNew(S.view === "chat" ? chatAsk.current?.value.trim() ?? "" : "", S.view === "agents" ? "agents" : "chat");
-  }
-
   // These views live in the window now; before linking the bar keeps them.
   const linked = S.link === "linked";
   // Without a subscription the assistant's pages are not there, so their keys do nothing.
@@ -203,12 +182,10 @@ document.addEventListener("keydown", e => {
   if (cmd && key === "m") { e.preventDefault(); return linked ? toWindow("memories") : renderMemories(); }
   if (cmd && key === "j") { e.preventDefault(); return linked ? toWindow("routines") : renderRoutines(); }
   if (cmd && key === "l") { e.preventDefault(); return linked ? toWindow("skills") : renderSkills(); }
-  if (cmd && key === "r" && S.view !== "chats" && S.link === "linked" && !S.assistantOnly) { e.preventDefault(); return researchShortcut(); }
+
   if (cmd && e.key === "Enter" && S.view === "rnew") { e.preventDefault(); return createRoutine(); }
   if (cmd && key === "n" && S.view === "routines") { e.preventDefault(); return renderRoutineNew(); }
-  // The window picks the agent's start: the project's while one of its sessions shows.
-  if (cmd && key === "n" && S.assistantOnly && !windowHooks) { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
-  if (cmd && key === "n") { e.preventDefault(); return windowHooks ? windowHooks.newAgent() : renderAgentNew("", S.view === "waiting" ? "waiting" : "chat"); }
+  if (cmd && key === "n") { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
   if (cmd && key === "e" && S.view === "routines" && R.list.length) { e.preventDefault(); return routineAction("edit"); }
   if (cmd && key === "g" && S.view === "routines") { e.preventDefault(); return renderGrants(); }
   if (cmd && key === "g") { e.preventDefault(); J.error = ""; J.name = ""; return renderGroupNew("new"); }
@@ -227,7 +204,7 @@ document.addEventListener("keydown", e => {
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
     if (!PANE && cmd && key === "o") { e.preventDefault(); return openInWindow(S.session); }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
-    if (cmd && e.shiftKey && e.key === "Enter" && ask != null && S.link === "linked") { e.preventDefault(); return research(composeMessage(ask)); }
+
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }
     if (e.key === "ArrowUp" && ask === "" && popQueued()) { e.preventDefault(); return; }
     if (!PANE && e.key === "ArrowUp" && ask === "") { e.preventDefault(); return renderChats(); }
@@ -238,7 +215,7 @@ document.addEventListener("keydown", e => {
   if (S.view === "memories") return memKeys(e, cmd);
   if (S.view === "routines") return routineKeys(e, cmd);
   if (S.view === "grants") return grantKeys(e, cmd);
-  if (S.view === "research") return researchKeys(e);
+
   if (S.view === "skills") return skillKeys(e, cmd);
   if (S.view === "group") return groupKeys(e);
   if (S.view === "gnew" && e.key === "Enter" && !e.isComposing && t.tagName === "INPUT") { e.preventDefault(); return groupFormGo(); }

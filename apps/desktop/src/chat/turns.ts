@@ -4,14 +4,14 @@ import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, streamReply, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
-import { cardKey, parseAgentReport } from "./agentcard.ts";
+
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { canPickModel, modelName } from "../settings/model.ts";
 import { doneLabel } from "./tools.ts";
-import { endLive, trackLive } from "../agents/thoughtlive.ts";
-import { turnHeading } from "../agents/turn-heading-view.tsx";
+import { endLive, trackLive } from "./thoughtlive.ts";
+import { turnHeading } from "./turn-heading-view.tsx";
 import { linkified, plural } from "../ui/format.ts";
-import type { ToolKind } from "../agents/agentturns.ts";
+import type { ToolKind } from "./turn-format.ts";
 import { refreshStatus } from "../bar/views.ts";
 import type { ChatBody, Step } from "../ui/turn.ts";
 import { body } from "./chat.ts";
@@ -27,8 +27,6 @@ export interface ToolOutput {
   /// A `show_cards` result's cards, as HTML.
   cards: string | null;
   chart: Chart | null;
-  /// A `code_agent` result's text, which names the session its card shows.
-  code_agent?: string | null;
 }
 
 /// A turn for `question` at the end of the open chat.
@@ -73,7 +71,7 @@ export const askText = (turn: Turn) => turnState(turn).question ?? "";
 /// The log's kind of call for a Beep tool, for its row's icon.
 function stepKind(name: string): ToolKind {
   if (/^(web_search|browser|open_browser)$/.test(name)) return "web";
-  if (/^(exec|node|desktop|code_agent)$/.test(name)) return "command";
+  if (/^(exec|node|desktop)$/.test(name)) return "command";
   if (name === "attach") return "read";
   return name.startsWith("mcp") || (name && name === name.toUpperCase()) ? "mcp" : "other";
 }
@@ -161,16 +159,6 @@ export function toolOutput(turn: Turn, x: ToolOutput, route: string | null) {
   if (route) items.push({ kind: "route", callId: route });
   const sent: Sent = { pictures, items };
   if (pictures.length || items.length) setView(turn, { sent });
-  if (x.code_agent) coderCard(turn, x.code_agent);
-}
-
-/// Draws or updates the card for the session a `code_agent` result
-/// describes, under the steps of `turn`.
-function coderCard(turn: Turn, text: string) {
-  const report = parseAgentReport(text);
-  if (!report) return;
-  const key = cardKey(report), coders = viewOf(turn).coders;
-  setView(turn, { coders: coders.some(card => cardKey(card) === key) ? coders.map(card => cardKey(card) === key ? report : card) : [...coders, report] });
 }
 
 /// Follow-ups under the reply; picking one sends it.

@@ -1,16 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-test("bar Settings shares its page root and preserves controls on refresh", async ({ page }, info) => {
-  await openDesktop(page, false, {
+test("bar Settings shares its page root and preserves controls on refresh", async ({ page }) => {
+  await openDesktop(page, {
     status: { link: "unlinked", signed_out: false, server: true, live: false, session: null },
-    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false },
-    list_devices: { devices: [], server: "answered" }, list_machines: [], list_apps: [], list_mcp_servers: [],
-    agent_accounts: { claude: null, codex_key: null, machines: [] }, list_credentials: [], list_github_accounts: [],
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_devices: { devices: [], server: "answered" }, list_apps: [], list_mcp_servers: [],
   });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar > *").first()).toBeVisible();
-  await page.keyboard.press(`${info.project.name === "Windows" ? "Control" : "Meta"}+,`);
+  await page.evaluate(() => window.__navigation.emit("bar-shown", "settings"));
   const general = page.locator("#set-general");
   await expect(general).toBeVisible();
   const hint = page.locator("#bar .dhints");
@@ -27,13 +26,12 @@ test("bar Settings shares its page root and preserves controls on refresh", asyn
 });
 
 test("bar Apps and MCP reuse the Settings root", async ({ page }) => {
-  await openDesktop(page, false, {
+  await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
-    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false },
-    list_devices: { devices: [], server: "answered" }, list_machines: [], list_apps: [],
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_devices: { devices: [], server: "answered" }, list_apps: [],
     list_mcp_servers: [{ id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search"] }],
     list_mcp_tools: { limit: 1, tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }] },
-    agent_accounts: { claude: null, codex_key: null, machines: [] }, list_credentials: [], list_github_accounts: [],
   });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar > *").first()).toBeVisible();

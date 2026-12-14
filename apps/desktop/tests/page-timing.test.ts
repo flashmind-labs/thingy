@@ -22,15 +22,13 @@ test("only the visible, current navigation is recorded after two frames", () => 
   assert.equal(samples.length, 1);
 });
 
-test("page labels never include project or session arguments", () => {
-  assert.equal(pageName("pane", { agent: { id: "private" } }), "agent");
-  assert.equal(pageName("pane", { draft: { project: "private" } }), "agent");
-  assert.equal(pageName("pane", "private"), "pane");
-  assert.equal(pageName("projects", { project: "private" }), "projects");
-  assert.equal(pageName("pane", "chats"), "chats");
-  assert.equal(pageName("pane", "invite-phone"), "invite-phone");
-  assert.equal(pageName("pane", "appperms"), "appperms");
-  assert.equal(pageName("pane", "mcp"), "mcp");
+test("page labels never include a chat's or group's id", () => {
+  assert.equal(pageName({ chat: { session: "private" } }), "chat");
+  assert.equal(pageName({ group: { id: "private" } }), "group");
+  assert.equal(pageName(null), "pane");
+  assert.equal(pageName("chats"), "chats");
+  assert.equal(pageName("invite-phone"), "invite-phone");
+  assert.equal(pageName("appperms"), "appperms");
 });
 
 test("the view selected by the completed mount names the timing", () => {

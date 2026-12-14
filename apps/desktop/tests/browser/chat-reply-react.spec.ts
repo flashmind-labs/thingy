@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("streamed replies retain selection and host identity until selection clears", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => {
     const invoke = window.__TAURI__.core.invoke;
     window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
@@ -42,7 +42,7 @@ test("history refresh preserves selected reply and applies its update later", as
   const id = 'chat-example';
   const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
   const answer = { role: 'assistant', html: '<p>First answer</p>', tools: [], replies: [], model: '' };
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(session => window.__navigation.open({ chat: { session } }), id);
   const reply = page.locator('.dcoderen.agent');
   await expect(reply).toContainText('First answer');
@@ -68,7 +68,7 @@ test("history combines assistant fragments and keeps code copy controls", async 
   const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
   const assistant = { role: 'assistant', tools: [], replies: [], model: '' };
   const history = [user, { ...assistant, html: '<p>First fragment</p>' }, { ...assistant, html: '<pre><code>example</code></pre>' }];
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: 'chat-example' } }));
   const reply = page.locator('.dcoderen.agent');
   await expect(reply.locator('p')).toHaveText('First fragment');
@@ -77,7 +77,7 @@ test("history combines assistant fragments and keeps code copy controls", async 
 });
 
 test("transcript updates keep the React-owned user prompt through later events", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => {
     const invoke = window.__TAURI__.core.invoke;
     window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
@@ -109,7 +109,7 @@ test("transcript updates keep the React-owned user prompt through later events",
 test("history refresh keeps a selected user prompt while answers update", async ({ page }) => {
   const user = { role: "user", text: "A selected prompt", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>First answer</p>", tools: [], replies: [], model: "" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const prompt = page.locator(".dcoderen.user");
   await expect(prompt).toContainText("A selected prompt");
@@ -122,7 +122,7 @@ test("history refresh keeps a selected user prompt while answers update", async 
 test("follow-up suggestions retain focus through an unchanged history refresh", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Tell me more", "Show an example"], model: "" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.getByRole("button", { name: "Tell me more" });
   await button.focus();
@@ -136,7 +136,7 @@ test("follow-up suggestions retain focus through an unchanged history refresh", 
 test("changed follow-ups replace old actions and send the new choice", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Old suggestion"], model: "" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.getByRole("button", { name: "Old suggestion" })).toBeVisible();
   await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, replies: ["New suggestion"] }]);
@@ -152,7 +152,7 @@ test("changed follow-ups replace old actions and send the new choice", async ({ 
 test("approval cards remain stable during refresh and clean up on answer", async ({ page }) => {
   const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
   const approval = { role: "approval", query_id: "query-1", app: "Example app", action: "Update item", fields: [{ label: "Item", value: "Example" }] };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dcard");
   await expect(card).toContainText("Update item?");
@@ -172,7 +172,7 @@ test("approval cards remain stable during refresh and clean up on answer", async
 test("an approval answered elsewhere releases its card", async ({ page }) => {
   const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
   const approval = { role: "approval", query_id: "query-2", app: "Example app", action: "Update item", fields: [] };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dcard");
   await expect(card).toBeVisible();
@@ -185,7 +185,7 @@ test("an approval answered elsewhere releases its card", async ({ page }) => {
 test("reply actions retain focus during history refresh", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const copy = page.locator('.dreplyacts [data-act="copyReply"]');
   await expect(copy).toBeVisible();
@@ -200,7 +200,7 @@ test("reply actions retain focus during history refresh", async ({ page }) => {
 test("rerunning a turn releases its detached React content", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Follow up"], model: "one" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, get_models: { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }], selected: "one", thinking: "", auto: false, auto_available: false }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources: [{ url: "https://example.test/source", title: "Source" }] }], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, get_models: { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }], selected: "one", thinking: "", auto: false, auto_available: false }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources: [{ url: "https://example.test/source", title: "Source" }] }] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const source = page.locator(".dsources");
   await expect(source).toBeVisible();
@@ -218,7 +218,7 @@ test("source chips keep expansion and focus as source lists update", async ({ pa
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" };
   const sources = Array.from({ length: 4 }, (_, i) => ({ url: `https://site${i}.example.test/article`, title: `Source ${i}` }));
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources }], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources }] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const row = page.locator(".dsources");
   await row.getByRole("button", { name: "Show 1 more sources" }).click();
@@ -235,7 +235,7 @@ test("source chips keep expansion and focus as source lists update", async ({ pa
 test("rerun menu sends the selected model and thinking level", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "one" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, get_models: { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }], selected: "one", thinking: "", auto: false, auto_available: false }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, get_models: { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }], selected: "one", thinking: "", auto: false, auto_available: false }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await page.locator('[data-act="rerunMenu"]').click();
   await page.locator('[data-rthink="high"]').click();
@@ -247,7 +247,7 @@ test("rerun menu sends the selected model and thinking level", async ({ page }) 
 
 test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" }];
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.locator('.dreplyacts [data-act="copyReply"]');
   await expect(button).toBeVisible();

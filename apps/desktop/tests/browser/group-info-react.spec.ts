@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
 const reminder = { id: "one", label: "Review", message: "Check notes", schedule: "0 9 * * *", next_run_at: null, set_by: "Reader" };
 async function openInfo(page: import("@playwright/test").Page) {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, list_group_reminders: [reminder] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, list_group_reminders: [reminder] });
   await page.evaluate(() => window.__navigation.open({ group: { id: "group" } }));
   await page.locator("#ginfo").click();
   await expect(page.getByText("Review", { exact: true })).toBeVisible();

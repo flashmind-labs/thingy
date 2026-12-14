@@ -3,7 +3,6 @@ import { createDocumentScope } from "../ui/document-root.tsx";
 import { ComposeOverlay, ComposePopup } from "./compose-overlay.tsx";
 import { composeMessage as compose, expandPills, fenceSpan, imagePath, lineCount, normalizeNewlines, PASTE_PILL_LINES, pillAt, pillsIn, Pastes, snapCaret, snapSelection } from "./compose-text.ts";
 import { invoke } from "../ui/tauri.ts";
-import { sessionBody } from "../agents/session-frame.tsx";
 
 // A composer's field as flsh's prompt: a long paste is one pill, removed
 // whole and previewed on a click; the part that will go out as code has a
@@ -14,8 +13,6 @@ import { sessionBody } from "../agents/session-frame.tsx";
 /// The texts behind every field's pills, so a pill copied from one field to
 /// another still finds its text.
 const pastes = new Pastes();
-/// The editable draft, including the full text behind paste pills.
-export function draftText(value: string) { return expandPills(value, pastes); }
 
 /// What a composer sends for what is in its field: pills expanded, then fenced.
 export function composeMessage(value: string) {
@@ -72,15 +69,6 @@ let views: IntersectionObserver | null = null;
 const VALUE = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
 
 const draftKeyOf = (draft: string) => `beep.promptDraft.v1.${draft}`;
-
-/// Puts `text` in front of the draft kept for a field not on screen, as `ComposeOptions.draft`
-/// names it, so it shows when that field is drawn.
-export function prependDraft(draft: string, text: string) {
-  try {
-    const kept = localStorage.getItem(draftKeyOf(draft));
-    localStorage.setItem(draftKeyOf(draft), kept ? `${text}\n${kept}` : text);
-  } catch { /* Storage can be unavailable. */ }
-}
 
 /// Makes `field` a composer. Calling it again on the same field does nothing.
 export function composeField(field: HTMLTextAreaElement, opts: ComposeOptions = {}) {
@@ -148,12 +136,8 @@ function draw(field: HTMLTextAreaElement) {
   if (!f || !field.isConnected) return;
 
   if (f.opts.grow) {
-    // Collapsing the field to measure it makes the log above taller for a
-    // moment, which moves a log scrolled to its end.
-    const log = sessionBody(), top = log?.scrollTop;
     field.style.height = "auto";
     field.style.height = `${Math.min(field.scrollHeight, f.opts.grow)}px`;
-    if (log && log.scrollTop !== top) log.scrollTop = top!;
   }
 
   const value = field.value, pills = pillsIn(value), fence = fenceSpan(value, pastes), layer = f.layer;

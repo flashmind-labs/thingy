@@ -9,7 +9,7 @@ let shut: (() => void) | null = null;
 /// Opens the sheet over the page, or closes it when it is open (⌘/ both ways).
 export function toggleShortcuts() {
   if (shut) return shut();
-  const all = visibleShortcuts({ server: S.link === "linked", live: S.live, coding: !S.assistantOnly });
+  const all = visibleShortcuts({ server: S.link === "linked", live: S.live });
   const { close, render } = openSheet("Keyboard shortcuts", "am-sheet ks-sheet", { onClose: () => { shut = null; } });
   shut = close;
   render(<ShortcutSheet all={all} />);

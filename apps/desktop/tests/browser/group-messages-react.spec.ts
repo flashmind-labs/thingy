@@ -6,7 +6,7 @@ const message = (seq: number) => ({ seq, author: { kind: 'member', name: 'Writer
 
 test("group refresh preserves selected messages, composer draft and scroll", async ({ page }) => {
   const messages = Array.from({ length: 25 }, (_, index) => index === 0 ? { ...message(1), images: [{ id: 'picture', mime: 'image/png', width: 1, height: 1 }] } : message(index + 1));
-  await openDesktop(page, false, { picture: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages }, group_typing: false });
+  await openDesktop(page, { picture: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages }, group_typing: false });
   await page.evaluate(() => window.__navigation.open({ group: { id: 'group' } }));
   const body = page.locator('#gbody'), prompt = page.locator('#gask');
   const row = body.locator('.dg').filter({ hasText: 'Message 1' }).first();
@@ -32,7 +32,7 @@ test("group refresh preserves selected messages, composer draft and scroll", asy
 });
 
 test("group approval sends the selected decision once", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, list_apps: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, list_apps: [] });
   await page.evaluate(() => window.__navigation.open({ group: { id: 'group' } }));
   await expect(page.locator('#gask')).toBeVisible();
   await page.evaluate(() => window.__navigation.emit('group-approval', { group_id: 'group', query_id: 'approval', app: 'Example', action: 'Read records', fields: [{ label: 'Scope', value: 'Example' }] }));
@@ -45,7 +45,7 @@ test("group approval sends the selected decision once", async ({ page }) => {
 
 test("opening mentions does not disturb selected messages or scroll", async ({ page }) => {
   const messages = Array.from({ length: 25 }, (_, index) => message(index + 1));
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages }, group_typing: false });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages }, group_typing: false });
   await page.evaluate(() => window.__navigation.open({ group: { id: 'group' } }));
   const body = page.locator('#gbody'), prompt = page.locator('#gask');
   const row = body.locator('.dg').filter({ hasText: 'Message 1' }).first();
@@ -63,7 +63,7 @@ test("opening mentions does not disturb selected messages or scroll", async ({ p
 });
 
 test("group refresh keeps the composer caret and header controls", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [message(1)] }, group_typing: false });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [message(1)] }, group_typing: false });
   await page.evaluate(() => window.__navigation.open({ group: { id: 'group' } }));
   const prompt = page.locator('#gask'), invite = page.locator('#ginvite');
   await expect(prompt).toHaveAttribute('placeholder', /Example group/);

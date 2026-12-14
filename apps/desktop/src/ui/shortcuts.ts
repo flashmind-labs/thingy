@@ -1,9 +1,9 @@
 // Every keyboard shortcut of the app, by where it works. The Keyboard shortcuts
 // sheet (⌘/ and Settings) draws this list and nothing else does.
 
-/// What a row needs to be shown: the Beep server, live mode, or the coding pages. Rows whose
-/// feature is off are left out.
-export type Needs = "server" | "live" | "coding";
+/// What a row needs to be shown: the Beep server or live mode. Rows whose feature is off are
+/// left out.
+export type Needs = "server" | "live";
 
 /// One shortcut: its key caps ("/" between alternatives, a space between keys
 /// pressed in turn) and what it does.
@@ -20,12 +20,10 @@ export interface ShortcutSection {
   rows: readonly Shortcut[];
 }
 
-/// What is on: the server rows show when `server`, the live rows when `live` and the coding
-/// rows when `coding`.
+/// What is on: the server rows show when `server` and the live rows when `live`.
 export interface Features {
   server: boolean;
   live: boolean;
-  coding: boolean;
 }
 
 export const SHORTCUTS: readonly ShortcutSection[] = [
@@ -41,25 +39,15 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
   { title: "Window", rows: [
     { keys: "⌘K", does: "Search" },
     { keys: "⌘B", does: "Notifications" },
-    { keys: "⌥Tab", does: "Switch active conversations; hold Option to choose" },
-    { keys: "⌥⇧Tab", does: "Previous active conversation" },
     { keys: "⌘,", does: "Settings" },
     { keys: "⌘/", does: "Keyboard shortcuts" },
-    { keys: "⌘N", does: "New agent session", needs: "coding" },
+    { keys: "⌘N", does: "New chat", needs: "server" },
     { keys: "⌘[", does: "Back" },
     { keys: "⌘]", does: "Forward" },
-    { keys: "⌘W", does: "Close tab, else hide" },
-    { keys: "esc", does: "Up one page" },
+    { keys: "⌘W", does: "Close the window" },
     { keys: "⌘M", does: "Memories", needs: "server" },
     { keys: "⌘J", does: "Routines", needs: "server" },
     { keys: "⌘L", does: "Skills", needs: "server" },
-    { keys: "⌘R", does: "Research", needs: ["server", "coding"] },
-  ] },
-  { title: "Projects", needs: "coding", rows: [
-    { keys: "⇧⌘N", does: "Open project in a window" },
-    { keys: "⌘F", does: "Search projects, on the Projects page" },
-    { keys: "⌘T", does: "New terminal in the project" },
-    { keys: "↩", does: "Start a session from the project input" },
   ] },
   { title: "Find in chat", rows: [
     { keys: "⌘F", does: "Find in the conversation" },
@@ -67,52 +55,6 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "↩", does: "Next match, in the search field" },
     { keys: "⇧↩", does: "Previous match, in the search field" },
     { keys: "esc", does: "Close search" },
-  ] },
-  { title: "Agent session", needs: "coding", rows: [
-    { keys: "↩", does: "Send, or steer a running turn" },
-    { keys: "⇧↩", does: "New line" },
-    { keys: "⇧tab", does: "Change mode" },
-    { keys: "⌘↩", does: "Allow, or start the agent" },
-    { keys: "⌘D", does: "Deny" },
-    { keys: "⌘.", does: "Stop the turn" },
-    { keys: "⇧⌘W", does: "Close session" },
-    { keys: "⌘M", does: "Pick the model, on the start form" },
-    { keys: "↑ ↓", does: "Move through models, in the model search" },
-    { keys: "⌘U", does: "Open or fold thoughts" },
-    { keys: "⌘Y", does: "Open or fold commands" },
-    { keys: "⇧⌘Y", does: "Open or fold the last command" },
-    { keys: "home / ⌘↑", does: "Top of the log" },
-    { keys: "end / ⌘↓", does: "End of the log" },
-  ] },
-  { title: "Side pane", needs: "coding", rows: [
-    { keys: "⌘1", does: "Focus chat" },
-    { keys: "⌘2", does: "Files" },
-    { keys: "⌘3", does: "Changes" },
-    { keys: "⌘4", does: "Artifacts" },
-    { keys: "⌘O", does: "Open folder in the editor, or from the bar the session in the window" },
-    { keys: "⇧esc", does: "Zoom the pane" },
-    { keys: "⌃tab", does: "Next tab" },
-    { keys: "⌃⇧tab", does: "Previous tab" },
-    { keys: "esc", does: "Terminal back to the input" },
-  ] },
-  { title: "Terminals", needs: "coding", rows: [
-    { keys: "Shift+Esc", does: "Focus the selected terminal on the Terminals page" },
-    { keys: "⌘N", does: "New terminal like this one" },
-    { keys: "⌃`", does: "New terminal in the session folder" },
-    { keys: "⌃← / ⌥←", does: "Word back" },
-    { keys: "⌃→ / ⌥→", does: "Word forward" },
-    { keys: "⌘←", does: "Line start" },
-    { keys: "⌘→", does: "Line end" },
-    { keys: "⌥⌫", does: "Delete word" },
-    { keys: "⌘⌫", does: "Delete to line start" },
-    { keys: "⌥⌦", does: "Delete next word" },
-  ] },
-  { title: "Review", needs: "coding", rows: [
-    { keys: "j", does: "Next file" },
-    { keys: "k", does: "Previous file" },
-    { keys: "x", does: "Fold the file" },
-    { keys: "/", does: "Filter files" },
-    { keys: "⌘↩", does: "Add the comment" },
   ] },
   { title: "Search", rows: [
     { keys: "↑ ↓", does: "Move" },

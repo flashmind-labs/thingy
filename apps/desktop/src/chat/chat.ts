@@ -4,16 +4,15 @@ import { chatAsk } from "./chat-shell.tsx";
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { updateChatNavigation } from "./navigation-view.tsx";
-import { createChatBody, disposeChatBody, transcriptShown } from "./transcript.ts";
-import { AG, type AgentRow } from "../agents/agents.ts";
-import { mainTarget } from "../project/projectwindow.ts";
+import { createChatBody, disposeChatBody } from "./transcript.ts";
+
 import { attach, attached, drawAttached, unattach } from "./attach.ts";
 import { composeField } from "./compose.ts";
-import { $, bar, here, live, PANE, queued, S } from "../bar/core.ts";
-import { renderAgentNew } from "../agents/agentnew.ts";
+import { $, bar, here, live, queued, S } from "../bar/core.ts";
+import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { takeDraft, type LiveView } from "../bar/live.ts";
-import { followsAfterScroll, returnScroll } from "../agents/logscroll.ts";
+import { followsAfterScroll, returnScroll } from "./logscroll.ts";
 import { followEnd, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
@@ -49,8 +48,8 @@ export function forgetChat(id: string | null) {
 let chatShell: { page: BarPageSlot; body: ChatBody; dock: LiveView | null } | null = null;
 
 export function renderChat() {
-  // The chat needs the server: without it every way here lands on the agent's start form.
-  if (S.link !== "linked") return renderAgentNew("", PANE ? "agents" : "chat");
+  // The chat needs an account: without one every way here lands on signing in.
+  if (S.link !== "linked") return renderLink();
   S.view = "chat";
   const kept = here()?.body;
   const chatBody = kept ?? createChatBody();
@@ -66,7 +65,7 @@ export function renderChat() {
   drawQueue();
   const b = body()!;
   // A chat put back goes where the reader left it if they had scrolled up, else to its end.
-  if (kept) { b.scrollTop = returnScroll(b, b.top ?? 0); transcriptShown(b); }
+  if (kept) b.scrollTop = returnScroll(b, b.top ?? 0);
   let top = b.scrollTop;
   b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, top, b); top = b.top = b.scrollTop; drawLatest(); };
   followEnd(b);
@@ -121,7 +120,7 @@ export function drawQueue() {
   };
   flushSync(() => shell.page.show({ view: "chat", props: {
     body: shell.body, hints: currentChatHints(), running: !!here()?.run, followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
-    agent: AG.hosts?.length && !S.assistantOnly ? () => renderAgentNew(chatAsk.current?.value.trim() ?? "") : null,
+
     unattach: (index: number) => { unattach(index); focusAsk(); },
     edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: () => sendQueued(S.session),
   } }));
@@ -139,5 +138,4 @@ export function toWindow(target: unknown) {
 }
 /// Opens chat `id` (null for a new one) in the window.
 export const openInWindow = (id: string | null | undefined) => toWindow({ chat: { session: id ?? null } });
-/// Opens agent session `session` in the window.
-export const openAgentInWindow = (session: AgentRow) => toWindow(mainTarget({ view: "pane", arg: { agent: session } }));
+

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ACTION_LABEL, assistantFooter, linkChip, serverKind, serverView, SIGN_OUT_ASK, signedOutFooter } from "../src/settings/server-state.ts";
-import { firstRunDue } from "../src/settings/subscription.ts";
 import { pageLabel } from "../src/settings/settings-nav.ts";
 
 test("the section is called Beep server", () => {
@@ -40,12 +39,12 @@ test("not reachable offers Try again and Sign out, with no devices to list", () 
   assert.equal(v.dot, "bad");
 });
 
-test("signed out offers only Sign in, and says what keeps working", () => {
+test("signed out offers only Sign in, and says what is off", () => {
   const v = serverView("signed-out");
   assert.deepEqual(v.actions, ["sign-in"]);
   assert.equal(v.devices, false);
   assert.equal(v.dot, "off");
-  assert.match(v.note, /Machines, agents and projects keep working/);
+  assert.match(v.note, /off until you sign in/);
 });
 
 test("no account offers Sign in and says what it adds", () => {
@@ -80,12 +79,7 @@ test("the sidebar footer leads to Sign in only while signed out", () => {
   assert.equal(signedOutFooter(false, true), null);
 });
 
-test("a Mac signed out never gets the first-run window", () => {
-  assert.equal(firstRunDue(false, null, true), false);
-  assert.equal(firstRunDue(false, null, false), true);
-});
-
-test("the assistant's sidebar footer says whether it is signed in", () => {
+test("the sidebar footer says whether the app is signed in", () => {
   assert.deepEqual(assistantFooter("linked"), { text: "Signed in", dot: "on", action: null });
   assert.deepEqual(assistantFooter("unlinked"), { text: "Not signed in", dot: "off", action: "signin" });
   assert.deepEqual(assistantFooter("revoked"), { text: "Removed", dot: "bad", action: null });

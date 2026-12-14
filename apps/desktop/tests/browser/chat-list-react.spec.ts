@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const session = (id: string, updated: number) => ({ id, title: `Chat ${id}`, pinned: false, updated_at: updated });
 test("chat list keeps its selected row and scroll on refresh", async ({ page }) => {
   const chats = Array.from({ length: 20 }, (_, i) => session(String(i), 100 - i));
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: chats, list_groups: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: chats, list_groups: [] });
   await page.evaluate(() => window.__navigation.open('chats'));
   const search = page.getByPlaceholder('Search chats and groups');
   await expect(search).toBeVisible();
@@ -26,7 +26,7 @@ test("chat list keeps its selected row and scroll on refresh", async ({ page }) 
 });
 
 test("chat rename keeps a draft during refresh and sends it", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [session('one', 1)], list_groups: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [session('one', 1)], list_groups: [] });
   await page.evaluate(() => window.__navigation.open('chats'));
   const search = page.getByPlaceholder('Search chats and groups');
   await expect(page.getByRole('option', { name: /Chat one/ })).toBeVisible();
@@ -43,7 +43,7 @@ test("chat rename keeps a draft during refresh and sends it", async ({ page }) =
 
 test("rename keeps focus and caret when another chat moves above it", async ({ page }) => {
   const one = session('one', 20), two = session('two', 10);
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [one, two], list_groups: [] });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [one, two], list_groups: [] });
   await page.evaluate(() => window.__navigation.open('chats'));
   const search = page.getByPlaceholder('Search chats and groups');
   await expect(page.getByRole('option', { name: /Chat one/ })).toBeVisible();
@@ -73,7 +73,7 @@ test("rename keeps focus and caret when another chat moves above it", async ({ p
 });
 
 test("chat share and unshare actions use the selected conversation", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [session('one', 1)], list_groups: [], share_session: { url: 'https://example.test/share' } });
+  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [session('one', 1)], list_groups: [], share_session: { url: 'https://example.test/share' } });
   await page.evaluate(() => window.__navigation.open('chats'));
   const search = page.getByPlaceholder('Search chats and groups');
   await expect(page.getByRole('option', { name: /Chat one/ })).toBeVisible();
@@ -87,7 +87,7 @@ test("chat share and unshare actions use the selected conversation", async ({ pa
 });
 
 test("chat search preserves its field and caret when results arrive", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [], search_sessions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [], search_sessions: [] });
   await page.evaluate(() => window.__navigation.open("chats"));
   const field = page.getByPlaceholder("Search chats and groups");
   await field.fill("example");
@@ -98,7 +98,7 @@ test("chat search preserves its field and caret when results arrive", async ({ p
 });
 
 test("newer search wins over an earlier delayed result", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [], search_sessions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [], search_sessions: [] });
   await page.evaluate(() => window.__navigation.open("chats"));
   const field = page.getByPlaceholder("Search chats and groups");
   await page.evaluate(() => window.__navigation.holdNext("search_sessions"));
@@ -117,7 +117,7 @@ test("opening a group cancels a pending chat search", async ({ page }) => {
   const group = { id: "group", name: "Example group", members: [], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
   // A page fading in would hold the click past the search's delay.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [group], open_group: { group, messages: [] }, group_typing: false });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [group], open_group: { group, messages: [] }, group_typing: false });
   await page.evaluate(() => window.__navigation.open("chats"));
   const option = page.getByRole("option", { name: /Example group/ });
   await expect(option).toBeVisible();
@@ -129,7 +129,7 @@ test("opening a group cancels a pending chat search", async ({ page }) => {
 });
 
 test("bursts of chat changes share reads and keep the newest list", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [session("old", 1)], list_groups: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [session("old", 1)], list_groups: [] });
   await page.evaluate(() => window.__navigation.open("chats"));
   await expect(page.getByRole("option", { name: /Chat old/ })).toBeVisible();
   await page.evaluate(() => {

@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 test("chat updates keep the composer, draft, caret and scroll", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" }];
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const ask = page.locator("#ask"), body = page.locator("#body");
   await expect(page.locator(".dcoderen.agent")).toContainText("Answer");
@@ -21,14 +21,14 @@ test("chat updates keep the composer, draft, caret and scroll", async ({ page })
 
 test("chat shell keeps the shared bar root through navigation", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" }];
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_questions: [], list_researches: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#ask")).toBeVisible();
   await page.locator("#bar > [data-bar-page]").evaluate(el => Reflect.set(window, "chatPageHost", el));
   await page.locator("#ask").fill("A draft");
   await expect(page.locator("#bar .dhints")).toContainText("ask");
-  await page.evaluate(() => window.__navigation.open("research"));
-  await expect(page.getByPlaceholder("What should the team research?")).toBeVisible();
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
   expect(await page.locator("#bar > [data-bar-page]").evaluate(el => el === Reflect.get(window, "chatPageHost"))).toBe(true);
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#ask")).toBeVisible();
@@ -37,7 +37,7 @@ test("chat shell keeps the shared bar root through navigation", async ({ page })
 });
 
 test("bar chat keeps hints and measures its shared shell", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
   const ask = page.locator("#ask");
   await expect(ask).toBeVisible();
@@ -47,18 +47,18 @@ test("bar chat keeps hints and measures its shared shell", async ({ page }) => {
 });
 
 test("leaving live chat removes its dock when switching pages", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [], list_researches: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#ask")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("live", { kind: "view", phase: "listening", words: "", line: null, prev: null, step: null, speaking: false, pause_sends: false, session: null, title: null, hold_only: false, finishing: false, sheet: false }));
   await expect(page.locator("#ldock")).toBeVisible();
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "research"));
-  await expect(page.getByPlaceholder("What should the team research?")).toBeVisible();
+  await page.evaluate(() => window.__navigation.emit("bar-shown", "memories"));
+  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
   await expect(page.locator("#ldock")).toHaveCount(0);
 });
 
 test("chat queue updates keep the prompt and running controls mounted", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => { const invoke = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => command === "send_prompt" ? new Promise<T>(() => {}) : invoke<T>(command, args); });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const ask = page.locator("#ask");
@@ -80,7 +80,7 @@ test("chat queue updates keep the prompt and running controls mounted", async ({
 });
 
 test("attachment updates keep the chat draft and focus", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const ask = page.locator("#ask");
   await expect(ask).toHaveAttribute("placeholder", "Ask a follow-up…");
@@ -97,7 +97,7 @@ test("attachment updates keep the chat draft and focus", async ({ page }) => {
 });
 
 test("running chat retains its React-owned body across bar navigation", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-example" }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [], list_researches: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-example" }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
   await page.evaluate(() => { const invoke = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => command === "send_prompt" ? new Promise<T>(() => {}) : invoke<T>(command, args); });
   await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
@@ -105,15 +105,15 @@ test("running chat retains its React-owned body across bar navigation", async ({
   await page.locator("#ask").press("Enter");
   await expect(page.locator("#stopRun")).toBeVisible();
   await page.locator("#body").evaluate(el => Reflect.set(window, "runningChatBody", el));
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "research"));
-  await expect(page.getByPlaceholder("What should the team research?")).toBeVisible();
+  await page.evaluate(() => window.__navigation.emit("bar-shown", "memories"));
+  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
   await expect(page.locator("#body")).toContainText("Running request");
   expect(await page.locator("#body").evaluate(el => el === Reflect.get(window, "runningChatBody"))).toBe(true);
 });
 
 test("bar sizing observes turn boxes inside React hosts", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.addInitScript(() => {
     const Native = window.ResizeObserver, observed = new WeakSet<Element>();
     Reflect.set(window, "observedChatBoxes", observed);
@@ -128,7 +128,7 @@ test("bar sizing observes turn boxes inside React hosts", async ({ page }) => {
 });
 
 test("composer overlay keeps paste pills and code outline through detach and reattach", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const ask = page.locator("#ask");
   await ask.fill("Explain\n\n\n");
@@ -165,7 +165,7 @@ test("composer overlay keeps paste pills and code outline through detach and rea
 });
 
 test("file drag overlay stays mounted until the pointer leaves", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#ask")).toBeVisible();
   await page.evaluate(() => {
@@ -180,19 +180,4 @@ test("file drag overlay stays mounted until the pointer leaves", async ({ page }
   expect(await overlay.evaluate(el => el === Reflect.get(window, "dropOverlay"))).toBe(true);
   await page.evaluate(() => document.querySelector("#bar")?.dispatchEvent(new DragEvent("dragleave", { bubbles: true })));
   await expect(overlay).toHaveCount(0);
-});
-
-test("chat composer shows the Agent button once a machine offers agents", async ({ page }) => {
-  const hosts = [{ machine_id: "build-box", machine_name: "build-box", agents: ["codex"], workspace: "/srv/project", home: "/path/to/work", capabilities: [] }];
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [], agent_hosts: hosts });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const agent = page.locator(".dinput.dgrow #agentGo");
-  await expect(agent).toBeVisible();
-  await expect(agent).toHaveAccessibleName("Agent");
-  await page.locator("#ask").fill("Fix the build");
-  await page.evaluate(() => window.__navigation.emit("sessions-changed", "chat-example"));
-  await expect(page.locator("#agentGo")).toHaveCount(1);
-  await agent.click();
-  await expect(page.locator("#agentGo")).toHaveCount(0);
-  await expect(page.locator("#ask")).toHaveCount(0);
 });

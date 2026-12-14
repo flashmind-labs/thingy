@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("shortcuts filter keeps focus and closes with Escape", async ({ page }, testInfo) => {
-  await openDesktop(page, true);
+  await openDesktop(page);
   const modifier = testInfo.project.name === "Windows" ? "Control" : "Meta";
   await page.keyboard.press(`${modifier}+/`);
   const filter = page.getByRole("textbox", { name: "Filter shortcuts" });

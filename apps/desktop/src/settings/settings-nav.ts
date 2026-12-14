@@ -7,30 +7,18 @@ const SETTINGS_PAGES = [
   ["appearance", "Appearance"],
   ["models", "Models"],
   ["apps", "Apps"],
-  ["mac", "This computer"],
-  ["machines", "Machines"],
-  ["agents", "Agent accounts"],
-  ["creds", "Credentials"],
-  ["instr", "Instructions"],
+
   ["devices", "Beep server"],
 ] as const;
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number][0];
 
-/// A subpage, by what it shows: an app's permissions, an MCP server's
-/// tools, a machine, or a coding agent's settings.
+/// A subpage, by what it shows: an app's permissions or an MCP server's tools.
 export type SettingsSub =
   | { kind: "app"; id: string }
-  | { kind: "mcp"; id: string }
-  | { kind: "machine"; id: string }
-  | { kind: "agent"; id: string };
-
-/// The coding agents Settings lists under Agent accounts, in order. Each
-/// opens its own subpage, nested in the left pane like Apps and Machines.
-export const CODING_AGENTS = ["claude", "codex", "gemini", "pi", "opencode", "flsh"] as const;
-
+  | { kind: "mcp"; id: string };
 /// Which page each kind of subpage sits under.
-const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", machine: "machines", agent: "agents" };
+const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps" };
 
 export interface SettingsPath {
   page: SettingsPage;
@@ -144,7 +132,7 @@ interface NavEntry {
 }
 
 /// The left pane: each page shown, and under the page picked the subpages
-/// `subs` lists for it, such as each coding agent under Agent accounts.
+/// `subs` lists for it, such as each connected app under Apps.
 export function navEntries(shown: readonly SettingsPage[], path: SettingsPath, subs: (page: SettingsPage) => readonly SettingsSub[]): NavEntry[] {
   return shown.flatMap(page => {
     const here = path.page === page;

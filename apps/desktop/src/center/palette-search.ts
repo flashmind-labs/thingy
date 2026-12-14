@@ -44,18 +44,6 @@ export class PaletteSearch<T> {
     if (!this.stopped) this.draw(this.query, this.sources.flatMap(source => source.text));
   }
 
-  /// A background index changed, even if the query did not.
-  requery() {
-    if (this.stopped || this.timer !== undefined || this.query.trim().length < MIN_TEXT_QUERY) return;
-    // Coalesce indexing bursts without postponing the next search or
-    // clearing matches already on screen.
-    this.version++;
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      for (const source of this.sources) this.ask(source);
-    }, DEBOUNCE_MS);
-  }
-
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);

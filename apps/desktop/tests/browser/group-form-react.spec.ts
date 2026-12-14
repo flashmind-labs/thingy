@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 async function openForm(page: import("@playwright/test").Page) {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_groups: [], list_sessions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_groups: [], list_sessions: [] });
   await page.evaluate(() => window.__navigation.open("chats"));
   await page.keyboard.press(test.info().project.name === "macOS" ? "Meta+g" : "Control+g");
   await expect(page.locator("#jname")).toBeFocused();

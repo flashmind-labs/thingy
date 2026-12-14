@@ -2,10 +2,10 @@
 // match, the best few of each group, and one top hit. The app builds the
 // index (palette/index.rs), so a keystroke never leaves this window.
 
-export type HitKind = "action" | "setting" | "code" | "branch" | "project" | "project_chat" | "folder" | "agent_session" | "chat" | "memory" | "routine" | "machine";
+export type HitKind = "action" | "setting" | "chat" | "memory" | "routine";
 
 /// One thing the palette can find (Entry).
-export interface Entry<S = unknown> {
+export interface Entry {
   kind: HitKind;
   id: string;
   title: string;
@@ -13,28 +13,22 @@ export interface Entry<S = unknown> {
   snippet?: string;
   /// The lowercase texts it is found by.
   keys: string[];
-  /// The session an agent_session entry opens.
-  session?: S;
 }
 
 /// An entry that was found.
-export interface Hit<S = unknown> extends Entry<S> {
+export interface Hit extends Entry {
   /// The one best hit, listed first under Top hit.
   top?: boolean;
 }
 
 /// Everything the palette finds, a list per group (Index).
-export interface PaletteIndex<S = unknown> {
-  actions: Entry<S>[];
-  settings: Entry<S>[];
-  code: Entry<S>[];
-  projects: Entry<S>[];
-  sessions: Entry<S>[];
+export interface PaletteIndex {
+  actions: Entry[];
+  settings: Entry[];
   /// Newest first.
-  chats: Entry<S>[];
-  memories: Entry<S>[];
-  routines: Entry<S>[];
-  machines: Entry<S>[];
+  chats: Entry[];
+  memories: Entry[];
+  routines: Entry[];
 }
 
 /// Most hits of one group.
@@ -48,7 +42,7 @@ const NO_MATCH = TIERS;
 
 /// Which group's best hit becomes the top hit on a tie: the things a search
 /// most often means first.
-const TOP_ORDER: HitKind[] = ["project", "project_chat", "folder", "machine", "code", "branch", "agent_session", "setting", "chat", "routine", "memory", "action"];
+const TOP_ORDER: HitKind[] = ["setting", "chat", "routine", "memory", "action"];
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -66,8 +60,8 @@ function tier(query: string, text: string): number {
 }
 
 /// One group's matches by tier, ties in the group's order.
-function matches<S>(query: string, group: Entry<S>[]): Hit<S>[][] {
-  const tiers: Hit<S>[][] = Array.from({ length: TIERS }, () => []);
+function matches(query: string, group: Entry[]): Hit[][] {
+  const tiers: Hit[][] = Array.from({ length: TIERS }, () => []);
 
   for (const entry of group) {
     let best = NO_MATCH;
@@ -78,8 +72,8 @@ function matches<S>(query: string, group: Entry<S>[]): Hit<S>[][] {
   return tiers;
 }
 
-/// A session found by title and text is one hit, with its matching excerpt.
-function withText<S>(tiers: Hit<S>[][], text: Entry<S>[]) {
+/// A chat found by title and text is one hit, with its matching excerpt.
+function withText(tiers: Hit[][], text: Entry[]) {
   for (const found of text) {
     let known = false;
 
@@ -87,7 +81,7 @@ function withText<S>(tiers: Hit<S>[][], text: Entry<S>[]) {
       const at = hits.findIndex(hit => hit.id === found.id);
       if (at < 0) continue;
       known = true;
-      if (!hits[at].detail || found.kind === "agent_session") hits[at] = { ...hits[at], detail: found.detail, snippet: found.snippet };
+      if (!hits[at].detail) hits[at] = { ...hits[at], detail: found.detail, snippet: found.snippet };
     }
 
     if (!known) tiers[TEXT].push(found);
@@ -97,28 +91,23 @@ function withText<S>(tiers: Hit<S>[][], text: Entry<S>[]) {
 /// The hits for `query`, a group at a time; `text` holds the chats whose
 /// messages hold it, when they are known. Nothing typed lists every action
 /// and the newest chats.
-export function rank<S>(rawQuery: string, index: PaletteIndex<S>, text: Entry<S>[] = []): Hit<S>[] {
+export function rank(rawQuery: string, index: PaletteIndex, text: Entry[] = []): Hit[] {
   const query = rawQuery.trim().toLowerCase();
   if (!query) return [...index.actions, ...index.chats.slice(0, RECENT_CHATS)];
   const chats = matches(query, index.chats);
   withText(chats, text.filter(entry => entry.kind === "chat"));
-  const sessions = matches(query, index.sessions);
-  withText(sessions, text.filter(entry => entry.kind === "agent_session"));
-  const find = (group: Entry<S>[]) => matches(query, group);
-  const groups = [
-    find(index.actions), find(index.settings), find(index.code), find(index.projects), sessions,
-    chats, find(index.memories), find(index.routines), find(index.machines),
-  ];
+  const find = (group: Entry[]) => matches(query, group);
+  const groups = [find(index.actions), find(index.settings), chats, find(index.memories), find(index.routines)];
   const shown = groups.map(tiers => tiers.flat().slice(0, PER_GROUP));
   const top = topGroup(groups, shown);
-  const out: Hit<S>[] = top < 0 ? [] : [{ ...shown[top][0], top: true }];
+  const out: Hit[] = top < 0 ? [] : [{ ...shown[top][0], top: true }];
   shown.forEach((hits, i) => out.push(...(i === top ? hits.slice(1) : hits)));
   return out;
 }
 
 /// The group of the top hit, -1 for none: the best hit that starts with what
 /// was typed, when hits come from more than one group.
-function topGroup<S>(groups: Hit<S>[][][], shown: Hit<S>[][]): number {
+function topGroup(groups: Hit[][][], shown: Hit[][]): number {
   if (shown.filter(hits => hits.length).length < 2) return -1;
 
   for (const kind of TOP_ORDER) {

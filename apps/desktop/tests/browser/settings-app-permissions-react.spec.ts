@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const app = { slug: "fastmail", name: "Fastmail", description: "Mail", logo_url: null, connected: true, configured: true, kind: "fastmail" };
 const permissions = { level: "ask", actions: [{ tool: "send", label: "Send mail", allowed: false }] };
 async function openApp(page: Page) {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false }, list_apps: [app], list_mcp_servers: [], app_permissions: permissions, list_app_accounts: [{ id: "one", address: "sample@example.test" }, { id: "two", address: "other@example.test" }] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_permissions: permissions, list_app_accounts: [{ id: "one", address: "sample@example.test" }, { id: "two", address: "other@example.test" }] });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();

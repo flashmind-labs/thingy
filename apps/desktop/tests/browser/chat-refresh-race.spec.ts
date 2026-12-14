@@ -5,7 +5,7 @@ test("chat refresh coalesces updates and preserves the latest reader position", 
   const user = { role: "user", text: "Question", at: 1, images: [], model: "", thinking: "" };
   const answer = (text: string) => ({ role: "assistant", html: `<p>${text} ${"Long answer ".repeat(200)}</p>`, tools: [], replies: [], model: "" });
   const initial = [user, answer("Initial")], older = [user, answer("Older snapshot")], latest = [user, answer("Latest snapshot")];
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: initial, session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: initial, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const body = page.locator("#body");
   await expect(body).toContainText("Initial");
@@ -38,7 +38,7 @@ test("a history read started before a completed run cannot replace the new turn"
   const answer = { role: "assistant", html: "<p>Original answer</p>", tools: [], replies: [], model: "" };
   const nextUser = { ...user, text: "New question", at: 2 };
   const nextAnswer = { ...answer, html: "<p>New answer</p>" };
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body")).toContainText("Original answer");
   await page.evaluate(({ old, latest }) => {

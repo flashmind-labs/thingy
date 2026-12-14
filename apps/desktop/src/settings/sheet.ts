@@ -1,19 +1,16 @@
-import { refreshTopicSubscriptions, subscribeEach, topic } from "../ui/mesh-events.ts";
 import { commandKey } from "../ui/platform.ts";
 // Settings as a sheet over the command center window.
-import { formatAgo } from "../ui/format.ts";
+
 import { mountSheetFrame, sheetAbove } from "../ui/parts.ts";
-import { invoke, recordTiming } from "../ui/tauri.ts";
+import { recordTiming } from "../ui/tauri.ts";
 import { PageTiming } from "../center/page-timing.ts";
 import { perfLayer, perfOpened } from "../ui/perf.ts";
 import { pane } from "../bar/pane.ts";
-import { instructionsPage } from "./instructions.ts";
-import { providersPage } from "./providers.ts";
+
 import { connectSettingsSheet, settingsClosed, showSettingsPage } from "./settings.ts";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { CenterView, ViewArg, ViewName } from "../center/state.ts";
-import { boxOf, currentLocation, windowProject, toMain, drawTop } from "../center/views.ts";
+
 
 /// Settings as a sheet over the window: a dimmed backdrop and a centered sheet
 /// with its sections on the left.
@@ -21,9 +18,7 @@ let settingsOpen: { scrim: HTMLElement; keys: (e: KeyboardEvent) => void; back: 
 const settingsTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
 
 export function openSettings(section?: string) {
-  // A project window has no Settings of its own: the main window opens them.
-  if (windowProject) return toMain("settings");
-  // Already open: show page `section`, such as "machines".
+  // Already open: show page `section`, such as "apps".
   if (settingsOpen) return section && showSettingsPage(section);
   const afterMount = settingsTiming.start("settings");
   perfLayer("settings", true);
@@ -47,52 +42,7 @@ export function openSettings(section?: string) {
   window.addEventListener("keydown", keys, true);
   settingsOpen = { scrim, keys, back, render, dispose };
   sheet.focus();
-  pane.settings(sheet, section).then(() => { refreshTopicSubscriptions(); afterMount(); }).catch(e => console.warn("settings:", e));
-}
-
-/// A window view temporarily mounted in the Settings sheet. Unmounting the
-/// sheet restores it only when the underlying page still shows that view.
-let embedded: { name: ViewName } | null = null;
-
-/// Mounts view `name` into `root` in the sheet. What it returns mounts the
-/// view back into its own element when the window shows it.
-export function embedView(name: ViewName, root: HTMLElement, arg: ViewArg) {
-  const view = embeddable(name);
-  if (!view) return () => {};
-  const mine = { name };
-  unembed();
-  embedded = mine;
-  view.mount(root, arg);
-  return () => {
-    if (embedded !== mine) return;
-    unembed();
-  };
-}
-
-/// The pages Settings shows inside its sheet.
-function embeddable(name: ViewName): CenterView | null {
-  switch (name) {
-    case "providers": return providersView;
-    case "instructions": return instructionsView;
-    default: return null;
-  }
-}
-
-function unembed() {
-  const was = embedded;
-  embedded = null;
-  const page = currentLocation();
-
-  if (!was) return;
-  const view = embeddable(was.name), box = boxOf(was.name);
-  if (!view) return;
-
-  if (page && page.view === was.name && box) {
-    view.mount(box, page.arg);
-    drawTop();
-  } else {
-    view.unmount?.();
-  }
+  pane.settings(sheet, section).then(() => { afterMount(); }).catch(e => console.warn("settings:", e));
 }
 
 export function closeSettings() {
@@ -101,10 +51,8 @@ export function closeSettings() {
   settingsOpen = null;
   perfLayer("settings", false);
   settingsClosed();
-  unembed();
   window.removeEventListener("keydown", keys, true);
   dispose();
-  refreshTopicSubscriptions();
   if (back?.isConnected) back.focus();
 }
 
@@ -123,7 +71,3 @@ function trapTab(e: KeyboardEvent, sheet: HTMLElement) {
 connectSettingsSheet({
   show: (_sheet, content) => { const open = settingsOpen; if (open) flushSync(() => open.render(content)); },
 });
-export const instructionsView = instructionsPage({ invoke, ago: ms => formatAgo(ms, "short"), openSettings });
-export const providersView = providersPage({ invoke, openSettings, redrawTop: () => {
-  if (currentLocation()?.view === "providers") drawTop();
-}, follow: changed => { subscribeEach([topic("machines"), topic("accounts")], changed); } });

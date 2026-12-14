@@ -6,7 +6,6 @@ interface ReportBodyProps {
   title: string;
   opened: string | null;
   issueText: string | null;
-  debug: boolean;
   update: (event: ReportEvent) => void;
   collect: () => void;
   send: () => void;
@@ -15,7 +14,6 @@ interface ReportBodyProps {
   openIssue: (button: HTMLButtonElement) => void;
   cancel: () => void;
   done: () => void;
-  startDebug: () => void;
   openFile: (path: string) => void;
   openUrl: () => void;
 }
@@ -40,7 +38,6 @@ function Body(p: ReportBodyProps) {
           <button key={period} type="button" className="dchip" role="radio" aria-checked={state.period === period} aria-pressed={state.period === period} disabled={collecting} onClick={() => p.update({ type: "period", period })}>{label}</button>)}</div>
         {collecting && <div className="am-wait rp-wait"><Spinner />Collecting from your machines</div>}
         <div className="rp-foot"><button type="button" className="dbtn quiet" disabled={collecting} onClick={p.cancel}>Cancel</button>
-          {p.debug && <button type="button" className="dbtn" title="Starts a coding agent that looks into Beep and sends a report" disabled={collecting} onClick={p.startDebug}>Debug with an agent</button>}
           <button type="button" className="dbtn pri" disabled={collecting} onClick={p.collect}>Collect</button></div>
       </>;
     }

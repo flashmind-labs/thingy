@@ -6,8 +6,6 @@ import { $, $$, type ChatRow, type ChatsMode, G, live, PANE, S } from "../bar/co
 import { authorName, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
 import { hintModel } from "../bar/hints.ts";
 import { openSession } from "./history.ts";
-import { RESEARCHES } from "../research/researches.ts";
-import { withoutResearch } from "../research/research-list.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -106,9 +104,7 @@ async function readChats(query: string, version: number) {
     ]);
     if (version !== loadVersion) return;
     const q = query.toLowerCase();
-    // The window lists researches under Research; the bar marks them here.
-    const chats = PANE ? withoutResearch(sessions, RESEARCHES) : sessions;
-    const list = rows(chats, query ? groups.filter(g => g.name.toLowerCase().includes(q)) : groups);
+    const list = rows(sessions, query ? groups.filter(g => g.name.toLowerCase().includes(q)) : groups);
     if (!query) S.cache = list;
     if (S.view !== "chats") return;
     // An older search can finish after a newer one: keep only the box's.
@@ -140,7 +136,7 @@ export function drawChats() {
   const selected = list[sel], identity = selected ? `${selected.kind}:${selected.id}` : "";
   flushSync(() => current.show({ view: "chats", props: {
     state: S.chats, error: listError, pane: PANE,
-    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", S.assistantOnly ? "new chat" : "new agent"], ["⌘G", "new group"], ["esc", "back"]]),
+    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ["⌘G", "new group"], ["esc", "back"]]),
     search: (value: string) => { if (searchTimer) clearTimeout(searchTimer); searchTimer = setTimeout(() => { searchTimer = null; void loadChats(value.trim()); }, 180); },
     running: new Set([...live].flatMap(([id, value]) => id !== null && value.run ? [id] : [])),
     select: (index: number) => { S.chats.sel = index; }, open: openRow, action: (action: ChatAction) => void chatAction(action),
@@ -151,7 +147,6 @@ export function drawChats() {
 
 export function openRow(c: ChatRow | undefined) {
   if (!c) return;
-  if (RESEARCHES.has(c.id)) return invoke("open_research", { session: c.id }).catch(() => openSession(c.id));
   return c.kind === "group" ? renderGroup(c.id) : openSession(c.id);
 }
 

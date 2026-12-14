@@ -52,7 +52,6 @@ export const TOOL_LABELS: Record<string, string> = {
   exec: "Running code",
   process: "Running code",
   desktop: "Using the Mac",
-  code_agent: "Using a coding agent",
   get_route: "Planning a route",
   send_image: "Sending pictures",
   image_gen: "Making an image",
@@ -93,7 +92,7 @@ export const TOOL_LABELS: Record<string, string> = {
 // lease.pdf" or which action of a folded tool runs.
 export const DESCRIBED = new Set([
   "memory", "skill", "habit", "background", "reminder", "node",
-  "desktop", "code_agent", "send_file", "exec", "attach",
+  "desktop", "send_file", "exec", "attach",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.

@@ -18,10 +18,10 @@ test("batches desktop timings without sending command arguments", async () => {
     hidden: false, addEventListener: () => {},
   } });
   const { invoke, recordTiming } = await import("../src/ui/tauri.ts");
-  recordTiming("page", "agent", 42);
-  await invoke("agent_view", { session: "private" });
+  recordTiming("page", "chat", 42);
+  await invoke("open_session", { id: "private" });
   events.get("pagehide")!();
   const batch = calls.find(call => call.cmd === "desktop_timings")?.args?.samples as { kind: string; name: string }[];
-  assert.deepEqual(batch.map(({ kind, name }) => [kind, name]), [["page", "agent"], ["command", "agent_view"]]);
+  assert.deepEqual(batch.map(({ kind, name }) => [kind, name]), [["page", "chat"]]);
   assert.ok(!JSON.stringify(batch).includes("private"));
 });

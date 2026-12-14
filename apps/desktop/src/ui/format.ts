@@ -27,9 +27,6 @@ export function linkified(s: string) {
 /// - `day`: "09:41" today, "Yesterday", "Thu" this week, then the date
 export type AgoStyle = "short" | "since" | "long" | "rough" | "chat" | "day";
 
-/// "12 min" or "now": how long ago a time in milliseconds was, as the window says it.
-export type Ago = (ms: number) => string;
-
 export function formatAgo(ms: number, style: AgoStyle, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
 
@@ -112,26 +109,4 @@ export function bytes(n: number) {
 /// "$4.20".
 export function money(usd: number) {
   return `$${(Number.isFinite(usd) ? usd : 0).toFixed(2)}`;
-}
-
-/// "2.4T", "1.1B", "1.3M", "12K", "800".
-export function tokenCount(n: number) {
-  if (n >= 999_950_000_000) return `${(n / 1_000_000_000_000).toFixed(1).replace(/\.0$/, "")}T`;
-  if (n >= 999_950_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B`;
-  if (n >= 100_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
-  return String(n);
-}
-
-/// Whether version `latest` is newer than `current`, number by number.
-export function isNewer(latest: string, current: string) {
-  const nums = (v: string) => v.split(/[-+]/)[0].split(".").map(n => Number.parseInt(n, 10) || 0);
-  const a = nums(latest), b = nums(current);
-
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i] ?? 0, y = b[i] ?? 0;
-    if (x !== y) return x > y;
-  }
-
-  return false;
 }

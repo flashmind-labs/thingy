@@ -88,7 +88,7 @@ export function loginFailed(error: unknown) {
 async function useHere() {
   if (screen.kind !== "link" || screen.busy) return;
   const previous = screen, mine = ++generation; clearInterval(S.timer); S.view = "starting"; draw({ ...previous, busy: true });
-  try { await invoke("use_here"); if (mine !== generation || S.view !== "starting") return; S.link = "linked"; loadModels(); if (S.assistantOnly) renderChat(); else renderSettings(); }
+  try { await invoke("use_here"); if (mine !== generation || S.view !== "starting") return; S.link = "linked"; loadModels(); renderChat(); }
   catch (error) { if (mine === generation && S.view === "starting") { S.view = "link"; draw({ ...previous, busy: false, error: String(error) }); } }
 }
 function renderJoinCode(error = "") { generation++; clearInterval(S.timer); S.view = "joincode"; draw({ kind: "join", error, busy: false }); }

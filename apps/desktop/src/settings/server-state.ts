@@ -39,7 +39,7 @@ export function serverView(kind: ServerKind): ServerView {
     case "unreachable":
       return { title: "Not reachable", note: "Beep cannot reach the server. Try again, or sign out.", dot: "bad", actions: ["retry", "sign-out"], devices: false };
     case "signed-out":
-      return { title: "Signed out", note: "The assistant and voice are off. Machines, agents and projects keep working.", dot: "off", actions: ["sign-in"], devices: false };
+      return { title: "Signed out", note: "The assistant and voice are off until you sign in.", dot: "off", actions: ["sign-in"], devices: false };
     case "no-account":
       return { title: "No account", note: SUBSCRIPTION_NOTE, dot: "off", actions: ["sign-in"], devices: false };
   }
@@ -68,13 +68,13 @@ export function linkChip(server: boolean, link: "unlinked" | "linked" | "revoked
 }
 
 /// The window sidebar's footer while signed out: the state and the button that leads to Sign in.
-/// Null when signed in or without an account, which keep the machine count.
+/// Null when signed in or without an account.
 export function signedOutFooter(server: boolean, signedOut: boolean): { text: string; action: string } | null {
   return server && signedOut ? { text: "Signed out", action: "Sign in" } : null;
 }
 
-/// The window sidebar's footer in the assistant alone, which has no machines to count: whether
-/// this app is signed in, and the button that leads to Sign in when it is not.
+/// The window sidebar's footer: whether this app is signed in, and the button that leads to
+/// Sign in when it is not.
 export function assistantFooter(link: "unlinked" | "linked" | "revoked"): { text: string; dot: "on" | "off" | "bad"; action: "signin" | null } {
   switch (link) {
     case "linked": return { text: "Signed in", dot: "on", action: null };

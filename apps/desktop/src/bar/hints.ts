@@ -1,6 +1,5 @@
 import { attachedCount } from "../chat/attach.ts";
-import { drawQueue, openAgentInWindow, openInWindow } from "../chat/chat.ts";
-import { AG } from "../agents/agents.ts";
+import { drawQueue, openInWindow } from "../chat/chat.ts";
 import { forRoutine } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
@@ -46,7 +45,7 @@ export function chatHints() {
   if (attachedCount()) return make([[ICON.ret, "send"], ["⌘V", "paste"], ["⌫", "remove last"], ["esc", "to hide"]]);
   const typed = chatAsk.current?.value;
   if (typed?.includes("\n")) return make([[ICON.ret, "send"], [`⇧${ICON.ret}`, "new line"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (typed?.trim()) return make([[ICON.ret, "ask"], ...(S.link === "linked" && !S.assistantOnly ? [["⌘R", "research"] as Hint] : []), ["esc", "to hide"]]);
+  if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
   if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
   return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["tap ⌥", "live"], ["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
@@ -60,14 +59,13 @@ export type HintAction = "window" | "model" | "link";
 
 export function runHint(action: HintAction) {
   switch (action) {
-    case "window": return S.view === "agent" && AG.page ? openAgentInWindow(AG.page.session) : openInWindow(S.session);
+    case "window": return openInWindow(S.session);
     case "model": return renderModel();
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
   }
 }
 
-/// What ⌘N starts: a chat in the assistant alone, else an agent session.
-function newHint(): Hint { return ["⌘N", S.assistantOnly ? "new chat" : "new agent"]; }
+const newHint = (): Hint => ["⌘N", "new chat"];
 
 export function refreshHints() {
   if (S.view === "chat" && bar.querySelector(".dhints")) drawQueue();

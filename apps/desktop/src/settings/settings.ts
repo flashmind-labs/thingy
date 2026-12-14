@@ -1,29 +1,26 @@
-// settings/: the Settings pages (apps, accounts, credentials, coding agents,
-// instructions, model) and the window's sheet (sheet.ts). Entry: this file.
+// settings/: the Settings pages (general, appearance, models, apps, the server)
+// and the window's sheet (sheet.ts). Entry: this file.
 import { createElement, createRef, type ReactNode, type ReactElement } from "react";
 import { flushSync } from "react-dom";
-import { AgentsOverview, AppsOverview, CodingAgentOverview, InstructionsOverview, MachinesOverview } from "./overview-view.tsx";
+import { AppsOverview } from "./overview-view.tsx";
 import { ModelSettingsView } from "./model-settings-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
-import { AppearanceView, ComputerView } from "./local-view.tsx";
-import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, AgentSettingsSection, SettingsFailure, SettingsLoading, Mounted } from "./settings-shell-view.tsx";
-import { onPhone } from "../ui/platform.ts";
+import { AppearanceView } from "./local-view.tsx";
+import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading, Mounted } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
-import { agentAccountsContent, credentialsContent, renderCreds, CRED, loadAgentAccounts, loadCreds } from "./accounts.ts";
+
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, renderAppPermissions, renderApps, renderMcpServer } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel, refreshHints } from "../bar/hints.ts";
 import { renderInvitePhone } from "../bar/link.ts";
-import { type Machine, machinesIn, machinesOut, MC, renderMachines } from "../machines/machines.ts";
-import { harnessName } from "./providers-state.ts";
-import { back, CODING_AGENTS, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
+import { back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
 import { canPickModel, type Models, type Thinking, MODELS } from "./model.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
-import { assistantSetting } from "./subscription.ts";
+
 import { invoke, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
@@ -40,22 +37,7 @@ export interface MacSettings {
   notice_voice: NoticeVoice;
   /// In live mode a pause sends, rather than only "send".
   send_on_pause: boolean;
-  /// Coding agents notify when they ask something or finish a turn.
-  agent_notices: boolean;
 }
-
-/// Settings, This Mac (`mac_control`): whether Beep may use it, where its
-/// link stands and the permissions desktop control needs.
-export interface MacControl {
-  id: string;
-  name: string;
-  enabled: boolean;
-  status: "off" | "connecting" | "connected" | "failed" | "unlinked";
-  /// Why the last try failed, while `status` is "failed".
-  error: string | null;
-  permissions: { screen_recording: boolean; accessibility: boolean };
-}
-
 /// A device on the account (DeviceView).
 export interface Device {
   id: string;
@@ -73,22 +55,21 @@ interface DeviceList {
 }
 
 /// Settings: drawn at once from what this Mac knows (its own settings and the
-/// last devices, apps and machines seen), then each server-backed section fills
+/// last devices and apps seen), then each server-backed section fills
 /// in on its own as its call answers.
 export const SET: {
   root: HTMLElement | null;
   token: number;
   devices: Device[] | null;
-  machines: Machine[] | null | undefined;
+
   /// The question the section asks before it acts.
   confirm: false | "unlink" | "signout";
   /// Whether the server answered the last list of devices; null before it did.
   reach: Reach | null;
   modelsError?: boolean;
   path: SettingsPath | null;
-  local: { set: MacSettings; mac: MacControl | null; linked: boolean } | null;
-  unembed: (() => void) | null;
-} = { root: null, token: 0, devices: null, machines: undefined, confirm: false, reach: null, path: null, local: null, unembed: null };
+  local: { set: MacSettings; linked: boolean } | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -105,10 +86,7 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
   const token = ++SET.token;
   const alive = () => SET.token === token && setShown();
   // Local: answered by this Mac, never the server.
-  const [got, mac] = await Promise.all([
-    invoke<MacSettings>("settings"),
-    invoke<MacControl>("mac_control").catch(e => { console.warn(e); return null; }),
-  ]).catch((e: unknown) => [e, null] as const);
+  const got = await invoke<MacSettings>("settings").catch((e: unknown) => e);
   if (!alive()) return;
 
   if (got instanceof Error || typeof got !== "object") {
@@ -123,7 +101,7 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
   // What `settings` answered: an object that is not an Error.
   const set = got as MacSettings;
   const linked = S.link === "linked";
-  SET.local = { set, mac, linked };
+  SET.local = { set, linked };
 
   if (SET.root) {
     drawSheet();
@@ -134,15 +112,6 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
 
   // The server's parts, side by side; each fills its section as it answers.
   if (linked) loadServerParts(alive);
-  invoke<Machine[]>("list_machines").then(m => { SET.machines = m; MC.list = m; }, () => { SET.machines = null; })
-    .then(() => {
-      if (!alive()) return;
-      redrawSettings();
-      // The git hosts say which machines have gh and teacli.
-      if (CRED.list) renderCreds();
-    });
-  loadCreds();
-  if (linked) loadAgentAccounts();
 }
 
 /// The subscription's parts of Settings, which fill their sections as each answers.
@@ -190,9 +159,9 @@ const contentOwner: SettingsContentOwner = {
 };
 
 /// The pages the sheet lists now.
-const sheetPages = () => SET.local ? settingsSections(SET.local.mac, SET.local.linked, true).map(([id]) => id) : [];
+const sheetPages = () => SET.local ? settingsSections(SET.local.linked, true).map(([id]) => id) : [];
 
-/// The box of the page whose own code draws it (Machines, the embedded views).
+/// The box of a page whose own code draws it.
 const pageHost = createRef<HTMLDivElement>();
 
 /// The sheet's frame, which Settings renders its content in. The window
@@ -213,7 +182,7 @@ function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPa
   showSheet(sheet, createElement(SettingsShell, {
     navigation: createElement(SettingsNavigation, { pages, path, version, subs: subEntries, pageName: settingsPageLabel, subName: subLabel, count: navCount, openPage, openSub: (sub: SettingsSub) => goTo(openSub(sub)) }),
     breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage }),
-    children: settingsSections(SET.local?.mac ?? null, SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
+    children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
   }));
 }
 
@@ -228,7 +197,7 @@ export function settingsClosed() {
 function drawSheet() {
   const el = SET.root, local = SET.local;
   if (!el || !local) return;
-  const sections = settingsSections(local.mac, local.linked, true);
+  const sections = settingsSections(local.linked, true);
   const shown = sections.map(([id]) => id);
   const path = SET.path = fitPath(SET.path ?? recallPath(store()), shown, subExists);
   rememberPath(store(), path);
@@ -267,7 +236,7 @@ function follow(page: SettingsPage, sub: SettingsSub | null) {
   drawChrome();
 }
 
-/// The open sheet shows `page`, such as "machines".
+/// The open sheet shows `page`, such as "apps".
 export function showSettingsPage(page: string) {
   if (isPage(page)) goTo(selectPage(page));
 }
@@ -286,10 +255,6 @@ function leavePage() {
   appsWaiting = false;
   appsRead.cancel();
   appsOut();
-  machinesOut();
-  const unembed = SET.unembed;
-  SET.unembed = null;
-  unembed?.();
 }
 
 const followApps = (view: AppsView, id: string | null) =>
@@ -299,28 +264,9 @@ const followApps = (view: AppsView, id: string | null) =>
 function mountPage(path: SettingsPath) {
   const sub = path.sub;
 
-  if (path.page === "apps") {
-    appsIn(followApps, contentOwner);
-    return openApps(sub);
-  }
-
-  const box = pageHost.current;
-  if (!box) return;
-
-  if (path.page === "machines") {
-    machinesIn(box, id => follow("machines", id ? { kind: "machine", id } : null), () => { SET.machines = MC.list; drawChrome(); });
-    return renderMachines(sub?.kind === "machine" ? sub.id : null);
-  }
-
-  const embed = windowHooks?.embedView;
-  if (!embed) return;
-
-  if (path.page === "agents" && sub?.kind === "agent") {
-    // The view draws its machine picker in a toolbar of its own, under the breadcrumb.
-    SET.unembed = embed("providers", box, { agent: sub.id, settings: true });
-  } else if (path.page === "instr") {
-    SET.unembed = embed("instructions", box, null);
-  }
+  if (path.page !== "apps") return;
+  appsIn(followApps, contentOwner);
+  return openApps(sub);
 }
 
 /// Apps, or one connected app or server of it. A remembered one waits for
@@ -328,7 +274,7 @@ function mountPage(path: SettingsPath) {
 let appsWaiting = false;
 const appsRead = latest();
 async function openApps(sub: SettingsSub | null) {
-  if (!sub || (sub.kind !== "app" && sub.kind !== "mcp")) return renderApps();
+  if (!sub) return renderApps();
   const app = () => A.apps?.find(a => a.slug === sub.id && a.connected);
   const server = () => A.servers?.find(s => s.id === sub.id && s.connected);
 
@@ -349,69 +295,46 @@ let barSettings: BarPageSlot | null = null;
 function drawBarSettings() {
   const current = barSettings, local = SET.local;
   if (!current || !local) return;
-  const sections = settingsSections(local.mac, local.linked, false).map(([, content]) => content);
+  const sections = settingsSections(local.linked, false).map(([, content]) => content);
   flushSync(() => current.show({ view: "settings", props: { version: local.set.version, sections, hints: hintModel([["esc", "close"]]) } }));
 }
 
 /// The sections of Settings, in order, each with the page it is.
-function settingsSections(mac: MacControl | null, linked: boolean, sheet: boolean): [SettingsPage, ReactElement][] {
+function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, ReactElement][] {
   const sec = (page: LocalView & SettingsPage, title: string) => createElement(SettingsSection, { key: page, page, title, children: localView(page) });
   const host = (page: SettingsPage) => createElement(SettingsHost, { key: page, page, loading: page === "apps" && appsWaiting, hostRef: pageHost, children: page === "apps" ? appsContent : null });
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")], ["appearance", sec("appearance", "Appearance")]];
-  const machines: [SettingsPage, ReactElement] = ["machines", sheet ? host("machines") : sec("machines", "Machines")];
-  const creds: [SettingsPage, ReactElement] = ["creds", sec("creds", "Credentials")];
-  const instr: [SettingsPage, ReactElement] = ["instr", sheet ? host("instr") : sec("instr", "Instructions")];
-  const sub = SET.path?.sub;
-  const agents: [SettingsPage, ReactElement] = ["agents", sheet && sub?.kind === "agent" ? host("agents")
-    : createElement(AgentSettingsSection, { key: "agents", linked,
-      bar: sheet ? null : localView("agent-bar"), accounts: linked ? agentAccountsContent() : null, overview: sheet ? localView("agent-overview") : null })];
-  const computer: [SettingsPage, ReactElement][] = mac && !onPhone() ? [["mac", sec("mac", "This computer")]] : [];
-  // The assistant alone leaves the coding sections out.
-  const shown = (sections: [SettingsPage, ReactElement][]) => S.assistantOnly ? sections.filter(([page]) => assistantSetting(page)) : sections;
-  if (!linked) return shown([...out, ...computer, machines, agents, creds, instr, ...(S.server ? [["devices", sec("devices", "Beep server")] as [SettingsPage, ReactElement]] : [])]);
+  const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Beep server")];
+  if (!linked) return S.server ? [...out, server] : out;
   if (!MODELS.info || canPickModel()) out.push(["models", sec("models", "Models")]);
-  out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
-  out.push(...computer, machines, agents, creds, instr, ["devices", sec("devices", "Beep server")]);
-  return shown(out);
+  out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")], server);
+  return out;
 }
 
 /// What a subpage is called in the breadcrumb and the left pane.
 function subLabel(sub: SettingsSub) {
   if (sub.kind === "app") return A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
-  if (sub.kind === "mcp") return A.servers?.find(s => s.id === sub.id)?.name ?? "MCP server";
-  if (sub.kind === "machine") return (SET.machines ?? MC.list)?.find(m => m.id === sub.id)?.name ?? "Machine";
-  return harnessName(sub.id);
+  return A.servers?.find(s => s.id === sub.id)?.name ?? "MCP server";
 }
 
 /// Whether a remembered subpage still has something to show. Lists not
 /// read yet say yes; the page itself checks once they come.
 function subExists(sub: SettingsSub) {
   if (sub.kind === "app") return !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
-  if (sub.kind === "mcp") return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
-
-  if (sub.kind === "machine") {
-    const list = SET.machines ?? MC.list;
-    return !list || list.some(m => m.id === sub.id);
-  }
-
-  return true;
+  return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
 }
 
 /// The subpages a page lists under it in the left pane, once picked.
 function subEntries(page: SettingsPage): SettingsSub[] {
   if (page === "apps") return (A.apps ?? []).filter(a => a.connected).map(a => ({ kind: "app", id: a.slug }));
-  if (page === "machines") return (SET.machines ?? MC.list ?? []).map(m => ({ kind: "machine", id: m.id }));
-  if (page === "agents") return CODING_AGENTS.map(id => ({ kind: "agent", id }));
   return [];
 }
 
 /// A count beside a page in the left pane, such as connected apps.
 function navCount(page: SettingsPage) {
-  return (page === "apps" ? A.apps?.filter(app => app.connected).length : page === "machines" ? (SET.machines ?? MC.list)?.length : 0) ?? 0;
+  return (page === "apps" ? A.apps?.filter(app => app.connected).length : 0) ?? 0;
 }
-function settingsPageLabel(page: SettingsPage) {
-  return page === "agents" && !SET.local?.linked ? "Coding agents" : pageLabel(page);
-}
+const settingsPageLabel = pageLabel;
 
 /// localStorage, or null where it cannot be reached.
 function store() {
@@ -430,28 +353,23 @@ function setAway(view: PanePage, inBar: () => unknown) {
 }
 
 const generalPending = new Set<string>();
-let macControlBusy = false;
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "appearance" | "mac" | "devices" | "models" | "apps" | "machines" | "instr" | "creds" | "agent-overview" | "agent-bar";
+type LocalView = "general" | "appearance" | "devices" | "models" | "apps";
 function localView(kind: LocalView): ReactNode {
   const local = SET.local;
   switch (kind) {
     case "general": return local ? createElement(GeneralView, {
-      settings: local.set, phone: onPhone(), server: S.server, coding: !S.assistantOnly, busy: generalPending,
+      settings: local.set, server: S.server, busy: generalPending,
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
-      notices: (enabled: boolean) => void changeGeneral("notices", "set_agent_notices", { enabled }),
+
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
       report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
     }) : null;
     case "appearance": return createElement(AppearanceView);
-    case "mac": return local?.mac ? createElement(ComputerView, {
-      mac: local.mac, busy: macControlBusy,
-      setEnabled: (enabled: boolean) => void setMacEnabled(enabled),
-      allow: (permission: "ScreenRecording" | "Accessibility") => { invoke("allow_mac_permission", { permission }).catch(console.warn); },
-    }) : null;
+
     case "devices": return local ? createElement(ServerView, {
       settings: local.set, devices: SET.devices, link: S.link, signedOut: S.signedOut, reach: SET.reach,
       refresh: () => void renderSettings(), invite: () => setAway("invite", renderInvitePhone),
@@ -464,11 +382,7 @@ function localView(kind: LocalView): ReactNode {
       thinking: (level: Thinking) => void setModelChange("set_thinking", { level }),
     }) });
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
-    case "machines": return createElement(MachinesOverview, { machines: SET.machines, open: () => setAway("machines", renderMachines) });
-    case "instr": return createElement(InstructionsOverview, { open: () => windowHooks ? windowHooks.openInstructions() : toWindow("instructions") });
-    case "creds": return credentialsContent();
-    case "agent-bar": return createElement(AgentsOverview, { open: () => windowHooks ? windowHooks.openProviders() : toWindow("providers") });
-    case "agent-overview": return createElement(CodingAgentOverview, { open: (sub: SettingsSub) => goTo(openSub(sub)) });
+
   }
 }
 
@@ -481,19 +395,6 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
     if (setShown()) await renderSettings();
   } finally {
     generalPending.delete(key);
-    redrawSettings();
-  }
-}
-
-async function setMacEnabled(enabled: boolean) {
-  if (macControlBusy) return;
-  macControlBusy = true;
-  redrawSettings();
-  try {
-    try { await invoke("set_mac_control", { enabled }); } catch (error) { console.warn(error); }
-    if (setShown()) await renderSettings();
-  } finally {
-    macControlBusy = false;
     redrawSettings();
   }
 }
@@ -544,12 +445,10 @@ function refocus(box: HTMLElement, key: string) {
   (box.closest<HTMLElement>(".cc-set") || box).focus();
 }
 
-// Permissions are granted in System Settings; coming back shows them.
-// Not while a token is typed in Credentials: the redraw would drop it.
-// In the window the fields are in the sheet, not the pane.
+// Coming back to the app reads Settings again, unless a question waits on an answer.
 window.addEventListener("focus", () => {
   const $set = (sel: string) => setRoot().querySelector<HTMLInputElement>(sel);
-  if (setShown() && !$set("#unlinkYes") && !$set("#signOutYes") && !$set("#credSecret")?.value && !$set("#agSecret")?.value) renderSettings();
+  if (setShown() && !$set("#unlinkYes") && !$set("#signOutYes")) renderSettings();
 });
 
 // Signing in or out changes which pages Settings has. The state is taken here too, so the

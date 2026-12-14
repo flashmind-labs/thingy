@@ -91,21 +91,6 @@ export function keepWaitingQuestions(id: string | null) {
   drawWorkQuestions();
 }
 
-/// Loads the questions chat `id`'s background work still waits on, so cards
-/// outlive a restart and show on every device.
-export async function loadQuestions(id: string | null) {
-  if (!id) return;
-  const fetched = await invoke<WorkQuestion[]>("list_questions", { session: id }).catch(() => null);
-  if (!fetched) return;
-  const listed = answeredWork.keep(id, fetched, q => q.query_id);
-  const w = workOf(id), known = new Map(w.questions.map(q => [q.query_id, q]));
-  w.questions = [
-    ...w.questions.filter(q => q.answer && !listed.some(x => x.query_id === q.query_id)),
-    ...listed.map(q => known.get(q.query_id) ?? { ...q, answer: null, withdrawn: false }),
-  ];
-  redrawIfOpen(id);
-}
-
 // A question answered on another device, or whose work stopped. One this
 // bar answered already says how.
 listen<{ session_id: string; query_id: string }>("work-resolved", e => {
@@ -114,10 +99,6 @@ listen<{ session_id: string; query_id: string }>("work-resolved", e => {
   if (!q || q.answer || q.withdrawn) return;
   q.withdrawn = true;
   redrawIfOpen(session_id);
-});
-
-listen("reconnected", () => {
-  if (S.view === "chat" && S.session) loadQuestions(S.session);
 });
 
 listen<WorkQuestion>("work-question", e => {

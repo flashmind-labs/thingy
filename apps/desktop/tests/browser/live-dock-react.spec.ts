@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("voice updates keep dock controls and microphone level", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
   const view = { kind: "view", phase: "listening", words: "First words", line: null, prev: null, step: null, speaking: false, pause_sends: false, session: null, title: null, hold_only: false, finishing: false, sheet: false };
   await page.evaluate(value => window.__navigation.emit("live", value), view);

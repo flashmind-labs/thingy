@@ -13,7 +13,7 @@ import { heard } from "../bar/live.ts";
 import { canPickModel, MODELS } from "../settings/model.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
 import { DESCRIBED, QUIET_TOOLS, toolLabel } from "./tools.ts";
-import { answerHtml } from "../agents/turnrows.ts";
+import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";

@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }, { name: "Writer", you: false, creator: false, joined_at: 2 }], last: null, updated_at: 1, beep_typing: false, pinned: false, apps_shared: false };
 
 test("mention picker preserves composer focus and inserts with keyboard or pointer", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false });
   await page.evaluate(() => window.__navigation.open({ group: { id: "group" } }));
   const ask = page.locator("#gask");
   await expect(ask).toHaveAttribute("placeholder", /Example group/);

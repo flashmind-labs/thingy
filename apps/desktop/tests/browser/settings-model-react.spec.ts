@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 const one = { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }, { id: "two", name: "Two", input_price: 1, output_price: 2, sees_images: true, default: false }], selected: "one", thinking: "low", auto: false, auto_available: true };
-const base = { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false }, list_machines: [], list_devices: { devices: [], server: "answered" }, list_credentials: [], list_github_accounts: [], get_models: one };
+const base = { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" }, list_credentials: [], list_github_accounts: [], get_models: one };
 test("model changes keep controls mounted, report errors and retry", async ({ page }) => {
-  await openDesktop(page, false, base);
+  await openDesktop(page, base);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Models", exact: true }).click();
@@ -28,7 +28,7 @@ test("model changes keep controls mounted, report errors and retry", async ({ pa
 });
 
 test("a stale model read cannot overwrite a completed update", async ({ page }) => {
-  await openDesktop(page, false, base);
+  await openDesktop(page, base);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Models", exact: true }).click();
@@ -44,7 +44,7 @@ test("a stale model read cannot overwrite a completed update", async ({ page }) 
 });
 
 test("a pending thinking change remains serialized across reopening", async ({ page }) => {
-  await openDesktop(page, false, base);
+  await openDesktop(page, base);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Models", exact: true }).click();
@@ -62,7 +62,7 @@ test("a pending thinking change remains serialized across reopening", async ({ p
 });
 
 test("a failed write from a closed model page does not show a stale error", async ({ page }) => {
-  await openDesktop(page, false, base);
+  await openDesktop(page, base);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Models", exact: true }).click();

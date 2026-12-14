@@ -1,6 +1,6 @@
 import { turnState } from "../chat/turn-state.ts";
 import "./keys.ts";
-import { linkedPath } from "../agentpane/media-state.ts";
+
 import { approvalNotice, answeredTurns } from "../chat/approval-cards.ts";
 import { renderChat } from "../chat/chat.ts";
 import { watchRun } from "../chat/runs.ts";
@@ -16,7 +16,7 @@ import { loadModels } from "../settings/model.ts";
 import { closeRerunMenu } from "../chat/rerun.ts";
 import { forgetHeight } from "./size.ts";
 import { show } from "./views.ts";
-import { copyCode } from "../agents/turnrows.ts";
+import { copyCode } from "../chat/turnrows.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { ambient, paneShown } from "../ui/active.ts";
@@ -31,7 +31,7 @@ if (!PANE) listen<string | null>("bar-shown", e => { forgetHeight(); if (e.paylo
 listen<boolean>("signed-out", e => { S.signedOut = e.payload; });
 listen<LinkState>("link-state", async e => {
   S.link = e.payload;
-  // Signed out while the bar shows the assistant: it opens on coding agents instead.
+  // Signed out while the bar shows the assistant: it opens on signing in instead.
   if (S.signedOut && S.view !== "settings" && S.view !== "login" && S.view !== "link") return void show(null);
 
   if (S.view === "link" && S.link === "linked") {
@@ -100,8 +100,7 @@ bar.addEventListener("click", e => {
   const a = t.closest<HTMLAnchorElement>("a[href]");
   if (!a) return;
   e.preventDefault();
-  // A link to a file, not a web address: the session's pane opens it.
-  if (linkedPath(a.getAttribute("href")!)) return;
+
   invoke("open_url", { url: a.href }).catch(() => {});
 });
 

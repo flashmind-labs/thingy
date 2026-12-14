@@ -17,7 +17,7 @@ Object.assign(globalThis, {
   },
 });
 
-const { pageShown, paneShown, onShownChange, setPaneShown, visibilitySnapshot } = await import("../src/ui/active.ts");
+const { pageShown, paneShown, onShownChange, setPaneShown } = await import("../src/ui/active.ts");
 
 test("native show and hide events override stale WebKit visibility and focus", () => {
   const changes: boolean[] = [];
@@ -25,10 +25,6 @@ test("native show and hide events override stale WebKit visibility and focus", (
   assert.equal(pageShown(), false);
   native.get("center-shown")!();
   assert.equal(pageShown(), true, "a shown window can still report hidden and unfocused");
-  assert.deepEqual(visibilitySnapshot(), {
-    windowHidden: false, nativeHidden: false, paneOff: false, visibility: "hidden", focused: false,
-    pageShown: true, paneShown: true, lastEvent: "center-shown",
-  });
   focused = true;
   visibility = "visible";
   native.get("center-hidden")!();
@@ -44,10 +40,8 @@ test("interaction resumes a session even while WebKit reports hidden and unfocus
     native.get("center-hidden")!();
     events.dispatchEvent(new Event(name));
     assert.equal(pageShown(), true, name);
-    assert.equal(visibilitySnapshot().nativeHidden, true, "the last native state stays separate from interaction");
     events.dispatchEvent(new Event("visibilitychange"));
     assert.equal(pageShown(), true, "stale visibility does not undo the interaction");
-    assert.equal(visibilitySnapshot().lastEvent, "visibilitychange");
   }
 });
 

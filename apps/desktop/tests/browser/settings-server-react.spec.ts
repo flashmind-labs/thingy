@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const base = { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false }, list_machines: [], list_credentials: [], list_github_accounts: [], skill_sync_get: true };
+const base = { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_credentials: [], list_github_accounts: [], skill_sync_get: true };
 async function openServer(page: Page, extra: Record<string, unknown>) {
-  await openDesktop(page, false, { ...base, ...extra });
+  await openDesktop(page, { ...base, ...extra });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Beep server", exact: true }).click();

@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 const status = { link: "unlinked", signed_out: false, server: true, live: false, session: null };
 async function openBar(page: import("@playwright/test").Page, hosted: boolean) {
-  await openDesktop(page, false, { status, login_hosted: hosted, link_offer: { uri: "beep://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
+  await openDesktop(page, { status, login_hosted: hosted, link_offer: { uri: "beep://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "link"));
@@ -45,7 +45,7 @@ test("join sends the entered code and reports errors", async ({ page }) => {
 });
 
 test("late link offer cannot replace a newer hosted login", async ({ page }) => {
-  await openDesktop(page, false, { status, login_hosted: false, link_offer: { uri: "beep://link", code: "OLD", qr_svg: "<svg></svg>", expires_in: 60 } });
+  await openDesktop(page, { status, login_hosted: false, link_offer: { uri: "beep://link", code: "OLD", qr_svg: "<svg></svg>", expires_in: 60 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => { window.__navigation.hold("link_offer"); window.__navigation.emit("bar-shown", "link"); });
@@ -59,7 +59,7 @@ test("late link offer cannot replace a newer hosted login", async ({ page }) => 
 
 test("phone invite expires and can request a replacement", async ({ page }) => {
   await page.clock.install();
-  await openDesktop(page, false, { status: { ...status, link: "linked" }, list_devices: { devices: [{ id: "local", name: "Local", kind: "desktop", primary: true, this_device: true }], server: "answered" }, settings: { name: "Local", version: "1", autostart: false, notice_voice: "off", send_on_pause: false, agent_notices: false }, invite_phone: { code: "PHONE", qr_svg: "<svg></svg>", expires_in: 2 } });
+  await openDesktop(page, { status: { ...status, link: "linked" }, list_devices: { devices: [{ id: "local", name: "Local", kind: "desktop", primary: true, this_device: true }], server: "answered" }, settings: { name: "Local", version: "1", autostart: false, notice_voice: "off", send_on_pause: false }, invite_phone: { code: "PHONE", qr_svg: "<svg></svg>", expires_in: 2 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "settings"));
@@ -76,10 +76,10 @@ test("switching to another React bar page cancels the link countdown", async ({ 
   await page.clock.install();
   await openBar(page, false);
   await expect(page.getByText("Waiting for phone…")).toBeVisible();
-  await page.evaluate(() => { window.__navigation.respond("status", { ...{ link: "linked", signed_out: false, server: true, live: false, session: null } }); window.__navigation.respond("list_researches", []); window.__navigation.emit("bar-shown", "research"); });
-  await expect(page.getByText("No research yet.")).toBeVisible();
+  await page.evaluate(() => { window.__navigation.respond("status", { ...{ link: "linked", signed_out: false, server: true, live: false, session: null } }); window.__navigation.respond("list_skills", []); window.__navigation.emit("bar-shown", "skills"); });
+  await expect(page.getByText("No skills yet.")).toBeVisible();
   await page.clock.fastForward("01:01");
-  await expect(page.getByText("No research yet.")).toBeVisible();
+  await expect(page.getByText("No skills yet.")).toBeVisible();
   await expect(page.getByText("Code expired")).toHaveCount(0);
 });
 

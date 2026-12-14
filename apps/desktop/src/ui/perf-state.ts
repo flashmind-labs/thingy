@@ -1,9 +1,9 @@
 // UI timings kept in memory as fixed-bucket histograms until the next flush (#571).
 // Every sample carries only a fixed view name and kind: never content, ids, paths or names.
 
-export const PERF_VIEWS = ["home", "session", "new", "project", "diff", "picker", "settings", "bar", "terminals", "research", "sync", "list", "other"] as const;
+export const PERF_VIEWS = ["session", "settings", "bar", "list", "other"] as const;
 export type PerfView = typeof PERF_VIEWS[number];
-export type PerfWindow = "main" | "bar" | "phone";
+export type PerfWindow = "main" | "bar";
 /// What a sample measures: input to next paint, a long task, a long animation frame,
 /// open to first content, or a cached draw to fresh data.
 export type PerfKind = "interaction" | "long_task" | "frame" | "open" | "fresh";
@@ -42,15 +42,9 @@ export interface PerfBatch {
 /// Which view a page of the window is, from its page name in `page-timing.ts`.
 export function perfViewOf(page: string): PerfView {
   switch (page) {
-    case "home": return "home";
-    case "agent": case "chat": case "group": return "session";
-    case "agentnew": return "new";
-    case "projects": return "project";
-    case "terminals": return "terminals";
-    case "research": case "researchopen": return "research";
-    case "sync": return "sync";
+    case "chat": case "group": return "session";
     case "settings": return "settings";
-    case "agents": case "chats": return "list";
+    case "chats": return "list";
     default: return "other";
   }
 }

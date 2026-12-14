@@ -1,15 +1,9 @@
 // Bundles src/ into dist/, next to the HTML and CSS Tauri serves.
 // `--watch` rebuilds on every change, for `cargo tauri dev`.
 import * as esbuild from "esbuild";
-import { copyFileSync, cpSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, readdirSync, rmSync } from "node:fs";
 
 cpSync(new URL("../diagrams/assets/", import.meta.url), new URL("dist/diagrams/", import.meta.url), { recursive: true });
-
-// Ghostty's terminal engine, loaded by terminals/termview.ts next to the bundle.
-copyFileSync(
-  new URL("ghostty/ghostty-vt.wasm", import.meta.url),
-  new URL("dist/ghostty-vt.wasm", import.meta.url),
-);
 
 // Chunks from earlier builds, named by their hash, would ship with the app.
 const dist = new URL("dist/", import.meta.url);
@@ -27,7 +21,7 @@ const options = {
   bundle: true,
   format: "esm",
   target: "safari16",
-  // three.js, xterm.js and other modules a window needs only on use load in their own chunks.
+  // Modules a window needs only on use load in their own chunks.
   splitting: true,
   logLevel: "warning",
   // Minified outside watch mode: less to load and parse when a window opens. Functions keep

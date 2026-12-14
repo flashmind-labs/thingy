@@ -18,8 +18,8 @@ test("report updates preserve the form and file list while exposing collection c
   const root = createRoot(host);
   let selected: string | null = null;
   const noOp = () => {};
-  const props: ComponentProps<typeof ReportBody> = { state: START, title: "Report a problem", opened: null, issueText: null, debug: false,
-    update: noOp, collect: noOp, send: noOp, back: noOp, retry: noOp, openIssue: noOp, cancel: noOp, done: noOp, startDebug: noOp,
+  const props: ComponentProps<typeof ReportBody> = { state: START, title: "Report a problem", opened: null, issueText: null,
+    update: noOp, collect: noOp, send: noOp, back: noOp, retry: noOp, openIssue: noOp, cancel: noOp, done: noOp,
     openFile: path => { selected = path; }, openUrl: noOp };
   const render = (state: ReportState, opened: string | null = null) => root.render(createElement(ReportBody, { ...props, state, opened }));
 

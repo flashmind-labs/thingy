@@ -5,7 +5,7 @@ const group = { id: "group", name: "Example group", members: [], last: null, upd
 const invite = { code: "ABC123", url: "https://example.test/invite", qr_svg: '<svg aria-label="Invite code"></svg>' };
 
 test("group invite loads, copies and resets its code", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite });
   await page.evaluate(() => { Reflect.set(window, "copiedInvite", ""); Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { Reflect.set(window, "copiedInvite", text); } } }); window.__navigation.open({ group: { id: "group" } }); });
   await page.locator("#ginvite").click();
   await expect(page.locator(".code.big")).toHaveText("ABC123");
@@ -22,7 +22,7 @@ test("group invite loads, copies and resets its code", async ({ page }) => {
 });
 
 test("late invite response cannot replace a different screen", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite });
   await page.evaluate(() => window.__navigation.open({ group: { id: "group" } }));
   await page.evaluate(() => window.__navigation.hold("group_invite"));
   await page.locator("#ginvite").click();
@@ -35,7 +35,7 @@ test("late invite response cannot replace a different screen", async ({ page }) 
 });
 
 test("invite failure is shown and back returns to the group", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false });
   await page.evaluate(() => { window.__navigation.rejectOnce("group_invite"); window.__navigation.open({ group: { id: "group" } }); });
   await page.locator("#ginvite").click();
   await expect(page.locator(".derr")).toContainText("Requested test failure");
@@ -44,7 +44,7 @@ test("invite failure is shown and back returns to the group", async ({ page }) =
 });
 
 test("group views reuse the bar root across info and invite", async ({ page }) => {
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite, list_group_reminders: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_group: { group, messages: [] }, group_typing: false, group_invite: invite, list_group_reminders: [] });
   await page.evaluate(() => window.__navigation.open({ group: { id: "group" } }));
   await expect(page.locator("#gask")).toBeVisible();
   await page.locator("#bar > div").first().evaluate(el => Reflect.set(window, "groupPageHost", el));

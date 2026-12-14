@@ -1,20 +1,20 @@
 // A chat's transcript: its turns as typed views in a store, drawn as one
 // React list inside the chat's body. A turn is a handle; what it shows is
 // its view here, and what it knows while it runs is its `turnState`.
-import { createElement, type ReactElement } from "react";
+import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createStore, type StoreApi } from "zustand";
 import { createDocumentView, type DocumentView } from "../ui/document-root.tsx";
 import { showHtml, TranscriptView } from "./work-view.tsx";
-import type { AgentReport } from "./agentcard.ts";
+
 import type { ApprovalField, Decision } from "./approval-cards.ts";
 import type { AskFile } from "./attach.ts";
 import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
 import type { WebSource } from "./history.ts";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
-import type { ToolKind } from "../agents/agentturns.ts";
-import type { TurnHeading } from "../agents/turn-heading-view.tsx";
+import type { ToolKind } from "./turn-format.ts";
+import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 
 /// A turn of one chat's transcript.
@@ -61,7 +61,7 @@ export interface TurnView {
   /// The model a rerun asked for.
   rerunOf: string | null;
   work: WorkView | null;
-  coders: readonly AgentReport[];
+
   /// The answer, as sanitized HTML.
   reply: string | null;
   sent: Sent | null;
@@ -81,10 +81,6 @@ export interface TurnView {
 export interface TranscriptState {
   turns: readonly TurnView[];
   background: BackgroundQuestions | null;
-  /// Counts the times the body was put back on screen.
-  shown: number;
-  /// What the window shows atop the chat, such as the card of the issue it is about.
-  top: ReactElement | null;
 }
 
 interface Transcript { store: StoreApi<TranscriptState>; view: DocumentView; revision: number; disposed: boolean }
@@ -116,7 +112,7 @@ function transcript(body: ChatBody): Transcript {
   const known = transcripts.get(body);
   if (known) return known;
 
-  const store = createStore<TranscriptState>(() => ({ turns: [], background: null, shown: 0, top: null }));
+  const store = createStore<TranscriptState>(() => ({ turns: [], background: null }));
   const made: Transcript = { store, view: createDocumentView(body), revision: 0, disposed: false };
   transcripts.set(body, made);
   flushSync(() => made.view.render(createElement(TranscriptView, { store })));
@@ -135,7 +131,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, at: null, system: null, prompt: null, ranOn: null, pictures: null, files: null, rerunOf: null, work: null, coders: [],
+    turn, at: null, system: null, prompt: null, ranOn: null, pictures: null, files: null, rerunOf: null, work: null,
     reply: null, sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, menu: null, replies: null, ...view,
   });
   return turn;
@@ -233,10 +229,8 @@ export const transcriptRevision = (body: ChatBody) => transcript(body).revision;
 export function invalidateTranscript(body: ChatBody) { transcript(body).revision++; }
 
 export function setBackground(body: ChatBody, background: BackgroundQuestions | null) { update(body, () => ({ background })); }
-export function setChatTop(body: ChatBody, top: ReactElement | null) { if (transcript(body).store.getState().top !== top) update(body, () => ({ top })); }
 
 /// The body is on screen again: parts that read while it was away read now.
-export function transcriptShown(body: ChatBody) { update(body, state => ({ shown: state.shown + 1 })); }
 
 /// The element a turn on screen draws into, for scrolling to it.
 export const turnElement = (turn: Turn) => elements.get(turn) ?? null;

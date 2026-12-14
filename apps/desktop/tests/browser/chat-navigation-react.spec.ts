@@ -6,7 +6,7 @@ test("chat navigation keeps prompt ticks while following reader scroll", async (
     { role: "user", text: `Question ${index}`, at: index + 1, images: [], model: "", thinking: "" },
     { role: "assistant", html: `<p>${"Answer ".repeat(50)}</p>`, tools: [], replies: [], model: "" },
   ]).flat();
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_questions: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const body = page.locator("#body");
   await expect(body).toContainText("Question 4");

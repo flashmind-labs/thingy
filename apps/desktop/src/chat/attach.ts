@@ -1,10 +1,4 @@
 import { chatAsk } from "./chat-shell.tsx";
-import { agentMessage } from "../agents/session-frame.tsx";
-import { showFieldDrop } from "../agents/composer-ui.tsx";
-import { AGENT_IMAGE_TYPES } from "../agents/agents.ts";
-import { agentAttach } from "../agents/images.ts";
-import { PATH_TYPE } from "../agentpane/files.ts";
-import { addMention, uploadDropped } from "../agents/workdrop.ts";
 import { drawQueue, focusAsk } from "./chat.ts";
 import { bar, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -110,100 +104,32 @@ export async function shrinkPic(file: Blob) {
   return canvas.toDataURL("image/jpeg", 0.8);
 }
 
-/// Whether the agent view's message field is on screen, to take what is
-/// pasted or dropped.
-const agentField = () => S.view === "agent" && !!agentMessage.current;
-
 document.addEventListener("paste", e => {
-  const agent = agentField();
-  if (!agent && (S.view !== "chat" || !chatAsk.current)) return;
+  if (S.view !== "chat" || !chatAsk.current) return;
   const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === "file").map(i => i.getAsFile()).filter((f): f is File => !!f);
   if (!files.length) return;
   e.preventDefault();
-  agent ? agentDrop(files) : attach(files);
+  void attach(files);
 });
 
-/// The largest image a coding agent gets as it is; a larger one is converted.
-const AGENT_IMAGE_KEPT = 2 * 1024 * 1024;
-
-/// `file` as a shrunk JPEG, for an agent that cannot take it as it is.
-async function agentJpeg(file: File) {
-  const data = (await shrinkPic(file)).split(",")[1];
-  const name = (file.name || "image").replace(/\.[^.]*$/, "");
-  return new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], `${name}.jpg`, { type: "image/jpeg" });
-}
-
-/// Files for a coding agent split into the pictures it takes, converted
-/// when too big or in another format, and the rest, a picture that cannot
-/// be drawn included.
-export async function agentPics(files: Iterable<File>) {
-  const pics: File[] = [], rest: File[] = [];
-
-  for (const f of files) {
-    if (AGENT_IMAGE_TYPES.includes(f.type) && f.size <= AGENT_IMAGE_KEPT) pics.push(f);
-    else if (f.type.startsWith("image/")) await agentJpeg(f).then(jpeg => pics.push(jpeg), () => rest.push(f));
-    else rest.push(f);
-  }
-
-  return { pics, rest };
-}
-
-/// Files pasted or dropped on a coding agent session: the pictures attach
-/// to the message; anything else uploads into the session's folder and is
-/// mentioned.
-export async function agentDrop(files: Iterable<File>) {
-  const { pics, rest } = await agentPics(files);
-  if (rest.length) uploadDropped(rest);
-  if (pics.length) await agentAttach(pics);
-}
-
-// Dropping images and files on the chat attaches them too; a path dragged
-// from a session's Files tab onto its conversation is mentioned.
+// Dropping images and files on the chat attaches them too.
 const dropOverlay = createDocumentScope<"drop">();
 
-/// A drop handled elsewhere, as on the Files tab's tree, ends the overlay.
-export const hideDropOverlay = () => { overlaid = false; dropOverlay.remove(["drop"]); };
+const hideDropOverlay = () => { overlaid = false; dropOverlay.remove(["drop"]); };
 let overlaid = false;
 bar.addEventListener("dragover", e => {
-  const agent = agentField();
-  const types = e.dataTransfer?.types ?? [];
-
-  if (agent && types.includes(PATH_TYPE)) {
-    if (!(e.target instanceof Element && e.target.closest("#agconv"))) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    showFieldDrop(true);
-    return;
-  }
-
-  if ((S.view !== "chat" && !agent) || !types.includes("Files")) return;
+  if (S.view !== "chat" || !e.dataTransfer?.types.includes("Files")) return;
   e.preventDefault();
   if (overlaid) return;
   overlaid = true;
-  dropOverlay.set([{ slot: "drop", host: bar, content: createElement("div", { className: "ddrop", id: "ddrop" }, createElement("span", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: ICON.image } }), agent ? "Drop images to send, other files to upload" : "Drop images or files to ask about them") }]);
+  dropOverlay.set([{ slot: "drop", host: bar, content: createElement("div", { className: "ddrop", id: "ddrop" }, createElement("span", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: ICON.image } }), "Drop images or files to ask about them") }]);
 });
 bar.addEventListener("dragleave", e => {
   const into = e.relatedTarget instanceof Element ? e.relatedTarget : null;
   if (!into || !bar.contains(into)) hideDropOverlay();
-  if (!into?.closest("#agconv")) showFieldDrop(false);
 });
 bar.addEventListener("drop", e => {
   hideDropOverlay();
-  showFieldDrop(false);
-  const path = e.dataTransfer?.getData(PATH_TYPE);
-
-  if (agentField() && path) {
-    e.preventDefault();
-    addMention(path);
-    return;
-  }
-
-  if (agentField() && e.dataTransfer?.files.length) {
-    e.preventDefault();
-    agentDrop(e.dataTransfer.files).then(() => agentMessage.current?.focus());
-    return;
-  }
-
   if (S.view !== "chat" || !e.dataTransfer?.files.length) return;
   e.preventDefault();
   attach(e.dataTransfer.files).then(() => focusAsk());

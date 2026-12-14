@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 test("memories search, navigation and edits preserve the active draft", async ({ page }) => {
   const memories = Array.from({ length: 100 }, (_, i) => ({ id: `memory-${i}`, content: `Memory ${i}`, category: "General", source: "user", updated: "2026-01-01", valid_from: null, valid_until: null, quote: null }));
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_memories: memories, list_memory_scopes: [], list_memory_reads: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_memories: memories, list_memory_scopes: [], list_memory_reads: [] });
   await page.evaluate(() => window.__navigation.open("memories"));
   const list = page.getByRole("listbox", { name: "Memories" });
   await expect(list.getByText("Memory 0", { exact: true })).toBeVisible();
@@ -23,7 +23,7 @@ test("memories search, navigation and edits preserve the active draft", async ({
 
 test("long memory lists load later rows without replacing earlier rows", async ({ page }) => {
   const memories = Array.from({ length: 200 }, (_, i) => ({ id: `memory-${i}`, content: `Memory ${i}`, category: "General", source: "user", updated: "2026-01-01", valid_from: null, valid_until: null, quote: null }));
-  await openDesktop(page, false, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_memories: memories, list_memory_scopes: [{ id: "memory-199", scope: { kind: "project", name: "Example" } }], list_memory_reads: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_memories: memories, list_memory_scopes: [{ id: "memory-199", scope: { kind: "project", name: "Example" } }], list_memory_reads: [] });
   await page.evaluate(() => window.__navigation.open("memories"));
   const list = page.getByRole("listbox", { name: "Memories" });
   const first = list.locator('[data-i="0"]');
