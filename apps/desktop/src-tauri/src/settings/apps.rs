@@ -280,6 +280,10 @@ pub fn open_link(app: &AppHandle, url: &str) {
         return crate::thingy::login::open_link(app, url);
     }
 
+    if url.starts_with(crate::thingy::assistant::LINK) {
+        return crate::thingy::assistant::open_link(app, url);
+    }
+
     if !url.starts_with("thingy://oauth") {
         return;
     }

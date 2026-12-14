@@ -4,6 +4,7 @@
 
 use crate::{
     error::{DesktopError, Result, known},
+    thingy::address::{AddressSource, AssistantAddress, Candidates, ServerChoice, chosen_server},
     thingy::identity::{Identity, secret_key},
     thingy::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
     thingy::sync::Chats,
@@ -19,9 +20,9 @@ use std::{
     time::Duration,
 };
 use thingy_proto::{
-    AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform, RemoveDevice,
-    SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe,
-    Transcription,
+    ApiError, AppEvent, Call, Duplex, GetFile, ListChats, ListDevices, ListSessions, Notice,
+    Platform, RemoveDevice, SearchChats, SearchSessions, Session, SessionMatch, Stream,
+    TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
     http::Refusal,
@@ -46,27 +47,39 @@ const MAX_LIVE_CHATS: usize = 200;
 /// one reached by its iroh endpoint (see `ServerAddress`).
 const SERVER_VARIABLE: &str = "THINGY_SERVER_URL";
 const LOCAL_SERVER: &str = "http://127.0.0.1:47122";
+/// The server on this computer stands in for an address only in a build made
+/// for development, which `just desktop-dev` and the tests run. A released
+/// app with no address asks for one on its connect screen.
+const LOCAL_DEFAULT: Option<&str> = if cfg!(debug_assertions) || cfg!(test) {
+    Some(LOCAL_SERVER)
+} else {
+    None
+};
 
 /// Where the server answers: `THINGY_SERVER_URL` as the app was started with
 /// it, so a built app is pointed at a server without building it again, else
-/// as it was built, else a server on this Mac.
-fn server_url() -> String {
-    chosen_server(
-        env::var(SERVER_VARIABLE).ok(),
-        option_env!("THINGY_SERVER_URL"),
-    )
+/// the address the user saved, else the one built in. None when the app has
+/// none and must ask.
+fn server_choice(saved: Option<&AssistantAddress>) -> Option<ServerChoice> {
+    chosen_server(Candidates {
+        started_with: env::var(SERVER_VARIABLE).ok(),
+        saved,
+        built_with: option_env!("THINGY_SERVER_URL"),
+        local: LOCAL_DEFAULT,
+    })
 }
 
-/// The address started with, unless it is empty, before the one built in.
-fn chosen_server(started_with: Option<String>, built_with: Option<&str>) -> String {
-    started_with
-        .filter(|address| !address.trim().is_empty())
-        .unwrap_or_else(|| built_with.unwrap_or(LOCAL_SERVER).to_owned())
+/// The server in use: its client and the address it was made for.
+#[derive(Clone)]
+struct Server {
+    client: Arc<Client>,
+    choice: ServerChoice,
 }
 
 pub struct Thingy {
-    /// The server's client, if this app has a server.
-    server: Option<Arc<Client>>,
+    /// The server in use, if this app has one. Connecting to another
+    /// address replaces it.
+    server: Mutex<Option<Server>>,
     pub(super) identity: Identity,
     /// The events stream, followed from the first call while linked until
     /// a sign-out.
@@ -94,16 +107,20 @@ impl Thingy {
         chats: Chats,
     ) -> (Arc<Self>, Notices) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let server = server
-            .then(|| new_client(&identity))
-            .and_then(|made| match made {
-                Ok(client) => Some(Arc::new(client)),
-                Err(e) => {
-                    log::warn!("the server's address is not valid: {e:#}");
-                    None
-                }
-            });
         let saved = file.load();
+        let choice = server
+            .then(|| server_choice(saved.assistant.as_ref()))
+            .flatten();
+        let server = choice.and_then(|choice| match client_at(&choice.address, &identity) {
+            Ok(client) => Some(Server {
+                client: Arc::new(client),
+                choice,
+            }),
+            Err(e) => {
+                log::warn!("the server's address is not valid: {e:#}");
+                None
+            }
+        });
         let link = if server.is_some() {
             saved.effective_link()
         } else {
@@ -111,7 +128,7 @@ impl Thingy {
         };
         (
             Arc::new(Self {
-                server,
+                server: Mutex::new(server),
                 identity,
                 follow: Mutex::new(None),
                 notices: tx,
@@ -138,7 +155,70 @@ impl Thingy {
     /// Whether this app talks to a server now. Not while signed out, so
     /// what mirrors changes to the server leaves it alone.
     pub fn has_server(&self) -> bool {
-        self.server.is_some() && !self.signed_out()
+        self.server().is_some() && !self.signed_out()
+    }
+
+    fn server(&self) -> Option<Server> {
+        self.server
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The address this app talks to and where it came from, None while it
+    /// has none.
+    pub(crate) fn address(&self) -> Option<ServerChoice> {
+        self.server().map(|server| server.choice)
+    }
+
+    /// Talks to the assistant at `address` from now on, as its owner, and
+    /// saves the address for the next launch. The server must answer this
+    /// app's key first: an address that does not is not kept. Returns whether
+    /// the app talked to another server before, whose chats are not this
+    /// one's.
+    pub(super) async fn connect_assistant(&self, address: AssistantAddress) -> Result<bool> {
+        let before = self.address();
+
+        if before
+            .as_ref()
+            .is_some_and(|choice| choice.source == AddressSource::Started)
+        {
+            return Err(DesktopError::BadRequest(format!(
+                "This app was started with {SERVER_VARIABLE}, which sets its assistant."
+            )));
+        }
+
+        let client = Arc::new(client_at(&address.to_string(), &self.identity)?);
+        answers_this_key(timeout(CALL_TIMEOUT, client.call(&ListDevices {})).await)?;
+        Ok(self.use_assistant(client, address))
+    }
+
+    /// Makes `client`, of the assistant at `address`, the server in use, and
+    /// saves the address with the link its owner has. Returns whether the
+    /// app talked to another server before.
+    fn use_assistant(&self, client: Arc<Client>, address: AssistantAddress) -> bool {
+        let choice = ServerChoice {
+            address: address.to_string(),
+            source: AddressSource::Saved,
+        };
+        let moved = self
+            .address()
+            .is_some_and(|before| before.address != choice.address);
+        self.stop_events();
+
+        if moved {
+            // The copy of the chats is the other server's.
+            self.chats.clear();
+        }
+
+        *self.server.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Server { client, choice });
+        self.update_saved(|s| {
+            s.assistant = Some(address);
+            s.link = LinkState::Linked;
+            s.signed_out = false;
+        });
+        moved
     }
 
     /// The server's key, as the server at this app's address says.
@@ -150,20 +230,20 @@ impl Thingy {
     /// Whether this app is linked to a server: it has one and the link code
     /// was used. A server alone is not a link.
     pub fn linked(&self) -> bool {
-        self.server.is_some() && self.link_state() == LinkState::Linked
+        self.server().is_some() && self.link_state() == LinkState::Linked
     }
 
     /// The server's client, or `NoServer`. A Mac signed out gets
     /// `Unlinked`, the answer of one with no account, so every path that
     /// works without a server works the same.
     fn reach(&self) -> Result<Arc<Client>> {
-        let client = self.server.as_ref().ok_or(DesktopError::NoServer)?;
+        let server = self.server().ok_or(DesktopError::NoServer)?;
 
         if self.signed_out() {
             return Err(DesktopError::Unlinked);
         }
 
-        Ok(client.clone())
+        Ok(server.client)
     }
 
     pub fn chats(&self) -> &Chats {
@@ -180,7 +260,7 @@ impl Thingy {
         f(&mut saved);
         self.file.save(&saved);
 
-        if self.server.is_some() {
+        if self.server().is_some() {
             self.link.send_if_modified(|link| {
                 let was = *link;
                 *link = saved.effective_link();
@@ -207,7 +287,7 @@ impl Thingy {
     /// to talk to, whatever the saved link says: the saved link stays for the day a server is
     /// back.
     pub fn link_state(&self) -> LinkState {
-        if self.server.is_none() {
+        if self.server().is_none() {
             return LinkState::Unlinked;
         }
 
@@ -400,7 +480,8 @@ impl Thingy {
     /// server at this app's address can be chosen: a link code names a
     /// server, not where it answers.
     pub(super) async fn connect_to(&self, server: EndpointId) -> Result<Client> {
-        let client = new_client(&self.identity)?;
+        let address = self.address().ok_or(DesktopError::NoServer)?.address;
+        let client = client_at(&address, &self.identity)?;
         let id = connect_in_time(client.server_id(), CONNECT_TIMEOUT).await?;
 
         if id != server {
@@ -565,10 +646,37 @@ impl Thingy {
     }
 }
 
-/// The server's client, signing as `identity`.
-fn new_client(identity: &Identity) -> Result<Client> {
-    Ok(Client::new(&server_url(), secret_key(identity))?
+/// A client of the server at `address`, signing as `identity`.
+fn client_at(address: &str, identity: &Identity) -> Result<Client> {
+    Ok(Client::new(address, secret_key(identity))?
         .with_app(Platform::Macos {}, env!("CARGO_PKG_VERSION")))
+}
+
+/// Whether the server at a new address answered this app's key, from the
+/// first call made to it. In words for the connect screen; the log has why.
+fn answers_this_key<T>(
+    answered: std::result::Result<anyhow::Result<T>, tokio::time::error::Elapsed>,
+) -> Result<()> {
+    let failed = match answered {
+        Ok(Ok(_)) => return Ok(()),
+        Ok(Err(e)) => e,
+        Err(_) => anyhow::anyhow!("no answer in {} seconds", CALL_TIMEOUT.as_secs()),
+    };
+    log::info!("the assistant at the new address did not take this app: {failed:#}");
+    let refused = refusal(&failed).is_some()
+        || matches!(
+            failed.downcast_ref::<ApiError>(),
+            Some(ApiError::Unauthorized {})
+        );
+
+    Err(DesktopError::BadRequest(
+        if refused {
+            "That assistant belongs to another app. Create yours with the button above."
+        } else {
+            "Could not reach your assistant. Check the address, or try again in a minute."
+        }
+        .to_owned(),
+    ))
 }
 
 /// What `connect` makes, or an error once `limit` passes without it.

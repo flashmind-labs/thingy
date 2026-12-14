@@ -26,6 +26,8 @@ pub struct Status {
     /// Whether live mode can start: the server and `LIVE_ENABLED` are both on. Off, no hint or
     /// shortcut mentions live mode or the orb.
     live: bool,
+    /// The app has no server address yet: the window shows the connect screen.
+    needs_address: bool,
 }
 
 #[tauri::command]
@@ -36,6 +38,7 @@ pub fn status(thingy: Service<'_>) -> Status {
         signed_out: SERVER_ENABLED && thingy.signed_out(),
         server: SERVER_ENABLED,
         live: SERVER_ENABLED && LIVE_ENABLED,
+        needs_address: SERVER_ENABLED && thingy.address().is_none(),
     }
 }
 

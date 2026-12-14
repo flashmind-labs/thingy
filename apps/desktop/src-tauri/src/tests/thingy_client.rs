@@ -176,15 +176,79 @@ async fn chat_lists_and_search_are_empty_without_a_server() {
     );
 }
 
+#[tokio::test]
+async fn a_connected_assistant_is_used_at_once_and_saved_for_the_next_launch() {
+    let dir = TempDir::new().expect("a temp dir");
+    let thingy = without_server(&dir).await;
+    assert_eq!(thingy.address(), None);
+    let address = format!("iroh:{}", SecretKey::generate().public())
+        .parse::<AssistantAddress>()
+        .expect("an address");
+    // The client dials on its first call, and none is made here.
+    let client = Arc::new(client_at(&address.to_string(), &thingy.identity).expect("a client"));
+
+    assert!(!thingy.use_assistant(client.clone(), address.clone()));
+    let choice = thingy.address().expect("it has a server now");
+    assert_eq!(choice.address, address.to_string());
+    assert_eq!(choice.source, AddressSource::Saved);
+    assert!(thingy.linked(), "the assistant's owner is signed in");
+    assert!(thingy.has_server());
+    // The same address again is no move; another one is.
+    assert!(!thingy.use_assistant(client, address.clone()));
+    let other = format!("iroh:{}", SecretKey::generate().public())
+        .parse::<AssistantAddress>()
+        .expect("an address");
+    let client = Arc::new(client_at(&other.to_string(), &thingy.identity).expect("a client"));
+    assert!(thingy.use_assistant(client, other.clone()));
+
+    let saved = StateFile::new(dir.path().join("state.json")).load();
+    assert_eq!(saved.assistant, Some(other));
+    assert_eq!(saved.link, LinkState::Linked);
+}
+
+#[tokio::test]
+async fn a_saved_address_that_no_longer_reads_keeps_the_rest_of_the_state() {
+    let dir = TempDir::new().expect("a temp dir");
+    fs::write(
+        dir.path().join("state.json"),
+        r#"{"link":"linked","assistant":"iroh:nonsense"}"#,
+    )
+    .expect("the state is written");
+    let saved = StateFile::new(dir.path().join("state.json")).load();
+    assert_eq!(saved.assistant, None);
+    assert_eq!(saved.link, LinkState::Linked);
+}
+
 #[test]
-fn the_address_the_app_is_started_with_wins_over_the_one_built_in() {
-    let built = Some("https://example.com");
-    let started = Some("iroh:placeholder".to_owned());
-    assert_eq!(chosen_server(started, built), "iroh:placeholder");
-    assert_eq!(chosen_server(None, built), "https://example.com");
+fn a_server_that_did_not_answer_says_so_in_plain_words() {
+    let unreachable = answers_this_key::<()>(Ok(Err(anyhow::anyhow!("no route"))));
     assert_eq!(
-        chosen_server(Some("  ".into()), built),
-        "https://example.com"
+        unreachable.expect_err("it failed").to_string(),
+        "Could not reach your assistant. Check the address, or try again in a minute."
     );
-    assert_eq!(chosen_server(None, None), LOCAL_SERVER);
+    let refused = answers_this_key::<()>(Ok(Err(ApiError::Unauthorized {}.into())));
+    assert_eq!(
+        refused.expect_err("it refused").to_string(),
+        "That assistant belongs to another app. Create yours with the button above."
+    );
+    assert!(answers_this_key(Ok(Ok(()))).is_ok());
+}
+
+#[test]
+fn a_saved_address_is_used_unless_the_app_was_started_with_one() {
+    let saved = "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
+        .parse::<AssistantAddress>()
+        .expect("an address");
+    let choice = server_choice(Some(&saved)).expect("an address is chosen");
+
+    match env::var(SERVER_VARIABLE)
+        .ok()
+        .filter(|a| !a.trim().is_empty())
+    {
+        Some(started) => assert_eq!(choice.address, started),
+        None => {
+            assert_eq!(choice.address, saved.to_string());
+            assert_eq!(choice.source, AddressSource::Saved);
+        }
+    }
 }

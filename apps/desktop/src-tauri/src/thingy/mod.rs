@@ -1,6 +1,8 @@
 //! The connection to the Thingy server (`Thingy`), the runs it streams, signing in,
 //! linking to a phone, this Mac's key and saved state, and the local copy of chats.
 
+pub(crate) mod address;
+pub(crate) mod assistant;
 mod client;
 pub(crate) mod devices;
 pub(crate) mod identity;

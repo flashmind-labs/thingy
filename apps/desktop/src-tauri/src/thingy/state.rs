@@ -1,7 +1,7 @@
 //! What the app remembers between launches, in `state.json`.
 
-use crate::thingy::sync;
-use serde::{Deserialize, Serialize};
+use crate::thingy::{address::AssistantAddress, sync};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
@@ -89,10 +89,23 @@ pub struct Saved {
     /// Page zoom of every window, ⌘= ⌘- ⌘0.
     #[serde(default)]
     pub zoom: Zoom,
+    /// The assistant's address, set on the connect screen or by a
+    /// `thingy://assistant` link. None until the user gives one.
+    #[serde(default, deserialize_with = "address_or_none")]
+    pub assistant: Option<AssistantAddress>,
 }
 
 fn on() -> bool {
     true
+}
+
+/// A saved address that no longer reads is none, so the rest of the file
+/// still loads and the app asks for the address again.
+fn address_or_none<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AssistantAddress>, D::Error> {
+    let text = Option::<String>::deserialize(deserializer)?;
+    Ok(text.and_then(|text| text.parse().ok()))
 }
 
 impl Saved {
@@ -128,6 +141,7 @@ impl Default for Saved {
             live_chats: Vec::new(),
             signed_out: false,
             zoom: Zoom::default(),
+            assistant: None,
         }
     }
 }
