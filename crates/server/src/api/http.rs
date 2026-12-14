@@ -127,13 +127,14 @@ impl Local {
             None,
             notices::ACK_WAIT,
         );
-        let service = service(app, key, pulse).await?;
+        let service = service(app.clone(), key, pulse).await?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let url = format!("http://{}", listener.local_addr()?);
         let iroh = match iroh {
             true => Some(peer::serve(
                 peer::bind_local(key.clone(), 0).await?,
                 service.clone(),
+                app,
             )),
             false => None,
         };

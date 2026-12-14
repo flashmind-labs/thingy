@@ -1,8 +1,8 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Approved, Rules, ToolApp, ToolSlug, action_name, approval_for, call_fields, lookup, lookup_in,
-    records, row, went_through,
+    Approved, MAC_RULE, Rules, ToolApp, ToolSlug, action_name, approval_for, call_fields, lookup,
+    lookup_in, records, row, went_through,
 };
 use crate::{
     account::user::User,
@@ -226,8 +226,17 @@ pub(crate) fn waiting_approval(
 ) -> Option<HistoryEntry> {
     let call = open_calls(conversation).into_iter().next()?;
     let (app, _) = lookup_in(&call.name, is_project)?;
-    let mut fields = call_fields(&app, &call.name, &call.arguments);
-    fields.extend(records(&call, conversation));
+    let fields = match app {
+        ToolApp::Mac => {
+            let goal = crate::app::desktop::goal("", conversation);
+            crate::tools::mac::approval_fields(&goal, &call.name, &call.arguments)
+        }
+        _ => {
+            let mut fields = call_fields(&app, &call.name, &call.arguments);
+            fields.extend(records(&call, conversation));
+            fields
+        }
+    };
     Some(HistoryEntry::Approval {
         approval: Approval {
             app: app.name(),
@@ -245,7 +254,7 @@ pub(crate) async fn allow_always_in(user: &User, tool: &str, is_project: bool) -
     };
     let rules = user.app_rules().await?;
     let mut rule = rules.0.get(app.as_ref()).cloned().unwrap_or_default();
-    rule.allowed.insert(ToolSlug::new(tool).0);
+    rule.allowed.insert(rule_slug(&app, tool).0);
     let row = match app {
         ToolApp::Catalog(app) => row(app, rule.level, rule.allowed.into_iter().collect()),
         other => {
@@ -273,9 +282,17 @@ pub(crate) async fn allow_in_chat(
     };
     let allow = ChatAllow {
         app: app.as_ref().to_owned(),
-        tool: ToolSlug::new(tool).0,
+        tool: rule_slug(&app, tool).0,
     };
     user.allow_in_chat(chat, &allow).await
+}
+
+/// The action the rules keep for `tool`: itself, or for the Mac the one action covering all.
+fn rule_slug(app: &ToolApp, tool: &str) -> ToolSlug {
+    match app {
+        ToolApp::Mac => ToolSlug::new(MAC_RULE),
+        _ => ToolSlug::new(tool),
+    }
 }
 
 #[async_trait]

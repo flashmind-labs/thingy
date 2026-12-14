@@ -1239,3 +1239,62 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         [("Warning", "Deletes or moves to the bin"), ("Items", "3")]
     );
 }
+
+#[test]
+fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
+    assert!(matches!(
+        lookup("mac_click"),
+        Some((ToolApp::Mac, Acts::Always))
+    ));
+    assert!(matches!(
+        lookup("MAC_LOOK"),
+        Some((ToolApp::Mac, Acts::Never))
+    ));
+
+    // An allow of any Mac action is kept as the one that covers them all.
+    let mut rules = Rules::default();
+    rules.allow_in_chat(vec![ChatAllow {
+        app: "mac".into(),
+        tool: MAC_RULE.into(),
+    }]);
+    assert!(matches!(
+        check(&rules, &ToolApp::Mac, MAC_RULE, &Value::Null),
+        Check::Run
+    ));
+    assert!(matches!(
+        check(&Rules::default(), &ToolApp::Mac, MAC_RULE, &Value::Null),
+        Check::Ask(_)
+    ));
+
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("Add milk to my shopping note"));
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "click".into(),
+            name: "mac_click".into(),
+            arguments: json!({"element": 3}),
+        }],
+        None,
+    ));
+    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&conversation, false)
+    else {
+        panic!("expected the Mac card");
+    };
+    assert_eq!(
+        (approval.app.as_str(), approval.action.as_str()),
+        ("Mac", "use your Mac")
+    );
+    let fields: Vec<(&str, &str)> = approval
+        .fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("For", "Add milk to my shopping note"),
+            ("First step", "click element 3")
+        ]
+    );
+}

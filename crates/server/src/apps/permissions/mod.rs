@@ -6,8 +6,8 @@ mod guard;
 mod records;
 pub(crate) use actions::{actions_since, went_through};
 pub(crate) use guard::{
-    ApprovalPayload, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, close_open_calls,
-    guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
+    ApprovalPayload, Check, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, check,
+    close_open_calls, guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
 };
 pub(crate) use records::{describe_call, field_label, is_id, read_back, shorten};
 use records::{fields, moves_mail, parse_output, records, warning};
@@ -19,6 +19,7 @@ use crate::{
     },
     protocol::{AppAction, AppKind, AppPermissions, Approval, ApprovalField, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
+    tools::mac::{self, MacTool},
     tools::media::{self, MediaKind},
 };
 use serde_json::Value;
@@ -121,10 +122,16 @@ pub(crate) enum ToolApp {
     Added(String),
     /// Thingy's media tools that spend the user's own API keys.
     Media,
+    /// The user's Mac, through its desktop app.
+    Mac,
 }
 
 /// The rules' name for media made with the user's keys.
 const MEDIA_APP: &str = "media";
+/// The rules' name for the user's Mac.
+const MAC_APP: &str = "mac";
+/// The one action the rules keep for the Mac: an allow covers all its actions.
+pub(crate) const MAC_RULE: &str = "MAC";
 
 impl AsRef<str> for ToolApp {
     fn as_ref(&self) -> &str {
@@ -132,6 +139,7 @@ impl AsRef<str> for ToolApp {
             ToolApp::Catalog(app) => app.slug,
             ToolApp::Added(slug) => slug,
             ToolApp::Media => MEDIA_APP,
+            ToolApp::Mac => MAC_APP,
         }
     }
 }
@@ -145,6 +153,7 @@ impl ToolApp {
                 capitalize(&slug.trim_start_matches(ADDED_PREFIX).replace('-', " "))
             }
             ToolApp::Media => "Media generation".to_owned(),
+            ToolApp::Mac => mac::APP_NAME.to_owned(),
         }
     }
 }
@@ -157,6 +166,15 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
 
     if tool.parse::<MediaKind>().is_ok() {
         return Some((ToolApp::Media, Acts::Always));
+    }
+
+    if let Ok(kind) = tool.parse::<MacTool>() {
+        let acts = if kind.acts() {
+            Acts::Always
+        } else {
+            Acts::Never
+        };
+        return Some((ToolApp::Mac, acts));
     }
 
     for app in CATALOG {
@@ -241,7 +259,7 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
 pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
     match lookup(tool)? {
         (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
-        (ToolApp::Added(_) | ToolApp::Media, _) => None,
+        (ToolApp::Added(_) | ToolApp::Media | ToolApp::Mac, _) => None,
     }
 }
 
@@ -259,6 +277,10 @@ pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval 
 fn call_fields(app: &ToolApp, tool: &str, args: &Value) -> Vec<ApprovalField> {
     if let (ToolApp::Media, Some(kind)) = (app, tool.parse::<MediaKind>().ok()) {
         return media::approval_fields(kind, args);
+    }
+
+    if let ToolApp::Mac = app {
+        return mac::approval_fields("", tool, args);
     }
 
     let mut shown: Vec<ApprovalField> = warning(app, &ToolSlug::new(tool), args)
@@ -293,6 +315,10 @@ fn action_tools(app: &CatalogApp) -> Vec<String> {
 pub(crate) fn action_name(app: &ToolApp, tool: &str) -> String {
     if let (ToolApp::Media, Some(kind)) = (app, tool.parse::<MediaKind>().ok()) {
         return kind.action().to_owned();
+    }
+
+    if let ToolApp::Mac = app {
+        return mac::ACTION.to_owned();
     }
 
     let prefix = format!("{}_", app.as_ref().to_uppercase());

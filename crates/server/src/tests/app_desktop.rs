@@ -1,0 +1,520 @@
+use super::*;
+use crate::{
+    account::user::User,
+    agent::models::ModelChoices,
+    api::peer,
+    app::ServerTools,
+    protocol::desktop::{DESKTOP_ALPN, MouseButton, Permission, Target, Tree, Window},
+    store::TestDb,
+    tools::mac::{self, Mac, STOPPED},
+};
+use async_trait::async_trait;
+use flashmind::{
+    core::CancellationToken,
+    types::{
+        AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider, ToolCall,
+        ToolRegistry, tool::ToolResult,
+    },
+};
+use iroh::{
+    Endpoint, EndpointAddr, SecretKey,
+    endpoint::ConnectionError,
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
+use serde_json::{Value, json};
+use std::{future::Future, sync::Arc};
+use tokio::sync::mpsc;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// These tests never run a model turn.
+struct NoModel;
+
+#[async_trait]
+impl LlmProvider for NoModel {
+    fn name(&self) -> &str {
+        "none"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        unreachable!("the desktop tests make no model calls")
+    }
+}
+
+/// Hands each connection that dials in to the test, and holds it until it closes.
+#[derive(Debug, Clone)]
+struct Hand(mpsc::UnboundedSender<Connection>);
+
+impl ProtocolHandler for Hand {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let _ = self.0.send(connection.clone());
+        connection.closed().await;
+        Ok(())
+    }
+}
+
+/// A server endpoint that hands over the desktop connections it takes.
+async fn server() -> (Router, mpsc::UnboundedReceiver<Connection>) {
+    let (sender, connections) = mpsc::unbounded_channel();
+    let endpoint = peer::bind_local(SecretKey::generate(), 0)
+        .await
+        .expect("the server's endpoint binds");
+    let router = Router::builder(endpoint)
+        .accept(DESKTOP_ALPN, Hand(sender))
+        .spawn();
+    (router, connections)
+}
+
+/// The Mac's side of a link: its endpoint and connection to `server`.
+async fn dial(server: EndpointAddr, key: SecretKey) -> (Endpoint, Connection) {
+    let endpoint = peer::bind_local(key, 0)
+        .await
+        .expect("the Mac's endpoint binds");
+    let connection = endpoint
+        .connect(server, DESKTOP_ALPN)
+        .await
+        .expect("the Mac dials the server");
+    (endpoint, connection)
+}
+
+/// A fake Mac: answers every session it is given with `answer` and records the requests,
+/// one list per session.
+fn fake_mac(
+    connection: Connection,
+    answer: impl Fn(&Request) -> Reply + Send + 'static,
+) -> tokio::task::JoinHandle<Vec<Vec<Request>>> {
+    tokio::spawn(async move {
+        let mut sessions = Vec::new();
+
+        while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+            let mut requests = Vec::new();
+
+            while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+                let reply = answer(&request);
+                let ends = matches!(request, Request::End {}) || reply == (Reply::Stopped {});
+                requests.push(request);
+
+                if write_frame(&mut send, &reply).await.is_err() {
+                    break;
+                }
+
+                if ends {
+                    let _ = send.finish();
+                    break;
+                }
+            }
+
+            sessions.push(requests);
+        }
+
+        sessions
+    })
+}
+
+fn done(detail: &str) -> Reply {
+    Reply::Done {
+        detail: detail.to_owned(),
+    }
+}
+
+/// A Mac that does everything asked of it.
+fn willing(request: &Request) -> Reply {
+    match request {
+        Request::Tree { .. } => Reply::Tree(Tree {
+            app: "Notes".to_owned(),
+            window: Some("Shopping".to_owned()),
+            text: "[0] button \"New Note\"\n  [1] text field \"Body\"".to_owned(),
+            elements: 2,
+            truncated: false,
+        }),
+        Request::Windows {} => Reply::Windows {
+            windows: vec![Window {
+                app: "Notes".to_owned(),
+                title: "Shopping".to_owned(),
+                pid: 7,
+                x: 0,
+                y: 25,
+                width: 800,
+                height: 600,
+            }],
+        },
+        Request::Click { .. } => done("pressed New Note"),
+        _ => done(""),
+    }
+}
+
+async fn run(registry: &ToolRegistry, id: &str, name: &str, args: Value) -> ToolResult {
+    let call = ToolCall {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        arguments: args,
+    };
+    registry
+        .execute(&call, None, &CancellationToken::new())
+        .await
+}
+
+/// A turn's Mac tools on `connection`, with `approved` the call the user allowed.
+fn turn(connection: Connection, approved: Option<&str>) -> (Arc<Mac>, ToolRegistry) {
+    let mac = Arc::new(Mac {
+        session: MacSession::new(connection, "add milk to my shopping note".to_owned()),
+        approved: approved.map(str::to_owned),
+        describer: None,
+    });
+    let mut registry = ToolRegistry::new();
+    mac::register(&mut registry, &mac, true);
+    (mac, registry)
+}
+
+async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
+    timeout(WAIT, future)
+        .await
+        .unwrap_or_else(|_| panic!("{what} in time"))
+}
+
+#[tokio::test]
+async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn(connection, Some("click-1"));
+
+    let looked = run(&registry, "look-1", "mac_look", json!({})).await;
+    assert!(looked.is_success(), "{}", looked.output());
+    let looked = looked.output();
+    assert!(
+        looked.contains("Frontmost app: Notes, window \"Shopping\""),
+        "{looked}"
+    );
+    assert!(looked.contains("[0] button \"New Note\""), "{looked}");
+    assert!(
+        looked.contains("- Notes: \"Shopping\" at (0, 25), 800x600 points"),
+        "{looked}"
+    );
+
+    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(clicked.output(), "pressed New Note");
+    // The OK for the first action covers the rest of the turn.
+    let typed = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
+    assert_eq!(typed.output(), "Done.");
+    let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "cmd+s" })).await;
+    assert!(pressed.is_success());
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(
+        sessions,
+        vec![vec![
+            Request::Begin {
+                goal: "add milk to my shopping note".to_owned()
+            },
+            Request::Tree { max_elements: 300 },
+            Request::Windows {},
+            Request::Click {
+                target: Target::Element { index: 0 },
+                button: MouseButton::Left,
+                count: 1,
+            },
+            Request::Type {
+                text: "milk".to_owned()
+            },
+            Request::Key {
+                press: "cmd+s".parse().expect("a key press")
+            },
+            Request::End {},
+        ]]
+    );
+}
+
+#[tokio::test]
+async fn the_first_action_of_a_turn_asks_once() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn(connection, None);
+
+    // Reading never asks.
+    assert!(
+        run(&registry, "look-1", "mac_look", json!({}))
+            .await
+            .is_success()
+    );
+
+    let asked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    let payload = asked.payload().expect("the click asks first");
+    let approval = &payload
+        .as_any()
+        .downcast_ref::<crate::apps::permissions::ApprovalPayload>()
+        .expect("an approval card")
+        .approval;
+    assert_eq!(approval.app, "Mac");
+    assert_eq!(approval.action, "use your Mac");
+    assert_eq!(approval.fields[0].label, "For");
+    assert_eq!(approval.fields[0].value, "add milk to my shopping note");
+    assert_eq!(approval.fields[1].value, "click element 0");
+    // Still asking: nothing was allowed.
+    let asked = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
+    assert!(asked.payload().is_some());
+
+    drop(registry);
+    drop(mac);
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(sessions.len(), 1);
+    assert!(
+        !sessions[0]
+            .iter()
+            .any(|request| matches!(request, Request::Click { .. } | Request::Type { .. }))
+    );
+}
+
+#[tokio::test]
+async fn dropping_a_turn_ends_its_session() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let (sessions, mut ended) = mpsc::unbounded_channel();
+    let fake = fake_mac(mac_connection.clone(), move |request| {
+        if matches!(request, Request::End {}) {
+            let _ = sessions.send(());
+        }
+        willing(request)
+    });
+    let (mac, registry) = turn(connection, None);
+    assert!(
+        run(&registry, "look-1", "mac_look", json!({}))
+            .await
+            .is_success()
+    );
+
+    // A turn cut off ends without calling `end`.
+    drop(registry);
+    drop(mac);
+    within("End", ended.recv()).await.expect("the Mac got End");
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(sessions[0].last(), Some(&Request::End {}));
+}
+
+#[tokio::test]
+async fn stop_on_the_mac_ends_the_turns_use_of_it() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::Click { .. } => Reply::Stopped {},
+        other => willing(other),
+    });
+    let (mac, registry) = turn(connection, Some("click-1"));
+    assert!(
+        run(&registry, "look-1", "mac_look", json!({}))
+            .await
+            .is_success()
+    );
+
+    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(clicked.output(), STOPPED);
+    // No session opens again this turn.
+    let looked = run(&registry, "look-2", "mac_look", json!({})).await;
+    assert_eq!(looked.output(), STOPPED);
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert!(matches!(sessions[0].last(), Some(Request::Click { .. })));
+}
+
+#[tokio::test]
+async fn a_failed_request_says_which_permission_is_missing() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let _fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::Tree { .. } => Reply::Failed {
+            reason: "cannot read the window".to_owned(),
+            missing: Some(Permission::Accessibility),
+        },
+        other => willing(other),
+    });
+    let (_mac, registry) = turn(connection, None);
+
+    let looked = run(&registry, "look-1", "mac_look", json!({})).await;
+    assert!(!looked.is_success());
+    assert!(looked.output().contains("cannot read the window"));
+    assert!(
+        looked
+            .output()
+            .contains("needs the Accessibility permission")
+    );
+}
+
+#[tokio::test]
+async fn bad_arguments_never_reach_the_mac() {
+    let (router, mut connections) = server().await;
+    let (_mac, _mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let (_mac, registry) = turn(connection, Some("key-1"));
+
+    let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "hyper+t" })).await;
+    assert!(!pressed.is_success());
+    assert!(pressed.output().contains("not a modifier"));
+    let clicked = run(&registry, "click-1", "mac_click", json!({ "x": 4 })).await;
+    assert!(!clicked.is_success());
+}
+
+#[tokio::test]
+async fn the_registry_keeps_the_newest_link_of_each_key() {
+    let (router, mut connections) = server().await;
+    let key = SecretKey::generate();
+    let (_mac, first_mac) = dial(router.endpoint().addr(), key.clone()).await;
+    let first = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let desktops = Desktops::default();
+    desktops.add("alice", first.clone());
+    assert_eq!(
+        desktops.of_user("alice").map(|link| link.stable_id()),
+        Some(first.stable_id())
+    );
+    assert!(desktops.of_user("bob").is_none());
+
+    let (_again, _second_mac) = dial(router.endpoint().addr(), key).await;
+    let second = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    desktops.add("alice", second.clone());
+    // The older connection is closed, and removing it keeps the newer one.
+    assert!(matches!(
+        within("the old link to close", first_mac.closed()).await,
+        ConnectionError::ApplicationClosed(_)
+    ));
+    desktops.remove(&first);
+    assert_eq!(
+        desktops.of_user("alice").map(|link| link.stable_id()),
+        Some(second.stable_id())
+    );
+
+    desktops.remove(&second);
+    assert!(desktops.of_user("alice").is_none());
+}
+
+#[test]
+fn a_goal_is_one_short_line() {
+    let conversation = Conversation::new();
+    assert_eq!(goal("  open\n Safari ", &conversation), "open Safari");
+    let long = "word ".repeat(40);
+    let cut = goal(&long, &conversation);
+    assert!(cut.chars().count() <= MAX_GOAL_CHARS, "{cut}");
+    assert!(cut.ends_with("..."));
+}
+
+/// An app with a test database, serving iroh on this machine.
+struct Linked {
+    _db: TestDb,
+    app: Arc<App>,
+    router: Router,
+}
+
+impl Linked {
+    async fn new() -> Self {
+        let db = TestDb::new().await.expect("a test database");
+        let store = db.store().await.expect("a store");
+        let app = App::new(
+            store,
+            Arc::new(NoModel),
+            AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+            ServerTools::default(),
+            ModelChoices::only("openai:test".parse().expect("a model name")),
+        );
+        let endpoint = peer::bind_local(SecretKey::generate(), 0)
+            .await
+            .expect("the server's endpoint binds");
+        let router = peer::serve(endpoint, axum::Router::new(), app.clone());
+        Self {
+            _db: db,
+            app,
+            router,
+        }
+    }
+
+    async fn user(&self, key: &SecretKey) -> Arc<User> {
+        self.app
+            .sign_in(&key.public())
+            .await
+            .expect("signing in")
+            .expect("a new key is never revoked")
+            .user
+    }
+}
+
+#[tokio::test]
+async fn a_linked_mac_is_usable_until_it_disconnects() {
+    let linked = Linked::new().await;
+    let key = SecretKey::generate();
+    let user = linked.user(&key).await;
+    let (_mac, connection) = dial(linked.router.endpoint().addr(), key).await;
+
+    within("the Mac to link", async {
+        while linked.app.desktop_of(user.id()).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    connection.close(VarInt::from_u32(0), b"quit");
+    within("the Mac to unlink", async {
+        while linked.app.desktop_of(user.id()).is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_refused_and_gets_no_account() {
+    let linked = Linked::new().await;
+    let key = SecretKey::generate();
+    let (_mac, connection) = dial(linked.router.endpoint().addr(), key.clone()).await;
+
+    let ConnectionError::ApplicationClosed(closed) =
+        within("the refusal", connection.closed()).await
+    else {
+        panic!("the server did not refuse the link");
+    };
+    assert_eq!(closed.error_code, VarInt::from_u32(REFUSED.0));
+    assert!(
+        linked
+            .app
+            .store
+            .linked_sign_in(&key.public())
+            .await
+            .expect("the store reads")
+            .is_none()
+    );
+}

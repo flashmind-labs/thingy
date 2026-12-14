@@ -1,0 +1,360 @@
+//! The Macs the users' desktop apps run on, linked over iroh with
+//! `thingy_proto::desktop`, and the sessions the assistant runs on them. The
+//! app dials in and keeps its connection open; the server opens one stream
+//! on it per turn that uses the Mac, which starts with `Begin` and ends with
+//! `End`.
+
+use super::App;
+use crate::{
+    AsyncMutex,
+    protocol::desktop::{Reply, Request, read_frame, write_frame},
+    store::SignIn,
+};
+use anyhow::Result;
+use flashmind::core::{Conversation, EntryKind};
+use iroh::{
+    EndpointId,
+    endpoint::{Connection, RecvStream, SendStream, VarInt},
+};
+use std::{
+    collections::HashMap,
+    io, mem,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::time::timeout;
+
+/// How long one request may take on the Mac, opening an app included.
+const REPLY_WAIT: Duration = Duration::from_secs(60);
+/// How long ending a session may take before the stream is dropped.
+const END_WAIT: Duration = Duration::from_secs(5);
+/// The longest goal the Mac shows while the assistant works.
+const MAX_GOAL_CHARS: usize = 80;
+
+/// Why the server closed a desktop connection.
+const REFUSED: (u32, &[u8]) = (1, b"this key is not linked to an account");
+const REPLACED: (u32, &[u8]) = (2, b"the same app connected again");
+
+/// The Macs connected now, by their endpoint id.
+#[derive(Default)]
+pub(crate) struct Desktops {
+    links: Mutex<HashMap<EndpointId, Link>>,
+    /// Orders the links, so the newest of a user's Macs is the one used.
+    linked: AtomicU64,
+}
+
+struct Link {
+    user: String,
+    connection: Connection,
+    order: u64,
+}
+
+impl Desktops {
+    /// Adds `connection` for `user`, replacing and closing an older one from the same key.
+    pub(crate) fn add(&self, user: &str, connection: Connection) {
+        let link = Link {
+            user: user.to_owned(),
+            order: self.linked.fetch_add(1, Ordering::Relaxed),
+            connection: connection.clone(),
+        };
+        let old = self.lock().insert(connection.remote_id(), link);
+
+        if let Some(old) = old
+            && old.connection.stable_id() != connection.stable_id()
+        {
+            old.connection
+                .close(VarInt::from_u32(REPLACED.0), REPLACED.1);
+        }
+    }
+
+    /// Removes `connection`, unless a newer one from its key replaced it.
+    pub(crate) fn remove(&self, connection: &Connection) {
+        let mut links = self.lock();
+        let id = connection.remote_id();
+
+        if links
+            .get(&id)
+            .is_some_and(|link| link.connection.stable_id() == connection.stable_id())
+        {
+            links.remove(&id);
+        }
+    }
+
+    /// The connection of `user`'s Mac that linked last and is still open.
+    pub(crate) fn of_user(&self, user: &str) -> Option<Connection> {
+        self.lock()
+            .values()
+            .filter(|link| link.user == user && link.connection.close_reason().is_none())
+            .max_by_key(|link| link.order)
+            .map(|link| link.connection.clone())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<EndpointId, Link>> {
+        self.links.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl App {
+    /// Keeps the Mac on `connection` linked until the connection closes. A key
+    /// that is not linked to an account, or not the owner's on a single-user
+    /// server, is refused; this never makes an account.
+    pub async fn link_desktop(&self, connection: Connection) -> Result<()> {
+        let endpoint = connection.remote_id();
+        let Some(user) = self.desktop_user(&endpoint).await? else {
+            log::info!("desktop link refused; key={endpoint}");
+            connection.close(VarInt::from_u32(REFUSED.0), REFUSED.1);
+            return Ok(());
+        };
+
+        log::info!("desktop linked; user={user} key={endpoint}");
+        self.desktops.add(&user, connection.clone());
+        let closed = connection.closed().await;
+        self.desktops.remove(&connection);
+        log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
+        Ok(())
+    }
+
+    /// The account `endpoint` is linked to, when it may use the server.
+    async fn desktop_user(&self, endpoint: &EndpointId) -> Result<Option<String>> {
+        let Some(SignIn::Account { account, .. }) = self.store.linked_sign_in(endpoint).await?
+        else {
+            return Ok(None);
+        };
+
+        if self.instance.is_some()
+            && self.instance_owner().await?.as_deref() != Some(account.id.as_str())
+        {
+            return Ok(None);
+        }
+
+        Ok(Some(account.id))
+    }
+
+    /// The connection of `user`'s Mac, when one is linked now.
+    pub(crate) fn desktop_of(&self, user: &str) -> Option<Connection> {
+        self.desktops.of_user(user)
+    }
+}
+
+/// Why a request on the Mac got no answer.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum MacError {
+    /// The person pressed Stop; the turn does not use the Mac again.
+    #[error("the user pressed Stop on their Mac")]
+    Stopped,
+    #[error("{0}")]
+    Lost(String),
+}
+
+/// One turn's use of a Mac: a session opened on the first request and ended
+/// when the turn ends, by `end` or, on any other way out, by dropping it.
+pub(crate) struct MacSession {
+    connection: Connection,
+    goal: String,
+    state: AsyncMutex<State>,
+    /// Set once the user allowed this turn to act on the Mac.
+    allowed: AtomicBool,
+}
+
+enum State {
+    Closed,
+    Open(Stream),
+    /// The person pressed Stop: no session opens again this turn.
+    Stopped,
+}
+
+impl MacSession {
+    pub(crate) fn new(connection: Connection, goal: String) -> Self {
+        Self {
+            connection,
+            goal,
+            state: AsyncMutex::new(State::Closed),
+            allowed: AtomicBool::new(false),
+        }
+    }
+
+    /// What the assistant is doing, as the Mac shows it.
+    pub(crate) fn goal(&self) -> &str {
+        &self.goal
+    }
+
+    pub(crate) fn allowed(&self) -> bool {
+        self.allowed.load(Ordering::SeqCst)
+    }
+
+    /// Lets the rest of the turn act on the Mac.
+    pub(crate) fn allow(&self) {
+        self.allowed.store(true, Ordering::SeqCst);
+    }
+
+    /// Sends `request` and waits for its reply, opening the session first
+    /// when none is open. A `Stopped` reply becomes `MacError::Stopped`.
+    pub(crate) async fn ask(&self, request: &Request) -> Result<Reply, MacError> {
+        let mut state = self.state.lock().await;
+        // Taken out while it runs: a request cut off midway leaves the state
+        // closed, and the dropped stream ends the session.
+        let mut stream = match mem::replace(&mut *state, State::Closed) {
+            State::Stopped => {
+                *state = State::Stopped;
+                return Err(MacError::Stopped);
+            }
+            State::Open(stream) => stream,
+            State::Closed => match self.begin().await {
+                Ok(stream) => stream,
+                Err(MacError::Stopped) => {
+                    *state = State::Stopped;
+                    return Err(MacError::Stopped);
+                }
+                Err(e) => return Err(e),
+            },
+        };
+
+        match timeout(REPLY_WAIT, stream.exchange(request)).await {
+            Ok(Ok(Reply::Stopped {})) => {
+                stream.forget();
+                *state = State::Stopped;
+                Err(MacError::Stopped)
+            }
+            Ok(Ok(reply)) => {
+                *state = State::Open(stream);
+                Ok(reply)
+            }
+            Ok(Err(e)) => Err(MacError::Lost(format!(
+                "the connection to the Mac broke: {e}"
+            ))),
+            Err(_) => Err(MacError::Lost("the Mac did not answer in time".to_owned())),
+        }
+    }
+
+    /// Ends the open session, if any, and waits for the Mac to take it.
+    pub(crate) async fn end(&self) {
+        let mut state = self.state.lock().await;
+
+        if let State::Open(mut stream) = mem::replace(&mut *state, State::Closed)
+            && let Some((send, recv)) = stream.io.take()
+        {
+            end(send, recv, stream.in_flight).await;
+        }
+    }
+
+    async fn begin(&self) -> Result<Stream, MacError> {
+        let lost =
+            |e: &dyn std::fmt::Display| MacError::Lost(format!("could not reach the Mac: {e}"));
+        let (send, recv) = match timeout(REPLY_WAIT, self.connection.open_bi()).await {
+            Ok(Ok(io)) => io,
+            Ok(Err(e)) => return Err(lost(&e)),
+            Err(_) => return Err(lost(&"it did not answer in time")),
+        };
+        let mut stream = Stream {
+            io: Some((send, recv)),
+            in_flight: false,
+        };
+        let begin = Request::Begin {
+            goal: self.goal.clone(),
+        };
+
+        match timeout(REPLY_WAIT, stream.exchange(&begin)).await {
+            Ok(Ok(Reply::Stopped {})) => {
+                stream.forget();
+                Err(MacError::Stopped)
+            }
+            Ok(Ok(Reply::Failed { reason, .. })) => Err(MacError::Lost(reason)),
+            Ok(Ok(_)) => Ok(stream),
+            Ok(Err(e)) => Err(lost(&e)),
+            Err(_) => Err(lost(&"it did not answer in time")),
+        }
+    }
+}
+
+/// An open session's stream. Dropped while open, it ends the session in the background.
+struct Stream {
+    io: Option<(SendStream, RecvStream)>,
+    /// A request went out and its reply has not been read.
+    in_flight: bool,
+}
+
+impl Stream {
+    async fn exchange(&mut self, request: &Request) -> io::Result<Reply> {
+        let (send, recv) = self
+            .io
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the session is over"))?;
+        self.in_flight = true;
+        write_frame(send, request).await?;
+        let reply = read_frame(recv).await?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "the Mac ended the session")
+        })?;
+        self.in_flight = false;
+        Ok(reply)
+    }
+
+    /// Drops the stream without ending it, once the Mac ended it itself.
+    fn forget(&mut self) {
+        self.io = None;
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let Some((send, recv)) = self.io.take() else {
+            return;
+        };
+        let in_flight = self.in_flight;
+
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(end(send, recv, in_flight));
+        }
+    }
+}
+
+/// Sends `End` after the reply still owed, reads its reply and closes the stream.
+async fn end(mut send: SendStream, mut recv: RecvStream, in_flight: bool) {
+    let ending = async {
+        if in_flight {
+            read_frame::<Reply>(&mut recv).await?;
+        }
+
+        write_frame(&mut send, &Request::End {}).await?;
+        read_frame::<Reply>(&mut recv).await?;
+        send.finish().map_err(io::Error::other)
+    };
+
+    match timeout(END_WAIT, ending).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => log::debug!("ending a Mac session failed: {e}"),
+        Err(_) => log::debug!("ending a Mac session timed out"),
+    }
+}
+
+/// What a turn works on, as the Mac shows it: the user's last message, on one
+/// line and cut short.
+pub(crate) fn goal(message: &str, conversation: &Conversation) -> String {
+    let text = if message.trim().is_empty() {
+        conversation
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                EntryKind::User { content, .. } => Some(content.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    } else {
+        message.to_owned()
+    };
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    if line.chars().count() <= MAX_GOAL_CHARS {
+        return line;
+    }
+
+    let cut: String = line.chars().take(MAX_GOAL_CHARS - 3).collect();
+    format!("{}...", cut.trim_end())
+}
+
+#[cfg(test)]
+#[path = "../tests/app_desktop.rs"]
+mod tests;

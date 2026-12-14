@@ -2,8 +2,14 @@
 //! app that knows the server's endpoint id reaches it from any network, with
 //! no public address in front. Each stream of a connection carries one
 //! HTTP/1.1 request to the same service the TCP listener serves.
+//!
+//! The desktop app on a Mac also dials in with `DESKTOP_ALPN` and stays
+//! connected, so the assistant can use that Mac (see `crate::app::desktop`).
 
-use crate::protocol::http::IROH_ALPN;
+use crate::{
+    app::App,
+    protocol::{desktop::DESKTOP_ALPN, http::IROH_ALPN},
+};
 use anyhow::{Context, Result};
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -15,7 +21,7 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
-use std::net::Ipv4Addr;
+use std::{fmt, net::Ipv4Addr, sync::Arc};
 use tokio::task::JoinSet;
 
 /// The server's endpoint as apps anywhere find it: its addresses are
@@ -47,13 +53,36 @@ pub async fn bind_local(key: SecretKey, port: u16) -> Result<Endpoint> {
         .context("could not start iroh")
 }
 
-/// Serves `service` to the apps that connect to `endpoint`. The router owns
-/// every connection's task: `Router::shutdown` ends them and closes the
-/// endpoint.
-pub fn serve(endpoint: Endpoint, service: axum::Router) -> Router {
+/// Serves `service` to the apps that connect to `endpoint`, and links the
+/// Macs that dial in for `app`. The router owns every connection's task:
+/// `Router::shutdown` ends them and closes the endpoint.
+pub fn serve(endpoint: Endpoint, service: axum::Router, app: Arc<App>) -> Router {
     Router::builder(endpoint)
         .accept(IROH_ALPN, AppHttp { service })
+        .accept(DESKTOP_ALPN, DesktopLink { app })
         .spawn()
+}
+
+/// A Mac's desktop app, connected for as long as it stays open.
+#[derive(Clone)]
+struct DesktopLink {
+    app: Arc<App>,
+}
+
+impl fmt::Debug for DesktopLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DesktopLink")
+    }
+}
+
+impl ProtocolHandler for DesktopLink {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        if let Err(e) = self.app.link_desktop(connection).await {
+            log::warn!("a desktop link failed: {e:#}");
+        }
+
+        Ok(())
+    }
 }
 
 /// One app's connection: a request per stream.

@@ -129,6 +129,33 @@ impl Describer {
         .await
     }
 
+    /// Describes a screenshot of the user's Mac, `width` by `height` pixels, for an assistant
+    /// that clicks points in it while it works on `goal`; `focus` is what it looks for.
+    pub async fn describe_screen(
+        &self,
+        jpeg: &[u8],
+        size: (u32, u32),
+        goal: &str,
+        focus: Option<&str>,
+    ) -> Result<String> {
+        let (width, height) = size;
+        let image = ContentPart::Image {
+            media_type: "image/jpeg".to_owned(),
+            data: STANDARD.encode(jpeg),
+        };
+        let focus = focus
+            .map(|focus| format!("\nIt is looking for: {focus}"))
+            .unwrap_or_default();
+        let prompt = format!(
+            "This is a screenshot of the user's Mac, {width} by {height} pixels. The assistant \
+             is working on: {goal}{focus}\n\
+             Say which app and window are in front. Copy out the text that matters. For each \
+             button, field, link or item it may want to click, give its label and the pixel \
+             position of its centre as (x, y), x from the left edge and y from the top."
+        );
+        self.describe(&image, prompt).await
+    }
+
     async fn describe(&self, image: &ContentPart, prompt: String) -> Result<String> {
         let request = CompletionRequest {
             model: self.model.clone(),

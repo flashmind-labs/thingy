@@ -25,6 +25,9 @@ const ASSISTANT_PROMPT: &str = concat!(
     include_str!("../../../prompts/interface-blocks.md")
 );
 
+/// How to use the user's Mac, added when one is linked.
+const MAC_PROMPT: &str = include_str!("../../../prompts/mac.md");
+
 /// The longest any run may take; the repeat guards stop a looping model sooner.
 const MAX_RUN: Duration = Duration::from_secs(15 * 60);
 /// How many times a reply that stopped partway through the task is sent back to continue.

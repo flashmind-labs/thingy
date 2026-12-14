@@ -4,6 +4,7 @@ use super::{
     super::{
         App, Message,
         auto::Prompt,
+        desktop::{self, MacSession},
         device::Parked,
         learning::{
             MEMORY_THRESHOLD, ServerCall, TurnState, add_server_calls, drop_follow_ups,
@@ -11,7 +12,7 @@ use super::{
         },
         memory_context,
     },
-    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
+    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
     SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped,
     languages_line, register_web_tools,
 };
@@ -30,14 +31,14 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::markdown,
-    apps::permissions::{self, ApprovalPayload, Approved, Rules},
+    apps::permissions::{self, ApprovalPayload, Approved, Rules, ToolApp},
     memory::memories::{Exchange, Turn, clip},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage},
     routines::cron,
     routines::events,
     routines::wake,
     store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody, TurnRecord},
-    tools::{self, media},
+    tools::{self, mac::Mac, media},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -117,14 +118,21 @@ impl App {
             return self.stopped_early(user, run, live).await;
         };
 
-        // Always set the server-owned prompt; it stays stable per user (plus languages) for caching.
-        let prompt = ASSISTANT_PROMPT;
+        // The user's Mac, when one is linked now. A routine's or an event's turn has nobody
+        // to allow it or to press Stop, so it never gets it.
+        let desktop = (!background).then(|| self.desktop_of(user.id())).flatten();
+        // Always set the server-owned prompt; it stays stable per user (plus languages and
+        // a linked Mac) for caching.
+        let prompt = match desktop {
+            Some(_) => format!("{ASSISTANT_PROMPT}\n\n{MAC_PROMPT}"),
+            None => ASSISTANT_PROMPT.to_owned(),
+        };
         conversation.set_system(match user.spoken_languages().await {
             Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
-            Ok(None) => prompt.to_owned(),
+            Ok(None) => prompt,
             Err(error) => {
                 log::warn!("unable to read the user's languages: {error}; user={user}");
-                prompt.to_owned()
+                prompt
             }
         });
         let (model, thinking) = match &auto {
@@ -303,6 +311,35 @@ impl App {
                 log::warn!("permissions: unable to load the chat's allows: {error:#}");
             }
         }
+
+        // One session per turn; the first action asks once, unless the rules allow the Mac.
+        let mac = match desktop {
+            Some(connection) => {
+                let goal = desktop::goal(&message.message, &conversation);
+                let sees_images = self.provider.capabilities(&model).await.images;
+                let mac = Arc::new(Mac {
+                    session: MacSession::new(connection, goal),
+                    approved: approved.0.clone(),
+                    describer: self.describer(user, &model, sees_images),
+                });
+                let act = match permissions::check(
+                    &rules,
+                    &ToolApp::Mac,
+                    permissions::MAC_RULE,
+                    &serde_json::Value::Null,
+                ) {
+                    permissions::Check::Run => {
+                        mac.session.allow();
+                        true
+                    }
+                    permissions::Check::Ask(_) => true,
+                    permissions::Check::Refuse(_) => false,
+                };
+                tools::mac::register(&mut registry, &mac, act);
+                Some(mac)
+            }
+            None => None,
+        };
 
         let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp).collect();
         let app_tools = if untrusted {
@@ -783,6 +820,11 @@ impl App {
         };
 
         timer.streamed();
+
+        // The Mac stops showing that Thingy works as soon as the model is done.
+        if let Some(mac) = &mac {
+            mac.session.end().await;
+        }
 
         if parked.is_some() && status == RunStatus::Completed {
             status = RunStatus::Waiting;

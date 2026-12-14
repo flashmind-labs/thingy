@@ -12,6 +12,7 @@ pub(crate) mod group_memory;
 mod habits;
 mod image;
 mod location;
+pub(crate) mod mac;
 mod maps;
 pub(crate) mod media;
 mod memory;

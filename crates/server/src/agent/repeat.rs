@@ -66,7 +66,12 @@ const SAME_CALLS: usize = 2;
 const MAX_REFUSALS: usize = 3;
 
 /// Tools whose state changes between calls, so repeating them is no loop.
+/// The Mac's tools are too: its screen changes with every action.
 const LIVE_TOOLS: &[&str] = &["get_location", "get_time", "task_progress"];
+
+fn is_live(name: &str) -> bool {
+    LIVE_TOOLS.contains(&name) || name.parse::<crate::tools::mac::MacTool>().is_ok()
+}
 
 /// Refuses calls repeated more than [`SAME_CALLS`] times; call once per run, after the last tool is registered.
 pub fn guard_tool_calls(registry: &mut ToolRegistry) -> Refusals {
@@ -75,7 +80,7 @@ pub fn guard_tool_calls(registry: &mut ToolRegistry) -> Refusals {
     let tools: Vec<Arc<dyn Tool>> = registry
         .list()
         .into_iter()
-        .filter(|name| !LIVE_TOOLS.contains(name))
+        .filter(|name| !is_live(name))
         .filter_map(|name| registry.get(name).cloned())
         .collect();
     for tool in tools {

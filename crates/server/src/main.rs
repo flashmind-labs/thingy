@@ -202,7 +202,7 @@ async fn main() -> Result<()> {
     log::info!("serving the apps; http={listen}");
     let (stopped, stop) = tokio::sync::oneshot::channel::<()>();
     let over_iroh = if config.iroh {
-        serve_over_iroh(&config, &secret_key, service.clone()).await
+        serve_over_iroh(&config, &secret_key, service.clone(), app.clone()).await
     } else {
         log::info!("iroh is off: the apps reach the server over HTTP only");
         None
@@ -240,6 +240,7 @@ async fn serve_over_iroh(
     config: &Config,
     key: &SecretKey,
     service: axum::Router,
+    app: Arc<App>,
 ) -> Option<iroh::protocol::Router> {
     if config.secret_key.is_none() {
         log::warn!("secret_key is not set: the server's endpoint id changes on every start");
@@ -248,7 +249,7 @@ async fn serve_over_iroh(
     match peer::bind(key.clone(), config.port).await {
         Ok(endpoint) => {
             log::info!("serving the apps over iroh; address=iroh:{}", endpoint.id());
-            Some(peer::serve(endpoint, service))
+            Some(peer::serve(endpoint, service, app))
         }
         Err(e) => {
             log::warn!("the apps cannot reach the server over iroh: {e:#}");

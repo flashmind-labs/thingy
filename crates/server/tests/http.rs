@@ -432,7 +432,7 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
         .next()
         .expect("a local endpoint has an address")
         .port();
-    let serving = peer::serve(endpoint, service.clone());
+    let serving = peer::serve(endpoint, service.clone(), h.app.clone());
     let c = iroh_client(server).await;
     c.call(&Health {}).await.expect("health answers");
 
@@ -442,7 +442,7 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
     let endpoint = peer::bind_local(key, port)
         .await
         .expect("the same port binds again");
-    let _serving = peer::serve(endpoint, service);
+    let _serving = peer::serve(endpoint, service, h.app.clone());
 
     // A request sent before the client hears of the close fails; one after
     // it connects again.

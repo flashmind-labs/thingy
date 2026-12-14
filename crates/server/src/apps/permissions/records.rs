@@ -58,7 +58,7 @@ pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk>
     let slug = tool.as_ref();
 
     match app {
-        ToolApp::Media => None,
+        ToolApp::Media | ToolApp::Mac => None,
         ToolApp::Added(_) => Some(Risk::Unknown),
         ToolApp::Catalog(app) if !is_listed(app, tool) => Some(Risk::Unknown),
         ToolApp::Catalog(_) if SENDS.contains(&slug) => Some(Risk::Sends),

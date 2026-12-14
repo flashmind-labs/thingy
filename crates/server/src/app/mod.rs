@@ -5,6 +5,7 @@ pub mod admin;
 mod admission;
 mod auto;
 mod context;
+pub(crate) mod desktop;
 mod device;
 mod group;
 mod group_reminders;
@@ -84,6 +85,8 @@ pub struct App {
     runs: AsyncMutex<HashMap<String, Arc<LiveRun>>>,
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
     device_queries: device::DeviceQueries,
+    /// The users' Macs linked now, which the assistant can use.
+    desktops: desktop::Desktops,
     /// Groups Thingy is writing a reply in.
     groups_busy: Mutex<HashSet<Uuid>>,
     /// Actions Thingy asked a group member to allow, keyed by query id.
@@ -217,6 +220,7 @@ impl App {
             users: Mutex::new(HashMap::new()),
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
+            desktops: desktop::Desktops::default(),
             groups_busy: Mutex::new(HashSet::new()),
             group_actions: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),

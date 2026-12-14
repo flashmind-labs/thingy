@@ -62,3 +62,11 @@ fn leaves_normal_text_alone() {
     let mut guard = RepeatGuard::default();
     assert!(!guard.push(&" ".repeat(5000)));
 }
+
+#[test]
+fn the_macs_tools_may_repeat() {
+    assert!(is_live("mac_look"));
+    assert!(is_live("mac_key"));
+    assert!(is_live("get_time"));
+    assert!(!is_live("web_search"));
+}
