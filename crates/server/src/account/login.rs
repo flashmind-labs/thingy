@@ -138,3 +138,7 @@ fn read_token(token: &str, key: &PublicKey, now: SystemTime) -> Option<Claims> {
     let current = claims.v == TOKEN_VERSION && claims.exp > now && !claims.sub.is_empty();
     current.then_some(claims)
 }
+
+#[cfg(test)]
+#[path = "../tests/account_login.rs"]
+mod tests;
