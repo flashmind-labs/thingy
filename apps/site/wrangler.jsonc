@@ -1,0 +1,26 @@
+// The website where people create their assistant: a Worker behind
+// Cloudflare Access with a D1 database. Copy the values for your own account
+// before deploying (see README.md).
+{
+  "name": "thingy-site",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "thingy.example.com", "custom_domain": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "thingy-site", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "vars": {
+    // Your Zero Trust team, such as "example.cloudflareaccess.com".
+    "TEAM_DOMAIN": "example.cloudflareaccess.com",
+    // The Access application's audience tag.
+    "ACCESS_AUD": "",
+    // Email domains that may have an assistant, separated by commas.
+    "ALLOWED_DOMAINS": "example.com",
+    // The client id of the Access service token the host's runner uses,
+    // as Access names it: "<client id>.access".
+    "RUNNER_CLIENT": "",
+    // How many assistants the host carries.
+    "MAX_ASSISTANTS": "20",
+    // The app's link scheme.
+    "APP_SCHEME": "thingy"
+  }
+}

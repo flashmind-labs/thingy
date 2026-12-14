@@ -1,9 +1,9 @@
 {
-  "name": "thingy-login",
+  "name": "thingy-site",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "node scripts/dev.ts",
     "deploy": "wrangler deploy",
     "test": "node --test tests/*.test.ts",
     "check": "tsc --noEmit && npm test"

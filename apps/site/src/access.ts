@@ -2,12 +2,9 @@
 // signed, checked here against the team's published keys. The Worker never
 // trusts a header on its own, so a request that reached it around Access
 // is refused.
-import { fromBase64url } from "./token.ts";
 
-export interface Visitor {
-  email: string;
-  name: string | null;
-}
+/// A person Access signed in by email, or the host's runner with its service token.
+export type Caller = { kind: "person"; email: string } | { kind: "runner"; client: string };
 
 export interface AccessConfig {
   /// The Zero Trust team's domain, such as `example.cloudflareaccess.com`.
@@ -35,6 +32,27 @@ export const fetchKeys: KeyFetcher = async url => {
 
 const decoder = new TextDecoder();
 
+export function base64url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+export function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) return null;
+
+  try {
+    const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
 function json(part: string): Record<string, unknown> | null {
   const bytes = fromBase64url(part);
   if (!bytes) return null;
@@ -47,9 +65,11 @@ function json(part: string): Record<string, unknown> | null {
   }
 }
 
-/// The visitor a valid Access token names, or `null` for anything else: a bad
-/// signature, another application's token, an expired one.
-export async function visitor(jwt: string | null, config: AccessConfig, now: number, keys: KeyFetcher = fetchKeys): Promise<Visitor | null> {
+/// The caller a valid Access token names, or `null` for anything else: a bad
+/// signature, another application's token, an expired one. A person's token
+/// carries their email; a service token carries its client id as the common
+/// name and no email.
+export async function caller(jwt: string | null, config: AccessConfig, now: number, keys: KeyFetcher = fetchKeys): Promise<Caller | null> {
   if (!jwt || !config.audience || !config.teamDomain) return null;
 
   const [head, body, signature, ...rest] = jwt.split(".");
@@ -68,9 +88,13 @@ export async function visitor(jwt: string | null, config: AccessConfig, now: num
 
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   const current = typeof claims.exp === "number" && claims.exp > now;
-  if (claims.iss !== issuer || !audiences.includes(config.audience) || !current || typeof claims.email !== "string") return null;
+  if (claims.iss !== issuer || !audiences.includes(config.audience) || !current) return null;
 
-  return { email: claims.email.trim().toLowerCase(), name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim() : null };
+  if (typeof claims.email === "string" && claims.email.trim()) return { kind: "person", email: claims.email.trim().toLowerCase() };
+
+  if (typeof claims.common_name === "string" && claims.common_name) return { kind: "runner", client: claims.common_name };
+
+  return null;
 }
 
 /// Whether `email` is at one of the comma-separated `domains`.

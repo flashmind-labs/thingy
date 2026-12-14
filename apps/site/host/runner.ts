@@ -1,0 +1,182 @@
+// The host's runner: asks the website which assistants to start or erase,
+// does it with Docker, and reports back. Each assistant is a Compose project
+// of its own, a thingy-server and a Postgres, with a config that names its
+// owner's app key. The runner only calls out, so the host needs no open port.
+//
+//   THINGY_SITE=https://thingy.example.com THINGY_RUNNER_HOME=/srv/thingy \
+//   THINGY_SERVER_IMAGE=thingy-server:1 node host/runner.ts
+//
+// THINGY_RUNNER_HOME holds server.toml, the config every assistant starts
+// from (the model and its key), and gets a folder per assistant.
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmod, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+const ID = /^[0-9a-f]{16}$/;
+const KEY = /^[0-9a-f]{64}$/;
+const POLL_MS = 5_000;
+/// How long a started server has to stay up before it counts as running.
+const SETTLE_MS = 10_000;
+/// Keys the runner sets itself: a template that has them would fight it.
+const OWN_KEYS = /^\s*(secret_key|database_url)\s*=|^\s*\[(instance|login)\]/m;
+
+export interface Start {
+  id: string;
+  owner: string;
+}
+
+/// What the website hands out, checked before any of it reaches a path or a command.
+export function work(body: unknown): { start: Start[]; remove: string[] } {
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const record = typeof body === "object" && body !== null ? Object.fromEntries(Object.entries(body)) : {};
+  const start: Start[] = [], remove: string[] = [];
+
+  for (const item of list(record.start)) {
+    if (typeof item === "object" && item !== null && "id" in item && "owner" in item && typeof item.id === "string" && typeof item.owner === "string" && ID.test(item.id) && KEY.test(item.owner)) {
+      start.push({ id: item.id, owner: item.owner });
+    }
+  }
+
+  for (const item of list(record.remove)) {
+    if (typeof item === "object" && item !== null && "id" in item && typeof item.id === "string" && ID.test(item.id)) remove.push(item.id);
+  }
+
+  return { start, remove };
+}
+
+/// An assistant's config: the template, the key file in its volume, and its owner.
+export function config(template: string, owner: string): string {
+  if (OWN_KEYS.test(template)) throw new Error("server.toml must not set secret_key, database_url, [instance] or [login]");
+
+  return `secret_key = "/data/iroh-key"\n${template.trimEnd()}\n\n[instance]\nowner = "${owner}"\n`;
+}
+
+/// The server's endpoint id, from what `thingy-server link` prints.
+export function endpoint(printed: string): string | null {
+  return /Server: ([0-9a-f]{64})\b/.exec(printed)?.[1] ?? null;
+}
+
+interface Host {
+  site: string;
+  home: string;
+  image: string;
+  headers: Record<string, string>;
+}
+
+function compose(host: Host, id: string, ...args: string[]) {
+  const folder = join(host.home, "assistants", id);
+
+  return run("docker", ["compose", "-p", `thingy-${id}`, "--project-directory", folder, "-f", join(folder, "compose.yaml"), ...args], {
+    env: { ...process.env, THINGY_SERVER_IMAGE: host.image },
+    maxBuffer: 4 * 1024 * 1024,
+  });
+}
+
+/// Starts `wanted` and returns its address. Safe to run again for the same id.
+async function start(host: Host, wanted: Start): Promise<string> {
+  const folder = join(host.home, "assistants", wanted.id);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+
+  const template = await readFile(join(host.home, "server.toml"), "utf8");
+  // The server inside runs as another user and has to read its config; the
+  // folder around it is this user's alone.
+  await writeFile(join(folder, "config.toml"), config(template, wanted.owner), { mode: 0o644 });
+  await chmod(join(folder, "config.toml"), 0o644);
+  await copyFile(fileURLToPath(new URL("compose.yaml", import.meta.url)), join(folder, "compose.yaml"));
+  await writeFile(join(folder, ".env"), `POSTGRES_PASSWORD=${randomBytes(24).toString("hex")}\n`, { mode: 0o600, flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "EEXIST") throw e;
+  });
+
+  // Makes the server's key in its volume and says whose it is.
+  const linked = await compose(host, wanted.id, "run", "--rm", "--no-deps", "-T", "server", "link", "/data/config.toml");
+  const id = endpoint(linked.stdout);
+  if (!id) throw new Error("the server did not say its address");
+
+  await compose(host, wanted.id, "up", "-d", "--wait", "--wait-timeout", "120");
+  await sleep(SETTLE_MS);
+
+  const { stdout } = await run("docker", ["inspect", "-f", "{{.State.Status}} {{.RestartCount}}", `thingy-${wanted.id}-server-1`]);
+  if (stdout.trim() !== "running 0") throw new Error("the server did not stay up");
+
+  return `iroh:${id}`;
+}
+
+async function erase(host: Host, id: string): Promise<void> {
+  const folder = join(host.home, "assistants", id);
+  // A folder that is gone was erased before the report got through.
+  const there = await readFile(join(folder, "compose.yaml")).then(() => true, () => false);
+  if (there) await compose(host, id, "down", "--volumes", "--remove-orphans");
+
+  await rm(folder, { recursive: true, force: true });
+}
+
+async function report(host: Host, body: object): Promise<void> {
+  const response = await fetch(`${host.site}/runner/report`, { method: "POST", headers: { ...host.headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!response.ok) throw new Error(`the website refused a report: ${response.status}`);
+}
+
+async function round(host: Host): Promise<void> {
+  const response = await fetch(`${host.site}/runner/work`, { headers: host.headers, redirect: "manual" });
+  if (!response.ok) throw new Error(`the website refused the runner: ${response.status}`);
+
+  const todo = work(await response.json());
+
+  for (const id of todo.remove) {
+    await erase(host, id);
+    await report(host, { id, result: "removed" });
+    console.log(`erased ${id}`);
+  }
+
+  for (const wanted of todo.start) {
+    try {
+      const address = await start(host, wanted);
+      await report(host, { id: wanted.id, result: "ready", address });
+      console.log(`started ${wanted.id}`);
+    } catch (e) {
+      // The whole error stays in this log; the page gets a line with nothing private in it.
+      console.error(`could not start ${wanted.id}:`, e);
+      await report(host, { id: wanted.id, result: "failed", error: "The host could not start the server." });
+    }
+  }
+}
+
+function need(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`set ${name}`);
+
+  return value;
+}
+
+async function main(): Promise<void> {
+  const client = process.env.CF_ACCESS_CLIENT_ID, secret = process.env.CF_ACCESS_CLIENT_SECRET;
+  const host: Host = {
+    site: need("THINGY_SITE").replace(/\/+$/, ""),
+    home: need("THINGY_RUNNER_HOME"),
+    image: need("THINGY_SERVER_IMAGE"),
+    headers: client && secret ? { "CF-Access-Client-Id": client, "CF-Access-Client-Secret": secret } : {},
+  };
+
+  let stopping = false;
+  const stop = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      stopping = true;
+      stop.abort();
+    });
+  }
+
+  console.log(`the runner asks ${host.site} for work`);
+
+  while (!stopping) {
+    await round(host).catch(e => console.error("a round failed:", e));
+    await sleep(POLL_MS, null, { signal: stop.signal }).catch(() => null);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

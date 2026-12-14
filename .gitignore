@@ -26,6 +26,6 @@ admin.sock
 /apps/desktop/src-tauri/sparkle/
 !/apps/desktop/src-tauri/.cargo/
 !/apps/desktop/src-tauri/.cargo/config.toml
-/apps/login/node_modules/
-/apps/login/.wrangler/
+/apps/site/node_modules/
+/apps/site/.wrangler/
 /.cloudflare/

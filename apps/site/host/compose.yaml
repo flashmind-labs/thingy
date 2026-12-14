@@ -1,0 +1,43 @@
+# One assistant: a thingy-server and its Postgres. The runner starts it as its
+# own project, next to the config.toml and .env it wrote. Nothing is
+# published: the owner's app reaches the server over iroh.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: thingy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: thingy
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "thingy"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1g
+
+  server:
+    image: ${THINGY_SERVER_IMAGE:?Set THINGY_SERVER_IMAGE}
+    restart: unless-stopped
+    command: ["/data/config.toml"]
+    environment:
+      DATABASE_URL: postgres://thingy:${POSTGRES_PASSWORD}@postgres:5432/thingy
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      # The iroh key, logs and whatever else the server keeps.
+      - data:/data
+      # In /data because the server puts its admin socket next to its config.
+      - ./config.toml:/data/config.toml:ro
+    mem_limit: 2g
+    # A stopping server lets running turns finish for 40s.
+    stop_grace_period: 60s
+    # The server shuts down cleanly on ctrl-c only.
+    stop_signal: SIGINT
+
+volumes:
+  postgres:
+  data:
