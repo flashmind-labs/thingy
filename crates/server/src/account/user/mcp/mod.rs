@@ -13,6 +13,7 @@ use crate::{
         mcp::{
             FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail, lost_login, preset,
         },
+        permissions::ServerHints,
     },
     protocol::{McpServer, Notice},
     store::McpServerRow,
@@ -32,6 +33,14 @@ use std::{
 
 /// How long a sign-in may take before its `state` is forgotten.
 const FLOW_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// The MCP tools of a user's connected and added servers.
+#[derive(Default)]
+pub struct ServerTools {
+    pub tools: Vec<Arc<dyn Tool>>,
+    /// What the added servers say of their own tools.
+    pub(crate) said: ServerHints,
+}
 
 /// A sign-in to an added server under way.
 pub(crate) struct Flow {
@@ -141,17 +150,18 @@ impl User {
     }
 
     /// Agent tools for the user's connected servers, one per remote tool.
-    pub async fn mcp_tools(&self) -> Vec<Arc<dyn Tool>> {
+    pub async fn mcp_tools(&self) -> ServerTools {
         let rows = match self.mcp_servers().await {
             Ok(rows) if !rows.is_empty() => rows,
-            Ok(_) => return Vec::new(),
+            Ok(_) => return ServerTools::default(),
             Err(error) => {
                 log::warn!("mcp: unable to list servers: {error:#}");
-                return Vec::new();
+                return ServerTools::default();
             }
         };
         let accounts = fastmail_rows(&rows);
         let mut tools = Vec::new();
+        let mut said = ServerHints::new();
 
         if !accounts.is_empty() {
             if accounts.len() > 1 {
@@ -168,10 +178,12 @@ impl User {
         if rows.iter().any(ready) {
             let registry = self.custom_registry().await;
             registry.drain_pending_ops();
-            tools.extend(custom_tools(registry, &self.me, self.id(), &rows));
+            let (custom, hints) = custom_tools(registry, &self.me, self.id(), &rows);
+            tools.extend(custom);
+            said = hints;
         }
 
-        tools
+        ServerTools { tools, said }
     }
 
     /// Calls one tool outside any run; JSON text in the result is parsed.

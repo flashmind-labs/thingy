@@ -1,8 +1,9 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Approved, MAC_RULE, Rules, ToolApp, ToolSlug, action_name, append_fields, approval_for,
-    call_fields, lookup, lookup_in, records, row, went_through,
+    Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, action_name,
+    append_fields, approval_for, call_fields, lookup, lookup_in, reads_by_hint, records, row,
+    went_through,
 };
 use crate::{
     account::user::User,
@@ -65,11 +66,13 @@ pub(crate) fn read_tools_only(
 }
 
 /// Puts the app tools under the user's rules; in a routine's run, `grants` may let an asking call through.
+/// An added server's tool that `said` calls read only is left as it is, like any read.
 pub(crate) fn guard(
     tools: Vec<Arc<dyn Tool>>,
     rules: Rules,
     approved: Approved,
     hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
     grants: Option<Arc<RoutineGrants>>,
 ) -> Vec<Arc<dyn Tool>> {
     let shared = Arc::new(Shared {
@@ -80,18 +83,27 @@ pub(crate) fn guard(
     tools
         .into_iter()
         .filter_map(|tool| {
-            let Some((app, acts)) =
+            let Some((mut app, acts)) =
                 classify(tool.name(), hinted).filter(|(_, acts)| acts.can_act())
             else {
                 return Some(tool);
             };
+            let slug = ToolSlug::new(tool.name());
+
+            if reads_by_hint(&app, &slug, said) {
+                return Some(tool);
+            }
+
+            if let ToolApp::Added { destructive, .. } = &mut app {
+                *destructive = said.get(&slug) == Some(&ServerHint::Destructive);
+            }
+
             let level = shared.rules.level(app.as_ref());
 
             if level == (PermissionLevel::ReadOnly {}) {
                 return None;
             }
 
-            let slug = ToolSlug::new(tool.name());
             // The model only drafts in a send tool when it knows the user sees the call first.
             let description = if acts == Acts::Always
                 && level == (PermissionLevel::Ask {})

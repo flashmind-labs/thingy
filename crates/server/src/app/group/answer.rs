@@ -293,10 +293,17 @@ impl App {
                     log::warn!("permissions: unable to load, asking for everything: {error:#}");
                     Rules::default()
                 });
-                let tools = markdown::wrap(composio.tools.into_iter().chain(mcp).collect());
+                let tools = markdown::wrap(composio.tools.into_iter().chain(mcp.tools).collect());
+                let guarded = permissions::guard(
+                    tools,
+                    rules,
+                    Approved(None),
+                    &composio.hinted,
+                    &mcp.said,
+                    None,
+                );
 
-                for tool in permissions::guard(tools, rules, Approved(None), &composio.hinted, None)
-                {
+                for tool in guarded {
                     registry.register(tool);
                 }
             }

@@ -146,7 +146,7 @@ pub(super) async fn register(
             log::warn!("permissions: unable to load, asking for everything: {error:#}");
             Rules::default()
         });
-        let tools = markdown::wrap(composio.tools.into_iter().chain(mcp).collect());
+        let tools = markdown::wrap(composio.tools.into_iter().chain(mcp.tools).collect());
         AppsOf {
             member,
             rules,

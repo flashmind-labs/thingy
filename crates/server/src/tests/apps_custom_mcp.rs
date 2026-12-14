@@ -1,4 +1,5 @@
 use super::*;
+use flashmind::tools::mcp::McpToolAnnotations;
 
 fn defs(names: &[&str]) -> Vec<McpToolDef> {
     names
@@ -7,6 +8,7 @@ fn defs(names: &[&str]) -> Vec<McpToolDef> {
             name: (*name).to_owned(),
             description: None,
             input_schema: json!({"type": "object"}),
+            annotations: McpToolAnnotations::default(),
         })
         .collect()
 }
@@ -116,4 +118,45 @@ fn one_user_gets_a_few_calls_a_minute() {
     assert!(limits.begin_at("mcp.example", "bob", at).is_ok());
     let next_minute = start + Duration::from_secs(61);
     assert!(limits.begin_at("mcp.example", "alice", next_minute).is_ok());
+}
+
+#[test]
+fn only_a_tools_annotations_make_it_a_read_or_a_destroyer() {
+    const READS: Option<ServerHint> = Some(ServerHint::ReadOnly);
+    const DESTROYS: Option<ServerHint> = Some(ServerHint::Destructive);
+    // The tool's name, its readOnlyHint and destructiveHint, and what Thingy takes from them.
+    let cases = [
+        ("search_pages", Some(true), None, READS),
+        ("search_pages", Some(true), Some(false), READS),
+        ("delete_page", None, Some(true), DESTROYS),
+        ("delete_page", Some(false), Some(true), DESTROYS),
+        // A tool said to do both is not trusted to only read.
+        ("purge", Some(true), Some(true), DESTROYS),
+        ("create_page", Some(false), Some(false), None),
+        ("create_page", None, Some(false), None),
+        // A name that sounds like a read is not one.
+        ("get_page", None, None, None),
+        ("list_pages", Some(false), None, None),
+    ];
+
+    for (name, read_only_hint, destructive_hint, expected) in cases {
+        let def = McpToolDef {
+            name: name.to_owned(),
+            description: None,
+            input_schema: json!({"type": "object"}),
+            annotations: McpToolAnnotations {
+                read_only_hint,
+                destructive_hint,
+                // These say nothing of whether the tool writes.
+                title: Some("Search pages".to_owned()),
+                idempotent_hint: Some(true),
+                open_world_hint: Some(false),
+            },
+        };
+        assert_eq!(
+            hint_of(&def),
+            expected,
+            "{name} read_only={read_only_hint:?} destructive={destructive_hint:?}"
+        );
+    }
 }

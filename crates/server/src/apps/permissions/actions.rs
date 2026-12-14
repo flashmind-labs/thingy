@@ -1,8 +1,8 @@
 //! The actions a turn took, as one line each for memory and the actions log.
 
 use super::{
-    DENIED, SKIPPED, ToolApp, ToolSlug, action_name, fields, guard::READ_ONLY, lookup,
-    parse_output, records, shorten,
+    DENIED, SKIPPED, ServerHints, ToolApp, ToolSlug, action_name, fields, guard::READ_ONLY, lookup,
+    parse_output, reads_by_hint, records, shorten,
 };
 use crate::protocol::ApprovalField;
 use chrono::{DateTime, Utc};
@@ -20,7 +20,12 @@ pub(super) const MAX_ACTION_VALUE_CHARS: usize = 80;
 pub(super) const MAX_ACTION_FIELDS: usize = 4;
 
 /// One line per acting call that went through since `since`, such as "Gmail: send email (Subject: Lunch)".
-pub(crate) fn actions_since(conversation: &Conversation, since: DateTime<Utc>) -> Vec<String> {
+/// A call of an added server's tool that `said` calls read only is not one.
+pub(crate) fn actions_since(
+    conversation: &Conversation,
+    since: DateTime<Utc>,
+    said: &ServerHints,
+) -> Vec<String> {
     let entries = conversation.entries();
     let calls: HashMap<&str, &ToolCall> = entries
         .iter()
@@ -46,8 +51,9 @@ pub(crate) fn actions_since(conversation: &Conversation, since: DateTime<Utc>) -
         .filter(|(_, output)| went_through(output))
         .filter_map(|(call, _)| {
             let (app, acts) = lookup(&call.name)?;
-            acts.on(&call.arguments)
-                .then(|| describe_action(&app, call, conversation))
+            let acted =
+                acts.on(&call.arguments) && !reads_by_hint(&app, &ToolSlug::new(&call.name), said);
+            acted.then(|| describe_action(&app, call, conversation))
         })
         .collect()
 }

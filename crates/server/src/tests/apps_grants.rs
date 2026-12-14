@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     account::user::User,
-    apps::permissions::{ApprovalPayload, Approved},
+    apps::permissions::{ApprovalPayload, Approved, ServerHints},
     protocol::PermissionLevel,
     routines::cron::ThingyCronStore,
     store::{AppPermissionRow, Store, TestDb},
@@ -338,6 +338,7 @@ impl Fixture {
             rules,
             Approved(None),
             &HashSet::new(),
+            &ServerHints::new(),
             Some(grants.clone()),
         )
         .pop()

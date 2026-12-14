@@ -127,6 +127,7 @@ async fn making_media_asks_first_with_its_service_and_model() {
             Rules::default(),
             Approved(None),
             &HashSet::new(),
+            &ServerHints::new(),
             None,
         );
         let result = guarded[0]
@@ -160,6 +161,7 @@ async fn making_media_asks_first_with_its_service_and_model() {
         Rules::default(),
         Approved(Some("call".into())),
         &HashSet::new(),
+        &ServerHints::new(),
         None,
     );
     let result = guarded[0]
@@ -453,7 +455,7 @@ fn actions_are_the_calls_that_acted_and_went_through() {
         "failed",
         r#"{"successful": false, "error": "quota"}"#,
     ));
-    let actions = actions_since(&conversation, since);
+    let actions = actions_since(&conversation, since, &ServerHints::new());
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert!(actions[0].starts_with("Gmail: "), "{}", actions[0]);
     assert!(actions[0].contains("jo@example.com"), "{}", actions[0]);
@@ -599,6 +601,7 @@ async fn decide_with(
         rules,
         Approved(approved.map(str::to_owned)),
         &HashSet::new(),
+        &ServerHints::new(),
         None,
     );
     let result = guarded
@@ -727,6 +730,7 @@ async fn a_composio_tag_makes_a_listed_read_ask() {
             Rules::default(),
             Approved(None),
             &hinted,
+            &ServerHints::new(),
             None,
         );
         let result = guarded[0]
@@ -1360,4 +1364,134 @@ fn appended_items_follow_the_cards_own() {
     );
     let items: Vec<_> = card.iter().map(|f| f.item).collect();
     assert_eq!(items, [None, Some(1), Some(2), Some(3), None]);
+}
+
+#[tokio::test]
+async fn an_added_servers_word_decides_what_its_tool_does() {
+    const UNKNOWN: &str = "Thingy does not know this tool, so it may change or delete things";
+    const DESTROYS: &str = "Its server says this tool can delete or overwrite things";
+    const SENDS: &str = "Goes to other people and cannot be taken back";
+
+    /// One call of an added server's tool, or of Gmail's, under one level.
+    struct Case {
+        tool: &'static str,
+        said: Option<ServerHint>,
+        level: PermissionLevel,
+        /// `None` when the turn does not get the tool.
+        does: Option<&'static str>,
+        /// The first line of the card, when it asks.
+        warning: Option<&'static str>,
+    }
+
+    let ask = PermissionLevel::Ask {};
+    let read_only = PermissionLevel::ReadOnly {};
+    let allow = PermissionLevel::Allow {};
+    let search = "MCP_NOTES_SEARCH_PAGES";
+    let delete = "MCP_NOTES_DELETE_PAGE";
+    let reads = Some(ServerHint::ReadOnly);
+    let destroys = Some(ServerHint::Destructive);
+    let case = |tool, said, level, does, warning| Case {
+        tool,
+        said,
+        level,
+        does,
+        warning,
+    };
+    let cases = [
+        // A tool its server calls read only is a read under every level.
+        case(search, reads, ask, Some("runs"), None),
+        case(search, reads, read_only, Some("runs"), None),
+        case(search, reads, allow, Some("runs"), None),
+        // One it calls destructive asks, and the card says what the server said.
+        case(delete, destroys, ask, Some("asks"), Some(DESTROYS)),
+        case(delete, destroys, read_only, None, None),
+        case(delete, destroys, allow, Some("runs"), None),
+        // One it says nothing of stays a write, whatever its name sounds like.
+        case(search, None, ask, Some("asks"), Some(UNKNOWN)),
+        case(search, None, read_only, None, None),
+        case(search, None, allow, Some("runs"), None),
+        // Only an added server's word counts: a catalog tool keeps its class.
+        case("GMAIL_SEND_EMAIL", reads, ask, Some("asks"), Some(SENDS)),
+        case("GMAIL_FETCH_EMAILS", destroys, ask, Some("runs"), None),
+    ];
+    let token = tokio_util::sync::CancellationToken::new();
+
+    for case in cases {
+        let Case {
+            tool, said, level, ..
+        } = case;
+        let app = lookup(tool).unwrap().0;
+        let said: ServerHints = said
+            .map(|hint| (ToolSlug::new(tool), hint))
+            .into_iter()
+            .collect();
+        let guarded = guard(
+            vec![Arc::new(Named(tool))],
+            level_of(app.as_ref(), level, &[]),
+            Approved(None),
+            &HashSet::new(),
+            &said,
+            None,
+        );
+        let result = match guarded.first() {
+            Some(tool) => Some(
+                tool.execute(ToolContext::new("call", json!({}), None, &token))
+                    .await
+                    .unwrap(),
+            ),
+            None => None,
+        };
+        let does = result.as_ref().map(|result| {
+            if result.is_interrupt() {
+                "asks"
+            } else {
+                "runs"
+            }
+        });
+        let payload = result.as_ref().and_then(|result| result.payload());
+        let warning = payload
+            .as_ref()
+            .and_then(|payload| payload.as_any().downcast_ref::<ApprovalPayload>())
+            .and_then(|payload| payload.approval.fields.first())
+            .filter(|field| field.label == "Warning")
+            .map(|field| field.value.as_str());
+        assert_eq!(
+            (does, warning),
+            (case.does, case.warning),
+            "{tool} said={said:?} level={level:?}"
+        );
+    }
+}
+
+#[test]
+fn a_read_of_an_added_server_is_not_logged_as_an_action() {
+    let search = "MCP_NOTES_SEARCH_PAGES";
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("Find the lunch page"));
+    let since = conversation.entries()[0].timestamp;
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "search".into(),
+            name: search.into(),
+            arguments: json!({"query": "lunch"}),
+        }],
+        None,
+    ));
+    conversation.add(ConversationEntry::tool("search", "[]"));
+
+    let cases = [
+        (Some(ServerHint::ReadOnly), 0),
+        (Some(ServerHint::Destructive), 1),
+        (None, 1),
+    ];
+
+    for (said, logged) in cases {
+        let hints: ServerHints = said
+            .map(|hint| (ToolSlug::new(search), hint))
+            .into_iter()
+            .collect();
+        let actions = actions_since(&conversation, since, &hints);
+        assert_eq!(actions.len(), logged, "said={said:?} {actions:?}");
+    }
 }

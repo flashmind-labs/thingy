@@ -1,5 +1,5 @@
 //! What Thingy may do in each connected app: reads always, writes by the app's level (ask, allow, read only).
-//! A tool Thingy does not know is taken to write.
+//! A tool Thingy does not know is taken to write, unless a server the user added says its tool only reads.
 
 mod actions;
 mod guard;
@@ -115,11 +115,32 @@ impl AsRef<str> for ToolSlug {
     }
 }
 
+/// What an added server says one of its own tools does. A tool it says nothing of is a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerHint {
+    /// It only reads, so it runs without asking.
+    ReadOnly,
+    /// It can destroy, so its card says so.
+    Destructive,
+}
+
+/// What added servers say of their tools, by the agent's name for each.
+pub(crate) type ServerHints = HashMap<ToolSlug, ServerHint>;
+
+/// Whether `tool` of `app` only reads by its server's word. Only an added server's word counts.
+fn reads_by_hint(app: &ToolApp, tool: &ToolSlug, said: &ServerHints) -> bool {
+    matches!(app, ToolApp::Added { .. }) && said.get(tool) == Some(&ServerHint::ReadOnly)
+}
+
 /// The app a tool belongs to: a catalog app, or an added server by row name.
 #[derive(Clone)]
 pub(crate) enum ToolApp {
     Catalog(&'static CatalogApp),
-    Added(String),
+    Added {
+        slug: String,
+        /// Whether the server says the tool can destroy.
+        destructive: bool,
+    },
     /// Thingy's media tools that spend the user's own API keys.
     Media,
     /// The user's Mac, through its desktop app.
@@ -137,7 +158,7 @@ impl AsRef<str> for ToolApp {
     fn as_ref(&self) -> &str {
         match self {
             ToolApp::Catalog(app) => app.slug,
-            ToolApp::Added(slug) => slug,
+            ToolApp::Added { slug, .. } => slug,
             ToolApp::Media => MEDIA_APP,
             ToolApp::Mac => MAC_APP,
         }
@@ -149,7 +170,7 @@ impl ToolApp {
     pub(crate) fn name(&self) -> String {
         match self {
             ToolApp::Catalog(app) => app.name.to_owned(),
-            ToolApp::Added(slug) => {
+            ToolApp::Added { slug, .. } => {
                 capitalize(&slug.trim_start_matches(ADDED_PREFIX).replace('-', " "))
             }
             ToolApp::Media => "Media generation".to_owned(),
@@ -158,8 +179,9 @@ impl ToolApp {
     }
 }
 
-/// The app a tool belongs to and whether it acts. An added server's tool acts, and so does
-/// a tool of a catalog app that the catalog does not list.
+/// The app a tool belongs to and whether it acts. An added server's tool acts unless the
+/// server says it only reads ([`ServerHints`]), and so does a tool of a catalog app that the
+/// catalog does not list.
 pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
     let tool = ToolSlug::new(tool);
     let tool = tool.as_ref();
@@ -193,7 +215,11 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
         }
 
         let slug = format!("{ADDED_PREFIX}{}", server.to_ascii_lowercase());
-        return Some((ToolApp::Added(slug), Acts::Always));
+        let app = ToolApp::Added {
+            slug,
+            destructive: false,
+        };
+        return Some((app, Acts::Always));
     }
 
     if let Some(acts) = fastmail_acts(tool) {
@@ -259,7 +285,7 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
 pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
     match lookup(tool)? {
         (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
-        (ToolApp::Added(_) | ToolApp::Media | ToolApp::Mac, _) => None,
+        (ToolApp::Added { .. } | ToolApp::Media | ToolApp::Mac, _) => None,
     }
 }
 

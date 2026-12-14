@@ -20,6 +20,8 @@ pub(crate) enum Risk {
     Deletes,
     #[strum(serialize = "Thingy does not know this tool, so it may change or delete things")]
     Unknown,
+    #[strum(serialize = "Its server says this tool can delete or overwrite things")]
+    Destroys,
 }
 
 /// The tools whose calls reach other people.
@@ -59,7 +61,10 @@ pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk>
 
     match app {
         ToolApp::Media | ToolApp::Mac => None,
-        ToolApp::Added(_) => Some(Risk::Unknown),
+        ToolApp::Added {
+            destructive: true, ..
+        } => Some(Risk::Destroys),
+        ToolApp::Added { .. } => Some(Risk::Unknown),
         ToolApp::Catalog(app) if !is_listed(app, tool) => Some(Risk::Unknown),
         ToolApp::Catalog(_) if SENDS.contains(&slug) => Some(Risk::Sends),
         ToolApp::Catalog(_) if DELETES.contains(&slug) => Some(Risk::Deletes),

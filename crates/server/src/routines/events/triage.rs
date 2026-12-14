@@ -496,7 +496,7 @@ async fn tools(user: &Arc<User>, rows: &[EventRow]) -> Vec<Arc<dyn Tool>> {
     let reads: Vec<Arc<dyn Tool>> = composio
         .tools
         .into_iter()
-        .chain(mcp)
+        .chain(mcp.tools)
         .filter(|tool| {
             permissions::read_tool_app(tool.name(), &composio.hinted)
                 .is_some_and(|app| apps.contains(&app))

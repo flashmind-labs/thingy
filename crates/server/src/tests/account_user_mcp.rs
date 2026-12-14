@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    apps::mcp::{CALL_TIMEOUT, NoAnswer},
+    apps::{
+        mcp::{CALL_TIMEOUT, NoAnswer},
+        permissions::ServerHint,
+    },
     protocol::ApiError,
     store::{CustomMcp, TestDb},
 };
@@ -97,14 +100,14 @@ async fn added_server_tools_are_picked_one_by_one() {
     let list = user.list_mcp_tools("mcp_notes").await.unwrap();
     assert_eq!(list.tools.len(), 30);
     assert_eq!(list.tools.iter().filter(|tool| tool.enabled).count(), 25);
-    assert_eq!(user.mcp_tools().await.len(), 25);
+    assert_eq!(user.mcp_tools().await.tools.len(), 25);
 
     let list = user
         .set_mcp_tool("mcp_notes", "tool_29", true)
         .await
         .unwrap();
     assert!(list.tools[29].enabled);
-    assert_eq!(user.mcp_tools().await.len(), 26);
+    assert_eq!(user.mcp_tools().await.tools.len(), 26);
     user.set_mcp_tool("mcp_notes", "tool_0", false)
         .await
         .unwrap();
@@ -115,6 +118,60 @@ async fn added_server_tools_are_picked_one_by_one() {
         user.set_mcp_tool("mcp_notes", "nope", true).await,
         Err(ApiError::NotFound {})
     ));
+}
+
+#[tokio::test]
+async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let custom = CustomMcp {
+        url: "https://notes.example.com/mcp".to_owned(),
+        label: "Notes".to_owned(),
+        sign_in: false,
+        tools: None,
+    };
+    assert!(
+        user.store
+            .add_custom_mcp(&user.key, "mcp_notes", &custom)
+            .await
+            .unwrap()
+    );
+    let schema = json!({"type": "object"});
+    user.save_mcp_config(
+        "mcp_notes",
+        json!({"name": "mcp_notes", "cached_tools": [
+            {"name": "search_pages", "input_schema": schema,
+             "annotations": {"read_only_hint": true}},
+            {"name": "delete_page", "input_schema": schema,
+             "annotations": {"destructive_hint": true}},
+            // Cached before hints were kept: a write, as before.
+            {"name": "create_page", "input_schema": schema},
+            // Off, so the agent never gets it and its hint is not kept.
+            {"name": "list_pages", "input_schema": schema,
+             "annotations": {"read_only_hint": true}},
+        ]}),
+    )
+    .await
+    .unwrap();
+    user.set_mcp_tool("mcp_notes", "list_pages", false)
+        .await
+        .unwrap();
+
+    let mcp = user.mcp_tools().await;
+    assert_eq!(mcp.tools.len(), 3);
+    let mut said: Vec<(String, ServerHint)> = mcp
+        .said
+        .iter()
+        .map(|(tool, hint)| (tool.as_ref().to_owned(), *hint))
+        .collect();
+    said.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        said,
+        [
+            ("MCP_NOTES_DELETE_PAGE".to_owned(), ServerHint::Destructive),
+            ("MCP_NOTES_SEARCH_PAGES".to_owned(), ServerHint::ReadOnly),
+        ]
+    );
 }
 
 /// Adds real public servers, one open and one behind OAuth; needs the network.
@@ -138,6 +195,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     let names: Vec<String> = user
         .mcp_tools()
         .await
+        .tools
         .iter()
         .map(|tool| tool.name().to_owned())
         .collect();
@@ -145,7 +203,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
         names.iter().any(|name| name.starts_with("MCP_DEEPWIKI_")),
         "{names:?}"
     );
-    let tools = user.mcp_tools().await;
+    let tools = user.mcp_tools().await.tools;
     let structure = tools
         .iter()
         .find(|tool| tool.name() == "MCP_DEEPWIKI_READ_WIKI_STRUCTURE")

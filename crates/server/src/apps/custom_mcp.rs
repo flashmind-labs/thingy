@@ -9,7 +9,10 @@ pub(crate) use url::{UrlError, check_url, host_of};
 
 use crate::{
     account::user::User,
-    apps::mcp::lost_login,
+    apps::{
+        mcp::lost_login,
+        permissions::{ServerHint, ServerHints, ToolSlug},
+    },
     lock,
     protocol::{McpServer as McpServerInfo, McpTool, McpTools},
     store::{CustomMcp, McpServerRow},
@@ -551,14 +554,28 @@ fn description_of(def: &McpToolDef) -> String {
         .to_owned()
 }
 
-/// The agent tools the user turned on, from the ready servers' cached schemas.
+/// What a server says of `def`, where that changes how Thingy treats the tool. It comes from the
+/// tool's annotations, never its name. Destroying wins, so a tool said to do both asks.
+fn hint_of(def: &McpToolDef) -> Option<ServerHint> {
+    let said = &def.annotations;
+
+    if said.destructive_hint == Some(true) {
+        return Some(ServerHint::Destructive);
+    }
+
+    (said.read_only_hint == Some(true)).then_some(ServerHint::ReadOnly)
+}
+
+/// The agent tools the user turned on, from the ready servers' cached schemas, and what the
+/// servers say of them.
 pub(crate) fn custom_tools(
     registry: &McpRegistry,
     owner: &Weak<User>,
     user: &str,
     rows: &[McpServerRow],
-) -> Vec<Arc<dyn Tool>> {
+) -> (Vec<Arc<dyn Tool>>, ServerHints) {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
+    let mut said = ServerHints::new();
 
     for row in rows.iter().filter(|row| ready(row)) {
         let Some(custom) = &row.custom else {
@@ -570,6 +587,12 @@ pub(crate) fn custom_tools(
         let on = enabled(&row.name, defs, custom.tools.as_deref());
 
         for (def, _) in defs.iter().zip(on).filter(|(_, on)| *on) {
+            let name = tool_name(&row.name, &def.name);
+
+            if let Some(hint) = hint_of(def) {
+                said.insert(ToolSlug::new(&name), hint);
+            }
+
             tools.push(Arc::new(CustomTool {
                 registry: registry.clone(),
                 owner: owner.clone(),
@@ -578,7 +601,7 @@ pub(crate) fn custom_tools(
                 host: host.clone(),
                 user: user.to_owned(),
                 tool: def.name.clone(),
-                name: tool_name(&row.name, &def.name),
+                name,
                 description: format!(
                     "{} (from {}, a server the user added)",
                     description_of(def),
@@ -589,7 +612,7 @@ pub(crate) fn custom_tools(
         }
     }
 
-    tools
+    (tools, said)
 }
 
 /// A tool of a server the user added.

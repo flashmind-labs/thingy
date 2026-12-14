@@ -340,7 +340,8 @@ impl App {
             None => None,
         };
 
-        let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp).collect();
+        let said = mcp.said;
+        let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp.tools).collect();
         let app_tools = if untrusted {
             permissions::read_tools_only(app_tools, &composio.hinted)
         } else {
@@ -367,6 +368,7 @@ impl App {
             rules,
             approved,
             &composio.hinted,
+            &said,
             routine_grants.clone(),
         ) {
             registry.register(tool);
@@ -879,7 +881,7 @@ impl App {
         });
         let turn_from = asked.map_or(turn_started, |entry| entry.timestamp);
         // What the turn did in the user's apps, so starters stop suggesting it.
-        let actions = permissions::actions_since(&conversation, turn_from);
+        let actions = permissions::actions_since(&conversation, turn_from, &said);
 
         if !actions.is_empty() {
             if let Err(error) = user.record_actions(&actions).await {
