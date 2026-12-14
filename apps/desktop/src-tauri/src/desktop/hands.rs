@@ -1,0 +1,89 @@
+//! What carries out a session's requests on this computer: the Mac's
+//! screen, keyboard and mouse, or on another system a stand-in that says
+//! it cannot.
+
+use thingy_proto::desktop::{Permission, Permissions, Reply, Request};
+
+/// A place on the main display in points, from its top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub(crate) struct Spot {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A request's reply and, for a click or a scroll, where it landed.
+#[derive(Debug)]
+pub(crate) struct Handled {
+    pub reply: Reply,
+    pub at: Option<Spot>,
+}
+
+impl From<Reply> for Handled {
+    fn from(reply: Reply) -> Self {
+        Self { reply, at: None }
+    }
+}
+
+/// One session's hands. Every call blocks, so the session runs them off
+/// the async workers, one at a time.
+pub(crate) trait Hands: Send + 'static {
+    fn handle(&mut self, request: Request) -> Handled;
+}
+
+/// This computer's hands for a new session.
+pub(crate) fn new() -> Box<dyn Hands> {
+    #[cfg(target_os = "macos")]
+    return Box::new(super::mac::Session::default());
+    #[cfg(not(target_os = "macos"))]
+    return Box::new(Elsewhere);
+}
+
+/// Which permissions desktop control needs are granted.
+pub(crate) fn permissions() -> Permissions {
+    #[cfg(target_os = "macos")]
+    return super::mac::permissions();
+    #[cfg(not(target_os = "macos"))]
+    return Permissions::default();
+}
+
+/// Asks the system for `permission` and opens its page in its settings.
+pub(crate) fn request(permission: Permission) {
+    #[cfg(target_os = "macos")]
+    super::mac::request(permission);
+    #[cfg(not(target_os = "macos"))]
+    let _ = permission;
+}
+
+/// The permissions in `granted` that are not.
+pub(crate) fn missing(granted: Permissions) -> Vec<Permission> {
+    let mut missing = Vec::new();
+
+    if !granted.accessibility {
+        missing.push(Permission::Accessibility);
+    }
+
+    if !granted.screen_recording {
+        missing.push(Permission::ScreenRecording);
+    }
+
+    missing
+}
+
+/// A computer that is not a Mac: it answers what it has, which is no
+/// permission, and refuses the rest.
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) struct Elsewhere;
+
+#[cfg(any(test, not(target_os = "macos")))]
+impl Hands for Elsewhere {
+    fn handle(&mut self, request: Request) -> Handled {
+        match request {
+            Request::Permissions {} => Reply::Permissions(Permissions::default()).into(),
+            _ => Reply::Failed {
+                reason: "Only Thingy on a Mac can be used by the assistant.".into(),
+                missing: None,
+            }
+            .into(),
+        }
+    }
+}

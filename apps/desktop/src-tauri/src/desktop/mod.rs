@@ -1,0 +1,30 @@
+//! The assistant using this Mac: the app dials its server's desktop link
+//! (`thingy_proto::desktop`) and serves the sessions the server opens on it,
+//! with the overlay that shows the work and offers Stop. Only a Mac dials;
+//! elsewhere the commands answer that nothing is running.
+
+pub(crate) mod commands;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod escape;
+mod hands;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod link;
+mod overlay;
+mod session;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod tree;
+
+#[cfg(target_os = "macos")]
+mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
+
+pub(crate) use link::DesktopLink;
+pub(crate) use overlay::ScreenOverlay;
+#[cfg(target_os = "macos")]
+pub(crate) use overlay::make_windows;
+pub(crate) use session::Desktop;
+
+#[cfg(test)]
+#[path = "../tests/desktop_session.rs"]
+mod tests;

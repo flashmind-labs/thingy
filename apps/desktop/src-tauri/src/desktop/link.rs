@@ -1,0 +1,103 @@
+//! Keeping the desktop link up: the app dials its server with
+//! `DESKTOP_ALPN` from the endpoint and key its requests use, serves every
+//! stream the server opens on it, and dials again with a growing pause when
+//! the connection drops. Only a linked app with an iroh server has a link.
+
+use super::session::{Desktop, Ending};
+use crate::thingy::Thingy;
+use iroh::endpoint::{Connection, VarInt};
+use std::{sync::Arc, time::Duration};
+use tauri::async_runtime::JoinHandle;
+use tokio::{task::JoinSet, time::sleep};
+
+/// The first and longest pause before dialing again.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LAST_PAUSE: Duration = Duration::from_secs(60);
+/// A connection that stayed up this long starts the pauses over.
+const STEADY: Duration = Duration::from_secs(30);
+/// Why the app closes its link: it was signed out or is quitting.
+const CLOSED: u32 = 0;
+
+/// The task that keeps the link up, which quitting stops.
+pub(crate) struct DesktopLink(JoinHandle<()>);
+
+impl DesktopLink {
+    pub(crate) fn start(thingy: Arc<Thingy>, desktop: Arc<Desktop>) -> Self {
+        Self(tauri::async_runtime::spawn(follow(thingy, desktop)))
+    }
+
+    pub(crate) fn stop(&self) {
+        self.0.abort();
+    }
+}
+
+/// Dials, serves and dials again, for as long as the app runs.
+async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
+    let mut pause = FIRST_PAUSE;
+
+    loop {
+        let connection = match thingy.desktop_link().await {
+            Ok(Some(connection)) => connection,
+            Ok(None) => {
+                log::info!("the server is not reached over iroh, so it has no desktop link");
+                return;
+            }
+            Err(e) => {
+                log::debug!("dialing the desktop link: {e}");
+                sleep(pause).await;
+                pause = (pause * 2).min(LAST_PAUSE);
+                continue;
+            }
+        };
+        let up = tokio::time::Instant::now();
+
+        tokio::select! {
+            ended = serve(&connection, desktop.clone()) => {
+                log::info!("the desktop link closed: {ended}");
+            }
+            () = thingy.until_unlinked() => {
+                connection.close(VarInt::from_u32(CLOSED), b"signed out");
+            }
+        }
+
+        if up.elapsed() >= STEADY {
+            pause = FIRST_PAUSE;
+        }
+
+        sleep(pause).await;
+        pause = (pause * 2).min(LAST_PAUSE);
+    }
+}
+
+/// Serves each stream the server opens on `connection` as a session, until
+/// the connection closes. Sessions still running then end with it.
+pub(crate) async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
+    let mut sessions = JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accepted = connection.accept_bi() => {
+                let (mut send, recv) = match accepted {
+                    Ok(stream) => stream,
+                    Err(e) => return e.to_string(),
+                };
+                let desktop = desktop.clone();
+                sessions.spawn(async move {
+                    match desktop.serve(&mut send, recv).await {
+                        Ok(Ending::Finished | Ending::Stopped) => {
+                            if let Err(e) = send.finish() {
+                                log::debug!("finishing a desktop session: {e}");
+                            }
+                        }
+                        Err(e) => log::warn!("a desktop session failed: {e:#}"),
+                    }
+                });
+            }
+            Some(done) = sessions.join_next() => {
+                if let Err(e) = done {
+                    log::warn!("a desktop session panicked: {e}");
+                }
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@
 mod bar;
 mod center;
 mod chat;
+mod desktop;
 mod error;
 mod navigation;
 mod notices;
@@ -154,6 +155,10 @@ pub fn run() {
             chat::files::save_file,
             chat::files::save_picture,
             chat::groups::answer_group_approval,
+            desktop::commands::desktop_access,
+            desktop::commands::desktop_open_settings,
+            desktop::commands::desktop_stop,
+            desktop::commands::desktop_work,
             chat::groups::close_group,
             chat::groups::create_group,
             chat::groups::delete_group_reminder,
@@ -297,6 +302,10 @@ fn quit(app: &AppHandle) {
         sampling.stop();
     }
 
+    if let Some(link) = app.try_state::<desktop::DesktopLink>() {
+        link.stop();
+    }
+
     hide_windows(app);
     // However Thingy quits, a downloaded update is installed for next time.
     // With none this returns at once.
@@ -364,6 +373,18 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::Pending::default());
     let voice = Voice::new(handle.clone(), thingy.clone());
     app.manage(voice.clone());
+    let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
+    app.manage(screen.clone());
+    let desk = desktop::Desktop::new(screen);
+    app.manage(desk.clone());
+    // Only a Mac lets the assistant use it, so only a Mac dials the link.
+    #[cfg(target_os = "macos")]
+    {
+        desktop::make_windows(app)?;
+        app.manage(desktop::DesktopLink::start(thingy.clone(), desk));
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(desk);
 
     tauri::async_runtime::spawn(notices::serve(
         handle.clone(),

@@ -1,0 +1,338 @@
+//! Sessions against a fake server: two iroh endpoints on this machine, the
+//! server opening streams on the app's desktop link as the real one does.
+
+use super::{
+    hands::{Elsewhere, Handled, Hands, Spot},
+    link,
+    session::{Desktop, Overlay, SessionId},
+};
+use iroh::{
+    Endpoint, SecretKey,
+    endpoint::{Connection, RecvStream, SendStream, presets},
+};
+use std::{
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+};
+use thingy_proto::desktop::{
+    DESKTOP_ALPN, MouseButton, Permission, Permissions, Reply, Request, Target, read_frame,
+    write_frame,
+};
+use tokio::task::JoinHandle;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Seen {
+    Begin(SessionId, String),
+    Point(Spot),
+    End(SessionId),
+    Missing(Permission),
+    Stopped,
+}
+
+#[derive(Default)]
+struct Recorded(Mutex<Vec<Seen>>);
+
+impl Recorded {
+    fn seen(&self) -> Vec<Seen> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn push(&self, seen: Seen) {
+        self.0.lock().unwrap().push(seen);
+    }
+}
+
+impl Overlay for Recorded {
+    fn begin(&self, id: SessionId, goal: &str) {
+        self.push(Seen::Begin(id, goal.to_owned()));
+    }
+
+    fn point(&self, at: Spot) {
+        self.push(Seen::Point(at));
+    }
+
+    fn end(&self, id: SessionId) {
+        self.push(Seen::End(id));
+    }
+
+    fn missing(&self, permission: Permission) {
+        self.push(Seen::Missing(permission));
+    }
+
+    fn stopped(&self) {
+        self.push(Seen::Stopped);
+    }
+}
+
+/// Hands that click wherever they are told to.
+struct Clicker;
+
+impl Hands for Clicker {
+    fn handle(&mut self, request: Request) -> Handled {
+        match request {
+            Request::Click {
+                target: Target::Point { x, y },
+                ..
+            } => Handled {
+                reply: Reply::Done {
+                    detail: "Clicked.".into(),
+                },
+                at: Some(Spot { x, y }),
+            },
+            Request::Key { .. } => Reply::Failed {
+                reason: "Accessibility is off.".into(),
+                missing: Some(Permission::Accessibility),
+            }
+            .into(),
+            _ => Reply::Done {
+                detail: "Done.".into(),
+            }
+            .into(),
+        }
+    }
+}
+
+async fn local(key: u8, alpns: Vec<Vec<u8>>) -> Endpoint {
+    Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[key; 32]))
+        .alpns(alpns)
+        .clear_ip_transports()
+        .bind_addr((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .bind()
+        .await
+        .unwrap()
+}
+
+/// The server's side of a desktop link the app serves with `desktop`.
+struct Link {
+    server: Connection,
+    serving: JoinHandle<String>,
+    _endpoints: (Endpoint, Endpoint),
+}
+
+impl Link {
+    async fn open(desktop: Arc<Desktop>) -> Self {
+        let server = local(1, vec![DESKTOP_ALPN.to_vec()]).await;
+        let app = local(2, Vec::new()).await;
+        let (dialed, accepted) = tokio::join!(app.connect(server.addr(), DESKTOP_ALPN), async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let dialed = dialed.unwrap();
+        let serving = tokio::spawn(async move { link::serve(&dialed, desktop).await });
+        Self {
+            server: accepted,
+            serving,
+            _endpoints: (server, app),
+        }
+    }
+
+    async fn session(&self) -> Session {
+        let (send, recv) = self.server.open_bi().await.unwrap();
+        Session { send, recv }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.serving.abort();
+    }
+}
+
+struct Session {
+    send: SendStream,
+    recv: RecvStream,
+}
+
+impl Session {
+    async fn ask(&mut self, request: Request) -> Reply {
+        write_frame(&mut self.send, &request).await.unwrap();
+        read_frame(&mut self.recv).await.unwrap().expect("a reply")
+    }
+
+    /// Finishes the stream and waits for the app to finish its side.
+    async fn finish(mut self) {
+        self.send.finish().unwrap();
+        assert_eq!(read_frame::<Reply>(&mut self.recv).await.unwrap(), None);
+    }
+}
+
+fn clicker(overlay: Arc<Recorded>) -> Arc<Desktop> {
+    Desktop::with_hands(overlay, || Box::new(Clicker))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn begin_shows_a_click_points_and_end_hides() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let mut session = link.session().await;
+
+    let begun = session
+        .ask(Request::Begin {
+            goal: "Book a table".into(),
+        })
+        .await;
+    assert!(matches!(begun, Reply::Done { .. }), "{begun:?}");
+    let clicked = session
+        .ask(Request::Click {
+            target: Target::Point { x: 40.0, y: 60.0 },
+            button: MouseButton::Left,
+            count: 1,
+        })
+        .await;
+    assert_eq!(
+        clicked,
+        Reply::Done {
+            detail: "Clicked.".into()
+        }
+    );
+    assert!(matches!(
+        session.ask(Request::End {}).await,
+        Reply::Done { .. }
+    ));
+
+    let seen = overlay.seen();
+    let Seen::Begin(id, goal) = &seen[0] else {
+        panic!("began first: {seen:?}");
+    };
+    assert_eq!(goal, "Book a table");
+    // On this machine the permission check finds nothing granted.
+    let at = seen
+        .iter()
+        .position(|s| *s == Seen::Point(Spot { x: 40.0, y: 60.0 }))
+        .expect("the click pointed");
+    assert_eq!(seen[at + 1], Seen::End(*id));
+
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_that_ends_without_end_hides_the_overlay() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "Tidy the desktop".into(),
+        })
+        .await;
+
+    session.finish().await;
+
+    let seen = overlay.seen();
+    let Seen::Begin(id, _) = seen[0] else {
+        panic!("began first: {seen:?}");
+    };
+    assert_eq!(seen.last(), Some(&Seen::End(id)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_answers_the_next_request_and_ends_the_stream() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "Send the report".into(),
+        })
+        .await;
+
+    desktop.stop();
+
+    assert_eq!(
+        session.ask(Request::Tree { max_elements: 50 }).await,
+        Reply::Stopped {}
+    );
+    // The app finished the stream after Stopped.
+    assert_eq!(read_frame::<Reply>(&mut session.recv).await.unwrap(), None);
+    let seen = overlay.seen();
+    assert!(seen.contains(&Seen::Stopped), "{seen:?}");
+    assert!(matches!(seen.last(), Some(Seen::End(_))), "{seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_a_task_begins_is_not_for_it() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = link.session().await;
+    session.ask(Request::Windows {}).await;
+
+    desktop.stop();
+
+    assert!(matches!(
+        session
+            .ask(Request::Begin {
+                goal: "Next task".into()
+            })
+            .await,
+        Reply::Done { .. }
+    ));
+    assert!(matches!(
+        session.ask(Request::Windows {}).await,
+        Reply::Done { .. }
+    ));
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_permission_is_asked_for() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let mut session = link.session().await;
+    let pressed = session
+        .ask(Request::Key {
+            press: "cmd+s".parse().unwrap(),
+        })
+        .await;
+    assert!(matches!(
+        pressed,
+        Reply::Failed {
+            missing: Some(Permission::Accessibility),
+            ..
+        }
+    ));
+    assert!(
+        overlay
+            .seen()
+            .contains(&Seen::Missing(Permission::Accessibility))
+    );
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_run_side_by_side() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let mut one = link.session().await;
+    let mut two = link.session().await;
+    one.ask(Request::Begin { goal: "One".into() }).await;
+    two.ask(Request::Begin { goal: "Two".into() }).await;
+    one.ask(Request::End {}).await;
+    assert!(matches!(
+        two.ask(Request::Windows {}).await,
+        Reply::Done { .. }
+    ));
+    one.finish().await;
+    two.finish().await;
+}
+
+#[test]
+fn a_computer_that_is_not_a_mac_says_so() {
+    let mut hands = Elsewhere;
+    assert_eq!(
+        hands.handle(Request::Permissions {}).reply,
+        Reply::Permissions(Permissions::default())
+    );
+    assert!(matches!(
+        hands
+            .handle(Request::Click {
+                target: Target::Element { index: 1 },
+                button: MouseButton::Left,
+                count: 1,
+            })
+            .reply,
+        Reply::Failed { missing: None, .. }
+    ));
+}

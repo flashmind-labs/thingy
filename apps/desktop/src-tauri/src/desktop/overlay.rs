@@ -1,0 +1,285 @@
+//! The overlay while the assistant works: two windows over the main
+//! display that never take focus. The ring window covers the display and
+//! lets every click through; it draws a glow where the assistant last
+//! clicked or scrolled. The strip window is small, at the top centre under
+//! the menu bar, and takes clicks: it says what the assistant is working on
+//! and has Stop. A window that lets clicks through gets no pointer events
+//! at all, so Stop needs a window of its own.
+
+use super::{
+    hands::{self, Spot},
+    session::{Overlay, SessionId},
+};
+use serde::Serialize;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+use thingy_proto::desktop::Permission;
+
+pub(crate) const RING: &str = "desktop-ring";
+pub(crate) const STRIP: &str = "desktop-strip";
+/// Both windows' title, which screenshots leave out.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) const TITLE: &str = "Thingy at work";
+/// What the overlay's pages follow (`Work`).
+const WORK_EVENT: &str = "desktop-work";
+/// The permissions a session found missing, for the main window.
+const ACCESS_EVENT: &str = "desktop-access";
+const STRIP_WIDTH: f64 = 520.0;
+const STRIP_HEIGHT: f64 = 64.0;
+/// Space between the menu bar and the strip.
+const STRIP_GAP: f64 = 6.0;
+
+/// What the overlay's pages draw, as an event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Work {
+    Begin {
+        goal: String,
+    },
+    /// Where the assistant last clicked or scrolled, in the ring window's
+    /// CSS pixels.
+    Point {
+        x: f64,
+        y: f64,
+    },
+    End,
+}
+
+/// The overlay on this computer's screen.
+pub(crate) struct ScreenOverlay<R: Runtime> {
+    app: AppHandle<R>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The sessions shown, oldest first; the newest one's goal is shown.
+    sessions: Vec<(SessionId, String)>,
+    /// Permissions a session needed and did not have.
+    needed: Vec<Permission>,
+}
+
+impl<R: Runtime> ScreenOverlay<R> {
+    pub(crate) fn new(app: AppHandle<R>) -> Self {
+        Self {
+            app,
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The goal shown now, if the assistant is at work.
+    pub(crate) fn goal(&self) -> Option<String> {
+        self.state().sessions.last().map(|(_, goal)| goal.clone())
+    }
+
+    /// The permissions a session needed that are still not granted.
+    pub(crate) fn needed(&self) -> Vec<Permission> {
+        let missing = hands::missing(hands::permissions());
+        let mut state = self.state();
+        state.needed.retain(|p| missing.contains(p));
+        state.needed.clone()
+    }
+
+    fn emit(&self, work: &Work) {
+        for label in [RING, STRIP] {
+            if let Err(e) = self.app.emit_to(label, WORK_EVENT, work) {
+                log::debug!("telling the overlay: {e}");
+            }
+        }
+    }
+
+    fn show(&self) {
+        let Some((ring, strip)) = self.windows() else {
+            return;
+        };
+
+        if let Err(e) = place(&self.app, &ring, &strip)
+            .and_then(|()| ring.show())
+            .and_then(|()| strip.show())
+        {
+            log::warn!("showing the overlay: {e}");
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let app = self.app.clone();
+            let watched = self.app.run_on_main_thread(move || {
+                super::escape::watch(move || {
+                    if let Some(desktop) = app.try_state::<std::sync::Arc<super::Desktop>>() {
+                        desktop.stop();
+                    }
+                });
+            });
+
+            if let Err(e) = watched {
+                log::debug!("watching Escape: {e}");
+            }
+        }
+    }
+
+    fn hide(&self) {
+        self.emit(&Work::End);
+
+        if let Some((ring, strip)) = self.windows() {
+            for window in [ring, strip] {
+                if let Err(e) = window.hide() {
+                    log::debug!("hiding the overlay: {e}");
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        if let Err(e) = self.app.run_on_main_thread(super::escape::unwatch) {
+            log::debug!("unwatching Escape: {e}");
+        }
+    }
+
+    fn windows(&self) -> Option<(WebviewWindow<R>, WebviewWindow<R>)> {
+        Some((
+            self.app.get_webview_window(RING)?,
+            self.app.get_webview_window(STRIP)?,
+        ))
+    }
+
+    /// `at` in the ring window's CSS pixels: the main display's points,
+    /// from the window's corner.
+    fn on_ring(&self, at: Spot) -> Work {
+        let corner = self
+            .app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.position().to_logical::<f64>(monitor.scale_factor()));
+        let (x, y) = corner.map_or((0.0, 0.0), |corner| (corner.x, corner.y));
+        Work::Point {
+            x: at.x - x,
+            y: at.y - y,
+        }
+    }
+}
+
+impl<R: Runtime> Overlay for ScreenOverlay<R> {
+    fn begin(&self, id: SessionId, goal: &str) {
+        let first = {
+            let mut state = self.state();
+            state.sessions.retain(|(shown, _)| *shown != id);
+            state.sessions.push((id, goal.to_owned()));
+            state.sessions.len() == 1
+        };
+        self.emit(&Work::Begin {
+            goal: goal.to_owned(),
+        });
+
+        if first {
+            self.show();
+        }
+    }
+
+    fn point(&self, at: Spot) {
+        self.emit(&self.on_ring(at));
+    }
+
+    fn end(&self, id: SessionId) {
+        let (was, left) = {
+            let mut state = self.state();
+            let was = state.sessions.len();
+            state.sessions.retain(|(shown, _)| *shown != id);
+            (was, state.sessions.last().map(|(_, goal)| goal.clone()))
+        };
+
+        match left {
+            Some(goal) => self.emit(&Work::Begin { goal }),
+            None if was > 0 => self.hide(),
+            None => {}
+        }
+    }
+
+    fn missing(&self, permission: Permission) {
+        let needed = {
+            let mut state = self.state();
+
+            if state.needed.contains(&permission) {
+                return;
+            }
+
+            state.needed.push(permission);
+            state.needed.clone()
+        };
+
+        if let Err(e) = self.app.emit(ACCESS_EVENT, needed) {
+            log::debug!("asking for {}: {e}", permission.as_ref());
+        }
+    }
+
+    fn stopped(&self) {
+        let was = std::mem::take(&mut self.state().sessions);
+
+        if !was.is_empty() {
+            self.hide();
+        }
+    }
+}
+
+/// Makes the overlay's two windows, hidden. Call on the main thread.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn make_windows<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<()> {
+    let window = |label: &str, part: &str| {
+        crate::navigation::guard(WebviewWindowBuilder::new(
+            manager,
+            label,
+            WebviewUrl::App(format!("overlay.html?part={part}").into()),
+        ))
+        .title(TITLE)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible_on_all_workspaces(true)
+        .focused(false)
+        .visible(false)
+    };
+    let ring = window(RING, "ring").build()?;
+    ring.set_focusable(false)?;
+    ring.set_ignore_cursor_events(true)?;
+    let strip = window(STRIP, "strip")
+        .inner_size(STRIP_WIDTH, STRIP_HEIGHT)
+        // One click on Stop works without making Thingy active first.
+        .accept_first_mouse(true)
+        .build()?;
+    strip.set_focusable(false)?;
+    Ok(())
+}
+
+/// The ring window over the whole main display, the strip at the top
+/// centre of what the menu bar leaves.
+fn place<R: Runtime>(
+    app: &AppHandle<R>,
+    ring: &WebviewWindow<R>,
+    strip: &WebviewWindow<R>,
+) -> tauri::Result<()> {
+    let Some(monitor) = app.primary_monitor()? else {
+        return Ok(());
+    };
+    ring.set_position(*monitor.position())?;
+    ring.set_size(*monitor.size())?;
+
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    strip.set_size(LogicalSize::new(STRIP_WIDTH, STRIP_HEIGHT))?;
+    let x = f64::from(area.position.x) + (f64::from(area.size.width) - STRIP_WIDTH * scale) / 2.0;
+    let y = f64::from(area.position.y) + STRIP_GAP * scale;
+    strip.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+}
+
+#[cfg(test)]
+#[path = "../tests/desktop_overlay.rs"]
+mod tests;

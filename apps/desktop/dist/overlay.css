@@ -1,0 +1,34 @@
+/* The overlay while the assistant uses the Mac: two transparent windows.
+   The ring window covers the screen and never takes a click; the strip
+   window, at the top centre, holds the goal and Stop. */
+html, .wbody { background: transparent; margin: 0; overflow: hidden; user-select: none; -webkit-user-select: none }
+.wbody[data-part="ring"] { width: 100vw; height: 100vh; pointer-events: none }
+/* A soft glow round the screen's edge says the assistant has the Mac. */
+.wedge { position: fixed; inset: 0; border-radius: 10px; pointer-events: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 0 38px 6px color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: wbreathe 2.8s ease-in-out infinite }
+@keyframes wbreathe { 50% { opacity: .55 } }
+/* The assistant's own pointer: a glowing ring that glides to each click. */
+.wspot { position: fixed; left: 0; top: 0; width: 0; height: 0; transition: transform .38s var(--ease) }
+.wdot, .wpop { position: absolute; border-radius: 50%; pointer-events: none }
+.wdot { left: -15px; top: -15px; width: 30px; height: 30px; border: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 18px 6px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 0 2px color-mix(in srgb, var(--hot) 40%, transparent) }
+.wpop { left: -28px; top: -28px; width: 56px; height: 56px; border: 2px solid var(--hot); opacity: 0; animation: wpop .7s ease-out }
+@keyframes wpop { from { transform: scale(.4); opacity: .9 } to { transform: scale(1.4); opacity: 0 } }
+/* The strip: a goofy pill with Thingy's face, the goal and Stop. */
+.wbody[data-part="strip"] { display: grid; place-items: center; height: 100vh }
+.wstrip { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: calc(100vw - 12px); height: 52px; padding: 0 8px 0 6px;
+  border-radius: 999px; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1.5px solid color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 45%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--fg); font-family: var(--body); cursor: default }
+.wface { width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--elev); animation: wbob 1.6s ease-in-out infinite }
+@keyframes wbob { 50% { transform: translateY(-2px) rotate(-4deg) } }
+.wtext { flex: 1; min-width: 0; display: grid; line-height: 17px }
+.wtext small { font-size: var(--label-size); text-transform: var(--label-case); letter-spacing: var(--label-track); color: var(--accent); font-weight: 600 }
+.wtext b { font-family: var(--display); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.whint { display: flex; gap: 3px; flex: none; color: var(--dim) }
+.whint kbd { font: 10px var(--mono); padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev) }
+.wstop { flex: none; min-height: 32px; padding: 0 16px; border-radius: 999px; font-weight: 600 }
+.wstop:hover { background: color-mix(in srgb, var(--err) 18%, var(--elev)); border-color: var(--err) }
+:root[data-hidden] :is(.wedge, .wface) { animation-play-state: paused }

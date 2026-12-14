@@ -1,0 +1,52 @@
+import { useEffect, useReducer, type CSSProperties } from "react";
+import { AvatarFace } from "../ui/avatar.tsx";
+import { invoke, listen } from "../ui/tauri.ts";
+import { IDLE, type Part, type Shown, type Spot, type Work, goalLine, readWork, step } from "./overlay-state.ts";
+
+const ignore = () => {};
+
+/// One of the overlay's windows: the ring over the whole screen, or the strip with Stop.
+export function Overlay({ part }: { part: Part }) {
+  const [shown, apply] = useReducer(step, IDLE);
+
+  useEffect(() => {
+    let closed = false;
+    let stop: (() => void) | null = null;
+    void listen<unknown>("desktop-work", ({ payload }) => {
+      const work = readWork(payload);
+      if (work) apply(work);
+    }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(ignore);
+    // A page that loads while the assistant works catches up.
+    void invoke<string | null>("desktop_work").then(goal => {
+      if (!closed && typeof goal === "string") apply({ kind: "begin", goal } satisfies Work);
+    }).catch(ignore);
+    return () => { closed = true; stop?.(); };
+  }, []);
+
+  if (shown.kind === "idle") return null;
+  return part === "ring" ? <Ring shown={shown} /> : <Strip goal={shown.goal} />;
+}
+
+type Working = Extract<Shown, { kind: "working" }>;
+
+const at = (spot: Spot): CSSProperties => ({ transform: `translate(${spot.x}px, ${spot.y}px)` });
+
+/// A glow round the screen's edge, and a ring where the assistant last clicked or scrolled.
+function Ring({ shown }: { shown: Working }) {
+  return <>
+    <div className="wedge" aria-hidden="true" />
+    {shown.spot && <div className="wspot" id="spot" style={at(shown.spot)} aria-hidden="true">
+      <span key={shown.pointed} className="wpop" /><span className="wdot" />
+    </div>}
+  </>;
+}
+
+/// What the assistant is working on, and Stop.
+function Strip({ goal }: { goal: string }) {
+  return <div className="wstrip" id="strip" role="status">
+    <AvatarFace mood="thinking" className="wface" />
+    <div className="wtext"><small>Thingy is working on:</small><b title={goal}>{goalLine(goal)}</b></div>
+    <span className="whint" aria-hidden="true"><kbd>esc</kbd><kbd>esc</kbd></span>
+    <button type="button" className="dbtn warn wstop" id="stop" onClick={() => void invoke("desktop_stop").catch(ignore)}>Stop</button>
+  </div>;
+}

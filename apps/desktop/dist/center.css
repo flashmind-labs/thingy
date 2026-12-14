@@ -1100,3 +1100,7 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-top { min-height: 40px; padding: 12px 24px; border-bottom: 0 }
 :root[data-detail="simple"] .cc-top h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; line-height: 28px; color: var(--muted) }
 :root[data-detail="simple"] .nt-bell { width: 32px; height: 32px; border: 0; border-radius: 50% }
+/* The assistant tried to use this Mac and a permission it needs is off. */
+.macaccess { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 40px);
+  padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--elev); border: 1px solid var(--border-hi); box-shadow: 0 8px 22px color-mix(in srgb, var(--shade) 45%, transparent); font-size: 13px; color: var(--fg) }
+.macaccess-t { flex: 1; min-width: 0 }

@@ -283,6 +283,25 @@ impl Thingy {
         }
     }
 
+    /// Waits until this app is no longer linked: signed out, unlinked or
+    /// removed from the account.
+    pub(crate) async fn until_unlinked(&self) {
+        let mut link = self.link.subscribe();
+        let _closed = link.wait_for(|link| *link != LinkState::Linked).await;
+    }
+
+    /// A new connection for the desktop link once this app is linked, from
+    /// the endpoint and key its requests use. `None` with no server, or one
+    /// reached by URL, which has no desktop link.
+    pub(crate) async fn desktop_link(&self) -> Result<Option<iroh::endpoint::Connection>> {
+        let Some(client) = self.server.clone() else {
+            return Ok(None);
+        };
+
+        self.until_linked().await;
+        Ok(client.desktop_link().await?)
+    }
+
     /// Where the link stands. A Mac signed out reads as unlinked, and so does one with no server
     /// to talk to, whatever the saved link says: the saved link stays for the day a server is
     /// back.

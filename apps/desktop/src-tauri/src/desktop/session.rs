@@ -1,0 +1,181 @@
+//! One session per stream the server opens: a request, then its reply, in
+//! turn until the server finishes the stream. `Begin` shows the overlay and
+//! `End` hides it, as does the stream ending or failing. Stop in the overlay
+//! ends the session: its next request is answered `Stopped`.
+
+use super::hands::{self, Handled, Hands, Spot};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
+use thingy_proto::desktop::{Permission, Reply, Request, read_frame, write_frame};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::watch,
+    task::spawn_blocking,
+};
+
+/// A session, numbered from the app's start.
+pub(crate) type SessionId = u64;
+
+/// What the person sees while the assistant works.
+pub(crate) trait Overlay: Send + Sync + 'static {
+    /// Session `id` started on `goal`.
+    fn begin(&self, id: SessionId, goal: &str);
+    /// The assistant clicked or scrolled at `at`.
+    fn point(&self, at: Spot);
+    /// Session `id` is over. Ending one that never began does nothing.
+    fn end(&self, id: SessionId);
+    /// A request needed `permission`, which is not granted.
+    fn missing(&self, permission: Permission);
+    /// The person pressed Stop: every session's overlay goes at once.
+    fn stopped(&self);
+}
+
+/// The app's side of the desktop link: the overlay, Stop, and the hands
+/// each session gets.
+pub(crate) struct Desktop {
+    overlay: Arc<dyn Overlay>,
+    hands: Box<dyn Fn() -> Box<dyn Hands> + Send + Sync>,
+    /// How many times Stop was pressed. A session started before the
+    /// latest press is over.
+    stops: watch::Sender<u64>,
+    sessions: AtomicU64,
+}
+
+impl Desktop {
+    /// This computer's desktop, shown through `overlay`.
+    pub(crate) fn new(overlay: Arc<dyn Overlay>) -> Arc<Self> {
+        Self::with_hands(overlay, hands::new)
+    }
+
+    pub(crate) fn with_hands(
+        overlay: Arc<dyn Overlay>,
+        hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            overlay,
+            hands: Box::new(hands),
+            stops: watch::Sender::new(0),
+            sessions: AtomicU64::new(0),
+        })
+    }
+
+    /// Stop: every session running now ends at its next request.
+    pub(crate) fn stop(&self) {
+        self.stops.send_modify(|stops| *stops += 1);
+        self.overlay.stopped();
+    }
+
+    fn stops(&self) -> u64 {
+        *self.stops.borrow()
+    }
+
+    /// Serves one stream until the server finishes it, Stop ends it or it
+    /// fails. The overlay is hidden whichever way it ends.
+    pub(crate) async fn serve(
+        &self,
+        mut send: impl AsyncWrite + Unpin,
+        mut recv: impl AsyncRead + Unpin,
+    ) -> anyhow::Result<Ending> {
+        let id = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+        let _shown = Shown {
+            overlay: &*self.overlay,
+            id,
+        };
+        let hands = Arc::new(Mutex::new((self.hands)()));
+        let mut started = self.stops();
+
+        while let Some(request) = read_frame::<Request>(&mut recv).await? {
+            // A Stop pressed before this task began was for another.
+            let begins = matches!(request, Request::Begin { .. });
+
+            if !begins && self.stops() != started {
+                write_frame(&mut send, &Reply::Stopped {}).await?;
+                return Ok(Ending::Stopped);
+            }
+
+            let reply = match request {
+                Request::Begin { goal } => {
+                    // A Stop pressed before this task is not for it.
+                    started = self.stops();
+                    self.overlay.begin(id, &goal);
+
+                    for permission in hands::missing(hands::permissions()) {
+                        self.overlay.missing(permission);
+                    }
+
+                    Reply::Done {
+                        detail: "Showing that the assistant is at work.".into(),
+                    }
+                }
+                Request::End {} => {
+                    self.overlay.end(id);
+                    Reply::Done {
+                        detail: "Done with the Mac.".into(),
+                    }
+                }
+                request => self.handle(&hands, request).await,
+            };
+
+            write_frame(&mut send, &reply).await?;
+        }
+
+        Ok(Ending::Finished)
+    }
+
+    /// Runs `request` on the session's hands, off the async workers.
+    async fn handle(&self, hands: &Arc<Mutex<Box<dyn Hands>>>, request: Request) -> Reply {
+        let hands = hands.clone();
+        let handled = spawn_blocking(move || {
+            hands
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .handle(request)
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Reply::Failed {
+                reason: format!("The request failed on this computer: {e}"),
+                missing: None,
+            }
+            .into()
+        });
+        let Handled { reply, at } = handled;
+
+        if let Some(at) = at {
+            self.overlay.point(at);
+        }
+
+        if let Reply::Failed {
+            missing: Some(permission),
+            ..
+        } = &reply
+        {
+            self.overlay.missing(*permission);
+        }
+
+        reply
+    }
+}
+
+/// How a session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// The server finished the stream.
+    Finished,
+    /// The person pressed Stop; the app finishes the stream.
+    Stopped,
+}
+
+/// Hides a session's overlay when it ends, however it ends.
+struct Shown<'a> {
+    overlay: &'a dyn Overlay,
+    id: SessionId,
+}
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        self.overlay.end(self.id);
+    }
+}
