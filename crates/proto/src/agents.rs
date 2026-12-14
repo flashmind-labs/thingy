@@ -4,13 +4,11 @@
 mod flsh;
 mod harnesses;
 mod ids;
-mod notice;
 mod sessions;
 mod usage;
 
 pub use flsh::*;
 pub use harnesses::*;
 pub use ids::{AgentSlug, ModelId, SessionId};
-pub use notice::{AgentNoticeKey, NotAgentKey, agent_name};
 pub use sessions::*;
 pub use usage::*;

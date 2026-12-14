@@ -8,11 +8,9 @@ use crate::{
     platform::logfile,
 };
 use anyhow::Context;
-use beep_mesh::DeviceKind;
-use beep_proto::node::report::MAX_BYTES;
 use beep_report::{
-    Answer, BundleError, Draft, Manifest, Period, Sender, Share, draft, find_gh, gh_signed_in,
-    issue, open_issue, redact, send, server_url, zip,
+    Answer, BundleError, DeviceKind, Draft, MAX_LOG, Manifest, Period, Sender, Share, draft,
+    find_gh, gh_signed_in, issue, open_issue, redact, send, server_url, zip,
 };
 use serde::Serialize;
 use std::{
@@ -52,7 +50,7 @@ pub async fn report_collect(beep: Service<'_>, period: Period) -> Result<Draft> 
     // Reading the log and running the redaction's regexes over it: off the async workers.
     let draft = spawn_blocking(move || {
         // A log that cannot be read still leaves the rest worth sending.
-        let log = logfile::window(since, usize::try_from(MAX_BYTES).unwrap_or(usize::MAX))
+        let log = logfile::window(since, MAX_LOG)
             .unwrap_or_else(|e| format!("the log could not be read: {e}"));
         let share = Share {
             id,

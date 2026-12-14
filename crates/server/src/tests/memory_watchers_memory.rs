@@ -16,7 +16,6 @@ fn machine(name: &str, key: &EndpointId) -> NodeRow {
         endpoint: key.to_string(),
         name: name.to_owned(),
         version: String::new(),
-        env: None,
         seen_at: Utc::now(),
     }
 }

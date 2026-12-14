@@ -1,6 +1,6 @@
 use crate::bundle::{MachineEntry, Manifest};
-use crate::collect::Answer;
 use crate::redact::{RedactError, redact};
+use crate::share::Answer;
 use std::env;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};

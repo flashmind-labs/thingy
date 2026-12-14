@@ -6,8 +6,7 @@
 //! default. Replies are not frozen: a reader skips fields it does not know,
 //! so a reply only must not lose or rename a field. Fixtures are
 //! append-only: run with `BEEP_WIRE_BLESS=1` to write the ones a new request
-//! lacks. It never overwrites a fixture. The numbered folders are the
-//! positional wire the apps spoke over iroh, kept as history and not read.
+//! lacks. It never overwrites a fixture.
 
 use crate::{http, link::LinkOffer, requests::each_request, *};
 use iroh::SecretKey;

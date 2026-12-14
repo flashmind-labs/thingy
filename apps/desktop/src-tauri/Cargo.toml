@@ -28,7 +28,6 @@ ammonia = "4"
 base64 = "0.23"
 beep-live = { path = "../../../crates/live" }
 # Only for the device kind a problem report names.
-beep-mesh = { path = "../../../crates/mesh" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 metrics = "0.24"
 # Renders the metrics the app keeps.

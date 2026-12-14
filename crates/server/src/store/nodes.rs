@@ -1,7 +1,7 @@
-//! The machines running `beep-node`, and what each last reported.
+//! The machines that ran `beep-node`, which memories can still be scoped to.
 
 use super::Store;
-use crate::{account::user::UserKey, protocol::node::EnvReport};
+use crate::account::user::UserKey;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
@@ -13,7 +13,6 @@ pub struct NodeRow {
     pub endpoint: String,
     pub name: String,
     pub version: String,
-    pub env: Option<EnvReport>,
     pub seen_at: DateTime<Utc>,
 }
 
@@ -42,20 +41,18 @@ impl Store {
 
     pub(crate) async fn nodes(&self, user: &UserKey) -> Result<Vec<NodeRow>> {
         let rows = sqlx::query(
-            "SELECT endpoint_id, name, version, env, seen_at FROM nodes WHERE user_id=$1 ORDER BY name",
+            "SELECT endpoint_id, name, version, seen_at FROM nodes WHERE user_id=$1 ORDER BY name",
         )
         .bind(user.as_ref())
         .fetch_all(&self.pool)
         .await?;
         rows.iter()
             .map(|row| {
-                let env: Option<serde_json::Value> = row.try_get(3)?;
                 Ok(NodeRow {
                     endpoint: row.try_get(0)?,
                     name: row.try_get(1)?,
                     version: row.try_get(2)?,
-                    env: env.map(serde_json::from_value).transpose()?,
-                    seen_at: row.try_get(4)?,
+                    seen_at: row.try_get(3)?,
                 })
             })
             .collect()

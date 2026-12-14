@@ -5,7 +5,6 @@ pub mod client;
 #[cfg(feature = "client")]
 pub mod follow;
 pub mod http;
-pub mod port;
 #[cfg(feature = "seal")]
 pub mod seal;
 

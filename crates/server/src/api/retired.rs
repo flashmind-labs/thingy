@@ -232,7 +232,3 @@ async fn attach_terminal(
     .await?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/api_retired.rs"]
-mod tests;

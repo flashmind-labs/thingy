@@ -1,10 +1,9 @@
-//! The Beep wire: the app protocol (messages, framing, client), the node
-//! link and the node and mesh messages, and the lenient reader.
+//! The Beep wire: the app protocol (messages, framing, client) and the link
+//! that signs a device in.
 //!
 //! Each request is a struct declared in `requests!` with its op and reply
 //! type, sent over HTTP (see `http`). Enums made with `wire_enum!` encode as
-//! `[op, field...]`; structs encode with their field names on the apps'
-//! wire and as their fields in declaration order on the node link.
+//! `[op, field...]`; structs encode with their field names.
 #[cfg(test)]
 #[macro_use]
 mod compat;
@@ -19,7 +18,6 @@ mod chat;
 mod error;
 #[cfg(feature = "https")]
 pub mod https;
-pub mod lenient;
 pub mod link;
 #[cfg(feature = "logging")]
 pub mod logging;
@@ -30,7 +28,6 @@ mod projects;
 pub mod report;
 mod requests;
 pub mod secret;
-pub mod setup;
 mod transport;
 mod urls;
 

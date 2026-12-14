@@ -2,7 +2,6 @@
 
 mod ci;
 mod git;
-pub mod groups;
 mod reviews;
 mod sync;
 mod workspace;

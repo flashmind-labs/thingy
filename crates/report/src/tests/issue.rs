@@ -1,6 +1,6 @@
 use super::*;
+use crate::DeviceKind;
 use crate::period::Period;
-use beep_mesh::DeviceKind;
 use iroh::SecretKey;
 
 fn machine(name: &str, answer: Answer) -> MachineEntry {

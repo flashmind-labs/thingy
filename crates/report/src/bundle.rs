@@ -1,10 +1,9 @@
 //! The report draft (the manifest and each machine's redacted files) and
 //! the zip that is sent.
 
-use crate::collect::{Answer, Share, newest_lines};
 use crate::period::Period;
 use crate::redact::{RedactError, redact};
-use beep_mesh::DeviceKind;
+use crate::share::{Answer, DeviceKind, Share, newest_lines};
 use beep_proto::report::MAX_BODY;
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};

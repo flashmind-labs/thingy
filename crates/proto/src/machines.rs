@@ -1,6 +1,6 @@
 //! The user's machines: their state, tools, updates and terminals.
 
-use crate::{AttachTerminal, Duplex, node};
+use crate::{AttachTerminal, Duplex};
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -126,17 +126,14 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// What the client sends after `AttachTerminal`: keys typed, at most
-    /// `MAX_TERMINAL_INPUT` bytes at a time, or the terminal's new size.
+    /// What the client sends after `AttachTerminal`: keys typed, or the
+    /// terminal's new size.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum TerminalInput {
         0 Keys { data: serde_bytes::ByteBuf }
         1 Resize { cols: u32, rows: u32 }
     }
 }
-
-/// The most one `TerminalInput::Keys` may carry.
-pub const MAX_TERMINAL_INPUT: usize = node::terminal::MAX_INPUT;
 
 ffi_structs! {
     /// A folder on one of the caller's machines, as `ListMachineFolder` reads it.

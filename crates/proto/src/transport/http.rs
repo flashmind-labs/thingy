@@ -31,6 +31,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio_util::codec::LengthDelimitedCodec;
 
+/// The TCP port the server serves the apps' HTTP on unless its config names
+/// another.
+pub const SERVER_HTTP_PORT: u16 = 47122;
+
 pub const PREFIX: &str = "/v1/";
 /// `GET`: `ServerInfo`, with no sign-in.
 pub const SERVER_PATH: &str = "/v1/server";
