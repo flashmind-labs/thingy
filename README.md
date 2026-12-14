@@ -80,6 +80,10 @@ build time, or when starting a built app, which wins:
 THINGY_SERVER_URL=iroh:<endpoint id> /path/to/thingy
 ```
 
+A released app with no address opens on a connect screen, which takes the
+assistant's `iroh:<endpoint id>` address or a `thingy://assistant?address=`
+link and saves it. Only a development build falls back to the local server.
+
 ## Self-hosting
 
 `deploy/compose.yaml` runs thingy-server and Postgres with Docker Compose.
