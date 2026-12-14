@@ -91,6 +91,15 @@ pub fn to_html(markdown: &str) -> String {
                         "mermaid-pending".into(),
                     )))
                 }
+                // An OpenUI block draws as it streams, so the page is told whether it is whole.
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) if is_openui(&lang) => {
+                    let class = if closed(&source[range.clone()]) {
+                        "openui"
+                    } else {
+                        "openui-streaming"
+                    };
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(class.into())))
+                }
                 other => other,
             };
             (event, range)
@@ -131,6 +140,14 @@ pub fn to_html(markdown: &str) -> String {
     }
 
     clean
+}
+
+/// Whether a fence's info string names OpenUI Lang.
+fn is_openui(lang: &str) -> bool {
+    matches!(
+        lang.trim().to_ascii_lowercase().as_str(),
+        "openui" | "openui-lang"
+    )
 }
 
 fn row_mark(i: usize) -> String {

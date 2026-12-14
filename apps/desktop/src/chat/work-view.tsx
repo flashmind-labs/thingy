@@ -15,6 +15,10 @@ import { RouteView } from "./route-view.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
+import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
+import { chatAsk } from "./chat-shell.tsx";
+import { setAsk } from "./queue.ts";
+import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
 import { placeReplyElement, placeTurnElement, type Turn, type ApprovalView, type ReplyActions, type RerunView, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
 
@@ -94,6 +98,10 @@ function Reply({ turn, html }: { turn: Turn; html: string }) {
     showHtml(box.current, html);
     placeReplyElement(turn, box.current);
   }, [turn, html]);
+  useLayoutEffect(() => {
+    const element = box.current;
+    return () => { if (element) dropOpenUi(element); };
+  }, []);
 
   return <div className="dcoderen agent md"><span style={{ display: "contents" }} ref={box} /></div>;
 }
@@ -105,7 +113,7 @@ const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLEl
 export function showHtml(el: HTMLElement, html: string) {
   if (!selecting(el)) {
     waiting.delete(el);
-    if (written.get(el) !== html) { el.innerHTML = html; written.set(el, html); }
+    if (written.get(el) !== html) { el.innerHTML = html; written.set(el, html); drawOpenUi(el, answerFromBlock); }
     return;
   }
 
@@ -121,6 +129,15 @@ export function showHtml(el: HTMLElement, html: string) {
   }
 
   waiting.set(el, html);
+}
+
+/// A button or a form in an OpenUI block sends its text as the next prompt
+/// of the open chat, as typing it and pressing Return does. What the user
+/// had typed stays in the field.
+function answerFromBlock(text: string) {
+  const draft = chatAsk.current?.value ?? "";
+  void send(text);
+  if (draft) setAsk(draft);
 }
 
 function WorkBox({ value }: { value: WorkView }) {

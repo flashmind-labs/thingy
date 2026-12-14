@@ -1,0 +1,128 @@
+import { expect, test } from "@playwright/test";
+import { openDesktop } from "./harness.ts";
+
+const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
+
+const block = [
+  "root = Stack([head, metrics, chart, table, form, acts])",
+  'head = Heading("Trip to Lisbon", "3 nights in May")',
+  "metrics = Grid([m1, m2])",
+  'm1 = Stat("Flights", "418 EUR", "2 left at this price", "warn")',
+  'm2 = Stat("Hotel", "3 nights", "free cancellation", "ok")',
+  'chart = BarChart("Price by day", [Bar("Friday", 310, 262, "ok")])',
+  'table = Table(["Day", "Plan"], [["Friday", "Alfama walk"]])',
+  'form = Form("booking", [Select("seat", "Seat", ["aisle", "window"]), Input("name", "Name", "Ada"), Toggle("bag", "Checked bag", "23 kg", true)], "Book it")',
+  'acts = Actions([Button("Show cheaper days", @ToAssistant("Show me cheaper days"), "secondary")])',
+].join("\n");
+
+const code = (source: string, streaming = false) => `<pre><code class="language-openui${streaming ? "-streaming" : ""}">${source}</code></pre>`;
+
+test("openui blocks in a chat reply draw natively, follow the skin, and send button and form answers as prompts", async ({ page }) => {
+  const history = [
+    { role: "user", text: "Plan my trip", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", html: `<p>Here is the plan:</p>${code(block)}`, tools: [], replies: [], model: "" },
+  ];
+  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  await expect(ready).toBeVisible();
+  await expect(ready).toContainText("Trip to Lisbon");
+  await expect(ready).toContainText("418 EUR");
+  await expect(ready).toContainText("Alfama walk");
+  // The source the block was drawn from stays out of sight.
+  await expect(page.locator("pre:has(> code.language-openui)")).toBeHidden();
+
+  // The block takes its colours from the skin.
+  const stat = ready.locator(".oui-stat").first();
+  const before = await stat.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "nord"));
+  expect(await stat.evaluate(el => getComputedStyle(el).backgroundColor)).not.toEqual(before);
+  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic"));
+
+  // A table fills its card instead of taking the reply's Markdown table look.
+  const [wrap, table] = await ready.evaluate(el => [
+    el.querySelector(".oui-table-wrap")?.getBoundingClientRect().width ?? 0,
+    el.querySelector(".oui-table")?.getBoundingClientRect().width ?? 0,
+  ]);
+  expect(table).toBeGreaterThan(wrap * 0.9);
+
+  // A draft in the prompt field survives a button's send.
+  await page.locator("#ask").fill("half a thought");
+  await ready.getByRole("button", { name: "Show cheaper days" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message))).toEqual(["Show me cheaper days"]);
+  await expect(page.locator(".dcoderen.user").last()).toContainText("Show me cheaper days");
+  await expect(page.locator("#ask")).toHaveValue("half a thought");
+
+  // The form sends what the reader chose, as one prompt.
+  await ready.getByLabel("Seat").selectOption("window");
+  // Keys typed in a field stay in it, and Return sends the form, not the prompt field.
+  await ready.getByLabel("Name").fill("");
+  await ready.getByLabel("Name").pressSequentially("Grace");
+  await ready.getByRole("switch", { name: "Checked bag" }).click();
+  await ready.getByLabel("Name").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message)))
+    .toContain("Form booking:\n- seat: window\n- name: Grace\n- bag: no");
+
+  await ready.getByRole("button", { name: "Source" }).click();
+  await expect(ready.locator(".oui-source")).toContainText("root = Stack");
+  await ready.getByRole("button", { name: "View UI" }).click();
+  await expect(ready).toContainText("Trip to Lisbon");
+});
+
+test("a streaming openui block draws line by line, keeps a form's edits, and unlocks when its fence closes", async ({ page }) => {
+  await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.locator("#ask").fill("Plan");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  const stream = (html: string) => page.evaluate(value => Reflect.get(window, "sendChatEvent")({ kind: "text", html: value }), html);
+
+  // A half-written line draws what is whole and leaves the text around it alone.
+  await stream(`<p>Sure.</p>${code('root = Stack([head, form])\nhead = Heading("Pick a se', true)}`);
+  const streaming = page.locator('.oui-block[data-openui="streaming"]');
+  await expect(streaming).toContainText("Pick a se");
+  await expect(page.locator(".dcoderen.agent")).toContainText("Sure.");
+  await streaming.evaluate(el => el.setAttribute("data-identity", "kept"));
+
+  const lines = 'root = Stack([head, form])\nhead = Heading("Pick a seat")\nform = Form("seat", [Input("row", "Row", "12")], "Choose")';
+  await stream(`<p>Sure.</p>${code(lines, true)}`);
+  await expect(streaming.getByRole("button", { name: "Choose" })).toBeDisabled();
+
+  // The fence closes and more text follows: the same block, now live.
+  await stream(`<p>Sure.</p>${code(lines)}<p>Tell me</p>`);
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  await expect(ready).toHaveAttribute("data-identity", "kept");
+  await expect(ready.getByRole("button", { name: "Choose" })).toBeEnabled();
+  await ready.getByLabel("Row").fill("14");
+  await stream(`<p>Sure.</p>${code(lines)}<p>Tell me which row.</p>`);
+  await expect(page.locator(".dcoderen.agent")).toContainText("Tell me which row.");
+  await expect(ready.getByLabel("Row")).toHaveValue("14");
+  await expect(page.locator(".oui-block")).toHaveCount(1);
+
+  // The reply still runs, so the answer waits in the queue like a typed prompt.
+  await ready.getByRole("button", { name: "Choose" }).click();
+  await expect(page.locator("#queue")).toContainText("Form seat:");
+});
+
+test("a finished openui block that draws nothing shows as code", async ({ page }) => {
+  const history = [
+    { role: "user", text: "Hi", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", html: `<p>Oops</p>${code("this is not openui")}`, tools: [], replies: [], model: "" },
+  ];
+  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await expect(page.locator(".oui-host pre.dcode")).toContainText("this is not openui");
+  await expect(page.locator(".oui-block")).toHaveCount(0);
+});

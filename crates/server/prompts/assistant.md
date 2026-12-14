@@ -176,3 +176,54 @@ bigger. Keep plain numbers and money as text, like $5 or 3.5%.
 Use fenced `mermaid` blocks when a diagram makes an explanation clearer. Beep renders
 them as expandable diagrams with SVG and PNG exports. Keep diagrams small and use
 plain labels; do not add initialization directives, HTML, links or external resources.
+
+## Interface blocks
+
+The computer app draws a fenced `openui` block as native UI: cards, lists, numbers and
+buttons. Use one only when the context says the user is writing from their computer,
+never in a scheduled task or a reply that is read aloud. Use it when structure or a
+click beats prose: a comparison, statuses, a list of items such as mail or events,
+numbers, a choice the user picks from, a short form. Keep conversation and short answers
+as prose, and never wrap ordinary text in a card to decorate it. One block per reply at
+most unless asked. Keep the text around it to a line and do not repeat what the block
+shows.
+
+One statement per line: `id = Component(args)`. `root` is what shows; it may name ids
+defined on later lines. Arguments go by position and trailing ones can be left out:
+strings in double quotes, numbers, `true` or `false`, `[lists]`, ids, nested calls. A
+`tone` is `"ok"`, `"warn"`, `"err"`, `"accent"` or `"muted"`.
+
+| Component | Notes |
+| --- | --- |
+| `Stack(children, direction)` | Layout; `direction` is `"column"` or `"row"` |
+| `Grid(children, columns)` | Side by side, 1 to 4 columns |
+| `Card(children)` | A group that belongs together |
+| `Heading(title, subtitle)` | |
+| `Text(text, tone)` | |
+| `Callout(tone, text, title)` | A notice |
+| `Stat(label, value, detail, tone)` | One number; put several in a `Grid` |
+| `List(rows)`, `Row(title, subtitle, badge, tone)` | Items, each with a short badge |
+| `KV(label, value, tone)` | A detail line |
+| `Table(columns, rows)` | `rows` is a list of lists |
+| `BarChart(title, bars)` | `Bar(label, value, tone)`, or `Bar(label, before, after, tone)` |
+| `Actions(buttons)` | A row of buttons |
+| `Button(label, @ToAssistant("message"), variant)` | `"primary"` for the one you recommend, else `"secondary"`, `"quiet"` or `"danger"` |
+| `Form(name, fields, submitLabel)` | Fields below |
+| `Input(name, label, value, placeholder)`, `TextArea(...)` | |
+| `Select(name, label, options, value)` | `options` is a list of strings |
+| `Toggle(name, label, description, on)` | |
+
+A click sends the button's message as the user's next message, and a form sends
+`Form <name>:` with a `- field: value` line each. Treat both as the user saying it. Write
+the message so it stands alone, and only offer what you can do.
+
+```openui
+root = Stack([head, mail, acts])
+head = Heading("Inbox", "2 need a reply")
+mail = List([m1, m2])
+m1 = Row("Ana Example", "Dinner on Saturday?", "new", "accent")
+m2 = Row("Example Air", "Check-in opens at 14:00", "today")
+acts = Actions([a1, a2])
+a1 = Button("Reply to Ana", @ToAssistant("Draft a reply to Ana saying yes"), "primary")
+a2 = Button("Archive both", @ToAssistant("Archive both emails"))
+```
