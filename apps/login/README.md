@@ -11,9 +11,14 @@ through its `thingy://login` link, or pasted.
 
 ## Set up
 
-1. Make the website's key: 32 random bytes as hex are the secret
-   (`openssl rand -hex 32`). The server needs the matching public key;
-   `thingy-admin` or any Ed25519 tool derives it.
+1. Make the website's Ed25519 key. The secret goes to the Worker and the
+   public key to the server, both as 64 hex characters:
+
+   ```sh
+   openssl genpkey -algorithm ed25519 -out website.pem
+   openssl pkey -in website.pem -outform DER | tail -c 32 | xxd -p -c 64          # secret
+   openssl pkey -in website.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64  # public
+   ```
 2. In `wrangler.jsonc` set the route to your hostname, `TEAM_DOMAIN` to your
    Zero Trust team and `ALLOWED_DOMAINS` to the email domains.
 3. In Zero Trust, add a self-hosted Access application for the hostname with
