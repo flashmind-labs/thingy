@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 /// Commands Rust registers that nothing in src calls yet. Wire one up or
 /// delete it from Rust, then remove it here.
-const UNCALLED = ["open_center"];
+const UNCALLED: string[] = [];
 
 /// The one name built at run time: orb.ts calls `${act}_notice`, and `act` is
 /// "play", "open" or "dismiss".

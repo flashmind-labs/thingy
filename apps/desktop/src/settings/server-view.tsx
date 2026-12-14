@@ -6,6 +6,7 @@ import { ACTION_LABEL, SIGN_OUT_ASK, serverKind, serverView, type Reach } from "
 import { signInWay } from "./subscription.ts";
 import type { Device, MacSettings } from "./settings.ts";
 import type { LinkState } from "../bar/core.ts";
+import { AssistantRows } from "../connect/connect-view.tsx";
 
 // Actions still running, by key; they outlive a remount of the view.
 const pendingStore = createStore<ReadonlySet<string>>()(() => new Set());
@@ -23,7 +24,7 @@ async function run(key: string, action: () => Promise<void>) {
   }
 }
 
-interface Props { settings: MacSettings; devices: Device[] | null; link: LinkState; signedOut: boolean; reach: Reach | null; refresh(): void; invite(): void; away(): void }
+interface Props { settings: MacSettings; devices: Device[] | null; link: LinkState; signedOut: boolean; reach: Reach | null; refresh(): void; invite(): void; away(): void; change: (() => void) | null }
 export function ServerView(p: Props) {
   const pending = useStore(pendingStore);
   const [confirm, setConfirm] = useState<"signout" | "unlink" | null>(null), [error, setError] = useState(""), [unlinkError, setUnlinkError] = useState("");
@@ -66,7 +67,7 @@ export function ServerView(p: Props) {
   const remove = (id: string) => void run(`remove:${id}`, async () => { try { await invoke("remove_device", { id }); } catch (e) { console.warn(e); } safe(p.refresh); });
   const asking = confirm === "signout" && view.actions.includes("sign-out"), devices = p.devices;
   const owner = devices?.some(device => device.this_device && device.primary) ?? false;
-  return <><div className="dtoggle"><span><b>{view.title}</b><small>{view.note}</small></span>{!asking && view.actions.map(action => {
+  return <><AssistantRows change={p.change} /><div className="dtoggle"><span><b>{view.title}</b><small>{view.note}</small></span>{!asking && view.actions.map(action => {
     const id = action === "sign-in" ? kind === "no-account" ? "subscribe" : "signIn" : action === "sign-out" ? "signOut" : "serverRetry";
     return <button className={`dbtn${action === "sign-in" ? " pri" : ""}`} id={id} key={action} disabled={action === "sign-in" && (started || pending.has(kind === "no-account" ? "subscribe" : "sign-in"))} onClick={action === "sign-in" ? kind === "no-account" ? subscribeAccount : signIn : action === "sign-out" ? () => { setError(""); setConfirm("signout"); } : p.refresh}>{ACTION_LABEL[action]}</button>;
   })}</div>

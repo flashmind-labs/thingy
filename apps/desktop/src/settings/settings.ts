@@ -356,6 +356,13 @@ const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
 type LocalView = "general" | "appearance" | "devices" | "models" | "apps";
+/// Settings' Change beside the assistant, where the window can show the connect screen: the
+/// bar has none.
+function connectChange(): (() => void) | null {
+  const hooks = windowHooks;
+  return hooks ? () => hooks.openConnect() : null;
+}
+
 function localView(kind: LocalView): ReactNode {
   const local = SET.local;
   switch (kind) {
@@ -374,6 +381,7 @@ function localView(kind: LocalView): ReactNode {
       settings: local.set, devices: SET.devices, link: S.link, signedOut: S.signedOut, reach: SET.reach,
       refresh: () => void renderSettings(), invite: () => setAway("invite", renderInvitePhone),
       away: () => { if (SET.root) windowHooks?.settingsAway(null); show(null); },
+      change: connectChange(),
     }) : null;
     case "models": return createElement(Mounted, { entered: modelsEntered, left: modelsLeft, children: createElement(ModelSettingsView, {
       model: MODELS.info, failed: !!SET.modelsError, busy: modelSettingsBusy, error: modelSettingsError,

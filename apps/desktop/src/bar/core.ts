@@ -165,6 +165,8 @@ export interface WindowHooks {
   openReport(): void;
   /// Settings' Keyboard shortcuts row: the sheet closes and the shortcuts sheet opens.
   openShortcuts(): void;
+  /// Settings' Change beside the assistant: the sheet closes and the connect screen shows.
+  openConnect(): void;
   /// A page Settings leads to, such as Apps: the sheet closes and the pane
   /// shows it; null only closes.
   settingsAway(view: PanePage | null): void;

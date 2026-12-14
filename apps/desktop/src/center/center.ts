@@ -23,6 +23,7 @@ import { openReport } from "../report/report.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { guardClicks } from "../ui/clickguard.ts";
 import { AMBIENT_MS, ambient } from "../ui/active.ts";
+import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
 followSkin();
 guardClicks();
@@ -57,6 +58,10 @@ pane.connect({
     closeSettings();
     openReport(document.body);
   },
+  openConnect() {
+    closeSettings();
+    openConnect();
+  },
   settingsAway(view) {
     closeSettings();
     if (view) go(view);
@@ -77,15 +82,18 @@ async function readStatus() {
   S.signedOut = status?.signed_out ?? false;
   S.server = status?.server ?? false;
   for (const name of ["pinned", "chats", "views"]) reloadGroup(name);
+  // No server address yet: the window asks for the assistant's.
+  if (status?.needs_address === true) openConnect();
 }
 
 /// Pane views that sign this app in.
 const SIGN_IN_VIEWS = new Set<View>(["link", "login", "starting", "joincode", "joining"]);
 
 // Signing in or out changes what the window shows.
-listen<LinkState>("link-state", e => {
-  S.link = e.payload;
-  const now = e.payload === "linked";
+listen<LinkState>("link-state", e => linkChanged(e.payload));
+function linkChanged(link: LinkState) {
+  S.link = link;
+  const now = link === "linked";
   if (now === state.subscribed) return;
   state.subscribed = now;
   for (const name of ["pinned", "chats", "views"]) reloadGroup(name);
@@ -97,7 +105,14 @@ listen<LinkState>("link-state", e => {
   const on = paneOn();
   const shown = on.group ? { group: { id: on.group } } : on.session ? { chat: { session: on.session } } : page.target;
   if (now ? on.view !== null && SIGN_IN_VIEWS.has(on.view) : pageHidden(shown, false)) goHome();
-});
+}
+
+// The connect screen connected: the app is its assistant's owner, signed in.
+onConnected(() => { S.server = true; S.signedOut = false; linkChanged("linked"); });
+// Connected, here or by a `thingy://assistant` link. Another assistant than before has other
+// chats, so the window starts again on it.
+listen<boolean>("assistant-connected", e => { if (e.payload === true) location.reload(); else closeConnect(); });
+listen<string>("assistant-failed", e => openConnect(e.payload));
 
 // The chat rows follow other devices at most once a second.
 const chatsChanged = ambient(reloadChats, AMBIENT_MS);

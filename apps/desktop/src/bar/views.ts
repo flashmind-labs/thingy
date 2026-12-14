@@ -26,6 +26,8 @@ export interface Status {
   signed_out: boolean;
   server: boolean;
   live: boolean;
+  /// The app has no server address yet: the window shows the connect screen.
+  needs_address: boolean;
 }
 
 export async function refreshStatus() {
@@ -53,6 +55,8 @@ const NAMED: Record<string, () => unknown> = {
 /// Shows the bar on `view`, as Rust names it, or on what it showed last.
 export async function show(view: string | null) {
   const st = await refreshStatus();
+  // Nothing works before the app has its assistant: the window asks for it.
+  if (st.needs_address === true && !PANE) return invoke("open_center").catch(e => console.warn(e));
   loadLiveChats();
   if (S.link === "linked") loadModels();
   if (S.link === "revoked") return renderRevoked();
