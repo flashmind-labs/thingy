@@ -42,7 +42,9 @@ export function pageErrors(page: Page): string[] {
 }
 
 /// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
-export async function openDesktop(page: Page, responses: Record<string, unknown> = {}): Promise<void> {
+/// Opens the window with `responses` for the native calls. The specs look at everything the
+/// windows can show unless they ask for the simple look the app starts in.
+export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full"): Promise<void> {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
   const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
   await page.route("https://app.test/**", async route => {
@@ -54,6 +56,7 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
     catch { await route.fulfill({ status: 404 }); }
   });
   await page.addInitScript(installNativeBoundary, responses);
+  await page.addInitScript(kept => { if (localStorage.getItem("beep.detail") === null) localStorage.setItem("beep.detail", kept); }, detail);
   await page.goto("https://app.test/center.html");
   await page.waitForFunction(() => window.__navigation.ready());
 }

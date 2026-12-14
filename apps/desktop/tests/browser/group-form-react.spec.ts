@@ -8,7 +8,8 @@ async function openForm(page: import("@playwright/test").Page) {
   await expect(page.locator("#jname")).toBeFocused();
 }
 
-test("group creation validates names and opens invite", async ({ page }) => {
+// Group chats are off (GROUPS_ENABLED in src/chat/groups.ts); this runs again when they come back.
+test.skip("group creation validates names and opens invite", async ({ page }) => {
   await openForm(page);
   await page.locator("#jgo").click();
   await expect(page.locator("#jname")).toBeFocused();
@@ -22,7 +23,8 @@ test("group creation validates names and opens invite", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "create_group").map(call => call.args))).toEqual([{ name: "Example group", memberName: "Reader" }]);
 });
 
-test("joining a group follows the preview and sends its token", async ({ page }) => {
+// Group chats are off (GROUPS_ENABLED in src/chat/groups.ts); this runs again when they come back.
+test.skip("joining a group follows the preview and sends its token", async ({ page }) => {
   await openForm(page);
   await page.locator("#jcode").click();
   await expect(page.locator("#jtoken")).toBeFocused();
@@ -38,7 +40,8 @@ test("joining a group follows the preview and sends its token", async ({ page })
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "join_group").map(call => call.args))).toEqual([{ token: "ticket", memberName: "Reader" }]);
 });
 
-test("late code lookup cannot replace a new screen", async ({ page }) => {
+// Group chats are off (GROUPS_ENABLED in src/chat/groups.ts); this runs again when they come back.
+test.skip("late code lookup cannot replace a new screen", async ({ page }) => {
   await openForm(page);
   await page.locator("#jcode").click();
   await page.evaluate(() => { window.__navigation.respond("peek_group", { token: "ticket", preview: { id: "group", name: "Example group", members: [], joined: false } }); window.__navigation.hold("peek_group"); });

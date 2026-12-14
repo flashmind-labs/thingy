@@ -3,7 +3,8 @@ import { dragHandle } from "../ui/drag.ts";
 import { dragAsk, keepAskHeight, resetAskHeight } from "./ask-height.ts";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { focusAsk } from "./chat.ts";
-import { stop } from "./runs.ts";
+import { send, stop } from "./runs.ts";
+import { composeMessage } from "./compose.ts";
 import { LiveDock, LiveSheet } from "../bar/live-dock.tsx";
 import type { LiveView } from "../bar/live.ts";
 import { ICON } from "../ui/icons.tsx";
@@ -39,6 +40,25 @@ function AskGrip() {
   return <div ref={grip} className={dragging ? "dgrip on" : "dgrip"} id="grip" role="separator" aria-orientation="horizontal" aria-label="Resize the prompt" title="Drag to resize, double-click to reset" onDoubleClick={() => { if (chatAsk.current) resetAskHeight(chatAsk.current); }} />;
 }
 
+/// Sends what is typed, as Return does.
+function sendTyped() {
+  const ask = chatAsk.current;
+  if (ask) void send(composeMessage(ask.value));
+}
+
+/// Things to ask first, for someone who has never used an assistant.
+const STARTERS: readonly string[] = [
+  "What can you help me with?",
+  "What is on my calendar today?",
+  "Do I have any important email?",
+  "Remind me to call home tomorrow at 10",
+];
+
+/// A new chat's greeting: Beep's face and a few things to ask.
+function Welcome() {
+  return <div className="dwelcome" id="welcome"><AvatarFace mood="idle" /><h1>Hi, I am Beep</h1><p>Ask me anything, or pick one of these to start.</p><div className="dstarters">{STARTERS.map(text => <button type="button" className="dbtn" key={text} onClick={() => void send(text)}>{text}</button>)}</div></div>;
+}
+
 interface Attachments { pics: string[]; files: Attachment[]; error: string }
 interface Queue { list: readonly string[]; held: boolean }
 /// What the prompt asks for: about what is attached, else a follow-up in a chat
@@ -58,7 +78,7 @@ export function ChatShell({ body, hints, running, followUp, queue, attachments, 
     return () => { body.remove(); };
   }, [body]);
   const seen = new Map<string, number>();
-  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}<div className={`dinput dgrow${dock ? " lhid" : ""}`}><AvatarFace mood={running ? "thinking" : "idle"} className={followUp ? "" : "big"} /><textarea ref={chatAsk} id="ask" rows={1} placeholder={askPlaceholder(attachments, followUp)} autoComplete="off" spellCheck={false} />{running && <button className="dbtn" id="stopRun" aria-label="Stop the reply" onClick={() => { stop(); focusAsk(); }}><span className="dstopico" />Stop</button>}<AskGrip /></div>{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} style={{ display: "contents" }} />{queue && !!queue.list.length && <div className="ag-queue" id="queue">{queue.list.map((text, index) => {
+  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}{!followUp && !running && <Welcome />}<div className={`dinput dgrow${dock ? " lhid" : ""}`}><AvatarFace mood={running ? "thinking" : "idle"} className={followUp ? "" : "big"} /><textarea ref={chatAsk} id="ask" rows={1} placeholder={askPlaceholder(attachments, followUp)} autoComplete="off" spellCheck={false} />{running && <button className="dbtn" id="stopRun" aria-label="Stop the reply" onClick={() => { stop(); focusAsk(); }}><span className="dstopico" />Stop</button>}{!running && <button className="dsend" id="sendAsk" aria-label="Send" title="Send" onClick={sendTyped} dangerouslySetInnerHTML={{ __html: ICON.send }} />}<AskGrip /></div>{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} style={{ display: "contents" }} />{queue && !!queue.list.length && <div className="ag-queue" id="queue">{queue.list.map((text, index) => {
     const occurrence = seen.get(text) ?? 0; seen.set(text, occurrence + 1);
     return <div className="it" key={`${text}\0${occurrence}`}><span className="lbl">Queued</span><span className="t" title={text}>{text}</span><span className="w">{queue.held ? "not sent" : "after the reply"}</span>{queue.held && !index && <button data-q="send" onClick={send}>Send</button>}<button data-q={index} data-act="edit" onClick={() => edit(index)}>Edit</button><button data-q={index} aria-label="Remove" onClick={() => remove(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>;
   })}</div>}<HintView value={hints} /><ChatNavigation body={body} /></>;

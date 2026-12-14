@@ -41,8 +41,23 @@ export function skinId(): string {
   return SKINS.some(s => s.id === kept) ? kept! : DEFAULT_SKIN;
 }
 
+const DETAIL = "beep.detail";
+
+/// Whether the windows show everything: shortcuts, models, how long a reply
+/// took. Off unless the user asked for it, so the app starts simple.
+export function detailed(): boolean {
+  try { return localStorage.getItem(DETAIL) === "full"; } catch { return false; }
+}
+
+/// Shows everything, or only what a chat needs, in every window.
+export function setDetailed(on: boolean) {
+  try { localStorage.setItem(DETAIL, on ? "full" : "simple"); } catch {}
+  apply();
+}
+
 function apply() {
   document.documentElement.dataset.skin = skinId();
+  document.documentElement.dataset.detail = detailed() ? "full" : "simple";
 }
 
 /// Picks skin `id` for every window.
@@ -54,5 +69,5 @@ export function setSkin(id: string) {
 /// Draws this window in the picked skin, and follows picks made in others.
 export function followSkin() {
   apply();
-  addEventListener("storage", e => { if (e.key === KEY) apply(); });
+  addEventListener("storage", e => { if (e.key === KEY || e.key === DETAIL) apply(); });
 }

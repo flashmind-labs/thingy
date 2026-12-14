@@ -1069,3 +1069,7 @@ html[data-move=next]::view-transition-old(page) { animation: .2s cubic-bezier(.2
 html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2, 0, 0, 1) both move-in-up }
 @keyframes move-in-up { from { transform: translateY(40px); opacity: 0 } }
 @keyframes move-out-up { to { transform: translateY(-40px); opacity: 0 } }
+
+/* Simple, the way the app starts (dist/style.css): no shortcut keys or dates in the frame, and roomier rows. */
+:root[data-detail="simple"] :is(.cc-si kbd, .cc-top small) { display: none }
+:root[data-detail="simple"] .cc-si { font-size: 14px; min-height: 34px }

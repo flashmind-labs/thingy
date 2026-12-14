@@ -1611,3 +1611,34 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 1px }
 .oui-toggle-label { font-size: 13.5px; font-weight: 500; line-height: 1.3; color: var(--fg) }
 .oui-toggle-desc { font-size: 12px; line-height: 1.35; color: var(--muted) }
+
+/* The chat page in the window: the transcript above and the prompt as a card at the bottom,
+   in one centred column. The page's parts sit in wrappers that take no box, so these rules
+   reach through them. */
+.dbar[data-mode="window"][data-view="chat"] { --col: max(20px, calc((100% - 760px) / 2)) }
+.dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 20px calc(var(--col) + 4px) 12px }
+.dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 calc(var(--col) + 4px) 8px }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow { order: 2; align-items: flex-end; margin: 0 var(--col) 18px; padding: 10px 10px 10px 12px; border: 1px solid var(--border);
+  border-radius: 26px; background: var(--elev); font-size: 16px; line-height: 24px; box-shadow: 0 6px 24px color-mix(in srgb, var(--shade) 22%, transparent) }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)) }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 24px }
+.dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 36px; height: 36px }
+.dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -8px var(--col) 10px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
+.dsend { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer;
+  transition: transform .15s var(--ease), filter .15s }
+.dsend:hover { filter: brightness(1.1) } .dsend:active { transform: scale(.94) }
+.dsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+/* A new chat's greeting fills the page until the first message. The quick bar has no room for it. */
+.dwelcome { order: 0; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center }
+.dwelcome .davatar { width: 104px; height: 104px; margin-bottom: 8px }
+.dwelcome h1 { margin: 0; font: 800 30px/36px var(--display); letter-spacing: -.02em }
+.dwelcome p { margin: 0 0 12px; font-size: 16px; color: var(--muted) }
+.dstarters { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 620px }
+.dstarters .dbtn { min-height: 40px; padding: 0 16px; border-radius: 999px; font-size: 14.5px }
+.dbar:has(.dwelcome) .dbody, .dbar:has(.dwelcome) .dinput .davatar { display: none }
+.dbar:not([data-mode="window"]) :is(.dwelcome, .dsend) { display: none }
+
+/* Simple, the way the app starts: only what a chat needs. Settings, Appearance shows everything again. */
+:root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .drerunof, .dcoderturn) { display: none }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { font-size: 15.5px; line-height: 24px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { font-size: 15.5px; line-height: 23px }
