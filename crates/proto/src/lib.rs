@@ -15,6 +15,7 @@ mod agents;
 mod apps;
 mod assistant;
 mod chat;
+pub mod desktop;
 mod error;
 #[cfg(feature = "https")]
 pub mod https;
