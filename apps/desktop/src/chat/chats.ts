@@ -3,7 +3,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { openInWindow } from "./chat.ts";
 import { copy } from "../ui/parts.ts";
 import { $, $$, type ChatRow, type ChatsMode, G, live, PANE, S } from "../bar/core.ts";
-import { authorName, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
+import { authorName, GROUPS_ENABLED, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
 import { hintModel } from "../bar/hints.ts";
 import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
@@ -40,7 +40,7 @@ const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned
 export function rows(sessions: SessionSummary[], groups: GroupSummary[]) {
   const all: ChatRow[] = [
     ...sessions.map(s => ({ kind: "chat" as const, id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, snippet: s.snippet })),
-    ...groups.map(g => ({ kind: "group" as const, id: g.id, title: g.name, pinned: g.pinned, updated_at: g.updated_at, typing: g.beep_typing, snippet: g.last ? `${authorName(g.last.author)}: ${g.last.text}` : "" })),
+    ...(GROUPS_ENABLED ? groups : []).map(g => ({ kind: "group" as const, id: g.id, title: g.name, pinned: g.pinned, updated_at: g.updated_at, typing: g.beep_typing, snippet: g.last ? `${authorName(g.last.author)}: ${g.last.text}` : "" })),
   ];
   return all.sort(byRecent).slice(0, 50);
 }
@@ -136,7 +136,7 @@ export function drawChats() {
   const selected = list[sel], identity = selected ? `${selected.kind}:${selected.id}` : "";
   flushSync(() => current.show({ view: "chats", props: {
     state: S.chats, error: listError, pane: PANE,
-    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ["⌘G", "new group"], ["esc", "back"]]),
+    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ...(GROUPS_ENABLED ? [["⌘G", "new group"]] : []), ["esc", "back"]]),
     search: (value: string) => { if (searchTimer) clearTimeout(searchTimer); searchTimer = setTimeout(() => { searchTimer = null; void loadChats(value.trim()); }, 180); },
     running: new Set([...live].flatMap(([id, value]) => id !== null && value.run ? [id] : [])),
     select: (index: number) => { S.chats.sel = index; }, open: openRow, action: (action: ChatAction) => void chatAction(action),

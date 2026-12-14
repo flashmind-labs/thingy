@@ -15,6 +15,9 @@ import { invoke } from "../ui/tauri.ts";
 
 // ---------- Groups ----------
 
+/// Group chats are off for now: nothing lists, opens or starts one. The views and the server side stay.
+export const GROUPS_ENABLED: boolean = false;
+
 /// A member of a group (GroupMember).
 export interface GroupMember {
   name: string;
