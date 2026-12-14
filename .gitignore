@@ -14,11 +14,8 @@ test-results*/
 .artifacts/
 /apps/desktop/playwright-report/
 /apps/desktop/dist/*.js
-/apps/desktop/dist/ghostty-vt.wasm
 /apps/desktop/src-tauri/gen/
 admin.sock
-/tests/e2e/.fleet
-/tests/e2e/.logs/
 
 # Syncthing temporaries
 .syncthing.*.tmp

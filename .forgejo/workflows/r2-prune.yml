@@ -1,4 +1,4 @@
-# Manual cleanup of the R2 release bucket: lists it, removes desktop, node and
+# Manual cleanup of the R2 release bucket: lists it, removes desktop and
 # flsh CLI versions below the given ones, then lists it again. Releases do the same for
 # their own folder after each upload.
 name: r2-prune
@@ -8,9 +8,6 @@ on:
     inputs:
       desktop:
         description: Oldest desktop version to keep
-        required: true
-      node:
-        description: Oldest node version to keep
         required: true
       cli:
         description: Oldest flsh CLI version to keep
@@ -25,7 +22,6 @@ jobs:
       CF_BUCKET: ${{ secrets.CF_BUCKET }}
       CF_ENDPOINT: ${{ secrets.CF_ENDPOINT }}
       DESKTOP: ${{ inputs.desktop }}
-      NODE: ${{ inputs.node }}
       CLI: ${{ inputs.cli }}
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +32,6 @@ jobs:
           export ACCOUNT=${account%%.*}
           python3 scripts/r2-prune.py list
           for folder in macos linux windows; do python3 scripts/r2-prune.py "beep/$folder" "$DESKTOP"; done
-          python3 scripts/r2-prune.py beep/node "$NODE"
           python3 scripts/r2-prune.py flashmind/cli "$CLI"
           echo "After:"
           python3 scripts/r2-prune.py list

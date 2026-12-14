@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Delete earlier versions from an R2 release folder, or list them.
 
-    r2-prune.py <folder> <version>    (beep/node, flashmind/cli, ...)
+    r2-prune.py <folder> <version>    (beep/macos, flashmind/cli, ...)
     r2-prune.py list
 
 Removes every object under <folder>/ whose version is below <version>:
-desktop files carry it in the name (Beep-0.6.2-x86_64.deb), node and CLI releases
+desktop files carry it in the name (Beep-0.6.2-x86_64.deb), CLI releases
 in a folder (0.4.2/SHA256SUMS). Unversioned files (latest.json, Beep-latest.dmg,
 install.sh) stay, and so do newer versions. Reads
 ACCOUNT, CF_ACCESS_KEY_ID, CF_SECRET_ACCESS_KEY and CF_BUCKET from the

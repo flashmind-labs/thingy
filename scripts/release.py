@@ -2,10 +2,9 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Bump selected apps together and publish their release tags."""
+"""Bump the desktop app and publish its release tag."""
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -41,7 +40,7 @@ class App:
     name: str
     prefix: str
     manifest: str
-    package: str | None = None
+    package: str
 
     @property
     def changelog(self) -> str:
@@ -49,35 +48,26 @@ class App:
 
     def version(self, root: Path) -> Version:
         path = root / self.manifest
-        data = tomllib.loads(path.read_text()) if self.package else json.loads(path.read_text())
-        return Version.parse(data["package"]["version"] if self.package else data["version"])
+        return Version.parse(tomllib.loads(path.read_text())["package"]["version"])
 
     def write_version(self, root: Path, version: Version):
         path = root / self.manifest
         text = path.read_text()
 
-        if self.package:
-            # Parse with tomllib, then preserve the manifest's formatting and comments.
-            self.version(root)
-            text, count = re.subn(
-                r'(?ms)(^\[package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*)"[^"]+"',
-                lambda match: f'{match[1]}"{version}"', text, count=1,
-            )
-            if count != 1:
-                raise ValueError(f"Cannot update {self.manifest}")
-        else:
-            data = json.loads(text)
-            data["version"] = str(version)
-            text = json.dumps(data, indent=2) + "\n"
+        # Parse with tomllib, then preserve the manifest's formatting and comments.
+        self.version(root)
+        text, count = re.subn(
+            r'(?ms)(^\[package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*)"[^"]+"',
+            lambda match: f'{match[1]}"{version}"', text, count=1,
+        )
+        if count != 1:
+            raise ValueError(f"Cannot update {self.manifest}")
 
         path.write_text(text)
 
 
 APPS = (
     App("desktop", "desktop", "apps/desktop/src-tauri/Cargo.toml", "beep-desktop"),
-    App("beep-node", "node", "crates/node/Cargo.toml", "beep-node"),
-    App("android", "android", "apps/desktop/src-tauri/tauri.android.conf.json"),
-    App("ios", "ios", "apps/desktop/src-tauri/tauri.ios.conf.json"),
 )
 
 
@@ -107,14 +97,12 @@ def ancestor(root: Path, before: str, after: str) -> bool:
 
 
 def select(names: list[str]) -> list[App]:
-    names = ["beep-node" if name == "node" else name for name in names]
-
     if names == ["all"]:
         return list(APPS)
     if not names or len(set(names)) != len(names):
         raise ValueError("Select at least one app, with no duplicates")
     if set(names) - {app.name for app in APPS}:
-        raise ValueError("Apps: desktop, beep-node (or node), android, ios; use all for every app")
+        raise ValueError("Apps: desktop; all means the same")
 
     return [app for app in APPS if app.name in names]
 
@@ -162,19 +150,10 @@ def refresh(root: Path, remote: str) -> list[str]:
     return urls
 
 
-def update_locks(tree: Path, apps: list[App]) -> list[str]:
-    files = []
-
-    # Resolving lockfiles may read the registry; this never publishes packages.
-    if any(app.name == "beep-node" for app in apps):
-        run(tree, "cargo", "metadata", "--format-version", "1")
-        files.append("Cargo.lock")
-
-    if any(app.package for app in apps):
-        run(tree / "apps/desktop/src-tauri", "cargo", "metadata", "--format-version", "1")
-        files.append("apps/desktop/src-tauri/Cargo.lock")
-
-    return files
+def update_locks(tree: Path) -> list[str]:
+    # Resolving the lockfile may read the registry; this never publishes packages.
+    run(tree / "apps/desktop/src-tauri", "cargo", "metadata", "--format-version", "1")
+    return ["apps/desktop/src-tauri/Cargo.lock"]
 
 
 def release(root: Path, releases: list[tuple[App, Version]], urls: list[str]):
@@ -196,7 +175,7 @@ def release(root: Path, releases: list[tuple[App, Version]], urls: list[str]):
         for app, version in releases:
             frozen += [str(path.relative_to(tree)) for path in freeze(tree / app.changelog, str(version))]
 
-        files = [app.changelog for app in apps] + frozen + [app.manifest for app in apps] + update_locks(tree, apps)
+        files = [app.changelog for app in apps] + frozen + [app.manifest for app in apps] + update_locks(tree)
         changed = set(git(tree, "diff", "--name-only").splitlines())
 
         if changed - set(files):
