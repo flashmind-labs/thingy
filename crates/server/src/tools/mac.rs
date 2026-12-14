@@ -34,6 +34,11 @@ pub(crate) const STOPPED: &str = "Not done: the user pressed Stop on their Mac, 
      stopped using it. Do not use the Mac again in this turn. Tell them briefly what was done \
      and what was left.";
 
+/// The result of the call the user allowed, which itself did nothing.
+pub(crate) const ALLOWED: &str = "The user allowed Thingy to use their Mac for this request; \
+     this step was not done yet. The screen may have changed while they answered: call \
+     mac_look, then do this step and the rest.";
+
 /// What an acting tool's description adds.
 const ACTS: &str = "The first action in a turn shows the user a card asking to let Thingy use \
      their Mac for this request; once they allow it, the turn's other actions run without \
@@ -299,20 +304,23 @@ impl Tool for MacCall {
         };
         let mac = &self.mac;
 
-        if self.kind.acts() && !mac.session.allowed() {
-            if mac.approved.as_deref() != Some(id) {
-                let approval = Approval {
-                    app: APP_NAME.to_owned(),
-                    action: ACTION.to_owned(),
-                    fields: approval_fields(mac.session.goal(), self.name(), &ctx.args),
-                };
-                return Ok(ToolResult::interrupt(
-                    id,
-                    Arc::new(ApprovalPayload { approval }),
-                ));
-            }
-
+        // The call the user allowed runs on resuming, after they answered on some screen,
+        // in a new session whose element numbers are not yet known: it only allows.
+        if self.kind.acts() && mac.approved.as_deref() == Some(id) {
             mac.session.allow();
+            return Ok(ToolResult::success(id, ALLOWED));
+        }
+
+        if self.kind.acts() && !mac.session.allowed() {
+            let approval = Approval {
+                app: APP_NAME.to_owned(),
+                action: ACTION.to_owned(),
+                fields: approval_fields(mac.session.goal(), self.name(), &ctx.args),
+            };
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
         }
 
         Ok(match self.kind {

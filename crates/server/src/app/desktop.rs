@@ -101,7 +101,7 @@ impl App {
     /// Keeps the Mac on `connection` linked until the connection closes. A key
     /// that is not linked to an account, or not the owner's on a single-user
     /// server, is refused; this never makes an account.
-    pub async fn link_desktop(&self, connection: Connection) -> Result<()> {
+    pub(crate) async fn link_desktop(&self, connection: Connection) -> Result<()> {
         let endpoint = connection.remote_id();
         let Some(user) = self.desktop_user(&endpoint).await? else {
             log::info!("desktop link refused; key={endpoint}");

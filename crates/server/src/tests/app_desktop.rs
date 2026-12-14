@@ -6,7 +6,7 @@ use crate::{
     app::ServerTools,
     protocol::desktop::{DESKTOP_ALPN, MouseButton, Permission, Target, Tree, Window},
     store::TestDb,
-    tools::mac::{self, Mac, STOPPED},
+    tools::mac::{self, ALLOWED, Mac, STOPPED},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -197,9 +197,12 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
         "{looked}"
     );
 
-    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    // The allowed call only allows: the model looks again first.
+    let allowed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(allowed.output(), ALLOWED);
+    let clicked = run(&registry, "click-2", "mac_click", json!({ "element": 0 })).await;
     assert_eq!(clicked.output(), "pressed New Note");
-    // The OK for the first action covers the rest of the turn.
+    // The OK covers the rest of the turn.
     let typed = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
     assert_eq!(typed.output(), "Done.");
     let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "cmd+s" })).await;
@@ -324,7 +327,8 @@ async fn stop_on_the_mac_ends_the_turns_use_of_it() {
         Request::Click { .. } => Reply::Stopped {},
         other => willing(other),
     });
-    let (mac, registry) = turn(connection, Some("click-1"));
+    let (mac, registry) = turn(connection, None);
+    mac.session.allow();
     assert!(
         run(&registry, "look-1", "mac_look", json!({}))
             .await
@@ -379,7 +383,8 @@ async fn bad_arguments_never_reach_the_mac() {
     let connection = within("the link", connections.recv())
         .await
         .expect("a link");
-    let (_mac, registry) = turn(connection, Some("key-1"));
+    let (mac, registry) = turn(connection, None);
+    mac.session.allow();
 
     let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "hyper+t" })).await;
     assert!(!pressed.is_success());
@@ -517,4 +522,27 @@ async fn an_unknown_key_is_refused_and_gets_no_account() {
             .expect("the store reads")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn the_allowed_call_alone_never_reaches_the_mac() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn(connection, Some("click-1"));
+    // Allowed always: the turn starts allowed, and the resumed call still only allows.
+    mac.session.allow();
+
+    let resumed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(resumed.output(), ALLOWED);
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert!(sessions.is_empty(), "{sessions:?}");
 }
