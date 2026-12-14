@@ -215,6 +215,17 @@ impl Dial {
         })
     }
 
+    /// A connection of its own to the server on `alpn`, from the same
+    /// endpoint and key as the requests: for a link beside HTTP, such as
+    /// `desktop::DESKTOP_ALPN`. The requests' connection is left alone.
+    pub(crate) async fn connect(&self, alpn: &[u8]) -> Result<Connection> {
+        let endpoint = self.endpoint().await?;
+        timeout(CONNECT_TIMEOUT, endpoint.connect(self.server.clone(), alpn))
+            .await
+            .context("connecting to the server timed out")?
+            .context("could not connect to the server")
+    }
+
     /// A new stream, on a new connection when the one held has closed.
     async fn open(&self) -> Result<(SendStream, RecvStream)> {
         let mut held = self.connection.lock().await;

@@ -4,6 +4,7 @@
 
 use crate::{
     ApiError, AppEvent, Call, Duplex, Platform, Stream,
+    desktop::DESKTOP_ALPN,
     dial::{Dial, Payload, Reply, ServerAddress},
     http::{
         self, CONTENT_TYPE, ERR, EVENTS_PATH, HEARTBEAT, OK, PLATFORM_HEADER, REFUSED_HEADER,
@@ -12,8 +13,8 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{Bytes, BytesMut};
-use futures::{StreamExt, TryStreamExt, stream::BoxStream};
-use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
+use futures::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream::BoxStream};
+use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, endpoint::Connection};
 use reqwest::{
     Body, Method, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE as CONTENT_TYPE_HEADER, HeaderMap, HeaderValue},
@@ -135,6 +136,22 @@ impl Client {
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    /// A new connection for the desktop link (`desktop`), from the same
+    /// endpoint and key as the requests, or `None` for a server reached by
+    /// URL, which has no desktop link.
+    ///
+    /// Boxed, as `Dial::send` is, so a caller's future does not carry
+    /// iroh's types.
+    pub fn desktop_link(&self) -> BoxFuture<'_, Result<Option<Connection>>> {
+        async move {
+            match &self.transport {
+                Transport::Http { .. } => Ok(None),
+                Transport::Iroh(dial) => dial.connect(DESKTOP_ALPN).await.map(Some),
+            }
+        }
+        .boxed()
     }
 
     /// The server's key and whether it has hosted sign-in. Asks once; makes
