@@ -10,7 +10,7 @@ pub(crate) use guard::{
     guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
 };
 pub(crate) use records::{describe_call, field_label, is_id, read_back, shorten};
-use records::{fields, parse_output, records, warning};
+use records::{fields, moves_mail, parse_output, records, warning};
 
 use crate::{
     apps::{
@@ -35,12 +35,23 @@ const MAX_VALUE_CHARS: usize = 600;
 pub(crate) enum Acts {
     Never,
     Always,
+    /// Only when it files mail elsewhere, which can bin or archive it. Flags and labels are free.
+    WhenMoving,
 }
 
 impl Acts {
-    /// Whether a call of the tool acts, and so falls under the rules.
+    /// Whether a call with `args` acts, and so asks under ask first.
+    fn on(self, args: &Value) -> bool {
+        match self {
+            Acts::Never => false,
+            Acts::Always => true,
+            Acts::WhenMoving => moves_mail(args),
+        }
+    }
+
+    /// Whether some call of the tool can act, and so falls under the rules.
     fn can_act(self) -> bool {
-        self == Acts::Always
+        self != Acts::Never
     }
 }
 
@@ -226,10 +237,10 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
     Some((ToolApp::Catalog(&PROJECT_APP), picked.acts))
 }
 
-/// The catalog app of `tool` and whether a call of it acts, for calls outside a session.
-pub(crate) fn call_acts(tool: &str, _args: &Value) -> Option<(&'static CatalogApp, bool)> {
+/// The catalog app of `tool` and whether a call with `args` acts, for calls outside a session.
+pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
     match lookup(tool)? {
-        (ToolApp::Catalog(app), acts) => Some((app, acts.can_act())),
+        (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
         (ToolApp::Added(_) | ToolApp::Media, _) => None,
     }
 }

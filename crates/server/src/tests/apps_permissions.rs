@@ -26,7 +26,7 @@ fn tools_are_classified_by_app() {
     assert_eq!((app.as_ref(), acts), ("gmail", Acts::Always));
     assert_eq!(lookup("GMAIL_FETCH_EMAILS").unwrap().1, Acts::Never);
     let (app, acts) = lookup("FASTMAIL_UPDATE_EMAIL").unwrap();
-    assert_eq!((app.as_ref(), acts), ("fastmail", Acts::Always));
+    assert_eq!((app.as_ref(), acts), ("fastmail", Acts::WhenMoving));
     assert!(lookup("open_maps").is_none());
     // A tool of a server the user added always asks.
     let (app, acts) = lookup("MCP_MY-NOTES_SEARCH_PAGES").unwrap();
@@ -464,6 +464,8 @@ fn actions_are_the_calls_that_acted_and_went_through() {
 /// A new tool has to be added here, so its class is a decision and not a default.
 const READS: Acts = Acts::Never;
 const WRITES: Acts = Acts::Always;
+/// Mail tools that ask when they move mail and run when they only flag or label it.
+const MOVING: Acts = Acts::WhenMoving;
 const CLASSES: &[(&str, Acts)] = &[
     ("GMAIL_FETCH_EMAILS", READS),
     ("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", READS),
@@ -472,7 +474,7 @@ const CLASSES: &[(&str, Acts)] = &[
     ("GMAIL_SEND_EMAIL", WRITES),
     ("GMAIL_REPLY_TO_THREAD", WRITES),
     ("GMAIL_MOVE_TO_TRASH", WRITES),
-    ("GMAIL_BATCH_MODIFY_MESSAGES", WRITES),
+    ("GMAIL_BATCH_MODIFY_MESSAGES", MOVING),
     ("GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS", READS),
     ("GOOGLECALENDAR_FREE_BUSY_QUERY", READS),
     ("GOOGLECALENDAR_CREATE_EVENT", WRITES),
@@ -544,7 +546,7 @@ const CLASSES: &[(&str, Acts)] = &[
     ("FASTMAIL_DRAFT_EMAIL", READS),
     ("FASTMAIL_UPLOAD_ATTACHMENT", READS),
     ("FASTMAIL_SEND_EMAIL", WRITES),
-    ("FASTMAIL_UPDATE_EMAIL", WRITES),
+    ("FASTMAIL_UPDATE_EMAIL", MOVING),
     ("FASTMAIL_ARCHIVE_EMAIL", WRITES),
     ("FASTMAIL_DELETE_EMAIL", WRITES),
     ("FASTMAIL_CREATE_EVENT", WRITES),
@@ -581,6 +583,16 @@ fn every_tool() -> Vec<String> {
 
 /// What the guard does with one call of `tool` under `rules`: `None` when the turn does not get the tool.
 async fn decide(tool: &'static str, rules: Rules, approved: Option<&str>) -> Option<&'static str> {
+    decide_with(tool, json!({}), rules, approved).await
+}
+
+/// [`decide`] for a call with `args`.
+async fn decide_with(
+    tool: &'static str,
+    args: Value,
+    rules: Rules,
+    approved: Option<&str>,
+) -> Option<&'static str> {
     let token = tokio_util::sync::CancellationToken::new();
     let guarded = guard(
         vec![Arc::new(Named(tool))],
@@ -591,7 +603,7 @@ async fn decide(tool: &'static str, rules: Rules, approved: Option<&str>) -> Opt
     );
     let result = guarded
         .first()?
-        .execute(ToolContext::new("call", json!({}), None, &token))
+        .execute(ToolContext::new("call", args, None, &token))
         .await
         .unwrap();
 
@@ -644,17 +656,14 @@ fn a_tool_named_for_a_write_is_a_write() {
         let named_for_write = tool.split('_').any(|word| VERBS.contains(&word));
 
         if named_for_write {
-            assert_eq!(
-                lookup(&tool).unwrap().1,
-                WRITES,
-                "{tool} reads by name only"
-            );
+            assert_ne!(lookup(&tool).unwrap().1, READS, "{tool} reads by name only");
         }
     }
 }
 
 #[tokio::test]
 async fn by_default_reads_run_and_writes_ask() {
+    // A call with no arguments moves nothing, so a tool that asks only on a move runs.
     for &(tool, acts) in CLASSES {
         let expected = if acts == WRITES { "asks" } else { "runs" };
         assert_eq!(
@@ -817,13 +826,6 @@ async fn the_level_and_the_users_yes_decide_a_write() {
             approved: None,
             expected: Some("runs"),
         },
-        Case {
-            name: "Fastmail flags ask like moves",
-            tool: "FASTMAIL_UPDATE_EMAIL",
-            rules: Rules::default(),
-            approved: None,
-            expected: Some("asks"),
-        },
     ];
 
     for case in cases {
@@ -849,6 +851,232 @@ async fn the_level_and_the_users_yes_decide_a_write() {
         decide("FASTMAIL_SEND_EMAIL", rules, None).await,
         Some("asks")
     );
+}
+
+#[tokio::test]
+async fn mail_flags_and_labels_run_and_moves_ask() {
+    const FASTMAIL: &str = "FASTMAIL_UPDATE_EMAIL";
+    const GMAIL: &str = "GMAIL_BATCH_MODIFY_MESSAGES";
+    const OUTLOOK: &str = "OUTLOOK_MOVE_MESSAGE";
+    let cases = [
+        (FASTMAIL, json!({"ids": ["M1"], "isRead": true}), "runs"),
+        (FASTMAIL, json!({"ids": ["M1"], "isRead": false}), "runs"),
+        (FASTMAIL, json!({"ids": ["M1"], "isFlagged": true}), "runs"),
+        (
+            FASTMAIL,
+            json!({"ids": ["M1"], "keywords": {"receipt": true}}),
+            "runs",
+        ),
+        (
+            FASTMAIL,
+            json!({"ids": ["M1"], "isRead": true, "folder": null}),
+            "runs",
+        ),
+        (
+            FASTMAIL,
+            json!({"ids": ["M1"], "folder": "Receipts"}),
+            "asks",
+        ),
+        (FASTMAIL, json!({"ids": ["M1"], "folder": "Trash"}), "asks"),
+        (FASTMAIL, json!({"ids": ["M1"], "folder": "Junk"}), "asks"),
+        // A move asks even when the same call also flags.
+        (
+            FASTMAIL,
+            json!({"ids": ["M1"], "isRead": true, "folder": "Archive"}),
+            "asks",
+        ),
+        // Arguments Beep cannot read are taken to move.
+        (FASTMAIL, json!("folder=Trash"), "asks"),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "removeLabelIds": ["UNREAD"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["STARRED"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["Label_12"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["INBOX"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            "asks",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["SPAM"]}),
+            "asks",
+        ),
+        // Taking the inbox label off archives.
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "removeLabelIds": ["INBOX"]}),
+            "asks",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["Label_12"], "removeLabelIds": ["UNREAD", "INBOX"]}),
+            "asks",
+        ),
+        (
+            "gmail_batch_modify_messages",
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            "asks",
+        ),
+        // Outlook's only mail change is a move.
+        (
+            OUTLOOK,
+            json!({"message_id": "m1", "destination_id": "archive"}),
+            "asks",
+        ),
+        (
+            OUTLOOK,
+            json!({"message_id": "m1", "destination_id": "deleteditems"}),
+            "asks",
+        ),
+    ];
+
+    for (tool, args, expected) in cases {
+        assert_eq!(
+            decide_with(tool, args.clone(), Rules::default(), None).await,
+            Some(expected),
+            "{tool} {args}"
+        );
+        // A group's call and the actions log follow the same line.
+        let acts = call_acts(tool, &args).unwrap().1;
+        assert_eq!(acts, expected == "asks", "{tool} {args}");
+    }
+
+    // Tools that delete, archive or send ask whatever the arguments.
+    for tool in [
+        "FASTMAIL_ARCHIVE_EMAIL",
+        "FASTMAIL_DELETE_EMAIL",
+        "FASTMAIL_SEND_EMAIL",
+        "GMAIL_MOVE_TO_TRASH",
+        "GMAIL_SEND_EMAIL",
+        "GMAIL_REPLY_TO_THREAD",
+        "OUTLOOK_SEND_EMAIL",
+        "OUTLOOK_REPLY_EMAIL",
+    ] {
+        let flag = json!({"ids": ["M1"], "isRead": true});
+        assert_eq!(
+            decide_with(tool, flag, Rules::default(), None).await,
+            Some("asks"),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
+    const FASTMAIL: &str = "FASTMAIL_UPDATE_EMAIL";
+    const GMAIL: &str = "GMAIL_BATCH_MODIFY_MESSAGES";
+    let flag = json!({"ids": ["M1"], "isRead": true});
+    let moved = json!({"ids": ["M1"], "folder": "Trash"});
+    let ask = PermissionLevel::Ask {};
+
+    // A flag change runs without a card, so it has no "always allow" to give: the move still asks.
+    let token = tokio_util::sync::CancellationToken::new();
+    let guarded = guard(
+        vec![Arc::new(Named(FASTMAIL))],
+        Rules::default(),
+        Approved(None),
+        &HashSet::new(),
+        None,
+    );
+
+    for (args, asks) in [(&flag, false), (&moved, true), (&flag, false)] {
+        let result = guarded[0]
+            .execute(ToolContext::new("call", args.clone(), None, &token))
+            .await
+            .unwrap();
+        assert_eq!(result.is_interrupt(), asks, "{args}");
+    }
+
+    // The user's yes to one flag call is not a yes to a move.
+    assert_eq!(
+        decide_with(FASTMAIL, moved.clone(), Rules::default(), Some("other")).await,
+        Some("asks")
+    );
+    assert_eq!(
+        decide_with(FASTMAIL, moved.clone(), Rules::default(), Some("call")).await,
+        Some("runs")
+    );
+
+    // "Always allow" on the move lets moves run, and only that tool's.
+    let always = level_of("fastmail", ask, &[FASTMAIL]);
+    assert_eq!(
+        decide_with(FASTMAIL, moved.clone(), always.clone(), None).await,
+        Some("runs")
+    );
+    assert_eq!(
+        decide("FASTMAIL_DELETE_EMAIL", always, None).await,
+        Some("asks")
+    );
+    let other = level_of("fastmail", ask, &["FASTMAIL_ARCHIVE_EMAIL"]);
+    assert_eq!(
+        decide_with(FASTMAIL, moved.clone(), other, None).await,
+        Some("asks")
+    );
+    let gmail = level_of("gmail", ask, &[GMAIL]);
+    assert_eq!(
+        decide_with(FASTMAIL, moved.clone(), gmail, None).await,
+        Some("asks")
+    );
+
+    // The move can be allowed always from the app's page, and its card still warns of the bin.
+    let fastmail = catalog_app("fastmail").unwrap();
+    let actions = app_permissions(fastmail, &Rules::default()).actions;
+    assert!(actions.iter().any(|action| action.tool == FASTMAIL));
+    let (app, _) = lookup(FASTMAIL).unwrap();
+    let card = approval_for(&app, FASTMAIL, &moved);
+    assert_eq!(card.fields[0].label, "Warning");
+
+    // Read only takes the tool away, flags included, and an untrusted turn never gets it.
+    let read_only = level_of("fastmail", PermissionLevel::ReadOnly {}, &[]);
+    assert_eq!(
+        decide_with(FASTMAIL, flag.clone(), read_only, None).await,
+        None
+    );
+    assert!(read_tools_only(vec![Arc::new(Named(GMAIL))], &HashSet::new()).is_empty());
+
+    // Composio tagging Gmail's label tool as destructive does not make a label change ask.
+    let hinted = HashSet::from([ToolSlug::new(GMAIL)]);
+    assert_eq!(classify(GMAIL, &hinted).unwrap().1, MOVING);
+    let guarded = guard(
+        vec![Arc::new(Named(GMAIL))],
+        Rules::default(),
+        Approved(None),
+        &hinted,
+        None,
+    );
+
+    for (args, asks) in [
+        (
+            json!({"messageIds": ["m1"], "removeLabelIds": ["UNREAD"]}),
+            false,
+        ),
+        (
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            true,
+        ),
+    ] {
+        let result = guarded[0]
+            .execute(ToolContext::new("call", args.clone(), None, &token))
+            .await
+            .unwrap();
+        assert_eq!(result.is_interrupt(), asks, "{args}");
+    }
 }
 
 #[test]
@@ -924,7 +1152,7 @@ fn a_card_warns_when_the_call_sends_or_deletes() {
 
     // Every tool a warning names is one that asks, so a renamed slug fails here.
     for tool in SENDS.iter().chain(DELETES).chain(MOVES) {
-        assert_eq!(lookup(tool).unwrap().1, WRITES, "{tool}");
+        assert_ne!(lookup(tool).unwrap().1, READS, "{tool}");
         assert!(CLASSES.iter().any(|(known, _)| known == tool), "{tool}");
     }
 }
@@ -935,7 +1163,13 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
     let args = json!({"messageIds": ids, "addLabelIds": ["TRASH"]});
     // One call names all forty, so the user answers once.
     assert_eq!(
-        decide("GMAIL_BATCH_MODIFY_MESSAGES", Rules::default(), None).await,
+        decide_with(
+            "GMAIL_BATCH_MODIFY_MESSAGES",
+            args.clone(),
+            Rules::default(),
+            None
+        )
+        .await,
         Some("asks")
     );
     let mut conversation = Conversation::new();

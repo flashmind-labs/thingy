@@ -47,6 +47,16 @@ pub(super) const fn act(slug: &'static str) -> PickedTool {
     }
 }
 
+/// A mail tool that asks only when it files mail elsewhere; Composio's tags do not make its
+/// flag and label changes ask.
+pub(super) const fn act_when_moving(slug: &'static str) -> PickedTool {
+    PickedTool {
+        slug,
+        acts: Acts::WhenMoving,
+        over_hints: true,
+    }
+}
+
 pub(super) const fn composio(
     slug: &'static str,
     name: &'static str,
@@ -75,7 +85,7 @@ pub(crate) const CATALOG: &[CatalogApp] = &[
             act("GMAIL_SEND_EMAIL"),
             act("GMAIL_REPLY_TO_THREAD"),
             act("GMAIL_MOVE_TO_TRASH"),
-            act("GMAIL_BATCH_MODIFY_MESSAGES"),
+            act_when_moving("GMAIL_BATCH_MODIFY_MESSAGES"),
             read("GMAIL_SEARCH_PEOPLE"),
         ],
     ),

@@ -76,6 +76,27 @@ pub(super) fn warning(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Ap
     })
 }
 
+/// Whether a change to mail files it elsewhere, rather than only flagging or labelling it:
+/// Fastmail's `folder`, a bin or junk label, or taking Gmail's `INBOX` label off, which archives.
+/// Arguments it cannot read count as a move.
+pub(super) fn moves_mail(args: &Value) -> bool {
+    let Some(named) = args.as_object() else {
+        return true;
+    };
+    let to_folder = named.get("folder").is_some_and(|folder| !folder.is_null());
+    let archives = named.iter().any(|(key, value)| {
+        key.to_lowercase().contains("remove")
+            && value.as_array().is_some_and(|labels| {
+                labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|label| label.trim().eq_ignore_ascii_case("INBOX"))
+            })
+    });
+
+    to_folder || archives || names_bin(args)
+}
+
 /// Whether a text argument, or an item of a list, names a bin or junk folder.
 fn names_bin(args: &Value) -> bool {
     const BINS: &[&str] = &[

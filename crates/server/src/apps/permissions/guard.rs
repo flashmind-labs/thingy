@@ -80,7 +80,8 @@ pub(crate) fn guard(
     tools
         .into_iter()
         .filter_map(|tool| {
-            let Some((app, _)) = classify(tool.name(), hinted).filter(|(_, acts)| acts.can_act())
+            let Some((app, acts)) =
+                classify(tool.name(), hinted).filter(|(_, acts)| acts.can_act())
             else {
                 return Some(tool);
             };
@@ -92,7 +93,8 @@ pub(crate) fn guard(
 
             let slug = ToolSlug::new(tool.name());
             // The model only drafts in a send tool when it knows the user sees the call first.
-            let description = if level == (PermissionLevel::Ask {})
+            let description = if acts == Acts::Always
+                && level == (PermissionLevel::Ask {})
                 && !shared.rules.allows(app.as_ref(), slug.as_ref())
             {
                 format!("{} {ASKS_FIRST}", tool.description())
@@ -104,6 +106,7 @@ pub(crate) fn guard(
                 description,
                 tool,
                 app,
+                acts,
                 shared: shared.clone(),
             }) as Arc<dyn Tool>)
         })
@@ -145,6 +148,7 @@ pub(super) struct Guarded {
     slug: ToolSlug,
     description: String,
     app: ToolApp,
+    acts: Acts,
     shared: Arc<Shared>,
 }
 
@@ -289,6 +293,11 @@ impl Tool for Guarded {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        // A flag or label change on mail is not a call that asks.
+        if !self.acts.on(&ctx.args) {
+            return self.tool.execute(ctx).await;
+        }
+
         match check(&self.shared.rules, &self.app, self.slug.as_ref(), &ctx.args) {
             Check::Run => self.tool.execute(ctx).await,
             Check::Refuse(reason) => Ok(ToolResult::success(ctx.tool_call_id, reason)),
