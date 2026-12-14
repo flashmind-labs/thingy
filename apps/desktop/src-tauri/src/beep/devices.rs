@@ -1,24 +1,19 @@
-//! The devices: the desktops of the mesh, which any of them adds and removes,
-//! and the phones the server links. Starting an account here, joining
-//! another by its code and showing a code a phone joins with are the
-//! server's.
+//! The devices the server links to the account: starting an account here,
+//! joining another by its code and showing a code a phone joins with.
 
 use crate::{
     beep::state::LinkState,
     beep::{Beep, Service, qr_svg},
     error::{DesktopError, Result},
-    fleet::Fleet,
 };
-use beep_mesh::machine::Device;
 use beep_proto::{
     DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
     LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
     link::{format_join_code, join_code},
 };
-use iroh::EndpointId;
 use serde::Serialize;
-use std::{sync::Arc, time::SystemTime};
-use tauri::{AppHandle, State};
+use std::time::SystemTime;
+use tauri::AppHandle;
 
 /// A join code for a phone to scan or type.
 #[derive(Serialize)]
@@ -105,55 +100,29 @@ pub struct Devices {
     server: ServerReach,
 }
 
-/// The desktops of the mesh, then the phones the server links, when there
-/// is a server.
+/// The devices the server links, when there is a server.
 #[tauri::command]
-pub async fn list_devices(beep: Service<'_>, fleet: State<'_, Arc<Fleet>>) -> Result<Devices> {
-    let mut devices: Vec<DeviceView> = fleet
-        .mesh()
-        .map(|mesh| mesh.inventory())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|device| {
-            let (status, phone) = match device {
-                Device::Node(_) => return None,
-                Device::Phone(status) => (status, true),
-                Device::Desktop(status) => (status, false),
-            };
-            let info = DeviceInfo {
-                this_device: status.device.id == fleet.id(),
-                id: status.device.id.to_string(),
-                name: status.device.name,
-                primary: true,
-            };
-            Some(if phone {
-                DeviceView::Phone(info)
-            } else {
-                DeviceView::Desktop(info)
-            })
-        })
-        .collect();
-    let mut server = ServerReach::None;
-
-    if beep.has_server() {
-        match beep.call(ListDevices {}).await {
-            Ok(linked) => {
-                server = ServerReach::Answered;
-                devices.extend(
-                    linked
-                        .into_iter()
-                        .filter(|device| device.kind == AccountDeviceKind::Phone {})
-                        .map(DeviceView::from),
-                );
-            }
-            Err(e) => {
-                server = ServerReach::Unreachable;
-                log::debug!("the server's devices are not listed: {e}");
-            }
-        }
+pub async fn list_devices(beep: Service<'_>) -> Result<Devices> {
+    if !beep.has_server() {
+        return Ok(Devices {
+            devices: Vec::new(),
+            server: ServerReach::None,
+        });
     }
 
-    Ok(Devices { devices, server })
+    Ok(match beep.call(ListDevices {}).await {
+        Ok(linked) => Devices {
+            devices: linked.into_iter().map(DeviceView::from).collect(),
+            server: ServerReach::Answered,
+        },
+        Err(e) => {
+            log::debug!("the server's devices are not listed: {e}");
+            Devices {
+                devices: Vec::new(),
+                server: ServerReach::Unreachable,
+            }
+        }
+    })
 }
 
 /// A code that moves the phone that scans it, with its chats, into this
@@ -177,19 +146,9 @@ pub async fn invite_phone(beep: Service<'_>) -> Result<PhoneInvite> {
     })
 }
 
-/// Removes a desktop from the mesh, or unlinks a phone from the server.
+/// Unlinks a device from the account.
 #[tauri::command]
-pub async fn remove_device(
-    beep: Service<'_>,
-    fleet: State<'_, Arc<Fleet>>,
-    id: String,
-) -> Result<()> {
-    if let Ok(device) = id.parse::<EndpointId>()
-        && fleet.machines().iter().any(|m| m.device.id == device)
-    {
-        return fleet.remove(device).await;
-    }
-
+pub async fn remove_device(beep: Service<'_>, id: String) -> Result<()> {
     beep.call(RemoveDevice { id }).await
 }
 

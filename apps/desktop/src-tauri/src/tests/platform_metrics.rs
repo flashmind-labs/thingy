@@ -4,14 +4,14 @@ use super::*;
 fn rejects_unbounded_labels_and_invalid_durations() {
     let mut sample = Timing {
         kind: "page".into(),
-        name: "agent".into(),
+        name: "chat".into(),
         outcome: "ok".into(),
         ms: 25.0,
     };
-    assert_eq!(labels(&sample), Some(("page_mount_painted", "agent", "ok")));
+    assert_eq!(labels(&sample), Some(("page_mount_painted", "chat", "ok")));
     sample.name = "a private page argument".into();
     assert_eq!(labels(&sample), None);
-    sample.name = "agent".into();
+    sample.name = "chat".into();
     sample.ms = f64::NAN;
     assert_eq!(labels(&sample), None);
     sample.ms = 600_001.0;
@@ -31,9 +31,9 @@ fn merges_ui_batches_into_the_metrics() {
         "histograms": [
             { "kind": "interaction", "view": "session", "input": "key",
               "counts": [3, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0], "sum_ms": 1700.0, "max_ms": 900.0 },
-            { "kind": "long_task", "view": "home", "input": null,
+            { "kind": "long_task", "view": "list", "input": null,
               "counts": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "sum_ms": 7250.0, "max_ms": 7000.0 },
-            { "kind": "open", "view": "diff", "input": "key",
+            { "kind": "open", "view": "settings", "input": "key",
               "counts": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "sum_ms": 10.0, "max_ms": 10.0 },
         ],
         "shown_ms": [{ "view": "session", "ms": 59_500.4 }],
@@ -65,7 +65,7 @@ fn merges_ui_batches_into_the_metrics() {
             .ends_with(" 2")
     );
     assert!(
-        line(r#"beep_desktop_ui_slow_total{window="main",kind="long_task",view="home"}"#)
+        line(r#"beep_desktop_ui_slow_total{window="main",kind="long_task",view="list"}"#)
             .ends_with(" 2")
     );
     assert!(
@@ -80,7 +80,7 @@ fn merges_ui_batches_into_the_metrics() {
     );
     assert!(line(r#"beep_desktop_ui_observed{window="main",entry="longtask"}"#).ends_with(" 0"));
     // An open time cannot carry an input type.
-    assert!(!text.contains(r#"view="diff""#));
+    assert!(!text.contains(r#"view="settings""#));
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn rejects_ui_labels_outside_the_fixed_sets() {
 
     let mut histogram = UiHistogram {
         kind: UiKind::Open,
-        view: UiView::Home,
+        view: UiView::List,
         input: None,
         counts: vec![0; 11],
         sum_ms: f64::NAN,
@@ -108,19 +108,19 @@ fn rejects_ui_labels_outside_the_fixed_sets() {
 }
 
 #[test]
-fn a_phone_writes_its_merged_ui_metrics_as_snapshots() {
+fn merged_ui_metrics_are_written_as_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-    let phone = PhoneMetrics::new(recorder.handle(), dir.path()).unwrap();
+    let kept = Metrics::new(recorder.handle(), dir.path()).unwrap();
     let batch = ui_batch(serde_json::json!({
-        "window": "phone",
-        "histograms": [{ "kind": "interaction", "view": "home", "input": "pointer",
+        "window": "main",
+        "histograms": [{ "kind": "interaction", "view": "list", "input": "pointer",
             "counts": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "sum_ms": 8.0, "max_ms": 8.0 }],
         "shown_ms": [], "hidden_ms": 0.0, "slow": [], "supported": [], "overhead_ms": 0.0,
     }));
 
     metrics::with_local_recorder(&recorder, || record_ui(&batch));
-    write_snapshot(&phone.handle, &phone.file).unwrap();
+    write_snapshot(&kept.handle, &kept.file).unwrap();
 
     let file = std::fs::read_dir(dir.path())
         .unwrap()
@@ -130,6 +130,6 @@ fn a_phone_writes_its_merged_ui_metrics_as_snapshots() {
         .path();
     let text = std::fs::read_to_string(file).unwrap();
     assert!(text.starts_with("# snapshot unix_seconds="));
-    assert!(text.contains(r#"beep_desktop_ui_seconds_count{window="phone",kind="interaction",view="home",input="pointer"} 1"#));
+    assert!(text.contains(r#"beep_desktop_ui_seconds_count{window="main",kind="interaction",view="list",input="pointer"} 1"#));
     assert!(text.ends_with("# end snapshot\n"));
 }

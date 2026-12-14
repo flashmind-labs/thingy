@@ -9,64 +9,7 @@ fn mermaid_waits_for_its_closing_fence() {
     }
 }
 
-#[test]
-fn untrusted_markdown_shows_raw_html_as_text() {
-    let html = super::untrusted_html(
-        "**hi** <script>alert(1)</script>\n\n![x](https://example.com/t.png) <img src=x onerror=alert(1)>",
-    );
-    assert!(html.contains("<strong>hi</strong>"), "{html}");
-    assert!(html.contains("&lt;script&gt;"), "{html}");
-    assert!(!html.contains("<img"), "{html}");
-}
-
 use super::*;
-
-#[test]
-fn user_message_preserves_line_breaks_and_code() {
-    let html = user_html("{thought}\n{tools collapsed}\n`inline`\n\n```text\nfirst\nsecond\n```");
-    assert!(
-        html.contains("{thought}<br>\n{tools collapsed}<br>\n<code>inline</code>"),
-        "{html}"
-    );
-    assert!(html.contains("first\nsecond\n</code>"), "{html}");
-}
-
-#[test]
-fn a_users_message_is_markdown_with_raw_html_as_text() {
-    let html = user_html(
-        "# Review on ~/app\n\n### src/a.rs:3\n\nUse `limit` <script>x()</script> ![t](https://example.com/t.png)\n\nSee https://example.com/1",
-    );
-    assert!(html.contains("<h1>Review on ~/app</h1>"), "{html}");
-    assert!(html.contains("<h3>src/a.rs:3</h3>"), "{html}");
-    assert!(html.contains("<code>limit</code>"), "{html}");
-    assert!(html.contains("&lt;script&gt;"), "{html}");
-    assert!(
-        !html.contains("<script") && !html.contains("<img"),
-        "{html}"
-    );
-    assert!(
-        html.contains(r#"<a href="https://example.com/1""#),
-        "{html}"
-    );
-}
-
-#[test]
-fn a_pasted_block_folds_and_stays_text() {
-    let html = user_html(
-        "look at this\n<pasted_content id=\"1\">\n# not a heading\n<b>x</b>\n</pasted_content id=\"1\">\nand *this*\u{E001}0\u{E001}",
-    );
-    assert!(
-            html.contains(r#"<details class="paste" data-paste="0"><summary>Pasted text · 2 lines</summary><pre># not a heading"#),
-            "{html}"
-        );
-    assert!(
-        html.contains("&lt;b&gt;x&lt;/b&gt;</pre></details>"),
-        "{html}"
-    );
-    assert!(html.contains("<em>this</em>"), "{html}");
-    assert_eq!(html.matches("<details").count(), 1, "{html}");
-    assert!(!html.contains('\u{E001}'), "{html}");
-}
 
 #[test]
 fn renders_markdown_and_drops_scripts() {
@@ -109,12 +52,8 @@ fn links_an_address_in_inline_code() {
     let url = "http://[2001:db8::1]:8791/desktop/index.html#board";
     let linked = format!(r#"<a href="{url}" rel="noopener noreferrer"><code>{url}</code></a>"#);
 
-    for html in [
-        to_html(&format!("Open `{url}`.")),
-        user_html(&format!("Open `{url}`.")),
-    ] {
-        assert!(html.contains(&linked), "{html}");
-    }
+    let html = to_html(&format!("Open `{url}`."));
+    assert!(html.contains(&linked), "{html}");
 
     // A code block that holds one address, and nothing else, links it too.
     for block in [format!("```\n{url}\n```"), format!("```text\n{url}\n```")] {

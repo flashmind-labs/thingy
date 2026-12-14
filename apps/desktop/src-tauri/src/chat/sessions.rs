@@ -4,8 +4,7 @@
 use crate::{
     beep::{BarEvent, DataImage, FileUpload, Pick, Sent, Service, Turn, chat_id},
     center::{self, Chat, Shown},
-    error::{DesktopError, Result},
-    projects::unknown_op,
+    error::{DesktopError, Result, unknown_op},
 };
 use beep_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
@@ -29,7 +28,6 @@ pub async fn send_prompt(
         message,
         images,
         files,
-        research: false,
         voice: None,
         spoken: false,
     };

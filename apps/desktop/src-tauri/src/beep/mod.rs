@@ -12,7 +12,7 @@ pub(crate) mod state;
 pub(crate) mod sync;
 
 pub use crate::chat::history::Turn;
-pub use client::{AsyncMutex, Beep, Notices};
+pub use client::{Beep, Notices};
 pub use link::{LinkView, qr_svg};
 pub use run::{
     Asking, BarEvent, DataImage, Decision, Field, FileUpload, Pick, RunNews, Sent, chat_id,
@@ -27,11 +27,6 @@ use tauri::State;
 /// gives (`Status::server`). The code stays, and so do the key and the saved link: turning it on
 /// brings the account back. This is the one place that decides it.
 pub(crate) const SERVER_ENABLED: bool = true;
-
-/// Whether the app is the assistant alone. On, the window opens on the chat and leaves the
-/// coding pages (projects, agents, machines, terminals, review and research) out of its
-/// navigation (`Status::assistant_only`). Their code stays.
-pub(crate) const ASSISTANT_ONLY: bool = true;
 
 /// The connection, as a command takes it.
 pub type Service<'a> = State<'a, Arc<Beep>>;

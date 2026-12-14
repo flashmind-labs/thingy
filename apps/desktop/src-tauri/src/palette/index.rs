@@ -2,11 +2,11 @@
 //! lowercase texts it is found by, group by group. `palette-rank.ts` ranks
 //! it. Entry points: `build_index` and the `center_find_text` command.
 
-use super::{
-    lists::PaletteLists,
-    projects::{project_entries, session_entries},
+use super::lists::PaletteLists;
+use crate::{
+    beep::Service,
+    error::{Result, section},
 };
-use crate::{agents::sessions::SessionRow, beep::Service, center::section, error::Result};
 use beep_proto::{Session, SessionMatch};
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -20,14 +20,12 @@ const MIN_TEXT_QUERY: usize = 2;
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum PaletteAction {
     NewChat,
-    Home,
     AllChats,
     Memories,
     Routines,
     Skills,
     Apps,
     Settings,
-    CodingAgents,
 }
 
 impl PaletteAction {
@@ -47,14 +45,12 @@ impl PaletteAction {
     fn title(self) -> &'static str {
         match self {
             Self::NewChat => "New chat",
-            Self::Home => "Home",
             Self::AllChats => "All chats",
             Self::Memories => "Memories",
             Self::Routines => "Routines",
             Self::Skills => "Skills",
             Self::Apps => "Apps",
             Self::Settings => "Settings",
-            Self::CodingAgents => "Coding agents",
         }
     }
 }
@@ -65,22 +61,9 @@ impl PaletteAction {
 pub(crate) enum HitKind {
     Action,
     Setting,
-    /// Pull requests, under "Projects and code".
-    Code,
-    /// Branches with work, also under "Projects and code". The id is the
-    /// project and the branch, split by a space.
-    Branch,
-    Project,
-    /// A project on the board that is not imported. The id is its chat.
-    ProjectChat,
-    /// A folder coding agents worked in, not imported. The id is its name.
-    Folder,
-    /// A coding agent's session, under "Coding agents".
-    AgentSession,
     Chat,
     Memory,
     Routine,
-    Machine,
 }
 
 /// A section of the Settings sheet, by the id the sheet's nav goes to.
@@ -90,20 +73,13 @@ enum SettingsSection {
     Devices,
     Models,
     Apps,
-    Mac,
-    Machines,
-    Agents,
-    Creds,
     General,
 }
 
 impl SettingsSection {
     /// Whether the page is only there with a subscription.
     fn needs_subscription(self) -> bool {
-        matches!(
-            self,
-            Self::Devices | Self::Models | Self::Apps | Self::Mac | Self::Agents
-        )
+        matches!(self, Self::Devices | Self::Models | Self::Apps)
     }
 
     fn title(self) -> &'static str {
@@ -111,10 +87,6 @@ impl SettingsSection {
             Self::Devices => "Account",
             Self::Models => "Models",
             Self::Apps => "Apps",
-            Self::Mac => "This Mac",
-            Self::Machines => "Machines",
-            Self::Agents => "Agent accounts",
-            Self::Creds => "Credentials",
             Self::General => "General",
         }
     }
@@ -132,13 +104,6 @@ fn settings() -> impl Iterator<Item = (String, SettingsSection)> {
         ("Thinking", Models),
         ("Auto thinking", Models),
         ("Apps", Apps),
-        ("Let Beep use this Mac", Mac),
-        ("Machines", Machines),
-        ("Agent accounts", Agents),
-        ("Claude Code token", Agents),
-        ("Codex sign-in", Agents),
-        ("GitHub token", Creds),
-        ("Forgejo or Gitea token", Creds),
         ("Launch at login", General),
         ("Voice notes", General),
         ("When I stop talking", General),
@@ -155,14 +120,8 @@ pub(crate) struct Entry {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) detail: String,
-    /// A matching prompt, apart from the session's project and machine.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) snippet: Option<String>,
     /// The lowercase texts it is found by.
     pub(super) keys: Vec<String>,
-    /// The session an `AgentSession` entry opens.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) session: Option<SessionRow>,
 }
 
 impl Entry {
@@ -178,9 +137,7 @@ impl Entry {
             id,
             title,
             detail,
-            snippet: None,
             keys: keys.iter().map(|key| key.to_lowercase()).collect(),
-            session: None,
         }
     }
 }
@@ -191,14 +148,10 @@ impl Entry {
 pub(crate) struct Index {
     actions: Vec<Entry>,
     settings: Vec<Entry>,
-    code: Vec<Entry>,
-    projects: Vec<Entry>,
-    sessions: Vec<Entry>,
     /// Newest first.
     chats: Vec<Entry>,
     memories: Vec<Entry>,
     routines: Vec<Entry>,
-    machines: Vec<Entry>,
 }
 
 fn action_entry(action: PaletteAction) -> Entry {
@@ -234,28 +187,6 @@ fn text_entry(found: SessionMatch) -> Entry {
 
 /// The index of `lists`.
 pub(crate) fn build_index(lists: &PaletteLists) -> Index {
-    let imported = lists.projects.as_deref().unwrap_or_default();
-    let prs = lists.prs.iter().flatten().map(|pr| {
-        let title = format!("{} · PR #{} {}", pr.repo, pr.number, pr.title);
-        let number = format!("#{}", pr.number);
-        let keys = [pr.title.as_str(), &pr.repo, &number];
-        Entry::new(
-            HitKind::Code,
-            pr.url.clone(),
-            title,
-            pr.detail.clone(),
-            &keys,
-        )
-    });
-    let branches = lists.branches.iter().flatten().map(|b| {
-        Entry::new(
-            HitKind::Branch,
-            format!("{} {}", b.project, b.name),
-            format!("{} · {}", b.project, b.name),
-            format!("Branch · {} ahead · {}", b.ahead, b.subject),
-            &[&b.name, &b.project],
-        )
-    });
     let mut chats: Vec<&Session> = lists.chats.iter().flatten().collect();
     chats.sort_by_key(|s| Reverse(s.updated_at));
     let memories = lists.memories.iter().flatten().map(|m| {
@@ -272,11 +203,6 @@ pub(crate) fn build_index(lists: &PaletteLists) -> Index {
         let (id, label) = (r.id.clone(), r.label.clone());
         Entry::new(HitKind::Routine, id, label, r.schedule.clone(), &[&r.label])
     });
-    let machines = lists.machines.iter().flatten().map(|m| {
-        let state = if m.online { "online" } else { "offline" };
-        let (id, name) = (m.id.clone(), m.name.clone());
-        Entry::new(HitKind::Machine, id, name, state.to_owned(), &[&m.name])
-    });
     let local = lists.without_subscription;
     Index {
         actions: PaletteAction::iter()
@@ -287,9 +213,6 @@ pub(crate) fn build_index(lists: &PaletteLists) -> Index {
             .filter(|(_, section)| !(local && section.needs_subscription()))
             .map(|(t, s)| setting_entry(t, s))
             .collect(),
-        code: prs.chain(branches).collect(),
-        projects: project_entries(lists, imported),
-        sessions: session_entries(lists, imported),
         chats: chats
             .into_iter()
             .map(chat_entry)
@@ -297,7 +220,6 @@ pub(crate) fn build_index(lists: &PaletteLists) -> Index {
             .collect(),
         memories: memories.filter(|_| !local).collect(),
         routines: routines.filter(|_| !local).collect(),
-        machines: machines.collect(),
     }
 }
 

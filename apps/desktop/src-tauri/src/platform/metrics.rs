@@ -24,24 +24,13 @@ pub(crate) struct Timing {
 }
 
 const PAGES: &[&str] = &[
-    "home",
-    "projects",
     "pane",
-    "agent",
-    "agentnew",
-    "agents",
     "chat",
     "chats",
     "group",
     "ginfo",
     "gnew",
     "invite",
-    "terminals",
-    "research",
-    "researchopen",
-    "providers",
-    "sync",
-    "instructions",
     "memories",
     "routines",
     "rnew",
@@ -50,7 +39,6 @@ const PAGES: &[&str] = &[
     "apps",
     "appperms",
     "mcp",
-    "machines",
     "settings",
     "model",
     "link",
@@ -62,26 +50,14 @@ const PAGES: &[&str] = &[
     "revoked",
 ];
 const COMMANDS: &[&str] = &[
-    "machine_clocks",
-    "project_sync_detail",
-    "agent_worktrees",
-    "session_moves",
-    "session_move_progress",
-    "agent_view",
-    "agent_older",
-    "agent_modes",
-    "agent_tasks",
-    "agent_sessions",
-    "agent_hosts",
-    "center_home",
-    "project_sync",
-    "project_overview",
-    "center_project",
-    "project_git_state",
-    "center_project_lists",
-    "center_project_issues",
-    "center_project_pull_requests",
-    "center_project_runs",
+    "list_sessions",
+    "open_session",
+    "search_sessions",
+    "list_groups",
+    "list_apps",
+    "list_memories",
+    "list_crons",
+    "list_skills",
 ];
 
 #[tauri::command]
@@ -102,7 +78,6 @@ fn labels(t: &Timing) -> Option<(&'static str, &'static str, &'static str)> {
     };
     let (kind, names) = match t.kind.as_str() {
         "page" => ("page_mount_painted", PAGES),
-        "data" => ("data_ready", &["agent"][..]),
         "command" => ("command", COMMANDS),
         _ => return None,
     };
@@ -173,7 +148,6 @@ struct UiSlow {
 enum UiWindow {
     Main,
     Bar,
-    Phone,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, strum::IntoStaticStr)]
@@ -191,17 +165,9 @@ enum UiKind {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 enum UiView {
-    Home,
     Session,
-    New,
-    Project,
-    Diff,
-    Picker,
     Settings,
     Bar,
-    Terminals,
-    Research,
-    Sync,
     List,
     Other,
 }
@@ -318,44 +284,34 @@ pub(crate) fn desktop_ui_metrics(app: AppHandle, batch: UiBatch) {
 
     metrics::histogram!("beep_desktop_ui_merge_seconds").record(started.elapsed().as_secs_f64());
 
-    // A desktop's node writes the metrics; a phone writes its own.
-    if let Some(phone) = app.try_state::<PhoneMetrics>() {
-        phone.snapshot();
+    if let Some(metrics) = app.try_state::<Metrics>() {
+        metrics.snapshot();
     }
 }
 
-/// How many days of a phone's metrics are kept.
-const PHONE_DAYS: usize = 7;
+/// How many days of metrics are kept.
+const DAYS_KEPT: usize = 7;
 
-/// A phone's metrics (#571). A phone embeds no node, so it keeps them itself: each UI batch,
-/// about once a minute while the app shows and once as it hides, writes them to `metrics.*.log`
-/// in its folder, in the node's `metrics.log` snapshot format. No timer runs, so a phone in the
-/// background does no work for them.
-pub(crate) struct PhoneMetrics {
+/// The app's metrics. Each UI batch, about once a minute while the app shows and once as it
+/// hides, writes a snapshot of them to `metrics.*.log` in its folder. No timer runs, so the
+/// app in the background does no work for them.
+pub(crate) struct Metrics {
     handle: PrometheusHandle,
     file: Arc<Mutex<RollingFileAppender>>,
 }
 
-impl PhoneMetrics {
+impl Metrics {
     /// Installs the app's metrics recorder and writes its snapshots to `dir`.
-    #[cfg_attr(
-        desktop,
-        allow(dead_code, reason = "only a phone keeps its own metrics")
-    )]
     pub(crate) fn start(dir: &Path) -> anyhow::Result<Self> {
         Self::new(PrometheusBuilder::new().install_recorder()?, dir)
     }
 
-    #[cfg_attr(
-        desktop,
-        allow(dead_code, reason = "only a phone keeps its own metrics")
-    )]
     fn new(handle: PrometheusHandle, dir: &Path) -> anyhow::Result<Self> {
         let file = RollingFileAppender::builder()
             .rotation(Rotation::DAILY)
             .filename_prefix("metrics")
             .filename_suffix("log")
-            .max_log_files(PHONE_DAYS)
+            .max_log_files(DAYS_KEPT)
             .build(dir)?;
         Ok(Self {
             handle,

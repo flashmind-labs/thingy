@@ -1,12 +1,10 @@
-//! The tray icon and its menu: Recent chats, what waits on the user and
-//! the app's own items, and what a click on one opens.
+//! The tray icon and its menu: Recent chats and the app's own items, and
+//! what a click on one opens.
 
-use super::waiting::{self, WaitingList};
 use crate::{
     bar,
     beep::{Beep, SERVER_ENABLED, state::LinkState},
     center::{self, CenterTarget},
-    machines::this_mac::Machine,
     platform::update,
 };
 use beep_proto::Session;
@@ -41,7 +39,7 @@ pub(crate) fn install(app: &App, beep: &Beep) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY)
         .icon(icon)
         .icon_as_template(true)
-        .tooltip(waiting::tooltip(0))
+        .tooltip("Beep")
         .menu(&menu(handle, beep)?)
         .show_menu_on_left_click(true)
         .on_menu_event(on_menu)
@@ -59,18 +57,13 @@ fn menu(app: &AppHandle, beep: &Beep) -> tauri::Result<Menu<Wry>> {
         LinkState::Unlinked => "No subscription",
         LinkState::Revoked => "Removed from the account",
     };
-    let quick = if SERVER_ENABLED {
-        "Quick chat"
-    } else {
-        "Quick agent"
-    };
     let menu = Menu::new(app)?;
     let item = |id: &str, title: &str, enabled: bool, keys: Option<&str>| {
         menu.append(&MenuItem::with_id(app, id, title, enabled, keys)?)
     };
     let separator = || menu.append(&PredefinedMenuItem::separator(app)?);
     item("open-center", "Open Beep", true, None)?;
-    item("open-bar", quick, true, None)?;
+    item("open-bar", "Quick chat", true, None)?;
     // A menu shortcut cannot show a double tap, so it gets a line of its own.
     let shortcut = if cfg!(target_os = "windows") {
         "Or press Ctrl+Alt+Space, anywhere"
@@ -110,28 +103,10 @@ fn menu(app: &AppHandle, beep: &Beep) -> tauri::Result<Menu<Wry>> {
             ("memories", "Memories", "CmdOrCtrl+m"),
             ("routines", "Routines", "CmdOrCtrl+j"),
             ("skills", "Skills", "CmdOrCtrl+l"),
-            ("research", "Research", "CmdOrCtrl+r"),
         ] {
             item(id, title, true, Some(keys))?;
         }
         item("apps", "Apps", true, None)?;
-        separator()?;
-    }
-
-    let waiting = app.state::<WaitingList>().entries();
-
-    if !waiting.is_empty() {
-        item("waiting", "Waiting", false, None)?;
-
-        for entry in waiting.iter().take(waiting::SHOWN) {
-            item(entry.id.as_str(), entry.label.as_str(), true, None)?;
-        }
-
-        if waiting.len() > waiting::SHOWN {
-            let more = format!("{} more on Home", waiting.len() - waiting::SHOWN);
-            item(waiting::MORE, more.as_str(), true, None)?;
-        }
-
         separator()?;
     }
 
@@ -170,27 +145,13 @@ pub(crate) fn refresh(app: &AppHandle) {
         }
         Err(e) => log::warn!("building the tray menu: {e}"),
     }
-    // The count beside the icon, while anything waits on the user.
-    let count = app.state::<WaitingList>().entries().len();
-
-    if let Err(e) = tray.set_title(waiting::badge(count)) {
-        log::warn!("showing what waits beside the tray icon: {e}");
-    }
-
-    if let Err(e) = tray.set_tooltip(Some(waiting::tooltip(count))) {
-        log::warn!("setting the tray tooltip: {e}");
-    }
 }
 
 /// Tells the bar and the tray this Mac now signs into an account.
 pub(crate) fn became_linked(app: &AppHandle) {
     let _ = app.emit("link-state", LinkState::Linked);
-    app.state::<Machine>().sync(&app.state::<Arc<Beep>>());
     refresh(app);
     tauri::async_runtime::spawn(refresh_recent(app.clone()));
-    // Signing in brings an account with a server into the mesh.
-    crate::fleet::migrate::start(app.clone());
-    app.state::<WaitingList>().poke();
 }
 
 /// Fetches the latest chats for Recent and rebuilds the menu.
@@ -225,28 +186,11 @@ fn tray_target(id: &str) -> Option<CenterTarget> {
         "skills" => Some(CenterTarget::Skills),
         "settings" | "link" => Some(CenterTarget::Settings),
         REPORT => Some(CenterTarget::Report),
-        waiting::MORE => Some(CenterTarget::Home),
         _ => None,
     }
 }
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
-    // Something waiting opens where it is answered: its chat or agent
-    // session, or Home once it no longer waits.
-    if event.id().as_ref().starts_with(waiting::ITEM) {
-        let target = app
-            .state::<WaitingList>()
-            .target(event.id().as_ref())
-            .unwrap_or(CenterTarget::Home);
-        let pending = app.state::<center::Pending>();
-
-        if let Err(e) = center::open_on(app, &pending, target) {
-            log::warn!("opening what waits: {e}");
-        }
-
-        return;
-    }
-
     if let Some(id) = event.id().as_ref().strip_prefix(CHAT_ITEM) {
         app.state::<Arc<Beep>>().set_session(Some(id.to_owned()));
         bar::show(app, Some("open"));
@@ -280,9 +224,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
             bar::show(app, Some("new"));
         }
         // Without a subscription these stay in the bar, which says so.
-        view @ ("apps" | "memories" | "research" | "routines" | "skills") => {
-            bar::show(app, Some(view))
-        }
+        view @ ("apps" | "memories" | "routines" | "skills") => bar::show(app, Some(view)),
         "check-update" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move { update::check(&app, true).await });

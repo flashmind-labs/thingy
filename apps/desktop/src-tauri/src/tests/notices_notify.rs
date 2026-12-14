@@ -35,20 +35,10 @@ fn a_click_opens_the_chat_or_group() {
     let mut lost = sample("", None, false);
     lost.app = Some("gmail".into());
     assert_eq!(click_target(&lost), CenterTarget::Apps);
-    assert_eq!(click_target(&sample("", None, false)), CenterTarget::Home);
-}
-
-fn agent_notice(question: Option<u32>) -> (Notice, AgentNoticeKey) {
-    let key = AgentNoticeKey {
-        machine_id: "m1".into(),
-        agent: "claude".into(),
-        session: "s1".into(),
-        question,
-        machine_name: "build-box".into(),
-    };
-    let mut notice = sample(&key.to_string(), None, false);
-    notice.title = "Claude Code on build-box asks".into();
-    (notice, key)
+    assert_eq!(
+        click_target(&sample("", None, false)),
+        CenterTarget::Chat { session: None }
+    );
 }
 
 #[test]
@@ -59,23 +49,6 @@ fn an_alert_opens_in_the_notifications_pane() {
         serde_json::to_value(&target).expect("serializes"),
         serde_json::json!({ "notice": { "session": id } })
     );
-}
-
-#[test]
-fn an_agent_notice_opens_its_session_and_a_question_has_answers() {
-    let (asks, key) = agent_notice(Some(4));
-    assert_eq!(
-        click_target(&asks),
-        CenterTarget::Agent(AgentTarget::notified(&key))
-    );
-    assert_eq!(ask(&asks), Some(Ask::Agent(key)));
-    let (done, key) = agent_notice(None);
-    assert_eq!(
-        click_target(&done),
-        CenterTarget::Agent(AgentTarget::notified(&key))
-    );
-    assert_eq!(ask(&done), None, "a finished turn only opens");
-    assert_eq!((agent_reply(true), agent_reply(false)), ("allow", "deny"));
 }
 
 #[test]

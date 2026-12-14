@@ -1,6 +1,6 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "windows": ["bar", "orb", "center", "project-*"],
-  "permissions": ["core:default", "notification:default", "dialog:allow-open", "core:window:allow-start-dragging", "core:window:allow-close"]
+  "windows": ["bar", "orb", "center"],
+  "permissions": ["core:default", "notification:default", "core:window:allow-start-dragging", "core:window:allow-close"]
 }

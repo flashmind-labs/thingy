@@ -3,23 +3,20 @@
 //! launches.
 
 use crate::{
-    agents::work_copy::Copies,
-    beep::ASSISTANT_ONLY,
     beep::identity::{Identity, secret_key},
     beep::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
     beep::sync::Chats,
-    error::{DesktopError, Result},
-    projects::known,
+    error::{DesktopError, Result, known},
 };
 use beep_proto::{
-    ApiError, AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform,
-    RemoveDevice, SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE,
-    Transcribe, Transcription,
+    AppEvent, Call, Duplex, GetFile, ListChats, ListSessions, Notice, Platform, RemoveDevice,
+    SearchChats, SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe,
+    Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
     http::Refusal,
 };
-use iroh::{Endpoint, EndpointId, SecretKey};
+use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
 use std::{
     fs::{self, File},
@@ -33,8 +30,6 @@ use tokio::{
     time::timeout,
 };
 use uuid::Uuid;
-
-pub type AsyncMutex<T> = tokio::sync::Mutex<T>;
 
 /// The notices the server sends, for the app to show.
 pub type Notices = mpsc::UnboundedReceiver<Notice>;
@@ -52,26 +47,7 @@ fn server_url() -> &'static str {
     option_env!("BEEP_SERVER_URL").unwrap_or("http://127.0.0.1:47122")
 }
 
-/// The assistant-only server's answer to a request it retired (`Op::retired`), given here so
-/// the coding code that stays sends nothing: an empty list or a refusal, as the server would.
-/// `None` for a request the server serves.
-fn retired<R: Call>() -> Option<Result<R::Reply>> {
-    if !ASSISTANT_ONLY {
-        return None;
-    }
-
-    let answer = R::OP.retired()?;
-    Some(answer.reply().ok_or_else(unserved))
-}
-
-/// The refusal for a retired request, which callers read as one the server does not support.
-fn unserved() -> DesktopError {
-    DesktopError::Api(ApiError::bad_request("This app runs the assistant only."))
-}
-
 pub struct Beep {
-    /// The one iroh endpoint of the app, which the mesh shares.
-    endpoint: Endpoint,
     /// The server's client, if this app has a server.
     server: Option<Arc<Client>>,
     pub(super) identity: Identity,
@@ -89,14 +65,12 @@ pub struct Beep {
     /// The group the bar shows, so its messages do not also notify.
     group: Mutex<Option<String>>,
     chats: Chats,
-    copies: Copies,
 }
 
 impl Beep {
-    /// The app on `endpoint`, with the server at its address or none.
+    /// The app, with the server at its address or none.
     /// Reaches nothing: a call reaches the server when it needs it.
     pub fn start(
-        endpoint: Endpoint,
         identity: Identity,
         server: bool,
         file: StateFile,
@@ -120,7 +94,6 @@ impl Beep {
         };
         (
             Arc::new(Self {
-                endpoint,
                 server,
                 identity,
                 follow: Mutex::new(None),
@@ -131,19 +104,13 @@ impl Beep {
                 file,
                 group: Mutex::new(None),
                 chats,
-                copies: Copies::default(),
             }),
             rx,
         )
     }
 
-    /// The copies of projects sync keeps on this Mac.
-    pub(crate) fn copies(&self) -> &Copies {
-        &self.copies
-    }
-
     pub fn id(&self) -> EndpointId {
-        self.endpoint.id()
+        secret_key(&self.identity).public()
     }
 
     /// This Mac's device key, which signs what it sends.
@@ -169,21 +136,6 @@ impl Beep {
         self.server.is_some() && self.link_state() == LinkState::Linked
     }
 
-    /// Notes that the server still has to drop `machine`.
-    pub fn owe_unlink(&self, machine: &str) {
-        self.update_saved(|s| s.owe_unlink(machine));
-    }
-
-    /// The server dropped `machine`, or never had it.
-    pub fn settle_unlink(&self, machine: &str) {
-        self.update_saved(|s| s.settle_unlink(machine));
-    }
-
-    /// Machines the server has yet to drop.
-    pub fn owed_unlinks(&self) -> Vec<String> {
-        self.saved().unlinks.clone()
-    }
-
     /// The server's client, or `NoServer`. A Mac signed out gets
     /// `Unlinked`, the answer of one with no account, so every path that
     /// works without a server works the same.
@@ -195,15 +147,6 @@ impl Beep {
         }
 
         Ok(client.clone())
-    }
-
-    #[cfg(desktop)]
-    pub fn use_mac(&self) -> bool {
-        self.saved().uses_mac()
-    }
-
-    pub fn set_use_mac(&self, on: bool) {
-        self.update_saved(|s| s.set_use_mac(on));
     }
 
     pub fn chats(&self) -> &Chats {
@@ -288,36 +231,6 @@ impl Beep {
         self.update_saved(|s| s.session = session);
     }
 
-    /// The chats started here as researches.
-    pub fn researches(&self) -> Vec<Uuid> {
-        self.saved().researches.clone()
-    }
-
-    /// Remembers that `session` is a research.
-    pub fn add_research(&self, session: Uuid) {
-        self.add_researches(&[session]);
-    }
-
-    /// Remembers chats as researches, saving once.
-    pub fn add_researches(&self, sessions: &[Uuid]) {
-        let missing = {
-            let saved = self.saved();
-            sessions.iter().any(|id| !saved.researches.contains(id))
-        };
-
-        if !missing {
-            return;
-        }
-
-        self.update_saved(|s| {
-            for session in sessions {
-                if !s.researches.contains(session) {
-                    s.researches.push(*session);
-                }
-            }
-        });
-    }
-
     /// What a new notice does while the user is here.
     pub fn notice_voice(&self) -> NoticeVoice {
         self.saved().notice_voice()
@@ -334,15 +247,6 @@ impl Beep {
 
     pub fn set_send_on_pause(&self, on: bool) {
         self.update_saved(|s| s.send_on_pause = on);
-    }
-
-    /// Whether coding agents notify when they ask or finish a turn.
-    pub fn agent_notices(&self) -> bool {
-        self.saved().agent_notices
-    }
-
-    pub fn set_agent_notices(&self, on: bool) {
-        self.update_saved(|s| s.agent_notices = on);
     }
 
     /// The page zoom of every window.
@@ -508,10 +412,6 @@ impl Beep {
 
     /// `call` for a request that may take longer, such as a clone.
     pub async fn call_within<R: Call>(&self, request: R, limit: Duration) -> Result<R::Reply> {
-        if let Some(answer) = retired::<R>() {
-            return answer;
-        }
-
         let client = self.client().await?;
 
         match timeout(limit, client.call(&request)).await {
@@ -522,10 +422,6 @@ impl Beep {
     }
 
     pub async fn stream<R: Stream>(&self, request: R) -> Result<Replies<R::Reply>> {
-        if ASSISTANT_ONLY && R::OP.retired().is_some() {
-            return Err(unserved());
-        }
-
         let client = self.client().await?;
 
         match client.stream(&request).await {
@@ -540,10 +436,6 @@ impl Beep {
         &self,
         request: R,
     ) -> Result<(Uplink<R::Up>, Replies<R::Reply>)> {
-        if ASSISTANT_ONLY && R::OP.retired().is_some() {
-            return Err(unserved());
-        }
-
         let client = self.client().await?;
 
         match client.duplex(&request).await {

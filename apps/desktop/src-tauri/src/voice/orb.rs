@@ -34,20 +34,17 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 WebviewUrl::App("orb.html".into()),
             ))
             .title("Beep")
-            .inner_size(SIZE, SIZE);
-            // A floating orb window only exists on desktop.
-            #[cfg(desktop)]
-            let builder = builder
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .resizable(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .visible_on_all_workspaces(true)
-                .accept_first_mouse(true)
-                .focused(false)
-                .visible(false);
+            .inner_size(SIZE, SIZE)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible_on_all_workspaces(true)
+            .accept_first_mouse(true)
+            .focused(false)
+            .visible(false);
             builder.build()?
         }
     };

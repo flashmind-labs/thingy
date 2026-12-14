@@ -1,29 +1,32 @@
-//! The commands the Report a problem sheet calls: collect a draft, send it,
-//! and open the GitHub issue with the user's own `gh`. Sending signs with
-//! the device key and needs no server link.
+//! The commands the Report a problem sheet calls: collect a draft from this
+//! Mac's log, send it, and open the GitHub issue with the user's own `gh`.
+//! Sending signs with the device key and needs no server link.
 
 use crate::{
     beep::Service,
     error::{DesktopError, Result},
-    fleet::Fleet,
-    machines::this_mac::Machine,
-    settings::cli_login::find_tool,
+    platform::logfile,
 };
 use anyhow::Context;
-use beep_mesh::{Device, DeviceKind, PeerClient};
+use beep_mesh::DeviceKind;
+use beep_proto::node::report::MAX_BYTES;
 use beep_report::{
-    BundleError, Draft, Manifest, Period, Sender, Target, collect, draft, find_gh, gh_signed_in,
+    Answer, BundleError, Draft, Manifest, Period, Sender, Share, draft, find_gh, gh_signed_in,
     issue, open_issue, redact, send, server_url, zip,
 };
-use futures::future::join_all;
-use iroh::EndpointId;
 use serde::Serialize;
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use tauri::{State, async_runtime::spawn_blocking};
-use tokio::time::timeout;
+use std::{
+    env::{self, consts::OS},
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+use sysinfo::System;
+use tauri::async_runtime::spawn_blocking;
 
-/// How long a machine has to be reached before it is listed offline.
-const REACH_LIMIT: Duration = Duration::from_secs(3);
+/// Where Homebrew and installers put tools, for an app that did not get
+/// the login shell's `PATH`.
+#[cfg(unix)]
+const TOOL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 /// A sent report, as the sheet reads it.
 #[derive(Debug, Serialize)]
@@ -33,63 +36,39 @@ pub(crate) struct Sent {
     gh: bool,
 }
 
-/// Every machine's share of the report for `period`, redacted, with no text
-/// yet: the text is added at send time.
+/// This Mac's share of the report for `period`, redacted, with no text yet:
+/// the text is added at send time.
 #[tauri::command]
-pub async fn report_collect(
-    fleet: State<'_, Arc<Fleet>>,
-    machine: State<'_, Machine>,
-    period: Period,
-) -> Result<Draft> {
+pub async fn report_collect(beep: Service<'_>, period: Period) -> Result<Draft> {
     let since = period.since_now();
-    let me = fleet.id();
-    let mut devices: Vec<Device> = fleet
-        .mesh()
-        .map(|mesh| mesh.code_hosts())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|status| status.device)
-        .collect();
-    // Until the mesh opens it lists nobody, this Mac included.
-    if devices.is_empty() {
-        devices.push(Device {
-            id: me,
-            name: machine.name().to_owned(),
-            kind: DeviceKind::Desktop,
-            added_at_ms: 0,
-        });
-    }
-
-    let fleet: &Fleet = &fleet;
-    let targets = join_all(devices.into_iter().map(|device| async move {
-        let client = reach(fleet, device.id, &device.name).await;
-        Target {
-            id: device.id,
-            name: device.name,
-            kind: device.kind,
-            client,
-        }
-    }))
-    .await;
-    let shares = collect(targets, since).await;
+    let id = beep.id();
+    let status = format!("link: {:?}", beep.link_state());
     let sender = Sender {
-        id: me,
-        mesh: fleet.mesh().map(|mesh| mesh.id()),
+        id,
+        mesh: None,
         app: "desktop",
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
     };
-    // Redaction runs regexes over every share's log: off the async workers.
-    let draft = spawn_blocking(move || draft("", period, since, sender, shares)).await?;
+    // Reading the log and running the redaction's regexes over it: off the async workers.
+    let draft = spawn_blocking(move || {
+        // A log that cannot be read still leaves the rest worth sending.
+        let log = logfile::window(since, usize::try_from(MAX_BYTES).unwrap_or(usize::MAX))
+            .unwrap_or_else(|e| format!("the log could not be read: {e}"));
+        let share = Share {
+            id,
+            name: crate::beep::identity::computer_name(),
+            kind: DeviceKind::Desktop,
+            answer: Answer::Answered,
+            log,
+            status,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            os: OS.to_owned(),
+            os_version: System::long_os_version().unwrap_or_default(),
+        };
+        draft("", period, since, sender, vec![share])
+    })
+    .await?;
     Ok(draft.map_err(anyhow::Error::from)?)
-}
-
-/// A client for `id` within `REACH_LIMIT`, or why there is none.
-async fn reach(fleet: &Fleet, id: EndpointId, name: &str) -> Result<PeerClient, String> {
-    match timeout(REACH_LIMIT, fleet.client(id)).await {
-        Ok(Ok(client)) => Ok(client),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(DesktopError::Offline(name.to_owned()).to_string()),
-    }
 }
 
 /// Sends `draft` with `text`, signed by this Mac's key, straight to the
@@ -141,3 +120,41 @@ async fn signed_in(gh: Option<PathBuf>) -> Option<PathBuf> {
     let gh = gh?;
     gh_signed_in(&gh).await.then_some(gh)
 }
+
+/// The first `name` on `PATH`, then in the usual tool folders.
+fn find_tool(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    tool_dirs(&path, home.as_deref())
+        .into_iter()
+        .find_map(|dir| which::which_in(name, Some(dir.as_os_str()), ".").ok())
+}
+
+/// Where to look for a tool: `PATH` first, then Homebrew's folders and
+/// `~/.local/bin`, which an app opened from Finder may not have.
+fn tool_dirs(path: &OsStr, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    #[cfg(unix)]
+    let system_dirs = TOOL_DIRS;
+    #[cfg(windows)]
+    let system_dirs: &[&str] = &[];
+    let extra = system_dirs
+        .iter()
+        .map(PathBuf::from)
+        .chain(home.map(|home| home.join(".local/bin")));
+    for dir in extra {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+
+    dirs
+}
+
+#[cfg(test)]
+#[path = "../tests/report_commands.rs"]
+mod tests;

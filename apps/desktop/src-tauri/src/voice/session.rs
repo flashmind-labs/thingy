@@ -35,10 +35,8 @@ const QUIET: &str = "Live mode ended after 2 minutes quiet.";
 
 /// How live mode starts.
 pub(super) enum Start {
-    /// From Option, which a phone does not have.
-    #[cfg(desktop)]
+    /// From Option.
     Tap,
-    #[cfg(desktop)]
     Hold,
     Note {
         note: VoiceNote,
@@ -168,9 +166,7 @@ impl Session {
 
 #[derive(Default)]
 pub(super) struct State {
-    #[cfg(desktop)]
     pub(super) taps: hotkey::Taps,
-    #[cfg(desktop)]
     pub(super) hold: hotkey::Hold,
     pub(super) live: Option<Session>,
     /// The microphone opened when Option went down in the open bar, for
@@ -186,9 +182,7 @@ impl Voice {
         let mode = self.end_mode();
         let id = self.lives.fetch_add(1, Ordering::Relaxed) + 1;
         let ((live, effects), note) = match how {
-            #[cfg(desktop)]
             Start::Tap => (Live::listening(mode, now), None),
-            #[cfg(desktop)]
             Start::Hold => (Live::hold_to_talk(mode, now), None),
             Start::Note {
                 note,
@@ -295,8 +289,8 @@ impl Voice {
     fn watch_escape(self: &Arc<Self>) {
         let me = self.clone();
         let watched = self.app.run_on_main_thread(move || {
-            // Only in the bar: Escape in another app, or in a research
-            // window, is not meant for live mode.
+            // Only in the bar: Escape in another app or window is not meant
+            // for live mode.
             hotkey::watch_escape(move || {
                 let focused = bar::is_focused(&me.app);
 

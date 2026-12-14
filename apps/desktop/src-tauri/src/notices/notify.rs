@@ -1,19 +1,17 @@
 //! Notices as macOS notifications. A click opens what a notice is about,
-//! its chat, group or coding-agent session, in the command center; one
-//! that asks for approval, or an agent's question, also has Allow and Deny.
+//! its chat or group, in the command center; one that asks for approval
+//! also has Allow and Deny.
 // Off macOS a notice is plain text, so the click and answer paths go unused.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::{
     beep::{Beep, Decision},
-    center::{self, AgentTarget, CenterTarget},
+    center::{self, CenterTarget},
     chat::approvals::{self, ChatAnswer},
     error::{DesktopError, Result},
-    fleet::{Fleet, alerts},
-    notices::{history, work},
-    tray::waiting::WaitingList,
+    notices::work,
 };
-use beep_proto::{AgentNoticeKey, AnswerAgentQuestion, AnswerGroupApproval, ApiError, Notice};
+use beep_proto::{AnswerGroupApproval, ApiError, Notice};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(target_os = "macos"))]
@@ -64,20 +62,6 @@ pub fn alert(app: &AppHandle, notice: &Notice) {
     show(app, notice, CenterTarget::Notice { session });
 }
 
-/// A notification with nothing to answer that opens `target` when clicked.
-pub(crate) fn opening(app: &AppHandle, title: &str, body: &str, target: CenterTarget) {
-    let notice = Notice {
-        title: title.to_owned(),
-        body: body.to_owned(),
-        session_id: String::new(),
-        app: None,
-        approval: None,
-        changed: false,
-        group: false,
-    };
-    show(app, &notice, target);
-}
-
 fn show(app: &AppHandle, notice: &Notice, target: CenterTarget) {
     #[cfg(target_os = "macos")]
     mac::show(app, notice, target);
@@ -90,10 +74,6 @@ fn show(app: &AppHandle, notice: &Notice, target: CenterTarget) {
 
 /// What a click on `notice` opens.
 fn click_target(notice: &Notice) -> CenterTarget {
-    if let Ok(key) = notice.session_id.parse::<AgentNoticeKey>() {
-        return CenterTarget::Agent(AgentTarget::notified(&key));
-    }
-
     if notice.group {
         return CenterTarget::Group {
             id: notice.session_id.clone(),
@@ -110,7 +90,7 @@ fn click_target(notice: &Notice) -> CenterTarget {
         return CenterTarget::Apps;
     }
 
-    CenterTarget::Home
+    CenterTarget::Chat { session: None }
 }
 
 /// What Allow and Deny on a notice answer.
@@ -122,16 +102,10 @@ enum Ask {
     Work { session: String, query_id: String },
     /// Someone in group `group` asked Beep for it.
     Group { group: String, query_id: String },
-    /// A coding-agent session asks it, as the key names.
-    Agent(AgentNoticeKey),
 }
 
 /// The question `notice` asks, if it asks one.
 fn ask(notice: &Notice) -> Option<Ask> {
-    if let Ok(key) = notice.session_id.parse::<AgentNoticeKey>() {
-        return key.question.is_some().then_some(Ask::Agent(key));
-    }
-
     let pending = notice.approval.as_ref()?;
     // A resolved question is news that it stopped waiting, not a question.
     if notice.changed {
@@ -173,24 +147,9 @@ fn open(app: &AppHandle, target: CenterTarget) {
 /// notification, since nothing else is on screen; one already answered
 /// elsewhere only goes to the log.
 async fn answer(app: AppHandle, ask: Ask, allow: bool) {
-    let agent = match &ask {
-        Ask::Agent(key) => Some(key.clone()),
-        _ => None,
-    };
-    let answered = send_answer(&app, ask, allow).await;
-    app.state::<WaitingList>().poke();
-
-    match answered {
-        Ok(()) => {
-            if let Some(key) = agent {
-                history::answered(&app, &key);
-            }
-        }
+    match send_answer(&app, ask, allow).await {
+        Ok(()) => {}
         Err(DesktopError::Api(ApiError::Conflict { .. } | ApiError::NotFound {})) => {
-            if let Some(key) = agent {
-                history::answered(&app, &key);
-            }
-
             log::info!("a notification answered a question that no longer waits");
         }
         Err(e) => {
@@ -207,7 +166,6 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
         Decision::Deny
     };
     let beep = app.state::<Arc<Beep>>().inner().clone();
-    let fleet = app.state::<Arc<Fleet>>().inner().clone();
 
     match ask {
         Ask::Turn { session, query_id } => {
@@ -232,41 +190,7 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
 
             Ok(())
         }
-        // A machine of the mesh is asked directly; any other through the
-        // server. Both refuse an answer to a question the session no
-        // longer asks, as a conflict.
-        Ask::Agent(key) => {
-            let Some(question) = key.question else {
-                return Ok(());
-            };
-
-            if alerts::reaches(&fleet, &key.machine_id) {
-                return alerts::answer(&fleet, &key, agent_reply(allow)).await;
-            }
-
-            beep.call(AnswerAgentQuestion {
-                machine_id: key.machine_id,
-                agent: key.agent,
-                session: key.session,
-                question,
-                reply: agent_reply(allow).into(),
-            })
-            .await
-        }
     }
-}
-
-/// Answers the question `key` names, as Allow or Deny on its notification
-/// do, from the bell's pane.
-pub(crate) async fn answer_agent(app: &AppHandle, key: AgentNoticeKey, allow: bool) -> Result<()> {
-    let answered = send_answer(app, Ask::Agent(key), allow).await;
-    app.state::<WaitingList>().poke();
-    answered
-}
-
-/// The reply that picks the agent's allow-once or reject-once option.
-fn agent_reply(allow: bool) -> &'static str {
-    if allow { "allow" } else { "deny" }
 }
 
 #[cfg(target_os = "macos")]

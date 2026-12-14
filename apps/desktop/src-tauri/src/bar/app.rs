@@ -1,23 +1,17 @@
-//! App-wide commands: link state, this Mac's settings and control, opening
-//! links and the log, starting over and quitting.
+//! App-wide commands: link state, this Mac's settings, opening links and
+//! the log, starting over and quitting.
 
 use crate::{
-    beep::{
-        ASSISTANT_ONLY, LinkView, SERVER_ENABLED, Service, identity, state::LinkState,
-        state::NoticeVoice,
-    },
+    beep::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
     center::view_cache::ViewCache,
     error::{DesktopError, Result},
-    machines::this_mac::{self, Machine},
     platform::logfile,
     tray,
     voice::LIVE_ENABLED,
 };
-use beep_proto::node::desktop::Permission;
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
-use tauri::{AppHandle, Emitter, Manager, State};
-#[cfg(desktop)]
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_autostart::ManagerExt;
 
 #[derive(Serialize)]
@@ -32,9 +26,6 @@ pub struct Status {
     /// Whether live mode can start: the server and `LIVE_ENABLED` are both on. Off, no hint or
     /// shortcut mentions live mode or the orb.
     live: bool,
-    /// Whether the window is the assistant alone (`ASSISTANT_ONLY`): the chat is its home and
-    /// the coding pages are out of its navigation.
-    assistant_only: bool,
 }
 
 #[tauri::command]
@@ -45,7 +36,6 @@ pub fn status(beep: Service<'_>) -> Status {
         signed_out: SERVER_ENABLED && beep.signed_out(),
         server: SERVER_ENABLED,
         live: SERVER_ENABLED && LIVE_ENABLED,
-        assistant_only: SERVER_ENABLED && ASSISTANT_ONLY,
     }
 }
 
@@ -57,7 +47,6 @@ pub async fn link_offer(beep: Service<'_>) -> Result<LinkView> {
 #[tauri::command]
 pub async fn unlink(app: AppHandle, beep: Service<'_>) -> Result<()> {
     beep.unlink().await?;
-    app.state::<Machine>().sync(&beep);
     // Only the open webviews listen; there is nothing to do if none does.
     let _ = app.emit("link-state", beep.link_state());
     tray::refresh(&app);
@@ -74,8 +63,6 @@ pub fn start_over(
 ) -> Result<()> {
     beep.chats().clear();
     views.clear();
-    app.state::<Arc<crate::agents::kept_transcripts::KeptTranscripts>>()
-        .clear();
     identity::forget(&app)?;
     app.restart()
 }
@@ -88,8 +75,6 @@ pub struct Settings {
     notice_voice: NoticeVoice,
     /// In live mode a pause sends, rather than only "send".
     send_on_pause: bool,
-    /// Coding agents notify when they ask or finish a turn.
-    agent_notices: bool,
 }
 
 #[tauri::command]
@@ -97,13 +82,9 @@ pub fn settings(app: AppHandle, beep: Service<'_>) -> Settings {
     Settings {
         name: identity::computer_name(),
         version: app.package_info().version.to_string(),
-        #[cfg(desktop)]
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        #[cfg(mobile)]
-        autostart: false,
         notice_voice: beep.notice_voice(),
         send_on_pause: beep.send_on_pause(),
-        agent_notices: beep.agent_notices(),
     }
 }
 
@@ -113,21 +94,6 @@ pub fn set_notice_voice(beep: Service<'_>, choice: NoticeVoice) {
     beep.set_notice_voice(choice);
 }
 
-/// Whether coding agents notify when they ask or finish a turn.
-#[tauri::command]
-pub fn set_agent_notices(beep: Service<'_>, enabled: bool) {
-    beep.set_agent_notices(enabled);
-}
-
-#[cfg(mobile)]
-#[tauri::command]
-pub fn set_autostart(_enabled: bool) -> Result<()> {
-    Err(DesktopError::BadRequest(
-        "A phone has no login item.".into(),
-    ))
-}
-
-#[cfg(desktop)]
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<()> {
     let manager = app.autolaunch();
@@ -137,27 +103,6 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<()> {
         manager.disable()
     };
     result.map_err(|e| DesktopError::Other(e.into()))
-}
-
-#[tauri::command]
-pub fn mac_control(beep: Service<'_>, machine: State<'_, Machine>) -> this_mac::View {
-    machine.view(&beep)
-}
-
-#[tauri::command]
-pub fn set_mac_control(
-    beep: Service<'_>,
-    machine: State<'_, Machine>,
-    enabled: bool,
-) -> this_mac::View {
-    beep.set_use_mac(enabled);
-    machine.sync(&beep);
-    machine.view(&beep)
-}
-
-#[tauri::command]
-pub fn allow_mac_permission(permission: Permission) {
-    this_mac::allow(permission);
 }
 
 /// The app has no menu bar of its own, so the bar handles ⌘Q.
@@ -176,9 +121,8 @@ pub fn open_url(url: String) -> Result<()> {
     open(&url)
 }
 
-/// Shows the app's log folder in Finder, for the window's Show log.
-#[tauri::command]
-pub fn open_log() -> Result<()> {
+/// Shows the app's log folder in Finder, for the tray's Show log.
+pub(crate) fn open_log() -> Result<()> {
     let dir = logfile::dir().ok_or_else(|| DesktopError::BadRequest("no home folder".into()))?;
     open(&dir)
 }

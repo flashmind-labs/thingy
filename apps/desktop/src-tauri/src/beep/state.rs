@@ -68,19 +68,6 @@ pub struct Saved {
     /// The chat the bar shows when it opens.
     #[serde(default)]
     pub session: Option<String>,
-    /// Chats started here as researches, which open in their own window.
-    #[serde(default)]
-    pub researches: Vec<Uuid>,
-    /// The "Let Beep use this Mac" switch from before `mac_on`, still
-    /// written so an older app reads a matching value. It was off unless
-    /// turned on, not a choice, so it no longer decides.
-    #[serde(default)]
-    pub use_mac: bool,
-    /// "Let Beep use this Mac" as this app version saved it. Missing in
-    /// files from before it, which start with the Mac on once, as a fresh
-    /// install does.
-    #[serde(default)]
-    pub mac_on: Option<bool>,
     /// The Voice notes switch from before `notice_voice`, still written so
     /// an older app reads a matching value.
     #[serde(default = "on")]
@@ -95,13 +82,6 @@ pub struct Saved {
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
-    /// Coding agents notify when they ask something or finish a turn.
-    #[serde(default = "on")]
-    pub agent_notices: bool,
-    /// Machines removed from the mesh that the server may still list. Each
-    /// stays until the server dropped it, and is retried at launch.
-    #[serde(default)]
-    pub unlinks: Vec<String>,
     /// Signed out of the Beep server from Settings: the key and `link` stay,
     /// and this Mac makes no server calls until it signs in again.
     #[serde(default)]
@@ -119,37 +99,6 @@ impl Saved {
     /// The Voice notes choice. Without one a notice is only a notification.
     pub fn notice_voice(&self) -> NoticeVoice {
         self.notice_voice.unwrap_or(NoticeVoice::Off)
-    }
-
-    /// "Let Beep use this Mac": on unless turned off in this version.
-    #[cfg(desktop)]
-    pub fn uses_mac(&self) -> bool {
-        self.mac_on.unwrap_or(true)
-    }
-
-    /// Brings a file from an older app up to date. Its `use_mac` false was
-    /// the old default rather than a choice, so the Mac starts on.
-    fn migrate(&mut self) {
-        if self.mac_on.is_none() {
-            self.set_use_mac(true);
-        }
-    }
-
-    pub fn set_use_mac(&mut self, on: bool) {
-        self.mac_on = Some(on);
-        self.use_mac = on;
-    }
-
-    /// Notes that the server still has to drop `machine`.
-    pub fn owe_unlink(&mut self, machine: &str) {
-        if !self.unlinks.iter().any(|owed| owed == machine) {
-            self.unlinks.push(machine.to_owned());
-        }
-    }
-
-    /// The server dropped `machine`, or never had it.
-    pub fn settle_unlink(&mut self, machine: &str) {
-        self.unlinks.retain(|owed| owed != machine);
     }
 
     /// Where the link stands as the rest of the app sees it: a Mac signed
@@ -173,15 +122,10 @@ impl Default for Saved {
         Self {
             link: LinkState::default(),
             session: None,
-            researches: Vec::new(),
-            use_mac: true,
-            mac_on: Some(true),
             voice_notes: true,
             notice_voice: None,
             send_on_pause: true,
             live_chats: Vec::new(),
-            agent_notices: true,
-            unlinks: Vec::new(),
             signed_out: false,
             zoom: Zoom::default(),
         }
@@ -196,12 +140,10 @@ impl StateFile {
     }
 
     pub fn load(&self) -> Saved {
-        let mut saved: Saved = fs::read(&self.0)
+        fs::read(&self.0)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        saved.migrate();
-        saved
+            .unwrap_or_default()
     }
 
     pub fn save(&self, saved: &Saved) {

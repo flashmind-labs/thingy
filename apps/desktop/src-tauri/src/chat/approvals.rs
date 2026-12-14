@@ -4,7 +4,6 @@
 use crate::{
     beep::{BarEvent, Beep, Decision, RunNews},
     error::Result,
-    tray::waiting::WaitingList,
     voice::{Answered, Voice},
 };
 use serde::Serialize;
@@ -58,7 +57,6 @@ pub(crate) async fn answer_chat(
     let beep = app.state::<Arc<Beep>>().inner().clone();
     let voice = app.state::<Arc<Voice>>().inner().clone();
     let run = beep.approve(&session, query_id.clone(), decision).await?;
-    app.state::<WaitingList>().poke();
     let answered = ApprovalAnswered {
         session: session.clone(),
         query_id: query_id.clone(),

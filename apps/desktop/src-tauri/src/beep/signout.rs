@@ -5,7 +5,6 @@
 use crate::{
     beep::{Beep, Service, state::LinkState},
     error::Result,
-    machines::this_mac::Machine,
     palette::PaletteCache,
     tray,
     voice::Voice,
@@ -14,8 +13,7 @@ use beep_proto::ListDevices;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Stops using the server. Coding agents, machines, projects and the mesh
-/// carry on; the assistant and voice go off.
+/// Stops using the server: the assistant and voice go off.
 #[tauri::command]
 pub async fn sign_out(app: AppHandle, beep: Service<'_>) -> Result<()> {
     beep.sign_out().await;
@@ -25,7 +23,6 @@ pub async fn sign_out(app: AppHandle, beep: Service<'_>) -> Result<()> {
         voice.leave_live();
     }
 
-    app.state::<Machine>().sync(&beep);
     app.state::<PaletteCache>().link_changed();
     // Only the open webviews listen; there is nothing to do if none does.
     let _ = app.emit("signed-out", true);

@@ -6,8 +6,7 @@
 use super::route;
 use crate::{
     beep::{Beep, Service, epoch_ms, state::LinkState},
-    error::Result,
-    projects::known,
+    error::{Result, known},
     voice::Voice,
 };
 use beep_proto::{Alert, DismissAlerts, ListAlerts, Notice, ReadAlerts};

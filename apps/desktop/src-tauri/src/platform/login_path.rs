@@ -1,7 +1,6 @@
-//! An app opened from Finder or at login gets launchd's bare `PATH`, so the
-//! node's shell would not find Homebrew or cargo tools. This takes the
-//! user's login shell `PATH` instead, as `beep-node service install` keeps
-//! the installing shell's on Linux.
+//! An app opened from Finder or at login gets launchd's bare `PATH`, which
+//! has no Homebrew tools such as `gh`. This takes the user's login shell
+//! `PATH` instead.
 //!
 //! A login shell takes from 0.2 to 3 seconds, so the `PATH` it gave last
 //! run is kept in the app data folder and taken at once; the shell is asked

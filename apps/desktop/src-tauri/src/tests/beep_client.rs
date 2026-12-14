@@ -1,33 +1,19 @@
 use super::*;
 use crate::beep::identity::load_or_create;
-use beep_mesh::transport_config;
-use iroh::{SecretKey, endpoint::presets};
 use std::future::pending;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
-/// The app on a loopback endpoint with no relay, so nothing reaches a
-/// network, and no server.
+/// The app with no server, so nothing reaches a network.
 async fn without_server(dir: &TempDir) -> Arc<Beep> {
     app(dir, false).await
 }
 
 async fn app(dir: &TempDir, server: bool) -> Arc<Beep> {
     let identity = load_or_create(&dir.path().join("identity.key")).expect("a key is made");
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .secret_key(SecretKey::generate())
-        .transport_config(transport_config())
-        .bind()
-        .await
-        .expect("the endpoint binds");
     let file = StateFile::new(dir.path().join("state.json"));
-    let (beep, _notices) = Beep::start(
-        endpoint,
-        identity,
-        server,
-        file,
-        Chats::load(dir.path().join("sync")),
-    );
+    let (beep, _notices) =
+        Beep::start(identity, server, file, Chats::load(dir.path().join("sync")));
     beep
 }
 

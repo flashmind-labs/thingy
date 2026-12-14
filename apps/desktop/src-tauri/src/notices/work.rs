@@ -6,7 +6,7 @@ use crate::{
     error::{DesktopError, Result},
     voice::Voice,
 };
-use beep_proto::{AnswerApproval, ApiError, ListQuestions, PendingApproval};
+use beep_proto::{AnswerApproval, ApiError, PendingApproval};
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
@@ -68,21 +68,6 @@ pub enum WorkAnswer {
     /// Nothing waits for it any more: the work stopped or was answered
     /// elsewhere.
     Withdrawn,
-}
-
-/// The questions background work in chat `session` still waits on, oldest
-/// first, so their cards outlive a restart and show on every device.
-#[tauri::command]
-pub async fn list_questions(beep: Service<'_>, session: String) -> Result<Vec<WorkQuestion>> {
-    let pending = beep
-        .call(ListQuestions {
-            session_id: session_uuid(&session)?,
-        })
-        .await?;
-    Ok(pending
-        .iter()
-        .map(|question| WorkQuestion::new(&session, question))
-        .collect())
 }
 
 #[tauri::command]

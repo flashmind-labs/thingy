@@ -13,7 +13,6 @@ use crate::{
     notices::alerts,
     palette::PaletteCache,
 };
-use beep_node::link::reconnect::Backoff;
 use beep_proto::{
     ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, Update,
     UpdatePage, search::match_snippet,
@@ -25,12 +24,17 @@ use std::{
     fs, mem,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 /// Sessions a search returns, as many as the server's.
 const SEARCH_RESULTS: usize = 30;
+/// The pause before following the updates again after they broke off: from
+/// the first, doubling up to the last. Short, since the user is at this Mac.
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(2);
 
 /// The chats the server has sent, by id, and the last update applied.
 pub struct Chats {
@@ -605,8 +609,7 @@ fn group_message(message: &ChatMessage) -> Option<MessageView> {
 /// Keeps the copy current for the app's life: catches up whenever the
 /// server says its log moved, and tells the bar which chats changed.
 pub async fn follow(app: AppHandle, beep: Arc<Beep>) {
-    // Soon after it broke off: the user is at this Mac.
-    let mut backoff = Backoff::eager();
+    let mut wait = FIRST_RETRY;
 
     loop {
         if beep.link_state() != LinkState::Linked {
@@ -618,7 +621,8 @@ pub async fn follow(app: AppHandle, beep: Arc<Beep>) {
             log::info!("following chat updates: {e}");
         }
 
-        tokio::time::sleep(backoff.pause()).await;
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(LAST_RETRY);
     }
 }
 

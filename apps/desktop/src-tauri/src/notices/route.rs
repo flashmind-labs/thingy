@@ -1,7 +1,7 @@
 //! What each notice the server pushes does to the tray, the windows and
 //! live mode, and when it shows as a macOS notification.
 
-use super::{alerts, history, notify, work};
+use super::{alerts, notify, work};
 use crate::{
     bar,
     beep::{
@@ -9,109 +9,40 @@ use crate::{
         state::{LinkState, NoticeVoice},
     },
     center,
-    center::home_sessions::{AgentSessions, HOME_CHANGED},
     chat::groups::GroupApproval,
-    fleet::Fleet,
-    fleet::alerts::{Direct, Heard, Via},
-    tray::{self, waiting::WaitingList},
+    tray,
     voice::Voice,
 };
-use beep_fleet::Read;
-use beep_proto::{AgentNoticeKey, Notice};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use beep_proto::Notice;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::{select, sync::mpsc, time::sleep_until};
 use uuid::Uuid;
 
-/// How long after a machine's stream opens its news waits for the reads of the other apps. What
-/// a machine sends first may be news it held while this app was away, such as a phone in the
-/// background, and another app may have read it meanwhile.
-const SETTLE: Duration = Duration::from_secs(5);
-
-/// Routes what the server pushes and what machines in the mesh send
-/// directly. The server pushes notices to every key on the account; the
-/// first one this key gets means the phone linked it. A coding-agent notice
-/// that comes both ways shows once.
+/// Routes what the server pushes. It pushes notices to every key on the
+/// account; the first one this key gets means the phone linked it.
 pub(crate) async fn serve(
     app: AppHandle,
     beep: Arc<Beep>,
     voice: Arc<Voice>,
     mut notices: Notices,
-    mut direct: mpsc::Receiver<Direct>,
 ) {
-    let mut heard = Heard::default();
-    let mut settle = Instant::now();
-
-    loop {
-        let (notice, via) = select! {
-            Some(notice) = notices.recv() => (notice, Via::Server),
-            Some(direct) = direct.recv() => match direct {
-                Direct::Notice(notice) => (*notice, Via::Machine),
-                Direct::Presence { machine, sessions } => {
-                    app.state::<Arc<Fleet>>().note_presence(machine, sessions);
-                    app.state::<Arc<AgentSessions>>().stale();
-                    let _ = app.emit("sessions-changed", "");
-                    let _ = app.emit(HOME_CHANGED, ());
-                    tauri::async_runtime::spawn(tray::refresh_recent(app.clone()));
-                    continue;
-                }
-                // A build: the bell keeps it, and the first machine to tell
-                // it shows it.
-                Direct::Run(news) => {
-                    if let Some(note) = history::run_ended(&app, &news)
-                        && !note.read
-                        && let Some(target) = note.target.clone()
-                    {
-                        let read = (note.id.clone(), note.digest());
-                        show_unread(&app, read, settle, move |app| {
-                            let body = format!("{}: {}", note.source, note.text);
-                            notify::opening(app, &note.title, &body, target);
-                        });
-                    }
-                    continue;
-                }
-                // Connected again: what the bar shows from outside the log,
-                // such as questions from background work, may have changed
-                // meanwhile, and so may what waits on the user.
-                Direct::Connected => {
-                    settle = Instant::now() + SETTLE;
-                    let _ = app.emit("reconnected", ());
-                    app.state::<WaitingList>().poke();
-                    continue;
-                }
-            },
-            else => return,
-        };
-        // Signed out, the server's notices are not heard; only machines' are.
-        if matches!(via, Via::Server) && beep.signed_out() {
+    while let Some(notice) = notices.recv().await {
+        // Signed out, the server's notices are not heard.
+        if beep.signed_out() {
             continue;
         }
 
-        if matches!(via, Via::Server) && beep.link_state() == LinkState::Unlinked {
+        if beep.link_state() == LinkState::Unlinked {
             beep.set_link_state(LinkState::Linked);
             tray::became_linked(&app);
         }
 
-        if let Ok(key) = notice.session_id.parse::<AgentNoticeKey>()
-            && !heard.first(&key, via, Instant::now())
-        {
-            continue;
-        }
-
-        route(&app, &beep, &voice, notice, settle);
+        route(&app, &beep, &voice, notice);
     }
 }
 
-/// What `notice` does to the tray, the windows and live mode. A notification
-/// for a note waits until `settle` for the other apps' reads.
-fn route(app: &AppHandle, beep: &Arc<Beep>, voice: &Arc<Voice>, notice: Notice, settle: Instant) {
-    // What waits on the user may have changed; the tray looks again.
-    if notice.approval.is_some() || (notice.changed && !notice.group) {
-        app.state::<WaitingList>().poke();
-    }
+/// What `notice` does to the tray, the windows and live mode.
+fn route(app: &AppHandle, beep: &Arc<Beep>, voice: &Arc<Voice>, notice: Notice) {
     // Checked before `changed`, which a resolved question also sets.
     if let Some(query_id) = notice.resolved_question() {
         let resolved = work::Resolved {
@@ -140,10 +71,6 @@ fn route(app: &AppHandle, beep: &Arc<Beep>, voice: &Arc<Voice>, notice: Notice, 
         return;
     }
 
-    if let Ok(key) = notice.session_id.parse::<AgentNoticeKey>() {
-        agent_notice(app, beep, &key, notice, settle);
-        return;
-    }
     // Background work asks only through a notice, so its chat keeps a
     // card for the question.
     if let Some(question) =
@@ -238,75 +165,13 @@ fn group_notice(app: &AppHandle, beep: &Beep, notice: Notice) {
     notify::notice(app, &notice);
 }
 
-/// A coding agent asked something or finished a turn. The tray looks at
-/// what waits again, the bell keeps it, and the notice shows unless agent
-/// notices are off, the session is on screen or any app read it.
-fn agent_notice(
-    app: &AppHandle,
-    beep: &Beep,
-    key: &AgentNoticeKey,
-    notice: Notice,
-    settle: Instant,
-) {
-    app.state::<WaitingList>().poke();
-    let focused = focused_center_label(app);
-    let mut on_screen: Vec<&str> = focused.iter().map(String::as_str).collect();
-    if bar::is_open(app) {
-        on_screen.push(bar::LABEL);
-    }
-
-    let shown = app
-        .state::<center::AgentsShown>()
-        .shows(&on_screen, key, Instant::now());
-    let unread = history::agent_notice(app, key, &notice, shown);
-
-    if !beep.agent_notices() || shown {
-        return;
-    }
-
-    if let Some(read) = unread {
-        show_unread(app, read, settle, move |app| notify::notice(app, &notice));
-    }
-}
-
-/// Runs `show` for the note `read` names now, or at `settle` if no app read it by then.
-fn show_unread(
-    app: &AppHandle,
-    read: Read,
-    settle: Instant,
-    show: impl FnOnce(&AppHandle) + Send + 'static,
-) {
-    if Instant::now() >= settle {
-        show(app);
-        return;
-    }
-
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        sleep_until(settle.into()).await;
-
-        if history::still_unread(&app, &read) {
-            show(&app);
-        }
-    });
-}
-
-/// The label of the command center window with focus, the main one or a
-/// project's; nothing while none has focus.
-fn focused_center_label(app: &AppHandle) -> Option<String> {
+/// What the command center window with focus shows; nothing while it has none.
+fn focused_center(app: &AppHandle) -> center::Showing {
     app.webview_windows()
         .into_iter()
         .find(|(label, w)| center::is_center(label) && w.is_focused().unwrap_or(false))
-        .map(|(label, _)| label)
-}
-
-/// What the command center window with focus shows, the main one or a
-/// project's; nothing while none has focus.
-fn focused_center(app: &AppHandle) -> center::Showing {
-    match focused_center_label(app) {
-        Some(label) => app.state::<center::Shown>().get(&label),
-        None => center::Showing::default(),
-    }
+        .map(|(label, _)| app.state::<center::Shown>().get(&label))
+        .unwrap_or_default()
 }
 
 /// What is on screen: the bar's chat while the bar is open, and `window`,

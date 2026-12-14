@@ -1,11 +1,6 @@
-//! The views the window last drew, in one file, so a new window shows them
-//! at once. Only what the mesh or the server lists goes in, never a key. A
-//! new app version keeps only the typed local search lists.
+//! What the app last listed, in one file, so a new launch has it at once.
+//! Only what the server lists goes in, never a key.
 
-use crate::{
-    beep::{Service, state::LinkState},
-    error::{self, DesktopError},
-};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +15,6 @@ use std::{
     },
     time::Duration,
 };
-use tauri::State;
 
 /// Raised whenever the file's own layout changes.
 const FORMAT: u32 = 1;
@@ -28,43 +22,21 @@ const FORMAT: u32 = 1;
 /// as a streaming session's, writes it once.
 const WRITE_AFTER: Duration = Duration::from_secs(2);
 
-/// One view the window draws from the server.
+/// One list kept for the next launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
-    /// `center_home`.
-    Home,
-    /// `projects_on_top`.
-    Top,
-    /// `project_groups`.
-    Groups,
-    /// `project_sync`.
-    Sync,
-    /// `center_projects`.
-    Agents,
-    /// `project_overview`.
-    Overview,
-    /// The machines' agent sessions as the server listed them, which Home
-    /// uses while the machines are slow to answer.
-    AgentSessions,
-    /// What each project's page last read, section by section, as the page
-    /// saves it (`pagecache.ts`), with the account it belongs to and its
-    /// size capped there.
-    Pages,
     /// The lists Cmd+K searches, which this side reads and ranks from.
     Palette,
-    /// What Home's pull requests and issues were last made of, which `git_items` starts from:
-    /// no token, and a key that is a hash of the tokens and projects they were read with.
-    GitItems,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
     format: u32,
-    /// The app version that wrote it. The page reads the views in that
-    /// version's shape, so another version starts over.
+    /// The app version that wrote it.
     app: String,
-    views: BTreeMap<View, Value>,
+    /// By view name. One this version does not know, as an older app kept, is dropped.
+    views: BTreeMap<String, Value>,
 }
 
 pub struct ViewCache {
@@ -78,10 +50,10 @@ pub struct ViewCache {
 }
 
 impl ViewCache {
-    /// Reads the file at `path`, written by app version `app`. A missing,
-    /// unreadable or outdated one starts empty.
+    /// Reads the file at `path`, which this app, version `app`, writes. A
+    /// missing, unreadable or outdated one starts empty.
     pub fn load(path: PathBuf, app: &str) -> Self {
-        let views = match read(&path, app) {
+        let views = match read(&path) {
             Ok(views) => views,
             Err(e) => {
                 log::info!("starting without the saved views: {e:#}");
@@ -99,11 +71,6 @@ impl ViewCache {
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<View, Value>> {
         self.views.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Every view held.
-    pub fn views(&self) -> BTreeMap<View, Value> {
-        self.lock().clone()
     }
 
     pub fn get(&self, view: View) -> Option<Value> {
@@ -179,24 +146,6 @@ impl ViewCache {
         Ok(())
     }
 
-    /// Drops what only the server lists, when server views are hidden: the project agents, the
-    /// overview and Home's server sections. What the mesh gives stays, so a window draws Home,
-    /// the sidebar and project pages from disk at once; the first fresh read replaces each.
-    /// Writes the file only when something went.
-    pub fn keep_local(&self) {
-        let changed = {
-            let mut views = self.lock();
-            let agents = views.remove(&View::Agents).is_some();
-            let overview = views.remove(&View::Overview).is_some();
-            let home = views.get_mut(&View::Home).is_some_and(local_home);
-            agents || overview || home
-        };
-
-        if changed && let Err(e) = self.save() {
-            log::warn!("saving the local views: {e:#}");
-        }
-    }
-
     /// Forgets every view, when this computer starts over.
     pub fn clear(&self) {
         self.lock().clear();
@@ -209,36 +158,6 @@ impl ViewCache {
     }
 }
 
-/// Home without what only the server lists: researches, chat approvals, routines, app updates
-/// and machines the mesh does not hold. True when any went.
-fn local_home(home: &mut Value) -> bool {
-    let Some(home) = home.as_object_mut() else {
-        return false;
-    };
-    let before = home.clone();
-    let kind_is = |row: &Value, kind: &str| row.get("kind").and_then(Value::as_str) == Some(kind);
-
-    if let Some(Value::Array(running)) = home.get_mut("running") {
-        running.retain(|row| !kind_is(row, "research"));
-    }
-
-    if let Some(Value::Array(needs)) = home.get_mut("needs_you") {
-        needs.retain(|row| !kind_is(row, "chat"));
-    }
-
-    if let Some(Value::Array(machines)) = home.get_mut("machines") {
-        machines.retain(|card| card.get("joined").and_then(Value::as_bool) != Some(false));
-    }
-
-    for section in ["coming_up", "updates"] {
-        if let Some(value) = home.get_mut(section) {
-            *value = Value::Null;
-        }
-    }
-
-    *home != before
-}
-
 /// `CacheFile` borrowed, so saving does not copy the views.
 #[derive(Serialize)]
 struct CacheFileRef<'a> {
@@ -247,7 +166,7 @@ struct CacheFileRef<'a> {
     views: &'a BTreeMap<View, Value>,
 }
 
-fn read(path: &Path, app: &str) -> anyhow::Result<BTreeMap<View, Value>> {
+fn read(path: &Path) -> anyhow::Result<BTreeMap<View, Value>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -264,27 +183,16 @@ fn read(path: &Path, app: &str) -> anyhow::Result<BTreeMap<View, Value>> {
         );
     }
 
-    let mut views = file.views;
-    if file.app != app {
-        views.retain(|view, _| matches!(view, View::Palette | View::AgentSessions));
-    }
-    Ok(views)
+    Ok(file
+        .views
+        .into_iter()
+        .filter_map(|(name, value)| {
+            Some((serde_json::from_value(Value::String(name)).ok()?, value))
+        })
+        .collect())
 }
 
-/// `result`, kept as the latest `view` when it is an answer.
-pub(crate) fn kept<T: Serialize>(
-    cache: &Arc<ViewCache>,
-    view: View,
-    result: error::Result<T>,
-) -> error::Result<T> {
-    if let Ok(value) = &result {
-        cache_view(cache, view, value);
-    }
-
-    result
-}
-
-/// Keeps `value` as the latest `view` for the next window that opens. The
+/// Keeps `value` as the latest `view` for the next launch. The
 /// file is written `WRITE_AFTER` later on a blocking thread, one write at a
 /// time, and on quitting.
 pub(crate) fn cache_view<T: Serialize>(cache: &Arc<ViewCache>, view: View, value: &T) {
@@ -308,54 +216,6 @@ async fn write_later(cache: Arc<ViewCache>) {
     if let Err(e) = tokio::task::spawn_blocking(move || cache.write_unsaved()).await {
         log::warn!("saving the views stopped: {e}");
     }
-}
-
-/// What the window last drew from the server, by view, for a window that
-/// opens to show before the server answers; `None` until this Mac is linked.
-#[tauri::command]
-pub fn center_cached(
-    beep: Service<'_>,
-    cache: State<'_, Arc<ViewCache>>,
-) -> Option<BTreeMap<View, Value>> {
-    if cfg!(mobile) && beep.link_state() != LinkState::Linked {
-        return None;
-    }
-
-    let mut views = cache.views();
-    // This side's own head starts, not the page's.
-    views.remove(&View::AgentSessions);
-    views.remove(&View::Palette);
-    views.remove(&View::GitItems);
-    Some(views)
-}
-
-/// The most a project page cache may take, in bytes of JSON. The page caps
-/// it lower; this only stops a runaway one filling the disk.
-const MAX_PAGES: usize = 4 * 1024 * 1024;
-
-/// Keeps project pages across windows and restarts. Desktop pages belong to
-/// the local mesh; phone pages require a linked controller.
-#[tauri::command]
-pub fn center_keep_pages(
-    beep: Service<'_>,
-    cache: State<'_, Arc<ViewCache>>,
-    pages: Value,
-) -> error::Result<()> {
-    if cfg!(mobile) && beep.link_state() != LinkState::Linked {
-        return Err(DesktopError::Unlinked);
-    }
-
-    let size = serde_json::to_vec(&pages)
-        .map_err(anyhow::Error::from)?
-        .len();
-    if size > MAX_PAGES {
-        return Err(DesktopError::BadRequest(format!(
-            "the page cache is {size} bytes, over the {MAX_PAGES} kept"
-        )));
-    }
-
-    cache_view(&cache, View::Pages, &pages);
-    Ok(())
 }
 
 #[cfg(test)]

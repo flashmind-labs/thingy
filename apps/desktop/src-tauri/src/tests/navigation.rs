@@ -40,12 +40,9 @@ fn links_cannot_replace_the_ui() {
 }
 
 #[test]
-fn sandboxed_artifact_frames_can_load() {
+fn a_hidden_preview_can_go_blank() {
     assert!(allowed(&Url::parse("about:blank").unwrap()));
-    assert!(allowed(
-        &Url::parse("beepview://localhost/example/").unwrap()
-    ));
     assert!(!allowed(
-        &Url::parse("beepview://example.com/example/").unwrap()
+        &Url::parse("beepview://localhost/example/").unwrap()
     ));
 }

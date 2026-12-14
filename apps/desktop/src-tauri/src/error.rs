@@ -13,40 +13,10 @@ pub enum DesktopError {
     /// A call that only a server answers, made with none.
     #[error("no server")]
     NoServer,
-    /// The mesh is not open: still opening, or it could not be.
-    #[error("the mesh is not open: {0}")]
-    NoMesh(String),
-    /// A mesh operation failed; the text is the mesh's own.
-    #[error("{0}")]
-    Mesh(#[from] beep_mesh::MeshError),
-    /// A machine of the mesh that is not connected.
-    #[error("{0} is offline")]
-    Offline(String),
-    /// The link to a machine dropped in the middle of a call.
-    #[error("Lost the connection to {0}.")]
-    Lost(String),
-    /// The link to a machine dropped after an order went: it may have taken it.
-    #[error("Lost the connection to {0} while sending.")]
-    Unsure(String),
     #[error("{0}")]
     BadRequest(String),
-    /// A machine took longer than a request's limit; the text says which.
-    #[error("{0}")]
-    TimedOut(String),
     #[error("{0:#}")]
     Other(anyhow::Error),
-}
-
-impl DesktopError {
-    /// Whether the machine could not be reached or the link to it dropped,
-    /// as opposed to an answer it gave: the call can be made again.
-    pub fn is_transport(&self) -> bool {
-        match self {
-            Self::Mesh(e) => e.is_transport(),
-            Self::Offline(_) | Self::Lost(_) => true,
-            _ => false,
-        }
-    }
 }
 
 impl From<anyhow::Error> for DesktopError {
@@ -54,24 +24,6 @@ impl From<anyhow::Error> for DesktopError {
         match e.downcast::<ApiError>() {
             Ok(api) => Self::Api(api),
             Err(e) => Self::Other(e),
-        }
-    }
-}
-
-impl From<beep_fleet::FleetError> for DesktopError {
-    fn from(e: beep_fleet::FleetError) -> Self {
-        use beep_fleet::FleetError;
-
-        match e {
-            FleetError::Offline(name) => Self::Offline(name),
-            FleetError::NoMesh(why) => Self::NoMesh(why),
-            FleetError::Mesh(e) => Self::Mesh(e),
-            FleetError::NeedsServer => Self::NoServer,
-            FleetError::NotFound => Self::Api(ApiError::NotFound {}),
-            FleetError::Conflict(message) => Self::Api(ApiError::Conflict { message }),
-            FleetError::Refused(text) => Self::BadRequest(text),
-            FleetError::Import(e) => Self::BadRequest(e.to_string()),
-            FleetError::Other(e) => Self::Other(e),
         }
     }
 }
@@ -89,3 +41,42 @@ impl Serialize for DesktopError {
 }
 
 pub type Result<T, E = DesktopError> = std::result::Result<T, E>;
+
+/// What an old server answers a request it does not know.
+const UNKNOWN_OP: &str = "unknown op";
+
+/// The server did not know the request.
+pub(crate) fn unknown_op(e: &DesktopError) -> bool {
+    matches!(e, DesktopError::Api(ApiError::BadRequest { message }) if message.starts_with(UNKNOWN_OP))
+}
+
+/// `None` from a server too old to know the request.
+pub(crate) fn known<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the server or this account cannot make the request at all.
+pub(crate) fn is_unsupported(e: &DesktopError) -> bool {
+    matches!(
+        e,
+        DesktopError::Api(ApiError::BadRequest { .. } | ApiError::Unauthorized {})
+    )
+}
+
+/// A list the window shows a section of, or `None` when it could not be
+/// read; a failure that is not a plain "not here" goes to the log.
+pub(crate) fn section<T>(what: &str, result: Result<T>) -> Option<T> {
+    match result {
+        Ok(listed) => Some(listed),
+        Err(DesktopError::NoServer | DesktopError::Unlinked) => None,
+        Err(e) if is_unsupported(&e) => None,
+        Err(e) => {
+            log::warn!("listing {what} for the command center: {e}");
+            None
+        }
+    }
+}

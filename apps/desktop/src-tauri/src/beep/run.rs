@@ -170,8 +170,6 @@ pub struct Sent {
     pub message: String,
     pub images: Vec<DataImage>,
     pub files: Vec<FileUpload>,
-    /// Starts a research in the chat, which must be new.
-    pub research: bool,
     /// A spoken message, which the server transcribes into `message`.
     pub voice: Option<Upload>,
     /// Said aloud in live mode.
@@ -334,7 +332,7 @@ impl Beep {
             thinking: pick.thinking,
             platform: Some(Platform::Macos {}),
             files,
-            research: sent.research,
+            research: false,
             voice: sent.voice,
             spoken: sent.spoken,
         };
@@ -411,7 +409,6 @@ impl Beep {
             message,
             images: Vec::new(),
             files: Vec::new(),
-            research: false,
             voice: None,
             spoken: false,
         };

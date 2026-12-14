@@ -1,20 +1,25 @@
 //! The app's log, under `~/Library/Logs/Beep`, the place macOS keeps logs
 //! and Console shows them, so a user can send it. Beep's own lines from
-//! debug up but the per-snapshot event lines, the embedded node's from info
-//! but its per-read subscription lines, iroh and the networking crates
-//! under it only when something goes wrong. `RUST_LOG` overrides it.
+//! debug up, iroh and the networking crates under it only when something
+//! goes wrong. `RUST_LOG` overrides it. `window` reads it back for a
+//! problem report.
 
-use std::path::{Path, PathBuf};
+use chrono::{DateTime, SecondsFormat};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use tracing_appender::{
     non_blocking::WorkerGuard,
     rolling::{InitError, RollingFileAppender, Rotation},
 };
 use tracing_subscriber::EnvFilter;
 
-const LOG_FILTER: &str = "info,beep_desktop=debug,beep_desktop_lib::fleet::events=info,\
-                          beep_node::link::events=warn,iroh=warn,noq=warn,n0=warn,\
-                          netwatch=warn,netdev=warn,portmapper=warn,igd_next=warn,\
-                          notify::inotify=warn";
+const LOG_FILTER: &str = "info,beep_desktop=debug,iroh=warn,noq=warn,n0=warn,\
+                          netwatch=warn,netdev=warn";
+/// The log files are `beep.<date>.log`.
+const PREFIX: &str = "beep";
+const SUFFIX: &str = "log";
 /// The current daily log and the two previous daily logs.
 const FILES_KEPT: usize = 3;
 /// A page's error is cut to this many characters.
@@ -45,7 +50,7 @@ pub fn start() -> Option<WorkerGuard> {
     };
     let (writer, guard) = tracing_appender::non_blocking(file);
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
-    // Also takes the `log` crate's lines, which Beep and the node write.
+    // Also takes the `log` crate's lines, which Beep writes.
     if let Err(e) = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)
@@ -77,10 +82,80 @@ pub fn log_webview(window: tauri::Window, message: String, info: Option<bool>) {
 fn appender(dir: &Path) -> Result<RollingFileAppender, InitError> {
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("beep")
-        .filename_suffix("log")
+        .filename_prefix(PREFIX)
+        .filename_suffix(SUFFIX)
         .max_log_files(FILES_KEPT)
         .build(dir)
+}
+
+/// The log's lines written at or after `since` (Unix seconds), the newest
+/// whole ones that fit in `max` bytes. It blocks.
+pub(crate) fn window(since: i64, max: usize) -> io::Result<String> {
+    let dir = dir().ok_or_else(|| io::Error::other("no home folder"))?;
+    window_in(&dir, since, max)
+}
+
+fn window_in(dir: &Path, since: i64, max: usize) -> io::Result<String> {
+    // A time chrono cannot name asks for the whole log.
+    let since = DateTime::from_timestamp(since, 0)
+        .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_default();
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(SUFFIX))
+        })
+        .collect();
+    // Dated names sort oldest first.
+    files.sort();
+    let mut kept = String::new();
+    let mut keeping = false;
+
+    for file in files {
+        // A file that went with the daily rotation meanwhile is skipped.
+        let Ok(bytes) = fs::read(&file) else {
+            continue;
+        };
+
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            // A line with no time of its own continues the one before.
+            if let Some(at) = written_at(line) {
+                keeping = at >= &since[..since.len().min(at.len())];
+            }
+
+            if keeping {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+    }
+
+    Ok(newest_lines(kept, max))
+}
+
+/// The time a log line starts with, to the second: `2000-01-02T03:04:05`.
+fn written_at(line: &str) -> Option<&str> {
+    const SECONDS: usize = 19;
+    let at = line.get(..SECONDS)?;
+    let bytes = at.as_bytes();
+    (bytes[4] == b'-' && bytes[10] == b'T' && bytes[13] == b':').then_some(at)
+}
+
+/// The newest whole lines of `log` that fit in `max` bytes.
+fn newest_lines(log: String, max: usize) -> String {
+    if log.len() <= max {
+        return log;
+    }
+
+    let from = log.ceil_char_boundary(log.len() - max);
+
+    // A line starts right after a newline; one longer than `max` is dropped.
+    match log[from..].find('\n') {
+        Some(newline) => log[from + newline + 1..].to_owned(),
+        None => String::new(),
+    }
 }
 
 #[cfg(test)]

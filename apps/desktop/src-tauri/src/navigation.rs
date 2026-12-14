@@ -15,12 +15,9 @@ fn allowed(url: &Url) -> bool {
     if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
         return false;
     }
-    // WebKit also sends iframe navigations here. Artifact pages have their
-    // own origin and are sandboxed without top navigation or popup access.
-    // Hidden previews navigate to about:blank to stop their scripts.
-    if url.as_str() == "about:blank"
-        || (url.scheme() == crate::agents::artifacts::SCHEME && url.host_str() == Some("localhost"))
-    {
+    // WebKit also sends iframe navigations here. Hidden previews navigate
+    // to about:blank to stop their scripts.
+    if url.as_str() == "about:blank" {
         return true;
     }
 

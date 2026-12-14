@@ -96,7 +96,6 @@ impl Voice {
                 message: text,
                 images: Vec::new(),
                 files: Vec::new(),
-                research: false,
                 voice: None,
                 spoken: true,
             };

@@ -1,4 +1,4 @@
-use super::{FILES_KEPT, LOG_FILTER, appender};
+use super::{FILES_KEPT, LOG_FILTER, appender, window_in};
 use std::{
     env, fs,
     io::Write,
@@ -59,9 +59,36 @@ fn daily_appender_keeps_large_logs_and_appends_after_restart() {
 }
 
 #[test]
-fn the_filter_parses_and_quiets_per_snapshot_lines() {
+fn the_filter_parses_and_quiets_the_network_crates() {
     let filter = tracing_subscriber::EnvFilter::try_new(LOG_FILTER).expect("log filter");
     let text = filter.to_string();
-    assert!(text.contains("beep_desktop_lib::fleet::events=info"));
-    assert!(text.contains("beep_node::link::events=warn"));
+    assert!(text.contains("beep_desktop=debug"));
+    assert!(text.contains("iroh=warn"));
+}
+
+#[test]
+fn the_window_holds_the_lines_since_a_time_and_what_continues_them() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    fs::write(
+        dir.path().join("beep.2000-01-01.log"),
+        "2000-01-01T23:59:59.5Z  INFO old\n  its second line\n",
+    )
+    .expect("the first day");
+    fs::write(
+        dir.path().join("beep.2000-01-02.log"),
+        "2000-01-02T00:00:01.5Z  INFO new\n  continued\n2000-01-02T00:00:02Z  WARN newest\n",
+    )
+    .expect("the second day");
+    fs::write(dir.path().join("other.txt"), "2000-01-02T00:00:03Z no\n").expect("another file");
+    // 2000-01-02T00:00:00Z.
+    let since = 946_771_200;
+    let all = window_in(dir.path(), since, usize::MAX).expect("the log reads");
+    assert_eq!(
+        all,
+        "2000-01-02T00:00:01.5Z  INFO new\n  continued\n2000-01-02T00:00:02Z  WARN newest\n"
+    );
+    let newest = window_in(dir.path(), since, 40).expect("the log reads");
+    assert_eq!(newest, "2000-01-02T00:00:02Z  WARN newest\n");
+    let whole = window_in(dir.path(), 0, usize::MAX).expect("the log reads");
+    assert!(whole.starts_with("2000-01-01T23:59:59.5Z  INFO old\n  its second line\n"));
 }

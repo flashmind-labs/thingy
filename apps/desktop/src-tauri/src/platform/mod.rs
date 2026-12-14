@@ -1,23 +1,15 @@
-//! The desktop app: its log, login `PATH`, installed editors and updates.
+//! The desktop app: its log, login `PATH`, metrics and updates.
 
-pub(crate) mod editors;
-#[cfg(desktop)]
 pub(crate) mod energy;
-
-#[cfg(target_os = "ios")]
-pub mod ios_keyboard;
 mod open;
 pub(crate) use open::{open, reveal};
 
 pub(crate) mod logfile;
-#[cfg(all(unix, desktop))]
+#[cfg(unix)]
 pub(crate) mod login_path;
 pub(crate) mod metrics;
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) mod update;
 #[cfg(target_os = "macos")]
 #[path = "update_macos.rs"]
-pub(crate) mod update;
-#[cfg(mobile)]
-#[path = "update_mobile.rs"]
 pub(crate) mod update;

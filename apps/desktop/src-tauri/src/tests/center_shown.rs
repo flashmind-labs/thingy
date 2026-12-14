@@ -1,40 +1,12 @@
 use super::*;
-use crate::center::window::{LABEL, project_label};
+use crate::center::window::LABEL;
 use uuid::Uuid;
-
-fn key(session: &str, question: Option<u32>) -> AgentNoticeKey {
-    AgentNoticeKey {
-        machine_id: "m1".into(),
-        agent: "claude".into(),
-        session: session.into(),
-        question,
-        machine_name: "build-box".into(),
-    }
-}
-
-#[test]
-fn an_agent_session_counts_as_shown_while_its_view_reads_it() {
-    let shown = AgentsShown::default();
-    let at = Instant::now();
-    shown.read("center", "m1", "claude", "s1", at);
-    let s1 = key("s1", None);
-    assert!(shown.shows(&["center"], &s1, at + Duration::from_secs(5)));
-    assert!(
-        !shown.shows(&["center"], &s1, at + AGENT_SHOWN_FOR),
-        "a view that stopped reading has moved on"
-    );
-    assert!(
-        !shown.shows(&["bar"], &s1, at),
-        "only where it is on screen"
-    );
-    assert!(!shown.shows(&["center"], &key("s2", None), at));
-    shown.clear("center");
-    assert!(!shown.shows(&["center"], &s1, at));
-}
 
 /// The bar's current chat stands in as one more window of `Shown`:
 /// the real one lives in `Beep`, which needs a network node to build.
 const BAR: &str = "bar";
+/// One more entry of `Shown`, to tell the windows apart.
+const OTHER: &str = "other";
 
 fn bar_on(shown: &Shown, session: &str) {
     shown.window(BAR).set_session(Some(session.into()));
@@ -52,37 +24,37 @@ fn closing_the_window_forgets_its_chat() {
 #[test]
 fn closing_one_window_keeps_the_others_chats() {
     let shown = Shown::default();
-    let project = project_label("site");
+    let project = OTHER;
     shown.window(LABEL).set_session(Some("a".into()));
-    shown.window(&project).set_session(Some("b".into()));
-    shown.clear(&project);
-    assert_eq!(shown.get(&project), Showing::default());
+    shown.window(project).set_session(Some("b".into()));
+    shown.clear(project);
+    assert_eq!(shown.get(project), Showing::default());
     assert_eq!(shown.get(LABEL).session.as_deref(), Some("a"));
 }
 
 #[test]
 fn leaving_a_group_clears_only_that_group() {
     let shown = Shown::default();
-    let project = project_label("site");
+    let project = OTHER;
     shown.window(LABEL).set_group(Some("g".into()));
-    shown.window(&project).set_group(Some("g".into()));
+    shown.window(project).set_group(Some("g".into()));
     shown.leave_group("other");
     assert_eq!(shown.get(LABEL).group.as_deref(), Some("g"));
     shown.leave_group("g");
     assert_eq!(shown.get(LABEL).group, None);
-    assert_eq!(shown.get(&project).group, None);
+    assert_eq!(shown.get(project).group, None);
 }
 
 #[test]
 fn a_deleted_chat_leaves_every_window() {
     let shown = Shown::default();
-    let project = project_label("site");
+    let project = OTHER;
     shown.window(LABEL).set_session(Some("a".into()));
-    shown.window(&project).set_session(Some("a".into()));
+    shown.window(project).set_session(Some("a".into()));
     bar_on(&shown, "b");
     shown.forget_session("a");
     assert_eq!(shown.get(LABEL).session, None);
-    assert_eq!(shown.get(&project).session, None);
+    assert_eq!(shown.get(project).session, None);
     assert_eq!(shown.get(BAR).session.as_deref(), Some("b"));
 }
 
@@ -103,7 +75,7 @@ fn center_label_leaves_bar_chat() {
 #[test]
 fn each_window_keeps_its_own_chat() {
     let shown = Shown::default();
-    let project = project_label("site");
+    let project = OTHER;
     let bar = shown.window(BAR);
     remember_in(
         Holder::Center,
@@ -114,11 +86,11 @@ fn each_window_keeps_its_own_chat() {
     remember_in(
         Holder::Center,
         &bar,
-        &shown.window(&project),
+        &shown.window(project),
         Chat::Session(Some("b".into())),
     );
     assert_eq!(shown.get(LABEL).session.as_deref(), Some("a"));
-    assert_eq!(shown.get(&project).session.as_deref(), Some("b"));
+    assert_eq!(shown.get(project).session.as_deref(), Some("b"));
 }
 
 #[test]
@@ -197,9 +169,8 @@ fn center_send_leaves_bar_session() {
 #[test]
 fn holder_reads_labels() {
     assert_eq!(holder("center"), Holder::Center);
-    assert_eq!(holder(&project_label("site")), Holder::Center);
     assert_eq!(holder("bar"), Holder::Bar);
-    assert_eq!(holder("research-1"), Holder::Bar);
+    assert_eq!(holder("orb"), Holder::Bar);
 }
 
 #[test]

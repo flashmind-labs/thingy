@@ -3,7 +3,6 @@
 
 use super::window::{LABEL, open};
 use crate::error::Result;
-use beep_proto::AgentNoticeKey;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -14,7 +13,6 @@ use uuid::Uuid;
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CenterTarget {
-    Home,
     Chat {
         session: Option<Uuid>,
     },
@@ -24,105 +22,19 @@ pub(crate) enum CenterTarget {
     Skills,
     Apps,
     Settings,
-    Instructions,
     Group {
         id: String,
-    },
-    /// A coding agent's session, as a Running now row names it.
-    Agent(Box<AgentTarget>),
-    Providers,
-    /// The Projects page on `project`, or every project with `None`, as a
-    /// project window hands over another project. With `run`, on its Actions
-    /// tile with that run open, as a build's notification asks.
-    Projects {
-        project: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        run: Option<RunAt>,
-    },
-    Terminals,
-    Research,
-    /// One research, opened as a page of the window.
-    OpenResearch {
-        session: Uuid,
     },
     /// The notifications pane, with alert `session` opened when there is one.
     Notice {
         session: Option<Uuid>,
     },
-    /// A new chat that starts with `prompt`, as a project window's ⌘K asks.
+    /// A new chat that starts with `prompt`.
     Ask {
         prompt: String,
     },
     /// The Report a problem sheet, over the page on screen.
     Report,
-}
-
-/// A CI run of a project: its id on `host`, as the Actions tile keys runs.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-pub(crate) struct RunAt {
-    pub(crate) id: u64,
-    pub(crate) host: String,
-}
-
-/// A coding agent's session to open, shaped as the window's Running now
-/// row (`RunningAgent`) so it opens like one.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-pub(crate) struct AgentTarget {
-    kind: String,
-    machine_id: String,
-    machine_name: String,
-    id: String,
-    agent: String,
-    title: Option<String>,
-    cwd: String,
-    status: String,
-    doing: Option<String>,
-    started_at: u64,
-    last_activity: u64,
-    external: bool,
-}
-
-impl AgentTarget {
-    /// Agent `agent`'s session `session` on machine `machine_id`, which
-    /// waits on a question, boxed as `CenterTarget::Agent` holds it.
-    pub(crate) fn asking(
-        machine_id: &str,
-        machine_name: &str,
-        agent: &str,
-        session: &str,
-        title: Option<&str>,
-    ) -> Box<Self> {
-        Box::new(Self {
-            kind: "agent".into(),
-            machine_id: machine_id.to_owned(),
-            machine_name: machine_name.to_owned(),
-            id: session.to_owned(),
-            agent: agent.to_owned(),
-            title: title.map(str::to_owned),
-            cwd: String::new(),
-            status: "asking".into(),
-            doing: None,
-            started_at: 0,
-            last_activity: 0,
-            external: false,
-        })
-    }
-
-    /// The session a coding-agent notice is about: asking while its
-    /// question waits, idle once a turn ended.
-    pub(crate) fn notified(key: &AgentNoticeKey) -> Box<Self> {
-        let mut target = Self::asking(
-            &key.machine_id,
-            &key.machine_name,
-            &key.agent,
-            &key.session,
-            None,
-        );
-        if key.question.is_none() {
-            target.status = "idle".into();
-        }
-        target
-    }
 }
 
 /// The view the window goes to next. It is read once, so a reload does not
