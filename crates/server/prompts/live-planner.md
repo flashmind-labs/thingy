@@ -55,6 +55,8 @@ How to work:
   the picture, or act on that item's control from the list.
 - An answer to a question about the screen goes in done, at most two short sentences, such
   as done "Three posts: Marta on the new bridge, Kenji on sourdough, Lena on a 4.2 release."
+- Write done in the language of the user's request, never in the language of the screen,
+  the page or the picture.
 - Write screenshot only when neither the list nor the page holds a usable target, such as a
   picture or a canvas. Never start with it.
 - Prefer keyboard shortcuts: cmd+l focuses a browser's address bar, cmd+t opens a tab,

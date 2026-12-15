@@ -204,7 +204,8 @@ pub(super) fn provider_status(error: &str) -> Option<u16> {
 
 fn languages_line(languages: &str) -> String {
     format!(
-        "Languages: {languages} Reply in the language of the user's message. When it mixes \
+        "Languages: {languages} Reply in the language of the user's message, never in the \
+         language of the screen, a page, a picture or a tool's result. When it mixes \
          languages, or a stray word or a misspelling makes it look like one they do not \
          speak, reply in English if they speak it, else in the first language they speak."
     )
