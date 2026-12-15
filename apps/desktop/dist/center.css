@@ -1092,6 +1092,8 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-si[aria-current="true"], :root[data-detail="simple"] .cc-si:has(> .open[aria-current="true"]) { background: var(--elev); color: var(--fg) }
 :root[data-detail="simple"] .cc-si.cc-chat { padding: 0 }
 :root[data-detail="simple"] .cc-si.cc-chat .open { gap: 8px; padding: 4px 8px; cursor: pointer }
+/* Room for the pin, 16px wide with 8px either side, so the title ends before it. */
+:root[data-detail="simple"] .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 32px }
 :root[data-detail="simple"] .cc-si.cc-chat .sidebar-icon { display: none }
 /* Search reads as a field, and a new chat is a plain chip at the top. */
 :root[data-detail="simple"] .cc-si.cc-search { min-height: 32px; padding: 4px 12px; border: 1px solid var(--elev) }
