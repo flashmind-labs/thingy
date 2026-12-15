@@ -13,7 +13,7 @@ import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { takeDraft, type LiveView } from "../bar/live.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
-import { followEnd, unfollowEnd } from "../ui/followend.ts";
+import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
@@ -68,7 +68,7 @@ export function renderChat() {
   if (kept) b.scrollTop = returnScroll(b, b.top ?? 0);
   let top = b.scrollTop;
   b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, top, b); top = b.top = b.scrollTop; drawLatest(); };
-  followEnd(b);
+  followEnd(b, drawLatest);
   drawLatest();
   drawQueue();
   drawAttached();
@@ -88,7 +88,7 @@ export function renderChat() {
 
 export function focusAsk() { chatAsk.current?.focus(); }
 export function body() { return $<ChatBody>("#body"); }
-export function scrollDown() { const b = body(); if (b) { b.stuck = true; b.scrollTop = b.scrollHeight; } }
+export function scrollDown() { const b = body(); if (b) { releaseClick(b); b.stuck = true; b.scrollTop = b.scrollHeight; } }
 /// Follows a streaming reply down, unless the user scrolled up to read.
 export function keepDown() { if (body()?.stuck !== false) scrollDown(); }
 

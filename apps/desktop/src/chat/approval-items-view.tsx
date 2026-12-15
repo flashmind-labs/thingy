@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
 import type { ApprovalField } from "./approval-cards.ts";
 import { Icon } from "../ui/icons.tsx";
 import { itemPage, layoutFields, pageStep, rangeLabel, turnPage, type ApprovalItem } from "./approval-items-state.ts";
@@ -10,28 +10,7 @@ export function ApprovalFields({ fields }: { fields: readonly ApprovalField[] })
   const [page, setPage] = useState(0);
   const shown = itemPage(layout.items, page);
   const total = layout.items.length;
-  const box = useRef<HTMLDivElement>(null);
-  // Where the pager sat on screen before a turn, so the chat can be scrolled
-  // back by however much the rows above it grew or shrank.
-  const anchor = useRef<number | null>(null);
-  const [minHeight, setMinHeight] = useState(0);
-  const turn = (by: number) => {
-    anchor.current = box.current?.querySelector(".dpager")?.getBoundingClientRect().top ?? null;
-    const list = box.current?.querySelector("ol");
-    if (list) setMinHeight(height => Math.max(height, list.getBoundingClientRect().height));
-    setPage(at => turnPage(at, by, total));
-  };
-
-  useLayoutEffect(() => {
-    const before = anchor.current;
-    anchor.current = null;
-    const pager = box.current?.querySelector(".dpager");
-    if (before === null || !pager) return;
-
-    const moved = pager.getBoundingClientRect().top - before;
-    const scroller = scrollParent(box.current);
-    if (scroller && moved !== 0) scroller.scrollTop += moved;
-  }, [page]);
+  const turn = (by: number) => setPage(at => turnPage(at, by, total));
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const by = pageStep(event.key);
     if (shown.kind !== "paged" || by === 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -41,8 +20,8 @@ export function ApprovalFields({ fields }: { fields: readonly ApprovalField[] })
 
   return <>
     {layout.head.length > 0 && <FieldList fields={layout.head} />}
-    {total > 0 && <div ref={box} className="ditems" role="group" aria-label={total === 1 ? "1 item" : `${total} items`} tabIndex={shown.kind === "paged" ? 0 : undefined} onKeyDown={onKeyDown}>
-      <ol style={minHeight > 0 ? { minHeight } : undefined}>{shown.shown.map(item => <ItemRow key={item.key} item={item} />)}</ol>
+    {total > 0 && <div className="ditems" role="group" aria-label={total === 1 ? "1 item" : `${total} items`} tabIndex={shown.kind === "paged" ? 0 : undefined} onKeyDown={onKeyDown}>
+      <ol>{shown.shown.map(item => <ItemRow key={item.key} item={item} />)}</ol>
       {shown.kind === "paged" && <div className="dpager">
         <span aria-live="polite">{rangeLabel(shown)}</span>
         <span className="pg">
@@ -53,16 +32,6 @@ export function ApprovalFields({ fields }: { fields: readonly ApprovalField[] })
     </div>}
     {layout.tail.length > 0 && <FieldList fields={layout.tail} />}
   </>;
-}
-
-/// The nearest ancestor of `element` that scrolls, the chat's message list.
-function scrollParent(element: HTMLElement | null): HTMLElement | null {
-  for (let at = element?.parentElement ?? null; at; at = at.parentElement) {
-    const { overflowY } = getComputedStyle(at);
-    if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
-  }
-
-  return null;
 }
 
 function FieldList({ fields }: { fields: readonly ApprovalField[] }) {
