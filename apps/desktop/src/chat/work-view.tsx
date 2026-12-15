@@ -1,5 +1,6 @@
 import { AppLogo } from "./applogo-view.tsx";
 import { BackgroundView } from "./background-view.tsx";
+import { ApprovalFields } from "./approval-items-view.tsx";
 
 import { Fragment, memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
@@ -291,7 +292,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value, menu }: { value
 });
 const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
-    {!!value.fields.length && <div className="kv">{value.fields.map((field, i) => <Fragment key={i}><span>{field.label}</span><span>{field.value}</span></Fragment>)}</div>}
+    <ApprovalFields fields={value.fields} />
     <div className="acts"><button className="dbtn pri" data-d="allow" onClick={() => value.answer("allow")}>Allow<kbd>⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button>{!value.grant && <><button className="dbtn" data-d="session" title="Allow this action without asking until this chat ends" onClick={() => value.answer("session")}>Allow for this session<kbd>⇧⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button><button className="dbtn" data-d="always" title="Allow this action without asking until this chat ends" onClick={() => value.answer("always")}>Always<kbd>⌥⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button></>}<button className="dbtn warn" data-d="deny" onClick={() => value.answer("deny")}>Deny<kbd>⌘D</kbd></button></div></>;
 });
 const Suggestions = memo(function Suggestions({ replies, send }: { replies: readonly string[]; send: (text: string) => void }) {

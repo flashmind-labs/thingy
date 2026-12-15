@@ -13,6 +13,7 @@ fn the_orb_reads_an_approval_and_its_answer() {
             fields: vec![Field {
                 label: "To".into(),
                 value: "Alex".into(),
+                item: None,
             }],
         },
         work: false,
@@ -27,7 +28,7 @@ fn the_orb_reads_an_approval_and_its_answer() {
                 "query_id": "q1",
                 "app": "Fastmail",
                 "action": "Send email",
-                "fields": [{ "label": "To", "value": "Alex" }],
+                "fields": [{ "label": "To", "value": "Alex", "item": null }],
             },
             "work": false,
         })

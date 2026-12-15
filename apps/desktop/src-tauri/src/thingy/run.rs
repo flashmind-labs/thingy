@@ -236,6 +236,8 @@ pub struct Asking {
 pub struct Field {
     pub label: String,
     pub value: String,
+    /// Which of the action's items this field describes, from 1; `None` for the card.
+    pub item: Option<u32>,
 }
 
 impl From<ApprovalField> for Field {
@@ -243,6 +245,7 @@ impl From<ApprovalField> for Field {
         Self {
             label: f.label,
             value: f.value,
+            item: f.item,
         }
     }
 }

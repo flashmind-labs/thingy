@@ -8,10 +8,12 @@ import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
 
-/// One line of an approval card.
+/// One line of an approval card. `item` is which of the action's items it
+/// describes, from 1, or `null` for the card as a whole.
 export interface ApprovalField {
   label: string;
   value: string;
+  item: number | null;
 }
 
 /// An action waiting for the user's OK (`Asking`).

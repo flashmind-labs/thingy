@@ -147,6 +147,21 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 /* Deny is a word in coral, set apart at the end. */
 .dcard .acts .dbtn.warn { margin-left: auto; background: transparent; border-color: transparent; color: var(--err); font-weight: 600 }
 .dcard .acts .dbtn.warn:hover { background: var(--hover) }
+/* The items an approval acts on, such as the emails it moves: a compact row each, three at a time. */
+.dcard .ditems { display: grid; gap: 2px; margin: 12px 12px 0; padding: 4px; border-radius: var(--radius); background: var(--ink) }
+.dcard .ditems:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.dcard .ditems ol { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0 }
+.dcard .ditems li { display: grid; min-width: 0; padding: 6px 8px; border-radius: var(--radius-sm) }
+.dcard .ditems li:hover { background: var(--hover) }
+.dcard .ditems li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dcard .ditems .mn { font-size: 13px; line-height: 18px; font-weight: 600 }
+.dcard .ditems .sc { font-size: 12px; line-height: 16px; color: var(--muted) }
+.dcard .ditems .dt { font-size: 11px; line-height: 16px; color: var(--dim) }
+.dcard .dpager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 0 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
+.dcard .dpager .pg { display: flex; gap: 2px }
+.dcard .dpager .dbtn { min-height: 24px; width: 26px; padding: 0; justify-content: center }
+.dcard .dpager .back { display: contents }
+.dcard .dpager .back svg { transform: scaleX(-1) }
 .dapp { width: 26px; height: 26px; border-radius: var(--radius-sm); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; background: var(--surface); border: 1px solid var(--border) }
 /* An approval card's app tile holding the app's logo, as Apps shows it. */
 .dapp.logo { background: var(--elev); overflow: hidden }
