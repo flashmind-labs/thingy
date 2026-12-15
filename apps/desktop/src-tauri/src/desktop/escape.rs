@@ -1,6 +1,7 @@
-//! Escape twice within a second stops the assistant, while it works. A
-//! passive AppKit monitor sees Escape go down in other apps without taking
-//! it from them; keys the assistant itself types are left out.
+//! Escape twice within a second stops the assistant, while it works or
+//! while a voice drive runs. A passive AppKit monitor sees Escape go down
+//! in other apps without taking it from them; keys the assistant itself
+//! types are left out. Each owner has its own monitor.
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,12 @@ impl Presses {
 #[cfg(target_os = "macos")]
 pub(crate) use monitor::{unwatch, watch};
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch(_: &'static str, _: impl Fn() + 'static) {}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn unwatch(_: &'static str) {}
+
 #[cfg(target_os = "macos")]
 mod monitor {
     use super::Presses;
@@ -36,19 +43,20 @@ mod monitor {
     use objc2::{rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{NSEvent, NSEventMask};
     use objc2_core_graphics::{CGEvent, CGEventField};
-    use std::{cell::RefCell, ptr::NonNull, time::Instant};
+    use std::{cell::RefCell, collections::HashMap, ptr::NonNull, time::Instant};
 
     const ESCAPE: u16 = 53;
 
     thread_local! {
-        /// The monitor while a session runs. Main thread only.
-        static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        /// The monitors running, by owner. Main thread only.
+        static MONITORS: RefCell<HashMap<&'static str, Retained<AnyObject>>> = RefCell::new(HashMap::new());
     }
 
     /// Calls `on_twice` when Escape goes down twice within a second in any
-    /// app, until `unwatch`. Call on the main thread.
-    pub(crate) fn watch(on_twice: impl Fn() + 'static) {
-        if MONITOR.with(|m| m.borrow().is_some()) {
+    /// app, until `unwatch(owner)`. An owner already watching keeps its
+    /// monitor. Call on the main thread.
+    pub(crate) fn watch(owner: &'static str, on_twice: impl Fn() + 'static) {
+        if MONITORS.with(|m| m.borrow().contains_key(owner)) {
             return;
         }
 
@@ -81,12 +89,14 @@ mod monitor {
             log::info!("macOS gave no Escape monitor; Stop in the overlay still works");
         }
 
-        MONITOR.with(|m| *m.borrow_mut() = monitor);
+        if let Some(monitor) = monitor {
+            MONITORS.with(|m| m.borrow_mut().insert(owner, monitor));
+        }
     }
 
-    /// Stops watching Escape. Call on the main thread.
-    pub(crate) fn unwatch() {
-        if let Some(monitor) = MONITOR.with(|m| m.borrow_mut().take()) {
+    /// Stops `owner` watching Escape. Call on the main thread.
+    pub(crate) fn unwatch(owner: &'static str) {
+        if let Some(monitor) = MONITORS.with(|m| m.borrow_mut().remove(owner)) {
             // SAFETY: the token came from `addGlobalMonitorForEventsMatchingMask`.
             unsafe { NSEvent::removeMonitor(&monitor) };
         }

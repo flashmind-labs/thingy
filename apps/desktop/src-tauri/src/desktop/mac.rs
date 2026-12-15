@@ -1,7 +1,11 @@
 //! Desktop control on macOS: ScreenCaptureKit for screenshots, the
 //! accessibility API for the tree and for pressing elements, and Core
-//! Graphics events for the mouse and keyboard. Every call here blocks, so
-//! the session runs them off the async workers.
+//! Graphics events for the mouse and keyboard. Acting prefers the paths that
+//! leave the pointer where the user put it: pressing an element (AXPress),
+//! focusing a text field, typing by setting the focused field's selected
+//! text, and clicking an element by posting the click to its app's process.
+//! A click at a point is a real click, and the pointer goes back after it.
+//! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
     hands::{Handled, Hands, Spot},
@@ -24,8 +28,9 @@ use objc2_core_foundation::{
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventType, CGImage,
     CGMainDisplayID, CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
-    CGScrollEventUnit, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
-    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID,
+    CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName,
+    kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber};
 use objc2_screen_capture_kit::{
@@ -219,18 +224,31 @@ impl Session {
                 }
             }
 
+            if button == MouseButton::Left && count == 1 && focus_field(&element.ax) {
+                let reply = done(format!("Focused [{index}] {}.", element.label));
+                return match element.center {
+                    Some(center) => landed(reply, center),
+                    None => reply.into(),
+                };
+            }
+
             let Some(center) = element.center else {
                 return failed(format!("Element {index} has no place on screen to click.")).into();
             };
             let label = element.label.clone();
-            mouse_click(center, button, count);
+
+            match element_pid(&element.ax) {
+                Some(pid) => click_in(pid, center, button, count),
+                None => click_back(center, button, count),
+            }
+
             return landed(done(format!("Clicked [{index}] {label}.")), center);
         }
 
         let Some(point) = self.point(target) else {
             return failed("That target is not on screen.").into();
         };
-        mouse_click(point, button, count);
+        click_back(point, button, count);
         landed(
             done(format!("Clicked at {:.0},{:.0} points.", point.x, point.y)),
             point,
@@ -602,7 +620,92 @@ fn post(event: Option<CFRetained<CGEvent>>) {
     sleep(EVENT_GAP);
 }
 
-fn mouse_click(point: CGPoint, button: MouseButton, count: u8) {
+/// Text field roles, which a click only needs to focus.
+const FIELDS: [&str; 3] = ["AXTextField", "AXTextArea", "AXComboBox"];
+
+/// Focuses `element` through accessibility when it is a text field whose
+/// focus can be set. False when it is not, or the app refused.
+fn focus_field(element: &AXUIElement) -> bool {
+    let role = string_attr(element, "AXRole").unwrap_or_default();
+
+    if !FIELDS.contains(&role.as_str()) || !settable(element, "AXFocused") {
+        return false;
+    }
+
+    let name = CFString::from_str("AXFocused");
+    // SAFETY: the element, the name and the value are live CF objects.
+    unsafe { element.set_attribute_value(&name, CFBoolean::new(true)) == AXError::Success }
+}
+
+/// Whether `name` can be set on `element`.
+fn settable(element: &AXUIElement, name: &str) -> bool {
+    let name = CFString::from_str(name);
+    let mut settable: u8 = 0;
+    // SAFETY: `settable` is a valid out pointer.
+    let error = unsafe { element.is_attribute_settable(&name, NonNull::from(&mut settable)) };
+    error == AXError::Success && settable != 0
+}
+
+/// The process `element` belongs to.
+fn element_pid(element: &AXUIElement) -> Option<i32> {
+    let mut pid: i32 = 0;
+    // SAFETY: `pid` is a valid out pointer.
+    let error = unsafe { element.pid(NonNull::from(&mut pid)) };
+    (error == AXError::Success && pid > 0).then_some(pid)
+}
+
+/// Types `text` by setting the focused element's selected text, which puts
+/// it at the caret, when the element allows it. False otherwise; a line
+/// break is left to the keyboard, since Return may submit.
+fn type_through_accessibility(text: &str) -> bool {
+    if text.contains('\n') {
+        return false;
+    }
+
+    // SAFETY: creates a new owned system-wide element.
+    let system = unsafe { AXUIElement::new_system_wide() };
+    let Some(focused) = attr(&system, "AXFocusedUIElement").and_then(as_element) else {
+        return false;
+    };
+
+    if !settable(&focused, "AXSelectedText") {
+        return false;
+    }
+
+    let name = CFString::from_str("AXSelectedText");
+    let value = CFString::from_str(text);
+    // SAFETY: the element, the name and the value are live CF objects.
+    unsafe { focused.set_attribute_value(&name, &value) == AXError::Success }
+}
+
+/// Clicks at `point` in process `pid` only: the events go to the app, not
+/// the system, so the pointer stays where it is.
+fn click_in(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
+    each_click(point, button, count, |event| {
+        CGEvent::post_to_pid(pid, event.as_deref());
+        sleep(EVENT_GAP);
+    });
+}
+
+/// A real click at `point`, then the pointer goes back where it was.
+fn click_back(point: CGPoint, button: MouseButton, count: u8) {
+    let was = CGEvent::new(None).map(|event| CGEvent::location(Some(&event)));
+    mouse_click(point, button, count);
+
+    if let Some(was) = was {
+        // Moving it back without a mouse event: the app saw the click at
+        // `point`, and the user finds the pointer where they left it.
+        let _ = CGWarpMouseCursorPosition(was);
+    }
+}
+
+/// The down and up events of a click at `point`, handed to `post` in order.
+fn each_click(
+    point: CGPoint,
+    button: MouseButton,
+    count: u8,
+    post: impl Fn(Option<CFRetained<CGEvent>>),
+) {
     let (down, up, which) = match button {
         MouseButton::Left => (
             CGEventType::LeftMouseDown,
@@ -615,12 +718,6 @@ fn mouse_click(point: CGPoint, button: MouseButton, count: u8) {
             CGMouseButton::Right,
         ),
     };
-    post(CGEvent::new_mouse_event(
-        None,
-        CGEventType::MouseMoved,
-        point,
-        CGMouseButton::Left,
-    ));
 
     for click in 1..=count {
         for kind in [down, up] {
@@ -633,6 +730,16 @@ fn mouse_click(point: CGPoint, button: MouseButton, count: u8) {
             post(event);
         }
     }
+}
+
+fn mouse_click(point: CGPoint, button: MouseButton, count: u8) {
+    post(CGEvent::new_mouse_event(
+        None,
+        CGEventType::MouseMoved,
+        point,
+        CGMouseButton::Left,
+    ));
+    each_click(point, button, count, post);
 }
 
 fn flags(modifiers: &[Modifier]) -> CGEventFlags {
@@ -670,6 +777,10 @@ fn key(press: &KeyPress) -> Reply {
 }
 
 fn type_text(text: &str) -> Reply {
+    if type_through_accessibility(text) {
+        return done(format!("Typed {} characters.", text.chars().count()));
+    }
+
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
             for down in [true, false] {

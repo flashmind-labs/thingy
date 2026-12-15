@@ -31,6 +31,9 @@ const STRIP_WIDTH: f64 = 520.0;
 const STRIP_HEIGHT: f64 = 64.0;
 /// Space between the menu bar and the strip.
 const STRIP_GAP: f64 = 6.0;
+/// Who watches Escape twice while the assistant works.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const ESCAPE_OWNER: &str = "overlay";
 
 /// What the overlay's pages draw, as an event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -111,7 +114,7 @@ impl<R: Runtime> ScreenOverlay<R> {
         {
             let app = self.app.clone();
             let watched = self.app.run_on_main_thread(move || {
-                super::escape::watch(move || {
+                super::escape::watch(ESCAPE_OWNER, move || {
                     if let Some(desktop) = app.try_state::<std::sync::Arc<super::Desktop>>() {
                         desktop.stop();
                     }
@@ -136,7 +139,10 @@ impl<R: Runtime> ScreenOverlay<R> {
         }
 
         #[cfg(target_os = "macos")]
-        if let Err(e) = self.app.run_on_main_thread(super::escape::unwatch) {
+        if let Err(e) = self
+            .app
+            .run_on_main_thread(|| super::escape::unwatch(ESCAPE_OWNER))
+        {
             log::debug!("unwatching Escape: {e}");
         }
     }

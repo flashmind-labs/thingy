@@ -10,7 +10,7 @@ use super::{
 use crate::thingy::{RunNews, Sent};
 use std::sync::Arc;
 use tauri::ipc::Channel;
-use thingy_live::{Input, Reading};
+use thingy_live::{Input, Phase, Reading};
 use uuid::Uuid;
 
 const NOT_SENT: &str = "Could not send";
@@ -199,6 +199,22 @@ impl Voice {
             self.toast(NOT_SENT);
             Input::NotSent
         };
+        // An early drive turn ended while the key is still held: what it
+        // means waits for the key.
+        let held = self
+            .state()
+            .live
+            .as_mut()
+            .filter(|s| s.id == id && s.early.is_some() && s.live.phase() == Phase::Holding)
+            .map(|s| s.early_end = Some(input.clone()))
+            .is_some();
+        if !held {
+            self.ended_as(id, input);
+        }
+    }
+
+    /// Hands live mode how the reply ended, and says an approval waits.
+    pub(super) fn ended_as(self: &Arc<Self>, id: u64, input: Input) {
         let asked = matches!(input, Input::Approval);
         self.input(id, input);
 
@@ -236,14 +252,19 @@ impl Voice {
     /// The run answering session `id`'s message started. A message just
     /// sent, `said`, now shows in its chat.
     pub(super) fn started(&self, id: u64, run: String, said: Option<&str>) {
-        let chat = {
+        let (chat, drive) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
             };
             s.run = Some(run.clone());
-            s.chat
+            (s.chat, s.drive)
         };
+
+        if drive && let Some(chat) = chat {
+            self.drive_used(chat);
+        }
+
         let (Some(chat), Some(said)) = (chat, said) else {
             return;
         };

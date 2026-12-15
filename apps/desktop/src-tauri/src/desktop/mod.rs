@@ -5,7 +5,7 @@
 
 pub(crate) mod commands;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod escape;
+pub(crate) mod escape;
 mod hands;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod link;

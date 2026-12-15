@@ -135,6 +135,7 @@ impl Voice {
                     }
                     heard.push_str(&text);
                     self.input(id, Input::Words(text));
+                    self.check_early(id);
                 }
                 Ok(Some(Transcription::Done { text })) => {
                     let tail = text.strip_prefix(heard.as_str()).map(str::to_owned);

@@ -396,6 +396,10 @@ impl Voice {
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
             s.prev = s.line.take();
             s.line = Some(line.text.clone());
+            // Only keeps what is said, so it is not taken for the user
+            // talking over it: it asks for nothing.
+            s.live
+                .input(Input::Saying(line.text.clone()), Instant::now());
             s.playing = Some(Playing {
                 since: Instant::now(),
                 played,
@@ -403,6 +407,7 @@ impl Voice {
         }
 
         self.show(id);
+
         if line.filler {
             tokio::select! {
                 _ = done => {}
