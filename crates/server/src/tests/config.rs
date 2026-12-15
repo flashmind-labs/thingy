@@ -89,6 +89,42 @@ fn provider_order_keeps_the_rest_of_the_routing() {
 }
 
 #[test]
+fn provider_quantizations_narrow_one_model_only() {
+    let config: Config = toml::from_str(
+        r#"
+            model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
+            [provider_order]
+            "openrouter:deepseek/deepseek-v4.1-flash-1214" = ["Cohere", "Parasail"]
+            [provider_quantizations]
+            "openrouter:deepseek/deepseek-v4.1-flash-1214" = ["fp8", "bf16"]
+            "openrouter:openai/gpt-6-luna" = ["fp16"]
+            "#,
+    )
+    .expect("the config is valid");
+    let deepseek: Model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
+        .parse()
+        .expect("a valid model");
+    let luna: Model = "openrouter:openai/gpt-6-luna"
+        .parse()
+        .expect("a valid model");
+    let routing = config.model_routing();
+
+    assert_eq!(routing[&deepseek].order, ["Cohere", "Parasail"]);
+    assert_eq!(
+        routing[&deepseek].quantizations,
+        [Quantization::Fp8, Quantization::Bf16]
+    );
+    assert!(routing[&luna].order.is_empty());
+    assert_eq!(routing[&luna].quantizations, [Quantization::Fp16]);
+    assert!(
+        config
+            .routing
+            .quantizations
+            .contains(&Quantization::Other("unknown".into()))
+    );
+}
+
+#[test]
 fn iroh_is_on_unless_the_config_turns_it_off() {
     let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
     let config: Config = toml::from_str(model).expect("a config without iroh loads");

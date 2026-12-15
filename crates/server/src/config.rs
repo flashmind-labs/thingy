@@ -67,6 +67,10 @@ pub struct Config {
     /// Endpoints OpenRouter tries first for a model, such as `["openai/flex"]`.
     #[serde(default)]
     pub provider_order: HashMap<Model, Vec<String>>,
+    /// Precisions a model may run at, such as `["fp8", "bf16"]`, in place
+    /// of the routing's own list for that model.
+    #[serde(default)]
+    pub provider_quantizations: HashMap<Model, Vec<Quantization>>,
     pub provider_key: Option<String>,
     pub firecrawl_key: Option<String>,
     /// OpenAI key for memory embeddings. Without it they go through OpenRouter.
@@ -169,15 +173,23 @@ pub struct ApnsConfig {
 }
 
 impl Config {
-    /// `routing` with the configured order, for each model that has one.
+    /// `routing` with the configured order and precisions, for each model
+    /// that has either.
     pub fn model_routing(&self) -> HashMap<Model, ProviderPreferences> {
         self.provider_order
-            .iter()
-            .map(|(model, order)| {
-                let routing = ProviderPreferences {
-                    order: order.clone(),
-                    ..self.routing.clone()
-                };
+            .keys()
+            .chain(self.provider_quantizations.keys())
+            .map(|model| {
+                let mut routing = self.routing.clone();
+
+                if let Some(order) = self.provider_order.get(model) {
+                    routing.order = order.clone();
+                }
+
+                if let Some(quantizations) = self.provider_quantizations.get(model) {
+                    routing.quantizations = quantizations.clone();
+                }
+
                 (model.clone(), routing)
             })
             .collect()
