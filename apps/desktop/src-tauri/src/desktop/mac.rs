@@ -38,11 +38,13 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow,
 };
 use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
     process::Command,
     ptr::{self, NonNull},
     sync::mpsc::sync_channel,
     thread::sleep,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use thingy_proto::desktop::{
     KeyPress, Modifier, MouseButton, Permission, Permissions, Reply, Request, Screenshot, Target,
@@ -65,6 +67,12 @@ const EVENT_GAP: Duration = Duration::from_millis(15);
 const MAX_WINDOWS: usize = 60;
 /// How long an app that was just asked for its web content gets to list it.
 const WEB_TREE_WAIT: Duration = Duration::from_millis(250);
+/// How long a press gets to change the screen before it counts as ignored
+/// and a real click follows, and how often the screen is glanced at then.
+const PRESS_CHECK: Duration = Duration::from_millis(600);
+const GLANCE_EVERY: Duration = Duration::from_millis(50);
+/// Elements of the front window a glance reads.
+const GLANCE_NODES: usize = 300;
 
 /// An element from the session's last tree.
 pub(crate) struct Element {
@@ -248,41 +256,76 @@ impl Session {
                 return failed(format!("No element {index}; take a new tree.")).into();
             };
 
-            if element.pressable && button == MouseButton::Left && count == 1 {
+            let left_once = button == MouseButton::Left && count == 1;
+            let label = element.label.clone();
+            let center = element.center;
+            let landed_or = |reply: Reply| match center {
+                Some(center) => landed(reply, center),
+                None => reply.into(),
+            };
+            // Some apps answer a press as done and do nothing, such as web
+            // views with their own buttons: when nothing changes, a real
+            // click follows.
+            let mut pressed = false;
+
+            if element.pressable && left_once {
+                let before = glance(Some(&element.ax));
                 let press = CFString::from_static_str("AXPress");
                 // SAFETY: the element and the action name are live CF objects.
-                if unsafe { element.ax.perform_action(&press) } == AXError::Success {
-                    let reply = done(format!("Pressed [{index}] {}.", element.label));
-                    return match element.center {
-                        Some(center) => landed(reply, center),
-                        None => reply.into(),
-                    };
+                let ok = !is_own(&element.ax)
+                    && unsafe { element.ax.perform_action(&press) } == AXError::Success;
+
+                if ok && changes(before, Some(&element.ax), PRESS_CHECK) {
+                    return landed_or(done(format!("Pressed [{index}] {label}.")));
                 }
+
+                pressed = ok;
             }
 
-            if button == MouseButton::Left && count == 1 && focus_field(&element.ax) {
-                let reply = done(format!("Focused [{index}] {}.", element.label));
-                return match element.center {
-                    Some(center) => landed(reply, center),
-                    None => reply.into(),
+            if !pressed && left_once && focus_field(&element.ax) {
+                return landed_or(done(format!("Focused [{index}] {label}.")));
+            }
+
+            let Some(center) = center else {
+                return match pressed {
+                    true => done(format!("Pressed [{index}] {label}; nothing changed.")).into(),
+                    false => {
+                        failed(format!("Element {index} has no place on screen to click.")).into()
+                    }
                 };
-            }
-
-            let Some(center) = element.center else {
-                return failed(format!("Element {index} has no place on screen to click.")).into();
             };
-            let label = element.label.clone();
+
+            if covered_by_own(center) {
+                return landed_or(match pressed {
+                    true => done(format!(
+                        "Pressed [{index}] {label}; nothing changed, and Thingy's own window \
+                         covers it, so it was not clicked."
+                    )),
+                    false => failed(format!(
+                        "Thingy's own window covers [{index}] {label}, so it cannot be clicked."
+                    )),
+                });
+            }
 
             // A real click, not events posted to the app alone: Chrome and
             // other web views drop clicks that do not come from the system.
             click_back(center, button, count);
-
-            return landed(done(format!("Clicked [{index}] {label}.")), center);
+            let detail = match pressed {
+                true => format!("Pressed [{index}] {label}, nothing changed, so clicked it."),
+                false => format!("Clicked [{index}] {label}."),
+            };
+            return landed(done(detail), center);
         }
 
         let Some(point) = self.point(target) else {
             return failed("That target is not on screen.").into();
         };
+
+        if covered_by_own(point) {
+            return failed("Thingy's own window covers that point, so it cannot be clicked.")
+                .into();
+        }
+
         click_back(point, button, count);
         landed(
             done(format!("Clicked at {:.0},{:.0} points.", point.x, point.y)),
@@ -1002,11 +1045,135 @@ fn open(target: &str) -> Reply {
     failed(format!("Could not open {target}: {last}"))
 }
 
+/// A fingerprint of what the frontmost app shows: which app, its focused
+/// window's title and frame, its focused element and the first
+/// `GLANCE_NODES` elements of that window, with `also` when given. Cheap
+/// enough to take every `GLANCE_EVERY`.
+fn glance(also: Option<&AXUIElement>) -> u64 {
+    let mut hash = DefaultHasher::new();
+
+    if let Some(also) = also {
+        node_hash(also, &mut hash);
+    }
+
+    let Some(pid) = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+    else {
+        return hash.finish();
+    };
+    pid.hash(&mut hash);
+
+    if own_pid(pid) {
+        return hash.finish();
+    }
+
+    // SAFETY: making an element for a pid has no preconditions.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: `app` is a live element.
+    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+
+    if let Some(focused) = attr(&app, "AXFocusedUIElement").and_then(as_element) {
+        node_hash(&focused, &mut hash);
+    }
+
+    let Some(window) = attr(&app, "AXFocusedWindow").and_then(as_element) else {
+        return hash.finish();
+    };
+    let mut left = GLANCE_NODES;
+    let mut queue = std::collections::VecDeque::from([window]);
+
+    while let Some(node) = queue.pop_front() {
+        node_hash(&node, &mut hash);
+        left -= 1;
+
+        if left == 0 {
+            break;
+        }
+
+        queue.extend(children(&node, "AXChildren"));
+    }
+
+    hash.finish()
+}
+
+fn node_hash(node: &AXUIElement, hash: &mut DefaultHasher) {
+    for name in ["AXRole", "AXTitle", "AXValue", "AXDescription"] {
+        string_attr(node, name).hash(hash);
+    }
+
+    bool_attr(node, "AXEnabled").hash(hash);
+
+    if let Some((origin, size)) = frame(node) {
+        for side in [origin.x, origin.y, size.width, size.height] {
+            (side.round() as i64).hash(hash);
+        }
+    }
+}
+
+/// Whether what the frontmost app shows differs from `before` (a `glance`
+/// with `also`) within `wait`.
+fn changes(before: u64, also: Option<&AXUIElement>, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+
+    loop {
+        sleep(GLANCE_EVERY);
+
+        if glance(also) != before {
+            return true;
+        }
+
+        if Instant::now() >= until {
+            return false;
+        }
+    }
+}
+
+/// Whether one of Thingy's own windows that takes clicks, such as the
+/// strip with Stop or live mode's avatar, is over `point`: a real click
+/// there would land on Thingy.
+fn covered_by_own(point: CGPoint) -> bool {
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    let windows: Vec<Window> = listed_windows(false)
+        .into_iter()
+        .filter(|window| window.pid == own)
+        .collect();
+    let mut display: CGDirectDisplayID = 0;
+    let mut count: u32 = 0;
+    // SAFETY: both out pointers are valid, and room for one display is asked for.
+    let error = unsafe { CGGetDisplaysWithPoint(point, 1, &mut display, &mut count) };
+    let screen = (error == CGError::Success && count > 0).then(|| CGDisplayBounds(display));
+    let screen = screen.map(|b| super::hands::Rect {
+        x: b.origin.x,
+        y: b.origin.y,
+        width: b.size.width,
+        height: b.size.height,
+    });
+    let rects: Vec<super::hands::Rect> = windows
+        .iter()
+        .map(|w| super::hands::Rect {
+            x: f64::from(w.x),
+            y: f64::from(w.y),
+            width: f64::from(w.width),
+            height: f64::from(w.height),
+        })
+        .collect();
+    super::hands::covers(&rects, screen, point.x, point.y)
+}
+
 fn windows() -> Reply {
+    Reply::Windows {
+        windows: listed_windows(true),
+    }
+}
+
+/// The windows on screen, frontmost first: only apps' own windows when
+/// `apps_only`, else every layer, menus and panels too.
+fn listed_windows(apps_only: bool) -> Vec<Window> {
     let options =
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
     let Some(list) = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else {
-        return failed("macOS did not list the windows.");
+        return Vec::new();
     };
     // SAFETY: the window list is an array of dictionaries keyed by strings.
     let list = unsafe { list.cast_unchecked::<CFDictionary>() };
@@ -1030,7 +1197,7 @@ fn windows() -> Reply {
                 .and_then(|v| v.downcast_ref::<CFString>().map(ToString::to_string))
         };
         // Layer 0 holds app windows; the rest are menus, the Dock and such.
-        if number(layer) != Some(0) {
+        if apps_only && number(layer) != Some(0) {
             continue;
         }
 
@@ -1062,5 +1229,5 @@ fn windows() -> Reply {
         }
     }
 
-    Reply::Windows { windows }
+    windows
 }

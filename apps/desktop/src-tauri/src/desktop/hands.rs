@@ -52,6 +52,44 @@ pub(crate) fn pointer() -> Option<(f64, f64)> {
     return None;
 }
 
+/// A rectangle in global points.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Rect {
+    fn holds(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    fn same(&self, other: &Rect) -> bool {
+        [
+            (self.x, other.x),
+            (self.y, other.y),
+            (self.width, other.width),
+            (self.height, other.height),
+        ]
+        .iter()
+        .all(|(a, b)| (a - b).abs() < 1.0)
+    }
+}
+
+/// Whether one of `own` windows is over the point `x`, `y`, leaving out one
+/// as large as its `screen`: that is the overlay that lets every click
+/// through.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn covers(own: &[Rect], screen: Option<Rect>, x: f64, y: f64) -> bool {
+    own.iter()
+        .filter(|window| !screen.is_some_and(|screen| window.same(&screen)))
+        .any(|window| window.holds(x, y))
+}
+
 /// Which permissions desktop control needs are granted.
 pub(crate) fn permissions() -> Permissions {
     #[cfg(target_os = "macos")]
@@ -109,3 +147,7 @@ impl Hands for Elsewhere {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/desktop_hands.rs"]
+mod tests;
