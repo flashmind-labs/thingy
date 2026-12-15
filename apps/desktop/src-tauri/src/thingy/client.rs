@@ -377,6 +377,15 @@ impl Thingy {
         self.update_saved(|s| s.send_on_pause = on);
     }
 
+    /// Whether the assistant may use this Mac through the desktop link.
+    pub fn use_mac(&self) -> bool {
+        self.saved().use_mac
+    }
+
+    pub fn set_use_mac(&self, on: bool) {
+        self.update_saved(|s| s.use_mac = on);
+    }
+
     /// The page zoom of every window.
     pub fn zoom(&self) -> Zoom {
         self.saved().zoom

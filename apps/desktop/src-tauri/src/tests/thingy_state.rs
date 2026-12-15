@@ -71,3 +71,14 @@ fn a_choice_keeps_the_old_switch_in_step() {
     let json = serde_json::to_string(&saved).expect("the state serializes");
     assert_eq!(parse(&json).notice_voice(), NoticeVoice::Aloud);
 }
+
+#[test]
+fn the_assistant_may_use_this_mac_until_the_user_turns_it_off() {
+    assert!(parse("{}").use_mac);
+    assert!(Saved::default().use_mac);
+    let file = state_file("use-mac");
+    let mut saved = file.load();
+    saved.use_mac = false;
+    file.save(&saved);
+    assert!(!file.load().use_mac);
+}

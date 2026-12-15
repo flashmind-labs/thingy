@@ -7,7 +7,10 @@
 use super::session::{Desktop, Ending};
 use crate::thingy::Thingy;
 use iroh::endpoint::{Connection, VarInt};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tauri::async_runtime::JoinHandle;
 use tokio::{task::JoinSet, time::sleep};
 
@@ -19,16 +22,47 @@ const STEADY: Duration = Duration::from_secs(30);
 /// Why the app closes its link: it was signed out or is quitting.
 const CLOSED: u32 = 0;
 
-/// The task that keeps the link up, which quitting stops.
-pub(crate) struct DesktopLink(JoinHandle<()>);
+/// The task that keeps the link up while "Let Thingy use this Mac" is on.
+/// Turning it off or quitting stops the task, which closes the connection
+/// and ends its sessions.
+pub(crate) struct DesktopLink {
+    thingy: Arc<Thingy>,
+    desktop: Arc<Desktop>,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
 
 impl DesktopLink {
-    pub(crate) fn start(thingy: Arc<Thingy>, desktop: Arc<Desktop>) -> Self {
-        Self(tauri::async_runtime::spawn(follow(thingy, desktop)))
+    /// A link that does not dial until `start`.
+    pub(crate) fn new(thingy: Arc<Thingy>, desktop: Arc<Desktop>) -> Self {
+        Self {
+            thingy,
+            desktop,
+            task: Mutex::new(None),
+        }
     }
 
+    /// Dials the link, unless it is up already.
+    pub(crate) fn start(&self) {
+        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if task.is_none() {
+            let follow = follow(self.thingy.clone(), self.desktop.clone());
+            *task = Some(tauri::async_runtime::spawn(follow));
+        }
+    }
+
+    /// Closes the link and hides the overlay of any session it served.
     pub(crate) fn stop(&self) {
-        self.0.abort();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+
+        if let Some(task) = task {
+            task.abort();
+            self.desktop.stop();
+        }
     }
 }
 

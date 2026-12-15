@@ -35,6 +35,10 @@ export interface MacSettings {
   notice_voice: NoticeVoice;
   /// In live mode a pause sends, rather than only "send".
   send_on_pause: boolean;
+  /// Whether this computer is a Mac the assistant could use.
+  mac: boolean;
+  /// Let Thingy use this Mac.
+  use_mac: boolean;
 }
 /// A device on the account (DeviceView).
 export interface Device {
@@ -355,6 +359,7 @@ function localView(kind: LocalView): ReactNode {
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
+      useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
       report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),

@@ -3,6 +3,7 @@
 
 use crate::{
     center::view_cache::ViewCache,
+    desktop::DesktopLink,
     error::{DesktopError, Result},
     platform::logfile,
     thingy::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
@@ -11,7 +12,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 #[derive(Serialize)]
@@ -78,6 +79,10 @@ pub struct Settings {
     notice_voice: NoticeVoice,
     /// In live mode a pause sends, rather than only "send".
     send_on_pause: bool,
+    /// Whether this computer is a Mac the assistant could use.
+    mac: bool,
+    /// Let Thingy use this Mac.
+    use_mac: bool,
 }
 
 #[tauri::command]
@@ -88,6 +93,24 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
+        mac: cfg!(target_os = "macos"),
+        use_mac: thingy.use_mac(),
+    }
+}
+
+/// Let Thingy use this Mac: on dials the desktop link at once, off closes
+/// it, so the server has no Mac to use.
+#[tauri::command]
+pub fn set_use_mac(app: AppHandle, thingy: Service<'_>, enabled: bool) {
+    thingy.set_use_mac(enabled);
+
+    // Only a Mac has a link.
+    if let Some(link) = app.try_state::<DesktopLink>() {
+        if enabled {
+            link.start();
+        } else {
+            link.stop();
+        }
     }
 }
 

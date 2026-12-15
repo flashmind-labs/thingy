@@ -93,6 +93,10 @@ pub struct Saved {
     /// `thingy://assistant` link. None until the user gives one.
     #[serde(default, deserialize_with = "address_or_none")]
     pub assistant: Option<AssistantAddress>,
+    /// Let Thingy use this Mac: off, the app never dials the desktop link,
+    /// so the assistant has no Mac and no tools for it.
+    #[serde(default = "on")]
+    pub use_mac: bool,
 }
 
 fn on() -> bool {
@@ -142,6 +146,7 @@ impl Default for Saved {
             signed_out: false,
             zoom: Zoom::default(),
             assistant: None,
+            use_mac: true,
         }
     }
 }
