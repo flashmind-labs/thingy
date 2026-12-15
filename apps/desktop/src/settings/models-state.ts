@@ -1,6 +1,6 @@
 // The models the assistant runs on (GetOwnerModels): what each kind of turn
-// runs on, the OpenRouter models Settings lists and searches, and checking an
-// id typed in.
+// runs on, and the options of its searchable picker: the server's own,
+// OpenRouter's models that call tools, and an id typed in.
 
 /// The turns a model runs (ModelUse).
 export type ModelUse = "chat" | "voice";
@@ -28,37 +28,6 @@ export const MODEL_USES: readonly { use: ModelUse; title: string; about: string 
   { use: "voice", title: "Live and voice model", about: "Live mode and voice drive, where speed matters most" },
 ];
 
-/// A row of a model picker: the server's own pick, or an OpenRouter model.
-export type ModelChoice =
-  | { kind: "default"; model: string }
-  | { kind: "model"; model: string };
-
-/// What the picker's select sends for the server's own pick.
-export const DEFAULT_CHOICE = "";
-
-/// The rows of `use`'s picker: the server's own first, then the suggested
-/// models and a model picked by hand that is not among them.
-export function modelChoices(models: OwnerModels, use: ModelUse): ModelChoice[] {
-  const setting = models[use];
-  const ids = [...models.suggested];
-  if (setting.picked && !ids.includes(setting.model)) ids.push(setting.model);
-  return [{ kind: "default", model: setting.default }, ...ids.map(model => ({ kind: "model" as const, model }))];
-}
-
-/// The select's value for `use`: the picked model, or the server's own.
-export function chosen(models: OwnerModels, use: ModelUse): string {
-  const setting = models[use];
-  return setting.picked ? setting.model : DEFAULT_CHOICE;
-}
-
-export function choiceValue(choice: ModelChoice): string {
-  return choice.kind === "default" ? DEFAULT_CHOICE : choice.model;
-}
-
-export function choiceLabel(choice: ModelChoice): string {
-  return choice.kind === "default" ? `Server default (${choice.model})` : choice.model;
-}
-
 /// A model id typed in: a `vendor/model` OpenRouter id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
@@ -80,7 +49,10 @@ export interface ListedModel {
   output_price: number | null;
   images: boolean;
   audio: boolean;
+  /// Among the recommended ones.
   suggested: boolean;
+  /// How soon a recommended model starts answering, as measured, in milliseconds.
+  first_token_ms: number | null;
 }
 
 /// What ListOwnerModelChoices answers (OwnerModelChoices).
@@ -120,4 +92,128 @@ export function modelDetails(model: ListedModel): string {
   const reads = [model.images && "images", model.audio && "audio"].filter((part): part is string => typeof part === "string");
   if (reads.length) parts.push(`reads ${reads.join(" and ")}`);
   return parts.join(" · ");
+}
+
+/// How many matches a picker lists before asking for more words.
+export const SHOWN = 80;
+
+/// An option of a model picker: the server's own model, a listed one, or an id typed in.
+export type PickerOption =
+  | { kind: "default"; model: string }
+  | { kind: "listed"; model: ListedModel }
+  | { kind: "typed"; id: string };
+
+/// What a picker's search lists: the options shown, and how many more match.
+export interface PickerList {
+  options: PickerOption[];
+  more: number;
+}
+
+/// The options of `use`'s picker for `query`. With no query: the server's own first,
+/// then every listed model (the suggested ones first, as the server sorts them). A
+/// query lists the matches, and an OpenRouter id that matches none exactly last.
+/// `listed` is null when the server does not list models: the suggested ids stand in.
+export function pickerOptions(models: OwnerModels, use: ModelUse, listed: readonly ListedModel[] | null, query: string): PickerList {
+  const all = listed ?? models.suggested.map(bareModel);
+  const found = searchModels(all, query);
+  const shown = found.slice(0, SHOWN);
+  const options: PickerOption[] = shown.map(model => ({ kind: "listed", model }));
+  const setting = models[use];
+  const words = query.trim().toLowerCase();
+
+  if (!words || `server default ${setting.default}`.includes(words)) options.unshift({ kind: "default", model: setting.default });
+
+  const typed = typedModel(query);
+  if (typed.ok && !all.some(model => model.id === typed.id)) options.push({ kind: "typed", id: typed.id });
+
+  return { options, more: found.length - shown.length };
+}
+
+/// A model known only by its id.
+function bareModel(id: string): ListedModel {
+  return { id, name: id, context_length: null, input_price: null, output_price: null, images: false, audio: false, suggested: true, first_token_ms: null };
+}
+
+/// The model `use` runs on, as listed when it is.
+export function currentModel(models: OwnerModels, use: ModelUse, listed: readonly ListedModel[] | null): ListedModel {
+  const id = models[use].model;
+  return listed?.find(model => model.id === id) ?? { ...bareModel(id), suggested: false };
+}
+
+/// Whether `option` is what `use` runs on now.
+export function isCurrent(models: OwnerModels, use: ModelUse, option: PickerOption): boolean {
+  const setting = models[use];
+  switch (option.kind) {
+    case "default": return !setting.picked;
+    case "listed": return setting.picked && setting.model === option.model.id;
+    case "typed": return setting.picked && setting.model === option.id;
+  }
+}
+
+/// What picking `option` sends: an OpenRouter id, or null for the server's own.
+export function optionModel(option: PickerOption): string | null {
+  switch (option.kind) {
+    case "default": return null;
+    case "listed": return option.model.id;
+    case "typed": return option.id;
+  }
+}
+
+/// A stable key for `option`, also its element id's tail.
+export function optionKey(option: PickerOption): string {
+  switch (option.kind) {
+    case "default": return "default";
+    case "listed": return `m-${option.model.id}`;
+    case "typed": return `t-${option.id}`;
+  }
+}
+
+/// A row's prices per million tokens: "in $0.25 · out $1.00"; empty when neither is listed.
+export function pricePair(model: ListedModel): string {
+  if (model.input_price === null && model.output_price === null) return "";
+  return `in ${formatPrice(model.input_price)} · out ${formatPrice(model.output_price)}`;
+}
+
+/// The heading over `options[index]` when the list is not searched: "Recommended" over
+/// the first recommended model, "All models" over the first other one.
+export function groupHeading(options: readonly PickerOption[], index: number, query: string): "Recommended" | "All models" | null {
+  const option = options[index];
+  if (query.trim() || option?.kind !== "listed") return null;
+  const before = options[index - 1];
+  const group = option.model.suggested;
+  if (before?.kind === "listed" && before.model.suggested === group) return null;
+  return group ? "Recommended" : "All models";
+}
+
+/// Who makes `id`, from its `vendor/` part: "openai/gpt-6" is OpenAI's.
+export function vendorOf(id: string): string {
+  return id.replace(/^~/, "").split("/")[0] ?? id;
+}
+
+/// The vendor's initial and a hue that stays the same for it.
+export function vendorBadge(id: string): { initial: string; hue: number } {
+  const vendor = vendorOf(id);
+  let hash = 0;
+  for (const char of vendor) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return { initial: (vendor[0] ?? "?").toUpperCase(), hue: hash };
+}
+
+/// Seconds, such as "0.35 s".
+export function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(ms < 1000 ? 2 : 1)} s`;
+}
+
+/// How a one-token test of a model went (ModelTest).
+export interface ModelTest {
+  ok: boolean;
+  first_token_ms: number | null;
+  total_ms: number;
+  error: string | null;
+}
+
+/// A test's result in a line.
+export function testLine(test: ModelTest): string {
+  if (!test.ok) return test.error ?? "The model did not answer.";
+  const first = test.first_token_ms === null ? "" : `, first words after ${seconds(test.first_token_ms)}`;
+  return `Works: answered in ${seconds(test.total_ms)}${first}.`;
 }

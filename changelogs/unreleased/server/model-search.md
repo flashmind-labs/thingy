@@ -1,7 +1,10 @@
 ### Added
 
 - Server: lists OpenRouter's models that write text and call tools for the
-  owner's model picker, refreshed hourly.
+  owner's model picker, refreshed hourly, with recommended ones first: GPT-6.3
+  Astra, GPT-6.1 Terra, GPT-6 Luna, Claude Haiku 5.5 and DeepSeek V4.1 Flash.
+- Server: the owner can test a model with a one-token request and see how
+  soon it answered.
 
 ### Changed
 

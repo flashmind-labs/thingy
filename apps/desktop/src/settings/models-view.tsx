@@ -1,14 +1,15 @@
-import { useState, type ReactNode } from "react";
-import { chosen, choiceLabel, choiceValue, MODEL_USES, modelChoices, modelDetails, searchModels, typedModel, type ListedModel, type ModelUse, type OwnerModels } from "./models-state.ts";
-
-/// How many matches a list shows before asking for more words.
-const SHOWN = 80;
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Icon } from "../ui/icons.tsx";
+import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, testLine, vendorBadge, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
 export interface ModelNote {
   use: ModelUse;
   text: string;
 }
+
+/// A test of the model one kind of turn runs on: running, or how it went.
+export type ModelTesting = { use: ModelUse; state: "running" } | { use: ModelUse; state: "done"; test: ModelTest };
 
 interface ModelsViewProps {
   models: OwnerModels;
@@ -18,74 +19,168 @@ interface ModelsViewProps {
   busy: ModelNote | null;
   /// Why the server refused the last pick.
   error: ModelNote | null;
+  /// The last test, or none.
+  testing: ModelTesting | null;
   /// Picks `model` for `use`; null goes back to the server's own.
   pick(use: ModelUse, model: string | null): void;
+  /// Tries the model `use` runs on with a one-token request.
+  test(use: ModelUse): void;
 }
 
-/// The models the assistant runs on: per kind of turn, a searchable list of
-/// OpenRouter's models and any id typed in. Only the owner may change them.
+/// The models the assistant runs on: a searchable dropdown per kind of turn, with the
+/// running model's price, context and a test. Only the owner may change them.
 export function ModelsView(p: ModelsViewProps) {
-  const [typed, setTyped] = useState<Record<ModelUse, string>>({ chat: "", voice: "" });
-  const [query, setQuery] = useState<Record<ModelUse, string>>({ chat: "", voice: "" });
-  const [typedError, setTypedError] = useState<ModelNote | null>(null);
-  const locked = p.busy !== null || !p.models.can_change;
-  const useTyped = (use: ModelUse) => {
-    const id = typedModel(typed[use]);
-    if (!id.ok) return setTypedError({ use, text: id.error });
-    setTypedError(null);
-    setTyped({ ...typed, [use]: "" });
-    p.pick(use, id.id);
-  };
-
   return <>
+    <div className="dmuted dmodels-intro">The OpenRouter models the assistant thinks with. Every request keeps to providers that retain no data.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models.</div>}
     {MODEL_USES.map(({ use, title, about }) => {
-      const setting = p.models[use];
-      const name = p.choices?.find(model => model.id === setting.model)?.name ?? setting.model;
-      const error = [typedError, p.error].find(note => note?.use === use);
-      return <div key={use} className="dmodel">
-        <div className="dtoggle"><span><b>{title}</b><small>{about}</small></span></div>
-        <div className="dmuted">Runs on {name}{name !== setting.model && <code>{setting.model}</code>}{!setting.picked && " (server default)"}</div>
-        {p.choices
-          ? <ModelList use={use} title={title} models={p.models} choices={p.choices} query={query[use]} locked={locked} pick={p.pick}
-            search={text => setQuery(q => ({ ...q, [use]: text }))} />
-          : <select id={`model-${use}`} aria-label={title} value={chosen(p.models, use)} disabled={locked} onChange={e => p.pick(use, e.currentTarget.value || null)}>
-            {modelChoices(p.models, use).map(choice => <option key={choiceValue(choice)} value={choiceValue(choice)}>{choiceLabel(choice)}</option>)}
-          </select>}
-        {p.models.can_change && <label className="dfield"><span>Another OpenRouter model id</span>
-          <input id={`model-${use}-id`} className="mono" placeholder="vendor/model" autoComplete="off" spellCheck={false} value={typed[use]} disabled={locked}
-            onChange={e => { const text = e.currentTarget.value; setTyped(t => ({ ...t, [use]: text })); }}
-            onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); useTyped(use); } }} />
-          <button type="button" className="dbtn" disabled={locked || !typed[use].trim()} onClick={() => useTyped(use)}>Use</button>
-        </label>}
-        {p.busy?.use === use && <div className="dmuted" role="status">Checking {p.busy.text} with a one-token request…</div>}
-        {error && <div className="derr" role="alert">{error.text}</div>}
+      const testing = p.testing?.use === use ? p.testing : null;
+      return <div key={use} className="dslot">
+        <div className="dslot-head">
+          <div className="dslot-title"><b>{title}</b><small>{about}</small></div>
+          <div className="dslot-actions">
+            {p.models.can_change && <button type="button" className="dbtn" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
+            <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
+          </div>
+        </div>
+        <Current models={p.models} use={use} choices={p.choices} />
+        {p.busy?.use === use && <div className="dmuted" role="status">Checking {p.busy.text}…</div>}
+        {p.error?.use === use && <div className="derr" role="alert">{p.error.text}</div>}
+        {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok" : "derr"} role="status">{testLine(testing.test)}</div>}
       </div>;
     })}
   </>;
 }
 
-/// The search box and the models that match it, the server's own first.
-function ModelList(p: {
-  use: ModelUse; title: string; models: OwnerModels; choices: ListedModel[]; query: string; locked: boolean;
-  pick(use: ModelUse, model: string | null): void; search(text: string): void;
-}) {
-  const setting = p.models[p.use];
-  const found = searchModels(p.choices, p.query);
-  const shown = found.slice(0, SHOWN);
-  const row = (key: string, selected: boolean, pick: () => void, body: ReactNode) =>
-    <button key={key} type="button" role="option" className="dmodel-row" aria-selected={selected} disabled={p.locked} onClick={() => { if (!selected) pick(); }}>{body}</button>;
+/// The running model: its maker's badge, name, id, prices per million, context and speed.
+function Current(p: { models: OwnerModels; use: ModelUse; choices: ListedModel[] | null }) {
+  const model = currentModel(p.models, p.use, p.choices);
+  const facts = [
+    model.input_price !== null || model.output_price !== null ? `${formatPrice(model.input_price)} in · ${formatPrice(model.output_price)} out per 1M` : "",
+    model.context_length !== null ? `${formatContext(model.context_length)} context` : "",
+    model.first_token_ms ? `first words in ~${seconds(model.first_token_ms)}` : "",
+  ].filter(Boolean);
 
-  return <>
-    <input id={`model-${p.use}-search`} type="search" className="dmodel-search" aria-label={`Search models for ${p.title}`} placeholder={`Search ${p.choices.length} models that call tools`}
-      autoComplete="off" spellCheck={false} value={p.query} onChange={e => p.search(e.currentTarget.value)} />
-    <div className="dmodel-list" role="listbox" aria-label={p.title}>
-      {!p.query.trim() && row("default", !setting.picked, () => p.pick(p.use, null),
-        <><b>Server default</b><code>{setting.default}</code></>)}
-      {shown.map(model => row(model.id, setting.picked && setting.model === model.id, () => p.pick(p.use, model.id),
-        <><b>{model.name}{model.suggested && <span className="dtag">fast</span>}</b><code>{model.id}</code><small>{modelDetails(model)}</small></>))}
-      {!found.length && <div className="dmuted">No model that calls tools matches "{p.query.trim()}". Type its id below to try it anyway.</div>}
-      {found.length > shown.length && <div className="dmuted">{found.length - shown.length} more: type to narrow the list.</div>}
-    </div>
-  </>;
+  return <div className="dslot-now">
+    <Badge id={model.id} />
+    <span><b>{model.name}{!p.models[p.use].picked && <span className="dtag">server default</span>}</b>
+      <small><code>{model.id}</code>{facts.length > 0 && ` · ${facts.join(" · ")}`}</small></span>
+  </div>;
+}
+
+/// The maker's initial on a colour of its own.
+function Badge(p: { id: string }) {
+  const { initial, hue } = vendorBadge(p.id);
+  return <span className="dvendor" aria-hidden="true" style={{ background: `hsl(${hue} 45% 32%)` }}>{initial}</span>;
+}
+
+/// A searchable dropdown: the current model, and on open a search box over the
+/// options. Arrows move, Enter picks, Escape closes.
+function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; choices: ListedModel[] | null; locked: boolean; pick(model: string | null): void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const { options, more } = pickerOptions(p.models, p.use, p.choices, query);
+  const setting = p.models[p.use];
+  const current = currentModel(p.models, p.use, p.choices);
+  const label = setting.picked ? current.name : `Server default (${current.name})`;
+
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    setQuery("");
+    if (refocus) button.current?.focus();
+  };
+  const choose = (option: PickerOption) => {
+    close(true);
+    if (!isCurrent(p.models, p.use, option)) p.pick(optionModel(option));
+  };
+  const show = (text: string) => {
+    setQuery(text);
+    const at = pickerOptions(p.models, p.use, p.choices, text).options.findIndex(option => isCurrent(p.models, p.use, option));
+    setActive(text ? 0 : Math.max(at, 0));
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    const last = options.length - 1;
+    switch (event.key) {
+      case "ArrowDown": event.preventDefault(); setActive(at => Math.min(at + 1, last)); break;
+      case "ArrowUp": event.preventDefault(); setActive(at => Math.max(at - 1, 0)); break;
+      case "Home": event.preventDefault(); setActive(0); break;
+      case "End": event.preventDefault(); setActive(last); break;
+      case "Enter": {
+        event.preventDefault();
+        const option = options[active];
+        if (option) choose(option);
+        break;
+      }
+      case "Escape": event.preventDefault(); close(true); break;
+      case "Tab": close(false); break;
+    }
+  };
+
+  return <div className="dcombo" ref={root}>
+    <button ref={button} type="button" id={`model-${p.use}`} className="dcombo-field" aria-haspopup="listbox" aria-expanded={open} aria-label={`${p.title}: ${label}`} disabled={p.locked}
+      onClick={() => (open ? close(true) : show(""))}
+      onKeyDown={event => {
+        if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") { event.preventDefault(); show(""); }
+        else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); show(event.key); }
+      }}>
+      <Badge id={current.id} /><span>{current.name}</span><Icon name="caretDown" size={12} />
+    </button>
+    {open && <div className="dcombo-panel" data-keeps-escape="">
+      <input type="text" role="combobox" autoFocus aria-label={`Search models for ${p.title}`} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
+        aria-activedescendant={options[active] ? `${listId}-${active}` : undefined} placeholder="Search all models, or type vendor/model" autoComplete="off" spellCheck={false}
+        value={query} onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} onKeyDown={keys} />
+      <div className="dcombo-list" role="listbox" id={listId} ref={list} aria-label={p.title}>
+        {options.map((option, index) => {
+          const heading = groupHeading(options, index, query);
+          return <div key={optionKey(option)} role="presentation">
+            {heading && <div className="dcombo-group" role="presentation">{heading}</div>}
+            <Row id={`${listId}-${index}`} index={index} option={option} active={index === active}
+              current={isCurrent(p.models, p.use, option)} hover={() => setActive(index)} choose={() => choose(option)} />
+          </div>;
+        })}
+        {!options.length && <div className="dcombo-note">No model that calls tools matches. Type a full id, such as vendor/model, to try it anyway.</div>}
+        {more > 0 && <div className="dcombo-note">{more} more: keep typing to narrow the list.</div>}
+      </div>
+    </div>}
+  </div>;
+}
+
+/// One option: a check on the current one, the maker's badge, name and id, then prices,
+/// context and speed on the right.
+function Row(p: { id: string; index: number; option: PickerOption; active: boolean; current: boolean; hover(): void; choose(): void }) {
+  const { option } = p;
+  const row = option.kind === "default" ? { badge: option.model, name: "Server default", id: option.model, price: "", meta: "" }
+    : option.kind === "typed" ? { badge: option.id, name: `Use ${option.id}`, id: "Not in the list: tried when picked", price: "", meta: "" }
+    : {
+      badge: option.model.id, name: option.model.name, id: option.model.id, price: pricePair(option.model),
+      meta: [formatContext(option.model.context_length), option.model.first_token_ms ? `~${seconds(option.model.first_token_ms)}` : ""].filter(Boolean).join(" · "),
+    };
+
+  return <div id={p.id} data-index={p.index} role="option" aria-selected={p.current} className={`dcombo-row${p.active ? " on" : ""}`}
+    onPointerMove={p.hover} onPointerDown={event => event.preventDefault()} onClick={p.choose}>
+    <span className="dcombo-check">{p.current && <Icon name="check" size={12} />}</span>
+    <Badge id={row.badge} />
+    <span className="dcombo-name"><b>{row.name}</b><small>{row.id}</small></span>
+    {(row.price || row.meta) && <span className="dcombo-meta"><span>{row.price}</span><small>{row.meta}</small></span>}
+  </div>;
 }

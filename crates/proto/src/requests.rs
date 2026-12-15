@@ -1351,6 +1351,9 @@ requests! {
     /// call tools. Servers from before it do not answer it, and the app
     /// offers only the suggested ones.
     433 ListOwnerModelChoices {} => Call<OwnerModelChoices>
+    /// The owner tries the OpenRouter model `model` with a one-token request
+    /// routed as turns are; `Unauthorized` for anyone but the owner.
+    434 TestOwnerModel { model: String } => Call<ModelTest>
 }
 
 #[cfg(test)]

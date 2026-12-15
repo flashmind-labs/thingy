@@ -6,8 +6,8 @@ import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
-import { ModelsView, type ModelNote } from "./models-view.tsx";
-import { type ListedModel, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
+import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
+import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -433,8 +433,9 @@ function localView(kind: LocalView): ReactNode {
       change: connectChange(),
     }) : null;
     case "models": return SET.models ? createElement(ModelsView, {
-      models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError,
+      models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
       pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
+      test: (use: ModelUse) => void testModel(use),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
 
@@ -456,17 +457,33 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
 
 // A pick makes a list of models read before or during it stale.
 // The pick the server is checking (none when going back to the server's own), and why it refused one.
+let modelTesting: ModelTesting | null = null;
 let modelsPicking = false, modelsBusy: ModelNote | null = null, modelsError: ModelNote | null = null;
 const modelsRead = latest();
 async function pickModel(use: ModelUse, model: string | null) {
   if (modelsPicking) return;
   modelsPicking = true;
+  modelTesting = null;
   modelsBusy = model === null ? null : { use, text: model }; modelsError = null; modelsRead.cancel();
   redrawSettings();
   try {
     SET.models = await invoke<OwnerModels>("set_owner_model", { kind: use, model });
   } catch (error) { modelsError = { use, text: String(error) }; }
   finally { modelsPicking = false; modelsBusy = null; redrawSettings(); }
+}
+
+/// Tries the model `use` runs on with a one-token request on the server.
+async function testModel(use: ModelUse) {
+  const model = SET.models?.[use].model;
+  if (!model || modelTesting?.state === "running") return;
+  modelTesting = { use, state: "running" };
+  redrawSettings();
+  let test: ModelTest;
+  try {
+    test = await invoke<ModelTest>("test_owner_model", { model });
+  } catch (error) { test = { ok: false, first_token_ms: null, total_ms: 0, error: String(error) }; }
+  modelTesting = { use, state: "done", test };
+  redrawSettings();
 }
 
 // The data attributes that name a Settings control when it has no id.

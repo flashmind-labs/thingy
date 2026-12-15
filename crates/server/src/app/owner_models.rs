@@ -9,12 +9,15 @@ use crate::{
     AsyncMutex,
     account::user::User,
     agent::models::per_million,
-    protocol::{ApiError, ModelChoiceInfo, ModelSetting, ModelUse, OwnerModelChoices, OwnerModels},
+    protocol::{
+        ApiError, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
+        OwnerModels,
+    },
 };
 use anyhow::Result;
 use flashmind::types::{
     CompletionRequest, Message, Model, ModelCategory, ModelInfo, ReasoningLevel, SamplingParams,
-    ToolDefinition,
+    StreamEvent, ToolDefinition,
 };
 use futures::StreamExt;
 use std::{
@@ -28,15 +31,43 @@ const CATALOG_FOR: Duration = Duration::from_secs(60 * 60);
 /// How long the one-token check of a picked model may take, inside the app's wait for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// OpenRouter models worth trying, fastest first by time to the first token.
-const SUGGESTED: [&str; 6] = [
-    "deepseek/deepseek-v4.1-flash-1214",
-    "minimax/minimax-m3.1-flash",
-    "xiaomi/mimo-v2.6-flash",
-    "anthropic/claude-haiku-5.5",
-    "thinkingmachines/inkling-2-mini",
-    "google/gemini-3.8-flash",
+/// The models Settings recommends, with the time to their first words measured
+/// through OpenRouter under the privacy settings (December 2026).
+const SUGGESTED: [Recommended; 5] = [
+    Recommended {
+        id: "openai/gpt-6.3-astra",
+        first_token_ms: 1300,
+    },
+    Recommended {
+        id: "openai/gpt-6.1-terra",
+        first_token_ms: 900,
+    },
+    Recommended {
+        id: "openai/gpt-6-luna",
+        first_token_ms: 630,
+    },
+    Recommended {
+        id: "anthropic/claude-haiku-5.5",
+        first_token_ms: 550,
+    },
+    Recommended {
+        id: "deepseek/deepseek-v4.1-flash-1214",
+        first_token_ms: 350,
+    },
 ];
+
+/// A recommended model and how soon it starts answering.
+struct Recommended {
+    id: &'static str,
+    first_token_ms: u32,
+}
+
+fn recommended(id: &str) -> Option<(usize, &'static Recommended)> {
+    SUGGESTED
+        .iter()
+        .enumerate()
+        .find(|(_, recommended)| recommended.id == id)
+}
 
 /// The owner's picks; `None` runs on the config's model.
 #[derive(Debug, Default)]
@@ -118,10 +149,12 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
             output_price: per_million(info.pricing.completion),
             images: info.capabilities.images,
             audio: info.capabilities.audio,
-            suggested: SUGGESTED.contains(&info.id.as_str()),
+            suggested: recommended(&info.id).is_some(),
+            first_token_ms: recommended(&info.id)
+                .map(|(_, recommended)| recommended.first_token_ms),
         })
         .collect();
-    let rank = |id: &str| SUGGESTED.iter().position(|&suggested| suggested == id);
+    let rank = |id: &str| recommended(id).map(|(at, _)| at);
 
     choices.sort_by(|a, b| match (rank(&a.id), rank(&b.id)) {
         (Some(a), Some(b)) => a.cmp(&b),
@@ -188,7 +221,7 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     if id.is_empty() || id.contains(char::is_whitespace) || !id.contains('/') {
         return Err(ApiError::bad_request(format!(
             "\"{id}\" is not an OpenRouter model id, such as {}",
-            SUGGESTED[0]
+            SUGGESTED[0].id
         )));
     }
 
@@ -252,7 +285,10 @@ impl App {
             can_change: self.is_owner(user).await?,
             chat: setting(TurnKind::Chat),
             voice: setting(TurnKind::Voice),
-            suggested: SUGGESTED.iter().map(|&id| id.to_owned()).collect(),
+            suggested: SUGGESTED
+                .iter()
+                .map(|recommended| recommended.id.to_owned())
+                .collect(),
         })
     }
 
@@ -318,9 +354,45 @@ impl App {
 }
 
 impl App {
-    /// Asks `model` for one token with one tool, routed as the assistant's turns are, so
-    /// a model with no endpoint that keeps to the privacy settings is refused up front.
+    /// The owner tries `model` with a one-token request, as a pick would.
+    pub async fn test_owner_model(&self, user: &User, model: &str) -> Result<ModelTest, ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(ApiError::Unauthorized {});
+        }
+
+        let model = openrouter_model(model)?;
+        let started = Instant::now();
+        let tried = self.try_model(&model, user).await;
+        let total_ms = millis(started.elapsed());
+
+        Ok(match tried {
+            Ok(first) => ModelTest {
+                ok: true,
+                first_token_ms: first.map(millis),
+                total_ms,
+                error: None,
+            },
+            Err(error) => ModelTest {
+                ok: false,
+                first_token_ms: None,
+                total_ms,
+                error: Some(error),
+            },
+        })
+    }
+
+    /// Refuses `model` when it fails a one-token request.
     async fn probe(&self, model: &Model, user: &User) -> Result<(), ApiError> {
+        self.try_model(model, user)
+            .await
+            .map(drop)
+            .map_err(ApiError::bad_request)
+    }
+
+    /// Asks `model` for one token with one tool, routed as the assistant's turns are, so
+    /// a model with no endpoint that keeps to the privacy settings fails here. Answers how
+    /// soon its first words came, or why it failed in words the owner can act on.
+    async fn try_model(&self, model: &Model, user: &User) -> Result<Option<Duration>, String> {
         let request = CompletionRequest {
             model: model.clone(),
             messages: vec![Message::user("Say hi.".to_owned())],
@@ -339,30 +411,49 @@ impl App {
             provider_preferences: self.routing_for(model),
             session_id: None,
         };
+        let started = Instant::now();
         let mut stream = self.provider.complete(request);
         let drained = tokio::time::timeout(PROBE_TIMEOUT, async {
+            let mut first = None;
+
             while let Some(event) = stream.next().await {
+                if first.is_none()
+                    && matches!(
+                        event,
+                        Ok(StreamEvent::ContentDelta(_)
+                            | StreamEvent::ReasoningDelta(_)
+                            | StreamEvent::ToolCallStart { .. })
+                    )
+                {
+                    first = Some(started.elapsed());
+                }
+
                 event?;
             }
 
-            anyhow::Ok(())
+            anyhow::Ok(first)
         })
         .await;
 
         match drained {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(first)) => Ok(first),
             Ok(Err(error)) => {
                 let error = format!("{error:#}");
-                log::warn!("a picked model failed its check; model={model} error={error}");
-                Err(ApiError::bad_request(probe_failure(model, &error)))
+                log::warn!("a model failed its check; model={model} error={error}");
+                Err(probe_failure(model, &error))
             }
-            Err(_) => Err(ApiError::bad_request(format!(
+            Err(_) => Err(format!(
                 "{} does not work here: it did not answer within {} seconds.",
                 model.name(),
                 PROBE_TIMEOUT.as_secs()
-            ))),
+            )),
         }
     }
+}
+
+/// `duration` in whole milliseconds, saturating.
+fn millis(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

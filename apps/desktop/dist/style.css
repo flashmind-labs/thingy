@@ -321,20 +321,41 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtoggle span { flex: 1; display: grid; line-height: 19px }
 .dtoggle span.dtag { flex: none; display: inline-block; line-height: 15px }
 .dgroup { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px }
-.dmodel { display: grid; gap: 8px; margin-bottom: 22px }
-.dmodel .dmuted code { font-family: var(--mono); font-size: 12px }
-.dmodel-search { min-height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; outline: 0 }
-.dmodel-search:focus { border-color: var(--accent) }
-.dmodel-list { display: grid; max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm) }
-.dmodel-list > .dmuted { padding: 8px 12px }
-.dmodel-row { display: grid; gap: 1px; text-align: left; padding: 7px 12px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--fg); font: inherit; cursor: pointer }
-.dmodel-row:first-child { border-top: 0 }
-.dmodel-row:hover:not(:disabled) { background: var(--elev) }
-.dmodel-row[aria-selected="true"] { background: var(--elev); box-shadow: inset 3px 0 0 var(--accent); cursor: default }
-.dmodel-row:disabled { opacity: .6; cursor: default }
-.dmodel-row b { font-weight: 500; font-size: 13.5px; display: flex; gap: 6px; align-items: center }
-.dmodel-row code { font-family: var(--mono); font-size: 11.5px; color: var(--muted) }
-.dmodel-row small { font-size: 12px; color: var(--muted) }
+.dmodels-intro { display: block; margin-bottom: 4px }
+.dslot { display: grid; gap: 8px; padding: 14px 0 }
+.dslot + .dslot { border-top: 1px solid var(--border) }
+.dslot-head { display: flex; gap: 16px; align-items: center }
+.dslot-title { flex: 1; min-width: 0; display: grid; line-height: 19px }
+.dslot-title b { font-weight: 500; font-size: 13.5px }
+.dslot-title small { font-size: 12.5px; color: var(--muted) }
+.dslot-actions { flex: none; display: flex; gap: 8px; align-items: center }
+.dslot-now { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border) }
+.dslot-now > span:last-child { min-width: 0; display: grid; line-height: 18px }
+.dslot-now b { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center }
+.dslot-now small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dslot-now code { font-family: var(--mono); font-size: 11.5px }
+.dslot-ok { color: var(--accent) }
+.dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; color: #fff; font-size: 11px; font-weight: 600; line-height: 1 }
+.dcombo-field .dvendor { width: 18px; height: 18px; font-size: 10px }
+.dcombo-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em }
+.dcombo { position: relative; flex: none }
+.dcombo-field { display: inline-flex; align-items: center; gap: 8px; width: 280px; min-height: 30px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; text-align: left }
+.dcombo-field > span:not(.dvendor) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dcombo-field > svg { flex: none; color: var(--muted) }
+.dcombo-field:hover:not(:disabled), .dcombo-field[aria-expanded="true"] { border-color: var(--border-hi) }
+.dcombo-field:focus-visible { outline: 0; border-color: var(--accent) }
+.dcombo-field:disabled { opacity: .6; cursor: default }
+.dcombo-panel { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 440px; display: grid; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); box-shadow: var(--shadow-pop, 0 8px 24px rgb(0 0 0 / .25)); overflow: hidden }
+.dcombo-panel > input { min-height: 34px; padding: 0 10px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; outline: 0; caret-color: var(--accent) }
+.dcombo-list { max-height: 320px; overflow-y: auto; padding: 4px 0 }
+.dcombo-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; cursor: pointer }
+.dcombo-row.on { background: var(--surface) }
+.dcombo-check { width: 14px; flex: none; display: inline-flex; color: var(--accent) }
+.dcombo-name { flex: 1; min-width: 0; display: grid; line-height: 17px }
+.dcombo-name b { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dcombo-name small, .dcombo-meta small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dcombo-meta { flex: none; display: grid; justify-items: end; line-height: 17px; font-size: 12px; color: var(--fg) }
+.dcombo-note { padding: 8px 12px; font-size: 12px; color: var(--muted) }
 .ddevices .dtoggle { padding: 10px 12px; margin: 0 }
 .ddevices .dtoggle + .dtoggle { border-top: 1px solid var(--border); margin: 0 }
 .dtoggle b { font-weight: 500; font-size: 13.5px }

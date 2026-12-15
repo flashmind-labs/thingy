@@ -121,8 +121,22 @@ ffi_structs! {
         pub images: bool,
         /// It hears audio.
         pub audio: bool,
-        /// Among the suggested fast ones.
+        /// Among the recommended ones.
         pub suggested: bool,
+        /// How soon a recommended model starts answering, as measured, in milliseconds.
+        #[serde(default)]
+        pub first_token_ms: Option<u32>,
+    }
+
+    /// How a one-token test of a model went.
+    pub struct ModelTest {
+        pub ok: bool,
+        /// How soon its first words came, in milliseconds.
+        pub first_token_ms: Option<u32>,
+        /// How long the whole request took, in milliseconds.
+        pub total_ms: u32,
+        /// Why it failed, in words the owner can act on.
+        pub error: Option<String>,
     }
 }
 

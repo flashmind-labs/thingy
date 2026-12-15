@@ -63,7 +63,7 @@ impl LlmProvider for Lists {
             listed("vendor/painter", "Vendor: Painter", false, true),
             listed("vendor/quiet", "Vendor: Quiet", true, false),
             listed("vendor/fast:batch", "Vendor: Zeta Fast (batch)", true, true),
-            listed(SUGGESTED[1], "Suggested: Second", true, true),
+            listed(SUGGESTED[1].id, "Suggested: Second", true, true),
             listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra", true, true),
         ])
     }
@@ -215,13 +215,15 @@ fn the_picker_lists_models_that_write_text_and_call_tools() {
     assert_eq!(
         ids,
         [
-            SUGGESTED[1],
-            "openai/gpt-6.3-astra",
+            SUGGESTED[0].id,
+            SUGGESTED[1].id,
             "vendor/private",
             "vendor/fast"
         ]
     );
-    assert!(choices[0].suggested && !choices[1].suggested);
+    assert!(choices[0].suggested && choices[1].suggested && !choices[2].suggested);
+    assert_eq!(choices[0].first_token_ms, Some(SUGGESTED[0].first_token_ms));
+    assert_eq!(choices[2].first_token_ms, None);
 
     let fast = &choices[3];
     assert_eq!(fast.name, "Vendor: Zeta Fast");
@@ -298,4 +300,42 @@ async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
             .iter()
             .all(|routing| routing.as_ref().and_then(|routing| routing.zdr) == Some(true))
     );
+}
+
+#[tokio::test]
+async fn the_owner_tests_a_model_and_hears_why_it_failed() {
+    let db = TestDb::new().await.expect("a test database");
+    let app = app(
+        db.store().await.expect("a store"),
+        Some(InstanceConfig::default()),
+    );
+    let owner = user(&app).await;
+
+    let fine = app
+        .test_owner_model(&owner, "vendor/fast")
+        .await
+        .expect("a test");
+    assert!(fine.ok && fine.error.is_none());
+    assert!(fine.first_token_ms.is_some());
+
+    let failed = app
+        .test_owner_model(&owner, "vendor/private")
+        .await
+        .expect("a test");
+    assert!(!failed.ok);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("privacy settings"))
+    );
+
+    let other = app
+        .sign_in(&SecretKey::generate().public())
+        .await
+        .expect("signing in");
+    if let Some(admitted) = other {
+        let refused = app.test_owner_model(&admitted.user, "vendor/fast").await;
+        assert!(matches!(refused, Err(ApiError::Unauthorized {})));
+    }
 }

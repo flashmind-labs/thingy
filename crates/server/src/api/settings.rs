@@ -61,6 +61,14 @@ pub(super) async fn list_owner_model_choices(
     Ok(cx.app.owner_model_choices().await)
 }
 
+/// The owner tries a model with a one-token request.
+pub(super) async fn test_owner_model(
+    cx: Cx,
+    TestOwnerModel { model }: TestOwnerModel,
+) -> Reply<ModelTest> {
+    cx.app.test_owner_model(&cx.user, &model).await
+}
+
 /// The owner picks the model for a kind of turn.
 pub(super) async fn set_owner_model(
     cx: Cx,

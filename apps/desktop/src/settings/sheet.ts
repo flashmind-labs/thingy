@@ -31,6 +31,9 @@ export function openSettings(section?: string) {
   const keys = (e: KeyboardEvent) => {
     if (sheetAbove(scrim)) return;
 
+    // Esc in an open dropdown closes only the dropdown.
+    if (e.key === "Escape" && e.target instanceof Element && e.target.closest("[data-keeps-escape]")) return;
+
     // Esc on a subpage, such as Apps then Gmail, goes back to its page first.
     if (e.key === "Escape") { e.preventDefault(); if (!pane.settingsBack()) closeSettings(); }
     else if (commandKey(e) && e.key === ",") e.preventDefault();

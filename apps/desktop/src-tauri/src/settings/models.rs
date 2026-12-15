@@ -5,8 +5,8 @@ use crate::{
     thingy::Service,
 };
 use thingy_proto::{
-    ApiError, GetOwnerModels, ListOwnerModelChoices, ModelUse, OwnerModelChoices, OwnerModels,
-    SetOwnerModel,
+    ApiError, GetOwnerModels, ListOwnerModelChoices, ModelTest, ModelUse, OwnerModelChoices,
+    OwnerModels, SetOwnerModel, TestOwnerModel,
 };
 
 /// The assistant's models; `None` from a server too old to say.
@@ -35,6 +35,21 @@ pub async fn set_owner_model(
         }
         Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
             "Only the assistant's owner can change its models.".to_owned(),
+        )),
+        answer => answer,
+    }
+}
+
+/// Tries `model` with a one-token request on the server, which says how soon it answered
+/// or why it failed.
+#[tauri::command]
+pub async fn test_owner_model(thingy: Service<'_>, model: String) -> Result<ModelTest> {
+    match thingy.call(TestOwnerModel { model }).await {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+            "Only the assistant's owner can test its models.".to_owned(),
         )),
         answer => answer,
     }

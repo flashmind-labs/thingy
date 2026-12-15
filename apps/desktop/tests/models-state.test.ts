@@ -1,28 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chosen, choiceLabel, choiceValue, DEFAULT_CHOICE, formatContext, formatPrice, modelChoices, modelDetails, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
+import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, testLine, vendorBadge, modelDetails, optionModel, pickerOptions, pricePair, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
 
 const models = (picked: string | null): OwnerModels => ({
   can_change: true,
   chat: { model: picked ?? "deepseek/flash", default: "deepseek/flash", picked: picked !== null },
   voice: { model: "deepseek/flash", default: "deepseek/flash", picked: false },
   suggested: ["deepseek/flash", "google/fast"],
-});
-
-test("the server's own model comes first, then the suggested ones", () => {
-  const choices = modelChoices(models(null), "chat");
-  assert.deepEqual(choices.map(choiceValue), [DEFAULT_CHOICE, "deepseek/flash", "google/fast"]);
-  assert.equal(choiceLabel(choices[0]), "Server default (deepseek/flash)");
-  assert.equal(chosen(models(null), "chat"), DEFAULT_CHOICE);
-});
-
-test("a model typed in shows among the choices once picked", () => {
-  const m = models("vendor/custom");
-  assert.deepEqual(modelChoices(m, "chat").map(choiceValue), [DEFAULT_CHOICE, "deepseek/flash", "google/fast", "vendor/custom"]);
-  assert.equal(chosen(m, "chat"), "vendor/custom");
-  // A suggested pick is not listed twice.
-  assert.equal(modelChoices(models("google/fast"), "chat").length, 3);
-  assert.equal(chosen(m, "voice"), DEFAULT_CHOICE);
 });
 
 test("a typed id is an OpenRouter vendor/model id", () => {
@@ -32,7 +16,7 @@ test("a typed id is an OpenRouter vendor/model id", () => {
 });
 
 const listed = (id: string, name: string, extra: Partial<ListedModel> = {}): ListedModel => ({
-  id, name, context_length: 128_000, input_price: 0.25, output_price: 1, images: false, audio: false, suggested: false, ...extra,
+  id, name, context_length: 128_000, input_price: 0.25, output_price: 1, images: false, audio: false, suggested: false, first_token_ms: null, ...extra,
 });
 
 test("searching finds a model by any part of its id or name", () => {
@@ -48,4 +32,49 @@ test("a listed model shows its prices, context and what it reads", () => {
   assert.equal(modelDetails(listed("v/m", "M", { input_price: 0, output_price: null, context_length: 1_048_576 })), "free in, ? out per M · 1M context");
   assert.equal(formatPrice(0.075), "$0.075");
   assert.equal(formatContext(null), "");
+});
+
+const catalog = [
+  listed("deepseek/flash", "DeepSeek: Flash", { suggested: true }),
+  listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra"),
+  listed("vendor/custom", "Vendor: Custom"),
+];
+
+test("a picker lists the server's own first, then every listed model", () => {
+  const { options, more } = pickerOptions(models(null), "chat", catalog, "");
+  assert.deepEqual(options.map(optionModel), [null, "deepseek/flash", "openai/gpt-6.3-astra", "vendor/custom"]);
+  assert.equal(more, 0);
+  assert.equal(isCurrent(models(null), "chat", options[0]), true);
+  assert.equal(isCurrent(models("vendor/custom"), "chat", options[3]), true);
+  assert.equal(isCurrent(models("vendor/custom"), "chat", options[0]), false);
+});
+
+test("typing narrows the picker, and an unlisted id is offered last", () => {
+  assert.deepEqual(pickerOptions(models(null), "chat", catalog, "astra").options.map(optionModel), ["openai/gpt-6.3-astra"]);
+  assert.deepEqual(pickerOptions(models(null), "chat", catalog, "default").options.map(optionModel), [null]);
+  const typed = pickerOptions(models(null), "chat", catalog, "vendor/new-one").options;
+  assert.deepEqual(typed, [{ kind: "typed", id: "vendor/new-one" }]);
+  // A listed id is not offered twice.
+  assert.deepEqual(pickerOptions(models(null), "chat", catalog, "vendor/custom").options.map(optionModel), ["vendor/custom"]);
+});
+
+test("without a list from the server the suggested ids stand in", () => {
+  const { options } = pickerOptions(models(null), "voice", null, "");
+  assert.deepEqual(options.map(optionModel), [null, "deepseek/flash", "google/fast"]);
+  assert.equal(currentModel(models("vendor/x"), "chat", null).name, "vendor/x");
+  assert.equal(currentModel(models("openai/gpt-6.3-astra"), "chat", catalog).name, "OpenAI: GPT-6.3 Astra");
+  assert.equal(pricePair(catalog[0]), "in $0.25 · out $1.00");
+});
+
+test("the unsearched list heads the recommended models and then all the others", () => {
+  const { options } = pickerOptions(models(null), "chat", catalog, "");
+  assert.deepEqual(options.map((_, index) => groupHeading(options, index, "")), [null, "Recommended", "All models", null]);
+  assert.equal(groupHeading(options, 1, "flash"), null);
+});
+
+test("a vendor badge is its initial on a hue of its own, and a test reads in a line", () => {
+  assert.deepEqual(vendorBadge("openai/gpt-6"), vendorBadge("openai/other"));
+  assert.equal(vendorBadge("~anthropic/claude").initial, "A");
+  assert.equal(testLine({ ok: true, first_token_ms: 412, total_ms: 650, error: null }), "Works: answered in 0.65 s, first words after 0.41 s.");
+  assert.equal(testLine({ ok: false, first_token_ms: null, total_ms: 90, error: "x does not work here." }), "x does not work here.");
 });

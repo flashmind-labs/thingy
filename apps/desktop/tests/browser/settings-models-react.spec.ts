@@ -1,0 +1,78 @@
+import { expect, test } from "@playwright/test";
+import { openDesktop } from "./harness.ts";
+
+const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
+const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
+const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked });
+const owner = { can_change: true, chat: setting("deepseek/deepseek-v4.1-flash-1214", false), voice: setting("xiaomi/mimo-v2.6-flash", true), suggested: ["deepseek/deepseek-v4.1-flash-1214", "xiaomi/mimo-v2.6-flash"] };
+const model = (id: string, name: string, input: number, output: number, context: number, suggested = false) =>
+  ({ id, name, context_length: context, input_price: input, output_price: output, images: false, audio: false, suggested, first_token_ms: suggested ? 400 : null });
+const choices = { models: [
+  model("deepseek/deepseek-v4.1-flash-1214", "DeepSeek: V4.1 Flash", 0.14, 0.56, 163_840, true),
+  model("xiaomi/mimo-v2.6-flash", "Xiaomi: MiMo V2.6 Flash", 0.1, 0.3, 262_144, true),
+  model("anthropic/claude-haiku-5.5", "Anthropic: Claude Haiku 5.5", 1, 5, 200_000),
+  model("google/gemini-3.8-flash", "Google: Gemini 3.8 Flash", 0.3, 2.5, 1_048_576),
+  model("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra", 1.25, 10, 400_000),
+  model("openai/gpt-6.3-astra-mini", "OpenAI: GPT-6.3 Astra Mini", 0.25, 2, 400_000),
+  model("z-ai/glm-5.3-flashx", "Z.ai: GLM 5.3 FlashX", 0.05, 0.4, 131_072),
+] };
+const shots = process.env.MODELS_SCREENS;
+
+test("a model slot is a searchable dropdown that picks with the keyboard", async ({ page }) => {
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, set_owner_model: { ...owner, chat: setting("openai/gpt-6.3-astra", true) } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  const chat = sheet.locator("#model-chat");
+  await expect(chat).toHaveAccessibleName("Chat model: Server default (DeepSeek: V4.1 Flash)");
+  await expect(sheet.locator("#model-voice")).toHaveText(/Xiaomi: MiMo V2.6 Flash/);
+  if (shots) await sheet.screenshot({ path: `${shots}/models-page.png` });
+
+  await chat.click();
+  const search = sheet.getByRole("combobox", { name: "Search models for Chat model" });
+  await expect(search).toBeFocused();
+  await expect(sheet.getByRole("option")).toHaveCount(8);
+  await expect(sheet.getByRole("option", { selected: true })).toHaveText(/Server default/);
+  if (shots) await page.screenshot({ path: `${shots}/models-open.png` });
+
+  await search.fill("astra");
+  await expect(sheet.getByRole("option")).toHaveCount(2);
+  if (shots) await page.screenshot({ path: `${shots}/models-search.png` });
+  await search.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_owner_model").map(call => call.args))).toEqual([{ kind: "chat", model: "openai/gpt-6.3-astra" }]);
+  await expect(search).toHaveCount(0);
+  await expect(chat).toHaveText(/OpenAI: GPT-6.3 Astra/);
+
+  await chat.click();
+  await sheet.getByRole("combobox").fill("vendor/new-model");
+  await expect(sheet.getByRole("option")).toHaveText([/Use vendor\/new-model/]);
+  if (shots) await page.screenshot({ path: `${shots}/models-typed.png` });
+  await page.keyboard.press("Escape");
+  await expect(sheet.getByRole("combobox")).toHaveCount(0);
+  await expect(chat).toBeFocused();
+  await expect(sheet).toBeVisible();
+});
+
+test("Test tries the running model and says how soon it answered", async ({ page }) => {
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, test_owner_model: { ok: true, first_token_ms: 412, total_ms: 655, error: null } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await sheet.locator("#model-voice-test").click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "xiaomi/mimo-v2.6-flash" }]);
+  await expect(sheet.getByText("Works: answered in 0.66 s, first words after 0.41 s.")).toBeVisible();
+  if (shots) await sheet.screenshot({ path: `${shots}/models-tested.png` });
+});
+
+test("a refused pick says why under its slot", async ({ page }) => {
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices });
+  await page.evaluate(() => window.__navigation.rejectWith("set_owner_model", "glm-5.3-flashx does not work here: no endpoint matches the privacy settings: it needs a provider that keeps no data and does not train on it."));
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await sheet.locator("#model-chat").click();
+  await sheet.getByRole("combobox").fill("glm");
+  await sheet.getByRole("option", { name: /GLM 5.3 FlashX/ }).click();
+  await expect(sheet.getByRole("alert")).toHaveText(/no endpoint matches the privacy settings/);
+  if (shots) await sheet.screenshot({ path: `${shots}/models-refused.png` });
+});
