@@ -15,7 +15,8 @@ export function endLive(key: string) { follows.delete(key); }
 
 /// Wires the live thoughts just drawn under `root`: each follows its
 /// newest line until the reader scrolls it, which `touched` hears of.
-/// Forgets thoughts no longer drawn.
+/// Forgets thoughts no longer drawn anywhere, as a turn draws its thoughts
+/// in several boxes.
 export function attachLive(root: HTMLElement, touched?: (key: string) => void) {
   const drawn = new Set<string>();
 
@@ -36,5 +37,6 @@ export function attachLive(root: HTMLElement, touched?: (key: string) => void) {
     el.addEventListener("pointerdown", byHand);
   }
 
-  for (const key of follows.keys()) if (!drawn.has(key)) follows.delete(key);
+  const shown = (key: string) => Array.from(root.ownerDocument.querySelectorAll<HTMLElement>(".kk[data-kk]")).some(el => el.dataset.kk === key);
+  for (const key of follows.keys()) if (!drawn.has(key) && !shown(key)) follows.delete(key);
 }

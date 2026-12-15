@@ -94,7 +94,9 @@ export function follow(id: string | null, turn: Turn) {
   channel.onmessage = ev => {
     // A stopped turn only needs its run's id, to stop it.
     if (turnState(turn).stopped) return ev.kind === "started" && turnState(turn).started?.(ev.run_id);
-    if (frame && (ev.kind === "text" ? text !== null && text.segment !== ev.segment : ev.kind !== "reasoning")) flush();
+    // Batched text goes first when anything else comes, so steps keep
+    // their order; thoughts batch with each other.
+    if (frame && (ev.kind === "text" ? text !== null && text.segment !== ev.segment : ev.kind !== "reasoning" || text !== null)) flush();
 
     switch (ev.kind) {
       case "started":

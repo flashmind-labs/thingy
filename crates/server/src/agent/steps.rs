@@ -134,18 +134,18 @@ pub fn steps(
             } => {
                 place(&mut out, &mut thought);
                 out.steps.push(Step {
-                sent_at,
-                body: StepBody::Tool {
-                    name: names
-                        .get(call_id.as_str())
-                        .copied()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    call_id: call_id.clone(),
-                    output: cap(output, MAX_TOOL_OUTPUT),
-                    success: !calls.failed.contains(call_id),
-                    description: calls.descriptions.get(call_id).cloned().unwrap_or_default(),
-                },
+                    sent_at,
+                    body: StepBody::Tool {
+                        name: names
+                            .get(call_id.as_str())
+                            .copied()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        call_id: call_id.clone(),
+                        output: cap(output, MAX_TOOL_OUTPUT),
+                        success: !calls.failed.contains(call_id),
+                        description: calls.descriptions.get(call_id).cloned().unwrap_or_default(),
+                    },
                 });
             }
             EntryKind::Developer { content, .. } => {

@@ -307,9 +307,16 @@ fn reasoning_goes_before_the_step_it_led_to() {
             Some("First look.".into()),
         ),
         ConversationEntry::tool("a", "ok"),
-        ConversationEntry::assistant_with_tool_calls("", vec![call("b")], Some("Need more.".into())),
+        ConversationEntry::assistant_with_tool_calls(
+            "",
+            vec![call("b")],
+            Some("Need more.".into()),
+        ),
         ConversationEntry::tool("b", "ok"),
-        ConversationEntry::assistant_with_reasoning("Second pass done.", Some("Check again.".into())),
+        ConversationEntry::assistant_with_reasoning(
+            "Second pass done.",
+            Some("Check again.".into()),
+        ),
         ConversationEntry::assistant_with_reasoning("", Some("Cut off.".into())),
     ];
     let out = steps(&entries, None, &CallNotes::default(), &HashMap::new());

@@ -3,7 +3,7 @@
 use super::{
     Store,
     chats::SESSION_TITLE,
-    messages::insert_steps,
+    messages::{add_thoughts, insert_steps},
     updates::{Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{account::user::UserKey, agent::steps};
@@ -146,6 +146,7 @@ impl Store {
             &HashMap::new(),
         );
         let ids = insert_steps(&mut tx, chat, user.as_ref(), &copied.steps, None).await?;
+        add_thoughts(&mut tx, &copied.steps, &ids, None, &copied.thoughts).await?;
         let readers = Readers::User(user.as_ref());
         let mut bumped = log_chat(&mut tx, chat, UpdateOp::Chat, readers).await?;
         bumped.extend(log_messages(&mut tx, chat, &ids, UpdateOp::Message, readers).await?);

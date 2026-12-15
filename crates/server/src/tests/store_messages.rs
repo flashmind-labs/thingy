@@ -212,10 +212,7 @@ async fn thoughts_sit_before_their_steps_and_resume_with_the_turn() {
         .await
         .unwrap();
 
-    let CreateRun::Created(resumed) = store
-        .create_run(&alice, chat, "req-2", "")
-        .await
-        .unwrap()
+    let CreateRun::Created(resumed) = store.create_run(&alice, chat, "req-2", "").await.unwrap()
     else {
         panic!("the resumed run was not created");
     };
@@ -255,7 +252,11 @@ async fn thoughts_sit_before_their_steps_and_resume_with_the_turn() {
         .collect();
     assert_eq!(
         placed,
-        [(a.id, "First look."), (b.id, "Ask first."), (0, "All done.")]
+        [
+            (a.id, "First look."),
+            (b.id, "Ask first."),
+            (0, "All done.")
+        ]
     );
     let MessageBody::User { turn: wire, .. } = opener.to_wire("alice").body else {
         panic!("the opener is not a user message");

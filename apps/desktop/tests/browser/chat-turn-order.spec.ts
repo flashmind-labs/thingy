@@ -6,7 +6,8 @@ const search = { name: "web_search", label: "Search mail", success: true, route:
 
 /// The turn's thoughts, texts and tool calls as they stand on the page, in order.
 const order = (page: Page) => page.locator("#body .turn").last().evaluate(turn => Array.from(turn.querySelectorAll(".dthink.dstep, .dcoderen.agent, .tool.row"), el => {
-  if (el.classList.contains("dthink")) return `thinking ${el.querySelector(".tx")?.textContent?.trim() ?? ""}`;
+  // A thought by its first sentence.
+  if (el.classList.contains("dthink")) return `thinking ${/^[^.]*\./.exec(el.querySelector(".tx")?.textContent?.trim() ?? "")?.[0] ?? ""}`;
   if (el.classList.contains("tool")) return "tool";
   return `text ${el.textContent?.trim() ?? ""}`;
 }));
@@ -47,6 +48,10 @@ test("a live turn shows each step where it happened", async ({ page }) => {
   // The thought being written is open; the one before it folded.
   await expect(page.locator(".dthink.dstep.live")).toHaveClass(/open/);
   await expect(page.locator(".dthink.dstep:not(.live)")).not.toHaveClass(/open/);
+  // It follows its newest line, in the box after the first text too.
+  await send({ kind: "reasoning", delta: "\nMore.".repeat(30) });
+  const live = page.locator(".dthink.dstep.live .kk[data-kk]");
+  await expect.poll(() => live.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 4)).toBe(true);
   await send({ kind: "text", segment: 1, html: "<p>Second pass done.</p>" });
 
   const texts = page.locator("#body .turn .dcoderen.agent");

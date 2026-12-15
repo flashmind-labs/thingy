@@ -348,8 +348,7 @@ impl Store {
                 .zip(&ids)
                 .find(|(step, _)| step.body.opens_turn())
                 .map(|(_, id)| *id);
-            let thought =
-                add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
+            let thought = add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
             );

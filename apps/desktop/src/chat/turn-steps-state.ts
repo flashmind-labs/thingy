@@ -102,9 +102,9 @@ export type WorkRowAt =
   | { kind: "thinking"; index: number; thought: TurnThought }
   | { kind: "tool"; index: number; step: Step };
 
-/// What a turn shows, in order: boxes of work rows between its texts. A box
-/// is named by the text before it, or `start`, so opening the steps keeps
-/// it. The first block is always the `start` box, which holds the heading.
+/// What a turn shows, in order: boxes of work rows between its texts. A text
+/// is named by its count among the texts and a box by the text before it,
+/// or `start`, so opening the steps keeps them. The first block is always the `start` box, which holds the heading.
 export type TurnBlock =
   | { kind: "work"; key: string; rows: WorkRowAt[] }
   | { kind: "text"; key: string; index: number; html: string };
@@ -118,12 +118,15 @@ export function layout(steps: readonly TurnStep[], running: boolean, opened: boo
   const textAfter = steps.findLastIndex(step => step.kind === "text") > lastTool;
   const tools = lastTool >= 0;
   const blocks: TurnBlock[] = [{ kind: "work", key: "start", rows: [] }];
+  // Texts are named by their count, so a thought the server's copy lacks
+  // does not draw a text again.
+  let texts = 0;
 
   steps.forEach((step, index) => {
     const box = blocks.at(-1);
 
     if (step.kind === "text") {
-      blocks.push({ kind: "text", key: `text:${index}`, index, html: step.html });
+      blocks.push({ kind: "text", key: `text:${texts++}`, index, html: step.html });
       return;
     }
 

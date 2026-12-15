@@ -108,6 +108,24 @@ test("a stream's text is drawn once a frame, and all of it when the run ends", (
 });
 
 
+test("text waiting for its frame stays before a thought that follows it", () => {
+  S.view = "chat";
+  S.session = SESSION;
+  bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
+  const turn = newTurn(PROMPT);
+  startRun(SESSION, turn, null);
+  const events = follow(SESSION, turn);
+  events.onmessage({ kind: "reasoning", delta: "Looking." });
+  events.onmessage({ kind: "text", segment: 0, html: "<p>Progress so far.</p>" });
+  events.onmessage({ kind: "reasoning", delta: "Checking again." });
+  events.onmessage({ kind: "text", segment: 1, html: "<p>Done.</p>" });
+  runFrames();
+  assert.deepEqual(turnState(turn).steps.map(step => step.kind), ["thinking", "text", "thinking", "text"]);
+  const texts = Array.from(el(turn).querySelectorAll(".dcoderen.agent"), reply => reply.textContent);
+  assert.deepEqual(texts, ["Progress so far.", "Done."]);
+  events.onmessage({ kind: "finished", status: "completed" });
+});
+
 test("an unchanged history snapshot does not set the reply's markup again", async () => {
   for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
   S.view = "chat";

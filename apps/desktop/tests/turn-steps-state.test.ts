@@ -32,7 +32,7 @@ test("open steps show in order between the texts", () => {
   assert.deepEqual(shown(layout(streamed(), false, true)), [
     "start: thinking First look.",
     "text <p>Progress so far.</p>",
-    "after:text:1: tool a, thinking Check again.",
+    "after:text:0: tool a, thinking Check again.",
     "text <p>Second pass done.</p>",
   ]);
 });
@@ -44,7 +44,7 @@ test("a folded finished turn shows its texts apart", () => {
 test("a running turn shows its thoughts and its newest call until text follows it", () => {
   const steps = streamed().slice(0, 3);
   startTool(steps, tool("b"), 2500);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:1: tool b"]);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tool b"]);
   write(steps, 1, "<p>Done.</p>", 3000);
   assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "text <p>Done.</p>"]);
 });
