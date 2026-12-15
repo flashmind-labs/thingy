@@ -23,8 +23,8 @@ use std::{
 };
 use thingy_proto::{
     ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
-    ListSessions, Notice, Platform, RemoveDevice, SearchChats, SearchSessions, Session,
-    SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
+    ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, Platform, RemoveDevice, SearchChats,
+    SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
     http::Refusal,
@@ -654,6 +654,32 @@ impl Thingy {
                 .then(|| u32::try_from(pause.as_millis()).unwrap_or(u32::MAX)),
         })
         .await
+    }
+
+    /// Opens live mode on a realtime engine: audio goes up `Uplink`, and
+    /// what the engine hears, says and does comes back.
+    pub async fn live_talk(
+        &self,
+        engine: LiveEngine,
+        session_id: Option<Uuid>,
+    ) -> Result<(Uplink<ByteBuf>, Replies<LiveTalkEvent>)> {
+        let pause = Into::<std::time::Duration>::into(self.pause_length());
+        self.duplex(LiveTalk {
+            engine,
+            sample_rate: TRANSCRIBE_RATE,
+            pause_ms: Some(u32::try_from(pause.as_millis()).unwrap_or(u32::MAX)),
+            session_id,
+        })
+        .await
+    }
+
+    /// What hears and answers in live mode.
+    pub fn live_engine(&self) -> LiveEngine {
+        self.saved().live_engine
+    }
+
+    pub fn set_live_engine(&self, engine: LiveEngine) {
+        self.update_saved(|s| s.live_engine = engine);
     }
 
     /// Takes this computer off the account.

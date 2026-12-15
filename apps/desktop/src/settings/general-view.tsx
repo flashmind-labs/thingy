@@ -1,8 +1,8 @@
-import type { MacSettings, NoticeVoice, PauseLength } from "./settings.ts";
+import type { LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength } from "./settings.ts";
 
 interface Props {
   settings: MacSettings; server: boolean; busy: ReadonlySet<string>;
-  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; speak(enabled: boolean): void; useMac(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void;
+  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; useMac(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void;
   /// Opens the Mac access setup; null where the window has none.
   macAccess: (() => void) | null; report(): void;
 }
@@ -18,7 +18,16 @@ export function GeneralView(p: Props) {
     {p.server && <><div className="dtoggle"><span><b>Voice notes</b><small>{voiceNotes[s.notice_voice] ?? ""}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Voice notes">{voices.map(([key, label]) => <button key={key} className="dchip" role="radio" aria-checked={s.notice_voice === key} aria-pressed={s.notice_voice === key} data-vn={key} disabled={p.busy.size > 0} onClick={() => p.voice(key)}>{label}</button>)}</div>
       <div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={p.busy.size > 0} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={p.busy.size > 0} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={p.busy.size > 0} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></>}</>}
+    {p.server && p.engines && p.engines.length > 1 && <LiveEngines engines={p.engines} picked={s.live_engine ?? "eleven_labs"} busy={p.busy.size > 0} pick={p.engine} />}
     {p.server && <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={p.busy.size > 0} onClick={() => p.speak(s.speak_replies !== true)} /></div>}
     <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div><div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>
   </>;
+}
+
+/// The live engines the server offers; one it has not set up shows what it needs and cannot be picked.
+function LiveEngines(p: { engines: LiveEngineInfo[]; picked: LiveEngine; busy: boolean; pick(engine: LiveEngine): void }) {
+  const shown = p.engines.filter(e => e.engine !== "unknown");
+  const picked = shown.find(e => e.engine === p.picked);
+  return <><div className="dtoggle"><span><b>Live engine</b><small>{picked?.configured === false ? picked.hint : "What hears you and answers in live mode"}</small></span></div>
+    <div className="dchips dgap" role="radiogroup" aria-label="Live engine">{shown.map(e => <button key={e.engine} className="dchip" role="radio" aria-checked={p.picked === e.engine} aria-pressed={p.picked === e.engine} data-engine={e.engine} title={e.configured ? e.name : e.hint} disabled={p.busy || !e.configured} onClick={() => p.pick(e.engine)}>{e.configured ? e.name : `${e.name} (${e.hint.replace(/^Needs /, "needs ")})`}</button>)}</div></>;
 }

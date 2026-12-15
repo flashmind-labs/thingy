@@ -19,6 +19,7 @@ pub(crate) mod presence;
 mod reader;
 mod reply;
 mod session;
+mod talk;
 mod transcribe;
 
 use crate::{bar, thingy::Thingy};

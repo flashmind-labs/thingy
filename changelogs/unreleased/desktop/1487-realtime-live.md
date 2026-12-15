@@ -7,6 +7,12 @@
 - Desktop: other requests in live mode drive the Mac step by step while the
   reply is still being written, and the reply streams in as text.
 
+- Desktop: Settings, General, "Live engine" picks what hears you and
+  answers in live mode: ElevenLabs with the server's model (the default), or
+  OpenAI Realtime, which answers in text and drives the Mac itself. An
+  engine the server is not set up for is shown but cannot be picked, with
+  what it needs.
+
 ### Changed
 
 - Desktop: live mode sends what you said after 1 second of quiet instead of

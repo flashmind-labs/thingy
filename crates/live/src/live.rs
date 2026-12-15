@@ -65,6 +65,9 @@ pub enum Input {
     HoldCancel,
     /// The microphone heard sound above the noise.
     Sound,
+    /// Another engine heard the user and answers itself: they are still
+    /// here, and no words join the turn.
+    Engaged,
     /// More words from the transcript.
     Words(String),
     /// Time passed; checks pauses.
@@ -308,6 +311,11 @@ impl Live {
             (_, Input::Sound) => {
                 self.active_at = now;
                 self.not_soon()
+            }
+            (_, Input::Engaged) => {
+                self.active_at = now;
+                self.heard_at = now;
+                Vec::new()
             }
             (Phase::Listening | Phase::Waiting, Input::Tick) => self.listening_tick(now),
             (Phase::Thinking | Phase::Speaking, Input::Tick) => self.barge_tick(now),

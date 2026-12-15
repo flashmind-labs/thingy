@@ -132,6 +132,8 @@ pub fn run() {
             bar::live::play_notice,
             bar::live::set_send_on_pause,
             bar::live::set_pause_length,
+            bar::live::live_engines,
+            bar::live::set_live_engine,
             bar::live::set_speak_replies,
             bar::live::set_show_avatar,
             bar::live::toggle_live,

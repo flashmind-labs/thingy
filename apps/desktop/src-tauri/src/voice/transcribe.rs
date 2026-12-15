@@ -11,7 +11,7 @@ use serde_bytes::ByteBuf;
 use std::{sync::Arc, time::Duration};
 use thingy_live::Input;
 use thingy_live::Phase;
-use thingy_proto::{ApiError, Dictation};
+use thingy_proto::{ApiError, Dictation, LiveEngine};
 use tokio::{sync::mpsc, time::sleep};
 
 /// Failed transcriptions in a row before live mode gives up.
@@ -74,6 +74,14 @@ impl Voice {
             s.stt_run
         };
         let me = self.clone();
+        let engine = self.thingy.live_engine();
+
+        // A realtime engine hears and answers itself; the default one only gives words.
+        if !matches!(engine, LiveEngine::ElevenLabs | LiveEngine::Unknown) {
+            tauri::async_runtime::spawn(async move { me.run_talk(id, run, engine, sound).await });
+            return;
+        }
+
         tauri::async_runtime::spawn(async move { me.run_transcription(id, run, sound).await });
     }
 

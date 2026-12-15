@@ -211,7 +211,7 @@ impl Voice {
     }
 
     /// Shows `text` as Thingy's line, in place of the step it was on.
-    fn show_line(&self, id: u64, text: &str) {
+    pub(super) fn show_line(&self, id: u64, text: &str) {
         let text = text.trim();
 
         if text.is_empty() {

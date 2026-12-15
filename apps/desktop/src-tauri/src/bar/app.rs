@@ -17,7 +17,7 @@ use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
-use thingy_proto::desktop::Permission;
+use thingy_proto::{LiveEngine, desktop::Permission};
 
 #[derive(Serialize)]
 pub struct Status {
@@ -88,6 +88,8 @@ pub struct Settings {
     send_on_pause: bool,
     /// How long that pause is.
     pause_length: PauseLength,
+    /// What hears and answers in live mode.
+    live_engine: LiveEngine,
     /// Live mode reads replies aloud.
     speak_replies: bool,
     /// Whether this computer is a Mac the assistant could use.
@@ -107,6 +109,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
         pause_length: thingy.pause_length(),
+        live_engine: thingy.live_engine(),
         speak_replies: thingy.speak_replies(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),

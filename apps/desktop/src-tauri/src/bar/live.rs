@@ -15,6 +15,7 @@ use crate::{
 };
 use std::sync::Arc;
 use tauri::{AppHandle, State};
+use thingy_proto::{ListLiveEngines, LiveEngine, LiveEngineInfo};
 use uuid::Uuid;
 
 type Live<'a> = State<'a, Arc<Voice>>;
@@ -174,6 +175,25 @@ pub fn live_chats(thingy: Service<'_>) -> Vec<String> {
 pub fn set_pause_length(thingy: Service<'_>, voice: Live<'_>, length: PauseLength) {
     thingy.set_pause_length(length);
     voice.set_end_mode();
+}
+
+/// The live engines the server offers, configured or not; none from a
+/// server that does not say.
+#[tauri::command]
+pub async fn live_engines(thingy: Service<'_>) -> Result<Vec<LiveEngineInfo>> {
+    match thingy.call(ListLiveEngines {}).await {
+        Ok(engines) => Ok(engines),
+        Err(e) => {
+            log::info!("the server lists no live engines: {e}");
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// What hears and answers in live mode, from the next time it starts.
+#[tauri::command]
+pub fn set_live_engine(thingy: Service<'_>, engine: LiveEngine) {
+    thingy.set_live_engine(engine);
 }
 
 /// Whether live mode reads replies aloud; off, they only show.

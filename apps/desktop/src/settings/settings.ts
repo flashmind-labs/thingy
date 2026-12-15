@@ -23,6 +23,19 @@ import { invoke, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
 
+/// What hears and answers in live mode (LiveEngine); "unknown" is one this app does not know.
+export type LiveEngine = "eleven_labs" | "openai_realtime" | "unknown";
+
+/// A live engine the server offers (LiveEngineInfo).
+export interface LiveEngineInfo {
+  engine: LiveEngine;
+  name: string;
+  /// The server has what it needs, such as its key.
+  configured: boolean;
+  /// What is missing when it is not.
+  hint: string;
+}
+
 /// How long a pause in live mode waits before it sends (PauseLength).
 export type PauseLength = "short" | "normal" | "long";
 
@@ -40,6 +53,8 @@ export interface MacSettings {
   send_on_pause: boolean;
   /// How long that pause is. Older apps leave it out.
   pause_length?: PauseLength;
+  /// What hears and answers in live mode. Older apps leave it out.
+  live_engine?: LiveEngine;
   /// Live mode reads replies aloud; off, they show by the avatar. Older apps leave it out.
   speak_replies?: boolean;
   /// Whether this computer is a Mac the assistant could use.
@@ -79,7 +94,9 @@ export const SET: {
   reach: Reach | null;
   path: SettingsPath | null;
   local: { set: MacSettings; linked: boolean } | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null };
+  /// The live engines the server offers; null until it answered.
+  engines: LiveEngineInfo[] | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -127,6 +144,8 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
 /// The subscription's parts of Settings, which fill their sections as each answers.
 function loadServerParts(alive: () => boolean) {
   invoke<DeviceList>("list_devices").then(d => { SET.devices = d.devices; SET.reach = d.server; }, e => { console.warn(e); SET.devices ??= []; SET.reach = "unreachable"; })
+    .then(() => { if (alive()) redrawSettings(); });
+  invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
@@ -369,6 +388,8 @@ function localView(kind: LocalView): ReactNode {
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
       pauseLength: (length: PauseLength) => void changeGeneral("pauseLength", "set_pause_length", { length }),
+      engines: SET.engines,
+      engine: (engine: LiveEngine) => void changeGeneral("engine", "set_live_engine", { engine }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
@@ -404,7 +425,7 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "allow", "goto", "sub"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto", "sub"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

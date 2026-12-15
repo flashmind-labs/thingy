@@ -53,6 +53,28 @@ test("the pause before sending is a choice shown only while pauses send", async 
   await expect(settings.getByRole("radio", { name: "0.6 s" })).toHaveCount(0);
 });
 
+test("the live engine is picked from what the server offers, and one it lacks says what it needs", async ({ page }) => {
+  const engines = [
+    { engine: "eleven_labs", name: "ElevenLabs + server model", configured: true, hint: "" },
+    { engine: "openai_realtime", name: "OpenAI Realtime", configured: false, hint: "Needs an OpenAI key on the server" },
+  ];
+  await openDesktop(page, { ...responses, live_engines: engines });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const eleven = settings.getByRole("radio", { name: "ElevenLabs + server model" });
+  const openai = settings.getByRole("radio", { name: /OpenAI Realtime/ });
+  await expect(eleven).toHaveAttribute("aria-checked", "true");
+  await expect(openai).toBeDisabled();
+  await expect(openai).toHaveText(/needs an OpenAI key on the server/);
+
+  const ready = [engines[0], { ...engines[1], configured: true, hint: "" }];
+  await page.evaluate(value => window.__navigation.respond("live_engines", value), ready);
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...responses.settings, live_engine: "openai_realtime" });
+  await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
+  await expect(openai).toBeEnabled();
+  await expect(openai).toHaveAttribute("aria-checked", "true");
+});
+
 test("the switch to let Thingy use this Mac sends the choice and says what it does", async ({ page }) => {
   const mac = { ...responses.settings, mac: true, use_mac: true };
   await openDesktop(page, { ...responses, settings: mac });

@@ -629,3 +629,18 @@ fn the_pause_that_sends_is_a_setting() {
     assert!(sends(&live.input(Input::Tick, at(t, 3000))).is_none());
     assert!(sends(&live.input(Input::Tick, at(t, 3100))).is_some());
 }
+
+#[test]
+fn another_engine_hearing_the_user_keeps_live_mode_on_without_a_turn() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+
+    assert!(
+        live.input(Input::Engaged, t + QUIET_LIMIT - Duration::from_secs(1))
+            .is_empty()
+    );
+    let out = live.input(Input::Tick, t + QUIET_LIMIT + Duration::from_secs(1));
+    assert!(sends(&out).is_none());
+    assert!(!live.is_over());
+    assert_eq!(live.text(), "");
+}
