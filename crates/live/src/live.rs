@@ -19,8 +19,9 @@ pub const PAUSE_SEND: Duration = Duration::from_millis(1000);
 const PAUSE_RANGE: (Duration, Duration) = (Duration::from_millis(400), Duration::from_secs(3));
 /// Quiet before the bar shows that a pause is about to send.
 pub const SOON_AFTER: Duration = Duration::from_millis(300);
-/// Live mode ends after this long with nothing said.
-pub const QUIET_LIMIT: Duration = Duration::from_secs(2 * 60);
+/// Live mode stays on until the user leaves; this only ends one left on by
+/// mistake, after this long with nothing said.
+pub const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// Fewest words that talk over Thingy, so a cough or a stray word does not.
 pub const BARGE_WORDS: usize = 2;
 /// Share of the words heard over Thingy that it said itself, in tenths, at

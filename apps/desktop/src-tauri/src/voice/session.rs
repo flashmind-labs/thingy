@@ -30,7 +30,7 @@ pub(super) const MIC_CHUNKS: usize = 64;
 pub(super) const UNAVAILABLE: &str = "Voice is not available right now. Try again in a moment.";
 const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
-const QUIET: &str = "Live mode ended after 2 minutes quiet.";
+const QUIET: &str = "Live mode ended after 30 minutes quiet.";
 /// A hold whose microphone gave only silence: macOS hands that out when
 /// Thingy's microphone permission is missing or no longer matches the app.
 pub(super) const HEARD_NOTHING: &str = "Thingy heard nothing. Check the microphone in System Settings, Privacy & Security, Microphone.";

@@ -325,7 +325,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
       const key = v.session ?? "", kept = VN.drafts.get(key);
       if (v.draft) VN.drafts.set(key, kept ? `${kept} ${v.draft}` : v.draft);
       // A failure or the quiet timeout is said even with no words kept.
-      const why = v.failure ?? (v.quiet ? "Live mode ended after 2 minutes quiet." : VN.typed ? "Left live mode to type." : v.draft ? "Left live mode." : "");
+      const why = v.failure ?? (v.quiet ? "Live mode ended after 30 minutes quiet." : VN.typed ? "Left live mode to type." : v.draft ? "Left live mode." : "");
       if (why) VN.note = why + (v.draft ? " Your words are kept here." : "");
       return renderLeft();
     }

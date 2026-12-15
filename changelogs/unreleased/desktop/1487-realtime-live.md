@@ -16,6 +16,9 @@
 
 ### Changed
 
+- Desktop: live mode stays on until you leave it, instead of ending after
+  2 minutes of quiet. It still ends after 30 minutes with nothing said.
+
 - Desktop: live mode sends what you said after 1 second of quiet instead of
   1.5. Settings, General, "Pause before sending" picks 0.6, 1 or 1.5
   seconds, and the server settles your words just before that pause ends.
