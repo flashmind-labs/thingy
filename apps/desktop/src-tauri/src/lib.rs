@@ -288,6 +288,9 @@ fn counted(
 }
 
 fn hide_windows(app: &AppHandle) {
+    // Where the main window is, for the next launch, before it hides.
+    center::window::save_main_frame(app);
+
     for (label, window) in app.webview_windows() {
         if let Err(e) = window.hide() {
             log::debug!("hiding {label} to quit: {e}");
@@ -369,6 +372,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(platform::update::Updates::default());
     app.manage(center::Shown::default());
     app.manage(center::window::OnScreen::default());
+    app.manage(center::window::FrameSave::default());
     app.manage(center::Pending::default());
     let voice = Voice::new(handle.clone(), thingy.clone());
     app.manage(voice.clone());

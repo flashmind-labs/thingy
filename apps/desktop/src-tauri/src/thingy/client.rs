@@ -6,7 +6,7 @@ use crate::{
     error::{DesktopError, Result, known},
     thingy::address::{AddressSource, AssistantAddress, Candidates, ServerChoice, chosen_server},
     thingy::identity::{Identity, secret_key},
-    thingy::state::{LinkState, NoticeVoice, Saved, StateFile, Zoom},
+    thingy::state::{LinkState, NoticeVoice, Saved, StateFile, WindowFrame, Zoom},
     thingy::sync::Chats,
 };
 use iroh::{EndpointId, SecretKey};
@@ -384,6 +384,17 @@ impl Thingy {
 
     pub fn set_use_mac(&self, on: bool) {
         self.update_saved(|s| s.use_mac = on);
+    }
+
+    /// The main window's last frame.
+    pub fn window_frame(&self) -> Option<WindowFrame> {
+        self.saved().window
+    }
+
+    pub fn set_window_frame(&self, frame: WindowFrame) {
+        if self.saved().window != Some(frame) {
+            self.update_saved(|s| s.window = Some(frame));
+        }
     }
 
     /// The page zoom of every window.

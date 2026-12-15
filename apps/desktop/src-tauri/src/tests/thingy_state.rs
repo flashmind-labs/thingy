@@ -82,3 +82,19 @@ fn the_assistant_may_use_this_mac_until_the_user_turns_it_off() {
     file.save(&saved);
     assert!(!file.load().use_mac);
 }
+
+#[test]
+fn the_window_frame_is_kept_across_launches() {
+    assert_eq!(parse("{}").window, None);
+    let file = state_file("window");
+    let mut saved = file.load();
+    let frame = WindowFrame {
+        x: 120.0,
+        y: 64.5,
+        width: 1100.0,
+        height: 760.0,
+    };
+    saved.window = Some(frame);
+    file.save(&saved);
+    assert_eq!(file.load().window, Some(frame));
+}

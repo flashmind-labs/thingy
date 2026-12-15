@@ -61,6 +61,16 @@ impl Default for Zoom {
     }
 }
 
+/// Where the main window was last, in logical pixels: its outer top left
+/// corner and its inner size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
@@ -97,6 +107,9 @@ pub struct Saved {
     /// so the assistant has no Mac and no tools for it.
     #[serde(default = "on")]
     pub use_mac: bool,
+    /// The main window's last frame, which the next launch opens it at.
+    #[serde(default)]
+    pub window: Option<WindowFrame>,
 }
 
 fn on() -> bool {
@@ -147,6 +160,7 @@ impl Default for Saved {
             zoom: Zoom::default(),
             assistant: None,
             use_mac: true,
+            window: None,
         }
     }
 }

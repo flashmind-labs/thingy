@@ -1,14 +1,19 @@
 //! The command center window, hidden instead of closed. Entry points:
 //! `open`, `hide_on_close`, `is_center`.
 
-use crate::{bar, error::Result};
+use crate::{
+    bar,
+    error::Result,
+    thingy::{Thingy, state::WindowFrame},
+};
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent,
+    WebviewWindowBuilder, Window, WindowEvent, async_runtime::JoinHandle,
 };
 
 pub const LABEL: &str = "center";
@@ -25,6 +30,13 @@ const SHARE: f64 = 0.9;
 /// and resumes what it draws.
 const HIDDEN_EVENT: &str = "center-hidden";
 const SHOWN_EVENT: &str = "center-shown";
+/// How long the window rests after a move or resize before its frame is
+/// saved.
+const SAVE_PAUSE: Duration = Duration::from_millis(400);
+/// How much of a saved frame must lie on one screen for the window to
+/// open there again: enough to see and drag it.
+const VISIBLE_WIDTH: f64 = 80.0;
+const VISIBLE_HEIGHT: f64 = 40.0;
 
 /// Where a window opens: `size` on the screen under the mouse, no more than
 /// `share` of it, centered.
@@ -92,11 +104,19 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
     }
-    builder = match frame(app, SHARE, LogicalSize::new(OPEN_WIDTH, OPEN_HEIGHT)) {
-        Some((position, size)) => builder
-            .position(position.x, position.y)
-            .inner_size(size.width, size.height),
-        None => builder.inner_size(OPEN_WIDTH, OPEN_HEIGHT).center(),
+    let saved = app
+        .try_state::<Arc<Thingy>>()
+        .and_then(|thingy| restore(thingy.window_frame(), &screens(app)));
+    builder = match saved {
+        Some(saved) => builder
+            .position(saved.x, saved.y)
+            .inner_size(saved.width, saved.height),
+        None => match frame(app, SHARE, LogicalSize::new(OPEN_WIDTH, OPEN_HEIGHT)) {
+            Some((position, size)) => builder
+                .position(position.x, position.y)
+                .inner_size(size.width, size.height),
+            None => builder.inner_size(OPEN_WIDTH, OPEN_HEIGHT).center(),
+        },
     };
     let window = builder.build()?;
 
@@ -106,6 +126,125 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
 
     window.set_focus()?;
     Ok(())
+}
+
+/// A screen's work area in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Area {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The work area of every screen connected now.
+fn screens<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
+    let monitors = app.available_monitors().unwrap_or_else(|e| {
+        log::warn!("listing the screens: {e}");
+        Vec::new()
+    });
+    monitors
+        .iter()
+        .map(|monitor| {
+            let scale = monitor.scale_factor();
+            let area = monitor.work_area();
+            Area {
+                left: f64::from(area.position.x) / scale,
+                top: f64::from(area.position.y) / scale,
+                width: f64::from(area.size.width) / scale,
+                height: f64::from(area.size.height) / scale,
+            }
+        })
+        .collect()
+}
+
+/// The saved frame to open the window at: `None` when there is none, or
+/// it is smaller than the window may be, or not enough of it lies on any
+/// of `screens` to see and drag it.
+pub(crate) fn restore(saved: Option<WindowFrame>, screens: &[Area]) -> Option<WindowFrame> {
+    let saved = saved?;
+    let numbers = [saved.x, saved.y, saved.width, saved.height];
+
+    if !numbers.iter().all(|n| n.is_finite()) {
+        return None;
+    }
+
+    if saved.width < MIN_WIDTH || saved.height < MIN_HEIGHT {
+        return None;
+    }
+
+    let on_screen = screens.iter().any(|area| {
+        let across = (saved.x + saved.width).min(area.left + area.width) - saved.x.max(area.left);
+        let down = (saved.y + saved.height).min(area.top + area.height) - saved.y.max(area.top);
+        across >= VISIBLE_WIDTH && down >= VISIBLE_HEIGHT
+    });
+    on_screen.then_some(saved)
+}
+
+/// Where `window` is now, unless it is hidden, minimized, maximized or
+/// full screen, which the next launch should not open at.
+fn current_frame<R: Runtime>(window: &Window<R>) -> Option<WindowFrame> {
+    let normal = window.is_visible().ok()?
+        && !window.is_minimized().ok()?
+        && !window.is_maximized().ok()?
+        && !window.is_fullscreen().ok()?;
+
+    if !normal {
+        return None;
+    }
+
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = window.inner_size().ok()?.to_logical::<f64>(scale);
+    Some(WindowFrame {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+/// Saves where `window` is, for the next launch.
+fn save_frame<R: Runtime>(window: &Window<R>) {
+    let Some(frame) = current_frame(window) else {
+        return;
+    };
+
+    if let Some(thingy) = window.app_handle().try_state::<Arc<Thingy>>() {
+        thingy.set_window_frame(frame);
+    }
+}
+
+/// Saves the main window's frame now, as Thingy quits.
+pub(crate) fn save_main_frame<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        save_frame(&window.as_ref().window());
+    }
+}
+
+/// The save waiting for the window to rest after a move or resize.
+#[derive(Default)]
+pub(crate) struct FrameSave(Mutex<Option<JoinHandle<()>>>);
+
+/// Saves `window`'s frame once it has rested for `SAVE_PAUSE`.
+fn save_frame_later<R: Runtime>(window: &Window<R>) {
+    let Some(save) = window.app_handle().try_state::<FrameSave>() else {
+        return;
+    };
+    let window = window.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SAVE_PAUSE).await;
+        save_frame(&window);
+    });
+    let earlier = save
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(task);
+
+    if let Some(earlier) = earlier {
+        earlier.abort();
+    }
 }
 
 /// Shows the window, opening it if needed. A window that was closed is
@@ -137,6 +276,7 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &Window<R>) -> bool {
     }
 
     let app = window.app_handle();
+    save_frame(window);
 
     if let Err(e) = window.hide() {
         log::warn!("hiding the window: {e}");
@@ -281,6 +421,10 @@ fn shown_after(event: &WindowEvent, on_screen: impl FnOnce() -> bool) -> Option<
 pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if !is_center(window.label()) {
         return;
+    }
+
+    if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
+        save_frame_later(window);
     }
 
     if let Some((shown, when)) = shown_after(event, || on_screen(window)) {
