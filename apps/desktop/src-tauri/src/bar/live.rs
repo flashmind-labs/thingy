@@ -93,6 +93,13 @@ pub fn avatar_talk(voice: Live<'_>) {
     voice.talk();
 }
 
+/// The avatar is pressed: the microphone opens, so the live mode its
+/// click starts hears from the first word.
+#[tauri::command]
+pub fn avatar_warm(voice: Live<'_>) {
+    voice.warm_for_click();
+}
+
 /// A right click on the avatar opens its menu.
 #[tauri::command]
 pub fn avatar_menu(app: AppHandle) -> Result<()> {

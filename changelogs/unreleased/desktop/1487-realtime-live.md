@@ -1,0 +1,13 @@
+### Added
+
+- Desktop: in live mode, short commands run on the Mac at once with no
+  model: "scroll down", "scroll up 3 times", "next tab", "new tab", "close
+  tab", "go back", "zoom in", "open Safari", "press command shift T",
+  "click", "type hello", and "again" or "a little more" after a scroll.
+- Desktop: other requests in live mode drive the Mac step by step while the
+  reply is still being written, and the reply streams in as text.
+
+### Performance
+
+- Desktop: pressing the avatar opens the microphone right away, so live mode
+  started from it hears from the first word.

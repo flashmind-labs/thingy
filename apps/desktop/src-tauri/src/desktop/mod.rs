@@ -21,6 +21,7 @@ mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
 
+pub(crate) use hands::{pointer, run_here};
 pub(crate) use link::DesktopLink;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::make_windows;

@@ -144,6 +144,10 @@ impl Voice {
                 .and_then(|s| s.early.take().map(|early| (early, s.early_end.take())))
         };
         let Some((early, ended)) = early else {
+            if self.instant(id, &text, new_chat) {
+                return;
+            }
+
             return self.send(id, text, new_chat);
         };
 

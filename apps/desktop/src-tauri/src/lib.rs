@@ -116,6 +116,7 @@ pub fn run() {
             bar::live::avatar_menu,
             bar::live::avatar_state,
             bar::live::avatar_talk,
+            bar::live::avatar_warm,
             bar::live::avatar_tuck,
             bar::live::fit_avatar,
             bar::live::hold_notice,

@@ -113,6 +113,9 @@ test("a click talks, a right click opens the menu, and the tab brings it back", 
   const commands = await page.evaluate(() => window.__companion.calls.map(c => c.command));
   expect(commands).toContain("avatar_talk");
   expect(commands).toContain("avatar_menu");
+  // The press opens the microphone before the click starts live mode.
+  expect(commands.indexOf("avatar_warm")).toBeGreaterThanOrEqual(0);
+  expect(commands.indexOf("avatar_warm")).toBeLessThan(commands.indexOf("avatar_talk"));
 
   await page.evaluate(() => window.__companion.emit("avatar-tucked", true));
   await expect(robot).toBeHidden();

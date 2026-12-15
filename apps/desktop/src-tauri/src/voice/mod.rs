@@ -11,6 +11,7 @@ mod control;
 mod early;
 mod event;
 pub(crate) mod hotkey;
+mod instant;
 mod keys;
 pub(crate) mod news;
 mod note;

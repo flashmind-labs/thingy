@@ -38,6 +38,20 @@ pub(crate) fn new() -> Box<dyn Hands> {
     return Box::new(Elsewhere);
 }
 
+/// Runs one request on this computer's hands outside any session, as an
+/// instant command does. Blocks.
+pub(crate) fn run_here(request: Request) -> Reply {
+    new().handle(request).reply
+}
+
+/// Where the pointer is on the main display, in points.
+pub(crate) fn pointer() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    return super::mac::pointer();
+    #[cfg(not(target_os = "macos"))]
+    return None;
+}
+
 /// Which permissions desktop control needs are granted.
 pub(crate) fn permissions() -> Permissions {
     #[cfg(target_os = "macos")]

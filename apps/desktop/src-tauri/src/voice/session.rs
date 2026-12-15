@@ -16,7 +16,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use thingy_live::{Input, Leaving, Live};
+use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -170,6 +170,8 @@ pub(super) struct Session {
     /// once it is let go.
     pub(super) early_end: Option<Input>,
     pub(super) tasks: Vec<AbortHandle>,
+    /// Instant commands said in this session, for "again".
+    pub(super) instants: Instants,
 }
 
 impl Session {
@@ -297,6 +299,7 @@ impl Voice {
                 checking: false,
                 early_end: None,
                 tasks,
+                instants: Instants::default(),
             });
             card
         };

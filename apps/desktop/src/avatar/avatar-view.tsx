@@ -150,7 +150,12 @@ export function Avatar() {
 
   // A press that stays put is a click and talks; one that moves drags the window, natively, so it follows the
   // pointer smoothly. Rust keeps where it is let go.
-  const down = (e: ReactPointerEvent) => { if (e.button === 0) press.current = { x: e.screenX, y: e.screenY }; };
+  // The press opens the microphone, so the live mode its click starts hears from the first word.
+  const down = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return;
+    press.current = { x: e.screenX, y: e.screenY };
+    if (!live.current) void invoke("avatar_warm").catch(ignore);
+  };
   const move = (e: ReactPointerEvent) => {
     const from = press.current;
     // Docked at the top of the screen it stays put.

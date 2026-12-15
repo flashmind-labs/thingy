@@ -4,11 +4,13 @@
 //! out, and how loud the microphone is.
 
 mod command;
+mod instant;
 mod level;
 mod live;
 mod reading;
 mod turn;
 
+pub use instant::{AGAIN_WITHIN, Action, Instants};
 pub use level::pcm16_level;
 pub use live::{
     Effect, EndMode, Input, Leaving, Live, PAUSE_SEND, PHRASE_PAUSE, Phase, QUIET_LIMIT,

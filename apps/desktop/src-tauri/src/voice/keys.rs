@@ -18,6 +18,9 @@ use tokio::time::sleep;
 /// How long the microphone opened when Option went down stays open for a
 /// hold or a tap that never came.
 const WARM_FOR: Duration = Duration::from_millis(1500);
+/// The press a click on the avatar warms the microphone for; Option's
+/// presses count up from 1 and never reach it.
+const AVATAR_PRESS: u64 = u64::MAX;
 
 impl Voice {
     /// Every Option change, from the hotkey monitor on the main thread.
@@ -205,6 +208,29 @@ impl Voice {
         tauri::async_runtime::spawn(async move {
             sleep(WARM_FOR).await;
             me.cool(Some(press));
+        });
+    }
+
+    /// Opens the microphone as the avatar is pressed, so the live mode its
+    /// click starts hears from the start instead of after the audio engine
+    /// opens. Only once the user has allowed the microphone.
+    pub fn warm_for_click(self: &Arc<Self>) {
+        if !(LIVE_ENABLED && self.thingy.linked()) || !audio::mic_allowed() {
+            return;
+        }
+        {
+            let mut state = self.state();
+
+            if state.live.is_some() || state.warm.is_some() {
+                return;
+            }
+
+            state.warm = Some((AVATAR_PRESS, open_audio(true)));
+        }
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            sleep(WARM_FOR).await;
+            me.cool(Some(AVATAR_PRESS));
         });
     }
 

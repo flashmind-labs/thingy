@@ -822,6 +822,14 @@ fn click_in(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
     });
 }
 
+/// Where the pointer is, in points from the main display's top left.
+pub(crate) fn pointer() -> Option<(f64, f64)> {
+    CGEvent::new(None).map(|event| {
+        let at = CGEvent::location(Some(&event));
+        (at.x, at.y)
+    })
+}
+
 /// A real click at `point`, then the pointer goes back where it was.
 fn click_back(point: CGPoint, button: MouseButton, count: u8) {
     let was = CGEvent::new(None).map(|event| CGEvent::location(Some(&event)));
