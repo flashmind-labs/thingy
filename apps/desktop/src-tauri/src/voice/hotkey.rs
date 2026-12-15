@@ -372,8 +372,17 @@ pub fn posting_press() {
     );
 }
 
+/// How soon after one of Thingy's own keys a key in its windows is taken
+/// for that key.
+const OWN_KEY_ECHO: Duration = Duration::from_millis(300);
+
+/// Whether Thingy posted a key or click just now, so a key its own window
+/// sees may be that one, typed into the focused bar.
+pub fn posted_just_now() -> bool {
+    since_own_press().is_some_and(|since| since < OWN_KEY_ECHO)
+}
+
 /// How long ago Thingy last posted a key or click, if it did.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn since_own_press() -> Option<Duration> {
     match OWN_PRESS.load(Ordering::Relaxed) {
         0 => None,

@@ -1,11 +1,10 @@
 ### Added
 
 - Desktop: a Live button in the bar starts and leaves live mode with a click.
-- Desktop: a "Speak replies" switch in Settings. It is off by default: live mode replies stream as a short line beside the assistant on screen, which hides after a few seconds or on a click.
 
 ### Changed
 
-- Desktop: once a message is sent by holding Option, live mode keeps listening after every reply until you leave, and you can talk over a reply.
+- Desktop: once a message is sent by holding Option, live mode keeps listening after every reply until you leave, and you can talk over a reply read aloud.
 
 ### Fixed
 

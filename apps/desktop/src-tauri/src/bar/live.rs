@@ -9,6 +9,7 @@ use crate::{
     voice::{
         NoticeCard, Voice, Waiting,
         avatar::{self, AvatarState, Corner},
+        hotkey,
     },
 };
 use std::sync::Arc;
@@ -124,6 +125,13 @@ pub fn toggle_live(voice: Live<'_>) {
 /// Leaves live mode, keeping what was said as a draft.
 #[tauri::command]
 pub fn leave_live(voice: Live<'_>) {
+    // A key Thingy typed while using the Mac can land in the focused bar;
+    // only the user's own typing leaves.
+    if hotkey::posted_just_now() {
+        log::info!("a key typed by Thingy reached the bar; live mode stays");
+        return;
+    }
+
     voice.leave_live();
 }
 
