@@ -13,22 +13,25 @@ use tauri::{
 
 pub const LABEL: &str = "center";
 /// The window never shrinks below this.
-const MIN_WIDTH: f64 = 1000.0;
-const MIN_HEIGHT: f64 = 640.0;
-/// Share of the screen the window opens at.
-const SHARE: f64 = 0.95;
+const MIN_WIDTH: f64 = 720.0;
+const MIN_HEIGHT: f64 = 520.0;
+/// The size the window opens at, on a screen with room for it.
+const OPEN_WIDTH: f64 = 960.0;
+const OPEN_HEIGHT: f64 = 720.0;
+/// Most of the screen the window opens at, on a small one.
+const SHARE: f64 = 0.9;
 /// Told to a command center page when its window hides, minimizes, is
 /// covered or goes to the background, and when it shows again, which pauses
 /// and resumes what it draws.
 const HIDDEN_EVENT: &str = "center-hidden";
 const SHOWN_EVENT: &str = "center-shown";
 
-/// Where a window opens: `share` of the screen under the mouse, at least
-/// `min` where the screen allows, centered.
+/// Where a window opens: `size` on the screen under the mouse, no more than
+/// `share` of it, centered.
 pub(crate) fn frame<R: Runtime>(
     app: &AppHandle<R>,
     share: f64,
-    min: LogicalSize<f64>,
+    size: LogicalSize<f64>,
 ) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)> {
     let cursor = app.cursor_position().ok()?;
     let monitor = app
@@ -42,8 +45,8 @@ pub(crate) fn frame<R: Runtime>(
     let top = f64::from(area.position.y) / scale;
     let full_w = f64::from(area.size.width) / scale;
     let full_h = f64::from(area.size.height) / scale;
-    let width = (full_w * share).max(min.width.min(full_w));
-    let height = (full_h * share).max(min.height.min(full_h));
+    let width = size.width.min(full_w * share);
+    let height = size.height.min(full_h * share);
     let x = left + (full_w - width) / 2.0;
     let y = top + (full_h - height) / 2.0;
     Some((LogicalPosition::new(x, y), LogicalSize::new(width, height)))
@@ -89,11 +92,11 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
     }
-    builder = match frame(app, SHARE, LogicalSize::new(MIN_WIDTH, MIN_HEIGHT)) {
+    builder = match frame(app, SHARE, LogicalSize::new(OPEN_WIDTH, OPEN_HEIGHT)) {
         Some((position, size)) => builder
             .position(position.x, position.y)
             .inner_size(size.width, size.height),
-        None => builder.inner_size(MIN_WIDTH, MIN_HEIGHT).center(),
+        None => builder.inner_size(OPEN_WIDTH, OPEN_HEIGHT).center(),
     };
     let window = builder.build()?;
 
