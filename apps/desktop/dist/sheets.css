@@ -1,6 +1,6 @@
 /* Sheets over the window: Add a machine, Add and Import a project, New project, groups, confirmations, Report a problem. */
 .am-scrim { position: fixed; inset: 0; z-index: 35; overflow-y: auto; background: color-mix(in srgb, var(--shade) 45%, transparent); display: grid; justify-items: center; align-content: start; padding: 90px 0 24px; animation: dover .15s var(--ease) }
-.am-sheet { width: 560px; max-width: calc(100% - 40px); padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: 0 20px 60px color-mix(in srgb, var(--shade) 50%, transparent); color: var(--fg) }
+.am-sheet { width: 560px; max-width: calc(100% - 40px); padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-pop); color: var(--fg) }
 .am-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px }
 .am-head b { font-size: 15px; font-weight: 600 }
 .am-head kbd { font-size: 11px; opacity: .7 }

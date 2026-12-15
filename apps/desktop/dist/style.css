@@ -110,7 +110,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 /* The one small size, in rows and section heads. */
 .dbtn.small, .dchat .acts .dbtn, .dmem .acts .dbtn, .drt .acts .dbtn, .pj-issue .acts .dbtn, .rv-side .dbtn, .tl-m h5 .dbtn, .pj-org h3 .gp-acts .dbtn, .gp-path .dbtn { min-height: 22px; padding: 0 9px; font-size: 12px; gap: 4px }
 /* Shown while the user reads back; it jumps to the newest text. */
-.dlatest { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 2; border-radius: 999px; box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 45%, transparent) }
+.dlatest { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 2; border-radius: 999px; box-shadow: var(--shadow-pop) }
 .dlatest .down { display: grid; transform: rotate(90deg) }
 /* Prompt map: one tick per question on the right edge; hover shows the prompt, click jumps to it. */
 .dmap { position: absolute; right: 4px; width: 18px; z-index: 2; opacity: .6; transition: opacity .15s }
