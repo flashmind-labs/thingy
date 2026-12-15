@@ -25,3 +25,18 @@ test("voice updates keep dock controls and microphone level", async ({ page }) =
   await page.locator("#lleave").click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "cancel_live"))).toBe(true);
 });
+
+test("holding Option lights the dock's orb before any words come", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.goto("https://app.test/index.html");
+  const view = { kind: "view", phase: "holding", words: "", line: null, prev: null, step: null, speaking: false, pause_sends: false, session: null, title: null, hold_only: true, finishing: false, sheet: false };
+  await page.evaluate(value => window.__navigation.emit("live", value), view);
+  const orb = page.locator("#orb");
+  await expect(orb).toHaveClass(/\bhold\b/);
+  await expect(page.locator("#ldock .word")).toHaveText("Listening");
+  await expect(page.locator("#ldock .hint")).toHaveText("Let go of Option to send");
+
+  await page.evaluate(value => window.__navigation.emit("live", value), { ...view, phase: "listening" });
+  await expect(orb).not.toHaveClass(/\bhold\b/);
+  await expect(page.locator("#ldock .word")).toHaveText("Push to talk");
+});

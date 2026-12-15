@@ -7,12 +7,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use thingy_live::{Effect, EndMode, Input, Leaving, Phase, Toast as LiveToast};
+use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
-use tokio::{
-    sync::mpsc,
-    time::{interval, sleep},
-};
+use tokio::{sync::mpsc, time::interval};
 use uuid::Uuid;
 
 /// How often live mode checks pauses and moves the orb.
@@ -20,8 +17,6 @@ const TICK: Duration = Duration::from_millis(50);
 /// Loudness above which the microphone counts as hearing someone.
 const SOUND_LEVEL: f32 = 0.12;
 const NOTHING_TO_REPEAT: &str = "Nothing to repeat";
-/// How long a push-to-talk drive stays on screen after its reply.
-const LINGER: Duration = Duration::from_secs(6);
 
 impl Voice {
     pub(super) fn end_mode(&self) -> EndMode {
@@ -185,7 +180,7 @@ impl Voice {
 
     /// Hands `input` to live session `id` and runs what it asks for.
     pub(super) fn input(self: &Arc<Self>, id: u64, input: Input) {
-        let (effects, linger, dropped_hold) = {
+        let (effects, dropped_hold) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
@@ -199,15 +194,9 @@ impl Voice {
                 s.hush();
             }
 
-            let linger = (replied && after == Phase::Listening && s.drive && s.live.hold_only())
-                .then_some(s.reply);
             let dropped_hold = before == Phase::Holding && after != Phase::Holding;
-            (effects, linger, dropped_hold)
+            (effects, dropped_hold)
         };
-
-        if let Some(reply) = linger {
-            self.linger(id, reply);
-        }
 
         if dropped_hold && !effects.iter().any(|e| matches!(e, Effect::Send { .. })) {
             self.drop_early(id);
@@ -292,7 +281,6 @@ impl Voice {
                 hold_only: s.live.hold_only(),
                 finishing: s.finishing.is_some(),
                 sheet: s.sheet,
-                drive: s.drive,
             }
         };
         self.emit(view);
@@ -344,31 +332,6 @@ impl Voice {
                 }
             };
             self.emit(LiveEvent::Level { level });
-        }
-    }
-
-    /// A push-to-talk drive answered message `reply`: the orb stays a
-    /// moment for the reply to be read, then goes, unless something
-    /// happened since.
-    fn linger(self: &Arc<Self>, id: u64, reply: u64) {
-        let me = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
-            sleep(LINGER).await;
-            let idle = me.state().live.as_ref().is_some_and(|s| {
-                s.id == id
-                    && s.reply == reply
-                    && s.live.phase() == Phase::Listening
-                    && s.asks.all().is_empty()
-                    && s.finishing.is_none()
-            });
-
-            if idle {
-                me.leave(id, None, Leaving::Asked);
-            }
-        });
-
-        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.tasks.push(task.inner().abort_handle());
         }
     }
 

@@ -300,33 +300,117 @@ fn option_held_to_type_or_jump_words_is_not_a_hold() {
 }
 
 #[test]
-fn option_alone_starts_nothing_without_the_bar() {
-    assert_eq!(on_single(Voice::Off, false), Act::Nothing);
-    assert_eq!(on_held(Voice::Off, false), Act::Nothing);
-    assert_eq!(on_single(Voice::Off, true), Act::Start);
-    assert_eq!(on_held(Voice::Off, true), Act::Start);
+fn option_alone_talks_only_in_the_focused_bar() {
+    assert_eq!(on_held(Voice::Off, Bar::Hidden), Act::Nothing);
+    assert_eq!(on_held(Voice::Off, Bar::Open), Act::Nothing);
+    assert_eq!(on_held(Voice::Off, Bar::Focused), Act::Start);
+}
+
+#[test]
+fn a_lone_tap_never_starts_listening() {
+    assert_eq!(on_single(Voice::Off), Act::Nothing);
 }
 
 #[test]
 fn live_mode_takes_taps_and_holds_with_the_bar_hidden() {
-    assert_eq!(on_single(Voice::Live, false), Act::Live);
-    assert_eq!(on_held(Voice::Live, false), Act::Live);
+    assert_eq!(on_single(Voice::Live), Act::Live);
+    assert_eq!(on_held(Voice::Live, Bar::Hidden), Act::Live);
 }
 
 #[test]
 fn a_voice_note_never_starts_listening() {
-    assert_eq!(on_single(Voice::Note, false), Act::EndNote);
-    assert_eq!(on_held(Voice::Note, false), Act::Nothing);
-    assert_eq!(on_held(Voice::Note, true), Act::Nothing);
+    assert_eq!(on_single(Voice::Note), Act::EndNote);
+    assert_eq!(on_held(Voice::Note, Bar::Hidden), Act::Nothing);
+    assert_eq!(on_held(Voice::Note, Bar::Focused), Act::Nothing);
 }
 
 #[test]
-fn two_taps_bring_back_the_bar_over_the_orb() {
-    assert_eq!(on_two(Voice::Off, false), Two::Toggle);
-    assert_eq!(on_two(Voice::Off, true), Two::Toggle);
-    assert_eq!(on_two(Voice::Live, false), Two::ShowBar);
-    assert_eq!(on_two(Voice::Live, true), Two::Leave);
-    assert_eq!(on_two(Voice::Note, false), Two::Leave);
+fn two_taps_open_the_bar_and_toggle_live_mode_in_it() {
+    assert_eq!(on_two(Voice::Off, Bar::Hidden), Two::Toggle);
+    assert_eq!(on_two(Voice::Off, Bar::Open), Two::Toggle);
+    assert_eq!(on_two(Voice::Off, Bar::Focused), Two::StartLive);
+    assert_eq!(on_two(Voice::Live, Bar::Hidden), Two::ShowBar);
+    assert_eq!(on_two(Voice::Live, Bar::Focused), Two::Leave);
+    assert_eq!(on_two(Voice::Live, Bar::Open), Two::Leave);
+    assert_eq!(on_two(Voice::Note, Bar::Hidden), Two::Leave);
+}
+
+#[test]
+fn a_hold_outlasts_any_tap() {
+    assert!(HOLD > TAP);
+}
+
+#[test]
+fn neither_tap_of_a_double_tap_talks() {
+    let t = ms(Instant::now(), 1000);
+    let mut hold = Hold::default();
+    let HoldStep::Wait(first) = hold.on_event(Input::OptionDown, t) else {
+        panic!("a press should wait for the timer");
+    };
+    hold.on_event(UP, ms(t, 80));
+    let HoldStep::Wait(second) = hold.on_event(Input::OptionDown, ms(t, 200)) else {
+        panic!("a press should wait for the timer");
+    };
+    // The second tap is let go before its timer, the longest a tap may be.
+    hold.on_event(UP, ms(t, 200) + TAP);
+    assert_eq!(
+        hold.on_timer(first, Duration::MAX, t + HOLD),
+        HoldStep::Nothing
+    );
+    assert_eq!(
+        hold.on_timer(second, Duration::MAX, ms(t, 200) + HOLD),
+        HoldStep::Nothing
+    );
+}
+
+#[test]
+fn a_hold_just_past_the_threshold_talks_and_sends() {
+    let t = ms(Instant::now(), 1000);
+    let mut hold = Hold::default();
+    let HoldStep::Wait(press) = hold.on_event(Input::OptionDown, t) else {
+        panic!("a press should wait for the timer");
+    };
+    assert_eq!(
+        hold.on_timer(press, Duration::MAX, t + HOLD),
+        HoldStep::Start
+    );
+    assert_eq!(
+        hold.on_event(UP, t + HOLD + Duration::from_millis(10)),
+        HoldStep::Send
+    );
+}
+
+#[test]
+fn a_press_longer_than_a_tap_and_shorter_than_a_hold_does_nothing() {
+    let t = ms(Instant::now(), 1000);
+    let mut hold = Hold::default();
+    let mut taps = Taps::default();
+    let HoldStep::Wait(press) = hold.on_event(Input::OptionDown, t) else {
+        panic!("a press should wait for the timer");
+    };
+    taps.on_event(Input::OptionDown, t);
+    let up = t + TAP + Duration::from_millis(10);
+    assert_eq!(hold.on_event(UP, up), HoldStep::Nothing);
+    assert_eq!(taps.on_event(UP, up), TapStep::Nothing);
+    assert_eq!(
+        hold.on_timer(press, Duration::MAX, t + HOLD),
+        HoldStep::Nothing
+    );
+}
+
+#[test]
+fn option_with_another_key_never_talks() {
+    let t = ms(Instant::now(), 1000);
+    let mut hold = Hold::default();
+    let HoldStep::Wait(press) = hold.on_event(Input::OptionDown, t) else {
+        panic!("a press should wait for the timer");
+    };
+    // Command went down with Option held.
+    assert_eq!(hold.on_event(Input::Other, ms(t, 100)), HoldStep::Nothing);
+    assert_eq!(
+        hold.on_timer(press, Duration::MAX, t + HOLD),
+        HoldStep::Nothing
+    );
 }
 
 #[test]

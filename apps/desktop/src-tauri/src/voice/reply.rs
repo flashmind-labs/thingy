@@ -199,7 +199,7 @@ impl Voice {
             self.toast(NOT_SENT);
             Input::NotSent
         };
-        // An early drive turn ended while the key is still held: what it
+        // An early turn ended while the key is still held: what it
         // means waits for the key.
         let held = self
             .state()
@@ -252,18 +252,14 @@ impl Voice {
     /// The run answering session `id`'s message started. A message just
     /// sent, `said`, now shows in its chat.
     pub(super) fn started(&self, id: u64, run: String, said: Option<&str>) {
-        let (chat, drive) = {
+        let chat = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
             };
             s.run = Some(run.clone());
-            (s.chat, s.drive)
+            s.chat
         };
-
-        if drive && let Some(chat) = chat {
-            self.drive_used(chat);
-        }
 
         let (Some(chat), Some(said)) = (chat, said) else {
             return;

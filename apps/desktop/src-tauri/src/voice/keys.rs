@@ -1,9 +1,10 @@
-//! The Option key in live mode: two taps, a hold to talk and a single tap,
-//! and the microphone opened early as Option goes down.
+//! The Option key: two taps open the bar or start live mode, a hold in the
+//! bar talks, a single tap acts in live mode, and the microphone opens
+//! early as Option goes down in the bar.
 
 use super::{
     LIVE_ENABLED, Voice, audio,
-    hotkey::{self, Act, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
+    hotkey::{self, Act, Bar, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
     session::{Start, open_audio},
 };
 use crate::bar;
@@ -67,19 +68,31 @@ impl Voice {
         }
     }
 
-    /// Two taps: open or hide the bar. Over the orb they bring the bar back
-    /// with live mode still running; with the bar up they leave live mode,
-    /// and the bar opens on the chat. With a notice card up they open its
-    /// chat.
+    /// Two taps: open the bar, or start live mode in the focused bar. Over
+    /// the orb they bring the bar back with live mode still running; with
+    /// the bar up they leave live mode, and the bar opens on the chat. With
+    /// a notice card up they open its chat.
     fn on_two_taps(self: &Arc<Self>) {
-        self.cool(None);
-
-        match hotkey::on_two(self.voice(), bar::is_open(&self.app)) {
+        match hotkey::on_two(self.voice(), self.bar()) {
             // A notice card up: two taps open its chat, as Open does.
-            hotkey::Two::Toggle if !bar::is_open(&self.app) && self.open_any_card() => {}
-            hotkey::Two::Toggle => bar::toggle(&self.app),
-            hotkey::Two::ShowBar => bar::show(&self.app, None),
+            hotkey::Two::Toggle if !bar::is_open(&self.app) && self.open_any_card() => {
+                self.cool(None);
+            }
+            hotkey::Two::Toggle => {
+                self.cool(None);
+                bar::toggle(&self.app);
+            }
+            // The microphone warmed by the second tap hears from the start.
+            hotkey::Two::StartLive => {
+                let chat = self.open_chat();
+                self.start(Start::Live, chat);
+            }
+            hotkey::Two::ShowBar => {
+                self.cool(None);
+                bar::show(&self.app, None);
+            }
             hotkey::Two::Leave => {
+                self.cool(None);
                 self.leave_live();
 
                 if !self.is_live() {
@@ -91,7 +104,7 @@ impl Voice {
 
     /// `HOLD` after Option went down: talk while it stays down.
     fn on_hold_timer(self: &Arc<Self>, press: u64) {
-        let act = hotkey::on_held(self.voice(), bar::is_open(&self.app));
+        let act = hotkey::on_held(self.voice(), self.bar());
         let (step, tapped) = {
             let mut state = self.state();
             let step = state
@@ -102,7 +115,7 @@ impl Voice {
 
         if step != HoldStep::Start {
             // Option went with another key: nothing listens. A tap keeps
-            // the microphone for the live mode it may start.
+            // the microphone for the live mode two taps may start.
             if !tapped {
                 self.cool(Some(press));
             }
@@ -120,8 +133,8 @@ impl Voice {
         }
     }
 
-    /// A single tap stood alone: interrupt or leave live mode, stop a voice
-    /// note, or start live mode in a bar the user opened.
+    /// A single tap stood alone: interrupt or leave live mode, or stop a
+    /// voice note.
     fn on_tap_timer(self: &Arc<Self>, press: u64) {
         let step = self
             .state()
@@ -131,22 +144,19 @@ impl Voice {
             return self.cool(Some(press));
         }
 
-        match hotkey::on_single(self.voice(), bar::is_open(&self.app)) {
+        match hotkey::on_single(self.voice()) {
             Act::Live => self.input_now(Input::Tap),
             Act::EndNote => self.leave_live(),
-            Act::Start => {
-                let chat = self.open_chat();
-                self.start(Start::Tap, chat);
-            }
-            Act::Nothing => self.cool(Some(press)),
+            // A lone tap never listens.
+            Act::Start | Act::Nothing => self.cool(Some(press)),
         }
     }
 
-    /// Opens the microphone as Option goes down in the open bar, so a hold
-    /// or a tap that follows hears from the start. Only once the user has
-    /// allowed the microphone: asking belongs to starting live mode.
+    /// Opens the microphone as Option goes down in the focused bar, so a
+    /// hold or two taps that follow hear from the start. Only once the user
+    /// has allowed the microphone: asking belongs to starting live mode.
     fn warm_up(self: &Arc<Self>, press: u64) {
-        if !bar::is_open(&self.app) || !audio::mic_allowed() {
+        if self.bar() != Bar::Focused || !audio::mic_allowed() {
             return;
         }
         {
@@ -163,6 +173,17 @@ impl Voice {
             sleep(WARM_FOR).await;
             me.cool(Some(press));
         });
+    }
+
+    /// Where the bar is, for the Option keys.
+    fn bar(&self) -> Bar {
+        if bar::is_focused(&self.app) {
+            Bar::Focused
+        } else if bar::is_open(&self.app) {
+            Bar::Open
+        } else {
+            Bar::Hidden
+        }
     }
 
     /// Closes the microphone opened for press `press`, or for any press.

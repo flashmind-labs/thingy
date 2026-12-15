@@ -3,16 +3,14 @@ import assert from "node:assert/strict";
 import { asked, caption, readView, type View } from "../src/orb/orb-state.ts";
 
 const view = (over: Partial<View>): View => ({
-  phase: "holding", words: "", line: null, step: null, speaking: false, title: null, finishing: false, drive: true, ...over,
+  phase: "holding", words: "", line: null, step: null, speaking: false, title: null, finishing: false, ...over,
 });
 
 test("a view comes from the native event and anything else is dropped", () => {
-  const read = readView({ kind: "view", phase: "speaking", words: "", line: "Done.", step: null, speaking: true, title: null, finishing: false, drive: true, prev: null });
+  const read = readView({ kind: "view", phase: "speaking", words: "", line: "Done.", step: null, speaking: true, title: null, finishing: false, prev: null });
   assert.deepEqual(read, view({ phase: "speaking", line: "Done.", speaking: true }));
   assert.equal(readView({ phase: "dancing", words: "" }), null);
   assert.equal(readView(null), null);
-  // An app older than drive sends no `drive`.
-  assert.equal(readView({ phase: "listening", words: "" })?.drive, false);
 });
 
 test("the caption follows listening, working and answering", () => {

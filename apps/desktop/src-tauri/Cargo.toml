@@ -77,8 +77,6 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # which a local build signed ad hoc cannot load under the hardened runtime.
 tauri-plugin-sparkle-updater = { version = "0.3", optional = true }
 block2 = "0.6"
-# The drive key: held anywhere, and never seen by the app in front.
-tauri-plugin-global-shortcut = "2"
 # Notifications with Allow and Deny, and what a click on one opens. The
 # notification plugin shows them through the same crate but drops actions.
 mac-notification-sys = "0.6"

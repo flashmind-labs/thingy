@@ -242,8 +242,8 @@ const SPOKEN: &str = "The user spoke this message and it was transcribed, so a w
     tables, links, markdown and anything the user can look up later, unless they ask for it.";
 
 /// For a spoken message while the user's Mac is linked: voice drive, where
-/// the user holds a key, says what to do and lets go, often with no chat
-/// window open.
+/// the user holds Option in the bar (or, in older apps, a key
+/// anywhere with no chat window open), says what to do and lets go.
 const DRIVE: &str = "The user may be driving their Mac by voice, without looking at a chat \
     window. When they ask for something on the Mac, such as opening, clicking, finding, typing \
     or scrolling, do it right away with the mac tools instead of explaining how, and go on until \

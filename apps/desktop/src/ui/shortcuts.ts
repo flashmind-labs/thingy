@@ -28,9 +28,9 @@ export interface Features {
 
 export const SHORTCUTS: readonly ShortcutSection[] = [
   { title: "Anywhere", rows: [
-    { keys: "⌥ ⌥", does: "Open or hide Thingy" },
-    { keys: "tap ⌥", does: "Start live mode, in the open bar", needs: "live" },
-    { keys: "hold ⌥", does: "Talk while held", needs: "live" },
+    { keys: "⌥ ⌥", does: "Open Thingy" },
+    { keys: "hold ⌥", does: "Talk while held, in the bar", needs: "live" },
+    { keys: "⌥ ⌥", does: "Start or leave live mode, in the bar", needs: "live" },
   ] },
   { title: "General", rows: [
     { keys: "⌘= ⌘-", does: "Zoom in, out" },

@@ -79,6 +79,10 @@ export const LV: {
   chat: string | null;
 } = { on: false, view: null, toast: "", toastTimer: undefined, soon: null, sent: "", chat: null };
 export const redrawLive = () => LV.on && renderLive();
+/// What stands for Thingy in the live dock. Only the orb for now; a
+/// "show avatar" choice (#1481) adds its variant here.
+export type LiveFace = "orb";
+export const liveFace = (): LiveFace => "orb";
 /// Chats live mode talked in, marked with a mic in the chat list.
 export const LIVE_CHATS = new Set<string>();
 export async function loadLiveChats() {
@@ -99,7 +103,8 @@ export function liveParts(v: LiveView) {
   const waiting = !note && (v.phase === "waiting" || !!e?.approval);
   const word = waiting ? ["Waiting for you", ""]
     : { listen: [v.hold_only && !holding ? "Push to talk" : "Listening", "on"], think: ["Thinking", ""], speak: ["Speaking", "sp"] }[mode];
-  const orb = waiting ? "idle" : mode === "listen" ? (v.words ? "" : "idle") : mode;
+  // Holding Option lights the orb at once, before any words come.
+  const orb = waiting ? "idle" : holding ? "hold" : mode === "listen" ? (v.words ? "" : "idle") : mode;
   const step = v.step ? `<span class="stepw"><span class="step"><span class="dspin"></span>${esc(v.step)}</span></span>` : "";
   const prev = (t: string | null | undefined) => t ? `<span class="prev">${esc(t)}</span>` : "";
   const idle = v.hold_only && !holding && !v.finishing ? "Hold Option to reply" : "Start talking…";

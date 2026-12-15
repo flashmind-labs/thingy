@@ -1,4 +1,4 @@
-// The orb as voice drive's companion: what the line under it says while Thingy listens, works and
+// The orb as live mode's companion while the bar is hidden: what the line under it says while Thingy listens, works and
 // answers, and how an approval it shows reads. The native side sends `live` events (`View`).
 
 /// What live mode is doing, as the native side names it.
@@ -17,8 +17,6 @@ export interface View {
   /// A voice note's title, when one is read out.
   title: string | null;
   finishing: boolean;
-  /// Started from the drive key: the orb sits beside the pointer.
-  drive: boolean;
 }
 
 /// The line under the orb: the words heard, the step Thingy is on, or its reply.
@@ -47,7 +45,6 @@ export function readView(payload: unknown): View | null {
     speaking: record.speaking === true,
     title: text(record.title),
     finishing: record.finishing === true,
-    drive: record.drive === true,
   };
 }
 

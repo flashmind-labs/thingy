@@ -7,7 +7,7 @@ import { pageErrors } from "./harness.ts";
 interface Companion { emit(name: string, payload: unknown): void; calls: { command: string; args: Record<string, unknown> }[] }
 declare global { interface Window { __companion: Companion } }
 
-/// The orb page as voice drive's companion, on a stubbed native side.
+/// The orb page as live mode's companion, on a stubbed native side.
 async function openCompanion(page: Page) {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
   const types = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"]]);
@@ -37,18 +37,17 @@ async function openCompanion(page: Page) {
 
 const view = (over: Record<string, unknown>) => ({
   kind: "view", phase: "holding", words: "", line: null, prev: null, step: null, speaking: false, pause_sends: true,
-  session: "drive-chat", title: null, hold_only: true, finishing: false, sheet: false, drive: true, ...over,
+  session: "chat-1", title: null, hold_only: true, finishing: false, sheet: false, ...over,
 });
 
 async function emit(page: Page, payload: unknown) {
   await page.evaluate(p => window.__companion.emit("live", p), payload);
 }
 
-test("listening shows the words as they come, beside the pointer", async ({ page }) => {
+test("listening shows the words as they come", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ words: "" }));
-  await expect(page.locator("body")).toHaveAttribute("data-place", "pointer");
   await expect(page.locator("#mini")).toHaveClass(/hold/);
   await expect(page.locator("#toast")).toHaveText("Let go to send");
   await expect(page.locator("#say")).toBeHidden();
@@ -61,15 +60,13 @@ test("listening shows the words as they come, beside the pointer", async ({ page
   expect(errors).toEqual([]);
 });
 
-test("working shows the step and Stop", async ({ page }) => {
+test("working shows the step", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ phase: "thinking", words: "", step: "Looking at the Mac" }));
   await expect(page.locator("#say")).toContainText("Looking at the Mac");
   await expect(page.locator("#say")).toHaveClass(/step/);
   await expect(page.locator("#orb")).toHaveClass(/think/);
-  await page.locator("#stop").click();
-  await expect.poll(() => page.evaluate(() => window.__companion.calls.map(c => c.command))).toContain("cancel_live");
   expect(errors).toEqual([]);
 });
 
@@ -77,7 +74,7 @@ test("the Mac approval asks in the companion and Allow answers it", async ({ pag
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ phase: "waiting" }));
-  await emit(page, { kind: "approval", session: "drive-chat", work: false, approval: {
+  await emit(page, { kind: "approval", session: "chat-1", work: false, approval: {
     query_id: "mac-1", app: "Mac", action: "use your Mac",
     fields: [{ label: "For", value: "add milk to my shopping note" }, { label: "First step", value: "open Notes" }],
   } });
@@ -89,11 +86,11 @@ test("the Mac approval asks in the companion and Allow answers it", async ({ pag
   await card.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(card).toBeHidden();
   const answer = await page.evaluate(() => window.__companion.calls.find(c => c.command === "answer_approval")?.args ?? null);
-  expect(answer).toMatchObject({ session: "drive-chat", queryId: "mac-1", decision: "allow" });
+  expect(answer).toMatchObject({ session: "chat-1", queryId: "mac-1", decision: "allow" });
   expect(errors).toEqual([]);
 });
 
-test("the reply shows in a bubble and goes when the drive ends", async ({ page }) => {
+test("the reply shows in a bubble and goes when live mode ends", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ phase: "speaking", line: "Safari is open on the news.", speaking: true }));

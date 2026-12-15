@@ -28,8 +28,6 @@ pub(super) enum LiveEvent {
         finishing: bool,
         /// The sheet of what to say is open.
         sheet: bool,
-        /// Started from the drive key: the orb is beside the pointer.
-        drive: bool,
     },
     Level {
         level: f32,

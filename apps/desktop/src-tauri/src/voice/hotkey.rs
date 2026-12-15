@@ -1,20 +1,22 @@
-//! Tapping Option twice opens the bar, and one more tap with the bar open
-//! starts live mode. An AppKit monitor for modifier changes sees
+//! Tapping Option twice opens the bar. In the focused bar, holding Option
+//! talks until it is let go and two more taps start live mode. An AppKit monitor for modifier changes sees
 //! Option go down and up in any app, and macOS hands those out without the
 //! Input Monitoring permission that watching every key would need. Keys and
 //! clicks never reach that monitor, so when Option comes up we ask the event
 //! source how long ago the last one was: Option used to type a character or
 //! jump a word is not a tap.
 //!
-//! Only two taps open Thingy. With the bar open, a single tap starts live
-//! mode and holding Option talks until it is let go; in live mode a tap
-//! interrupts Thingy or leaves. Anywhere else Option alone does nothing, since
-//! it is held for menus, Option-drag and Option-click. The same monitor
-//! drives both, through `Hold`, and `on_single` and `on_held` decide.
+//! Only two taps open Thingy. A single tap outside live mode does nothing;
+//! in live mode it interrupts Thingy or leaves. Outside the focused bar
+//! Option alone does nothing, since it is held for menus, Option-drag and
+//! Option-click. The same monitor drives both, through `Hold`, and
+//! `on_two`, `on_single` and `on_held` decide.
 
 use std::time::{Duration, Instant};
 
-/// Longest a tap may be held, and longest between two taps.
+/// Longest a tap may be held.
+pub const TAP: Duration = Duration::from_millis(220);
+/// Longest between two taps.
 pub const WINDOW: Duration = Duration::from_millis(300);
 
 /// What the tap reports, stripped of Core Graphics types so the logic can
@@ -62,7 +64,7 @@ impl Taps {
                 // No press at all since the clock started counts as long ago.
                 let pressed = now.checked_sub(since_press);
 
-                if now.duration_since(down) > WINDOW || pressed.is_some_and(|p| p >= down) {
+                if now.duration_since(down) > TAP || pressed.is_some_and(|p| p >= down) {
                     self.forget();
                     return TapStep::Nothing;
                 }
@@ -76,8 +78,8 @@ impl Taps {
                     self.last_tap = Some(now);
                     return TapStep::Nothing;
                 }
-                // A third tap starts a run of its own: the single tap that
-                // starts live mode once the bar is open.
+                // A third tap starts a run of its own, so four taps open the
+                // bar and start live mode.
                 self.forget();
                 TapStep::Two
             }
@@ -96,8 +98,8 @@ impl Taps {
 }
 
 /// How long Option must be held alone before it counts as held. Longer
-/// than a tap, so a double tap never talks.
-pub const HOLD: Duration = Duration::from_millis(400);
+/// than a tap, so neither tap of a double tap ever talks.
+pub const HOLD: Duration = Duration::from_millis(250);
 
 /// What holding or tapping Option asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +159,7 @@ impl Hold {
                 }
 
                 let tap = down.is_some_and(|down| {
-                    now.duration_since(down) <= WINDOW && pressed.is_none_or(|p| p < down)
+                    now.duration_since(down) <= TAP && pressed.is_none_or(|p| p < down)
                 });
 
                 if !tap {
@@ -237,7 +239,7 @@ impl Hold {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Voice {
     Off,
-    /// Live mode the user started from the bar.
+    /// Live mode or push to talk, started from the bar.
     Live,
     /// A voice note being read out, which does not listen.
     Note,
@@ -247,7 +249,7 @@ pub enum Voice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     Nothing,
-    /// Start live mode in the chat the bar shows.
+    /// Talk while Option is held, in the chat the bar shows.
     Start,
     /// Hand the key to live mode: a tap interrupts or leaves, a hold talks.
     Live,
@@ -258,37 +260,58 @@ pub enum Act {
 /// What two taps of Option do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Two {
-    /// Open the bar, or hide it.
+    /// Open the bar, or hide it when it is up behind another app.
     Toggle,
+    /// Start live mode in the chat the focused bar shows.
+    StartLive,
     /// Bring the bar back over the orb, live mode still running.
     ShowBar,
     /// Leave live mode, or stop the voice note, and open the bar on the chat.
     Leave,
 }
 
-/// Two taps. `bar_open` is whether the bar is on screen.
-pub fn on_two(voice: Voice, bar_open: bool) -> Two {
+/// Where the bar is, as Option sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    Hidden,
+    /// On screen, behind another app.
+    Open,
+    /// On screen and taking the keys.
+    Focused,
+}
+
+impl Bar {
+    fn open(self) -> bool {
+        self != Self::Hidden
+    }
+}
+
+/// Two taps.
+pub fn on_two(voice: Voice, bar: Bar) -> Two {
+    let bar_open = bar.open();
+
     match voice {
+        Voice::Off if bar == Bar::Focused => Two::StartLive,
         Voice::Off => Two::Toggle,
         Voice::Live if !bar_open => Two::ShowBar,
         Voice::Live | Voice::Note => Two::Leave,
     }
 }
 
-/// A lone tap. `bar_open` is a bar the user opened with two taps.
-pub fn on_single(voice: Voice, bar_open: bool) -> Act {
+/// A lone tap. Outside live mode it does nothing, so a tap is never taken
+/// for talking.
+pub fn on_single(voice: Voice) -> Act {
     match voice {
-        Voice::Off if bar_open => Act::Start,
         Voice::Off => Act::Nothing,
         Voice::Live => Act::Live,
         Voice::Note => Act::EndNote,
     }
 }
 
-/// Option held alone. `bar_open` is a bar the user opened with two taps.
-pub fn on_held(voice: Voice, bar_open: bool) -> Act {
+/// Option held alone. Outside live mode it only talks in the focused bar.
+pub fn on_held(voice: Voice, bar: Bar) -> Act {
     match voice {
-        Voice::Off if bar_open => Act::Start,
+        Voice::Off if bar == Bar::Focused => Act::Start,
         Voice::Live => Act::Live,
         // A note never starts listening on its own.
         Voice::Off | Voice::Note => Act::Nothing,

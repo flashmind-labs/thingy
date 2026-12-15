@@ -408,10 +408,6 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(platform::update::follow(handle.clone()));
     voice::hotkey::start(move |input| voice.on_input(input));
-    #[cfg(target_os = "macos")]
-    if voice::LIVE_ENABLED && thingy::SERVER_ENABLED {
-        voice::drive::install(&handle);
-    }
 
     // Sign-ins come back as thingy:// links, while running or as the reason
     // macOS started Thingy.

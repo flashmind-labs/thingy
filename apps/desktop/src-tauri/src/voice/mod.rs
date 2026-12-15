@@ -7,9 +7,7 @@ mod asks;
 pub(crate) mod audio;
 mod card;
 mod control;
-// Only a Mac has the drive key.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) mod drive;
+mod early;
 mod event;
 pub(crate) mod hotkey;
 mod keys;
@@ -28,8 +26,8 @@ use session::State;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
 use tauri::{AppHandle, Emitter};
 
-/// Whether live mode, voice drive and the orb exist. Off, Option and the drive key never start
-/// live mode and the orb window never opens.
+/// Whether live mode, push to talk and the orb exist. Off, Option never
+/// starts live mode and the orb window never opens.
 pub(crate) const LIVE_ENABLED: bool = true;
 
 pub use approvals::{Answered, Waiting};

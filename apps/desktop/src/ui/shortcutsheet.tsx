@@ -26,7 +26,7 @@ function ShortcutSheet({ all }: { all: readonly ShortcutSection[] }) {
       <section className="ks-sec" key={section.title}>
         <div className="ks-h">{section.title}</div>
         {section.rows.map(row => <div className="ks-row" key={row.does}>
-          <span>{row.does}</span><span className="ks-keys">{caps(WINDOWS ? row.keys.replace("⌥ ⌥", "Ctrl+Alt+Space").replaceAll("⌘", "Ctrl+").replaceAll("⌥", "Alt+").replaceAll("⇧", "Shift+") : row.keys)}</span>
+          <span>{row.does}</span><span className="ks-keys">{caps(WINDOWS ? (row.needs ? row.keys : row.keys.replace("⌥ ⌥", "Ctrl+Alt+Space")).replaceAll("⌘", "Ctrl+").replaceAll("⌥", "Alt+").replaceAll("⇧", "Shift+") : row.keys)}</span>
         </div>)}
       </section>) : <p className="am-sub">No shortcut matches.</p>}</div>
   </>;

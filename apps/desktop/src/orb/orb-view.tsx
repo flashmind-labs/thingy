@@ -72,7 +72,6 @@ export function Orb() {
   };
   const said = live.current && view ? caption(view) : null;
   useLayoutEffect(() => { fit(); }, [fit, notice, waiting, noteText, failure, asks.current.count, said?.text]);
-  useLayoutEffect(() => { document.body.dataset.place = view?.drive ? "pointer" : "corner"; }, [view?.drive]);
   useEffect(() => {
     let closed = false;
     const stops: (() => void)[] = [];
@@ -113,7 +112,6 @@ export function Orb() {
   const shownAsk = waiting ? askedCard(waiting.approval) : null;
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
-  const working = live.current && view?.drive === true && replying;
   return <>
     <div className="ospot"><div className={`omini${live.current && view?.phase === "holding" ? " hold" : ""}`} id="mini" role="button" aria-label="Open Thingy" onClick={() => currentNotice.current && !live.current ? noticeAction("open") : void invoke("show_bar").catch(ignore)}>
       <div className={`dorb ${mode}`} id="orb" ref={orb} aria-hidden="true"><span className="ring b"/><span className="ring"/><span className="core"/></div>
@@ -121,9 +119,8 @@ export function Orb() {
       <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onClick={e => { e.stopPropagation(); if (currentNotice.current && !live.current) noticeAction("dismiss"); else void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>
     </div></div>
     <div className={`otoast${toast !== null && /could not|not available|busy|failed/i.test(toast) ? " bad" : ""}`} id="toast" ref={note} role="status" hidden={!noteText}>{noteText}</div>
-    <div className={`osay ${said?.kind ?? ""}`} id="say" ref={say} role="status" aria-live="polite" hidden={!said && !working}>
+    <div className={`osay ${said?.kind ?? ""}`} id="say" ref={say} role="status" aria-live="polite" hidden={!said}>
       {said && <span className="otext">{said.text}</span>}
-      {working && <span className="ostop"><span className="whint" aria-hidden="true"><kbd>esc</kbd><kbd>esc</kbd></span><button type="button" className="dbtn warn" id="stop" onClick={() => void invoke("cancel_live").catch(ignore)}>Stop</button></span>}
     </div>
     <div className="dcard oask" id="ask" ref={card} role="button" aria-label="Open the chat to see the whole request" hidden={!waiting} onClick={() => { const item = asks.current.shown; if (item) void invoke("open_approval", { session: item.session }).catch(ignore); }}>
       {waiting && <><div className="head"><AppLogo key={waiting.approval.query_id} app={waiting.approval.app} onReady={fit} /><div className="tt"><b title={shownAsk?.title}>{shownAsk?.title}</b><small>{waiting.work ? "Background work asks first" : `${waiting.approval.app} asks first`}</small></div></div>

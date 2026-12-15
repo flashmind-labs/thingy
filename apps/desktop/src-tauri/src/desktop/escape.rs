@@ -1,7 +1,7 @@
-//! Escape twice within a second stops the assistant, while it works or
-//! while a voice drive runs. A passive AppKit monitor sees Escape go down
-//! in other apps without taking it from them; keys the assistant itself
-//! types are left out. Each owner has its own monitor.
+//! Escape twice within a second stops the assistant while it works. A
+//! passive AppKit monitor sees Escape go down in other apps without taking
+//! it from them; keys the assistant itself types are left out. Each owner
+//! has its own monitor.
 
 use std::time::{Duration, Instant};
 

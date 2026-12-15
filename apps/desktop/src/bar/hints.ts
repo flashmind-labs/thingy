@@ -46,7 +46,7 @@ export function chatHints() {
   if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
   if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
-  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["tap ⌥", "live"], ["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["hold ⌥", "talk"], ["⌥ ⌥", "live"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";

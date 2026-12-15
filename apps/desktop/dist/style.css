@@ -546,6 +546,8 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dorb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50% }
 .dorb.speak { --c2: var(--hot) }
 .dorb.idle { --c2: var(--muted) }
+.dorb.hold { --c2: var(--accent) }
+.ddock .dorb.hold { border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent) }
 .dorb .core { width: 76px; height: 76px; border-radius: 50%; background: var(--c2);
   transform: scale(calc(1 + var(--lvl) * .22)); transition: transform .08s linear }
 .dorb .ring { position: absolute; inset: 20px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c2) 30%, transparent); transform: scale(calc(1.05 + var(--lvl) * .42)); transition: transform .12s linear }

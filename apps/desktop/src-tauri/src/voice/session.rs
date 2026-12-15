@@ -5,22 +5,18 @@ use super::{
     Voice,
     asks::Asks,
     audio::{Audio, MicChunk, MicDenied, Played},
-    card, drive,
+    card,
     event::LiveEvent,
     hotkey,
     news::Heard,
     orb,
     reader::Reader,
 };
-use crate::{
-    bar,
-    desktop::{Desktop, escape},
-};
+use crate::bar;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use tauri::Manager;
 use thingy_live::{Input, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
@@ -36,23 +32,17 @@ pub(super) const UNAVAILABLE: &str = "Voice is not available right now. Try agai
 const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
 const QUIET: &str = "Live mode ended after 2 minutes quiet.";
-/// Who watches Escape twice for a drive.
-const ESCAPE_OWNER: &str = "drive";
 
 /// How live mode starts.
 pub(super) enum Start {
-    /// From Option.
-    Tap,
+    /// From two taps of Option in the bar: listens until it ends.
+    Live,
+    /// From holding Option in the bar: push to talk.
     Hold,
     Note {
         note: VoiceNote,
         title: String,
         notice: Box<Notice>,
-    },
-    /// From the drive key, beside the pointer: push to talk while `hold`,
-    /// else live mode that listens until it ends.
-    Drive {
-        hold: bool,
     },
 }
 
@@ -158,10 +148,8 @@ pub(super) struct Session {
     pub(super) asks: Asks,
     /// The sheet of what to say is open.
     pub(super) sheet: bool,
-    /// Started from the drive key: shown beside the pointer, Escape twice
-    /// anywhere stops it, and push to talk ends a while after its reply.
-    pub(super) drive: bool,
-    /// A drive turn started before the key was let go, from these words.
+    /// A push-to-talk turn started before the key was let go, from these
+    /// words.
     pub(super) early: Option<String>,
     /// A check of the words so far is on its way.
     pub(super) checking: bool,
@@ -195,11 +183,6 @@ pub(super) struct State {
     pub(super) warm: Option<(u64, Opening)>,
     /// The new notice the orb's card offers to read aloud.
     pub(super) card: Option<card::Pending>,
-    pub(super) drive_keys: drive::Keys,
-    /// The Drive chat and when it was last used.
-    pub(super) drive_chat: Option<(Uuid, Instant)>,
-    /// The Drive chat when it is new and not yet named.
-    pub(super) drive_new: Option<Uuid>,
 }
 
 impl Voice {
@@ -207,10 +190,9 @@ impl Voice {
         let now = Instant::now();
         let mode = self.end_mode();
         let id = self.lives.fetch_add(1, Ordering::Relaxed) + 1;
-        let driving = matches!(how, Start::Drive { .. });
         let ((live, effects), note) = match how {
-            Start::Tap | Start::Drive { hold: false } => (Live::listening(mode, now), None),
-            Start::Hold | Start::Drive { hold: true } => (Live::hold_to_talk(mode, now), None),
+            Start::Live => (Live::listening(mode, now), None),
+            Start::Hold => (Live::hold_to_talk(mode, now), None),
             Start::Note {
                 note,
                 title,
@@ -286,7 +268,6 @@ impl Voice {
                 step: None,
                 asks: Asks::default(),
                 sheet: false,
-                drive: driving,
                 early: None,
                 checking: false,
                 early_end: None,
@@ -299,8 +280,7 @@ impl Voice {
             self.card_gone(card);
         }
 
-        self.watch_escape(driving);
-        orb::anchor(&self.app, driving);
+        self.watch_escape();
 
         if let Some((note, _, notice)) = note {
             if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
@@ -318,11 +298,7 @@ impl Voice {
         }
     }
 
-    fn watch_escape(self: &Arc<Self>, driving: bool) {
-        if driving {
-            self.watch_escape_twice();
-        }
-
+    fn watch_escape(self: &Arc<Self>) {
         let me = self.clone();
         let watched = self.app.run_on_main_thread(move || {
             // Only in the bar: Escape in another app or window is not meant
@@ -343,29 +319,8 @@ impl Voice {
         }
     }
 
-    /// Escape twice in any app stops a drive: the reply and the Mac.
-    fn watch_escape_twice(self: &Arc<Self>) {
-        let me = self.clone();
-        let watched = self.app.run_on_main_thread(move || {
-            escape::watch(ESCAPE_OWNER, move || {
-                if let Some(desktop) = me.app.try_state::<Arc<Desktop>>() {
-                    desktop.stop();
-                }
-
-                me.cancel();
-            });
-        });
-
-        if let Err(e) = watched {
-            log::warn!("watching Escape twice: {e}");
-        }
-    }
-
     fn unwatch_escape(&self) {
-        if let Err(e) = self.app.run_on_main_thread(|| {
-            hotkey::unwatch_escape();
-            escape::unwatch(ESCAPE_OWNER);
-        }) {
+        if let Err(e) = self.app.run_on_main_thread(hotkey::unwatch_escape) {
             log::warn!("no longer watching Escape: {e}");
         }
     }
@@ -392,12 +347,6 @@ impl Voice {
 
         self.unwatch_escape();
         let chat = session.chat.or_else(|| self.open_chat());
-
-        if session.drive
-            && let Some(chat) = session.chat
-        {
-            self.drive_used(chat);
-        }
 
         if let Some(chat) = chat {
             self.thingy.set_session(Some(chat.to_string()));
