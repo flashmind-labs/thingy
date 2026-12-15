@@ -233,25 +233,25 @@ pub fn spot_of(
 
 /// A move of a drag: where the robot was, `ms` before it was let go.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Sample {
-    pub ms: f64,
-    pub x: f64,
-    pub y: f64,
+struct Sample {
+    ms: f64,
+    x: f64,
+    y: f64,
 }
 
 /// What the page gets when a drag is let go, to throw the robot: the drag's
 /// last moves, the screens, and the robot's square and its gap to the
 /// screen's edge in logical pixels.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Thrown {
-    pub samples: Vec<Sample>,
-    pub screens: Vec<Screen>,
-    pub cell: f64,
-    pub margin: f64,
+struct Thrown {
+    samples: Vec<Sample>,
+    screens: Vec<Screen>,
+    cell: f64,
+    margin: f64,
 }
 
 /// The drag's moves in the last `KEPT_MOVES` before `now`, as samples.
-pub fn samples(moves: &VecDeque<(Instant, AvatarPoint)>, now: Instant) -> Vec<Sample> {
+fn samples(moves: &VecDeque<(Instant, AvatarPoint)>, now: Instant) -> Vec<Sample> {
     moves
         .iter()
         .filter(|(when, _)| now.duration_since(*when) <= KEPT_MOVES)
@@ -309,6 +309,9 @@ struct Place {
     drag: VecDeque<(Instant, AvatarPoint)>,
     /// Something waits for the mouse button to come up after a drag.
     watching: bool,
+    /// The page is throwing it: a late move of the window from a frame
+    /// before is not the user's.
+    thrown: bool,
 }
 
 impl Avatar {
@@ -611,6 +614,15 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             return;
         }
 
+        // Thrown, only a move with the button down is the user's: a new drag.
+        if place.thrown {
+            if mouse_down() != Some(true) {
+                return;
+            }
+
+            place.thrown = false;
+        }
+
         place.moves += 1;
         let spot = spot_of(at.cast(), size.cast(), scale, place.corner);
         place.spot = Some(spot);
@@ -619,7 +631,7 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             .drag
             .retain(|(when, _)| now.duration_since(*when) <= KEPT_MOVES);
         place.drag.push_back((now, spot));
-        let watch = !place.watching && mouse_down().is_some();
+        let watch = !place.watching && mouse_down() == Some(true);
         place.watching |= watch;
         let turned = area_at(app, spot)
             .map(|area| corner_at(spot, area))
@@ -655,13 +667,7 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             return;
         }
 
-        if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
-            let tucked = thingy.avatar_spot().tucked;
-            thingy.set_avatar_spot(AvatarSpot {
-                at: Some(spot),
-                tucked,
-            });
-        }
+        keep_spot(&app, spot);
     });
 }
 
@@ -746,6 +752,13 @@ pub fn throw_to<R: Runtime>(
         let mut place = state.place();
 
         if place.tab || place.docked.is_some() || place.glide.is_some() {
+            place.thrown = false;
+            let spot = place.spot;
+            drop(place);
+            // Docked or tucked mid-flight: where it got to is its spot.
+            if let Some(at) = spot {
+                keep_spot(app, at);
+            }
             return Ok(false);
         }
 
@@ -757,6 +770,7 @@ pub fn throw_to<R: Runtime>(
         place.corner = corner;
         // The drag's own save would put it back where it was let go.
         place.moves += 1;
+        place.thrown = !last;
         (to, turned)
     };
     avatar.set_position(to)?;
@@ -767,15 +781,22 @@ pub fn throw_to<R: Runtime>(
         log::debug!("telling the avatar its corner: {e}");
     }
 
-    if last && let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+    if last {
+        keep_spot(app, at);
+    }
+
+    Ok(true)
+}
+
+/// Writes `at` down as the robot's spot.
+fn keep_spot<R: Runtime>(app: &AppHandle<R>, at: AvatarPoint) {
+    if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
         let tucked = thingy.avatar_spot().tucked;
         thingy.set_avatar_spot(AvatarSpot {
             at: Some(at),
             tucked,
         });
     }
-
-    Ok(true)
 }
 
 /// Hide tucks the avatar into the screen's edge as a tab; a click on the
