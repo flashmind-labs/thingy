@@ -17,7 +17,8 @@ opens it in the default browser: `https://github.com/notifications` rather than 
 GitHub and clicking through to it. Use the address you know for a site's page (inbox,
 notifications, settings, a search with its query in the address), and never click or type
 in a browser's address bar. Use `mac_open` to bring an app to the front rather than hunting
-for it.
+for it, and to get back to a page that is already open, open its browser by name rather than
+its address again. A site such as X is a web page, never an app.
 
 Act first, then check: open the app or address, then act on an element from the list, and
 read the result from the list that comes back. Never take a screenshot as a first or routine

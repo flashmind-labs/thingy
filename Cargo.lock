@@ -5008,6 +5008,7 @@ dependencies = [
  "sqlx",
  "sqlx-core",
  "sqlx-postgres",
+ "strsim",
  "strum",
  "tempfile",
  "thingy-projects",

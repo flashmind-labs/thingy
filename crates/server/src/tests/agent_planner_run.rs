@@ -154,6 +154,8 @@ struct Mac {
     unchanged: bool,
     /// The link breaks for reading the screen.
     lost: bool,
+    /// What reading the screen gives, when not `tree()`.
+    screen: Option<Tree>,
     acted: Notify,
 }
 
@@ -191,7 +193,7 @@ impl Hands for Mac {
         }
 
         Ok(match request {
-            Request::Tree { .. } => Reply::Tree(tree()),
+            Request::Tree { .. } => Reply::Tree(self.screen.clone().unwrap_or_else(tree)),
             Request::Act { .. } => {
                 self.acted.notify_one();
                 Reply::Acted(Acted {
@@ -1349,6 +1351,114 @@ async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
             closed_before: false,
         },
         &CancellationToken::new(),
+
+#[tokio::test]
+async fn a_turn_has_no_count_of_replies_and_goes_on_until_done() {
+    let mut replies: Vec<Script> = (0..20)
+        .map(|_| Script::Fixed(vec!["scroll down 3\nlook\n"]))
+        .collect();
+    replies.push(Script::Fixed(vec!["done \"Found it.\"\n"]));
+    let model = Model::with(replies);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "find the post about the bridge").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.said, "Found it.");
+    assert_eq!(model.asked().len(), 21);
+}
+
+#[tokio::test]
+async fn words_written_across_replies_show_as_one_result_not_run_together() {
+    let model = Model::with(vec![
+        Script::Fixed(vec![
+            "The front tab is the one I opened; closing it now.\nlook\n",
+        ]),
+        Script::Fixed(vec![
+            "The shortcut was refused, so I'll use the tab strip.\nlook\n",
+        ]),
+        Script::Fixed(vec!["done \"Closed the tab.\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "close this tab").await;
+
+    assert_eq!(outcome.said, "Closed the tab.");
+    assert_eq!(*screen.words.lock().unwrap(), "Closed the tab.");
+
+    // A turn that ends on words alone shows only its last reply's.
+    let model = Model::with(vec![
+        Script::Fixed(vec!["Checking the list first.\nlook\n"]),
+        Script::Fixed(vec!["The Save button is greyed out.\n"]),
+    ]);
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "save it").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.said, "The Save button is greyed out.");
+    assert_eq!(
+        *screen.words.lock().unwrap(),
+        "The Save button is greyed out."
+    );
+}
+
+#[tokio::test]
+async fn no_close_this_tab_presses_cmd_w_on_the_front_tab() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "press cmd+w\ndone \"Closed the tab.\"\n",
+    ])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let front = Tree {
+        app: "Google Chrome".into(),
+        window: Some("Home / Example - Google Chrome".into()),
+        text: "[1] tab \"Home / Example\" @80,20\n[2] check box \"12 Likes. Liked\" @700,640"
+            .into(),
+        elements: 2,
+        truncated: false,
+        table: None,
+    };
+    let outcome = run_on(&model, &mac, &screen, None, &front, "No, close this tab.").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(
+        mac.actions(),
+        vec![Request::Key {
+            press: "cmd+w".parse::<KeyPress>().unwrap()
+        }]
+    );
+    assert_eq!(outcome.said, "Closed the tab.");
+}
+
+/// A feed of posts, each with its author's link, then its controls.
+const FEED: &str = "window \"Home / Example\"\n  [1] link \"Lena Park\" @450,140\n  [2] button \"3 Replies. Reply\" @448,300\n  [3] check box \"40 Likes. Like\" @736,300\n  [4] link \"Marlowe\" @451,420\n  [5] link \"@marlowe_writes\" @543,420\n  [6] link \"Marlowe @marlowe_writes Ferry times changed again\" @685,500\n  [7] button \"2 Replies. Reply\" @448,600\n  [8] check box \"779 Likes. Like\" @736,600\n  [9] link \"Kenji\" @451,720";
+
+#[tokio::test]
+async fn find_lists_a_misheard_name_with_its_posts_controls() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["find \"Marla\"\n"]),
+        Script::Fixed(vec!["click #8\ndone \"Liked Marlowe's post.\"\n"]),
+    ]);
+    let feed = Tree {
+        app: "Google Chrome".into(),
+        window: Some("Home / Example - Google Chrome".into()),
+        text: FEED.into(),
+        elements: 9,
+        truncated: false,
+        table: None,
+    };
+    let mac = Mac {
+        screen: Some(feed.clone()),
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let outcome = run_on(
+        &model,
+        &mac,
+        &screen,
+        None,
+        &feed,
+        "Can you like the tweet from Marla?",
     )
     .await;
 
@@ -1356,6 +1466,27 @@ async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
     assert!(pushing.mac.asked().is_empty());
     assert_eq!(model.images.lock().unwrap().len(), 2);
     assert!(model.images.lock().unwrap().iter().all(Option::is_some));
+
+    let found = model.asked()[1].last().unwrap().clone();
+    assert!(found.contains("close to it"), "{found}");
+    assert!(found.contains("[4] link \"Marlowe\""), "{found}");
+    // The post's own Like box comes with it, and nothing of the posts around it.
+    assert!(
+        found.contains("[8] check box \"779 Likes. Like\""),
+        "{found}"
+    );
+    assert!(!found.contains("Lena Park"), "{found}");
+    assert!(!found.contains("40 Likes"), "{found}");
+    assert_eq!(mac.actions(), vec![click(8)]);
+}
+
+#[test]
+fn a_heard_name_matches_names_that_sound_like_it() {
+    assert!(sounds_like("Marlowe", "marla"));
+    assert!(sounds_like("Marlowe @marlowe_writes", "Marla"));
+    assert!(!sounds_like("More", "marla"));
+    assert!(!sounds_like("Lena Park", "marla"));
+    assert!(!sounds_like("Marlowe", "a"));
 }
 
 #[tokio::test]

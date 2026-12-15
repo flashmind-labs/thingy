@@ -303,6 +303,37 @@ fn the_feedback_says_what_changed() {
 }
 
 #[test]
+fn focus_back_on_an_element_that_reads_as_before_is_not_taken_for_a_change_to_it() {
+    let liked = "check box \"12 Likes. Liked\"";
+    let page = |focused: Option<&str>| ScreenUpdate {
+        tree: Tree {
+            text: format!("[1] tab \"Home / Example\" @80,20\n[2] {liked} @700,640"),
+            elements: 2,
+            ..update("Google Chrome", Some("Home / Example"), None, None).tree
+        },
+        ..update("Google Chrome", Some("Home / Example"), None, focused)
+    };
+    let before = Seen {
+        version: 1,
+        update: page(None),
+    };
+    let waited = Waited {
+        after: Some(Seen {
+            version: 2,
+            update: page(Some(liked)),
+        }),
+        took: Duration::from_millis(700),
+        how: How::Changed,
+    };
+
+    assert_eq!(
+        feedback(Action::Click, Some(&before), &waited),
+        "after 700 ms focus went back to check box \"12 Likes. Liked\", which reads as it \
+         did before, so the action did not change it"
+    );
+}
+
+#[test]
 fn the_feedback_says_when_nothing_changed_and_why_that_may_be() {
     let before = Seen {
         version: 1,

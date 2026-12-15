@@ -96,6 +96,47 @@ pub(crate) fn allow_javascript(run: Run<'_>) -> Result<(), String> {
     }
 }
 
+/// Brings the Chrome tab that already shows `url` to the front, when one
+/// does, since opening the address again makes another tab or window. The
+/// tab, or `None` when Chrome is not running, shows no such page or cannot
+/// be asked.
+pub(crate) fn focus_open(run: Run<'_>, url: &str) -> Option<TabId> {
+    let printed = run(&["tabs".to_owned()]).ok()?;
+    let answer: Answer = serde_json::from_str(&printed).ok()?;
+    // The front window's active tab first, then by window.
+    let tab = answer
+        .tabs
+        .iter()
+        .filter(|tab| same_page(&tab.url, url))
+        .min_by_key(|tab| (!tab.active, tab.window))?;
+    let printed = run(&["focus".to_owned(), tab.id.to_string()]).ok()?;
+    let focused: Answer = serde_json::from_str(&printed).ok()?;
+
+    focused.ok.then_some(TabId(tab.id))
+}
+
+/// Whether two web addresses show the same page: `http` or `https`, a
+/// leading `www.`, a trailing slash and a fragment aside.
+pub(crate) fn same_page(a: &str, b: &str) -> bool {
+    match (page_key(a), page_key(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn page_key(address: &str) -> Option<(String, String, Option<String>)> {
+    let url = url::Url::parse(address.trim()).ok()?;
+
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+
+    let host = url.host_str()?;
+    let host = host.strip_prefix("www.").unwrap_or(host).to_owned();
+    let path = url.path().trim_end_matches('/').to_owned();
+    Some((host, path, url.query().map(str::to_owned)))
+}
+
 /// The runner's arguments: the script itself, then what it does.
 pub(crate) fn osascript_args(args: &[String]) -> Vec<String> {
     let mut all = vec![

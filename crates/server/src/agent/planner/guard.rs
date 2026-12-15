@@ -2,7 +2,8 @@
 //! such as `cmd+q`, needs the user's words for that much. `cmd+w` closes
 //! the tab the user named, checked against the front window's title and
 //! address, or with no name the front tab once. A bare "close it" right
-//! after a turn that closed a tab closes nothing: the planner asks.
+//! after a turn that closed a tab closes nothing: the planner asks. "Close
+//! this tab" always names the front tab.
 
 use crate::protocol::desktop::{KeyPress, Modifier, Tree};
 
@@ -47,6 +48,16 @@ const UNNAMED: &[&str] = &[
     "yeah",
     "yes",
     "you",
+    // Replies and fillers around the request, as in "No, close this tab."
+    "actually",
+    "hmm",
+    "instead",
+    "no",
+    "nope",
+    "not",
+    "oh",
+    "sorry",
+    "wait",
     // Spanish
     "cierra",
     "cierrala",
@@ -71,15 +82,26 @@ const UNNAMED: &[&str] = &[
     "vale",
     "y",
     "ya",
+    "espera",
+    "pues",
     // Dutch
     "de",
     "deze",
     "dit",
     "het",
+    "nee",
+    "niet",
     "nu",
     "sluit",
     "tabblad",
 ];
+
+/// Words that point at the tab in front, as in "close this tab".
+const FRONT: &[&str] = &[
+    "this", "current", "front", "esta", "este", "actual", "deze", "dit", "huidige",
+];
+/// Words for a tab.
+const TAB: &[&str] = &["tab", "pestaña", "tabblad"];
 
 /// Words asking for several tabs.
 const SEVERAL: &[&str] = &[
@@ -123,7 +145,13 @@ pub(super) fn refusal(press: &KeyPress, closing: &Closing<'_>) -> Option<String>
         return None;
     }
 
-    let named = named(closing.words);
+    // "Close this tab" names the front tab, whatever else was said.
+    let front_tab = names_front_tab(closing.words);
+    let named = if front_tab {
+        Vec::new()
+    } else {
+        named(closing.words)
+    };
 
     if !named.is_empty() {
         let front = front_words(closing.front);
@@ -142,7 +170,7 @@ pub(super) fn refusal(press: &KeyPress, closing: &Closing<'_>) -> Option<String>
         });
     }
 
-    if closing.closed == 0 && closing.closed_before {
+    if closing.closed == 0 && closing.closed_before && !front_tab {
         return Some(
             "refused: the last request already closed a tab and these words name nothing new. \
              Press nothing; ask the user in one short line which tab they mean"
@@ -179,6 +207,13 @@ fn named(text: &str) -> Vec<String> {
         .into_iter()
         .filter(|word| !UNNAMED.contains(&word.as_str()) && !SEVERAL.contains(&word.as_str()))
         .collect()
+}
+
+/// Whether the words point at the front tab, such as "this tab".
+fn names_front_tab(text: &str) -> bool {
+    let words = words(text);
+    let has = |set: &[&str]| words.iter().any(|word| set.contains(&word.as_str()));
+    has(FRONT) && has(TAB)
 }
 
 fn several(text: &str) -> bool {

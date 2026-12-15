@@ -40,8 +40,6 @@ use uuid::Uuid;
 const PROMPT: &str = include_str!("../../../prompts/live-planner.md");
 /// How long a live command may run: within the Mac session's reply wait.
 const COMMAND_SECS: u64 = 45;
-/// Replies the model writes before the turn gives up.
-const MAX_PASSES: usize = 8;
 /// The longest one reply may be.
 const MAX_REPLY_TOKENS: u32 = 600;
 /// How long the model may go without writing anything.
@@ -64,6 +62,10 @@ const SETTLE_SCROLL_MS: u32 = 300;
 const SCREENSHOT_SIDE: u32 = 1280;
 /// Most matches `find` lists.
 const MAX_FOUND: usize = 12;
+/// Elements `find` lists after each match: a post's own controls follow it.
+const FOLLOWING: usize = 6;
+/// How alike a heard name and a name on the screen must be, by Jaro-Winkler.
+const SOUNDS_LIKE: f64 = 0.82;
 
 /// What runs the planner's requests on the Mac.
 #[async_trait]
@@ -127,8 +129,11 @@ pub(crate) enum End {
     Cancelled,
     /// The user pressed Stop on the Mac.
     MacStopped,
-    /// The model or the Mac failed; the reason is for the logs.
+    /// The link to the Mac broke; the reason is for the logs.
     Failed(String),
+    /// The model's request failed or it stopped writing; the reason is
+    /// for the logs.
+    ModelFailed(String),
 }
 
 /// What a planner turn did.
@@ -257,7 +262,9 @@ pub(crate) async fn plan(
     let first = state.with_screen(first_message(ask, &screen));
     let mut messages = vec![Message::system(PROMPT), first];
 
-    for _ in 0..MAX_PASSES {
+    // The turn goes on until the model is done or the user stops it: no
+    // count of replies ends it.
+    loop {
         // A cancel stops the turn between steps, never inside one, so what
         // it did is kept whole.
         let pass = state.pass(brain, &messages).await;
@@ -291,8 +298,6 @@ pub(crate) async fn plan(
 
         messages.push(state.with_screen(results));
     }
-
-    state.outcome(End::Failed("too many replies".to_owned()))
 }
 
 /// Whether the request may follow up the chat's last one, as in "again" or
@@ -335,6 +340,9 @@ pub(crate) struct Shown<'a> {
     /// The latest `say` line, held back: the user reads one short result,
     /// not every step's line run together.
     held: Mutex<Option<String>>,
+    /// Words the model wrote this reply outside any command. They are a
+    /// draft of the result: a later reply's words or `done` replace them.
+    draft: Mutex<String>,
 }
 
 impl<'a> Shown<'a> {
@@ -343,6 +351,7 @@ impl<'a> Shown<'a> {
             show,
             said: Mutex::new(String::new()),
             held: Mutex::new(None),
+            draft: Mutex::new(String::new()),
         }
     }
 }
@@ -353,20 +362,30 @@ impl Shown<'_> {
         let line = line.trim();
 
         if !line.is_empty() {
-            *self
-                .held
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(line.to_owned());
+            lock(&self.draft).clear();
+            *lock(&self.held) = Some(line.to_owned());
         }
     }
 
-    /// The result: `words` when given, else the last `say` line.
+    /// Words the model wrote outside a command, as they come.
+    fn draft(&self, words: &str) {
+        lock(&self.draft).push_str(words);
+    }
+
+    /// The reply ended: its words, if any, are the line held for the
+    /// result, in place of an earlier reply's.
+    fn end_draft(&self) {
+        let draft = std::mem::take(&mut *lock(&self.draft));
+
+        if !draft.trim().is_empty() {
+            *lock(&self.held) = Some(draft.trim().to_owned());
+        }
+    }
+
+    /// The result: `words` when given, else the last words or `say` line.
     fn finish(&self, words: Option<&str>) {
-        let held = self
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        self.end_draft();
+        let held = lock(&self.held).take();
 
         if let Some(line) = words
             .filter(|w| !w.trim().is_empty())
@@ -405,6 +424,12 @@ impl Shown<'_> {
             format!(" {line}")
         });
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What one reply of the model did.
@@ -535,7 +560,7 @@ impl<'a> State<'a> {
             let handle = |pieces: Vec<Piece>| {
                 for piece in pieces {
                     match piece {
-                        Piece::Said(words) => shown.words(&words),
+                        Piece::Said(words) => shown.draft(&words),
                         Piece::Line { raw, line } => {
                             let _ = lines.send((raw, line));
                         }
@@ -671,8 +696,16 @@ impl<'a> State<'a> {
             (ran, feedback, end)
         };
         let ((written, failure), (ran, feedback, end)) = tokio::join!(reading, running);
+
+        // After done the result is shown: words written past it are dropped.
+        if end == Some(End::Done) {
+            lock(&self.shown.draft).clear();
+        } else {
+            self.shown.end_draft();
+        }
+
         log::info!("planner pass: {} ms", asked.elapsed().as_millis());
-        let end = end.or_else(|| failure.map(End::Failed));
+        let end = end.or_else(|| failure.map(End::ModelFailed));
         // Only results the model needs go back; plain successes stay short.
         let feedback = if feedback.is_empty() {
             feedback
@@ -1697,30 +1730,50 @@ impl<'a> State<'a> {
         text
     }
 
-    /// The listed elements whose names hold `words`.
+    /// The listed elements whose names hold `words`, each with the few
+    /// listed after it, which in a feed are its post's own controls. With
+    /// none, the names closest to them: spoken names come through speech to
+    /// text, so "Marla" may be "Marlowe" on the screen.
     fn found(&self, words: &str) -> String {
         let Some(tree) = &self.tree else {
             return "The screen has not been read.".to_owned();
         };
         let words = words.to_lowercase();
-        let found: Vec<&str> = tree
+        let lines: Vec<&str> = tree
             .text
             .lines()
             .filter(|line| element(line).is_some())
-            .filter(|line| line.to_lowercase().contains(&words))
-            .map(str::trim)
-            .take(MAX_FOUND)
+            .collect();
+        let holding: Vec<usize> = (0..lines.len())
+            .filter(|&at| lines[at].to_lowercase().contains(&words))
             .collect();
 
-        if found.is_empty() {
+        if !holding.is_empty() {
             return format!(
-                "No element in {} holds \"{words}\". {}",
+                "In {}:\n{}",
                 tree.app,
-                self.tree_text()
+                with_following(&lines, &holding).join("\n")
             );
         }
 
-        format!("In {}:\n{}", tree.app, found.join("\n"))
+        let close: Vec<usize> = (0..lines.len())
+            .filter(|&at| element(lines[at]).is_some_and(|(_, _, name)| sounds_like(&name, &words)))
+            .collect();
+
+        if !close.is_empty() {
+            return format!(
+                "No element in {} holds \"{words}\". These names are close to it, as speech \
+                 may have misheard them:\n{}",
+                tree.app,
+                with_following(&lines, &close).join("\n")
+            );
+        }
+
+        format!(
+            "No element in {} holds \"{words}\". {}",
+            tree.app,
+            self.tree_text()
+        )
     }
 
     /// The element number a spot names in the last list.
@@ -1886,6 +1939,37 @@ impl<'a> Driver<'a> {
             Ran::Quiet => (String::new(), None),
         }
     }
+}
+
+/// Lines `at` of `lines`, the first `MAX_FOUND`, each with up to
+/// `FOLLOWING` lines after it, in list order.
+fn with_following<'a>(lines: &[&'a str], at: &[usize]) -> Vec<&'a str> {
+    let kept: std::collections::BTreeSet<usize> = at
+        .iter()
+        .take(MAX_FOUND)
+        .flat_map(|&at| at..lines.len().min(at + 1 + FOLLOWING))
+        .collect();
+    kept.into_iter().map(|at| lines[at].trim()).collect()
+}
+
+/// Whether a word of `name` sounds like each word of `heard`, allowing
+/// for speech to text: "marla" and "Marlowe".
+fn sounds_like(name: &str, heard: &str) -> bool {
+    let split = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.chars().count() >= 3)
+            .map(str::to_owned)
+            .collect()
+    };
+    let have = split(name);
+    let heard = split(heard);
+
+    !heard.is_empty()
+        && heard.iter().all(|word| {
+            have.iter()
+                .any(|seen| strsim::jaro_winkler(word, seen) >= SOUNDS_LIKE)
+        })
 }
 
 /// A list line's number, role and name: `  [12] text field "Search"`.

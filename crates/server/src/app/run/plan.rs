@@ -141,16 +141,23 @@ impl App {
                 return Ok(Planned::Handed(join_notes(notes)));
             }
             // The model or the screen failed before anything happened: the full turn tries.
-            End::Failed(_) if nothing_done => return Ok(Planned::Handed(stopped)),
+            End::Failed(_) | End::ModelFailed(_) if nothing_done => {
+                return Ok(Planned::Handed(stopped));
+            }
             End::Done => (RunStatus::Completed, None),
             End::MacStopped => (
                 RunStatus::Completed,
                 Some("You pressed Stop on the Mac, so Thingy stopped.".to_owned()),
             ),
             End::Cancelled => (self.stopped(), Some(STOPPED.to_owned())),
+            // Only a broken link or model ends a turn early; it says which.
             End::Failed(_) => (
                 RunStatus::Failed,
-                Some("Thingy could not finish this.".to_owned()),
+                Some("Thingy lost the link to your Mac, so it stopped here.".to_owned()),
+            ),
+            End::ModelFailed(_) => (
+                RunStatus::Failed,
+                Some("The model stopped answering, so Thingy stopped here.".to_owned()),
             ),
         };
 

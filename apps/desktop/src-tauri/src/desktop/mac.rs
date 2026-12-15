@@ -1572,6 +1572,16 @@ fn open(target: &str) -> Reply {
         return failed("Open what? Name an app or a URL.");
     }
 
+    // A page already open in Chrome comes to the front: `open` would make
+    // another tab, or a window.
+    if (target.starts_with("http://") || target.starts_with("https://"))
+        && super::chrome::focus_open(&super::chrome::osascript, target).is_some()
+    {
+        return done(format!(
+            "{target} was already open in Chrome, so its tab was brought to the front."
+        ));
+    }
+
     let tries: &[&[&str]] = if target.contains("://") {
         &[&[]]
     } else if target.contains('.') && !target.contains(' ') {

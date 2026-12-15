@@ -15,6 +15,7 @@ function run(argv) {
     switch (op) {
       case "tabs": return reply({ ok: true, tabs: tabs(chrome) });
       case "open": return reply(open(chrome, argv[1], argv[2]));
+      case "focus": return reply(focus(chrome, argv[1]));
       case "js": return reply(js(chrome, argv[1], argv[2]));
       default: return reply({ ok: false, error: "unknown op " + op });
     }
@@ -75,6 +76,21 @@ function run(argv) {
     window.tabs.push(chrome.Tab({ url: url }));
     const tabs = window.tabs();
     return { ok: true, tab: tabs[tabs.length - 1].id() };
+  }
+
+  // Brings tab `id` and its window to the front, and Chrome with them.
+  function focus(chrome, id) {
+    for (const window of chrome.windows()) {
+      const tabs = window.tabs();
+      for (let i = 0; i < tabs.length; i++) {
+        if (String(tabs[i].id()) !== id) continue;
+        window.activeTabIndex = i + 1;
+        window.index = 1;
+        chrome.activate();
+        return { ok: true, tab: tabs[i].id() };
+      }
+    }
+    return { ok: false, error: "no_tab" };
   }
 
   function js(chrome, id, code) {

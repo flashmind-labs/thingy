@@ -427,7 +427,21 @@ fn changes(before: Option<&ScreenUpdate>, after: &ScreenUpdate) -> Vec<String> {
     if before.focused != after.focused
         && let Some(focused) = &after.focused
     {
-        changes.push(format!("focus is on {focused}"));
+        // Focus can come back to an element the action never touched, as
+        // when a click on the front tab hands the keyboard back to the
+        // page: it reads as before, so it says nothing about the action.
+        let untouched = before.tree.app == after.tree.app
+            && before.tree.window == after.tree.window
+            && before.tree.text.contains(focused.as_str());
+
+        if untouched {
+            changes.push(format!(
+                "focus went back to {focused}, which reads as it did before, so the action \
+                 did not change it"
+            ));
+        } else {
+            changes.push(format!("focus is on {focused}"));
+        }
     }
 
     if changes.is_empty() && before.tree.text != after.tree.text {

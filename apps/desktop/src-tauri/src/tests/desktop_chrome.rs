@@ -184,3 +184,49 @@ fn the_runner_script_goes_first_and_its_arguments_after() {
     assert!(args[3].contains("function run(argv)"));
     assert_eq!(args[4], "tabs");
 }
+
+#[test]
+fn an_open_page_is_brought_to_the_front_instead_of_opened_again() {
+    let calls = RefCell::new(Vec::new());
+    let run = |args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(match args[0].as_str() {
+            "tabs" => r#"{"ok":true,"tabs":[{"id":3,"title":"Docs","url":"https://docs.example.com/","window":1,"active":true},{"id":9,"title":"Home","url":"https://www.example.com/home/#top","window":2,"active":false}]}"#,
+            _ => r#"{"ok":true,"tab":9}"#,
+        }
+        .to_owned())
+    };
+
+    assert_eq!(focus_open(&run, "https://example.com/home"), Some(TabId(9)));
+    assert_eq!(calls.borrow()[1], ["focus", "9"]);
+
+    // No tab shows it: it is opened as before.
+    calls.borrow_mut().clear();
+    assert_eq!(focus_open(&run, "https://example.com/explore"), None);
+    assert_eq!(calls.borrow().len(), 1);
+
+    // Chrome not running: nothing is focused.
+    let closed = |_: &[String]| Ok(r#"{"ok":false,"error":"not_running"}"#.to_owned());
+    assert_eq!(focus_open(&closed, "https://example.com/home"), None);
+}
+
+#[test]
+fn the_same_page_ignores_scheme_www_slash_and_fragment_only() {
+    assert!(same_page(
+        "https://example.com/home",
+        "http://www.example.com/home/"
+    ));
+    assert!(same_page(
+        "https://example.com/home#feed",
+        "https://example.com/home"
+    ));
+    assert!(!same_page(
+        "https://example.com/home",
+        "https://example.com/explore"
+    ));
+    assert!(!same_page(
+        "https://example.com/s?q=a",
+        "https://example.com/s?q=b"
+    ));
+    assert!(!same_page("chrome://newtab/", "chrome://newtab/"));
+}
