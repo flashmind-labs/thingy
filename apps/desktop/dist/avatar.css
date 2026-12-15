@@ -115,7 +115,9 @@
 .lpill .acell { width: 18px; height: 18px }
 .lpill .bot { width: 16px; height: 16px; filter: none }
 .lpill .asoon { inset: -3px; border-width: 1.5px }
-.lptext { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; color: var(--fg) }
+/* Words on the line fit it: the page measures them first, and longer ones
+   go under it. A few pixels to spare keep rounding from clipping them. */
+.lptext { min-width: 0; max-width: 264px; overflow: hidden; color: var(--fg) }
 .lptext .pt, .lptext.dim { color: var(--dim) }
 .lptext.bad { color: #ff9a8b }
 .lptext.reply { cursor: pointer }
@@ -135,8 +137,13 @@
 .lpill.stopped .lpx { opacity: 1; background: none; color: var(--dim) }
 @keyframes pill-in { from { opacity: 0; transform: scaleX(.7) } to { opacity: 1; transform: none } }
 
-/* Grown: a reply's rows under the line, then a tiny footer. */
-.lpill.grown { padding: 0 12px 8px; border-radius: 0 0 16px 16px; min-width: 380px; max-width: 480px }
+/* Tall: words too long for the line show whole under it, wrapping. Grown:
+   a reply's rows under the line, then a tiny footer. */
+.lpill.tall, .lpill.grown { padding: 0 12px 8px; border-radius: 0 0 16px 16px; min-width: 380px; max-width: 480px }
+.lpbody { max-height: 300px; overflow-y: auto; scrollbar-width: none; padding: 2px 2px 0; font-size: 13px; line-height: 18px;
+  overflow-wrap: anywhere; animation: lp-grow .25s var(--bot-ease) both }
+.lpbody .lptext { display: block; max-width: none; white-space: normal; overflow: visible }
+.lpmeasure { position: absolute; left: 0; top: 0; visibility: hidden; white-space: pre; pointer-events: none }
 .lpgrown { animation: lp-grow .25s var(--bot-ease) both; cursor: default }
 @keyframes lp-grow { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
 .lprows { display: grid; gap: 2px; margin-top: 6px; max-height: 220px; overflow-y: auto; scrollbar-width: none }

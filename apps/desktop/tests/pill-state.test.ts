@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hears, island, panelLines, plain, readPanelView, replyHint, replyKey, replyShownMs, rowLine, rowTime, toastMs, type PanelView, type Row } from "../src/avatar/pill-state.ts";
+import { hears, island, leadFit, leadText, panelLines, plain, readPanelView, replyHint, replyKey, replyShownMs, rowLine, rowTime, toastMs, type PanelView, type Row } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
   phase: "listening", words: "", partial: "", line: null, step: null, step_app: null, reply: "", rows: [], progress: null, sounds: true, speaking: false, hold_only: false, finishing: false, title: null, ...over,
@@ -101,9 +101,9 @@ test("left of the notch the capsule says what goes on, and right of it the voice
   const done = top({ line: "Done.", reply: "Opened, **62** notifications", rows }, sent);
   assert.deepEqual(done, { lead: { kind: "reply", text: "Opened, 62 notifications", streaming: false }, trail: bars, rows, reply: "Opened, 62 notifications|1" });
   assert.deepEqual(top({ line: "Done.", reply: "Opened, **62** notifications", rows }, sent, null, done.reply), { lead: { kind: "ready", on: true }, trail: bars, rows: [], reply: null });
-  // Still written, the line keeps its newest words.
-  const long = top({ phase: "speaking", speaking: true, line: `${"word ".repeat(40)}end.` }, sent).lead;
-  assert.ok(long.kind === "reply" && long.streaming && long.text.endsWith("end.") && long.text.length <= 90);
+  // Still written, the reply keeps every word so far.
+  const words = `${"word ".repeat(40)}end.`;
+  assert.deepEqual(top({ phase: "speaking", speaking: true, line: words }, sent).lead, { kind: "reply", text: words, streaming: true });
   // The user talking again takes the line back.
   assert.equal(top({ line: "Two meetings.", partial: "and tomorrow" }, sent).lead.kind, "hearing");
 });
@@ -155,4 +155,19 @@ test("live mode hears all the time it is on, while Thingy works and speaks too",
   assert.equal(hears(view({ hold_only: true })), false);
   assert.equal(hears(view({ phase: "holding", hold_only: true })), true);
   assert.equal(hears(view({ phase: "speaking", title: "A note" })), false);
+});
+
+test("the lead's words stay on the line when they fit beside the notch, and show whole under it when not", () => {
+  assert.equal(leadText({ kind: "ready", on: true }), null);
+  assert.equal(leadText({ kind: "hearing", words: "Open my", partial: " mail" }), "Open my mail");
+  assert.equal(leadText({ kind: "waiting" }), "Waiting for your OK");
+  assert.equal(leadText({ kind: "reply", text: "Done.", streaming: false }), "Done.");
+
+  // Measured, the width decides.
+  assert.equal(leadFit("Opened, 62 notifications", 150), "row");
+  assert.equal(leadFit("x", 260), "row");
+  assert.equal(leadFit("Unliked the Polymarket post; it's back to 73 likes and the feed is as it was.", 261), "below");
+  // Not measured yet, about as many characters as fit.
+  assert.equal(leadFit("Opened, 62 notifications", null), "row");
+  assert.equal(leadFit("I can see the feed posts, not their full text or who wrote them.", null), "below");
 });

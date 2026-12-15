@@ -125,6 +125,40 @@ test("the capsule is as tall as the notch and keeps the notch's space empty in i
   await expect.poll(() => pill.evaluate(el => el.clientHeight)).toBe(24);
 });
 
+test("words too long for the line show whole under it, wrapping, and the notch stays in the capsule's middle", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openDocked(page, null, { width: 200, height: 32 });
+  const pill = page.locator("#pill");
+  const centred = () => pill.evaluate(el => {
+    const box = el.getBoundingClientRect(), gap = el.querySelector(".lpnotch")?.getBoundingClientRect();
+    return gap ? Math.abs((gap.left + gap.right) / 2 - (box.left + box.right) / 2) <= 1 : false;
+  });
+
+  await emit(page, "live", view({ line: "Done." }));
+  await expect(pill.locator(".lpleft #reply")).toHaveText("Done.");
+  await expect(pill).not.toHaveClass(/tall/);
+  const short = await lastFit(page);
+
+  const long = "Unliked the Polymarket post; it's back to 73 likes, and the feed shows the rest of the posts as they were before.";
+  await emit(page, "live", view({ line: long }));
+  const body = pill.locator(".lpbody #reply");
+  await expect(body).toHaveText(long);
+  await expect(pill).toHaveClass(/tall/);
+  await expect(pill.locator(".lpleft .lptext")).toHaveCount(0);
+  // All of it shows, over more than one line.
+  expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height > 30)).toBe(true);
+  await expect.poll(centred).toBe(true);
+  await expect.poll(async () => Number((await lastFit(page))?.height)).toBeGreaterThan(Number(short?.height));
+
+  // The user's words too, and a click on a long reply still dismisses it.
+  await emit(page, "live", view({ words: "Open my GitHub notifications and tell me which ones are about the release we did on Monday" }));
+  await expect(pill.locator(".lpbody #line")).toContainText("about the release we did on Monday");
+  await emit(page, "live", view({ line: long }));
+  await body.click();
+  await expect(page.locator("#reply")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a row opens its details in the capsule, Back returns to the list, and Open opens its page", async ({ page }) => {
   await openDocked(page);
   await emit(page, "live", view({ line: EVENTS, rows: ROWS }));
@@ -229,6 +263,8 @@ test("the screenshots: listening, hearing, at work, done, a reply with rows, a r
     ["hearing", view({ words: "Open my GitHub", partial: " notifica" }), null],
     ["working", view({ phase: "thinking", step: "Opening github.com", progress: { done: 2, total: 3 } }), null],
     ["done", view({ line: "Opened, 62 notifications" }), null],
+    ["long", view({ line: "Unliked the Polymarket post; it's back to 73 likes, and the feed shows the rest of the posts as they were before." }), null],
+    ["long-hearing", view({ words: "I can see the feed posts, not their full text or", partial: " who wrote them" }), null],
     ["reply", view({ line: "3 events today", rows: ROWS }), null],
     ["detail", view({ line: "3 events today", rows: ROWS }), () => page.locator("#card .lprowitem").nth(1).click()],
     ["stopped", view({}), () => emit(page, "live", { kind: "toast", text: "Stopped", bad: false })],
@@ -238,6 +274,6 @@ test("the screenshots: listening, hearing, at work, done, a reply with rows, a r
     if (name === "listening") for (const level of [0.2, 0.7, 0.5]) await emit(page, "live", { kind: "level", level });
     if (then) await then();
     await page.waitForTimeout(500);
-    await page.screenshot({ path: `${out}/voice-compact-${name}.png`, clip: { x: 150, y: 0, width: 600, height: name === "detail" || name === "reply" ? 300 : 120 } });
+    await page.screenshot({ path: `${out}/voice-compact-${name}.png`, clip: { x: 150, y: 0, width: 600, height: name === "detail" || name === "reply" ? 300 : name.startsWith("long") ? 160 : 120 } });
   }
 });

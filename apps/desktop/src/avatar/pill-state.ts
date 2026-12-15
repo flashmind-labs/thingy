@@ -1,7 +1,7 @@
 // Live mode at the top of the screen: a black capsule, the notch grown sideways. Left of the notch it says what the
-// user says as they say it (words still being heard greyed), what Thingy is doing, or its reply on one line; right of
-// it the voice's level, or how far a task got. A reply with results grows it downward with compact rows. Drawn from
-// the native `live` view.
+// user says as they say it (words still being heard greyed), what Thingy is doing, or its reply; right of it the
+// voice's level, or how far a task got. Words too long for that line show whole under it, and a reply with results
+// grows it downward with compact rows. Drawn from the native `live` view.
 
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
@@ -172,8 +172,39 @@ export type Lead =
   | { kind: "toast"; text: string; bad: boolean }
   /// Live mode stopped what it did: greyed.
   | { kind: "stopped"; text: string }
-  /// Thingy's reply, on one line; `streaming` while it is still written or read out.
+  /// Thingy's reply, whole; `streaming` while it is still written or read out.
   | { kind: "reply"; text: string; streaming: boolean };
+
+/// The words the capsule shows for `lead`, or null for one with none.
+export function leadText(lead: Lead): string | null {
+  switch (lead.kind) {
+    case "ready": return null;
+    case "hearing": return lead.words + lead.partial;
+    case "waiting": return WAITING;
+    case "working":
+    case "toast":
+    case "stopped":
+    case "reply": return lead.text;
+  }
+}
+
+/// What the capsule says while an action waits for the user's OK.
+export const WAITING = "Waiting for your OK";
+
+/// The widest the lead's words may be, in CSS pixels, and still sit on the line left of the notch.
+export const ROW_TEXT_MAX = 260;
+
+/// About how many characters fit in `ROW_TEXT_MAX`, for words the page has not measured yet.
+const ROW_TEXT_CHARS = 42;
+
+/// Where the lead's words show: on the line beside the notch, or whole under it, wrapping, the capsule grown down.
+export type LeadFit = "row" | "below";
+
+/// Where `text` shows, given its width on one line in CSS pixels, or null when it is not measured.
+export function leadFit(text: string, width: number | null): LeadFit {
+  if (width !== null) return width <= ROW_TEXT_MAX ? "row" : "below";
+  return text.length <= ROW_TEXT_CHARS ? "row" : "below";
+}
 
 /// What the capsule shows right of the notch: the voice's level, or how far a task with a checklist got.
 export type Trail = { kind: "bars"; on: boolean } | { kind: "progress"; done: number; total: number } | { kind: "none" };
@@ -205,7 +236,7 @@ function leadOf({ you, thingy }: PanelLines, view: PanelView, toast: PillToast |
 
   const text = replyText(view);
   const streaming = view.title === null && (view.phase === "thinking" || view.phase === "speaking");
-  if ((text || view.rows.length > 0) && replyKey(view) !== gone) return { kind: "reply", text: streaming ? tail(text, MAX_STREAMING) : text, streaming };
+  if ((text || view.rows.length > 0) && replyKey(view) !== gone) return { kind: "reply", text, streaming };
   return { kind: "ready", on: hears(view) };
 }
 
@@ -225,9 +256,6 @@ function replyText(view: PanelView): string {
 export function replyKey(view: PanelView): string {
   return `${replyText(view)}|${view.rows.length}`;
 }
-
-/// How much of a reply still being written the one line keeps: its newest words.
-const MAX_STREAMING = 90;
 
 /// `markdown` read as plain words: no emphasis marks, code ticks, heading marks or link targets.
 export function plain(markdown: string): string {

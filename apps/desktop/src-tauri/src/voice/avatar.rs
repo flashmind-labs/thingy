@@ -641,9 +641,14 @@ pub fn fit<R: Runtime>(
         (height.max(1.0) * scale).round(),
     );
     let now = avatar.inner_size()?;
-    // Resizing keeps the top left corner, so the window moves first when it
-    // shrinks: what is past the robot for a moment is never seen.
-    if size.width >= f64::from(now.width) && size.height >= f64::from(now.height) {
+
+    // Docked, the size and the place change together, so the capsule's
+    // centre never leaves the notch.
+    if is_docked(app) {
+        put(app, &avatar, size, tab)?;
+    } else if size.width >= f64::from(now.width) && size.height >= f64::from(now.height) {
+        // Resizing keeps the top left corner, so the window moves first when
+        // it shrinks: what is past the robot for a moment is never seen.
         avatar.set_size(size.cast::<u32>())?;
         put(app, &avatar, size, tab)?;
     } else {
@@ -1150,22 +1155,26 @@ pub fn dock_left(screen: DockScreen, width: f64) -> f64 {
     (centre - width / 2.0).clamp(screen.x, most).round()
 }
 
-/// Puts the docked window at the top of the screen with the notch, or the
-/// main screen, centred on it. On the Mac AppKit places it, in points, so
-/// no saved spot, glide or pixel conversion can move it off the notch.
+/// Sizes the docked window to `size` and puts it at the top of the screen
+/// with the notch, or the main screen, centred on it. On the Mac AppKit
+/// places it, in points, in one frame change: the size Tauri sets lands on
+/// the main queue later, so a place worked out from the window's frame
+/// would be for the size before, off the notch by half the change.
 #[cfg(target_os = "macos")]
 fn put_docked<R: Runtime>(
     app: &AppHandle<R>,
     avatar: &WebviewWindow<R>,
-    _: PhysicalSize<f64>,
+    size: PhysicalSize<f64>,
     _: Area,
 ) -> tauri::Result<()> {
+    let scale = avatar.scale_factor()?;
+    let (width, height) = (size.width / scale, size.height / scale);
     let window = avatar.clone();
     let app = app.clone();
     avatar.run_on_main_thread(move || {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSWindow;
-        use objc2_foundation::NSPoint;
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
 
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -1179,8 +1188,11 @@ fn put_docked<R: Runtime>(
         // SAFETY: Tauri hands out the window's live NSWindow, and this runs
         // on the main thread, where AppKit wants it changed.
         let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
-        let width = ns_window.frame().size.width;
-        ns_window.setFrameTopLeftPoint(NSPoint::new(dock_left(screen, width), screen.top));
+        let frame = NSRect::new(
+            NSPoint::new(dock_left(screen, width), screen.top - height),
+            NSSize::new(width, height),
+        );
+        ns_window.setFrame_display(frame, true);
         tell_notch(&app, screen.notch.map(|(_, notch)| notch));
     })
 }
@@ -1199,6 +1211,7 @@ fn put_docked<R: Runtime>(
         top: area.y,
         notch: None,
     };
+    avatar.set_size(size.cast::<u32>())?;
     avatar.set_position(PhysicalPosition::new(dock_left(screen, size.width), area.y).cast::<i32>())
 }
 

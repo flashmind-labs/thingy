@@ -1,8 +1,8 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { AppLogo, useAppName } from "../chat/applogo-view.tsx";
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
-import { replyHint, rowHeading, rowLine, rowTime, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
+import { leadFit, leadText, replyHint, rowHeading, rowLine, rowTime, WAITING, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
 
 const ignore = () => {};
 
@@ -16,9 +16,10 @@ const capsuleStyle = (notch: Notch | null): CSSProperties & Record<"--notch-w" |
 });
 
 /// Live mode's capsule: the notch grown sideways, the same black and height. Left of the notch it says what is
-/// going on, right of it the voice's level or how far a task got. A reply with results grows it downward, still
-/// black and attached, with compact rows; a row opens its details there, with Back to the list. A click on the
-/// grown part dismisses the reply; the x that shows on hover leaves live mode. Nothing in it takes the keyboard.
+/// going on, right of it the voice's level or how far a task got. Words too long for the left side show whole
+/// under the line, wrapping, the capsule grown downward; a reply with results grows it too, with compact rows, and a
+/// row opens its details there, with Back to the list. A click on the reply or the grown part dismisses the reply;
+/// the x that shows on hover leaves live mode. Nothing in it takes the keyboard.
 export function Capsule({ mode, island, notch, robot, holdOnly, onDismiss, onHold }: {
   mode: Mode; island: Island; notch: Notch | null; robot: ReactNode; holdOnly: boolean; onDismiss: () => void; onHold: (held: boolean) => void;
 }) {
@@ -27,16 +28,21 @@ export function Capsule({ mode, island, notch, robot, holdOnly, onDismiss, onHol
   const shown = open && rows.includes(open) ? open : null;
   const grown = rows.length > 0;
   const stopped = lead.kind === "stopped";
-  return <div className={`lpill ${mode}${notch ? " notched" : ""}${grown ? " grown" : ""}${stopped ? " stopped" : ""}`} id="pill" role="region" aria-label="Live mode"
+  const text = leadText(lead);
+  const [line, width] = useLineWidth(text);
+  const below = text !== null && leadFit(text, width) === "below";
+  const dismiss = lead.kind === "reply" ? onDismiss : undefined;
+  return <div className={`lpill ${mode}${notch ? " notched" : ""}${grown ? " grown" : ""}${below ? " tall" : ""}${stopped ? " stopped" : ""}`} id="pill" role="region" aria-label="Live mode"
     style={capsuleStyle(notch)} onMouseEnter={() => onHold(true)} onMouseLeave={() => onHold(false)}>
     <div className="lprow">
-      <span className="lpside lpleft" onClick={lead.kind === "reply" ? onDismiss : undefined}><LeadView lead={lead} robot={robot} /></span>
+      <span className="lpside lpleft" onClick={dismiss}><LeadView lead={lead} robot={robot} words={!below} /></span>
       <span className="lpnotch" />
       <span className="lpside lpright">
         <TrailView trail={trail} />
         <button className="lpx" id="leave" aria-label="Leave live mode" title="Leave live mode" onClick={() => void invoke("leave_live_now").catch(ignore)}><CloseIcon /></button>
       </span>
     </div>
+    {below && <Body lead={lead} onClick={dismiss} />}
     {grown && <div className="lpgrown" id="card" role="region" aria-label={shown ? rowHeading(shown.kind) : "What Thingy found"} onClick={onDismiss}>
       {shown ? <Detail row={shown} /> : <div className="lprows">{rows.map((row, i) => <button key={i} className="lprowitem" onClick={e => { e.stopPropagation(); setOpen(row); }}>
         <RowIcon row={row} /><span className="lpt">{row.title}</span><span className="lpm">{rowLine(row)}</span>
@@ -46,20 +52,57 @@ export function Capsule({ mode, island, notch, robot, holdOnly, onDismiss, onHol
         <span>click to dismiss</span>
       </div>
     </div>}
+    {text !== null && <span className="lpmeasure" ref={line} aria-hidden="true">{text}</span>}
   </div>;
 }
 
-/// Left of the notch: the dot and the robot, the user's words, what Thingy does, or its reply.
-function LeadView({ lead, robot }: { lead: Lead; robot: ReactNode }) {
+/// A ref for an unseen copy of `text` on one line, and its width in CSS pixels, or null until it is measured.
+function useLineWidth(text: string | null): [RefObject<HTMLSpanElement | null>, number | null] {
+  const line = useRef<HTMLSpanElement>(null);
+  const [found, setFound] = useState<{ text: string; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const width = line.current?.offsetWidth;
+    if (text !== null && width !== undefined && (found?.text !== text || found.width !== width)) setFound({ text, width });
+  }, [text, found]);
+  return [line, found?.text === text ? found.width : null];
+}
+
+/// Words too long for the line, whole under it. Words still coming in keep their newest in view.
+function Body({ lead, onClick }: { lead: Lead; onClick: (() => void) | undefined }) {
+  const body = useRef<HTMLDivElement>(null);
+  const text = leadText(lead);
+  const coming = lead.kind === "hearing" || (lead.kind === "reply" && lead.streaming);
+  useLayoutEffect(() => { if (coming && body.current) body.current.scrollTop = body.current.scrollHeight; }, [coming, text]);
+  return <div className="lpbody" ref={body} onClick={onClick}><LeadWords lead={lead} /></div>;
+}
+
+/// Left of the notch: the dot and the robot, or what is going on with its words, unless `words` is false and they
+/// show under the line.
+function LeadView({ lead, robot, words }: { lead: Lead; robot: ReactNode; words: boolean }) {
   const dot = (on: boolean) => <i className={on ? "lpdot" : "lpdot off"} aria-hidden="true" />;
+  const said = words ? <LeadWords lead={lead} /> : null;
+  const away = <span className="lprobot away">{robot}</span>;
   switch (lead.kind) {
     case "ready": return <>{dot(lead.on)}<span className="lprobot">{robot}</span></>;
-    case "hearing": return <>{dot(true)}<span className="lptext" id="line">{lead.words}{lead.partial && <span className="pt">{lead.partial}</span>}</span><span className="lprobot away">{robot}</span></>;
-    case "working": return <>{lead.app ? <span className="lpapp"><AppLogo app={lead.app} /></span> : <i className="lpspin" aria-hidden="true" />}<span className="lptext" id="line" role="status">{lead.text}</span><span className="lprobot away">{robot}</span></>;
-    case "waiting": return <><i className="lpspin" aria-hidden="true" /><span className="lptext" id="line" role="status">Waiting for your OK</span><span className="lprobot away">{robot}</span></>;
-    case "toast": return <>{dot(true)}<span className={`lptext${lead.bad ? " bad" : ""}`} id="line" role="status" title={lead.text}>{lead.text}</span><span className="lprobot away">{robot}</span></>;
-    case "stopped": return <>{dot(false)}<span className="lptext dim" id="line" role="status">{lead.text}</span><span className="lprobot away">{robot}</span></>;
-    case "reply": return <>{dot(true)}<span className={`lptext reply${lead.streaming ? " live" : ""}`} id="reply" title={lead.text}>{lead.text}</span><span className="lprobot away">{robot}</span></>;
+    case "hearing":
+    case "toast":
+    case "reply": return <>{dot(true)}{said}{away}</>;
+    case "working": return <>{lead.app ? <span className="lpapp"><AppLogo app={lead.app} /></span> : <i className="lpspin" aria-hidden="true" />}{said}{away}</>;
+    case "waiting": return <><i className="lpspin" aria-hidden="true" />{said}{away}</>;
+    case "stopped": return <>{dot(false)}{said}{away}</>;
+  }
+}
+
+/// The user's words, what Thingy does, or its reply, with their look.
+function LeadWords({ lead }: { lead: Lead }) {
+  switch (lead.kind) {
+    case "ready": return null;
+    case "hearing": return <span className="lptext" id="line">{lead.words}{lead.partial && <span className="pt">{lead.partial}</span>}</span>;
+    case "working": return <span className="lptext" id="line" role="status">{lead.text}</span>;
+    case "waiting": return <span className="lptext" id="line" role="status">{WAITING}</span>;
+    case "toast": return <span className={`lptext${lead.bad ? " bad" : ""}`} id="line" role="status">{lead.text}</span>;
+    case "stopped": return <span className="lptext dim" id="line" role="status">{lead.text}</span>;
+    case "reply": return <span className={`lptext reply${lead.streaming ? " live" : ""}`} id="reply">{lead.text}</span>;
   }
 }
 
