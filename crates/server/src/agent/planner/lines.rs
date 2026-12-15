@@ -10,6 +10,7 @@
 //! look | look more                           find "Send"
 //! page | page click #7 | page type #7 "t" [submit]   (the page in Chrome)
 //! screenshot ["what to look for"]             wait 500
+//! see ["what to read"]                       (a picture of the screen)
 //! say "short line"                            done ["short line"]
 //! task "a job for the full assistant"
 //! ```
@@ -79,6 +80,9 @@ pub(crate) enum Line {
     },
     /// A screenshot described, for the next pass, when the list lacks what is needed.
     Screenshot(String),
+    /// A picture of the screen for the model itself, for the next pass,
+    /// to read what the list cuts short; the words say what it looks for.
+    See(String),
     Wait(Duration),
     /// Words for the user.
     Say(String),
@@ -101,6 +105,7 @@ impl Line {
                 | Self::Find(_)
                 | Self::Page
                 | Self::Screenshot(_)
+                | Self::See(_)
                 | Self::Open(_)
         )
     }
@@ -125,6 +130,7 @@ const VERBS: &[&str] = &[
     "find",
     "page",
     "screenshot",
+    "see",
     "wait",
     "sleep",
     "say",
@@ -216,6 +222,7 @@ impl FromStr for Line {
             }
             "page" => page(rest),
             "screenshot" => Ok(Self::Screenshot(text(rest))),
+            "see" => Ok(Self::See(text(rest))),
             "wait" | "sleep" => {
                 let ms = rest
                     .trim_end_matches("ms")
@@ -933,6 +940,10 @@ fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
         "screenshot" => match named(&["looking_for", "what", "focus", "query", "description"]) {
             Some(what) => format!("screenshot {}", quote(&what)),
             None => "screenshot".to_owned(),
+        },
+        "see" => match named(&["looking_for", "what", "focus", "query", "description"]) {
+            Some(what) => format!("see {}", quote(&what)),
+            None => "see".to_owned(),
         },
         "page" => "page".to_owned(),
         "look" => match given("find") {

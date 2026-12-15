@@ -16,11 +16,12 @@ use crate::{
     tools::mac::{MacTool, PAGE_CHARS},
 };
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     core::CancellationToken,
     types::{
-        CompletionRequest, LlmProvider, Message, Model, ProviderPreferences, ReasoningLevel,
-        SamplingParams, StreamEvent,
+        CompletionRequest, ContentPart, LlmProvider, Message, Model, ProviderPreferences,
+        ReasoningLevel, SamplingParams, StreamEvent,
     },
 };
 use futures::StreamExt;
@@ -142,6 +143,9 @@ pub(crate) struct Brain<'a> {
     pub reasoning: ReasoningLevel,
     pub user: String,
     pub routing: Option<ProviderPreferences>,
+    /// Whether the model reads pictures, so `see` shows it the screen
+    /// rather than a description of it.
+    pub sees_images: bool,
 }
 
 /// One planner turn's request and context.
@@ -171,6 +175,8 @@ pub(crate) async fn plan(
         hands,
         cancel: cancel.clone(),
         describer,
+        sees_images: brain.sees_images,
+        picture: None,
         shown: &shown,
         goal: ask.message,
         tree: None,
@@ -268,11 +274,23 @@ pub(crate) async fn plan(
         }
 
         messages.push(Message::assistant(pass.written));
-        messages.push(Message::user(if pass.feedback.is_empty() {
+        let results = if pass.feedback.is_empty() {
             "Results: all ran. Carry on, or write done.".to_owned()
         } else {
             pass.feedback
-        }));
+        };
+
+        // A picture is sent once: the model saw it, and the screen moves on.
+        for message in &mut messages {
+            if message.parts.is_some() {
+                *message = message.strip_binary_data();
+            }
+        }
+
+        messages.push(match state.picture.take() {
+            Some(picture) => Message::user_with_parts(results, vec![picture]),
+            None => Message::user(results),
+        });
     }
 
     state.outcome(End::Failed("too many replies".to_owned()))
@@ -407,6 +425,10 @@ struct State<'a> {
     /// Stops the turn at the next line.
     cancel: CancellationToken,
     describer: Option<&'a Describer>,
+    /// Whether the model reads pictures itself.
+    sees_images: bool,
+    /// A picture of the screen `see` took, for the model's next reply.
+    picture: Option<ContentPart>,
     shown: &'a Shown<'a>,
     goal: &'a str,
     /// The element list the model saw last, which its numbers name.
@@ -504,6 +526,7 @@ impl<'a> State<'a> {
         let shown = self.shown;
         let asked = Instant::now();
         let prompt_chars: usize = messages.iter().map(|m| m.content.len()).sum();
+        let pictured = messages.last().is_some_and(|m| m.parts.is_some());
         let cancel = self.cancel.clone();
         let reading = async {
             let mut stream = brain.provider.complete(request);
@@ -534,8 +557,9 @@ impl<'a> State<'a> {
                         if first {
                             first = false;
                             log::info!(
-                                "planner model: first words after {} ms, prompt {prompt_chars} chars",
-                                asked.elapsed().as_millis()
+                                "planner model: first words after {} ms, prompt {prompt_chars} chars{}",
+                                asked.elapsed().as_millis(),
+                                if pictured { " and a picture" } else { "" }
                             );
                         }
 
@@ -750,6 +774,9 @@ impl<'a> State<'a> {
                 Some(reason) => Ran::Failed(reason),
                 None => self.screenshot(focus).await,
             },
+            // A model that cannot see gets the screen described instead.
+            Line::See(focus) if !self.sees_images => self.screenshot(focus).await,
+            Line::See(focus) => self.see(focus).await,
             Line::Page => self.read_page().await,
             Line::PageClick(at) => {
                 let element = match self.resolve_on_page(&at) {
@@ -1270,6 +1297,55 @@ impl<'a> State<'a> {
         ran
     }
 
+    /// Takes a picture of the screen for the model's next reply.
+    async fn see(&mut self, focus: String) -> Ran {
+        let id = step_id();
+        let args = json!({ "looking_for": focus });
+        self.shown.show.started(&Started {
+            id: id.clone(),
+            tool: MacTool::Screenshot,
+            args: args.clone(),
+            description: "look at the screen".to_owned(),
+        });
+        let taking = Instant::now();
+        let reply = self
+            .hands
+            .ask(&Request::Screenshot {
+                max_side: SCREENSHOT_SIDE,
+            })
+            .await;
+        let ran = match reply {
+            Ok(Reply::Screenshot(shot)) => {
+                log::info!(
+                    "planner see: {}x{} picture, {} bytes in {} ms",
+                    shot.width,
+                    shot.height,
+                    shot.jpeg.len(),
+                    taking.elapsed().as_millis()
+                );
+                self.picture = Some(ContentPart::Image {
+                    media_type: "image/jpeg".to_owned(),
+                    data: STANDARD.encode(&shot.jpeg),
+                });
+                Ran::Saw(format!(
+                    "A picture of the screen, {} by {} pixels, is attached. Click by number or \
+                     name from the list.",
+                    shot.width, shot.height
+                ))
+            }
+            Ok(reply) => Ran::Failed(failure(reply)),
+            Err(MacError::Stopped) => Ran::End(End::MacStopped),
+            Err(MacError::Lost(reason)) => Ran::Failed(reason),
+        };
+        let (output, success) = match &ran {
+            Ran::Saw(text) => (text.clone(), true),
+            Ran::Failed(text) => (text.clone(), false),
+            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
+        };
+        self.record(id, MacTool::Screenshot, args, output, success);
+        ran
+    }
+
     /// Why `press` may not run now: see `guard`.
     fn refusal(&self, press: &KeyPress) -> Option<String> {
         let (closed, closed_before) = match self.tabs {
@@ -1644,6 +1720,9 @@ impl<'a> Driver<'a> {
                 // A live engine's calls run whole; the engine stops itself.
                 cancel: CancellationToken::new(),
                 describer,
+                // A live engine's results go back as text.
+                sees_images: false,
+                picture: None,
                 shown,
                 goal,
                 tree: None,

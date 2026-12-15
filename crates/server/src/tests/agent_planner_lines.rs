@@ -127,6 +127,9 @@ fn reads_seeing_talking_and_ending() {
     assert_eq!(line("look"), Line::Look);
     assert_eq!(line("find \"Send\""), Line::Find("Send".into()));
     assert_eq!(line("screenshot"), Line::Screenshot(String::new()));
+    assert_eq!(line("see"), Line::See(String::new()));
+    assert_eq!(line("see \"the posts\""), Line::See("the posts".into()));
+    assert!(line("see").ends_pass());
     assert_eq!(line("wait 300"), Line::Wait(Duration::from_millis(300)));
     assert_eq!(line("wait 99999"), Line::Wait(MAX_WAIT));
     assert_eq!(line("done"), Line::Done(None));

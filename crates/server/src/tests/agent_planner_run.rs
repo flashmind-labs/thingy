@@ -52,6 +52,8 @@ enum Script {
 struct Model {
     replies: Mutex<VecDeque<Script>>,
     asked: Mutex<Vec<Vec<String>>>,
+    /// Per call, per message, whether it held a picture.
+    pictures: Mutex<Vec<Vec<bool>>>,
 }
 
 impl Model {
@@ -59,11 +61,16 @@ impl Model {
         Self {
             replies: Mutex::new(replies.into()),
             asked: Mutex::default(),
+            pictures: Mutex::default(),
         }
     }
 
     fn asked(&self) -> Vec<Vec<String>> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn pictures(&self) -> Vec<Vec<bool>> {
+        self.pictures.lock().unwrap().clone()
     }
 }
 
@@ -83,6 +90,19 @@ impl LlmProvider for Model {
                 .messages
                 .iter()
                 .map(|message| message.content.clone())
+                .collect(),
+        );
+        self.pictures.lock().unwrap().push(
+            request
+                .messages
+                .iter()
+                .map(|message| {
+                    message
+                        .parts
+                        .iter()
+                        .flatten()
+                        .any(|part| matches!(part, ContentPart::Image { .. }))
+                })
                 .collect(),
         );
         let script = self
@@ -221,6 +241,7 @@ fn brain(model: &Model) -> Brain<'_> {
         reasoning: ReasoningLevel::Off,
         user: "alice".into(),
         routing: None,
+        sees_images: false,
     }
 }
 
@@ -469,6 +490,70 @@ async fn a_screenshot_never_comes_first() {
     assert_eq!(mac.actions(), vec![click(4)]);
     assert_eq!(*screen.started.lock().unwrap(), vec!["click \"Save\""]);
     assert!(model.asked()[1].last().unwrap().contains("act first"));
+}
+
+#[tokio::test]
+async fn see_shows_the_model_a_picture_once() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["see \"the posts\"\n"]),
+        Script::Fixed(vec!["look\n"]),
+        Script::Fixed(vec!["done \"Three posts.\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let ask = Ask {
+        message: "which posts can you see?",
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: false,
+    };
+    let brain = Brain {
+        sees_images: true,
+        ..brain(&model)
+    };
+    let outcome = plan(&brain, &mac, None, &screen, &ask, &CancellationToken::new()).await;
+
+    assert_eq!(outcome.end, End::Done);
+    // Seeing is not refused while the list holds elements and nothing acted.
+    assert_eq!(
+        mac.actions(),
+        vec![Request::Screenshot {
+            max_side: SCREENSHOT_SIDE
+        }]
+    );
+    assert_eq!(
+        *screen.started.lock().unwrap(),
+        vec!["look at the screen", "look at the screen"]
+    );
+    assert_eq!(outcome.steps[0].tool, MacTool::Screenshot);
+    // The reply after see has the picture; the one after that no longer does.
+    let sent = model.pictures();
+    assert_eq!(sent[1].last(), Some(&true));
+    assert!(!sent[2].iter().any(|&picture| picture));
+    assert!(model.asked()[1].last().unwrap().contains("is attached"));
+}
+
+#[tokio::test]
+async fn see_describes_the_screen_for_a_model_that_cannot() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["see\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "what does it say?").await;
+
+    assert_eq!(outcome.end, End::Done);
+    // With no describer either, nothing is taken and the model is told.
+    assert!(mac.actions().is_empty());
+    assert!(model.pictures().iter().flatten().all(|&picture| !picture));
+    assert!(
+        model.asked()[1]
+            .last()
+            .unwrap()
+            .contains("no model here reads screenshots")
+    );
 }
 
 #[tokio::test]
