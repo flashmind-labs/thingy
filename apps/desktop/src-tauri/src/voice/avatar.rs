@@ -94,6 +94,20 @@ impl Area {
     }
 }
 
+/// A screen: its work area and its scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    pub area: Area,
+    pub scale: f64,
+}
+
+/// The screen whose work area holds `at`, both in physical pixels. Tauri's
+/// own lookup by point takes points, not pixels, on the Mac, so on a Retina
+/// screen it missed every spot right of or below the screen's logical size.
+pub fn screen_at(at: AvatarPoint, screens: impl IntoIterator<Item = Screen>) -> Option<Screen> {
+    screens.into_iter().find(|screen| screen.area.contains(at))
+}
+
 /// The corner of the window the robot takes with its centre at `at`.
 pub fn corner_at(at: AvatarPoint, area: Area) -> Corner {
     let side = if at.x < area.x + area.width / 2.0 {
@@ -524,12 +538,9 @@ fn spot_on_screen<R: Runtime>(
     let now = app.try_state::<Avatar>().and_then(|a| a.place().spot);
 
     if let Some(at) = now.or(spot(app).at)
-        && let Some(monitor) = app.monitor_from_point(at.x, at.y)?
+        && let Some(screen) = screen_at(at, screens(app)?)
     {
-        let area = work_area(&monitor);
-        if area.contains(at) {
-            return Ok(Some((at, area, monitor.scale_factor())));
-        }
+        return Ok(Some((at, screen.area, screen.scale)));
     }
 
     let Some(monitor) = app.primary_monitor()? else {
@@ -541,10 +552,18 @@ fn spot_on_screen<R: Runtime>(
 }
 
 fn area_at<R: Runtime>(app: &AppHandle<R>, at: AvatarPoint) -> Option<Area> {
-    app.monitor_from_point(at.x, at.y)
-        .ok()
-        .flatten()
-        .map(|m| work_area(&m))
+    screen_at(at, screens(app).ok()?).map(|screen| screen.area)
+}
+
+fn screens<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<Screen>> {
+    Ok(app
+        .available_monitors()?
+        .iter()
+        .map(|monitor| Screen {
+            area: work_area(monitor),
+            scale: monitor.scale_factor(),
+        })
+        .collect())
 }
 
 fn work_area(monitor: &tauri::Monitor) -> Area {

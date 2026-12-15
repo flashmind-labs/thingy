@@ -69,3 +69,47 @@ fn tucked_it_is_a_tab_on_its_own_side() {
         PhysicalPosition::new(0.0, 478.0)
     );
 }
+
+/// A Retina screen 1440 by 875 points, in pixels.
+const RETINA: Area = Area {
+    x: 0.0,
+    y: 50.0,
+    width: 2880.0,
+    height: 1750.0,
+};
+
+#[test]
+fn a_spot_in_pixels_finds_its_retina_screen() {
+    let main = Screen {
+        area: RETINA,
+        scale: 2.0,
+    };
+    let side = Screen {
+        area: Area {
+            x: 2880.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        },
+        scale: 1.0,
+    };
+
+    // Past 1440 by 900, where a lookup in points finds no screen.
+    assert_eq!(screen_at(point(2000.0, 1200.0), [main, side]), Some(main));
+    assert_eq!(screen_at(point(3000.0, 500.0), [main, side]), Some(side));
+    assert_eq!(screen_at(point(5000.0, 500.0), [main, side]), None);
+}
+
+#[test]
+fn a_dragged_robot_keeps_its_spot_as_the_window_grows() {
+    let at = point(2000.0, 1200.0);
+    let corner = corner_at(at, RETINA);
+    for size in [
+        PhysicalSize::new(CELL * 2.0, CELL * 2.0),
+        PhysicalSize::new(600.0, 144.0),
+        PhysicalSize::new(760.0, 520.0),
+    ] {
+        let window = frame(at, size, 2.0, RETINA, false);
+        assert_eq!(spot_of(window, size, 2.0, corner), at);
+    }
+}
