@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { allowed, base64url, caller, type Caller, type KeyFetcher } from "../src/access.ts";
 import { answer, type Settings } from "../src/site.ts";
 import { open } from "../scripts/sqlite.ts";
-import { check, endpoint, work } from "../host/runner.ts";
+import { check, endpoint, running, work } from "../host/runner.ts";
 
 const TEAM = "example.cloudflareaccess.com", AUD = "aud-example";
 const SITE = "https://thingy.example.com";
@@ -173,4 +173,10 @@ test("the shared config leaves each assistant's key, database and owner to it", 
 test("the server's address is read from its link code", () => {
   assert.equal(endpoint(`  Link: thingy://x\n  Server: ${KEY}\n\n`), KEY);
   assert.equal(endpoint("Server: nope"), null);
+});
+
+test("a restart reads how many runs are going on from psql", () => {
+  assert.equal(running("2\n"), 2);
+  assert.equal(running("0"), 0);
+  assert.equal(running("ERROR:  relation \"runs\" does not exist"), null);
 });

@@ -145,6 +145,7 @@ mod linked {
             platform: None,
             draws: Draws::default(),
             handed: None,
+            resumed: false,
         }
     }
 

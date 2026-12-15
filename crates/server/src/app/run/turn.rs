@@ -13,8 +13,8 @@ use super::{
         memory_context,
     },
     ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
-    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line,
-    register_web_tools,
+    RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped,
+    languages_line, register_web_tools,
 };
 use crate::app::TurnKind;
 use crate::{
@@ -77,8 +77,11 @@ impl App {
         // Nobody asked for a routine's or an event's turn.
         let background = is_cron || message.woken.is_some();
         let mut timer = TurnTimer::start();
+        // An answer, or a pick-up after a restart, carries on the turn before
+        // it from its saved history instead of starting one.
+        let resuming = message.answer.is_some() || message.resumed;
 
-        if !background && message.answer.is_none() {
+        if !background && !resuming {
             user.forget_used_starter(&message.message).await;
         }
 
@@ -106,18 +109,18 @@ impl App {
         };
         // Spoken turns, and turns resuming one, run on the fast voice model, without Auto.
         let kind = self
-            .turn_kind(user, chat, message.is_spoken(), answer.is_some())
+            .turn_kind(user, chat, message.is_spoken(), resuming)
             .await;
         let one_off =
             message.model.is_some() || message.thinking.is_some() || kind == TurnKind::Voice;
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
-            match (one_off, answer) {
+            match (one_off, resuming) {
                 (true, _) => None,
-                (false, Some(_)) => self.resumed_pick(user, chat).await,
-                (false, None) if background => None,
-                (false, None) => self.auto_pick(user, &prompt).await,
+                (false, true) => self.resumed_pick(user, chat).await,
+                (false, false) if background => None,
+                (false, false) => self.auto_pick(user, &prompt).await,
             }
         };
         let Some(auto) = cancel.run_until_cancelled(picking).await else {
@@ -546,7 +549,7 @@ impl App {
         };
         let query = if message.is_prompt() {
             Some(message.message.as_str())
-        } else if answer.is_some() && !background {
+        } else if resuming && !background {
             conversation
                 .entries()
                 .iter()
@@ -577,9 +580,14 @@ impl App {
         // Flashmind saves `context` as a developer message before the user message. It
         // stays in history, which keeps the cached prefix intact and timestamps each turn.
         // An answer adds no message: the model carries on from the call results.
-        let input = match answer {
-            Some(_) => AgentInput::Resume,
-            None => AgentInput::User {
+        // A pick-up after a restart is told why it carries on.
+        if message.resumed {
+            conversation.add(ConversationEntry::system_message(RESUMED));
+        }
+
+        let input = match resuming {
+            true => AgentInput::Resume,
+            false => AgentInput::User {
                 content: message.message.clone(),
                 context,
                 parts: (!parts.is_empty()).then_some(parts),
@@ -892,13 +900,15 @@ impl App {
         }
 
         // A resumed turn counts from the message that started it.
-        let asked = answer.and_then(|_| {
-            conversation
-                .entries()
-                .iter()
-                .rev()
-                .find(|entry| entry.timestamp < turn_started && entry.is_user())
-        });
+        let asked = resuming
+            .then(|| {
+                conversation
+                    .entries()
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.timestamp < turn_started && entry.is_user())
+            })
+            .flatten();
         let turn_from = asked.map_or(turn_started, |entry| entry.timestamp);
         // What the turn did in the user's apps, so starters stop suggesting it.
         let actions = permissions::actions_since(&conversation, turn_from, &said);
@@ -1037,7 +1047,7 @@ impl App {
             model: model.to_string(),
             auto_thinking: auto.as_ref().map(|auto| auto.thinking),
             reasoning: String::new(),
-            memory_score: if answer.is_none() { memory_score } else { None },
+            memory_score: if resuming { None } else { memory_score },
             thoughts: Vec::new(),
         };
         let mut turns = TurnsByTime::new();
@@ -1135,12 +1145,25 @@ impl App {
             stands_alone: notice_only,
             carried: TurnRecord {
                 reasoning: saved.carried_reasoning.clone(),
-                memory_score: if answer.is_some() { memory_score } else { None },
+                memory_score: if resuming { memory_score } else { None },
                 ..TurnRecord::default()
             },
             thoughts: &saved.thoughts,
         };
         let finished = user.finish(run, Some(turn), status).await?;
+        // A chat turn a restart cut off is picked up once when the server is
+        // back; a pick-up cut off again is not.
+        if status == RunStatus::Interrupted
+            && !background
+            && !message.resumed
+            && finished.is_some()
+            && let Err(error) = user.mark_cut_off(run).await
+        {
+            log::warn!(
+                "unable to mark the run to pick up: {error:#}; run_id={}",
+                run.id
+            );
+        }
         // The pictures stay with the message they came with, so every device
         // shows them after the model only keeps their descriptions.
         let opened = finished.and_then(|saved| saved.opened);

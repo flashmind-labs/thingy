@@ -118,6 +118,7 @@ fn message(session_id: Uuid) -> Message {
             ..Draws::default()
         },
         handed: None,
+        resumed: false,
     }
 }
 
@@ -536,4 +537,217 @@ fn a_provider_refusal_says_what_to_fix() {
     for (error, said) in cases {
         assert_eq!(super::failure_message(error), said, "{error}");
     }
+}
+
+/// Answers each turn once let go, keeping what each was sent.
+struct Answers {
+    go: Arc<Semaphore>,
+    turns: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl LlmProvider for Answers {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+
+        if main {
+            let sent = request
+                .messages
+                .iter()
+                .map(|message| message.content.as_str());
+            self.turns
+                .lock()
+                .expect("the turns are available")
+                .push(sent.collect::<Vec<_>>().join("\n"));
+        }
+
+        let go = self.go.clone();
+        Box::pin(async_stream::stream! {
+            if main {
+                let _permit = go.acquire().await;
+            }
+            yield Ok(StreamEvent::ContentDelta(if main { "Done." } else { "{}" }.into()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+async fn app_on(store: crate::store::Store, provider: Arc<dyn LlmProvider>) -> Arc<App> {
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    App::new(
+        store,
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    )
+}
+
+#[tokio::test]
+async fn a_draining_server_refuses_new_runs_and_waits_for_running_ones() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let go = Arc::new(Semaphore::new(0));
+    let provider = Arc::new(Answers {
+        go: go.clone(),
+        turns: Mutex::new(Vec::new()),
+    });
+    let app = app_on(store, provider).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let crate::store::CreateRun::Created(run) = app
+        .submit(&user, message(Uuid::new_v4()))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+
+    let draining = tokio::spawn({
+        let app = app.clone();
+        async move { app.drain(Duration::from_secs(60)).await }
+    });
+    timeout(Duration::from_secs(30), async {
+        while !app.draining() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the server starts draining");
+
+    let refused = app
+        .submit(&user, message(Uuid::new_v4()))
+        .await
+        .expect("submitted");
+    assert!(
+        matches!(refused, crate::store::CreateRun::Restarting),
+        "a new run waits for the next server"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !draining.is_finished(),
+        "the drain waits for the running turn"
+    );
+
+    go.add_permits(100);
+    timeout(Duration::from_secs(30), draining)
+        .await
+        .expect("the drain ends once the turn does")
+        .expect("the drain does not panic");
+    let ended = user.run(&run.id).await.expect("run read").expect("the run");
+    assert_eq!(ended.status, "completed", "the running turn finished");
+}
+
+#[tokio::test]
+async fn a_turn_a_restart_cut_off_is_picked_up_once() {
+    let db = TestDb::new().await.expect("a test database");
+    let alice = Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    };
+    let stalls = Arc::new(Stalls {
+        go: Arc::new(Semaphore::new(0)),
+        turns: Mutex::new(Vec::new()),
+    });
+    let before = app_on(db.store().await.expect("a store"), stalls).await;
+    let user = before.user_for(&alice);
+    let chat = Uuid::new_v4();
+    let crate::store::CreateRun::Created(run) = before
+        .submit(&user, message(chat))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = before.live(&run.id).await.expect("the run is live");
+    let mut events = live.subscribe(0);
+    timeout(Duration::from_secs(30), async {
+        let mut backlog = std::mem::take(&mut events.backlog).into_iter();
+
+        loop {
+            let event = match backlog.next() {
+                Some(event) => event,
+                None => events.live.recv().await.expect("the run streams"),
+            };
+
+            if matches!(event.event, RunEvent::TextDelta { .. }) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the model starts to answer");
+    before.shutdown().await;
+    let cut = user.run(&run.id).await.expect("run read").expect("the run");
+    assert_eq!(cut.status, "interrupted");
+
+    // The next server, on the same database.
+    let answers = Arc::new(Answers {
+        go: Arc::new(Semaphore::new(100)),
+        turns: Mutex::new(Vec::new()),
+    });
+    let after = app_on(db.store().await.expect("a store"), answers.clone()).await;
+    let too_old = after
+        .resume_cut_off(Duration::ZERO)
+        .await
+        .expect("cut off runs read");
+    assert!(too_old.is_empty(), "a run older than the limit stays put");
+
+    let resumed = after
+        .resume_cut_off(Duration::from_secs(30 * 60))
+        .await
+        .expect("cut off runs read");
+    let [resumed] = resumed.as_slice() else {
+        panic!("one run is picked up: {resumed:?}");
+    };
+    assert_eq!(resumed.session_id, chat.to_string());
+    let live = after.live(&resumed.id).await.expect("the pick-up is live");
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the pick-up finishes");
+
+    let again = after
+        .resume_cut_off(Duration::from_secs(30 * 60))
+        .await
+        .expect("cut off runs read");
+    assert!(again.is_empty(), "a run is picked up only once");
+
+    let turns = answers
+        .turns
+        .lock()
+        .expect("the turns are available")
+        .clone();
+    let [sent] = turns.as_slice() else {
+        panic!("one turn ran: {turns:?}");
+    };
+    assert!(
+        sent.contains("That disk scan will take") && sent.contains(super::RESUMED),
+        "the pick-up carries on from the saved turn: {sent}"
+    );
+    let user = after.user_for(&alice);
+    let kept = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's");
+    let prompts = kept
+        .iter()
+        .filter(|message| matches!(message.body, StoredBody::User { .. }))
+        .count();
+    assert_eq!(prompts, 1, "the pick-up adds no prompt: {kept:?}");
+    let finished = user
+        .run(&resumed.id)
+        .await
+        .expect("run read")
+        .expect("the run");
+    assert_eq!(finished.status, "completed");
 }

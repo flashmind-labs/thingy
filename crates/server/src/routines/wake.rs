@@ -293,6 +293,7 @@ pub async fn wake_with(
         platform: None,
         draws: Draws::default(),
         handed: None,
+        resumed: false,
         voice: None,
         spoken: false,
         screen: None,

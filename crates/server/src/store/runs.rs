@@ -15,12 +15,15 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::core::Conversation;
 use sqlx::{PgConnection, Row, postgres::PgRow};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub enum CreateRun {
     Created(Run),
     Existing(Run),
     Conflict,
+    /// Not started: the server is restarting and lets running turns end.
+    Restarting,
 }
 
 /// What a finished run saves for its session.
@@ -68,6 +71,16 @@ pub enum RunStatus {
     Waiting,
 }
 
+/// A run a server restart cut off, to be picked up again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutOff {
+    pub run: String,
+    pub user: String,
+    pub chat: Uuid,
+    /// What the run was started with.
+    pub message: String,
+}
+
 fn run(row: &PgRow) -> Result<Run> {
     Ok(Run {
         id: row.try_get(0)?,
@@ -97,6 +110,48 @@ impl Store {
         tx.commit().await?;
         self.announce(&bumped);
         Ok(())
+    }
+
+    /// Marks `run`, just ended interrupted with its turn saved, to be picked
+    /// up when the server starts again.
+    pub(crate) async fn mark_cut_off(&self, user: &UserKey, run: &Run) -> Result<()> {
+        sqlx::query(
+            "UPDATE runs SET resume_after = now()
+             WHERE id = $1 AND user_id = $2 AND status = 'interrupted'",
+        )
+        .bind(&run.id)
+        .bind(user.as_ref())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Takes the runs cut off by a restart within `max_age`, each only once:
+    /// a run taken here is never taken again.
+    pub(crate) async fn take_cut_off(&self, max_age: Duration) -> Result<Vec<CutOff>> {
+        let rows = sqlx::query(
+            "UPDATE runs SET resume_after = NULL
+             WHERE status = 'interrupted' AND resume_after IS NOT NULL
+               AND resume_after > now() - make_interval(secs => $1)
+             RETURNING id, user_id, chat_id, message, seq",
+        )
+        .bind(max_age.as_secs_f64())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut taken = rows
+            .iter()
+            .map(|row| -> Result<(i64, CutOff)> {
+                let cut = CutOff {
+                    run: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    chat: row.try_get(2)?,
+                    message: row.try_get(3)?,
+                };
+                Ok((row.try_get(4)?, cut))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        taken.sort_by_key(|(seq, _)| *seq);
+        Ok(taken.into_iter().map(|(_, cut)| cut).collect())
     }
 
     /// Saves the prompt of just-started `run` so every device shows it until the turn replaces it.

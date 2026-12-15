@@ -48,6 +48,11 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
                     message: "session busy".into(),
                 });
             }
+            Some(CreateRun::Restarting) => {
+                return Err(ApiError::Conflict {
+                    message: RESTARTING.into(),
+                });
+            }
             None => {}
         }
 
@@ -78,6 +83,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         platform: req.platform,
         draws: draws(&cx),
         handed: None,
+        resumed: false,
         voice: req.voice,
         spoken: req.spoken,
         screen: req.screen,
@@ -87,6 +93,9 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         CreateRun::Created(run) | CreateRun::Existing(run) => follow(&cx, run, 0, &sink).await,
         CreateRun::Conflict => Err(ApiError::Conflict {
             message: "session busy".into(),
+        }),
+        CreateRun::Restarting => Err(ApiError::Conflict {
+            message: RESTARTING.into(),
         }),
     }
 }
@@ -279,6 +288,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         platform: None,
         draws: draws(&cx),
         handed: None,
+        resumed: false,
         voice: None,
         spoken: false,
         screen: None,
@@ -303,6 +313,9 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         CreateRun::Created(run) | CreateRun::Existing(run) => Ok(run),
         CreateRun::Conflict => Err(ApiError::Conflict {
             message: "session busy".into(),
+        }),
+        CreateRun::Restarting => Err(ApiError::Conflict {
+            message: RESTARTING.into(),
         }),
     }
 }

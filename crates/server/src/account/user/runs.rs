@@ -25,6 +25,11 @@ impl User {
         Ok(())
     }
 
+    /// Marks `run`, cut off by a restart with its turn saved, to be picked up on the next start.
+    pub(crate) async fn mark_cut_off(&self, run: &Run) -> Result<()> {
+        self.store.mark_cut_off(&self.key, run).await
+    }
+
     /// The run going on in `session`, if any.
     pub async fn active_run(&self, session: Uuid) -> Result<Option<Run>> {
         self.store.active_run(&self.key, session).await

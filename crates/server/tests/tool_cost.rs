@@ -80,6 +80,7 @@ fn message(cron_id: Option<String>) -> Message {
             sources: true,
         },
         handed: None,
+        resumed: false,
     }
 }
 

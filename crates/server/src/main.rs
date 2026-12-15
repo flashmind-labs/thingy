@@ -138,6 +138,12 @@ async fn main() -> Result<()> {
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
     app.start_users().await?;
+    // Turns the last stop cut off carry on before the apps connect, so they
+    // find them running.
+    if let Err(error) = app.resume_cut_off(RESUME_WITHIN).await {
+        log::warn!("unable to pick up runs a restart cut off: {error:#}");
+    }
+
     admin::serve(app.clone(), admin::default_path(Path::new(&config_path)))?;
     thingy_server::agent::compaction::start(app.clone());
     thingy_server::agent::titles::start(app.clone());
@@ -218,7 +224,7 @@ async fn main() -> Result<()> {
 
     stop_signal().await?;
     // Apps stay connected while turns finish, so the replies still reach them.
-    app.drain(DRAIN).await;
+    app.drain(config.drain()).await;
     // Turns still going end as interrupted and are saved before the
     // connections close, so the apps hear how they ended.
     app.shutdown().await;
@@ -265,9 +271,8 @@ async fn serve_over_iroh(
 /// How often open events streams send a heartbeat.
 const HEARTBEAT: Duration = thingy_proto::http::HEARTBEAT;
 
-/// How long a stopping server lets running turns finish. With the cancel
-/// wait in `App::shutdown`, it stays under compose's `stop_grace_period`.
-const DRAIN: Duration = Duration::from_secs(40);
+/// How old a turn a restart cut off may be and still be picked up on start.
+const RESUME_WITHIN: Duration = Duration::from_secs(30 * 60);
 
 /// Waits for ctrl-c, or the SIGTERM Docker sends by default.
 async fn stop_signal() -> Result<()> {

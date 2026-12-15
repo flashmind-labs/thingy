@@ -9,6 +9,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
     path::PathBuf,
+    time::Duration,
 };
 
 use crate::{
@@ -99,6 +100,11 @@ pub struct Config {
     /// The model account events are triaged on.
     #[serde(default)]
     pub events: EventsConfig,
+    /// How long a stopping server lets running turns and routines finish
+    /// before it cuts them off, in seconds. Keep the container's stop grace
+    /// period above it.
+    #[serde(default = "default_drain_secs")]
+    pub drain_secs: u64,
     /// Runs the server for one owner (see `crate::account::instance`).
     pub instance: Option<InstanceConfig>,
     /// Hosted sign-in through a website (see `crate::account::login`). Without
@@ -195,6 +201,11 @@ impl Config {
             .collect()
     }
 
+    /// How long a stopping server lets running turns finish.
+    pub fn drain(&self) -> Duration {
+        Duration::from_secs(self.drain_secs)
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.log_dir
             .clone()
@@ -245,6 +256,10 @@ impl Config {
 
 fn default_iroh() -> bool {
     true
+}
+
+fn default_drain_secs() -> u64 {
+    600
 }
 
 fn default_reasoning() -> ReasoningLevel {

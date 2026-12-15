@@ -114,12 +114,16 @@ pub struct Message {
     /// What the Mac showed when a spoken message was sent, from an app that
     /// keeps element tables: live mode acts on it without reading it first.
     pub screen: Option<crate::protocol::desktop::Tree>,
+    /// Picks up a turn a server restart cut off, from its saved history:
+    /// `message` is what that run was started with.
+    pub resumed: bool,
 }
 
 impl Message {
     /// Something the user typed, not a routine, event or card answer.
     pub(crate) fn is_prompt(&self) -> bool {
         self.cron_id.is_none()
+            && !self.resumed
             && self.scheduled.is_none()
             && self.woken.is_none()
             && self.answer.is_none()

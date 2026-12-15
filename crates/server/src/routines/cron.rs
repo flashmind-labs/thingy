@@ -249,6 +249,7 @@ pub(crate) async fn submit(
         platform: None,
         draws: Draws::default(),
         handed: None,
+        resumed: false,
         voice: None,
         spoken: false,
         screen: None,
@@ -267,6 +268,13 @@ pub(crate) async fn submit(
 
     match result {
         Ok(CreateRun::Created(run)) => Ok(Some(run)),
+        Ok(CreateRun::Restarting) => {
+            log::info!(
+                "cron run not created, the server is restarting; job_id={}",
+                job.id
+            );
+            Ok(None)
+        }
         Ok(_) => {
             log::info!("cron run not created, its chat is busy; job_id={}", job.id);
             Ok(None)

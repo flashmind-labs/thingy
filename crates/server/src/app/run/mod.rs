@@ -92,6 +92,13 @@ pub(super) const STOPPED: &str = "_Stopped_";
 const RESTARTED_CALL: &str = "Cut off by a server restart before it finished; it may have \
                               partly run.";
 const RESTARTED: &str = "_Cut off by a server restart_";
+/// What a turn picked up after a restart is told, after the saved history
+/// of the turn the restart cut off.
+pub(super) const RESUMED: &str = "The server restarted while you were working on the user's \
+                                  last request and has picked it up again. Carry on from where \
+                                  you stopped. Calls that returned a result already ran: do not \
+                                  run them again. A call cut off by the restart may have partly \
+                                  run, so check what it did before you repeat it.";
 
 /// Firecrawl's page tools, with a per-run cache so `web_search_read` only reaches this run's pages.
 /// `chrome` says whether the user's Chrome can read a site that blocks them.

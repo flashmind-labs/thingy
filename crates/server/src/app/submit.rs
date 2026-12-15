@@ -1,11 +1,11 @@
 //! Submitting a message to a user's chat, live runs and shutdown.
 
-use super::{App, Message, STOPPING_WAIT, UserNotice};
+use super::{App, Draws, Message, STOPPING_WAIT, UserNotice};
 use crate::{
     account::user::User,
     agent::live::LiveRun,
     agent::titles,
-    protocol::RunEvent,
+    protocol::{DeviceKind, Run, RunEvent},
     store::{CreateRun, RunStatus, SessionRef},
 };
 use anyhow::Result;
@@ -31,6 +31,11 @@ impl App {
         user: &Arc<User>,
         message: Message,
     ) -> Result<CreateRun> {
+        // Checked under the runs lock, so `drain` counts every run started before it.
+        if self.draining() {
+            return Ok(CreateRun::Restarting);
+        }
+
         let result = user
             .create_run(message.session_id, &message.request(), &message.message)
             .await?;
@@ -105,6 +110,71 @@ impl App {
         }
 
         Ok(result)
+    }
+
+    /// Picks up, once each, the chat turns a restart cut off within `within`,
+    /// carrying on from their saved history so calls that ran are not run
+    /// again. Called on start, before the apps connect.
+    pub async fn resume_cut_off(self: &Arc<Self>, within: Duration) -> Result<Vec<Run>> {
+        let mut resumed = Vec::new();
+
+        for cut in self.store.take_cut_off(within).await? {
+            let Some(account) = self.store.account(&cut.user).await? else {
+                continue;
+            };
+            let user = self.user_for(&account);
+            let message = Message {
+                session_id: cut.chat,
+                request_id: Uuid::new_v4(),
+                message: cut.message,
+                cron_id: None,
+                scheduled: None,
+                always_sent: false,
+                woken: None,
+                images: Vec::new(),
+                files: Vec::new(),
+                voice: None,
+                spoken: false,
+                answer: None,
+                model: None,
+                thinking: None,
+                // Nobody holds a phone for it, so it gets no tools that act on one.
+                origin: DeviceKind::Desktop {},
+                platform: None,
+                draws: Draws {
+                    charts: false,
+                    cards: true,
+                    sources: true,
+                },
+                handed: None,
+                screen: None,
+                resumed: true,
+            };
+
+            match self.submit(&user, message).await {
+                Ok(CreateRun::Created(run)) => {
+                    log::info!(
+                        "picked up a run a restart cut off; run_id={} from={}",
+                        run.id,
+                        cut.run
+                    );
+                    user.changed(&run.session_id);
+                    resumed.push(run);
+                }
+                Ok(_) => log::info!(
+                    "a cut off run's chat is busy, not picked up; run_id={}",
+                    cut.run
+                ),
+                Err(error) => {
+                    log::warn!(
+                        "unable to pick up a cut off run: {error:#}; run_id={}",
+                        cut.run
+                    );
+                }
+            }
+        }
+
+        Ok(resumed)
     }
 
     /// The event feed of a run in progress, `None` once it has finished.

@@ -25,6 +25,9 @@ const ID = /^[0-9a-f]{16}$/;
 const POLL_MS = 5_000;
 /// How long a started server has to stay up before it counts as running.
 const SETTLE_MS = 10_000;
+/// How long a restart waits for an assistant's runs to end before it stops
+/// the server anyway, which then lets them finish for up to its drain_secs.
+const IDLE_WAIT_MS = 10 * 60_000;
 /// Keys each assistant gets from its compose file: a shared config that has them would fight it.
 const OWN_KEYS = /^\s*(secret_key|database_url)\s*=|^\s*\[(instance|login)\]/m;
 
@@ -53,6 +56,14 @@ export function work(body: unknown): { start: Start[]; remove: string[] } {
 /// its key file, its database and its single owner.
 export function check(shared: string): void {
   if (OWN_KEYS.test(shared)) throw new Error("server.toml must not set secret_key, database_url, [instance] or [login]");
+}
+
+/// How many runs are going on, from what psql prints for the count; null
+/// when it printed no number.
+export function running(printed: string): number | null {
+  const count = /^\s*(\d+)\s*$/.exec(printed)?.[1];
+
+  return count === undefined ? null : Number(count);
 }
 
 /// The server's endpoint id, from what `thingy-server link` prints.
@@ -115,9 +126,29 @@ async function start(host: Host, wanted: Start): Promise<string> {
   return `iroh:${id}`;
 }
 
+/// Waits up to IDLE_WAIT_MS for assistant `id` to have no run going on, so a
+/// restart cuts nothing off and the server is down only while it starts.
+/// The old server has to stop before the new one starts, as both use the
+/// same key, so anything still running then delays the restart by its drain.
+async function idle(host: Host, id: string): Promise<void> {
+  const until = Date.now() + IDLE_WAIT_MS;
+
+  while (Date.now() < until) {
+    const counted = await compose(host, id, "exec", "-T", "postgres", "psql", "-U", "thingy", "-d", "thingy", "-tAc", "SELECT count(*) FROM runs WHERE status = 'running'").then(
+      ({ stdout }) => running(stdout),
+      () => null,
+    );
+    if (counted === null || counted === 0) return;
+
+    console.log(`${id} has ${counted} runs going on; waiting for them before restarting`);
+    await sleep(POLL_MS);
+  }
+}
+
 /// Recreates every assistant's server, so each reads server.toml again. A
 /// plain restart could keep a file the editor replaced; the key stays in the
-/// volume, so the addresses do not change.
+/// volume, so the addresses do not change. Each waits for its runs to end
+/// first; one that starts meanwhile gets the stopping server's drain.
 async function restart(host: Host): Promise<void> {
   await share(host);
   const folder = join(host.home, "assistants");
@@ -125,6 +156,7 @@ async function restart(host: Host): Promise<void> {
 
   for (const id of ids) {
     await place(join(folder, id));
+    await idle(host, id);
     await compose(host, id, "up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "120", "server");
     console.log(`restarted ${id}`);
   }

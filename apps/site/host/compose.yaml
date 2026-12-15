@@ -37,8 +37,10 @@ services:
       # In /data because the server puts its admin socket next to its config.
       - ${THINGY_CONFIG:?Set THINGY_CONFIG}:/data/config.toml:ro
     mem_limit: 2g
-    # A stopping server lets running turns finish for 40s.
-    stop_grace_period: 60s
+    # A stopping server lets running turns and routines finish for up to
+    # drain_secs (600 unset), then saves them cut off for the next start to
+    # pick up. Keep this above it.
+    stop_grace_period: 11m
     # The server shuts down cleanly on ctrl-c only.
     stop_signal: SIGINT
 

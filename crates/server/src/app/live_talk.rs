@@ -229,6 +229,7 @@ impl Talk<'_> {
             platform: None,
             draws: Draws::default(),
             handed: None,
+            resumed: false,
         };
         let run = match self.app.submit(self.user, message).await {
             Ok(CreateRun::Created(run)) => run,
