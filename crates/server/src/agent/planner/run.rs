@@ -976,11 +976,20 @@ impl<'a> State<'a> {
                     detail.push_str(" (the screen did not change)");
                 }
 
+                // The Mac only glances at the top of the window, so a click
+                // deep in a page counts as changing nothing only when the
+                // screen it sent back reads the same as before.
+                let before = self.latest.as_ref().or(self.tree.as_ref());
+                let same = acted
+                    .screen
+                    .as_ref()
+                    .is_some_and(|after| before.is_some_and(|before| before.text == after.text));
+
                 if let Some(screen) = acted.screen {
                     self.latest = Some(screen);
                 }
 
-                let ran = if !acted.changed && tool == MacTool::Click {
+                let ran = if !acted.changed && same && tool == MacTool::Click {
                     Ran::Unchanged(detail.clone())
                 } else {
                     Ran::Worked(detail.clone())

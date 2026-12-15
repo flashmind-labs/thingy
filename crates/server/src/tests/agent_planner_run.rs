@@ -159,7 +159,7 @@ impl Hands for Mac {
                 self.acted.notify_one();
                 Reply::Acted(Acted {
                     detail: "Pressed it.".into(),
-                    screen: Some(after()),
+                    screen: Some(if self.unchanged { tabled() } else { after() }),
                     changed: !self.unchanged,
                     timing: ActTiming::default(),
                 })
@@ -888,6 +888,26 @@ async fn a_click_that_changes_nothing_asks_the_model_again() {
     assert_eq!(mac.actions().len(), 1);
     let results = model.asked()[1].last().unwrap().clone();
     assert!(results.contains("the screen did not change"), "{results}");
+}
+
+#[tokio::test]
+async fn a_click_deep_in_a_page_that_changed_its_list_goes_on() {
+    // The Mac saw no change, but the screen it sent back reads differently.
+    let model = Model::with(vec![Script::Fixed(vec!["click #4\ndone \"Liked.\"\n"])]);
+    let mac = Mac {
+        unchanged: true,
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let sent = Tree {
+        text: format!("{TREE}\n  [5] check box \"2 Likes. Like\""),
+        elements: 5,
+        ..tabled()
+    };
+    let outcome = run_on(&model, &mac, &screen, None, &sent, "like it").await;
+
+    assert_eq!(outcome.said, "Liked.");
+    assert_eq!(model.asked().len(), 1);
 }
 
 #[tokio::test]
