@@ -1,13 +1,24 @@
 //! The overlay's and the main window's commands for the desktop link.
 
 use super::{Desktop, hands, overlay::ScreenOverlay};
+use crate::voice::audio;
 use crate::{
     error::{DesktopError, Result},
     thingy::Service,
 };
+use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, State, Wry};
 use thingy_proto::desktop::{Permission, Permissions};
+
+/// What the setup sheet checks off: the assistant's permissions, and the
+/// microphone, which only voice needs and the server never asks about.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct MacAccess {
+    #[serde(flatten)]
+    pub(crate) permissions: Permissions,
+    pub(crate) microphone: bool,
+}
 
 /// The screen's overlay, as a command takes it.
 pub(crate) type Screen<'a> = State<'a, Arc<ScreenOverlay<Wry>>>;
@@ -47,8 +58,20 @@ pub(crate) async fn desktop_open_settings(permission: Permission) -> Result<()> 
 /// Which permissions the assistant needs on this Mac are granted now, for
 /// the setup sheet's check marks.
 #[tauri::command]
-pub(crate) async fn desktop_permissions() -> Result<Permissions> {
-    tokio::task::spawn_blocking(hands::permissions)
+pub(crate) async fn desktop_permissions() -> Result<MacAccess> {
+    tokio::task::spawn_blocking(|| MacAccess {
+        permissions: hands::permissions(),
+        microphone: audio::mic_allowed(),
+    })
+    .await
+    .map_err(|e| DesktopError::Other(e.into()))
+}
+
+/// Allow on the sheet's Microphone step: macOS asks, or its page in System
+/// Settings opens when it asked before.
+#[tauri::command]
+pub(crate) async fn desktop_allow_microphone() -> Result<()> {
+    tokio::task::spawn_blocking(audio::allow_mic)
         .await
         .map_err(|e| DesktopError::Other(e.into()))
 }

@@ -16,6 +16,8 @@ interface NavigationHarness {
   holdNext(command: string): void;
   release(command: string): void;
   rejectOnce(command: string): void;
+  /// Rejects every call of `command` with `error`, as Rust hands a failed command's text.
+  rejectWith(command: string, error: string): void;
 }
 type NativeHandler = (event: { payload: unknown }) => void;
 interface NativeBoundary {
@@ -63,6 +65,7 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
 
 function installNativeBoundary(responses: Record<string, unknown>): void {
   const rejected = new Set<string>();
+  const failing = new Map<string, string>();
   const held = new Set<string>();
   const heldOnce = new Set<string>();
   const releases = new Map<string, () => void>();
@@ -81,6 +84,8 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
         calls.push({ command, args });
         if (held.has(command) || heldOnce.delete(command)) await new Promise<void>(resolve => { releases.set(command, resolve); });
         if (rejected.delete(command)) throw new Error("Requested test failure");
+        const failure = failing.get(command);
+        if (failure !== undefined) throw failure;
         if (command === "center_pending") { pendingReads++; const target = pending; pending = null; return target; }
         return structuredClone(answers[command] ?? null);
       },
@@ -102,6 +107,7 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
     open(target) { pending = target; for (const handler of handlers.get("center-open") ?? []) handler({ payload: target }); },
     emit(name, payload) { for (const handler of handlers.get(name) ?? []) handler({ payload }); },
     rejectOnce(command) { rejected.add(command); },
+    rejectWith(command, error) { failing.set(command, error); },
     hold(command) { held.add(command); },
     holdNext(command) { heldOnce.add(command); },
     release(command) { held.delete(command); releases.get(command)?.(); releases.delete(command); },

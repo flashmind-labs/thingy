@@ -60,6 +60,17 @@ pub fn level(samples: &[f32]) -> f32 {
     (rms * 4.0).min(1.0)
 }
 
+/// The loudest sample of 16-bit little-endian `pcm`. Zero for silence that
+/// is exact, which is what macOS hands an app it does not let listen.
+pub fn peak(pcm: &[u8]) -> u16 {
+    pcm.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| i16::from_le_bytes(*s).unsigned_abs())
+        .max()
+        .unwrap_or(0)
+}
+
 /// Resamples by linear interpolation. Plenty for speech going to a model.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -206,6 +217,22 @@ mod engine {
         // SAFETY: a class method safe to call from any thread.
         let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
         status == AVAuthorizationStatus::Authorized
+    }
+
+    /// Allow on the setup sheet's Microphone step: macOS's own prompt when it
+    /// has not asked yet, else its page in System Settings, where a switch
+    /// that is off is turned on.
+    /// Blocks until the prompt is answered.
+    pub fn allow_mic() {
+        if allowed().is_ok() {
+            return;
+        }
+
+        let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+
+        if let Err(e) = std::process::Command::new("open").arg(url).status() {
+            log::warn!("opening System Settings: {e}");
+        }
     }
 
     /// Asks the user for the microphone when macOS has not yet, and waits
@@ -536,7 +563,7 @@ mod engine {
 }
 
 #[cfg(target_os = "macos")]
-pub use engine::{Audio, mic_allowed};
+pub use engine::{Audio, allow_mic, mic_allowed};
 
 // Live voice is disabled. Fail explicitly if it is requested on a platform
 // without an audio engine.
@@ -558,6 +585,9 @@ impl Audio {
 pub fn mic_allowed() -> bool {
     false
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn allow_mic() {}
 
 #[cfg(test)]
 #[path = "../tests/voice_audio.rs"]

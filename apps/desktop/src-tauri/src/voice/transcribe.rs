@@ -1,16 +1,17 @@
-//! The server's live transcription of the microphone: opening one, its
-//! words, retrying when it fails, and the last words of a released hold.
+//! The server's live transcription of the microphone (`Dictate`): opening
+//! one, its words, the words that may still change, retrying when it
+//! fails, and the last words of a released hold.
 
 use super::{
     Voice,
-    session::{MIC_CHUNKS, UNAVAILABLE},
+    session::{HEARD_NOTHING, MIC_CHUNKS, UNAVAILABLE},
 };
 use crate::error::DesktopError;
 use serde_bytes::ByteBuf;
 use std::{sync::Arc, time::Duration};
 use thingy_live::Input;
 use thingy_live::Phase;
-use thingy_proto::{ApiError, Transcription};
+use thingy_proto::{ApiError, Dictation};
 use tokio::{sync::mpsc, time::sleep};
 
 /// Failed transcriptions in a row before live mode gives up.
@@ -43,6 +44,12 @@ enum SttEnd {
     },
 }
 
+/// Whether a hold that heard `words` from a microphone whose loudest sample
+/// was `loudest` got nothing but silence.
+fn silent(words: &str, loudest: u16) -> bool {
+    words.trim().is_empty() && loudest == 0
+}
+
 /// Whether the server turned a transcription away for want of a slot.
 fn busy(api: Option<&ApiError>) -> bool {
     matches!(api, Some(ApiError::Conflict { .. }))
@@ -59,6 +66,8 @@ impl Voice {
             s.stt = Some(stt);
             s.stt_run += 1;
             s.finishing = None;
+            s.partial.clear();
+            s.loudest = 0;
             s.stt_run
         };
         let me = self.clone();
@@ -72,6 +81,7 @@ impl Voice {
             s.stt = None;
             s.stt_run += 1;
             s.finishing = None;
+            s.partial.clear();
         }
     }
 
@@ -89,7 +99,9 @@ impl Voice {
         run: u64,
         mut sound: mpsc::Receiver<Vec<u8>>,
     ) {
-        let (mut uplink, mut replies) = match self.thingy.transcribe().await {
+        // `Dictate` also sends the words that may still change, so they show
+        // as they are said.
+        let (mut uplink, mut replies) = match self.thingy.dictate().await {
             Ok(opened) => opened,
             Err(e) => {
                 let api = match &e {
@@ -124,7 +136,7 @@ impl Voice {
         let mut heard = String::new();
         let end = loop {
             match replies.next().await {
-                Ok(Some(Transcription::Delta { text })) => {
+                Ok(Some(Dictation::Words { text })) => {
                     if !self.is_run(id, run) {
                         break SttEnd::Stale;
                     }
@@ -132,17 +144,28 @@ impl Voice {
                     if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
                         s.stt_failures = 0;
                         s.stt_busy = 0;
+                        // Settled words take the place of the guess.
+                        s.partial.clear();
                     }
                     heard.push_str(&text);
                     self.input(id, Input::Words(text));
                     self.check_early(id);
                 }
-                Ok(Some(Transcription::Done { text })) => {
+                Ok(Some(Dictation::Partial { text })) => {
+                    if !self.is_run(id, run) {
+                        break SttEnd::Stale;
+                    }
+
+                    if self.set_partial(id, text) {
+                        self.show(id);
+                    }
+                }
+                Ok(Some(Dictation::Done { text })) => {
                     let tail = text.strip_prefix(heard.as_str()).map(str::to_owned);
                     break SttEnd::Done { tail };
                 }
                 Ok(None) => break SttEnd::Closed,
-                Ok(Some(Transcription::Unavailable {})) => {
+                Ok(Some(Dictation::Unavailable {})) => {
                     self.fail(
                         id,
                         UNAVAILABLE,
@@ -278,17 +301,41 @@ impl Voice {
         });
     }
 
-    /// The hold waiting on transcription `run` ends now.
+    /// The words that may still change are now `text`. False when they
+    /// were already, so nothing needs drawing.
+    fn set_partial(&self, id: u64, text: String) -> bool {
+        let mut state = self.state();
+        let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
+            return false;
+        };
+
+        if s.partial == text {
+            return false;
+        }
+
+        s.partial = text;
+        true
+    }
+
+    /// The hold waiting on transcription `run` ends now. A hold that heard
+    /// no words from a microphone giving only silence says so and sends
+    /// nothing.
     fn finish_hold(self: &Arc<Self>, id: u64, run: u64) {
         let finishing = self
             .state()
             .live
             .as_mut()
             .filter(|s| s.id == id && s.finishing == Some(run))
-            .map(|s| s.finishing = None)
-            .is_some();
-        if finishing {
-            self.input(id, Input::HoldEnd);
+            .map(|s| {
+                s.finishing = None;
+                s.partial.clear();
+                silent(&s.live.text(), s.loudest)
+            });
+
+        match finishing {
+            Some(true) => self.fail(id, HEARD_NOTHING, "the microphone gave only silence".into()),
+            Some(false) => self.input(id, Input::HoldEnd),
+            None => {}
         }
     }
 }

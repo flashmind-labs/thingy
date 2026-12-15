@@ -6,7 +6,7 @@ import { invoke, listen } from "../ui/tauri.ts";
 import { ICONS } from "../ui/icons.tsx";
 import { openSheet } from "../ui/parts.ts";
 import {
-  type Permission, type Setup, type SetupEvent, START, STEPS, type StepState,
+  type Permission, type Setup, type SetupEvent, NONE, START, STEPS, type StepState,
   allGranted, offersReopen, permissionName, readGranted, readPermissions, step, stepState,
 } from "./mac-access-state.ts";
 
@@ -27,7 +27,7 @@ export function mountMacAccess() {
 /// Settings > General's Set up Mac access: the sheet, whatever was dismissed before.
 export function openMacAccess() {
   void invoke<unknown>("desktop_permissions")
-    .then(payload => send({ kind: "open", granted: readGranted(payload) ?? { Accessibility: false, ScreenRecording: false } }))
+    .then(payload => send({ kind: "open", granted: readGranted(payload) ?? NONE }))
     .catch(ignore);
 }
 
@@ -83,7 +83,7 @@ function SetupSheet() {
   const done = allGranted(now.granted);
   return <>
     <div className="am-head"><b>Let Thingy use this Mac</b><kbd>esc</kbd></div>
-    <p className="am-sub">{done ? "Thingy has both. When you ask, the assistant can see the screen and use the mouse and keyboard." : "macOS needs two switches turned on for Thingy, one at a time. Allow opens the right page of System Settings."}</p>
+    <p className="am-sub">{done ? "Thingy has all three. When you ask, the assistant can see the screen and use the mouse and keyboard, and Thingy hears you while you hold Option." : "macOS needs three switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
     <ol className="ma-steps">{STEPS.map((permission, index) => <Step key={permission} permission={permission} number={index + 1} state={stepState(now, permission)} />)}</ol>
     {!now.granted.ScreenRecording && <p className="ma-note">After Screen Recording is on, macOS may ask to quit and reopen Thingy. Choose Quit and Reopen{offersReopen(now) ? ", or reopen it here" : ""}.</p>}
     <div className="ma-foot">
@@ -93,7 +93,12 @@ function SetupSheet() {
   </>;
 }
 
-const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen." };
+const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", Microphone: "Lets Thingy hear you while you hold Option." };
+
+/// Allow on a step: the microphone is asked for by macOS's own prompt the first time.
+const allow = (permission: Permission) => permission === "Microphone"
+  ? invoke("desktop_allow_microphone")
+  : invoke("desktop_open_settings", { permission });
 const HINT: Record<StepState, string> = { todo: "Press Allow, then turn on Thingy in the list.", asked: "Turn on Thingy in the list in System Settings.", done: "On" };
 
 function Step({ permission, number, state }: { permission: Permission; number: number; state: StepState }) {
@@ -103,6 +108,6 @@ function Step({ permission, number, state }: { permission: Permission; number: n
     <span className="ma-text"><b>{name}</b><small>{state === "done" ? PURPOSE[permission] : `${PURPOSE[permission]} ${HINT[state]}`}</small></span>
     {state === "done"
       ? <span className="ma-on">On</span>
-      : <button type="button" className={state === "todo" ? "dbtn pri small" : "dbtn small"} aria-label={`Allow ${name}`} onClick={() => { send({ kind: "asked", permission }); void invoke("desktop_open_settings", { permission }).catch(ignore); }}>{state === "todo" ? "Allow" : "Open again"}</button>}
+      : <button type="button" className={state === "todo" ? "dbtn pri small" : "dbtn small"} aria-label={`Allow ${name}`} onClick={() => { send({ kind: "asked", permission }); void allow(permission).catch(ignore); }}>{state === "todo" ? "Allow" : "Open again"}</button>}
   </li>;
 }

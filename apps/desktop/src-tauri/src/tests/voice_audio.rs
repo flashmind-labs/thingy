@@ -33,3 +33,15 @@ fn the_envelope_follows_the_answer() {
     assert_eq!(played.level_at(Duration::from_millis(160)), 1.0);
     assert_eq!(played.level_at(Duration::from_secs(5)), 0.0);
 }
+
+#[test]
+fn exact_silence_has_no_peak() {
+    assert_eq!(peak(&[0; 64]), 0);
+    assert_eq!(peak(&[]), 0);
+    let quiet = [3i16, -7, 2]
+        .iter()
+        .flat_map(|s| s.to_le_bytes())
+        .collect::<Vec<_>>();
+    assert_eq!(peak(&quiet), 7);
+    assert_eq!(peak(&i16::MIN.to_le_bytes()), 32768);
+}

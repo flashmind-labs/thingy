@@ -16,3 +16,8 @@ export function windowStart(roles: readonly string[], count: number) {
 
   return 0;
 }
+
+/// Whether opening a chat failed because the server does not have it (`ApiError::NotFound`).
+export function chatGone(error: unknown): boolean {
+  return String(error).trim() === "not found";
+}

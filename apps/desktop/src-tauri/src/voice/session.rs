@@ -32,6 +32,9 @@ pub(super) const UNAVAILABLE: &str = "Voice is not available right now. Try agai
 const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
 const QUIET: &str = "Live mode ended after 2 minutes quiet.";
+/// A hold whose microphone gave only silence: macOS hands that out when
+/// Thingy's microphone permission is missing or no longer matches the app.
+pub(super) const HEARD_NOTHING: &str = "Thingy heard nothing. Check the microphone in System Settings, Privacy & Security, Microphone.";
 
 /// How live mode starts.
 pub(super) enum Start {
@@ -101,6 +104,9 @@ pub(super) struct Session {
     pub(super) id: u64,
     pub(super) live: Live,
     pub(super) chat: Option<Uuid>,
+    /// `chat` when it was made here for a message whose run has not started
+    /// yet, so the server does not have it. Never shown or made current.
+    pub(super) fresh: Option<Uuid>,
     /// The chat before the last message, gone back to when it was not sent.
     pub(super) chat_before: Option<Uuid>,
     pub(super) title: Option<String>,
@@ -119,6 +125,12 @@ pub(super) struct Session {
     pub(super) stt_busy: u32,
     /// The transcription whose last words a released hold waits for.
     pub(super) finishing: Option<u64>,
+    /// Words after the settled ones that may still change, shown muted
+    /// while Option is held.
+    pub(super) partial: String,
+    /// The loudest sample the microphone gave since the transcription
+    /// opened, to tell a silent microphone from someone saying nothing.
+    pub(super) loudest: u16,
     pub(super) failure: Option<String>,
     /// Counts messages sent, so a reply that ended late changes nothing.
     pub(super) reply: u64,
@@ -160,6 +172,12 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// The chat to show and make current: `chat`, unless the server does
+    /// not have it yet, then the one before it.
+    pub(super) fn known_chat(&self) -> Option<Uuid> {
+        super::reply::known_chat(self.chat, self.chat_before, self.fresh)
+    }
+
     /// Stops anything being read out.
     pub(super) fn hush(&mut self) {
         self.reader.stop();
@@ -242,6 +260,7 @@ impl Voice {
                 id,
                 live,
                 chat,
+                fresh: None,
                 chat_before: chat,
                 title: note.as_ref().map(|(_, title, _)| title.clone()),
                 note: note.is_some(),
@@ -252,6 +271,8 @@ impl Voice {
                 stt_failures: 0,
                 stt_busy: 0,
                 finishing: None,
+                partial: String::new(),
+                loudest: 0,
                 failure: None,
                 reply: 0,
                 run: None,
@@ -346,7 +367,8 @@ impl Voice {
         }
 
         self.unwatch_escape();
-        let chat = session.chat.or_else(|| self.open_chat());
+        // A chat the server does not have yet would open as "not found".
+        let chat = session.known_chat().or_else(|| self.open_chat());
 
         if let Some(chat) = chat {
             self.thingy.set_session(Some(chat.to_string()));

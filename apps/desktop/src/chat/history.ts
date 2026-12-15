@@ -3,7 +3,7 @@ import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRev
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
-import { body, drawLatest, forgetChat, renderChat, scrollDown } from "./chat.ts";
+import { body, drawLatest, forgetChat, newChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
 import { watchRun } from "./runs.ts";
 import type { Asking } from "./approval-cards.ts";
@@ -14,7 +14,7 @@ import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
 import { replyActs } from "./rerun.ts";
 import { QUIET_TOOLS, toolLabel } from "./tools.ts";
-import { HISTORY_CHUNK, windowStart } from "./history-state.ts";
+import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody, Step } from "../ui/turn.ts";
@@ -46,7 +46,12 @@ export interface WebSource {
   title: string;
 }
 
-export async function openSession(id: string) {
+/// Chats the server answered "not found" for, such as one made here for a message that never
+/// reached it. They open as a new chat.
+export const GONE = new Set<string>();
+
+/// Opens chat `id`. False when the server does not have it, and a new chat opened instead.
+export async function openSession(id: string): Promise<boolean> {
   S.session = id;
   // A chat still answering keeps its body; anything else comes from the server.
   const running = live.get(id)?.run;
@@ -57,13 +62,13 @@ export async function openSession(id: string) {
     // renderChat put the kept body back where the reader left it.
     if (body()?.stuck !== false) scrollDown();
     invoke("open_session", { id }).catch(() => {});
-    return;
+    return true;
   }
 
   try {
     const turns = await invoke<HistoryTurn[]>("open_session", { id });
     // The user may have moved on, or started a run here, while it loaded.
-    if (S.session !== id || S.view !== "chat" || live.has(id)) return;
+    if (S.session !== id || S.view !== "chat" || live.has(id)) return true;
     drawHistory(id, turns);
     // The window's title line says when the chat started, known only now.
     changed();
@@ -71,8 +76,19 @@ export async function openSession(id: string) {
     const q = queued.get(id);
     if (q && !q.held) sendQueued(id);
     else watchRun(id);
+    return true;
   } catch (e) {
-    if (S.session === id && S.view === "chat") failed(newTurn(""), String(e));
+    const here = S.session === id && S.view === "chat";
+
+    if (chatGone(e)) {
+      GONE.add(id);
+      // An empty new chat, not a turn that "did not finish".
+      if (here) await newChat();
+      return false;
+    }
+
+    if (here) failed(newTurn(""), String(e));
+    return true;
   }
 }
 

@@ -11,6 +11,9 @@ pub(super) enum LiveEvent {
         phase: &'static str,
         /// What the user said so far this turn.
         words: String,
+        /// The words after `words` that may still change, while Option is
+        /// held: shown muted until they settle.
+        partial: String,
         /// Thingy's sentence on screen, and the one before it.
         line: Option<String>,
         prev: Option<String>,

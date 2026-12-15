@@ -40,6 +40,18 @@ impl Outcome {
     }
 }
 
+/// The chat to show for `chat`, gone to from `before`: `chat`, unless it is
+/// `fresh`, a chat made here whose run has not started, which the server
+/// does not have and would answer "not found" for.
+pub(super) fn known_chat(
+    chat: Option<Uuid>,
+    before: Option<Uuid>,
+    fresh: Option<Uuid>,
+) -> Option<Uuid> {
+    let known = |chat: Option<Uuid>| chat.filter(|c| Some(*c) != fresh);
+    known(chat).or_else(|| known(before))
+}
+
 /// The sentences of `text`, as the reader says them.
 fn sentences(text: &str) -> Vec<String> {
     let mut reading = Reading::default();
@@ -56,11 +68,16 @@ impl Voice {
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
             };
-            let chat = if new_chat {
-                Uuid::new_v4()
-            } else {
-                s.chat.unwrap_or_else(Uuid::new_v4)
+            let made = new_chat || s.chat.is_none();
+            let chat = match s.chat {
+                Some(chat) if !made => chat,
+                _ => Uuid::new_v4(),
             };
+
+            if made {
+                s.fresh = Some(chat);
+            }
+
             s.chat_before = s.chat;
             s.chat = Some(chat);
             s.title = None;
@@ -170,6 +187,7 @@ impl Voice {
             if !outcome.started && !outcome.ok() {
                 // Nothing reached the server: no chat to stay on.
                 s.chat = s.chat_before;
+                s.fresh = None;
             }
             if outcome.waits() {
                 s.resume.take()
@@ -258,6 +276,8 @@ impl Voice {
                 return;
             };
             s.run = Some(run.clone());
+            // The run started, so the server has the chat now.
+            s.fresh = None;
             s.chat
         };
 

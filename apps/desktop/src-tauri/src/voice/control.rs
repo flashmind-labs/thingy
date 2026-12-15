@@ -271,12 +271,18 @@ impl Voice {
             LiveEvent::View {
                 phase: Into::<&'static str>::into(s.live.phase()),
                 words: s.live.text(),
+                // Only a hold shows words that may still change.
+                partial: if s.live.phase() == Phase::Holding {
+                    s.partial.clone()
+                } else {
+                    String::new()
+                },
                 line: s.line.clone(),
                 prev: s.prev.clone(),
                 step: s.step.clone(),
                 speaking: s.playing.is_some(),
                 pause_sends,
-                session: s.chat.map(|c| c.to_string()),
+                session: s.known_chat().map(|c| c.to_string()),
                 title: s.title.clone(),
                 hold_only: s.live.hold_only(),
                 finishing: s.finishing.is_some(),
@@ -296,6 +302,7 @@ impl Voice {
                     return;
                 };
                 s.mic_level = chunk.level;
+                s.loudest = s.loudest.max(super::audio::peak(&chunk.pcm));
 
                 if let Some(stt) = s.stt.as_ref() {
                     // A full queue drops a stretch rather than falling behind.

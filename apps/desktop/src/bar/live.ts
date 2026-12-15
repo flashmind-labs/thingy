@@ -7,7 +7,7 @@ import { followAnswered, startRun } from "../chat/runs.ts";
 import { touch } from "../chat/chats.ts";
 import { $, entry, here, live, PANE, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
-import { openSession } from "../chat/history.ts";
+import { GONE, openSession } from "../chat/history.ts";
 import { notice } from "../chat/media.ts";
 import { forgetHeight } from "./size.ts";
 import { type HeldQuestion, waitingQuestion } from "./work.ts";
@@ -31,6 +31,8 @@ export interface LiveView {
   phase: string;
   /// What the user said so far this turn.
   words: string;
+  /// The words after `words` that may still change, while Option is held; empty otherwise.
+  partial: string;
   /// Thingy's sentence on screen, and the one before it.
   line: string | null;
   prev: string | null;
@@ -108,8 +110,10 @@ export function liveParts(v: LiveView) {
   const step = v.step ? `<span class="stepw"><span class="step"><span class="dspin"></span>${esc(v.step)}</span></span>` : "";
   const prev = (t: string | null | undefined) => t ? `<span class="prev">${esc(t)}</span>` : "";
   const idle = v.hold_only && !holding && !v.finishing ? "Hold Option to reply" : "Start talking…";
+  // Words still being heard show muted after the settled ones, until they settle.
+  const said = v.words || v.partial ? `${esc(v.words)}${v.partial ? `<span class="pt">${esc(v.partial)}</span>` : ""}` : `<span class="ph">${idle}</span>`;
   const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>'
-    : mode === "listen" ? `${prev(v.line)}${v.words ? esc(v.words) : `<span class="ph">${idle}</span>`}`
+    : mode === "listen" ? `${prev(v.line)}${said}`
     : mode === "think" ? (v.step ? `${prev(LV.sent)}${step}` : prev(LV.sent))
     : `${prev(v.prev ?? (v.phase === "thinking" ? LV.sent : ""))}${esc(v.line ?? "")}${v.phase === "thinking" ? step : ""}`;
   const hint = note ? "Tap Option to stop"
@@ -146,11 +150,13 @@ export function renderLive() {
 /// Shows chat `id` (null for a new one) with the dock in place of the field.
 /// The chat the bar already shows stays as it is.
 export function openLive(id: string | null) {
-  const same = S.view === "chat" && !!chatAsk.current && (S.session ?? null) === id;
-  LV.chat = id;
+  // A chat the server does not have opens as a new one, every time.
+  const chat = id && !GONE.has(id) ? id : null;
+  const same = S.view === "chat" && !!chatAsk.current && (S.session ?? null) === chat;
+  LV.chat = chat;
 
   if (!same) {
-    if (id) openSession(id);
+    if (chat) void openSession(chat).then(opened => { if (!opened && LV.on) openLive(null); });
     else { S.session = null; renderChat(); }
   }
 
@@ -304,7 +310,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
       LV.soon = null;
       LV.toast = "";
       // The bar, if Rust shows it next, opens on the chat live mode was in.
-      if (v.session) S.session = v.session;
+      if (v.session && !GONE.has(v.session)) S.session = v.session;
       // The chat takes the draft the next time it opens. A second draft for
       // the same chat joins the first instead of replacing it.
       const key = v.session ?? "", kept = VN.drafts.get(key);

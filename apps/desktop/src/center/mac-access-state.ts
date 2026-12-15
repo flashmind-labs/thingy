@@ -1,15 +1,18 @@
-// The guided setup for what the assistant needs to use this Mac: Accessibility, then Screen
-// Recording, each checked off as macOS grants it. No page behind it.
+// The guided setup for what Thingy needs on this Mac: Accessibility, Screen Recording, then the
+// Microphone for voice, each checked off as macOS grants it. No page behind it.
 
-export type Permission = "Accessibility" | "ScreenRecording";
+export type Permission = "Accessibility" | "ScreenRecording" | "Microphone";
 
 /// The steps in the order the sheet shows them.
-export const STEPS: readonly Permission[] = ["Accessibility", "ScreenRecording"];
+export const STEPS: readonly Permission[] = ["Accessibility", "ScreenRecording", "Microphone"];
 
-const NAMES: Record<Permission, string> = { Accessibility: "Accessibility", ScreenRecording: "Screen Recording" };
+const NAMES: Record<Permission, string> = { Accessibility: "Accessibility", ScreenRecording: "Screen Recording", Microphone: "Microphone" };
 
 /// Which permissions macOS has granted Thingy, as `desktop_permissions` answers.
-export interface Granted { Accessibility: boolean; ScreenRecording: boolean }
+export interface Granted { Accessibility: boolean; ScreenRecording: boolean; Microphone: boolean }
+
+/// Nothing granted, for a sheet opened before the first check.
+export const NONE: Granted = { Accessibility: false, ScreenRecording: false, Microphone: false };
 
 /// One step of the sheet: waiting for its Allow, waiting for the switch in System Settings
 /// after Allow, or done.
@@ -41,7 +44,8 @@ export function step(setup: Setup, event: SetupEvent): Setup {
   switch (event.kind) {
     case "needed":
       if (setup.kind === "open" || setup.dismissed || !event.missing.length) return setup;
-      return { kind: "open", granted: { Accessibility: !event.missing.includes("Accessibility"), ScreenRecording: !event.missing.includes("ScreenRecording") }, asked: [] };
+      // What is not named missing counts as granted until the sheet's first check.
+      return { kind: "open", granted: { Accessibility: !event.missing.includes("Accessibility"), ScreenRecording: !event.missing.includes("ScreenRecording"), Microphone: !event.missing.includes("Microphone") }, asked: [] };
     case "open":
       return setup.kind === "open" ? setup : { kind: "open", granted: event.granted, asked: [] };
     case "checked":
@@ -80,18 +84,19 @@ export function allGranted(granted: Granted): boolean {
 export function readPermissions(payload: unknown): Permission[] {
   if (!Array.isArray(payload)) return [];
   const known: Permission[] = [];
-  for (const item of payload) if ((item === "Accessibility" || item === "ScreenRecording") && !known.includes(item)) known.push(item);
+  for (const item of payload) if ((item === "Accessibility" || item === "ScreenRecording" || item === "Microphone") && !known.includes(item)) known.push(item);
   return known;
 }
 
-/// `payload`, the app's `{ accessibility, screen_recording }`, as what is granted; null when it
-/// is not that.
+/// `payload`, the app's `{ accessibility, screen_recording, microphone }`, as what is granted;
+/// null when it is not that.
 export function readGranted(payload: unknown): Granted | null {
   if (typeof payload !== "object" || payload === null) return null;
   const accessibility: unknown = Reflect.get(payload, "accessibility");
   const screen: unknown = Reflect.get(payload, "screen_recording");
-  if (typeof accessibility !== "boolean" || typeof screen !== "boolean") return null;
-  return { Accessibility: accessibility, ScreenRecording: screen };
+  const microphone: unknown = Reflect.get(payload, "microphone");
+  if (typeof accessibility !== "boolean" || typeof screen !== "boolean" || typeof microphone !== "boolean") return null;
+  return { Accessibility: accessibility, ScreenRecording: screen, Microphone: microphone };
 }
 
 /// The name System Settings gives `permission`.
