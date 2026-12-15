@@ -54,6 +54,14 @@ pub(crate) fn request(permission: Permission) {
     let _ = permission;
 }
 
+/// Asks the system for `permission` with its own prompt, opening nothing.
+pub(crate) fn prompt(permission: Permission) {
+    #[cfg(target_os = "macos")]
+    super::mac::prompt(permission);
+    #[cfg(not(target_os = "macos"))]
+    let _ = permission;
+}
+
 /// The permissions in `granted` that are not.
 pub(crate) fn missing(granted: Permissions) -> Vec<Permission> {
     let mut missing = Vec::new();

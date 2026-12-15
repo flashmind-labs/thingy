@@ -336,3 +336,20 @@ fn a_computer_that_is_not_a_mac_says_so() {
         Reply::Failed { missing: None, .. }
     ));
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn startup_asks_for_what_is_missing_once_a_launch() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    // Off a Mac nothing is granted, so both are missing.
+    desktop.ask_access();
+    desktop.ask_access();
+    assert_eq!(
+        overlay.seen(),
+        vec![
+            Seen::Missing(Permission::Accessibility),
+            Seen::Missing(Permission::ScreenRecording),
+        ]
+    );
+}

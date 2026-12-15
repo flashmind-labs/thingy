@@ -3,7 +3,7 @@
 
 use crate::{
     center::view_cache::ViewCache,
-    desktop::DesktopLink,
+    desktop::{ACCESS_EVENT, DesktopLink},
     error::{DesktopError, Result},
     platform::logfile,
     thingy::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
@@ -14,6 +14,7 @@ use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
+use thingy_proto::desktop::Permission;
 
 #[derive(Serialize)]
 pub struct Status {
@@ -108,8 +109,15 @@ pub fn set_use_mac(app: AppHandle, thingy: Service<'_>, enabled: bool) {
     if let Some(link) = app.try_state::<DesktopLink>() {
         if enabled {
             link.start();
-        } else {
-            link.stop();
+            return;
+        }
+
+        link.stop();
+        // Nothing is asked for while the assistant may not use the Mac.
+        let none: [Permission; 0] = [];
+
+        if let Err(e) = app.emit(ACCESS_EVENT, none) {
+            log::debug!("clearing the permission prompt: {e}");
         }
     }
 }

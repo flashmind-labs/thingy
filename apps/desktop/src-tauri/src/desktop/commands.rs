@@ -1,7 +1,10 @@
 //! The overlay's and the main window's commands for the desktop link.
 
 use super::{Desktop, hands, overlay::ScreenOverlay};
-use crate::error::{DesktopError, Result};
+use crate::{
+    error::{DesktopError, Result},
+    thingy::Service,
+};
 use std::sync::Arc;
 use tauri::{State, Wry};
 use thingy_proto::desktop::Permission;
@@ -23,9 +26,13 @@ pub(crate) fn desktop_work(screen: Screen<'_>) -> Option<String> {
 }
 
 /// The permissions the assistant needed on this Mac and still does not
-/// have, for the main window to ask for.
+/// have, for the main window to ask for; none while it may not use the Mac.
 #[tauri::command]
-pub(crate) fn desktop_access(screen: Screen<'_>) -> Vec<Permission> {
+pub(crate) fn desktop_access(screen: Screen<'_>, thingy: Service<'_>) -> Vec<Permission> {
+    if !thingy.use_mac() {
+        return Vec::new();
+    }
+
     screen.needed()
 }
 

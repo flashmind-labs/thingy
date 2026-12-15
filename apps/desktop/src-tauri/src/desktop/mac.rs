@@ -315,11 +315,25 @@ pub(crate) fn permissions() -> Permissions {
 /// Asks macOS for `permission` and opens its page in System Settings, where
 /// the user turns Thingy on.
 pub(crate) fn request(permission: Permission) {
+    prompt(permission);
     let pane = match permission {
+        Permission::ScreenRecording => "Privacy_ScreenCapture",
+        Permission::Accessibility => "Privacy_Accessibility",
+    };
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+
+    if let Err(e) = Command::new("open").arg(url).status() {
+        log::warn!("opening System Settings: {e}");
+    }
+}
+
+/// Asks macOS for `permission` with its own prompt, which also adds Thingy
+/// to the permission's list in System Settings. macOS shows each prompt
+/// only so often, whatever the app asks.
+pub(crate) fn prompt(permission: Permission) {
+    match permission {
         Permission::ScreenRecording => {
-            // Adds Thingy to the list; macOS shows its own prompt once.
             CGRequestScreenCaptureAccess();
-            "Privacy_ScreenCapture"
         }
         Permission::Accessibility => {
             let prompt = CFDictionary::from_slices(
@@ -329,13 +343,7 @@ pub(crate) fn request(permission: Permission) {
             );
             // SAFETY: the options dictionary maps the prompt key to a boolean.
             unsafe { AXIsProcessTrustedWithOptions(Some(prompt.as_opaque())) };
-            "Privacy_Accessibility"
         }
-    };
-    let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
-
-    if let Err(e) = Command::new("open").arg(url).status() {
-        log::warn!("opening System Settings: {e}");
     }
 }
 

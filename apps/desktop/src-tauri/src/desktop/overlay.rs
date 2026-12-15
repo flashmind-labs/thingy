@@ -26,7 +26,7 @@ pub(crate) const TITLE: &str = "Thingy at work";
 /// What the overlay's pages follow (`Work`).
 const WORK_EVENT: &str = "desktop-work";
 /// The permissions a session found missing, for the main window.
-const ACCESS_EVENT: &str = "desktop-access";
+pub(crate) const ACCESS_EVENT: &str = "desktop-access";
 const STRIP_WIDTH: f64 = 520.0;
 const STRIP_HEIGHT: f64 = 64.0;
 /// Space between the menu bar and the strip.

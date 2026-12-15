@@ -45,10 +45,15 @@ impl DesktopLink {
     pub(crate) fn start(&self) {
         let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
 
-        if task.is_none() {
-            let follow = follow(self.thingy.clone(), self.desktop.clone());
-            *task = Some(tauri::async_runtime::spawn(follow));
+        if task.is_some() {
+            return;
         }
+
+        let follow = follow(self.thingy.clone(), self.desktop.clone());
+        *task = Some(tauri::async_runtime::spawn(follow));
+        // The first start of a launch asks for the permissions it lacks.
+        let desktop = self.desktop.clone();
+        tauri::async_runtime::spawn_blocking(move || desktop.ask_access());
     }
 
     /// Closes the link and hides the overlay of any session it served.

@@ -6,7 +6,7 @@
 use super::hands::{self, Handled, Hands, Spot};
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use thingy_proto::desktop::{Permission, Reply, Request, read_frame, write_frame};
 use tokio::{
@@ -41,6 +41,8 @@ pub(crate) struct Desktop {
     /// latest press is over.
     stops: watch::Sender<u64>,
     sessions: AtomicU64,
+    /// Whether `ask_access` asked already in this launch.
+    asked: AtomicBool,
 }
 
 impl Desktop {
@@ -58,6 +60,7 @@ impl Desktop {
             hands: Box::new(hands),
             stops: watch::Sender::new(0),
             sessions: AtomicU64::new(0),
+            asked: AtomicBool::new(false),
         })
     }
 
@@ -65,6 +68,20 @@ impl Desktop {
     pub(crate) fn stop(&self) {
         self.stops.send_modify(|stops| *stops += 1);
         self.overlay.stopped();
+    }
+
+    /// Asks the system for each permission the assistant needs and does not
+    /// have, and shows the main window's prompt for them. Only the first
+    /// call of a launch asks; the rest do nothing. Blocks.
+    pub(crate) fn ask_access(&self) {
+        if self.asked.swap(true, Ordering::Relaxed) {
+            return;
+        }
+
+        for permission in hands::missing(hands::permissions()) {
+            hands::prompt(permission);
+            self.overlay.missing(permission);
+        }
     }
 
     fn stops(&self) -> u64 {
