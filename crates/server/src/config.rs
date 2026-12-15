@@ -195,6 +195,28 @@ impl Config {
         )))
     }
 
+    /// Settings from the environment, over the file's: `THINGY_SECRET_KEY`
+    /// is the key file's path, and `THINGY_INSTANCE=true` turns on instance
+    /// mode with no owner yet. They let one shared config serve many
+    /// servers, each with its own key.
+    pub fn with_env(mut self, var: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        if let Some(path) = var("THINGY_SECRET_KEY").filter(|path| !path.is_empty()) {
+            self.secret_key = Some(PathBuf::from(path));
+        }
+
+        match var("THINGY_INSTANCE").as_deref() {
+            None | Some("") | Some("false") => {}
+            Some("true") => {
+                if self.instance.is_none() {
+                    self.instance = Some(InstanceConfig::default());
+                }
+            }
+            Some(other) => anyhow::bail!("THINGY_INSTANCE is {other:?}: set it to true or false"),
+        }
+
+        Ok(self)
+    }
+
     pub fn database_url(&self) -> Result<SecretString> {
         if let Some(url) = &self.database_url {
             return Ok(url.clone());

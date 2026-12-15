@@ -36,6 +36,21 @@ pub struct InstanceConfig {
     pub local_node: Option<PathBuf>,
 }
 
+impl Default for InstanceConfig {
+    /// An instance with no owner yet and the default name.
+    fn default() -> Self {
+        Self {
+            owner: None,
+            name: default_name(),
+            events: on(),
+            background: on(),
+            nodes: on(),
+            agents: on(),
+            local_node: None,
+        }
+    }
+}
+
 fn on() -> bool {
     true
 }

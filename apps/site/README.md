@@ -54,10 +54,12 @@ THINGY_SERVER_IMAGE=thingy-server:local node host/runner.ts
    CF_ACCESS_CLIENT_ID=... CF_ACCESS_CLIENT_SECRET=... node host/runner.ts
    ```
 
-`THINGY_RUNNER_HOME` holds `server.toml` and a folder per assistant with its
-config, which carries the model key: keep it readable by the runner's user
-only. Deleting an assistant on the website erases its containers, volumes and
-folder.
+`THINGY_RUNNER_HOME` holds `server.toml`, the only file with keys, and a
+folder per assistant. Every assistant reads that one file, mounted read-only;
+the runner keeps the folder readable by its user only. After editing it,
+restart every assistant with `node host/runner.ts restart`, under the same
+environment as the runner. Deleting an assistant on the website erases its
+containers, volumes and folder.
 
 ## Check
 

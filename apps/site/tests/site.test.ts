@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { allowed, base64url, caller, type Caller, type KeyFetcher } from "../src/access.ts";
 import { answer, type Settings } from "../src/site.ts";
 import { open } from "../scripts/sqlite.ts";
-import { config, endpoint, work } from "../host/runner.ts";
+import { check, endpoint, work } from "../host/runner.ts";
 
 const TEAM = "example.cloudflareaccess.com", AUD = "aud-example";
 const SITE = "https://thingy.example.com";
@@ -162,12 +162,12 @@ test("the runner takes only well-formed work", () => {
   assert.deepEqual(work(null), { start: [], remove: [] });
 });
 
-test("an assistant's config has one owner and keeps its key in its volume", () => {
-  const made = config('model = "example:model"\n\n[watchers]\nquiet_minutes = 30\n');
-  assert.equal(made, `secret_key = "/data/iroh-key"\nmodel = "example:model"\n\n[watchers]\nquiet_minutes = 30\n\n[instance]\n`);
+test("the shared config leaves each assistant's key, database and owner to it", () => {
+  check('model = "example:model"\n\n[watchers]\nquiet_minutes = 30\n');
 
-  assert.throws(() => config('secret_key = "elsewhere"\n'));
-  assert.throws(() => config("model = 1\n[instance]\n"));
+  assert.throws(() => check('secret_key = "elsewhere"\n'));
+  assert.throws(() => check('database_url = "postgres://x"\n'));
+  assert.throws(() => check("model = 1\n[instance]\n"));
 });
 
 test("the server's address is read from its link code", () => {

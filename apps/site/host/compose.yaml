@@ -1,6 +1,7 @@
 # One assistant: a thingy-server and its Postgres. The runner starts it as its
-# own project, next to the config.toml and .env it wrote. Nothing is
-# published: the owner's app reaches the server over iroh.
+# own project, next to the .env it wrote, on the server.toml every assistant
+# shares (THINGY_CONFIG). Nothing is published: the owner's app reaches the
+# server over iroh.
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -24,6 +25,9 @@ services:
     command: ["/data/config.toml"]
     environment:
       DATABASE_URL: postgres://thingy:${POSTGRES_PASSWORD}@postgres:5432/thingy
+      # Its own key, in its volume, and a single owner: the first app that connects.
+      THINGY_SECRET_KEY: /data/iroh-key
+      THINGY_INSTANCE: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,7 +35,7 @@ services:
       # The iroh key, logs and whatever else the server keeps.
       - data:/data
       # In /data because the server puts its admin socket next to its config.
-      - ./config.toml:/data/config.toml:ro
+      - ${THINGY_CONFIG:?Set THINGY_CONFIG}:/data/config.toml:ro
     mem_limit: 2g
     # A stopping server lets running turns finish for 40s.
     stop_grace_period: 60s

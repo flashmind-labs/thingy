@@ -285,7 +285,9 @@ async fn stop_signal() -> Result<()> {
 
 fn read_config(path: &str) -> Result<Config> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-    let config: Config = toml::from_str(&text).with_context(|| format!("reading {path}"))?;
+    let config = toml::from_str::<Config>(&text)
+        .with_context(|| format!("reading {path}"))?
+        .with_env(|name| env::var(name).ok())?;
     anyhow::ensure!(
         config.instance.is_none() || config.login.is_none(),
         "{path} sets both instance and login: a single-user server has no hosted sign-in"

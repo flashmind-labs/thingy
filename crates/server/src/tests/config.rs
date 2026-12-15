@@ -100,3 +100,58 @@ fn iroh_is_on_unless_the_config_turns_it_off() {
     assert!(!config.iroh);
     assert_eq!(config.port, Some(4433));
 }
+
+fn env_of<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_owned())
+    }
+}
+
+#[test]
+fn the_environment_sets_the_key_path_and_instance_mode_over_the_file() {
+    let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
+    let shared: Config = toml::from_str(model).expect("a shared config loads");
+    let config = shared
+        .with_env(env_of(&[
+            ("THINGY_SECRET_KEY", "/data/iroh-key"),
+            ("THINGY_INSTANCE", "true"),
+        ]))
+        .expect("the environment applies");
+    assert_eq!(config.secret_key, Some(PathBuf::from("/data/iroh-key")));
+    let instance = config.instance.expect("instance mode");
+    assert_eq!(instance.owner, None);
+    assert_eq!(instance.name, "Thingy");
+
+    let file: Config = toml::from_str(&format!(
+        "secret_key = \"/elsewhere\"\n{model}\n[instance]\nname = \"Mine\""
+    ))
+    .expect("a full config loads");
+    let config = file
+        .with_env(env_of(&[
+            ("THINGY_SECRET_KEY", "/data/iroh-key"),
+            ("THINGY_INSTANCE", "true"),
+        ]))
+        .expect("the environment applies");
+    assert_eq!(config.secret_key, Some(PathBuf::from("/data/iroh-key")));
+    assert_eq!(config.instance.expect("instance mode").name, "Mine");
+}
+
+#[test]
+fn without_the_environment_the_file_stands() {
+    let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
+    let file: Config =
+        toml::from_str(&format!("secret_key = \"/key\"\n{model}")).expect("a config loads");
+    let config = file
+        .with_env(env_of(&[("THINGY_INSTANCE", "false")]))
+        .expect("nothing to apply");
+    assert_eq!(config.secret_key, Some(PathBuf::from("/key")));
+    assert!(config.instance.is_none());
+
+    let file: Config = toml::from_str(model).expect("a config loads");
+    assert!(
+        file.with_env(env_of(&[("THINGY_INSTANCE", "yes")]))
+            .is_err()
+    );
+}

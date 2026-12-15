@@ -7,11 +7,13 @@
 //   THINGY_SITE=https://thingy.example.com THINGY_RUNNER_HOME=/srv/thingy \
 //   THINGY_SERVER_IMAGE=thingy-server:1 node host/runner.ts
 //
-// THINGY_RUNNER_HOME holds server.toml, the config every assistant starts
-// from (the model and its key), and gets a folder per assistant.
+// THINGY_RUNNER_HOME holds server.toml, the one config every assistant
+// reads (the model and the keys), and gets a folder per assistant. After
+// editing server.toml, `node host/runner.ts restart` with the same
+// environment restarts every assistant on it.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -23,7 +25,7 @@ const ID = /^[0-9a-f]{16}$/;
 const POLL_MS = 5_000;
 /// How long a started server has to stay up before it counts as running.
 const SETTLE_MS = 10_000;
-/// Keys the runner sets itself: a template that has them would fight it.
+/// Keys each assistant gets from its compose file: a shared config that has them would fight it.
 const OWN_KEYS = /^\s*(secret_key|database_url)\s*=|^\s*\[(instance|login)\]/m;
 
 export interface Start {
@@ -47,12 +49,10 @@ export function work(body: unknown): { start: Start[]; remove: string[] } {
   return { start, remove };
 }
 
-/// An assistant's config: the template, the key file in its volume, and a
-/// single owner, the first app that connects.
-export function config(template: string): string {
-  if (OWN_KEYS.test(template)) throw new Error("server.toml must not set secret_key, database_url, [instance] or [login]");
-
-  return `secret_key = "/data/iroh-key"\n${template.trimEnd()}\n\n[instance]\n`;
+/// Refuses a shared config that sets what each assistant sets for itself:
+/// its key file, its database and its single owner.
+export function check(shared: string): void {
+  if (OWN_KEYS.test(shared)) throw new Error("server.toml must not set secret_key, database_url, [instance] or [login]");
 }
 
 /// The server's endpoint id, from what `thingy-server link` prints.
@@ -71,9 +71,23 @@ function compose(host: Host, id: string, ...args: string[]) {
   const folder = join(host.home, "assistants", id);
 
   return run("docker", ["compose", "-p", `thingy-${id}`, "--project-directory", folder, "-f", join(folder, "compose.yaml"), ...args], {
-    env: { ...process.env, THINGY_SERVER_IMAGE: host.image },
+    env: { ...process.env, THINGY_SERVER_IMAGE: host.image, THINGY_CONFIG: join(host.home, "server.toml") },
     maxBuffer: 4 * 1024 * 1024,
   });
+}
+
+/// Checks server.toml and lets the servers read it.
+async function share(host: Host): Promise<void> {
+  const path = join(host.home, "server.toml");
+  check(await readFile(path, "utf8"));
+  // The server inside runs as another user and has to read the config; the
+  // folder around it is this user's alone.
+  await chmod(host.home, 0o700);
+  await chmod(path, 0o644);
+}
+
+async function place(folder: string): Promise<void> {
+  await copyFile(fileURLToPath(new URL("compose.yaml", import.meta.url)), join(folder, "compose.yaml"));
 }
 
 /// Starts `wanted` and returns its address. Safe to run again for the same id.
@@ -81,12 +95,8 @@ async function start(host: Host, wanted: Start): Promise<string> {
   const folder = join(host.home, "assistants", wanted.id);
   await mkdir(folder, { recursive: true, mode: 0o700 });
 
-  const template = await readFile(join(host.home, "server.toml"), "utf8");
-  // The server inside runs as another user and has to read its config; the
-  // folder around it is this user's alone.
-  await writeFile(join(folder, "config.toml"), config(template), { mode: 0o644 });
-  await chmod(join(folder, "config.toml"), 0o644);
-  await copyFile(fileURLToPath(new URL("compose.yaml", import.meta.url)), join(folder, "compose.yaml"));
+  await share(host);
+  await place(folder);
   await writeFile(join(folder, ".env"), `POSTGRES_PASSWORD=${randomBytes(24).toString("hex")}\n`, { mode: 0o600, flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
     if (e.code !== "EEXIST") throw e;
   });
@@ -103,6 +113,21 @@ async function start(host: Host, wanted: Start): Promise<string> {
   if (stdout.trim() !== "running 0") throw new Error("the server did not stay up");
 
   return `iroh:${id}`;
+}
+
+/// Recreates every assistant's server, so each reads server.toml again. A
+/// plain restart could keep a file the editor replaced; the key stays in the
+/// volume, so the addresses do not change.
+async function restart(host: Host): Promise<void> {
+  await share(host);
+  const folder = join(host.home, "assistants");
+  const ids = (await readdir(folder).catch(() => [])).filter(id => ID.test(id));
+
+  for (const id of ids) {
+    await place(join(folder, id));
+    await compose(host, id, "up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "120", "server");
+    console.log(`restarted ${id}`);
+  }
 }
 
 async function erase(host: Host, id: string): Promise<void> {
@@ -151,7 +176,7 @@ function need(name: string): string {
   return value;
 }
 
-async function main(): Promise<void> {
+async function main(mode: string | undefined): Promise<void> {
   const client = process.env.CF_ACCESS_CLIENT_ID, secret = process.env.CF_ACCESS_CLIENT_SECRET;
   const host: Host = {
     site: need("THINGY_SITE").replace(/\/+$/, ""),
@@ -159,6 +184,9 @@ async function main(): Promise<void> {
     image: need("THINGY_SERVER_IMAGE"),
     headers: client && secret ? { "CF-Access-Client-Id": client, "CF-Access-Client-Secret": secret } : {},
   };
+
+  if (mode === "restart") return restart(host);
+  if (mode !== undefined) throw new Error(`unknown mode ${mode}: run with no argument, or restart`);
 
   let stopping = false;
   const stop = new AbortController();
@@ -177,4 +205,4 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv[2]);
