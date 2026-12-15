@@ -329,3 +329,33 @@ fn words_follow_with_a_space() {
     assert_eq!(heard.commit(""), None);
     assert_eq!(heard.settled, "One");
 }
+
+#[tokio::test]
+async fn a_message_of_a_kind_not_known_is_skipped() {
+    let (base, _) = fake(vec![
+        say(
+            1,
+            json!({"message_type": "partial_transcript", "text": "hi"}),
+        ),
+        say(1, json!({"message_type": "turn_ended"})),
+        say(
+            2,
+            json!({"message_type": "committed_transcript", "text": "Hi."}),
+        ),
+    ])
+    .await;
+    let session = stt(base).open().await.expect("opens");
+    session.audio.send(vec![1; 640]).await.expect("takes audio");
+    drop(session.audio);
+    let heard = words(&all(session.heard).await);
+    assert_eq!(heard.last(), Some(&Heard::Done("Hi.".into())));
+}
+
+#[test]
+fn what_elevenlabs_sent_is_counted() {
+    let mut heard = Transcript::default();
+    heard.partial("one");
+    heard.partial("one two");
+    heard.commit("One two.");
+    assert_eq!((heard.partials, heard.commits), (2, 1));
+}

@@ -47,3 +47,17 @@ async fn a_client_that_goes_quiet_is_cut_off() {
     let refused = relay(session, &mut Stalled, &Said::default(), Duration::ZERO).await;
     assert!(matches!(refused, Err(ApiError::BadRequest { .. })));
 }
+
+#[test]
+fn a_click_in_silence_is_not_loud_but_speech_is() {
+    let samples =
+        |values: &[i16]| -> Vec<[u8; 2]> { values.iter().map(|v| v.to_le_bytes()).collect() };
+    let mut click = vec![0i16; 2730];
+    click[0] = 7168;
+    assert!(rms(&samples(&click)) < LOUD_RMS);
+    let speech: Vec<i16> = (0..2730)
+        .map(|i| if i % 2 == 0 { 3000 } else { -3000 })
+        .collect();
+    assert!(rms(&samples(&speech)) >= LOUD_RMS);
+    assert_eq!(rms(&[]), 0.0);
+}

@@ -223,7 +223,10 @@ fn decode(text: &str) -> Incoming {
                 kind: wire.message_type,
                 error,
             },
-            None => Incoming::Other,
+            None => {
+                log::info!("live transcription: a {} message", wire.message_type);
+                Incoming::Other
+            }
         },
     }
 }
@@ -246,6 +249,10 @@ fn after(settled: &str, text: &str) -> String {
 struct Transcript {
     settled: String,
     partial: String,
+    /// How many words that may still change, and settled stretches,
+    /// ElevenLabs sent, for the log.
+    partials: u32,
+    commits: u32,
 }
 
 impl Transcript {
@@ -258,6 +265,7 @@ impl Transcript {
     /// Settles `text`; a `Delta` drops the words that may still change, and
     /// with nothing to settle an empty `Partial` does.
     fn commit(&mut self, text: &str) -> Option<Heard> {
+        self.commits += 1;
         let had_partial = !self.partial.is_empty();
         self.partial.clear();
         let words = after(&self.settled, text);
@@ -271,6 +279,7 @@ impl Transcript {
     }
 
     fn partial(&mut self, text: &str) -> Option<Heard> {
+        self.partials += 1;
         let words = after(&self.settled, text);
 
         if words == self.partial {
@@ -300,6 +309,11 @@ async fn pump(
 ) {
     let mut heard = Transcript::default();
     let end = run(chunks, &mut socket, &said, &mut heard).await;
+    log::info!(
+        "live transcription: ElevenLabs sent {} partial and {} committed transcripts",
+        heard.partials,
+        heard.commits
+    );
 
     match end {
         End::Done => {
@@ -414,6 +428,7 @@ async fn run(
                                 "commit_throttled" | "insufficient_audio_activity"
                             ) =>
                     {
+                        log::info!("live transcription: {kind} once the audio ended");
                         return End::Done;
                     }
                     Incoming::Failed { kind, error } => {

@@ -21,6 +21,9 @@ const FINISH_WAIT: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(30);
 /// The longest a live transcription runs.
 const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
+/// The RMS level of a chunk that holds sound, such as speech, rather than
+/// a quiet room: about -30 dBFS.
+const LOUD_RMS: f64 = 1000.0;
 
 pub(super) async fn transcribe(
     cx: Cx,
@@ -124,8 +127,10 @@ pub(super) async fn relay(
     let Session { audio, mut heard } = session;
     let mut audio = Some(audio);
     let mut total = 0usize;
-    // The loudest sample, to tell silence from speech nobody understood.
+    // The loudest sample, and how much audio held sound, to tell silence
+    // or a lone click from speech nobody understood.
     let mut peak = 0u16;
+    let mut loud = 0usize;
 
     loop {
         let event = match audio.as_ref() {
@@ -138,12 +143,15 @@ pub(super) async fn relay(
                     match chunk? {
                         Some(chunk) => {
                             total += chunk.len();
-                            peak = chunk
-                                .as_chunks::<2>()
-                                .0
+                            let samples = chunk.as_chunks::<2>().0;
+                            peak = samples
                                 .iter()
                                 .map(|s| i16::from_le_bytes(*s).unsigned_abs())
                                 .fold(peak, u16::max);
+
+                            if rms(samples) >= LOUD_RMS {
+                                loud += chunk.len();
+                            }
                             if total > MAX_TRANSCRIBE_BYTES {
                                 return Err(ApiError::bad_request("too much audio"));
                             }
@@ -172,7 +180,7 @@ pub(super) async fn relay(
         match event {
             Some(Ok(Heard::Done(text))) => {
                 log::info!(
-                    "live transcription done: {total} bytes of audio, peak {peak}, {} chars heard",
+                    "live transcription done: {total} bytes of audio, {loud} of them loud, peak {peak}, {} chars heard",
                     text.chars().count()
                 );
                 words.say(Heard::Done(text)).await?;
@@ -189,6 +197,19 @@ pub(super) async fn relay(
             }
         }
     }
+}
+
+/// The RMS level of 16-bit little-endian samples.
+fn rms(samples: &[[u8; 2]]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+
+    let sum: f64 = samples
+        .iter()
+        .map(|s| f64::from(i16::from_le_bytes(*s)).powi(2))
+        .sum();
+    (sum / samples.len() as f64).sqrt()
 }
 
 #[cfg(test)]
