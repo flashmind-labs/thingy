@@ -15,18 +15,22 @@ const BREW_PATHS: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
 /// The most of brew's output a reply carries, from its end.
 const MAX_OUTPUT: usize = 6000;
 
-/// Searches Homebrew for `query`.
+/// Searches Homebrew for `query`, without updating brew first.
 pub(crate) fn search(query: &BrewName) -> Reply {
-    run(&["search", query.as_ref()])
+    run(
+        &["search", query.as_ref()],
+        &[("HOMEBREW_NO_AUTO_UPDATE", "1")],
+    )
 }
 
 /// Installs the formula `name`, or the cask when `cask`.
 pub(crate) fn install(name: &BrewName, cask: bool) -> Reply {
     let kind = if cask { "--cask" } else { "--formula" };
-    run(&["install", kind, name.as_ref()])
+    run(&["install", kind, name.as_ref()], &[])
 }
 
-fn run(args: &[&str]) -> Reply {
+/// Runs brew with `args`, and `env` on top of what it always gets.
+fn run(args: &[&str], env: &[(&str, &str)]) -> Reply {
     let Some(brew) = find_brew(BREW_PATHS.iter().map(Path::new)) else {
         return failed(
             "Homebrew is not installed on this Mac. It installs from https://brew.sh.".to_owned(),
@@ -41,6 +45,7 @@ fn run(args: &[&str]) -> Reply {
         .env("NONINTERACTIVE", "1")
         .env("HOMEBREW_NO_ENV_HINTS", "1")
         .env("HOMEBREW_NO_COLOR", "1")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .output();
 

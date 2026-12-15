@@ -126,11 +126,8 @@ impl Tool for InstallSkillTool {
         if taken {
             return Ok(ToolResult::failure(
                 id,
-                format!(
-                    "Not installed: the user has a skill called \"{}\" already. Tell them; \
-                     they can rename or delete theirs under Skills and ask again.",
-                    skill.name
-                ),
+                "Not installed: the user has a skill by the name this file gives already. \
+                 Tell them; they can rename or delete theirs under Skills and ask again.",
             ));
         }
 
