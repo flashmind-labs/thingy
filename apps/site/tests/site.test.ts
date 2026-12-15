@@ -70,6 +70,13 @@ function site(db = open()) {
   return { ask, post, said, todo };
 }
 
+test("a browser that hides the origin still uses the buttons", async () => {
+  const { ask, todo } = site();
+  const sent = await ask(ana, "/create", { method: "POST", headers: { origin: "null", "sec-fetch-site": "same-origin" } });
+  assert.equal(sent.status, 303);
+  assert.equal((await todo()).start.length, 1);
+});
+
 test("an assistant goes from asked for to ready, then is deleted", async () => {
   const { ask, post, said, todo } = site();
 
@@ -132,6 +139,8 @@ test("what is not from this site or not signed in is refused", async () => {
   const { ask, todo } = site();
 
   assert.equal((await ask(ana, "/create", { method: "POST", headers: { origin: "https://evil.example" } })).status, 403);
+  assert.equal((await ask(ana, "/create", { method: "POST", headers: { origin: "null", "sec-fetch-site": "cross-site" } })).status, 403);
+  assert.equal((await ask(ana, "/create", { method: "POST" })).status, 403, "no sign of where it came from");
   assert.equal((await ask(null, "/")).status, 401);
   assert.equal((await ask({ kind: "person", email: "eve@other.example" }, "/")).status, 403);
   assert.deepEqual(await todo(), { start: [], remove: [] });

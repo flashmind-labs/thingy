@@ -24,7 +24,7 @@ function html(body: string, status = 200): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
+      "referrer-policy": "same-origin",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -38,6 +38,15 @@ function json(body: unknown, status = 200): Response {
 
 function home(): Response {
   return new Response(null, { status: 303, headers: { location: "/", "cache-control": "no-store" } });
+}
+
+/// Whether a form came from this site's own pages. Browsers say so in
+/// Sec-Fetch-Site; older ones only send Origin.
+function sameSite(request: Request, url: URL): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+
+  return request.headers.get("origin") === url.origin;
 }
 
 export async function answer(request: Request, db: Db, settings: Settings, identify: Identify): Promise<Response> {
@@ -75,7 +84,7 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
   if (request.method !== "POST") return html(refused("Not found", "There is nothing at this address."), 404);
 
   // The buttons are on this site: a form posted from anywhere else is refused.
-  if (request.headers.get("origin") !== url.origin) return html(refused("Not allowed", "Open this page again and use its buttons."), 403);
+  if (!sameSite(request, url)) return html(refused("Not allowed", "Open this page again and use its buttons."), 403);
 
   const now = Math.floor(Date.now() / 1000);
 
