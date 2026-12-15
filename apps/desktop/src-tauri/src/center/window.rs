@@ -21,8 +21,8 @@ pub const LABEL: &str = "center";
 const MIN_WIDTH: f64 = 720.0;
 const MIN_HEIGHT: f64 = 520.0;
 /// The size the window opens at, on a screen with room for it.
-const OPEN_WIDTH: f64 = 960.0;
-const OPEN_HEIGHT: f64 = 720.0;
+const OPEN_WIDTH: f64 = 1200.0;
+const OPEN_HEIGHT: f64 = 800.0;
 /// Most of the screen the window opens at, on a small one.
 const SHARE: f64 = 0.9;
 /// Told to a command center page when its window hides, minimizes, is

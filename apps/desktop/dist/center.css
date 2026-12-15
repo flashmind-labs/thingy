@@ -1106,6 +1106,6 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-top h2 { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px; color: var(--fg) }
 :root[data-detail="simple"] .nt-bell { width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm) }
 /* The assistant tried to use this Mac and a permission it needs is off. */
-.macaccess { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 40px);
-  padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--elev); border: 1px solid var(--border-hi); box-shadow: 0 8px 22px color-mix(in srgb, var(--shade) 45%, transparent); font-size: 13px; color: var(--fg) }
-.macaccess-t { flex: 1; min-width: 0 }
+.macaccess { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: min(460px, calc(100vw - 40px));
+  padding: 12px; border-radius: var(--radius); background: var(--elev); border: 1px solid var(--border-hi); box-shadow: 0 8px 22px color-mix(in srgb, var(--shade) 45%, transparent); font-size: 13px; color: var(--fg) }
+.macaccess-t { flex: 1 1 100%; min-width: 0; text-wrap: pretty }
