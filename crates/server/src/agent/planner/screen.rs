@@ -476,8 +476,10 @@ fn guess(action: Action, before: Option<&ScreenUpdate>) -> String {
             ),
             None => "Return may not have reached a field; check what has focus".to_owned(),
         },
+        // Opening what is already in front changes nothing: opening it
+        // again would not either.
         Action::Open => {
-            "it may still be starting; look again, or open it again by its full name or address"
+            "it may already be in front, or still starting; look again rather than open it again"
                 .to_owned()
         }
         Action::Click => {
