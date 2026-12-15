@@ -1641,6 +1641,25 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 /* Nothing typed: the button waits, dimmed. */
 .dinput textarea:placeholder-shown ~ .dsend { opacity: .4 }
+/* The mic button: press to dictate, again to stop. Listening it turns coral, wears a ring that
+   swells with the voice (--level, 0 to 1) and its mic wobbles. */
+.dmic { --level: 0; flex: none; position: relative; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--muted);
+  display: grid; place-items: center; cursor: pointer; transition: transform .2s var(--glide, ease-out), background-color .2s var(--glide, ease-out), color .2s var(--glide, ease-out) }
+.dmic:hover { color: var(--fg); border-color: var(--border-hi); transform: rotate(-8deg) scale(1.05) }
+.dmic:active { transform: scale(.94) }
+.dmic:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dmic::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--hot); opacity: 0; pointer-events: none;
+  transform: scale(calc(1 + var(--level) * .35)); transition: transform .1s linear, opacity .2s }
+.dmic[data-phase="starting"]::after { opacity: .6; border-style: dashed; animation: dmicspin 1.2s linear infinite }
+.dmic[data-phase="listening"] { background: var(--hot); border-color: var(--hot); color: var(--ink) }
+.dmic[data-phase="listening"] svg { animation: dmicwobble 1.6s ease-in-out infinite }
+.dmic[data-phase="listening"]::after { opacity: 1 }
+.dmic[data-phase="stopping"] { opacity: .6; cursor: progress }
+.dmicerr { position: absolute; left: 16px; right: 16px; bottom: calc(100% + 8px); padding: 8px 12px; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--err);
+  color: var(--fg); font-size: 14px; line-height: 20px; text-align: center; animation: dpop .3s var(--glide, ease-out) both }
+@keyframes dmicwobble { 0%, 100% { transform: rotate(0) } 25% { transform: rotate(-6deg) } 75% { transform: rotate(6deg) } }
+@keyframes dmicspin { to { transform: rotate(1turn) } }
+.dbar:not([data-mode="window"]) :is(.dmic, .dmicerr) { display: none }
 /* A new chat's greeting fills the page until the first message. The quick bar has no room for it. */
 .dwelcome { order: 0; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center }
 .dwelcome .davatar { width: 96px; height: 96px; margin-bottom: 24px; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent), 0 0 0 16px color-mix(in srgb, var(--accent) 6%, transparent) }

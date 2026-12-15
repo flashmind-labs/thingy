@@ -59,6 +59,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
+        .manage(Arc::new(chat::dictation::Dictations::default()))
         .setup(|app| Ok(setup(app)?))
         .on_page_load(|webview, _| bar::zoom::on_load(webview))
         .on_window_event(|window, event| match event {
@@ -173,6 +174,9 @@ pub fn run() {
             chat::groups::pin_group,
             chat::groups::send_to_group,
             chat::groups::share_group_apps,
+            chat::dictation::dictation_cancel,
+            chat::dictation::dictation_start,
+            chat::dictation::dictation_stop,
             chat::sessions::active_run,
             chat::sessions::active_runs,
             chat::sessions::cancel_run,

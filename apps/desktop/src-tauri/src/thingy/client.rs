@@ -20,9 +20,9 @@ use std::{
     time::Duration,
 };
 use thingy_proto::{
-    ApiError, AppEvent, Call, Duplex, GetFile, ListChats, ListDevices, ListSessions, Notice,
-    Platform, RemoveDevice, SearchChats, SearchSessions, Session, SessionMatch, Stream,
-    TRANSCRIBE_RATE, Transcribe, Transcription,
+    ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
+    ListSessions, Notice, Platform, RemoveDevice, SearchChats, SearchSessions, Session,
+    SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
     http::Refusal,
@@ -577,6 +577,15 @@ impl Thingy {
     /// back.
     pub async fn transcribe(&self) -> Result<(Uplink<ByteBuf>, Replies<Transcription>)> {
         self.duplex(Transcribe {
+            sample_rate: TRANSCRIBE_RATE,
+        })
+        .await
+    }
+
+    /// Opens a dictation: audio goes up `Uplink`, and the words come back,
+    /// with those that may still change.
+    pub async fn dictate(&self) -> Result<(Uplink<ByteBuf>, Replies<Dictation>)> {
+        self.duplex(Dictate {
             sample_rate: TRANSCRIBE_RATE,
         })
         .await

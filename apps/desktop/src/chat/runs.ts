@@ -20,6 +20,7 @@ import { grow } from "./ask-height.ts";
 import { drawWork, endThought, failed, newTurn, ranOn, removeChatSuggestions, setChatReply, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
 import { approvalCard, type Asking } from "./approval-cards.ts";
 import { enqueue, sendQueued } from "./queue.ts";
+import { cancelDictation } from "./dictation.ts";
 
 /// What a run streams into the bar (`BarEvent`).
 export type BarEvent =
@@ -190,6 +191,8 @@ export async function send(message: string) {
   const images = attached.pics.slice(), files = attached.files.slice();
   const n = images.length + files.length;
   if (!message.trim() && !n) return;
+  // Sent as it is: words still coming would put it back in the prompt.
+  cancelDictation();
   const busy = here();
   if (n && (busy?.run || busy?.approval)) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
   if (busy?.run || busy?.approval) return enqueue(message.trim());
