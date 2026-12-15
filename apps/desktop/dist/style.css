@@ -410,7 +410,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dsaved .dbtn { min-height: 24px; background: var(--ink); border-color: transparent; color: var(--fg) }
 .dsaved.bad { background: var(--err) }
 
-/* Under a finished reply: Copy, and for admins Rerun on another model. */
+/* Under a finished reply: Copy, and the agent that answered. */
 .dreplyacts { display: flex; margin: -4px 0 0 -6px }
 /* Prompts queued during a reply, above the hints; each sends once the reply before it finishes. */
 /* Background work: a strip above the field while agents or jobs run; it opens to list them. */
@@ -428,7 +428,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dmenu .think { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 9px 4px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 11.5px; color: var(--muted) }
 .dmenu .think .dchips { gap: 4px; flex-wrap: nowrap }
 .dmenu .think .dchip { min-height: 22px; padding: 0 8px; font-size: 11.5px }
-.drerunof { align-self: flex-end; font-size: 11px; color: var(--muted); margin-top: -4px }
 /* The model and thinking every turn uses, in the hint row; opens the model view. */
 .dmodel { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--muted); font-size: 11.5px; padding: 0; margin-left: auto }
 .dmodel:hover { color: var(--fg) }
@@ -1732,7 +1731,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 @media (prefers-reduced-motion: reduce) { .dconnect-in { animation: none } .dconnect-create { transition: none } }
 
 /* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
-:root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .drerunof, .dcoderturn) { display: none }
+:root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .dcoderturn) { display: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { gap: 24px; font-size: 14px; line-height: 20px }
 /* The parts of one turn stack close together, the reply just under the message it answers. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 8px }
@@ -1751,6 +1750,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* A reply's tools stay out of the way until the turn is pointed at, in the gap before the next turn. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { height: 0; margin-top: -10px; opacity: 0; transition: opacity .3s var(--glide) }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts .dcopy { align-self: flex-start; padding: 2px 6px }
-/* After follow-up suggestions the tools sit just under the chips, never over them. */
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplies + .dreplyacts { margin-top: -4px }
+/* After sources or follow-up suggestions, Copy keeps its own row a little below the chips. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] :is(.dsources, .dreplies) + .dreplyacts { height: auto; margin-top: 2px }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts { opacity: 1 }

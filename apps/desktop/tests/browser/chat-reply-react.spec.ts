@@ -197,22 +197,6 @@ test("reply actions retain focus during history refresh", async ({ page }) => {
   expect(await copy.evaluate(el => el === Reflect.get(window, "replyCopy") && document.activeElement === el)).toBe(true);
 });
 
-test("rerunning a turn releases its detached React content", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Follow up"], model: "one" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources: [{ url: "https://example.test/source", title: "Source" }] }] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const source = page.locator(".dsources");
-  await expect(source).toBeVisible();
-  await source.evaluate(el => Reflect.set(window, "oldSources", el));
-  const actions = page.locator(".dreplyacts");
-  await expect(actions.locator('[data-act="rerun"]')).toBeVisible();
-  await actions.evaluate(el => Reflect.set(window, "oldReplyActions", el));
-  await actions.locator('[data-act="rerun"]').click();
-  await expect.poll(() => page.evaluate(() => { const node = Reflect.get(window, "oldReplyActions"); return node instanceof HTMLElement && !node.isConnected; })).toBe(true);
-  await expect.poll(() => page.evaluate(() => { const node = Reflect.get(window, "oldSources"); return node instanceof HTMLElement && !node.isConnected; })).toBe(true);
-});
-
 test("source chips keep expansion and focus as source lists update", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
@@ -229,19 +213,6 @@ test("source chips keep expansion and focus as source lists update", async ({ pa
   expect(await first.evaluate(el => el === Reflect.get(window, "sourceChip") && document.activeElement === el)).toBe(true);
   await first.click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "open_url" && call.args.url === "https://site0.example.test/article"))).toBe(true);
-});
-
-test("Rerun sends the prompt again and leaves the model to the server", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "one" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const rerun = page.locator('[data-act="rerun"]');
-  await expect(rerun).not.toHaveAttribute("aria-haspopup", /.*/);
-  await rerun.click();
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "rerun_prompt").map(call => Object.keys(call.args).sort()))).toEqual([["index", "onEvent", "session"]]);
-  await expect(page.locator(".turn .drerunof")).toHaveCount(0);
 });
 
 test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {

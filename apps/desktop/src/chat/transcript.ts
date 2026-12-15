@@ -35,7 +35,7 @@ export type WorkBlock = { kind: "work"; key: string; rows: WorkRow[] } | { kind:
 /// heading heads the first box and the live line ends the last.
 export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; toggleThought(index: number, open: boolean): void; toggleSteps(): void; touched(key: string): void }
 export type Source = WebSource & { site: string };
-export interface ReplyActions { copy: boolean; rerun: (() => void) | null; agent: string | null }
+export interface ReplyActions { copy: boolean; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; grant: boolean; answer: (decision: Decision) => void }
 export interface Replies { list: readonly string[]; send(text: string): void }
 export interface StoppedView { message: string; retry: (() => void) | null }

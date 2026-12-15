@@ -33,33 +33,39 @@ test("the simple look hides shortcuts and run details until Settings shows every
   await expect(page.locator("#body .dcoderturn")).toBeVisible();
 });
 
-test("a reply's Copy and Rerun show on hover below its follow-up suggestions, uncovered", async ({ page }) => {
+for (const replies of [true, false]) test(`a reply's Copy shows on hover with room below its ${replies ? "suggestions" : "sources"}, and there is no Rerun`, async ({ page }) => {
   const history = [
     { role: "user", text: "Find flights to Lisbon", at: 1, images: [], model: "", thinking: "" },
     { role: "assistant", steps: [{ kind: "text", html: "<p>The search found nothing for those dates.</p>" }], replies: ["Retry the search with nearby dates", "Try another airport"], model: "" },
   ];
-  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] }, "simple");
+  const sources = Array.from({ length: 5 }, (_, i) => ({ url: `https://site${i}.example.test/article`, title: `Source ${i}` }));
+  const shown = replies ? history : [history[0], { ...history[1], replies: [] }];
+  await openDesktop(page, { status: linked, open_session: shown, session_agents: [], session_files: [], session_sources: [{ message: 1, sources }] }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const turn = page.locator("#body .turn").last();
-  const chips = turn.locator(".dreplies");
-  await expect(chips).toContainText("Retry the search");
+  const above = turn.locator(replies ? ".dreplies" : ".dsources");
+  await expect(turn.locator(".dsources")).toBeVisible();
+  if (replies) await expect(above).toContainText("Retry the search");
   await turn.hover();
 
-  const chipsBox = await chips.boundingBox();
-  for (const act of ["copyReply", "rerun"]) {
-    const button = turn.locator(`.dreplyacts [data-act="${act}"]`);
-    await expect(button).toBeVisible();
-    await expect.poll(() => button.evaluate(el => { const row = el.closest(".dreplyacts"); return row ? getComputedStyle(row).opacity : ""; })).toBe("1");
-    const box = await button.boundingBox();
-    expect(box && chipsBox && box.y >= chipsBox.y + chipsBox.height).toBe(true);
-    const hit = await button.evaluate(el => {
-      const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      return !!top && el.contains(top);
-    });
-    expect(hit).toBe(true);
-  }
+  await expect(turn.locator('[data-act="rerun"]')).toHaveCount(0);
+  await expect(turn.getByRole("button", { name: "Rerun" })).toHaveCount(0);
+  const copy = turn.locator('.dreplyacts [data-act="copyReply"]');
+  await expect(copy).toBeVisible();
+  await expect.poll(() => copy.evaluate(el => { const row = el.closest(".dreplyacts"); return row ? getComputedStyle(row).opacity : ""; })).toBe("1");
+  const aboveBox = await above.boundingBox(), box = await copy.boundingBox();
+  const gap = box && aboveBox ? box.y - (aboveBox.y + aboveBox.height) : -1;
+  expect(gap).toBeGreaterThanOrEqual(8);
+  expect(gap).toBeLessThanOrEqual(12);
+  const hit = await copy.evaluate(el => {
+    const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!top && el.contains(top);
+  });
+  expect(hit).toBe(true);
 
-  await page.screenshot({ path: "../../.dev/screens/turn-actions.png" });
-  await turn.locator('.dreplyacts [data-act="rerun"]').click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "rerun_prompt"))).toBe(true);
+  if (replies) await page.screenshot({ path: "../../.dev/screens/no-rerun.png" });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { Reflect.set(window, "copiedText", value); } } }));
+  await copy.click();
+  await expect(copy).toContainText("Copied");
+  expect(await page.evaluate(() => Reflect.get(window, "copiedText"))).toBe("The search found nothing for those dates.");
 });

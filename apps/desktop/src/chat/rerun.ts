@@ -17,12 +17,11 @@ export function stoppedRow(turn: Turn, said = "Stopped") {
   setView(turn, { stopped: { message: said, retry: turnState(turn).user ? () => void rerun(turn) : null } });
 }
 
-/// Copy and Rerun under a finished reply, then the agent that answered it
-/// when there was one.
+/// Copy under a finished reply, then the agent that answered it when there
+/// was one.
 export function replyActs(turn: Turn) {
-  const copy = !!replyText(replyHtml(turnState(turn).steps));
-  const rerunnable = !!turnState(turn).user, agent = turnState(turn).agent ?? null;
-  setView(turn, { actions: copy || rerunnable || agent ? { copy, rerun: rerunnable ? () => void rerun(turn) : null, agent } : null });
+  const copy = !!replyText(replyHtml(turnState(turn).steps)), agent = turnState(turn).agent ?? null;
+  setView(turn, { actions: copy || agent ? { copy, agent } : null });
 }
 
 /// The words of a reply's markup, as the reader sees them.

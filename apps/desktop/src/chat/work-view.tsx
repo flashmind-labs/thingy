@@ -299,7 +299,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);
   };
   const label = copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy";
-  return <>{value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}{value.rerun && <span className="drerun"><button className="dcopy" data-act="rerun" onClick={event => { event.stopPropagation(); value.rerun?.(); }}><span style={{ display: "contents" }}><Icon name="playSmall" /></span>Rerun</button></span>}{value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}</>;
+  return <>{value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}{value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}</>;
 });
 const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
