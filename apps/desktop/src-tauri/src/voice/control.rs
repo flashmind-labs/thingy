@@ -185,7 +185,7 @@ impl Voice {
 
     /// Hands `input` to live session `id` and runs what it asks for.
     pub(super) fn input(self: &Arc<Self>, id: u64, input: Input) {
-        let (effects, linger) = {
+        let (effects, linger, dropped_hold) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
@@ -201,11 +201,16 @@ impl Voice {
 
             let linger = (replied && after == Phase::Listening && s.drive && s.live.hold_only())
                 .then_some(s.reply);
-            (effects, linger)
+            let dropped_hold = before == Phase::Holding && after != Phase::Holding;
+            (effects, linger, dropped_hold)
         };
 
         if let Some(reply) = linger {
             self.linger(id, reply);
+        }
+
+        if dropped_hold && !effects.iter().any(|e| matches!(e, Effect::Send { .. })) {
+            self.drop_early(id);
         }
 
         if !effects.is_empty() {

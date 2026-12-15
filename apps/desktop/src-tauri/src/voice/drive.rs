@@ -343,12 +343,18 @@ impl Voice {
                     false
                 }
             };
-            let go = {
+            let (go, unsure) = {
                 let mut state = me.state();
                 let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                     return;
                 };
-                s.checking = false;
+                // A server that cannot tell (no Jev, or an older one) is not
+                // asked again in this session.
+                let unsure = match &check {
+                    Ok(check) => check.addressed == 0.0 && check.complete == 0.0,
+                    Err(_) => true,
+                };
+                s.checking = unsure;
                 let go = start
                     && s.live.phase() == Phase::Holding
                     && s.early.is_none()
@@ -358,13 +364,13 @@ impl Voice {
                     s.early = Some(text.clone());
                 }
 
-                go
+                (go, unsure)
             };
 
             if go {
                 log::info!("live {id}: starting the turn before the key is let go");
                 me.send(id, text, false);
-            } else {
+            } else if !unsure {
                 // Words that came during the check get theirs.
                 me.check_early(id);
             }
@@ -392,11 +398,51 @@ impl Voice {
 
         match Finish::of(&early, &text) {
             Finish::Same => {
+                // The reply may have started aloud while the key was held,
+                // which live mode, holding then, did not hear.
+                let spoken = self.state().live.as_ref().is_some_and(|s| {
+                    s.id == id && (s.playing.is_some() || !s.last_reply.is_empty())
+                });
+                if spoken {
+                    self.input(id, Input::ReplyReady);
+                }
+
                 if let Some(ended) = ended {
                     self.ended_as(id, ended);
                 }
             }
             Finish::Correction(correction) => self.correct(id, correction),
+        }
+    }
+
+    /// The hold ended without sending, such as on another key: a turn
+    /// started early from it stops too.
+    pub(super) fn drop_early(self: &Arc<Self>, id: u64) {
+        let stopping = {
+            let mut state = self.state();
+            let Some(s) = state
+                .live
+                .as_mut()
+                .filter(|s| s.id == id && s.early.is_some())
+            else {
+                return;
+            };
+            s.early = None;
+            s.early_end = None;
+            s.hush();
+            s.reader.stop();
+            let run = if s.run_done { None } else { s.run.take() };
+            s.run_done = true;
+            run
+        };
+
+        if let Some(run) = stopping {
+            let thingy = self.thingy.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = thingy.call(CancelRun { id: run }).await {
+                    log::warn!("stopping an early drive turn: {e}");
+                }
+            });
         }
     }
 
