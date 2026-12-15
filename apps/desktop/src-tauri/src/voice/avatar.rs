@@ -15,6 +15,12 @@
 //! and the notch, and becomes a pill with one line beside the robot: what
 //! the user says as they say it, then Thingy's reply in its place. When live
 //! mode ends it glides back to its spot, which docking never changes.
+//!
+//! A drag let go with speed throws it: the drag stays native, so it follows
+//! the pointer smoothly, and its moves are kept. When the mouse button comes
+//! up the page gets the last of them and flies the robot on, slowing down,
+//! off the edges and onto another screen, until it settles
+//! (`throw-state.ts`), moving the window every frame with `throw_to`.
 
 use super::event::LiveEvent;
 use crate::{
@@ -27,8 +33,9 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
@@ -59,6 +66,10 @@ const DOCKED_EVENT: &str = "avatar-docked";
 /// `FRAME`.
 const GLIDE_FRAMES: u32 = 14;
 const FRAME: Duration = Duration::from_millis(16);
+/// What the page hears when a drag is let go, with its last moves.
+const THROWN_EVENT: &str = "avatar-thrown";
+/// How far back a drag's moves are kept for the speed it is let go with.
+const KEPT_MOVES: Duration = Duration::from_millis(200);
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
@@ -93,7 +104,7 @@ pub struct Corner {
 }
 
 /// A screen's work area, in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Area {
     pub x: f64,
     pub y: f64,
@@ -109,7 +120,7 @@ impl Area {
 }
 
 /// A screen: its work area and its scale.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Screen {
     pub area: Area,
     pub scale: f64,
@@ -220,6 +231,38 @@ pub fn spot_of(
     }
 }
 
+/// A move of a drag: where the robot was, `ms` before it was let go.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Sample {
+    pub ms: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// What the page gets when a drag is let go, to throw the robot: the drag's
+/// last moves, the screens, and the robot's square and its gap to the
+/// screen's edge in logical pixels.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Thrown {
+    pub samples: Vec<Sample>,
+    pub screens: Vec<Screen>,
+    pub cell: f64,
+    pub margin: f64,
+}
+
+/// The drag's moves in the last `KEPT_MOVES` before `now`, as samples.
+pub fn samples(moves: &VecDeque<(Instant, AvatarPoint)>, now: Instant) -> Vec<Sample> {
+    moves
+        .iter()
+        .filter(|(when, _)| now.duration_since(*when) <= KEPT_MOVES)
+        .map(|(when, at)| Sample {
+            ms: -now.duration_since(*when).as_secs_f64() * 1000.0,
+            x: at.x,
+            y: at.y,
+        })
+        .collect()
+}
+
 /// Where the avatar goes while live mode is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LivePlace {
@@ -262,6 +305,10 @@ struct Place {
     glide: Option<(u64, PhysicalPosition<i32>)>,
     /// Counts glides, so a newer one stops the one before.
     glides: u64,
+    /// The drag's last moves, newest last.
+    drag: VecDeque<(Instant, AvatarPoint)>,
+    /// Something waits for the mouse button to come up after a drag.
+    watching: bool,
 }
 
 impl Avatar {
@@ -553,7 +600,7 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
         return;
     };
-    let (moves, turned, spot) = {
+    let (moves, turned, spot, watch) = {
         let mut place = avatar.place();
         let own = place.placed.is_some_and(|p| {
             f64::from((p.x - at.x).abs()) <= SLOP && f64::from((p.y - at.y).abs()) <= SLOP
@@ -567,6 +614,13 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
         place.moves += 1;
         let spot = spot_of(at.cast(), size.cast(), scale, place.corner);
         place.spot = Some(spot);
+        let now = Instant::now();
+        place
+            .drag
+            .retain(|(when, _)| now.duration_since(*when) <= KEPT_MOVES);
+        place.drag.push_back((now, spot));
+        let watch = !place.watching && mouse_down().is_some();
+        place.watching |= watch;
         let turned = area_at(app, spot)
             .map(|area| corner_at(spot, area))
             .filter(|corner| *corner != place.corner);
@@ -577,8 +631,12 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             place.corner = corner;
         }
 
-        (place.moves, turned, spot)
+        (place.moves, turned, spot, watch)
     };
+
+    if watch {
+        watch_release(app);
+    }
 
     if let Some(corner) = turned
         && let Err(e) = app.emit_to(LABEL, CORNER_EVENT, corner)
@@ -605,6 +663,119 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             });
         }
     });
+}
+
+/// Waits for the mouse button that drags the robot to come up, then hands
+/// the page the drag's last moves to throw it with. With less motion asked
+/// for it stays where it was let go.
+fn watch_release<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while mouse_down() == Some(true) {
+            tokio::time::sleep(FRAME).await;
+        }
+
+        let Some(avatar) = app.try_state::<Avatar>() else {
+            return;
+        };
+        let moves = {
+            let mut place = avatar.place();
+            place.watching = false;
+            let moves = std::mem::take(&mut place.drag);
+
+            if place.tab || place.docked.is_some() || place.glide.is_some() {
+                return;
+            }
+
+            moves
+        };
+
+        if reduce_motion() {
+            return;
+        }
+
+        let thrown = match screens(&app) {
+            Ok(screens) => Thrown {
+                samples: samples(&moves, Instant::now()),
+                screens,
+                cell: CELL,
+                margin: MARGIN,
+            },
+            Err(e) => {
+                log::debug!("reading the screens for a throw: {e}");
+                return;
+            }
+        };
+
+        if let Err(e) = app.emit_to(LABEL, THROWN_EVENT, thrown) {
+            log::debug!("throwing the avatar: {e}");
+        }
+    });
+}
+
+/// Whether the left mouse button is down, or None where it cannot be told,
+/// so nothing is thrown there.
+#[cfg(target_os = "macos")]
+fn mouse_down() -> Option<bool> {
+    Some(objc2_app_kit::NSEvent::pressedMouseButtons() & 1 == 1)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mouse_down() -> Option<bool> {
+    None
+}
+
+/// Moves the thrown robot's centre to `at`, and with `last` writes it down
+/// as its spot. False once it cannot be thrown any more: docked, tucked,
+/// gliding or gone, so the page stops.
+pub fn throw_to<R: Runtime>(
+    app: &AppHandle<R>,
+    at: AvatarPoint,
+    last: bool,
+) -> tauri::Result<bool> {
+    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
+    else {
+        return Ok(false);
+    };
+    let Some(screen) = screen_at(at, screens(app)?) else {
+        // Between screens for a frame: the next one lands on one.
+        return Ok(true);
+    };
+    let size = avatar.inner_size()?.cast();
+    let (to, turned) = {
+        let mut place = state.place();
+
+        if place.tab || place.docked.is_some() || place.glide.is_some() {
+            return Ok(false);
+        }
+
+        let to = frame(at, size, screen.scale, screen.area, false).cast();
+        let corner = corner_at(at, screen.area);
+        let turned = (corner != place.corner).then_some(corner);
+        place.placed = Some(to);
+        place.spot = Some(at);
+        place.corner = corner;
+        // The drag's own save would put it back where it was let go.
+        place.moves += 1;
+        (to, turned)
+    };
+    avatar.set_position(to)?;
+
+    if let Some(corner) = turned
+        && let Err(e) = app.emit_to(LABEL, CORNER_EVENT, corner)
+    {
+        log::debug!("telling the avatar its corner: {e}");
+    }
+
+    if last && let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+        let tucked = thingy.avatar_spot().tucked;
+        thingy.set_avatar_spot(AvatarSpot {
+            at: Some(at),
+            tucked,
+        });
+    }
+
+    Ok(true)
 }
 
 /// Hide tucks the avatar into the screen's edge as a tab; a click on the

@@ -118,6 +118,7 @@ pub fn run() {
             bar::live::avatar_talk,
             bar::live::avatar_warm,
             bar::live::avatar_tuck,
+            bar::live::throw_avatar,
             bar::live::fit_avatar,
             bar::live::hold_notice,
             bar::live::leave_live,

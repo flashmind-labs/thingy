@@ -6,6 +6,7 @@ import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
 import { bubble, panelLines, readPanelView, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Pill } from "./pill-view.tsx";
+import { advance, launch, readThrown, type Flight } from "./throw-state.ts";
 import { Robot } from "../ui/avatar.tsx";
 
 interface Waiting { session: string; approval: Approval; work: boolean }
@@ -15,8 +16,9 @@ interface Loaded { tucked: boolean; bar: boolean; docked: boolean; corner: unkno
 type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string; bad: boolean } | { kind: "soon"; ms: number | null } | { kind: "sent"; text: string } | { kind: "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
 type Decision = "allow" | "always" | "deny" | "session";
 type NoticeAction = "dismiss" | "play" | "open";
-/// Where a press on the robot went down, until it moves far enough to be a drag.
-type Press = { x: number; y: number } | null;
+/// Where a press on the robot went down, until it moves far enough to be a drag; `talk` unless it caught the robot
+/// in flight, which only stops it.
+type Press = { x: number; y: number; talk: boolean } | null;
 const ignore = () => {};
 const ringStyle = (ms: number): CSSProperties & { "--ms": string } => ({ "--ms": `${ms}ms` });
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
@@ -46,6 +48,8 @@ export function Avatar() {
   const robot = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<Press>(null);
+  /// A throw under way, and the frame that moves it next.
+  const flight = useRef<{ flight: Flight; at: number; frame: number } | null>(null);
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
@@ -65,6 +69,32 @@ export function Avatar() {
       .then(next => setCorner(was => { const read = readCorner(next); return read.side === was.side && read.edge === was.edge ? was : read; }))
       .catch(ignore);
   }, [shown.shape]);
+  /// Stops a throw where it is, keeping that spot.
+  const catchThrow = useCallback(() => {
+    const was = flight.current;
+    if (!was) return;
+    flight.current = null;
+    cancelAnimationFrame(was.frame);
+    void invoke("throw_avatar", { x: was.flight.at.x, y: was.flight.at.y, last: true }).catch(ignore);
+  }, []);
+  /// A drag let go: the robot flies on from it, one window move a frame, until it settles.
+  const onThrown = useCallback((payload: unknown) => {
+    const thrown = readThrown(payload);
+    const start = thrown ? launch(thrown) : null;
+    if (!start) return;
+    if (flight.current) cancelAnimationFrame(flight.current.frame);
+    const tick = (now: number) => {
+      const was = flight.current;
+      if (!was) return;
+      const next = advance(was.flight, (now - was.at) / 1000);
+      const last = next.phase === "done";
+      flight.current = last ? null : { flight: next, at: now, frame: requestAnimationFrame(tick) };
+      void invoke<boolean>("throw_avatar", { x: next.at.x, y: next.at.y, last })
+        .then(going => { if (!going && flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; } })
+        .catch(() => { if (flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; } });
+    };
+    flight.current = { flight: start, at: performance.now(), frame: requestAnimationFrame(tick) };
+  }, []);
   const soon = useCallback((ms: number | null) => {
     setRing(was => ms === null ? null : { ms: Math.max(1, ms), key: (was?.key ?? 0) + 1 });
   }, []);
@@ -114,7 +144,11 @@ export function Avatar() {
     register(listen<unknown>("avatar-corner", ({ payload }) => setCorner(readCorner(payload))));
     register(listen<boolean>("avatar-tucked", ({ payload }) => setTucked(payload === true)));
     register(listen<boolean>("avatar-bar", ({ payload }) => setBar(payload === true)));
-    register(listen<boolean>("avatar-docked", ({ payload }) => setDocked(payload === true)));
+    register(listen<boolean>("avatar-docked", ({ payload }) => {
+      if (payload === true && flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; }
+      setDocked(payload === true);
+    }));
+    register(listen<unknown>("avatar-thrown", ({ payload }) => onThrown(payload)));
     register(listen<unknown>("desktop-work", ({ payload }) => setGoal(was => readWork(payload, was))));
     register(listen<LiveEvent>("live", ({ payload: event }) => {
       if (event.kind === "view") onView(event);
@@ -142,8 +176,11 @@ export function Avatar() {
     }).catch(ignore);
     void invoke<Waiting[]>("live_approval").then(items => { if (!closed) for (const item of items ?? []) ask(item); }).catch(ignore);
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
-    return () => { closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current); };
-  }, [ask, soon, onView]);
+    return () => {
+      closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current);
+      if (flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; }
+    };
+  }, [ask, soon, onView, onThrown]);
 
   // A finished reply hides after a while; one still being written stays.
   useEffect(() => {
@@ -153,12 +190,15 @@ export function Avatar() {
   }, [finished]);
 
   // A press that stays put is a click and talks; one that moves drags the window, natively, so it follows the
-  // pointer smoothly. Rust keeps where it is let go.
+  // pointer smoothly. Rust keeps where it is let go, or throws it on when it is let go moving (`onThrown`).
   // The press opens the microphone, so the live mode its click starts hears from the first word.
   const down = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
-    press.current = { x: e.screenX, y: e.screenY };
-    if (!live.current) void invoke("avatar_warm").catch(ignore);
+    // A press catches a robot in flight.
+    const talk = !flight.current;
+    catchThrow();
+    press.current = { x: e.screenX, y: e.screenY, talk };
+    if (talk && !live.current) void invoke("avatar_warm").catch(ignore);
   };
   const move = (e: ReactPointerEvent) => {
     const from = press.current;
@@ -170,8 +210,9 @@ export function Avatar() {
   };
   const up = () => {
     if (!press.current) return;
+    const { talk } = press.current;
     press.current = null;
-    void invoke("avatar_talk").catch(ignore);
+    if (talk) void invoke("avatar_talk").catch(ignore);
   };
 
   if (shown.shape === "tab") {

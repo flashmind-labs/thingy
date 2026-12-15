@@ -6,7 +6,10 @@ use crate::{
     bar,
     desktop::commands::Screen,
     error::{DesktopError, Result},
-    thingy::{Service, state::PauseLength},
+    thingy::{
+        Service,
+        state::{AvatarPoint, PauseLength},
+    },
     voice::{
         NoticeCard, Voice, Waiting,
         avatar::{self, AvatarState, Corner},
@@ -99,6 +102,14 @@ pub fn avatar_talk(voice: Live<'_>) {
 #[tauri::command]
 pub fn avatar_warm(voice: Live<'_>) {
     voice.warm_for_click();
+}
+
+/// A frame of a throw: the robot's centre goes to `x`, `y`, in physical
+/// pixels; `last` when it has settled there, which keeps the spot. False
+/// once it cannot be thrown any more.
+#[tauri::command]
+pub fn throw_avatar(app: AppHandle, x: f64, y: f64, last: bool) -> Result<bool> {
+    Ok(avatar::throw_to(&app, AvatarPoint { x, y }, last)?)
 }
 
 /// A right click on the avatar opens its menu.

@@ -171,3 +171,21 @@ fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
     assert_eq!(json["live"]["kind"], "view");
     assert_eq!(json["live"]["partial"], " my calendar");
 }
+
+#[test]
+fn a_throw_gets_the_last_moves_of_the_drag() {
+    let now = Instant::now();
+    let moves: VecDeque<_> = [
+        (now - Duration::from_millis(500), point(0.0, 0.0)),
+        (now - Duration::from_millis(40), point(100.0, 50.0)),
+        (now, point(140.0, 60.0)),
+    ]
+    .into_iter()
+    .collect();
+
+    let kept = samples(&moves, now);
+
+    assert_eq!(kept.len(), 2);
+    assert!((kept[0].ms + 40.0).abs() < 0.001);
+    assert_eq!((kept[1].ms, kept[1].x, kept[1].y), (0.0, 140.0, 60.0));
+}
