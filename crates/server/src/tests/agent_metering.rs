@@ -45,6 +45,7 @@ impl LlmProvider for UsageStub {
                 total_tokens: 1100,
                 cache_read_tokens: 0,
                 cache_creation_tokens: 0,
+                ..Default::default()
             }));
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
         })

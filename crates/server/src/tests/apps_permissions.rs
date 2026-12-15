@@ -996,6 +996,7 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
         Rules::default(),
         Approved(None),
         &HashSet::new(),
+        &ServerHints::new(),
         None,
     );
 
@@ -1062,6 +1063,7 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
         Rules::default(),
         Approved(None),
         &hinted,
+        &ServerHints::new(),
         None,
     );
 

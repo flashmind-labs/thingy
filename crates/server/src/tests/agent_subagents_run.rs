@@ -69,6 +69,7 @@ fn usage(tokens: u32) -> StreamEvent {
         total_tokens: tokens,
         cache_read_tokens: 0,
         cache_creation_tokens: 0,
+        ..Default::default()
     })
 }
 

@@ -669,6 +669,7 @@ impl App {
                                 name,
                                 id,
                                 humanized,
+                                ..
                             }) => {
                                 timer.output(Output::Tool);
                                 said.clear();
