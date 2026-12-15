@@ -82,6 +82,8 @@ and wire representations independently. Prefer explicit
 
 ## Tests and development
 
+- `.github/workflows/checks.yml` runs the changelog check, format, lint and
+  tests on every pull request and push to main. Keep it green.
 - Server tests need Postgres: use `just test`; plain `cargo test -p thingy-server`
   needs `THINGY_TEST_DATABASE_URL`.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
@@ -157,5 +159,5 @@ and `just report-solved <reference>` manage stored reports.
 ## Release details
 
 `desktop-v*` tags trigger signed builds and release uploads, and `server-v*`
-tags build the server image. Read the relevant `.forgejo/workflows/` file and
+tags build the server image. Read the relevant `.github/workflows/` file and
 `justfile` before releasing.

@@ -49,7 +49,6 @@ server-release version:
     python3 scripts/changelog.py notes {{version}} --path changelogs/server.md > /dev/null
     git tag -a "server-v{{version}}" -m "Thingy server {{version}}"
     git push origin "server-v{{version}}"
-    git push forgejo "server-v{{version}}"
 
 # Set the desktop app's version, commit it and tag desktop-v<version>.
 # Pushing the tag makes the desktop workflow build, sign, notarize and publish it.
@@ -65,7 +64,7 @@ desktop-release version:
     (cd apps/desktop/src-tauri && cargo update --workspace --offline --quiet)
     git commit --quiet -m "Release Thingy desktop {{version}}" changelogs/desktop.md changelogs/unreleased/desktop apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
     git tag -a "desktop-v{{version}}" -m "Thingy desktop {{version}}"
-    echo "Tagged desktop-v{{version}}. Publish it with: git push forgejo main desktop-v{{version}}"
+    echo "Tagged desktop-v{{version}}. Publish it with: git push origin main desktop-v{{version}}"
 
 # Bump the desktop app, commit and publish main plus its release tag: just patch desktop.
 # Add --dry-run to fetch and check versions without creating a release.
