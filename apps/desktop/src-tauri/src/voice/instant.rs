@@ -13,6 +13,11 @@ impl Voice {
     /// Runs `text` as an instant command when it is one, sending it as a
     /// message if it fails. Returns whether it took it.
     pub(super) fn instant(self: &Arc<Self>, id: u64, text: &str, new_chat: bool) -> bool {
+        // "Let Thingy use this Mac" off: nothing acts on it.
+        if !self.thingy.use_mac() {
+            return false;
+        }
+
         let action = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {

@@ -4,6 +4,7 @@
   model: "scroll down", "scroll up 3 times", "next tab", "new tab", "close
   tab", "go back", "zoom in", "open Safari", "press command shift T",
   "click", "type hello", and "again" or "a little more" after a scroll.
+  They run only while "Let Thingy use this Mac" is on.
 - Desktop: other requests in live mode drive the Mac step by step while the
   reply is still being written, and the reply streams in as text.
 

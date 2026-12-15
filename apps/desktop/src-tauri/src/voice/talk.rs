@@ -10,6 +10,7 @@ use thingy_live::Input;
 use thingy_proto::{LiveEngine, LiveTalkEvent};
 use tokio::sync::mpsc;
 
+const ENDED: &str = "Live mode ended. Start it again to go on.";
 const NOT_SET_UP: &str =
     "This live engine is not set up on the server. Pick another in Settings, General.";
 
@@ -51,7 +52,17 @@ impl Voice {
         loop {
             let event = match replies.next().await {
                 Ok(Some(event)) => event,
-                Ok(None) => break,
+                // The server ended it, such as at its length limit: say so
+                // rather than listen into nothing.
+                Ok(None) => {
+                    up.abort();
+
+                    if self.is_talk(id, run) {
+                        self.fail(id, ENDED, "the live session ended".to_owned());
+                    }
+
+                    return;
+                }
                 Err(e) => {
                     up.abort();
                     return self.fail(id, UNAVAILABLE, format!("live talk broke: {e:#}"));

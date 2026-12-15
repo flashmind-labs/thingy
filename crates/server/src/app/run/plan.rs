@@ -7,6 +7,7 @@ use super::{
     super::{
         App, Message, TurnKind,
         desktop::{self, MacSession},
+        learning::drop_follow_ups,
     },
     STOPPED, languages_line,
 };
@@ -80,6 +81,8 @@ impl App {
             .context(chat)
             .await?
             .map_or_else(Conversation::new, |context| context.conversation);
+        // As in a full turn: the last reply's suggestions are not kept.
+        drop_follow_ups(&mut conversation);
         let earlier = earlier(&conversation);
         let languages = match user.spoken_languages().await {
             Ok(languages) => languages.map(|languages| languages_line(&languages)),
