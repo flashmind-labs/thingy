@@ -80,6 +80,14 @@ export interface AppLogo {
   logo_url: string | null;
 }
 
+/// Logos the app ships for apps whose own logo is missing or unreadable on a dark background.
+const BUNDLED_LOGOS: Readonly<Record<string, string>> = { fastmail: "fastmail.svg", github: "github.svg" };
+
+/// The logo to show for an app: a bundled one when the app ships it, else the app's own.
+export function appLogo(app: Pick<AppLogo, "slug" | "logo_url">): string | null {
+  return BUNDLED_LOGOS[app.slug.toLowerCase()] ?? app.logo_url;
+}
+
 /// The logo of the app an approval names, by name or slug, ignoring case.
 /// Null when the app has none.
 export function logoFor(apps: AppLogo[], app: string): string | null {
@@ -87,5 +95,5 @@ export function logoFor(apps: AppLogo[], app: string): string | null {
   const key = norm(app);
   if (!key) return null;
   const found = apps.find(a => norm(a.name) === key) ?? apps.find(a => norm(a.slug) === key);
-  return found?.logo_url || null;
+  return found ? appLogo(found) || null : null;
 }

@@ -1,3 +1,4 @@
+import { appLogo } from "../chat/approvals.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ReactNode } from "react";
@@ -16,7 +17,7 @@ interface Props {
   mac: App | null;
 }
 function Logo({ app }: { app: App }) {
-  const [failed, setFailed] = useState<string | null>(null), url = app.slug === "fastmail" ? "fastmail.svg" : app.logo_url;
+  const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo">{app.name.slice(0, 1).toUpperCase()}</span>;
 }
 function Chevron() { return <span className="dmuted"><Icon name="chev" /></span>; }

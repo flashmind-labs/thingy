@@ -1,4 +1,5 @@
 import { Spinner } from "../ui/kit.tsx";
+import { appLogo } from "../chat/approvals.ts";
 import { useState, type ReactNode } from "react";
 import type { App, AppAccount, Level } from "./apps.ts";
 import { groupTools, stateOf, type AppTool, type AppTools, type ToolState } from "./tool-permissions-state.ts";
@@ -34,7 +35,7 @@ function ToolGroups({ tools, p }: { tools: AppTools; p: ToolActions }) {
   return <>{groupTools(tools).map(group => <div key={group.kind}><div className="dsec">{group.title}</div>{group.tools.map(tool => <ToolRow key={tool.tool} tools={tools} tool={tool} label={tool.label} p={p} extra={null} />)}</div>)}</>;
 }
 function Logo({ app }: { app: App }) {
-  const [failed, setFailed] = useState<string | null>(null), url = app.slug === "fastmail" ? "fastmail.svg" : app.logo_url;
+  const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo">{app.name.slice(0, 1).toUpperCase()}</span>;
 }
 export function AppPermissionsView(p: Props) {
