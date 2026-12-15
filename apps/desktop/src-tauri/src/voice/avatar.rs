@@ -178,6 +178,8 @@ struct Place {
     /// Where Thingy last put the window, so its own moves are told from the
     /// user's.
     placed: Option<PhysicalPosition<i32>>,
+    /// The robot's spot now, ahead of the saved one while a drag goes on.
+    spot: Option<AvatarPoint>,
     /// The page's shape, which `fit` last placed.
     tab: bool,
     corner: Corner,
@@ -295,7 +297,7 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
         return;
     };
-    let (moves, corner, spot) = {
+    let (moves, turned, spot) = {
         let mut place = avatar.place();
         let own = place.placed.is_some_and(|p| {
             f64::from((p.x - at.x).abs()) <= SLOP && f64::from((p.y - at.y).abs()) <= SLOP
@@ -307,14 +309,21 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
 
         place.moves += 1;
         let spot = spot_of(at.cast(), size.cast(), scale, place.corner);
-        let corner = area_at(app, spot).map(|area| corner_at(spot, area));
-        (place.moves, corner, spot)
+        place.spot = Some(spot);
+        let turned = area_at(app, spot)
+            .map(|area| corner_at(spot, area))
+            .filter(|corner| *corner != place.corner);
+
+        // Past the middle of the screen the robot takes the window's other
+        // corner, and the page lays out the other way round.
+        if let Some(corner) = turned {
+            place.corner = corner;
+        }
+
+        (place.moves, turned, spot)
     };
 
-    // Past the middle of the screen the robot takes the window's other
-    // corner, and the page lays out the other way round.
-    if let Some(corner) = corner
-        && corner != avatar.place().corner
+    if let Some(corner) = turned
         && let Err(e) = app.emit_to(LABEL, CORNER_EVENT, corner)
     {
         log::debug!("telling the avatar its corner: {e}");
@@ -499,6 +508,7 @@ fn put<R: Runtime>(
     if let Some(state) = app.try_state::<Avatar>() {
         let mut place = state.place();
         place.placed = Some(to);
+        place.spot = Some(at);
         place.tab = tab;
         place.corner = corner_at(at, area);
     }
@@ -511,7 +521,9 @@ fn put<R: Runtime>(
 fn spot_on_screen<R: Runtime>(
     app: &AppHandle<R>,
 ) -> tauri::Result<Option<(AvatarPoint, Area, f64)>> {
-    if let Some(at) = spot(app).at
+    let now = app.try_state::<Avatar>().and_then(|a| a.place().spot);
+
+    if let Some(at) = now.or(spot(app).at)
         && let Some(monitor) = app.monitor_from_point(at.x, at.y)?
     {
         let area = work_area(&monitor);
