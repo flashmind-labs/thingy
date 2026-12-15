@@ -73,6 +73,8 @@ pub struct VoiceConfig {
     pub mistral_transcription_model: String,
     /// Mistral's realtime model for live words, used with `mistral_key`.
     pub realtime_model: String,
+    /// ElevenLabs' realtime model for live words, used with `elevenlabs_key`.
+    pub elevenlabs_realtime_model: String,
 }
 
 impl Default for VoiceConfig {
@@ -83,6 +85,7 @@ impl Default for VoiceConfig {
             transcription_model: openrouter("mistralai/voxtral-small-transcribe-3-0"),
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
+            elevenlabs_realtime_model: "scribe_v3_live".to_owned(),
         }
     }
 }

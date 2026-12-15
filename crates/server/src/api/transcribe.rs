@@ -1,9 +1,14 @@
-//! `Transcribe`: the app streams speech up and the words come back as recognized.
+//! `Transcribe` and `Dictate`: the app streams speech up and the words come
+//! back as recognized.
 
 use super::Reply;
 use crate::{
     api::router::{Closed, Cx, Sink, Uplink},
-    protocol::{ApiError, MAX_TRANSCRIBE_BYTES, TRANSCRIBE_RATE, Transcribe, Transcription},
+    app::LiveTranscription,
+    protocol::{
+        ApiError, Dictate, Dictation, MAX_TRANSCRIBE_BYTES, TRANSCRIBE_RATE, Transcribe,
+        Transcription,
+    },
     voice::stt::{Heard, Session, SttError},
 };
 use serde_bytes::ByteBuf;
@@ -23,28 +28,49 @@ pub(super) async fn transcribe(
     mut uplink: Uplink<ByteBuf>,
     sink: Sink<Transcription>,
 ) -> Reply<()> {
-    if req.sample_rate != TRANSCRIBE_RATE {
+    match open(&cx, req.sample_rate).await? {
+        Some(live) => run(live, &mut uplink, &sink).await,
+        None => Ok(sink.send(&Transcription::Unavailable {}).await?),
+    }
+}
+
+pub(super) async fn dictate(
+    cx: Cx,
+    req: Dictate,
+    mut uplink: Uplink<ByteBuf>,
+    sink: Sink<Dictation>,
+) -> Reply<()> {
+    match open(&cx, req.sample_rate).await? {
+        Some(live) => run(live, &mut uplink, &sink).await,
+        None => Ok(sink.send(&Dictation::Unavailable {}).await?),
+    }
+}
+
+/// Opens a live transcription for the caller; `None` when the server has none.
+async fn open(cx: &Cx, sample_rate: u32) -> Reply<Option<LiveTranscription>> {
+    if sample_rate != TRANSCRIBE_RATE {
         return Err(ApiError::bad_request(format!(
             "audio must be at {TRANSCRIBE_RATE} Hz"
         )));
     }
 
-    let live = match cx.app.transcribe_live(cx.user.id()).await {
-        Ok(live) => live,
-        Err(SttError::Unavailable) => {
-            sink.send(&Transcription::Unavailable {}).await?;
-            return Ok(());
-        }
+    match cx.app.transcribe_live(cx.user.id()).await {
+        Ok(live) => Ok(Some(live)),
+        Err(SttError::Unavailable) => Ok(None),
         // A conflict, so the app can wait for a slot quietly.
-        Err(SttError::Busy) => {
-            return Err(ApiError::Conflict {
-                message: "too many live transcriptions at once".into(),
-            });
-        }
-        Err(SttError::Provider) => return Err(ApiError::Internal {}),
-    };
+        Err(SttError::Busy) => Err(ApiError::Conflict {
+            message: "too many live transcriptions at once".into(),
+        }),
+        Err(SttError::Provider) => Err(ApiError::Internal {}),
+    }
+}
 
-    match timeout(MAX_LENGTH, relay(live.session, &mut uplink, &sink, IDLE)).await {
+async fn run(
+    live: LiveTranscription,
+    uplink: &mut Uplink<ByteBuf>,
+    words: &impl Words,
+) -> Reply<()> {
+    match timeout(MAX_LENGTH, relay(live.session, uplink, words, IDLE)).await {
         Ok(relayed) => relayed,
         Err(_) => Err(ApiError::bad_request("the transcription ran too long")),
     }
@@ -63,12 +89,28 @@ impl Chunks for Uplink<ByteBuf> {
 
 /// Where the words go.
 pub(super) trait Words {
-    async fn say(&self, heard: Transcription) -> Result<(), Closed>;
+    async fn say(&self, heard: Heard) -> Result<(), Closed>;
 }
 
+/// `Transcribe` has no words that may still change, so they are left out.
 impl Words for Sink<Transcription> {
-    async fn say(&self, heard: Transcription) -> Result<(), Closed> {
-        self.send(&heard).await
+    async fn say(&self, heard: Heard) -> Result<(), Closed> {
+        match heard {
+            Heard::Delta(text) => self.send(&Transcription::Delta { text }).await,
+            Heard::Partial(_) => Ok(()),
+            Heard::Done(text) => self.send(&Transcription::Done { text }).await,
+        }
+    }
+}
+
+impl Words for Sink<Dictation> {
+    async fn say(&self, heard: Heard) -> Result<(), Closed> {
+        self.send(&match heard {
+            Heard::Delta(text) => Dictation::Words { text },
+            Heard::Partial(text) => Dictation::Partial { text },
+            Heard::Done(text) => Dictation::Done { text },
+        })
+        .await
     }
 }
 
@@ -128,15 +170,15 @@ pub(super) async fn relay(
         };
 
         match event {
-            Some(Ok(Heard::Delta(text))) => words.say(Transcription::Delta { text }).await?,
             Some(Ok(Heard::Done(text))) => {
                 log::info!(
                     "live transcription done: {total} bytes of audio, peak {peak}, {} chars heard",
                     text.chars().count()
                 );
-                words.say(Transcription::Done { text }).await?;
+                words.say(Heard::Done(text)).await?;
                 return Ok(());
             }
+            Some(Ok(heard)) => words.say(heard).await?,
             Some(Err(e)) => {
                 log::warn!("live transcription failed: {e}");
                 return Err(ApiError::Internal {});

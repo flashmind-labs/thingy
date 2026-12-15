@@ -15,10 +15,10 @@ impl Chunks for List {
 }
 
 #[derive(Default)]
-struct Said(Mutex<Vec<Transcription>>);
+struct Said(Mutex<Vec<Heard>>);
 
 impl Words for Said {
-    async fn say(&self, heard: Transcription) -> Result<(), Closed> {
+    async fn say(&self, heard: Heard) -> Result<(), Closed> {
         self.0.lock().expect("not poisoned in tests").push(heard);
         Ok(())
     }

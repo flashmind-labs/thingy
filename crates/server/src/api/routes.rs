@@ -149,6 +149,7 @@ pub fn router() -> Router {
         .call(speak_notice)
         .call(list_memory_scopes)
         .duplex(transcribe::transcribe)
+        .duplex(transcribe::dictate)
         .call(live::spoken_turns)
         .call(live::say)
         .call(live::filler)

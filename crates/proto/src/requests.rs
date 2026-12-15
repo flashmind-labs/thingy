@@ -1300,6 +1300,12 @@ requests! {
     /// stream. A phone that does not within a few seconds gets the notice
     /// through FCM or APNs too. An id the caller does not have is skipped.
     425 AckNotice { id: i64 } => Call<()>
+    /// Dictation: `Transcribe` for typing by voice, with the words that may
+    /// still change as well. The audio goes up the same way. The server
+    /// streams `Dictation::Words` as words settle and `Dictation::Partial`
+    /// for the words after them that may still change, then one `Done`, or
+    /// only `Unavailable` when it has no live transcription. See `Duplex`.
+    426 Dictate { sample_rate: u32 } => Stream<Dictation>
 }
 
 #[cfg(test)]

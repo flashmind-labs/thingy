@@ -21,6 +21,7 @@ mod submit;
 mod voice;
 
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
+pub use voice::LiveTranscription;
 
 pub(crate) use group::group_message;
 

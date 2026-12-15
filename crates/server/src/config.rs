@@ -73,6 +73,8 @@ pub struct Config {
     pub composio_key: Option<String>,
     /// Mistral key for live transcription.
     pub mistral_key: Option<SecretString>,
+    /// ElevenLabs key for live transcription, used before Mistral when set.
+    pub elevenlabs_key: Option<SecretString>,
     /// Where Composio sends the browser after an app connects.
     pub composio_callback_url: Option<String>,
     /// Where the daily log files and the cron log go. Defaults to `logs`.

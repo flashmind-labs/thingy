@@ -4,8 +4,10 @@ use futures::future::BoxFuture;
 use thiserror::Error;
 use tokio::sync::mpsc::{Receiver, Sender};
 
+mod elevenlabs;
 mod mistral;
 
+pub use elevenlabs::ElevenLabsStt;
 pub use mistral::MistralStt;
 
 /// Audio chunks waiting for the provider, a few seconds' worth.
@@ -18,6 +20,11 @@ pub const HEARD_QUEUE: usize = 64;
 pub enum Heard {
     /// More words, to add to what came before.
     Delta(String),
+    /// Words that may still change, to show after the others until the next
+    /// `Delta`, which settles them, or the next `Partial`, which replaces
+    /// them. Starts with a space when it follows words. Only some providers
+    /// send it.
+    Partial(String),
     /// The audio ended; the whole text.
     Done(String),
 }

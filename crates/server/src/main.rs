@@ -32,7 +32,7 @@ use thingy_server::{
     store::Store,
     tools::Transitous,
     tools::search::SearchTool,
-    voice::stt::{MistralStt, RealtimeStt},
+    voice::stt::{ElevenLabsStt, MistralStt, RealtimeStt},
 };
 
 /// `thingy-server [config]` serves; `thingy-server link [config]` prints the link code.
@@ -307,11 +307,19 @@ fn print_link(config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Live transcription through Mistral when the server has its key.
+/// Live transcription through ElevenLabs when the server has its key, else
+/// through Mistral when it has that one.
 fn realtime(
     mistral: Option<&Arc<MistralProvider>>,
     config: &Config,
 ) -> Option<Arc<dyn RealtimeStt>> {
+    if let Some(key) = &config.elevenlabs_key {
+        return Some(Arc::new(ElevenLabsStt::new(
+            key.clone(),
+            config.voice.elevenlabs_realtime_model.clone(),
+        )));
+    }
+
     let mistral = mistral?;
     Some(Arc::new(MistralStt::new(
         mistral.clone(),

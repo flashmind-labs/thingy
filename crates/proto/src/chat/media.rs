@@ -1,6 +1,6 @@
 //! Files, images and voice sent with a message.
 
-use crate::{Duplex, Transcribe};
+use crate::{Dictate, Duplex, Transcribe};
 
 /// The MIME type of a media file `GetAgentFile` reads, by the extension of
 /// `path`, any case; `None` for any other file.
@@ -43,6 +43,10 @@ impl Duplex for Transcribe {
     type Up = serde_bytes::ByteBuf;
 }
 
+impl Duplex for Dictate {
+    type Up = serde_bytes::ByteBuf;
+}
+
 /// The only rate `Transcribe` takes.
 pub const TRANSCRIBE_RATE: u32 = 16_000;
 
@@ -57,6 +61,21 @@ ffi_enum! {
         0 Delta { text: String }
         1 Done { text: String }
         2 Unavailable {}
+    }
+}
+
+ffi_enum! {
+    /// What `Dictate` heard. `Words` adds settled `text` to the words so far
+    /// and drops the last `Partial`; `Partial` is the words after them that
+    /// may still change, replacing the last one, starting with a space when
+    /// it follows words, and empty when none are left. `Done` gives the
+    /// whole settled text once the audio ended.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Dictation {
+        0 Words { text: String }
+        1 Partial { text: String }
+        2 Done { text: String }
+        3 Unavailable {}
     }
 }
 

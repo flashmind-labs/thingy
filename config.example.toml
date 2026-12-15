@@ -21,6 +21,11 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # firecrawl_key = "fc-YOUR-KEY-HERE"
 # Optional: OpenAI key for memory embeddings; OpenRouter is used without it.
 # openai_key = "sk-YOUR-KEY-HERE"
+# Optional: live dictation through ElevenLabs Scribe, or through Mistral
+# when only mistral_key is set. The model is `elevenlabs_realtime_model`
+# in the [voice] table, scribe_v3_live by default.
+# elevenlabs_key = "YOUR-ELEVENLABS-KEY"
+# mistral_key = "YOUR-MISTRAL-KEY"
 # Optional: enable Composio integration for third-party tools.
 # composio_key = "YOUR-COMPOSIO-KEY"
 # Sends the browser back to the phone app once an app connects.
