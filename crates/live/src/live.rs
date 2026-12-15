@@ -171,8 +171,9 @@ pub struct Live {
     /// The last message sent, put back when its reply fails or is
     /// cancelled.
     sent: String,
-    /// Started by holding Option: between turns nothing listens, and the
-    /// next hold talks.
+    /// Started by holding Option, until that first message is sent: nothing
+    /// listens unless Option is held. Once a message went, live mode listens
+    /// after every reply until the user leaves.
     hold_only: bool,
     /// Last sound or word, for pauses.
     active_at: Instant,
@@ -223,9 +224,11 @@ impl Live {
         )
     }
 
-    /// Live mode started by holding Option, as push to talk: once Thingy has
-    /// answered, transcription ends until the next hold, so nothing said
-    /// between holds is sent.
+    /// Live mode started by holding Option, as push to talk: only the hold
+    /// listens, so a hold let go of without a message (a cancel, or nothing
+    /// said) leaves nothing listening. Once the hold sends, it is a
+    /// conversation: Thingy can be talked over, and after each reply live
+    /// mode listens again until the user leaves.
     pub fn hold_to_talk(mode: EndMode, now: Instant) -> (Self, Vec<Effect>) {
         let mut live = Self::new(Phase::Holding, mode, now);
         live.hold_only = true;
@@ -549,6 +552,8 @@ impl Live {
 
         self.turn.clear();
         self.phase = Phase::Thinking;
+        // The conversation started: from here live mode listens between turns.
+        self.hold_only = false;
         // A new message leaves an approval unanswered.
         self.approval = false;
         self.barge.clear();

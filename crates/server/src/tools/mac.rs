@@ -95,8 +95,8 @@ impl MacTool {
             MacTool::Look => {
                 "Read the user's Mac: the frontmost app's window as a list of numbered elements \
                  (buttons, fields, text, menus), then the windows on screen. Click or scroll an \
-                 element by its number. Look before acting and again after each action to check \
-                 what it did; the numbers change after each look."
+                 element by its number; the numbers change after each look. Look again only when \
+                 the next step needs new numbers, not to check that a step worked."
             }
             MacTool::Screenshot => {
                 "Take a screenshot of the user's Mac and get a description of it with the pixel \
@@ -107,8 +107,7 @@ impl MacTool {
             }
             MacTool::Click => {
                 "Click on the user's Mac: an element by its number from the last mac_look, or \
-                 a point (x, y) in the last screenshot's pixels. Look again afterwards to check \
-                 it worked."
+                 a point (x, y) in the last screenshot's pixels. It says what it clicked."
             }
             MacTool::Type => {
                 "Type text on the user's Mac into whatever has focus; click the field first. \
@@ -123,8 +122,10 @@ impl MacTool {
                  in the last screenshot, else where the pointer is."
             }
             MacTool::Open => {
-                "Open an app on the user's Mac by name (Safari) or bundle id (com.apple.Notes), \
-                 or a URL in its app, and bring it to the front."
+                "Open an app on the user's Mac by name (Safari) or bundle id (com.apple.Notes) \
+                 and bring it to the front, or open a web page by its address \
+                 (https://github.com/notifications) in the default browser. Open a page by its \
+                 address instead of clicking or typing in the browser."
             }
         }
     }
@@ -396,11 +397,42 @@ fn request(kind: MacTool, args: &Value) -> Result<Request, String> {
             }
         }
         MacTool::Open => Request::Open {
-            target: text(args, "target")
-                .ok_or("Give an app's name or bundle id, or a URL.")?
-                .to_owned(),
+            target: open_target(
+                text(args, "target").ok_or("Give an app's name or bundle id, or a URL.")?,
+            ),
         },
     })
+}
+
+/// Top-level domains that make a bare host, such as `github.com`, a web address.
+const WEB_ENDINGS: [&str; 10] = [
+    "com", "org", "net", "io", "dev", "app", "ai", "co", "me", "edu",
+];
+
+/// What `mac_open` hands the Mac: a web address without its scheme, such as
+/// `github.com/notifications` or `www.example.org`, gets `https://`, since the
+/// Mac would look for an app by that name. App names and bundle ids, such as
+/// `Safari` or `com.apple.Notes`, stay as they are.
+fn open_target(target: &str) -> String {
+    let target = target.trim();
+    let host = target.split('/').next().unwrap_or_default();
+    let labels: Vec<&str> = host.split('.').collect();
+    // A bundle id reads backwards, `com.apple.Notes`; a bare host ends in its top-level domain.
+    let bare_host = match (labels.first(), labels.last()) {
+        (Some(first), Some(last)) if labels.len() > 1 => {
+            WEB_ENDINGS.contains(last) && !WEB_ENDINGS.contains(first)
+        }
+        _ => false,
+    };
+    let web = !target.contains("://")
+        && !target.contains(char::is_whitespace)
+        && host.contains('.')
+        && (target.contains('/') || host.starts_with("www.") || bare_host);
+
+    match web {
+        true => format!("https://{target}"),
+        false => target.to_owned(),
+    }
 }
 
 /// Where a call points: an element, a point, or nowhere in particular.
@@ -605,3 +637,7 @@ fn failed(id: &str, error: MacError) -> ToolResult {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tools_mac.rs"]
+mod tests;

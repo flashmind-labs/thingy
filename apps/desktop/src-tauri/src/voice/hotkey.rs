@@ -12,7 +12,13 @@
 //! Option-click. The same monitor drives both, through `Hold`, and
 //! `on_two`, `on_single` and `on_held` decide.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 /// Longest a tap may be held.
 pub const TAP: Duration = Duration::from_millis(220);
@@ -342,6 +348,55 @@ pub fn on_click(voice: Voice, can_talk: bool) -> Click {
     }
 }
 
+/// How close the last key or click must be to one Thingy posted to be that one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const OWN_PRESS_SLACK: Duration = Duration::from_millis(50);
+
+/// When Thingy last posted a key or click of its own, using the Mac for the
+/// assistant, in nanoseconds since `own_press_base`; zero for never.
+static OWN_PRESS: AtomicU64 = AtomicU64::new(0);
+
+fn own_press_base() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+/// Thingy is about to post a key or click: the system counts it as a press,
+/// but it is not the user's, so it must not cancel a hold of Option.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn posting_press() {
+    let nanos = own_press_base().elapsed().as_nanos();
+    OWN_PRESS.store(
+        u64::try_from(nanos).unwrap_or(u64::MAX).max(1),
+        Ordering::Relaxed,
+    );
+}
+
+/// How long ago Thingy last posted a key or click, if it did.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn since_own_press() -> Option<Duration> {
+    match OWN_PRESS.load(Ordering::Relaxed) {
+        0 => None,
+        nanos => Some(
+            own_press_base()
+                .elapsed()
+                .saturating_sub(Duration::from_nanos(nanos)),
+        ),
+    }
+}
+
+/// How long ago the user last pressed a key or button, given how long ago
+/// any press was, `since_any`, and Thingy's own last one, `since_own`.
+/// When the last press was Thingy's, an earlier one of the user's cannot
+/// be told, so it counts as long ago.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn user_since_press(since_any: Duration, since_own: Option<Duration>) -> Duration {
+    match since_own {
+        Some(own) if own <= since_any.saturating_add(OWN_PRESS_SLACK) => Duration::MAX,
+        _ => since_any,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod monitor {
     use super::Input;
@@ -383,8 +438,14 @@ mod monitor {
         }
     }
 
-    /// How long ago a key or mouse button last went down, in any app.
+    /// How long ago the user last pressed a key or mouse button, in any
+    /// app; presses Thingy posted itself do not count.
     pub fn since_press() -> Duration {
+        super::user_since_press(since_any_press(), super::since_own_press())
+    }
+
+    /// How long ago a key or mouse button last went down, in any app.
+    fn since_any_press() -> Duration {
         [
             CGEventType::KeyDown,
             CGEventType::LeftMouseDown,

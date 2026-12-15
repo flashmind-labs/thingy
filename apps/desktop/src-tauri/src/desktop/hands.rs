@@ -4,7 +4,7 @@
 
 use thingy_proto::desktop::{Permission, Permissions, Reply, Request};
 
-/// A place on the main display in points, from its top left corner.
+/// A place on screen in global points, from the main display's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct Spot {
     pub x: f64,

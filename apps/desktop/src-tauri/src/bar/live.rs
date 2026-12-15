@@ -115,6 +115,12 @@ pub fn live_tap(voice: Live<'_>) {
     voice.tap();
 }
 
+/// The bar's Live button: starts live mode, or leaves it.
+#[tauri::command]
+pub fn toggle_live(voice: Live<'_>) {
+    voice.toggle_live();
+}
+
 /// Leaves live mode, keeping what was said as a draft.
 #[tauri::command]
 pub fn leave_live(voice: Live<'_>) {

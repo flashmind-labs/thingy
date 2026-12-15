@@ -18,13 +18,19 @@ import { chatAsk } from "../chat/chat-shell.tsx";
 export type Hint = readonly string[];
 
 export function hintModel(items: readonly Hint[]): HintViewModel {
-  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle() };
+  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
 }
 
 /// Whether the avatar is on screen, for the bar's Show avatar / Hide avatar button; null where there is none: the
 /// window, and bar views other than the chat.
 function avatarToggle(): boolean | null {
   return !PANE && S.view === "chat" ? S.avatar : null;
+}
+
+/// Whether live mode is on, for the bar's Live button; null where there is none: the window, bar views other
+/// than the chat, and a desktop where live mode cannot start.
+function liveToggle(): boolean | null {
+  return !PANE && S.view === "chat" && S.live ? LV.on : null;
 }
 
 /// The window does not hide and has no live mode, and ⌘K searches there.
@@ -53,14 +59,14 @@ export function chatHints() {
   if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
   if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
-  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["hold ⌥", "talk"], ["⌥ ⌥", "live"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";
 export function knowsHotkey() { try { return localStorage.getItem(KNOWS_HOTKEY) === "1"; } catch { return false; } }
 export function learnedHotkey() { try { localStorage.setItem(KNOWS_HOTKEY, "1"); } catch {} }
 /// What a button in the hint row does.
-export type HintAction = "window" | "link" | "avatar";
+export type HintAction = "window" | "link" | "avatar" | "live";
 
 export function runHint(action: HintAction) {
   switch (action) {
@@ -68,6 +74,8 @@ export function runHint(action: HintAction) {
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
     // Rust answers with `avatar-shown`, which every window follows.
     case "avatar": return void invoke("set_show_avatar", { enabled: !S.avatar }).catch(() => {});
+    // Like two taps of Option in the bar; live mode's views redraw the bar.
+    case "live": return void invoke("toggle_live").catch(() => {});
   }
 }
 
@@ -78,7 +86,7 @@ export function refreshHints() {
 }
 
 export function currentChatHints(): HintViewModel {
-  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle() };
+  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
   return chatHints();
 }
 

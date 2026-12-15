@@ -56,7 +56,11 @@ impl Voice {
                 });
             }
             HoldStep::Send => self.release(),
-            HoldStep::Cancel => self.input_now(Input::HoldCancel),
+            HoldStep::Cancel => {
+                // Which key ended the hold, for reports of a hold thrown away.
+                log::info!("a hold of Option was cancelled by {key:?}");
+                self.input_now(Input::HoldCancel);
+            }
             HoldStep::Tap(press) => {
                 let me = self.clone();
                 tauri::async_runtime::spawn(async move {

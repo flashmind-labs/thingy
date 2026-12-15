@@ -431,3 +431,37 @@ fn a_click_on_the_avatar_starts_live_mode_then_acts_as_a_tap() {
     assert_eq!(on_click(Voice::Live, false), Click::Tap);
     assert_eq!(on_click(Voice::Note, true), Click::EndNote);
 }
+
+#[test]
+fn a_press_thingy_posted_is_not_the_users() {
+    let ms = Duration::from_millis;
+    // Thingy clicked 10 ms ago, and that is the last press: not the user's.
+    assert_eq!(user_since_press(ms(12), Some(ms(10))), Duration::MAX);
+    // The user pressed after Thingy did.
+    assert_eq!(user_since_press(ms(5), Some(ms(400))), ms(5));
+    // Thingy never posted anything.
+    assert_eq!(user_since_press(ms(5), None), ms(5));
+}
+
+#[test]
+fn a_hold_is_sent_when_only_thingy_pressed_during_it() {
+    let t = Instant::now();
+    let mut hold = Hold::default();
+    let press = match hold.on_event(Input::OptionDown, t) {
+        HoldStep::Wait(press) => press,
+        other => panic!("expected a wait, got {other:?}"),
+    };
+    assert_eq!(
+        hold.on_timer(press, Duration::MAX, ms(t, 300)),
+        HoldStep::Start
+    );
+    // Thingy clicked on the Mac 1 s before the key came up.
+    let since = user_since_press(
+        Duration::from_millis(1000),
+        Some(Duration::from_millis(1000)),
+    );
+    assert_eq!(
+        hold.on_event(Input::OptionUp { since_press: since }, ms(t, 4000)),
+        HoldStep::Send
+    );
+}

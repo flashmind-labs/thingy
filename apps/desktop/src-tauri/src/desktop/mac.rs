@@ -26,11 +26,11 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
 };
 use objc2_core_graphics::{
-    CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventType, CGImage,
-    CGMainDisplayID, CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
-    CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName,
-    kCGWindowOwnerPID,
+    CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
+    CGEventTapLocation, CGEventType, CGGetDisplaysWithPoint, CGImage, CGMainDisplayID,
+    CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
+    CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber};
 use objc2_screen_capture_kit::{
@@ -62,6 +62,8 @@ const TYPE_CHUNK: usize = 20;
 /// A pause between synthetic events, so apps see them in order.
 const EVENT_GAP: Duration = Duration::from_millis(15);
 const MAX_WINDOWS: usize = 60;
+/// How long an app that was just asked for its web content gets to list it.
+const WEB_TREE_WAIT: Duration = Duration::from_millis(250);
 
 /// An element from the session's last tree.
 pub(crate) struct Element {
@@ -82,14 +84,20 @@ unsafe impl Send for Element {}
 pub(crate) struct Session {
     /// Screen points per pixel of the last screenshot.
     scale: f64,
+    /// Where the last screenshot's display starts, in global points.
+    origin: CGPoint,
     elements: Vec<Element>,
+    /// Apps already asked to list their web content.
+    web_asked: Vec<i32>,
 }
 
 impl Default for Session {
     fn default() -> Self {
         Self {
             scale: 1.0,
+            origin: CGPoint::new(0.0, 0.0),
             elements: Vec::new(),
+            web_asked: Vec::new(),
         }
     }
 }
@@ -129,21 +137,24 @@ impl Session {
             return missing(Permission::ScreenRecording);
         }
 
-        let bounds = CGDisplayBounds(CGMainDisplayID());
+        // The display the front window is on, which may not be the main one.
+        let display = front_display();
+        let bounds = CGDisplayBounds(display);
         let screen = bounds.size;
         let longest = screen.width.max(screen.height);
 
         if longest <= 0.0 {
-            return failed("The main display has no size.");
+            return failed("The display has no size.");
         }
 
         let factor = (f64::from(max_side.clamp(320, 2560)) / longest).min(1.0);
         let width = pixels(screen.width * factor);
         let height = pixels(screen.height * factor);
 
-        match capture(width, height) {
+        match capture(display, width, height) {
             Ok(jpeg) => {
                 self.scale = screen.width / width as f64;
+                self.origin = bounds.origin;
                 Reply::Screenshot(Screenshot {
                     jpeg,
                     width: u32::try_from(width).unwrap_or(u32::MAX),
@@ -177,6 +188,18 @@ impl Session {
         };
         // SAFETY: `app` is a live element; the timeout covers its children.
         unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+
+        if let Some(pid) = element_pid(&app)
+            && !self.web_asked.contains(&pid)
+        {
+            self.web_asked.push(pid);
+
+            if web_content(&app) {
+                // The app builds the page's tree once asked; give it a moment.
+                sleep(WEB_TREE_WAIT);
+            }
+        }
+
         let app_name = string_attr(&app, "AXTitle")
             .filter(|name| !name.is_empty())
             .or_else(|| Some(front.as_ref()?.localizedName()?.to_string()))
@@ -299,7 +322,12 @@ impl Session {
     fn point(&self, target: Target) -> Option<CGPoint> {
         match target {
             Target::Element { index } => self.element(index)?.center,
-            Target::Point { x, y } => Some(CGPoint::new(x * self.scale, y * self.scale)),
+            // Screenshot pixels to global points: scaled by the points per pixel, from the
+            // corner of the display it showed.
+            Target::Point { x, y } => Some(CGPoint::new(
+                self.origin.x + x * self.scale,
+                self.origin.y + y * self.scale,
+            )),
         }
     }
 }
@@ -392,10 +420,45 @@ fn pixels(points: f64) -> usize {
     points.round().max(1.0) as usize
 }
 
-/// The main display as a JPEG of `width` by `height` pixels.
-fn capture(width: usize, height: usize) -> Result<Vec<u8>, String> {
+/// The display the frontmost app's window is on, else the main display.
+fn front_display() -> CGDirectDisplayID {
+    let main = CGMainDisplayID();
+    let Some(center) = front_window_center() else {
+        return main;
+    };
+    let mut display: CGDirectDisplayID = 0;
+    let mut count: u32 = 0;
+    // SAFETY: both out pointers are valid, and room for one display is asked for.
+    let error = unsafe { CGGetDisplaysWithPoint(center, 1, &mut display, &mut count) };
+
+    match error == CGError::Success && count > 0 {
+        true => display,
+        false => main,
+    }
+}
+
+/// The centre of the frontmost app's focused window, in global points.
+fn front_window_center() -> Option<CGPoint> {
+    let pid = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()?
+        .processIdentifier();
+    // SAFETY: making an element for a pid has no preconditions.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: `app` is a live element.
+    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+    let window = attr(&app, "AXFocusedWindow")
+        .and_then(as_element)
+        .or_else(|| children(&app, "AXWindows").into_iter().next())?;
+    let (origin, size) = frame(&window)?;
+    Some(CGPoint::new(
+        origin.x + size.width / 2.0,
+        origin.y + size.height / 2.0,
+    ))
+}
+
+/// Display `display_id` as a JPEG of `width` by `height` pixels.
+fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result<Vec<u8>, String> {
     let (tx, rx) = sync_channel::<Result<Vec<u8>, String>>(1);
-    let display_id = CGMainDisplayID();
     let on_content = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
             let started = (|| {
@@ -636,8 +699,26 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
 }
 
 fn post(event: Option<CFRetained<CGEvent>>) {
+    crate::voice::hotkey::posting_press();
     CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
     sleep(EVENT_GAP);
+}
+
+/// Asks `app` to list its web content, and says whether it was asked now.
+/// Chrome and Electron apps leave pages out of the accessibility tree until
+/// a client sets `AXManualAccessibility`, so a page's links and buttons
+/// would only show in a screenshot. Apps that do not know the attribute
+/// refuse it, which changes nothing.
+fn web_content(app: &AXUIElement) -> bool {
+    const NAME: &str = "AXManualAccessibility";
+
+    if bool_attr(app, NAME) == Some(true) {
+        return false;
+    }
+
+    let name = CFString::from_static_str(NAME);
+    // SAFETY: the element, the name and the value are live CF objects.
+    unsafe { app.set_attribute_value(&name, CFBoolean::new(true)) == AXError::Success }
 }
 
 /// Text field roles, which a click only needs to focus.
@@ -702,6 +783,7 @@ fn type_through_accessibility(text: &str) -> bool {
 /// the system, so the pointer stays where it is.
 fn click_in(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
     each_click(point, button, count, |event| {
+        crate::voice::hotkey::posting_press();
         CGEvent::post_to_pid(pid, event.as_deref());
         sleep(EVENT_GAP);
     });

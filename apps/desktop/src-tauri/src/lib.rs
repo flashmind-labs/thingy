@@ -131,6 +131,7 @@ pub fn run() {
             bar::live::set_send_on_pause,
             bar::live::set_speak_replies,
             bar::live::set_show_avatar,
+            bar::live::toggle_live,
             bar::pasted_image::read_pasted_image,
             bar::window::hide_bar,
             bar::window::resize_bar,

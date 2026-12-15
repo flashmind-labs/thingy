@@ -103,6 +103,19 @@ impl Voice {
         self.input_now(Input::Tap);
     }
 
+    /// The bar's Live button, like two taps of Option in the bar: starts
+    /// live mode in the chat on screen, or leaves it.
+    pub fn toggle_live(self: &Arc<Self>) {
+        if self.is_live() {
+            return self.leave_live();
+        }
+
+        if LIVE_ENABLED && self.thingy.linked() {
+            let chat = self.open_chat();
+            self.start(Start::Live, chat);
+        }
+    }
+
     /// Leaves live mode, keeping what was said as a draft.
     pub fn leave_live(self: &Arc<Self>) {
         self.input_now(Input::Escape);
@@ -267,7 +280,10 @@ impl Voice {
                         self.cancel_run(chat, run);
                     }
                 }
-                Effect::Leave { draft, why } => self.leave(id, draft, why),
+                Effect::Leave { draft, why } => {
+                    log::info!("live {id}: leaving, {why:?}");
+                    self.leave(id, draft, why);
+                }
                 Effect::Toast(LiveToast::Repeating) if nothing_to_repeat => {}
                 Effect::Toast(toast) => self.toast(toast.as_ref()),
                 Effect::Soon(after) => self.emit(LiveEvent::Soon {

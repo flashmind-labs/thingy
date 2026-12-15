@@ -158,18 +158,18 @@ fn talking_over_speech_stops_it_and_starts_the_next_message() {
 }
 
 #[test]
-fn push_to_talk_is_not_talked_over() {
+fn a_reply_to_a_hold_can_be_talked_over() {
     let t = Instant::now();
     let (mut live, _) = Live::hold_to_talk(EndMode::Pause, t);
     says(&mut live, "Open Safari", at(t, 100));
     live.input(Input::HoldEnd, at(t, 600));
     live.input(Input::ReplyReady, at(t, 2000));
     says(&mut live, "something else entirely", at(t, 2500));
-    assert!(
-        live.input(Input::Tick, at(t, 2500) + PHRASE_PAUSE)
-            .is_empty()
-    );
-    assert_eq!(live.phase(), Phase::Speaking);
+    let out = live.input(Input::Tick, at(t, 2500) + PHRASE_PAUSE);
+    assert!(out.contains(&Effect::StopSpeaking));
+    assert!(out.contains(&Effect::Transcribe));
+    assert_eq!(live.phase(), Phase::Listening);
+    assert_eq!(live.text(), "something else entirely");
 }
 
 #[test]
@@ -473,7 +473,7 @@ fn an_empty_hold_sends_nothing_now_or_later() {
 }
 
 #[test]
-fn hold_to_talk_listens_only_while_held() {
+fn a_hold_starts_a_conversation_that_listens_after_every_reply() {
     let t = Instant::now();
     let (mut live, start) = Live::hold_to_talk(EndMode::Pause, t);
     assert_eq!(start, vec![Effect::Transcribe]);
@@ -481,26 +481,32 @@ fn hold_to_talk_listens_only_while_held() {
     says(&mut live, "What's on tomorrow", at(t, 300));
     let out = live.input(Input::HoldEnd, at(t, 600));
     assert_eq!(sends(&out), Some("What's on tomorrow"));
-    // "stop" still works while Thingy thinks and speaks.
     assert!(out.contains(&Effect::Transcribe));
-    live.input(Input::ReplyReady, at(t, 2000));
+    assert!(!live.hold_only());
+
+    for (reply, from) in [(0, 2000), (1, 20_000)] {
+        live.input(Input::ReplyReady, at(t, from));
+        // The reply ended: listening again, for the next thing said.
+        assert_eq!(
+            live.input(Input::SpeakDone, at(t, from + 3000)),
+            vec![Effect::Transcribe],
+            "reply {reply}"
+        );
+        assert_eq!(live.phase(), Phase::Listening);
+        says(&mut live, "And the day after", at(t, from + 4000));
+        let out = live.input(Input::Tick, at(t, from + 4000) + PAUSE_SEND);
+        assert_eq!(sends(&out), Some("And the day after"));
+    }
+
+    // A reply that failed or had nothing to say listens again too.
     assert_eq!(
-        live.input(Input::SpeakDone, at(t, 5000)),
-        vec![Effect::EndTranscription]
-    );
-    assert_eq!(live.phase(), Phase::Listening);
-    assert_eq!(
-        live.input(Input::HoldStart, at(t, 8000)),
+        live.input(Input::ReplyFailed, at(t, 40_000)),
         vec![Effect::Transcribe]
     );
-    assert_eq!(live.phase(), Phase::Holding);
-    assert_eq!(
-        live.input(Input::HoldEnd, at(t, 8300)),
-        vec![Effect::EndTranscription, Effect::Show]
-    );
-    // A tap between holds leaves.
+    assert_eq!(live.phase(), Phase::Listening);
+    // Only the user ends it.
     assert!(
-        live.input(Input::Tap, at(t, 9000))
+        live.input(Input::Tap, at(t, 41_000))
             .contains(&Effect::Leave {
                 draft: None,
                 why: Leaving::Asked
@@ -509,7 +515,32 @@ fn hold_to_talk_listens_only_while_held() {
 }
 
 #[test]
-fn a_tap_mid_reply_in_hold_to_talk_stops_listening() {
+fn a_hold_let_go_of_without_a_message_stops_listening() {
+    let t = Instant::now();
+    let (mut live, _) = Live::hold_to_talk(EndMode::Pause, t);
+    assert_eq!(
+        live.input(Input::HoldEnd, at(t, 300)),
+        vec![Effect::EndTranscription, Effect::Show]
+    );
+    assert_eq!(live.phase(), Phase::Listening);
+    assert!(live.hold_only());
+    assert_eq!(
+        live.input(Input::HoldStart, at(t, 1000)),
+        vec![Effect::Transcribe]
+    );
+    says(&mut live, "Never mind", at(t, 1200));
+    assert_eq!(
+        live.input(Input::HoldCancel, at(t, 1500)),
+        vec![
+            Effect::EndTranscription,
+            Effect::Toast(Toast::Cancelled),
+            Effect::Show
+        ]
+    );
+}
+
+#[test]
+fn a_tap_mid_reply_to_a_hold_stops_thingy_and_listens() {
     let t = Instant::now();
     let (mut live, _) = Live::hold_to_talk(EndMode::Pause, t);
     says(&mut live, "Hi", at(t, 300));
@@ -518,10 +549,11 @@ fn a_tap_mid_reply_in_hold_to_talk_stops_listening() {
         live.input(Input::Tap, at(t, 1000)),
         vec![
             Effect::CancelReply,
-            Effect::EndTranscription,
+            Effect::Transcribe,
             Effect::Toast(Toast::Stopped)
         ]
     );
+    assert_eq!(live.phase(), Phase::Listening);
 }
 
 #[test]

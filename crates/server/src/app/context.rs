@@ -237,9 +237,10 @@ fn voice_lines(voice: bool, spoken: bool, mac: bool) -> Vec<&'static str> {
 
 /// For any message said aloud and transcribed.
 const SPOKEN: &str = "The user spoke this message and it was transcribed, so a word may be \
-    misheard: read it for what they meant. Your reply is output to voice: it is read aloud, \
-    not shown. Keep it short, one to three sentences, leading with the answer. Leave out lists, \
-    tables, links, markdown and anything the user can look up later, unless they ask for it.";
+    misheard: read it for what they meant. Your reply shows as one short line beside the \
+    assistant on their screen and may be read aloud. Answer in one line: at most two short \
+    sentences, leading with the answer. No lists, tables, links, markdown, greetings or \
+    offers of more help, unless they ask for them.";
 
 /// For a spoken message while the user's Mac is linked: voice drive, where
 /// the user holds Option in the bar (or, in older apps, a key
@@ -247,15 +248,18 @@ const SPOKEN: &str = "The user spoke this message and it was transcribed, so a w
 const DRIVE: &str = "The user may be driving their Mac by voice, without looking at a chat \
     window. When they ask for something on the Mac, such as opening, clicking, finding, typing \
     or scrolling, do it right away with the mac tools instead of explaining how, and go on until \
-    it is done. Keep the spoken reply to one or two short sentences saying what you did or what \
-    you found. Before sending a message or email, posting, paying, buying or deleting anything, \
+    it is done. Work silently: write nothing before or between tool calls, and never say what \
+    you are about to do, check or look at. Use as few steps as you can: open a web page with \
+    mac_open and its address, and trust a step that says it was done instead of looking again. \
+    When it is done, write one line of at most two short sentences saying what you did or \
+    found. Before sending a message or email, posting, paying, buying or deleting anything, \
     stop and ask them first, naming what you are about to do.";
 
 /// For a message said in live mode, where everything written is read aloud.
-const LIVE: &str = "This is a live spoken conversation: every sentence you write is read aloud \
-    as it streams, including text between tool calls, so keep every reply to a few short \
-    sentences. Before using tools, say in one short sentence what you are about to do, in the \
-    user's language, such as \"Let me check build-box.\"";
+const LIVE: &str = "This is a live conversation: your text streams to the user as you \
+    write it, so write only the answer, in the user's language. Never narrate: no sentence \
+    before or between tool calls, no \"Let me check\", no report of each step. Keep the \
+    answer to one line, at most two short sentences.";
 
 #[cfg(test)]
 #[path = "../tests/app_context.rs"]
