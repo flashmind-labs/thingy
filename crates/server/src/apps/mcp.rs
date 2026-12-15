@@ -257,7 +257,9 @@ const CLIENT_NAME: &str = "Thingy";
 /// may still ask for `offline_access`.
 pub(crate) async fn register_client(url: &str, redirect_uri: &str) -> Result<String> {
     let metadata_url = Url::parse(url)?.join("/.well-known/oauth-authorization-server")?;
-    let http = reqwest::Client::builder().timeout(CALL_TIMEOUT).build()?;
+    let http = thingy_proto::https::client()
+        .timeout(CALL_TIMEOUT)
+        .build()?;
     let metadata: ServerMetadata = http
         .get(metadata_url)
         .send()

@@ -192,6 +192,7 @@ export function renderApps() {
   disposeMcp(); disposePerms(); disposeApps();
   showView("apps", null);
   A.open = null;
+  A.connectError = null;
   appsRoot = mountView("apps");
   drawApps();
   void loadApps();
