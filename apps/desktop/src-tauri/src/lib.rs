@@ -260,6 +260,8 @@ pub fn run() {
             settings::skills::list_skills,
             settings::skills::undo_skill,
             settings::skills::update_skill,
+            settings::models::owner_models,
+            settings::models::set_owner_model,
         ]))
         .build(context)
         .expect("the app failed to start")

@@ -48,6 +48,21 @@ fn picker(cx: &Cx) -> Models {
     )
 }
 
+/// The models the assistant runs on, and whether the caller owns it and may change them.
+pub(super) async fn get_owner_models(cx: Cx, _: GetOwnerModels) -> Reply<OwnerModels> {
+    Ok(cx.app.owner_models(&cx.user).await?)
+}
+
+/// The owner picks the model for a kind of turn.
+pub(super) async fn set_owner_model(
+    cx: Cx,
+    SetOwnerModel { kind, model }: SetOwnerModel,
+) -> Reply<OwnerModels> {
+    cx.app
+        .set_owner_model(&cx.user, kind, model.as_deref())
+        .await
+}
+
 /// Accepted and ignored: the server picks the model.
 pub(super) async fn set_model(cx: Cx, _: SetModel) -> Reply<Models> {
     Ok(picker(&cx))

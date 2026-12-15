@@ -64,6 +64,42 @@ ffi_structs! {
     }
 }
 
+/// The turns a model runs: typed chats or spoken ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelUse {
+    /// Typed messages, routines and events.
+    Chat,
+    /// Live mode and voice drive.
+    Voice,
+    /// A use this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+ffi_structs! {
+    /// The models the assistant runs on, and whether the caller, its owner,
+    /// may change them.
+    pub struct OwnerModels {
+        /// Only the assistant's owner may pick its models.
+        pub can_change: bool,
+        pub chat: ModelSetting,
+        pub voice: ModelSetting,
+        /// OpenRouter ids worth trying, fastest first.
+        pub suggested: Vec<String>,
+    }
+
+    /// The model one kind of turn runs on.
+    pub struct ModelSetting {
+        /// The OpenRouter id it runs on now, such as `vendor/model`.
+        pub model: String,
+        /// The server's own pick, used when the owner picked none.
+        pub default: String,
+        /// The owner picked `model`.
+        pub picked: bool,
+    }
+}
+
 ffi_enum! {
     /// What kind of client a key belongs to.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

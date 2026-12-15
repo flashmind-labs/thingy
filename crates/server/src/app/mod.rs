@@ -15,6 +15,7 @@ mod live_talk;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
+mod owner_models;
 mod run;
 mod skills;
 mod starters;
@@ -59,7 +60,7 @@ use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ReasoningLevel};
 use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
+    sync::{Arc, Mutex, PoisonError, RwLock, atomic::AtomicBool},
     time::Duration,
 };
 use tokio::sync::broadcast;
@@ -83,6 +84,8 @@ pub struct App {
     vision_model: Option<Model>,
     /// What users may run their own turns on.
     pub models: ModelChoices,
+    /// The models the owner picked, over the config's.
+    picked: RwLock<owner_models::Picked>,
     /// What a new `User` is built from.
     shared: Shared,
     /// Every user signed in since the server started, by id.
@@ -237,6 +240,7 @@ impl App {
             llm,
             vision_model,
             models,
+            picked: RwLock::default(),
             tools: RunTools {
                 search,
                 firecrawl_key,
@@ -334,14 +338,12 @@ impl App {
         user
     }
 
-    /// The model a turn of `kind` runs on: the server's default for a chat, and the
-    /// `[voice] turn_model` for a voice turn, so spoken replies come fast. Users do not
-    /// pick it, and a pick an older app stored or sent is ignored.
+    /// The model a turn of `kind` runs on: the owner's pick, else the config's, the
+    /// server's default for a chat and the `[voice] turn_model` for a voice turn, so
+    /// spoken replies come fast. A pick an older app stored or sent is ignored.
     pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
-        match kind {
-            TurnKind::Chat => self.models.default_model().clone(),
-            TurnKind::Voice => self.voice.config().turn_model.clone(),
-        }
+        self.owner_pick(kind)
+            .unwrap_or_else(|| self.config_model(kind))
     }
 
     /// How long the model reasons on a turn of `kind`: the config's level, or the

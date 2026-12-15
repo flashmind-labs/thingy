@@ -13,7 +13,7 @@ use flashmind::{
         search_cache::{SearchCacheRef, SearchResultCache},
         search_read::WebSearchReadTool,
     },
-    types::{LlmError, LlmErrorKind, ToolRegistry, tool::Tool},
+    types::{LlmError, LlmErrorKind, Model, ToolRegistry, tool::Tool},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::RwLock;
@@ -125,6 +125,21 @@ fn gave_up(status: RunStatus) -> Option<&'static str> {
         RunStatus::TimedOut => Some(TIMED_OUT),
         RunStatus::Looped => Some(LOOPED),
         _ => None,
+    }
+}
+
+/// `failure_message`, naming `picked`, the model the owner picked for the turn, so a
+/// model that does not work here is plain to see. The provider's refusals of the key or
+/// the credits are not the model's fault.
+fn failure_on(error: &str, picked: Option<&Model>) -> String {
+    let said = failure_message(error);
+
+    match picked {
+        Some(model) if !matches!(provider_status(error), Some(401..=403 | 429)) => format!(
+            "{said} It ran on {}, picked in Settings, Models: pick another there if this keeps happening.",
+            model.name()
+        ),
+        _ => said.to_owned(),
     }
 }
 

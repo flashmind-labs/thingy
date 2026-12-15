@@ -5,6 +5,7 @@
 const SETTINGS_PAGES = [
   ["general", "General"],
   ["appearance", "Appearance"],
+  ["models", "Models"],
   ["apps", "Apps"],
 
   ["devices", "Thingy server"],
@@ -54,7 +55,8 @@ export function samePath(a: SettingsPath, b: SettingsPath) {
 }
 
 /// `path`, or its page when the subpage is gone, or the first page shown when
-/// its page is not (such as Apps before a server is linked).
+/// its page is not (such as Apps before a server is linked, or Models on a
+/// server that does not say).
 export function fitPath(path: SettingsPath, shown: readonly SettingsPage[], subExists: (sub: SettingsSub) => boolean = () => true): SettingsPath {
   if (!shown.includes(path.page)) return { page: shown[0] ?? "general", sub: null };
   if (path.sub && !subExists(path.sub)) return { page: path.page, sub: null };

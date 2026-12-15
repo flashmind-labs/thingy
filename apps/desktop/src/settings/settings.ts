@@ -1,4 +1,4 @@
-// settings/: the Settings pages (general, appearance, apps, the server)
+// settings/: the Settings pages (general, appearance, models, apps, the server)
 // and the window's sheet (sheet.ts). Entry: this file.
 import { createElement, createRef, type ReactNode, type ReactElement } from "react";
 import { flushSync } from "react-dom";
@@ -6,6 +6,8 @@ import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
+import { ModelsView } from "./models-view.tsx";
+import type { ModelUse, OwnerModels } from "./models-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -96,7 +98,9 @@ export const SET: {
   local: { set: MacSettings; linked: boolean } | null;
   /// The live engines the server offers; null until it answered.
   engines: LiveEngineInfo[] | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null };
+  /// The assistant's models; null until the server answered, or when it does not say.
+  models: OwnerModels | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -145,6 +149,17 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
 function loadServerParts(alive: () => boolean) {
   invoke<DeviceList>("list_devices").then(d => { SET.devices = d.devices; SET.reach = d.server; }, e => { console.warn(e); SET.devices ??= []; SET.reach = "unreachable"; })
     .then(() => { if (alive()) redrawSettings(); });
+  modelsRead.run(invoke<OwnerModels | null>("owner_models")).then(m => {
+    if (m === STALE) return false;
+    SET.models = m;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
+      // The section comes or goes with the answer.
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
@@ -323,6 +338,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")], ["appearance", sec("appearance", "Appearance")]];
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
+  if (SET.models) out.push(["models", sec("models", "Models")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")], server);
   return out;
 }
@@ -371,7 +387,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "appearance" | "devices" | "apps";
+type LocalView = "general" | "appearance" | "models" | "devices" | "apps";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -406,6 +422,10 @@ function localView(kind: LocalView): ReactNode {
       away: () => { if (SET.root) windowHooks?.settingsAway(null); show(null); },
       change: connectChange(),
     }) : null;
+    case "models": return SET.models ? createElement(ModelsView, {
+      models: SET.models, busy: modelsBusy, error: modelsError,
+      pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
+    }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
 
   }
@@ -422,6 +442,19 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
     generalPending.delete(key);
     redrawSettings();
   }
+}
+
+// A pick makes a list of models read before or during it stale.
+let modelsBusy = false, modelsError = "";
+const modelsRead = latest();
+async function pickModel(use: ModelUse, model: string | null) {
+  if (modelsBusy) return;
+  modelsBusy = true; modelsError = ""; modelsRead.cancel();
+  redrawSettings();
+  try {
+    SET.models = await invoke<OwnerModels>("set_owner_model", { kind: use, model });
+  } catch (error) { modelsError = String(error); }
+  finally { modelsBusy = false; redrawSettings(); }
 }
 
 // The data attributes that name a Settings control when it has no id.

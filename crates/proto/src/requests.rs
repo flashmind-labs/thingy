@@ -1339,6 +1339,14 @@ requests! {
         #[serde(default)]
         session_id: Option<Uuid>,
     } => Stream<LiveTalkEvent>
+    /// The models the assistant's chats and spoken turns run on. Servers
+    /// from before it do not answer it, and the app shows no model setting.
+    431 GetOwnerModels {} => Call<OwnerModels>
+    /// The owner picks the OpenRouter model `model` for `kind` of turns, or
+    /// with none goes back to the server's own. `BadRequest` says why a model
+    /// was refused, such as OpenRouter not listing it; `Unauthorized` for
+    /// anyone but the owner.
+    432 SetOwnerModel { kind: ModelUse, model: Option<String> } => Call<OwnerModels>
 }
 
 #[cfg(test)]

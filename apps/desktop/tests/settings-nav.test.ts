@@ -2,14 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FIRST_PAGE, fitPath, openSub, parsePath, parseSub, pathKey, recallPath, rememberPath, selectPage, type SettingsPage } from "../src/settings/settings-nav.ts";
 
-const ALL: SettingsPage[] = ["general", "appearance", "apps", "devices"];
+const ALL: SettingsPage[] = ["general", "appearance", "models", "apps", "devices"];
 
 test("a kept page that makes no sense opens General, or its page", () => {
   assert.equal(parsePath("nonsense"), null);
   assert.equal(parsePath(""), null);
-  // Models is gone: a Mac that last showed it opens General.
-  assert.equal(parsePath("models"), null);
-  assert.deepEqual(recallPath({ getItem: () => "models", setItem: () => {} }), FIRST_PAGE);
+  assert.equal(parsePath("weird"), null);
+  assert.deepEqual(recallPath({ getItem: () => "weird", setItem: () => {} }), FIRST_PAGE);
   assert.deepEqual(parsePath("apps/weird"), { page: "apps", sub: null });
   // A subpage kept under the wrong page is dropped.
   assert.deepEqual(parsePath("devices/app:gmail"), { page: "devices", sub: null });

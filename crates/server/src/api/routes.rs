@@ -28,9 +28,9 @@ use super::{
     settings::{
         add_app_account, add_mcp_server, connect_app, connect_mcp_server, disconnect_app,
         finish_app_auth, finish_mcp_auth, get_agents, get_app_permissions, get_app_tools,
-        get_models, list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools,
-        remove_app_account, remove_mcp_server, set_agents, set_app_permissions, set_auto_model,
-        set_mcp_tool, set_model, set_thinking, start_app_auth,
+        get_models, get_owner_models, list_app_accounts, list_apps, list_mcp_servers,
+        list_mcp_tools, remove_app_account, remove_mcp_server, set_agents, set_app_permissions,
+        set_auto_model, set_mcp_tool, set_model, set_owner_model, set_thinking, start_app_auth,
     },
     *,
 };
@@ -87,6 +87,8 @@ pub fn router() -> Router {
         .call(get_models)
         .call(set_model)
         .call(set_thinking)
+        .call(get_owner_models)
+        .call(set_owner_model)
         .call(existing_sessions)
         .call(delete_turn)
         .call(delete_turns_from)

@@ -100,6 +100,7 @@ sample_values! {
     FlshModel => ["openrouter:vendor/model".parse().expect("a valid model")]
     CreditScope => [CreditScope::Account, CreditScope::ApiKey, CreditScope::Budget, CreditScope::Unknown]
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
+    ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     CreditUnit => [CreditUnit::Usd, CreditUnit::Credits, CreditUnit::Unknown]
     FlshSort => [FlshSort::Price, FlshSort::Throughput, FlshSort::Latency]
     FlshQuantization => [

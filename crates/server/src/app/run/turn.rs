@@ -13,8 +13,8 @@ use super::{
         memory_context,
     },
     ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
-    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped,
-    languages_line, register_web_tools,
+    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line,
+    register_web_tools,
 };
 use crate::app::TurnKind;
 use crate::{
@@ -147,6 +147,8 @@ impl App {
             // are ignored.
             None => (self.model_for(kind), self.thinking_for(kind)),
         };
+        // The owner's pick, named when the model fails.
+        let picked = self.owner_pick(kind).filter(|pick| *pick == model);
 
         if let Some(auto) = &auto {
             live.push(RunEvent::AutoPicked {
@@ -771,7 +773,7 @@ impl App {
                             Some(AgentEvent::Error(error)) => {
                                 // Provider errors can contain upstream response details. Keep them off the wire.
                                 let error = RunEvent::Error {
-                                    message: failure_message(&error).to_owned(),
+                                    message: failure_on(&error, picked.as_ref()),
                                 };
                                 live.push(error);
                                 break RunStatus::Failed;

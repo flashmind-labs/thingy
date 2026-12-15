@@ -136,6 +136,7 @@ async fn main() -> Result<()> {
     // Subscribed before users start, so notices from their first crons are
     // logged instead of dropped.
     let notices = app.notifications.subscribe();
+    app.load_owner_models().await?;
     app.start_users().await?;
     admin::serve(app.clone(), admin::default_path(Path::new(&config_path)))?;
     thingy_server::agent::compaction::start(app.clone());

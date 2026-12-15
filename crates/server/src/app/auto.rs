@@ -83,7 +83,7 @@ impl App {
             false => None,
         };
         turn_kind(
-            &self.voice.config().turn_model,
+            &self.model_for(TurnKind::Voice),
             spoken_prompt,
             resumed_on.as_deref(),
         )
