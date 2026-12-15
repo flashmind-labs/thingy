@@ -3,7 +3,7 @@ import { OrbAsks } from "../chat/approvals.ts";
 import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
-import { asked as askedCard, caption, face, readCorner, readView, readWork, type Approval, type Corner, type Mood, type View } from "./avatar-state.ts";
+import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type Mood, type View } from "./avatar-state.ts";
 
 interface Waiting { session: string; approval: Approval; work: boolean }
 interface Notice { id: number; title: string; snippet: string }
@@ -42,9 +42,12 @@ export function Avatar() {
   const waiting = asks.current.shown;
   const shown = face({ view: live.current ? view : null, goal, tucked, bar, asking: !!waiting || !!notice });
   const noteText = toast ?? (live.current && view?.finishing ? "Sending…" : live.current && view?.phase === "holding" ? "Let go to send" : "");
+  /// The finished reply hidden by its timer or a click.
+  const [dismissed, setDismissed] = useState<string | null>(null);
   // The chip already says the step.
   const said = live.current && view ? caption(view) : null;
-  const line = said?.kind === "step" ? null : said;
+  const line = said?.kind === "step" || (said?.kind === "reply" && said.text === dismissed) ? null : said;
+  const finished = line?.kind === "reply" && !!view && replyDone(view) ? line.text : null;
 
   const fit = useCallback(() => {
     const box = root.current?.getBoundingClientRect();
@@ -129,6 +132,13 @@ export function Avatar() {
     return () => { closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current); };
   }, [ask, soon]);
 
+  // A finished reply hides after a while; one still being written stays.
+  useEffect(() => {
+    if (finished === null) return;
+    const hide = setTimeout(() => setDismissed(finished), REPLY_SHOWN_MS);
+    return () => clearTimeout(hide);
+  }, [finished]);
+
   // A press that stays put is a click and talks; one that moves drags the window, natively, so it follows the
   // pointer smoothly. Rust keeps where it is let go.
   const down = (e: ReactPointerEvent) => { if (e.button === 0) press.current = { x: e.screenX, y: e.screenY }; };
@@ -159,7 +169,7 @@ export function Avatar() {
   return <div ref={root} className={`av ${corner.side} ${corner.edge}`}>
     {shown.cards && <div className="astack">
       <div className={`otoast${toast !== null && /could not|not available|busy|failed/i.test(toast) ? " bad" : ""}`} id="toast" role="status" hidden={!noteText}>{noteText}</div>
-      <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line}>
+      <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>
         {line && <span className="otext">{line.text}</span>}
       </div>
       <div className="dcard oask" id="ask" role="button" aria-label="Open the chat to see the whole request" hidden={!waiting} onClick={() => { const item = asks.current.shown; if (item) void invoke("open_approval", { session: item.session }).catch(ignore); }}>

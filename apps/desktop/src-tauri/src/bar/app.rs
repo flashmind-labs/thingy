@@ -83,6 +83,8 @@ pub struct Settings {
     notice_voice: NoticeVoice,
     /// In live mode a pause sends, rather than only "send".
     send_on_pause: bool,
+    /// Live mode reads replies aloud.
+    speak_replies: bool,
     /// Whether this computer is a Mac the assistant could use.
     mac: bool,
     /// Let Thingy use this Mac.
@@ -99,6 +101,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
+        speak_replies: thingy.speak_replies(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),
         show_avatar: thingy.show_avatar(),

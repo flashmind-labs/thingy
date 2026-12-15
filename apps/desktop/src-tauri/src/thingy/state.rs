@@ -105,6 +105,10 @@ pub struct Saved {
     /// In live mode a pause sends; otherwise only saying "send" does.
     #[serde(default = "on")]
     pub send_on_pause: bool,
+    /// Live mode reads Thingy's replies aloud. Off, a reply shows as a line
+    /// by the avatar and in the bar.
+    #[serde(default)]
+    pub speak_replies: bool,
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
@@ -178,6 +182,7 @@ impl Default for Saved {
             voice_notes: true,
             notice_voice: None,
             send_on_pause: true,
+            speak_replies: false,
             live_chats: Vec::new(),
             signed_out: false,
             zoom: Zoom::default(),

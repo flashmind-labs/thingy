@@ -129,6 +129,7 @@ pub fn run() {
             bar::live::open_notice,
             bar::live::play_notice,
             bar::live::set_send_on_pause,
+            bar::live::set_speak_replies,
             bar::live::set_show_avatar,
             bar::pasted_image::read_pasted_image,
             bar::window::hide_bar,

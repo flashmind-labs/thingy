@@ -55,6 +55,31 @@ impl Reader {
     }
 }
 
+/// The text of a reply shown without its voice: what came since the last
+/// tool step, so the answer replaces a line said before the work.
+#[derive(Debug, Default)]
+pub(super) struct Shown {
+    text: String,
+    after_tool: bool,
+}
+
+impl Shown {
+    /// More text: the line to show now.
+    pub(super) fn text(&mut self, delta: &str) -> &str {
+        if std::mem::take(&mut self.after_tool) {
+            self.text.clear();
+        }
+
+        self.text.push_str(delta);
+        &self.text
+    }
+
+    /// A tool step started: the next text starts a new line.
+    pub(super) fn tool(&mut self) {
+        self.after_tool = true;
+    }
+}
+
 /// A sentence for the reader, and whether it is a filler.
 enum Line {
     Answer(String),
@@ -111,6 +136,10 @@ impl Voice {
         feed: Feed,
         voiced: &Mutex<Voiced>,
     ) -> Outcome {
+        if !self.thingy.speak_replies() {
+            return self.show_only(id, feed).await;
+        }
+
         let (lines, todo) = mpsc::channel(LINES);
         let (ready, playable) = mpsc::channel(READY);
         let (answers, ticks) = watch::channel(0u64);
@@ -123,6 +152,79 @@ impl Voice {
         let played = self.play(id, playable, ticks, voiced, true);
         let (outcome, (), _) = tokio::join!(fed, voiced_up, played);
         outcome
+    }
+
+    /// Shows `feed` without reading it aloud, for when replies are not
+    /// spoken: the reply's text since its last tool step streams into
+    /// Thingy's line, which the bar and the avatar show. Returns how the
+    /// reply's stream ended.
+    async fn show_only(self: &Arc<Self>, id: u64, feed: Feed) -> Outcome {
+        let mut outcome = Outcome::default();
+        let (mut heard, said, announce) = match feed {
+            Feed::Lines(all) => {
+                self.show_line(id, &all.join(" "));
+                return outcome;
+            }
+            Feed::Reply {
+                heard,
+                said,
+                announce,
+            } => (heard, said, announce),
+        };
+        let mut shown = Shown::default();
+
+        while let Some(news) = heard.recv().await {
+            match news {
+                RunNews::Started(run) => {
+                    outcome.started = true;
+                    self.started(id, run, announce.then_some(said.as_str()));
+                }
+                RunNews::Text(delta) => {
+                    if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+                        s.reply_text.push_str(&delta);
+                    }
+
+                    let line = shown.text(&delta).to_owned();
+                    self.show_line(id, &line);
+                }
+                RunNews::Tool(step) => {
+                    shown.tool();
+                    self.set_step(id, Some(step));
+                }
+                RunNews::Approval(approval) => {
+                    outcome.asked = true;
+                    self.asking(id, approval);
+                }
+                RunNews::Failed(why) => outcome.failed = Some(why),
+                RunNews::Finished(status) => outcome.status = Some(status),
+            }
+        }
+
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            let mut reading = Reading::default();
+            let mut lines = reading.push(&s.reply_text);
+            lines.extend(reading.finish());
+            s.last_reply = lines;
+        }
+
+        outcome
+    }
+
+    /// Shows `text` as Thingy's line, in place of the step it was on.
+    fn show_line(&self, id: u64, text: &str) {
+        let text = text.trim();
+
+        if text.is_empty() {
+            return;
+        }
+
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.step = None;
+            s.prev = None;
+            s.line = Some(text.to_owned());
+        }
+
+        self.show(id);
     }
 
     /// Turns the reply into lines as it streams, with fillers in its

@@ -37,3 +37,14 @@ async fn a_new_reader_stops_the_one_before() {
         .expect("the running reader waits on its gate");
     assert!(second.await.is_ok());
 }
+
+#[test]
+fn a_shown_reply_streams_and_the_answer_replaces_the_line_before_the_work() {
+    let mut shown = Shown::default();
+    assert_eq!(shown.text("On"), "On");
+    assert_eq!(shown.text(" it."), "On it.");
+    shown.tool();
+    shown.tool();
+    assert_eq!(shown.text("GitHub"), "GitHub");
+    assert_eq!(shown.text(" is open."), "GitHub is open.");
+}

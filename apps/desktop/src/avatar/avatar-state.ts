@@ -153,7 +153,9 @@ export function caption(view: View): Caption | null {
     case "waiting":
       // An early turn may already be at work while the user still talks.
       if (words) return { kind: "words", text: words };
-      return view.step ? { kind: "step", text: clip(view.step) } : null;
+      if (view.step) return { kind: "step", text: clip(view.step) };
+      // The last reply stays by the avatar until the next message (or it hides).
+      return view.line ? { kind: "reply", text: clip(view.line) } : null;
     case "thinking":
       if (view.step) return { kind: "step", text: clip(view.step) };
       return view.line ? { kind: "reply", text: clip(view.line) } : null;
@@ -161,6 +163,14 @@ export function caption(view: View): Caption | null {
       if (view.line) return { kind: "reply", text: clip(view.line) };
       return view.step ? { kind: "step", text: clip(view.step) } : null;
   }
+}
+
+/// How long a finished reply stays by the avatar.
+export const REPLY_SHOWN_MS = 8000;
+
+/// Whether the reply by the avatar is finished, so it can hide after a while: live mode listens again.
+export function replyDone(view: View): boolean {
+  return view.phase === "listening" || view.phase === "holding" || view.phase === "waiting";
 }
 
 /// An action waiting for the user's OK.

@@ -140,6 +140,12 @@ pub fn live_chats(thingy: Service<'_>) -> Vec<String> {
     thingy.live_chats().iter().map(Uuid::to_string).collect()
 }
 
+/// Whether live mode reads replies aloud; off, they only show.
+#[tauri::command]
+pub fn set_speak_replies(thingy: Service<'_>, enabled: bool) {
+    thingy.set_speak_replies(enabled);
+}
+
 /// Whether a pause sends in live mode, rather than only saying "send".
 #[tauri::command]
 pub fn set_send_on_pause(thingy: Service<'_>, voice: Live<'_>, enabled: bool) {

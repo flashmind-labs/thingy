@@ -35,6 +35,8 @@ export interface MacSettings {
   notice_voice: NoticeVoice;
   /// In live mode a pause sends, rather than only "send".
   send_on_pause: boolean;
+  /// Live mode reads replies aloud; off, they show by the avatar. Older apps leave it out.
+  speak_replies?: boolean;
   /// Whether this computer is a Mac the assistant could use.
   mac: boolean;
   /// Let Thingy use this Mac.
@@ -361,6 +363,7 @@ function localView(kind: LocalView): ReactNode {
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
+      speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
 
