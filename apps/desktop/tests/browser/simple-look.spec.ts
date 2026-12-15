@@ -33,18 +33,21 @@ test("the simple look hides shortcuts and run details until Settings shows every
   await expect(page.locator("#body .dcoderturn")).toBeVisible();
 });
 
-for (const replies of [true, false]) test(`a reply's Copy shows on hover with room below its ${replies ? "suggestions" : "sources"}, and there is no Rerun`, async ({ page }) => {
+for (const below of ["suggestions", "sources", "text"] as const) test(`a reply's Copy shows on hover with room below its ${below}, and there is no Rerun`, async ({ page }) => {
+  const replies = below === "suggestions";
   const history = [
     { role: "user", text: "Find flights to Lisbon", at: 1, images: [], model: "", thinking: "" },
     { role: "assistant", steps: [{ kind: "text", html: "<p>The search found nothing for those dates.</p>" }], replies: ["Retry the search with nearby dates", "Try another airport"], model: "" },
   ];
   const sources = Array.from({ length: 5 }, (_, i) => ({ url: `https://site${i}.example.test/article`, title: `Source ${i}` }));
   const shown = replies ? history : [history[0], { ...history[1], replies: [] }];
-  await openDesktop(page, { status: linked, open_session: shown, session_agents: [], session_files: [], session_sources: [{ message: 1, sources }] }, "simple");
+  const sessionSources = below === "text" ? [] : [{ message: 1, sources }];
+  await openDesktop(page, { status: linked, open_session: shown, session_agents: [], session_files: [], session_sources: sessionSources }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const turn = page.locator("#body .turn").last();
-  const above = turn.locator(replies ? ".dreplies" : ".dsources");
-  await expect(turn.locator(".dsources")).toBeVisible();
+  const above = turn.locator(below === "suggestions" ? ".dreplies" : below === "sources" ? ".dsources" : ".dcoderen.agent p").last();
+  if (below === "text") await expect(turn.locator(".dsources")).toHaveCount(0);
+  else await expect(turn.locator(".dsources")).toBeVisible();
   if (replies) await expect(above).toContainText("Retry the search");
   await turn.hover();
 
@@ -64,6 +67,7 @@ for (const replies of [true, false]) test(`a reply's Copy shows on hover with ro
   expect(hit).toBe(true);
 
   if (replies) await page.screenshot({ path: "../../.dev/screens/no-rerun.png" });
+  if (below === "text") await page.screenshot({ path: "../../.dev/screens/copy-gap.png" });
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { Reflect.set(window, "copiedText", value); } } }));
   await copy.click();
   await expect(copy).toContainText("Copied");

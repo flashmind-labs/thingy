@@ -1754,8 +1754,8 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface { display: block; position: absolute; left: 0; top: 0; width: 28px; height: 28px; max-width: none; border-radius: 50%;
   pointer-events: none; user-select: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcard .acts kbd { display: none }
-/* A reply's tools stay out of the way until the turn is pointed at, in the gap before the next turn. */
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { height: 0; margin-top: -10px; opacity: 0; transition: opacity .3s var(--glide) }
+/* A reply's tools stay out of the way until the turn is pointed at, in the gap before the next turn, 10px under the text. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { height: 0; margin-top: -2px; opacity: 0; transition: opacity .3s var(--glide) }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts .dcopy { align-self: flex-start; padding: 2px 6px }
 /* After sources or follow-up suggestions, Copy keeps its own row a little below the chips. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] :is(.dsources, .dreplies) + .dreplyacts { height: auto; margin-top: 2px }
