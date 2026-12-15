@@ -6,7 +6,9 @@ use crate::{
     error::{DesktopError, Result, known},
     thingy::address::{AddressSource, AssistantAddress, Candidates, ServerChoice, chosen_server},
     thingy::identity::{Identity, secret_key},
-    thingy::state::{AvatarSpot, LinkState, NoticeVoice, Saved, StateFile, WindowFrame, Zoom},
+    thingy::state::{
+        AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame, Zoom,
+    },
     thingy::sync::Chats,
 };
 use iroh::{EndpointId, SecretKey};
@@ -377,6 +379,15 @@ impl Thingy {
         self.update_saved(|s| s.send_on_pause = on);
     }
 
+    /// How long a pause in live mode waits before it sends.
+    pub fn pause_length(&self) -> PauseLength {
+        self.saved().pause_length
+    }
+
+    pub fn set_pause_length(&self, length: PauseLength) {
+        self.update_saved(|s| s.pause_length = length);
+    }
+
     /// Whether live mode reads replies aloud.
     pub fn speak_replies(&self) -> bool {
         self.saved().speak_replies
@@ -634,8 +645,13 @@ impl Thingy {
     /// Opens a dictation: audio goes up `Uplink`, and the words come back,
     /// with those that may still change.
     pub async fn dictate(&self) -> Result<(Uplink<ByteBuf>, Replies<Dictation>)> {
+        // Words settle on the server before live mode's pause sends them.
+        let pause = Into::<std::time::Duration>::into(self.pause_length());
         self.duplex(Dictate {
             sample_rate: TRANSCRIBE_RATE,
+            pause_ms: self
+                .send_on_pause()
+                .then(|| u32::try_from(pause.as_millis()).unwrap_or(u32::MAX)),
         })
         .await
     }

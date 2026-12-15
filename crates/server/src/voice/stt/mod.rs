@@ -1,13 +1,14 @@
 //! Live transcription; `RealtimeStt` is the provider seam, `Unavailable` without one.
 
 use futures::future::BoxFuture;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc::{Receiver, Sender};
 
 mod elevenlabs;
 mod mistral;
 
-pub use elevenlabs::ElevenLabsStt;
+pub use elevenlabs::{ElevenLabsStt, SILENCE_SECS as ELEVENLABS_SILENCE_SECS};
 pub use mistral::MistralStt;
 
 /// Audio chunks waiting for the provider, a few seconds' worth.
@@ -48,6 +49,13 @@ pub struct Session {
 /// Something that transcribes speech live.
 pub trait RealtimeStt: Send + Sync {
     fn open(&self) -> BoxFuture<'_, Result<Session, SttError>>;
+
+    /// `open` for an app that sends what was said after `pause` of quiet,
+    /// so words should settle before then. Most providers cannot tell.
+    fn open_for_pause(&self, pause: Option<Duration>) -> BoxFuture<'_, Result<Session, SttError>> {
+        let _ = pause;
+        self.open()
+    }
 }
 
 /// No live transcription: the server has no provider for it.

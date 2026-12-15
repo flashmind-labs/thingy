@@ -11,6 +11,7 @@ use crate::{
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -194,9 +195,14 @@ pub struct LiveTranscription {
 
 impl App {
     /// Starts a live transcription for `user` when the server has one and a slot is free.
-    pub async fn transcribe_live(&self, user: &str) -> Result<LiveTranscription, SttError> {
+    /// `pause` is how long the app waits before it sends what was said, when it says.
+    pub async fn transcribe_live(
+        &self,
+        user: &str,
+        pause: Option<Duration>,
+    ) -> Result<LiveTranscription, SttError> {
         let slot = self.live_transcriptions.take(user).ok_or(SttError::Busy)?;
-        let session = self.realtime.open().await?;
+        let session = self.realtime.open_for_pause(pause).await?;
         Ok(LiveTranscription {
             session,
             _slot: slot,

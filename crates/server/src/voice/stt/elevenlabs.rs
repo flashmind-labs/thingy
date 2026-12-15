@@ -46,26 +46,43 @@ const MAX_CHUNK_BYTES: usize = 256 * 1024;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// The quiet, in seconds, after which ElevenLabs settles what was said,
+/// unless the config says otherwise, and the range it takes.
+pub const SILENCE_SECS: f64 = 1.0;
+const SILENCE_RANGE: (f64, f64) = (0.3, 3.0);
+
 pub struct ElevenLabsStt {
     key: SecretString,
     model: String,
     base: Url,
+    /// Seconds of quiet before a stretch is settled.
+    silence: f64,
 }
 
 impl ElevenLabsStt {
-    pub fn new(key: SecretString, model: String) -> Self {
+    pub fn new(key: SecretString, model: String, silence: f64) -> Self {
         let base = Url::parse(ELEVENLABS_URL).expect("the ElevenLabs URL is valid");
-        Self { key, model, base }
+        Self {
+            key,
+            model,
+            base,
+            silence: silence.clamp(SILENCE_RANGE.0, SILENCE_RANGE.1),
+        }
     }
 
     /// The same at another address, for tests.
     #[cfg(test)]
     fn at(base: Url, key: SecretString, model: String) -> Self {
-        Self { key, model, base }
+        Self {
+            key,
+            model,
+            base,
+            silence: SILENCE_SECS,
+        }
     }
 
-    fn request(&self) -> Result<Request<()>, SttError> {
-        let url = realtime_url(&self.base, &self.model);
+    fn request(&self, silence: f64) -> Result<Request<()>, SttError> {
+        let url = realtime_url(&self.base, &self.model, silence);
         let mut request = url.as_str().into_client_request().map_err(|error| {
             log::warn!("live transcription has a bad ElevenLabs URL: {error}");
             SttError::Provider
@@ -80,10 +97,24 @@ impl ElevenLabsStt {
     }
 }
 
+/// How much sooner than the app's pause ElevenLabs settles words, so they
+/// arrive before the app sends.
+const SETTLE_AHEAD: f64 = 0.3;
+
+/// The quiet ElevenLabs waits for, for an app that sends after `pause`.
+fn silence_for(pause: Duration) -> f64 {
+    (pause.as_secs_f64() - SETTLE_AHEAD).clamp(SILENCE_RANGE.0, SILENCE_RANGE.1)
+}
+
 impl RealtimeStt for ElevenLabsStt {
     fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
+        self.open_for_pause(None)
+    }
+
+    fn open_for_pause(&self, pause: Option<Duration>) -> BoxFuture<'_, Result<Session, SttError>> {
+        let silence = pause.map_or(self.silence, silence_for);
         Box::pin(async move {
-            let request = self.request()?;
+            let request = self.request(silence)?;
             let opened = timeout(OPEN_TIMEOUT, async {
                 let (mut socket, _) = connect_async(request).await.map_err(|error| {
                     log::warn!("live transcription did not open: {error}");
@@ -111,15 +142,16 @@ impl RealtimeStt for ElevenLabsStt {
 }
 
 /// The realtime address on `base` for `model`, taking 16 kHz PCM and
-/// settling words where the speaker pauses.
-fn realtime_url(base: &Url, model: &str) -> Url {
+/// settling words where the speaker pauses for `silence` seconds.
+fn realtime_url(base: &Url, model: &str, silence: f64) -> Url {
     let mut url = base.clone();
     url.set_path("/v1/speech-to-text/realtime");
     url.query_pairs_mut()
         .clear()
         .append_pair("model_id", model)
         .append_pair("audio_format", &format!("pcm_{TRANSCRIBE_RATE}"))
-        .append_pair("commit_strategy", "vad");
+        .append_pair("commit_strategy", "vad")
+        .append_pair("vad_silence_threshold_secs", &format!("{silence:.1}"));
     url
 }
 

@@ -213,7 +213,7 @@ impl Voice {
         let now = Instant::now();
         let mode = self.end_mode();
         let id = self.lives.fetch_add(1, Ordering::Relaxed) + 1;
-        let ((live, effects), note) = match how {
+        let ((mut live, effects), note) = match how {
             Start::Live => (Live::listening(mode, now), None),
             Start::Hold => (Live::hold_to_talk(mode, now), None),
             Start::Note {
@@ -222,6 +222,7 @@ impl Voice {
                 notice,
             } => (Live::speaking(mode, now), Some((note, title, notice))),
         };
+        live.set_pause(self.thingy.pause_length().into());
         let card = {
             let mut state = self.state();
 

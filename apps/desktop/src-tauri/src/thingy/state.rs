@@ -30,6 +30,29 @@ pub enum NoticeVoice {
     Off,
 }
 
+/// How long a pause in live mode waits before it sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PauseLength {
+    /// 0.6 seconds.
+    Short,
+    /// 1 second.
+    #[default]
+    Normal,
+    /// 1.5 seconds.
+    Long,
+}
+
+impl From<PauseLength> for std::time::Duration {
+    fn from(length: PauseLength) -> Self {
+        Self::from_millis(match length {
+            PauseLength::Short => 600,
+            PauseLength::Normal => 1000,
+            PauseLength::Long => 1500,
+        })
+    }
+}
+
 /// The page zoom of every window, in percent, from 70 to 200.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -105,6 +128,9 @@ pub struct Saved {
     /// In live mode a pause sends; otherwise only saying "send" does.
     #[serde(default = "on")]
     pub send_on_pause: bool,
+    /// How long that pause is.
+    #[serde(default)]
+    pub pause_length: PauseLength,
     /// Live mode reads Thingy's replies aloud. Off, a reply shows as a line
     /// by the avatar and in the bar.
     #[serde(default)]
@@ -182,6 +208,7 @@ impl Default for Saved {
             voice_notes: true,
             notice_voice: None,
             send_on_pause: true,
+            pause_length: PauseLength::default(),
             speak_replies: false,
             live_chats: Vec::new(),
             signed_out: false,

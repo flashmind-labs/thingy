@@ -12,8 +12,11 @@ use strum::{AsRefStr, Display, IntoStaticStr};
 /// Quiet after a phrase before it counts as whole, so a command said on its
 /// own is told apart from the start of a sentence.
 pub const PHRASE_PAUSE: Duration = Duration::from_millis(1200);
-/// Quiet after speech that sends, when pauses send.
-pub const PAUSE_SEND: Duration = Duration::from_millis(1500);
+/// Quiet after speech that sends, when pauses send, unless `Live::set_pause`
+/// set another.
+pub const PAUSE_SEND: Duration = Duration::from_millis(1000);
+/// The shortest and longest pause that may send.
+const PAUSE_RANGE: (Duration, Duration) = (Duration::from_millis(400), Duration::from_secs(3));
 /// Quiet before the bar shows that a pause is about to send.
 pub const SOON_AFTER: Duration = Duration::from_millis(300);
 /// Live mode ends after this long with nothing said.
@@ -161,6 +164,8 @@ pub enum Effect {
 pub struct Live {
     phase: Phase,
     mode: EndMode,
+    /// Quiet after speech that sends, when pauses send.
+    pause: Duration,
     turn: Turn,
     /// Words heard while Thingy thinks or speaks. While it thinks only a
     /// command counts; while it speaks, words it did not say itself talk
@@ -193,6 +198,7 @@ impl Live {
         Self {
             phase,
             mode,
+            pause: PAUSE_SEND,
             turn: Turn::default(),
             barge: Turn::default(),
             echo: Vec::new(),
@@ -254,6 +260,11 @@ impl Live {
 
     pub fn set_mode(&mut self, mode: EndMode) {
         self.mode = mode;
+    }
+
+    /// How long a pause after speech waits before it sends.
+    pub fn set_pause(&mut self, pause: Duration) {
+        self.pause = pause.clamp(PAUSE_RANGE.0, PAUSE_RANGE.1);
     }
 
     /// The words of the turn so far, without commands.
@@ -458,21 +469,27 @@ impl Live {
     fn listening_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
+        // A short pause setting must not send a lone "stop" as a message.
+        let phrase_pause = match self.mode {
+            EndMode::Pause => PHRASE_PAUSE.min(self.pause),
+            EndMode::Word => PHRASE_PAUSE,
+        };
+
         if self.turn.is_open()
-            && quiet >= PHRASE_PAUSE
+            && quiet >= phrase_pause
             && let Closed::Command(command) = self.turn.close()
         {
             return self.command(command);
         }
 
         if self.mode == EndMode::Pause && self.armed && !self.turn.is_empty() {
-            if quiet >= PAUSE_SEND {
+            if quiet >= self.pause {
                 return self.send();
             }
 
             if quiet >= SOON_AFTER && !self.soon {
                 self.soon = true;
-                return vec![Effect::Soon(Some(PAUSE_SEND - quiet))];
+                return vec![Effect::Soon(Some(self.pause - quiet))];
             }
         }
 

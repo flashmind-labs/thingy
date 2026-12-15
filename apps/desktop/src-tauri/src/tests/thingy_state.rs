@@ -21,6 +21,26 @@ fn a_notice_is_only_a_notification_until_the_user_picks_otherwise() {
     );
 }
 
+#[test]
+fn the_pause_before_sending_is_one_second_until_picked() {
+    use std::time::Duration;
+
+    assert_eq!(parse("{}").pause_length, PauseLength::Normal);
+    assert_eq!(
+        parse(r#"{"pause_length":"short"}"#).pause_length,
+        PauseLength::Short
+    );
+    assert_eq!(
+        Duration::from(PauseLength::Short),
+        Duration::from_millis(600)
+    );
+    assert_eq!(Duration::from(PauseLength::Normal), Duration::from_secs(1));
+    assert_eq!(
+        Duration::from(PauseLength::Long),
+        Duration::from_millis(1500)
+    );
+}
+
 /// A state file in a fresh directory of its own.
 fn state_file(name: &str) -> StateFile {
     let dir = std::env::temp_dir().join(format!("thingy-state-{}-{name}", std::process::id()));

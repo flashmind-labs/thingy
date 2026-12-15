@@ -31,7 +31,7 @@ pub(super) async fn transcribe(
     mut uplink: Uplink<ByteBuf>,
     sink: Sink<Transcription>,
 ) -> Reply<()> {
-    match open(&cx, req.sample_rate).await? {
+    match open(&cx, req.sample_rate, None).await? {
         Some(live) => run(live, &mut uplink, &sink).await,
         None => Ok(sink.send(&Transcription::Unavailable {}).await?),
     }
@@ -43,21 +43,27 @@ pub(super) async fn dictate(
     mut uplink: Uplink<ByteBuf>,
     sink: Sink<Dictation>,
 ) -> Reply<()> {
-    match open(&cx, req.sample_rate).await? {
+    let pause = req.pause_ms.map(|ms| Duration::from_millis(u64::from(ms)));
+
+    match open(&cx, req.sample_rate, pause).await? {
         Some(live) => run(live, &mut uplink, &sink).await,
         None => Ok(sink.send(&Dictation::Unavailable {}).await?),
     }
 }
 
 /// Opens a live transcription for the caller; `None` when the server has none.
-async fn open(cx: &Cx, sample_rate: u32) -> Reply<Option<LiveTranscription>> {
+async fn open(
+    cx: &Cx,
+    sample_rate: u32,
+    pause: Option<Duration>,
+) -> Reply<Option<LiveTranscription>> {
     if sample_rate != TRANSCRIBE_RATE {
         return Err(ApiError::bad_request(format!(
             "audio must be at {TRANSCRIBE_RATE} Hz"
         )));
     }
 
-    match cx.app.transcribe_live(cx.user.id()).await {
+    match cx.app.transcribe_live(cx.user.id(), pause).await {
         Ok(live) => Ok(Some(live)),
         Err(SttError::Unavailable) => Ok(None),
         // A conflict, so the app can wait for a slot quietly.

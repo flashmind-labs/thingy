@@ -36,6 +36,22 @@ test("voice, pause and autostart controls send the expected settings", async ({ 
   await expect(settings.getByRole("radio", { name: "Send when I stop talking" })).toHaveAttribute("aria-checked", "true");
 });
 
+test("the pause before sending is a choice shown only while pauses send", async ({ page }) => {
+  const pausing = { ...responses.settings, send_on_pause: true };
+  await openDesktop(page, { ...responses, settings: pausing });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  // Settings from before the choice existed read as one second.
+  await expect(settings.getByRole("radio", { name: "1 s" })).toHaveAttribute("aria-checked", "true");
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...pausing, pause_length: "short" });
+  await settings.getByRole("radio", { name: "0.6 s" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_pause_length" && call.args.length === "short"))).toBe(true);
+  await expect(settings.getByRole("radio", { name: "0.6 s" })).toHaveAttribute("aria-checked", "true");
+
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...pausing, send_on_pause: false });
+  await settings.getByRole("radio", { name: "Wait until I say “send”" }).click();
+  await expect(settings.getByRole("radio", { name: "0.6 s" })).toHaveCount(0);
+});
 
 test("the switch to let Thingy use this Mac sends the choice and says what it does", async ({ page }) => {
   const mac = { ...responses.settings, mac: true, use_mac: true };

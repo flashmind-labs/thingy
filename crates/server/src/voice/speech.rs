@@ -76,6 +76,9 @@ pub struct VoiceConfig {
     pub realtime_model: String,
     /// ElevenLabs' realtime model for live words, used with `elevenlabs_key`.
     pub elevenlabs_realtime_model: String,
+    /// Seconds of quiet after which ElevenLabs settles the words said, from
+    /// 0.3 to 3.
+    pub elevenlabs_silence_secs: f64,
     /// ElevenLabs' model that speaks notes and live lines with
     /// `elevenlabs_key`, in place of `speech_model`.
     pub elevenlabs_speech_model: String,
@@ -101,6 +104,7 @@ impl Default for VoiceConfig {
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
             elevenlabs_realtime_model: "scribe_v3_live".to_owned(),
+            elevenlabs_silence_secs: super::stt::ELEVENLABS_SILENCE_SECS,
             elevenlabs_speech_model: "eleven_flash_v2_5".to_owned(),
             // George, one of the voices every ElevenLabs account has.
             elevenlabs_voice: "JBFqnCBsd6RMkjVDRZzb".to_owned(),

@@ -6,7 +6,7 @@ use crate::{
     bar,
     desktop::commands::Screen,
     error::{DesktopError, Result},
-    thingy::Service,
+    thingy::{Service, state::PauseLength},
     voice::{
         NoticeCard, Voice, Waiting,
         avatar::{self, AvatarState, Corner},
@@ -167,6 +167,13 @@ pub fn live_sheet(voice: Live<'_>, open: Option<bool>) {
 #[tauri::command]
 pub fn live_chats(thingy: Service<'_>) -> Vec<String> {
     thingy.live_chats().iter().map(Uuid::to_string).collect()
+}
+
+/// How long a pause in live mode waits before it sends.
+#[tauri::command]
+pub fn set_pause_length(thingy: Service<'_>, voice: Live<'_>, length: PauseLength) {
+    thingy.set_pause_length(length);
+    voice.set_end_mode();
 }
 
 /// Whether live mode reads replies aloud; off, they only show.

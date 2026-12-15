@@ -320,6 +320,7 @@ fn realtime(
         return Some(Arc::new(ElevenLabsStt::new(
             key.clone(),
             config.voice.elevenlabs_realtime_model.clone(),
+            config.voice.elevenlabs_silence_secs,
         )));
     }
 

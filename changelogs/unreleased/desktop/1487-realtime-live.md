@@ -7,6 +7,12 @@
 - Desktop: other requests in live mode drive the Mac step by step while the
   reply is still being written, and the reply streams in as text.
 
+### Changed
+
+- Desktop: live mode sends what you said after 1 second of quiet instead of
+  1.5. Settings, General, "Pause before sending" picks 0.6, 1 or 1.5
+  seconds, and the server settles your words just before that pause ends.
+
 ### Performance
 
 - Desktop: pressing the avatar opens the microphone right away, so live mode

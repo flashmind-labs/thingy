@@ -6,7 +6,10 @@ use crate::{
     desktop::{ACCESS_EVENT, DesktopLink},
     error::{DesktopError, Result},
     platform::logfile,
-    thingy::{LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice},
+    thingy::{
+        LinkView, SERVER_ENABLED, Service, identity, state::LinkState, state::NoticeVoice,
+        state::PauseLength,
+    },
     tray,
     voice::LIVE_ENABLED,
 };
@@ -83,6 +86,8 @@ pub struct Settings {
     notice_voice: NoticeVoice,
     /// In live mode a pause sends, rather than only "send".
     send_on_pause: bool,
+    /// How long that pause is.
+    pause_length: PauseLength,
     /// Live mode reads replies aloud.
     speak_replies: bool,
     /// Whether this computer is a Mac the assistant could use.
@@ -101,6 +106,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
+        pause_length: thingy.pause_length(),
         speak_replies: thingy.speak_replies(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),

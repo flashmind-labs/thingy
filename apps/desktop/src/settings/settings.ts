@@ -23,6 +23,9 @@ import { invoke, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
 
+/// How long a pause in live mode waits before it sends (PauseLength).
+export type PauseLength = "short" | "normal" | "long";
+
 /// What a new notice does while you are at this Mac (NoticeVoice).
 export type NoticeVoice = "ask" | "aloud" | "off";
 
@@ -35,6 +38,8 @@ export interface MacSettings {
   notice_voice: NoticeVoice;
   /// In live mode a pause sends, rather than only "send".
   send_on_pause: boolean;
+  /// How long that pause is. Older apps leave it out.
+  pause_length?: PauseLength;
   /// Live mode reads replies aloud; off, they show by the avatar. Older apps leave it out.
   speak_replies?: boolean;
   /// Whether this computer is a Mac the assistant could use.
@@ -363,6 +368,7 @@ function localView(kind: LocalView): ReactNode {
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
+      pauseLength: (length: PauseLength) => void changeGeneral("pauseLength", "set_pause_length", { length }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
@@ -398,7 +404,7 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "allow", "goto", "sub"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "allow", "goto", "sub"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

@@ -162,7 +162,10 @@ async fn partials_show_and_commits_settle_the_words() {
     assert_eq!(seen.key.as_deref(), Some(KEY));
     assert_eq!(
         seen.query.as_deref(),
-        Some("model_id=scribe_v3_live&audio_format=pcm_16000&commit_strategy=vad")
+        Some(
+            "model_id=scribe_v3_live&audio_format=pcm_16000&commit_strategy=vad\
+             &vad_silence_threshold_secs=1.0"
+        )
     );
     assert_eq!(seen.chunks.len(), 3);
     assert_eq!(seen.chunks[0]["message_type"], "input_audio_chunk");
@@ -358,4 +361,24 @@ fn what_elevenlabs_sent_is_counted() {
     heard.partial("one two");
     heard.commit("One two.");
     assert_eq!((heard.partials, heard.commits), (2, 1));
+}
+
+#[test]
+fn settles_words_before_the_app_sends() {
+    let base = Url::parse("wss://example.com").unwrap();
+    let url = |pause_ms: u64| {
+        realtime_url(
+            &base,
+            "scribe_v3_live",
+            silence_for(Duration::from_millis(pause_ms)),
+        )
+        .query()
+        .unwrap_or_default()
+        .to_owned()
+    };
+
+    assert!(url(1000).ends_with("vad_silence_threshold_secs=0.7"));
+    assert!(url(1500).ends_with("vad_silence_threshold_secs=1.2"));
+    // Never below what ElevenLabs takes.
+    assert!(url(400).ends_with("vad_silence_threshold_secs=0.3"));
 }

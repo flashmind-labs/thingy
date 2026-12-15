@@ -1305,7 +1305,13 @@ requests! {
     /// streams `Dictation::Words` as words settle and `Dictation::Partial`
     /// for the words after them that may still change, then one `Done`, or
     /// only `Unavailable` when it has no live transcription. See `Duplex`.
-    426 Dictate { sample_rate: u32 } => Stream<Dictation>
+    /// `pause_ms`, when given, is how long a pause the app waits for before
+    /// it sends what was said, so the server settles words before that.
+    426 Dictate {
+        sample_rate: u32,
+        #[serde(default)]
+        pause_ms: Option<u32>,
+    } => Stream<Dictation>
     /// Whether `text`, the words said so far while the user still talks to
     /// Thingy, is likely addressed to it and already a whole request, so
     /// voice drive can start the turn before they let go. A server that

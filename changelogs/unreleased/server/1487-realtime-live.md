@@ -8,3 +8,9 @@
   or when a step fails. Requests that are not about the screen go on to the
   full assistant with its memory and apps. `planner = false` in `[voice]`
   turns it off.
+
+### Changed
+
+- Server: ElevenLabs live dictation settles words after the pause the app
+  says it sends on, or after `elevenlabs_silence_secs` in `[voice]` (1.0)
+  for apps that do not say.

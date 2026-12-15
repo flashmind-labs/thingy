@@ -23,11 +23,11 @@ fn a_pause_sends_in_pause_mode() {
     says(&mut live, "What's the weather in Girona", at(t, 100));
     assert_eq!(
         live.input(Input::Tick, at(t, 500)),
-        vec![Effect::Soon(Some(Duration::from_millis(1100)))]
+        vec![Effect::Soon(Some(PAUSE_SEND - Duration::from_millis(400)))]
     );
     // Talking again takes the countdown away.
     says(&mut live, " this weekend", at(t, 700));
-    let out = live.input(Input::Tick, at(t, 700 + 1500));
+    let out = live.input(Input::Tick, at(t, 700) + PAUSE_SEND);
     assert_eq!(
         sends(&out),
         Some("What's the weather in Girona this weekend")
@@ -599,4 +599,33 @@ fn while_waiting_a_new_message_drops_the_approval() {
     assert!(live.input(Input::Answered, at(t, 12_000)).is_empty());
     live.input(Input::SpeakDone, at(t, 15_000));
     assert_eq!(live.phase(), Phase::Listening);
+}
+
+#[test]
+fn the_pause_that_sends_is_a_setting() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_pause(Duration::from_millis(600));
+    says(&mut live, "open the news", at(t, 100));
+
+    assert!(sends(&live.input(Input::Tick, at(t, 650))).is_none());
+    assert_eq!(
+        sends(&live.input(Input::Tick, at(t, 700))),
+        Some("open the news")
+    );
+
+    // A command said alone still counts before so short a pause sends it.
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_pause(Duration::from_millis(600));
+    says(&mut live, "stop", at(t, 100));
+    let out = live.input(Input::Tick, at(t, 700));
+    assert!(sends(&out).is_none(), "{out:?}");
+
+    // Out of range, it is kept within it.
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_pause(Duration::from_secs(60));
+    says(&mut live, "hello there", at(t, 100));
+    assert!(sends(&live.input(Input::Tick, at(t, 3000))).is_none());
+    assert!(sends(&live.input(Input::Tick, at(t, 3100))).is_some());
 }

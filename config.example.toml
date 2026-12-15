@@ -23,7 +23,8 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # openai_key = "sk-YOUR-KEY-HERE"
 # Optional: live dictation through ElevenLabs Scribe, or through Mistral
 # when only mistral_key is set. The model is `elevenlabs_realtime_model`
-# in the [voice] table, scribe_v3_live by default. With the key, ElevenLabs
+# in the [voice] table, scribe_v3_live by default, settling words after
+# `elevenlabs_silence_secs` (1.0) of quiet. With the key, ElevenLabs
 # also speaks live replies and voice notes, with `elevenlabs_speech_model`
 # (eleven_flash_v2_5) and `elevenlabs_voice` (a voice id) in [voice].
 # Spoken turns (live mode and voice drive) run on [voice] `turn_model`

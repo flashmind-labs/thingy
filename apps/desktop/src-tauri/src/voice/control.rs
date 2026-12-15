@@ -194,12 +194,14 @@ impl Voice {
         });
     }
 
-    /// The pause setting changed.
+    /// The pause settings changed.
     pub fn set_end_mode(&self) {
         let mode = self.end_mode();
+        let pause = Into::<Duration>::into(self.thingy.pause_length());
 
         if let Some(s) = self.state().live.as_mut() {
             s.live.set_mode(mode);
+            s.live.set_pause(pause);
         }
     }
 
