@@ -83,18 +83,28 @@ pub(crate) struct Fetched {
 
 /// Fetches at most `MAX_DOWNLOAD` from a public URL.
 pub(crate) async fn fetch_public(url: &str) -> Result<Fetched> {
+    fetch_up_to(url, MAX_DOWNLOAD).await
+}
+
+/// Fetches at most `max` bytes (and never past `MAX_DOWNLOAD`) from a public URL.
+pub(crate) async fn fetch_up_to(url: &str, max: u64) -> Result<Fetched> {
+    let max = max.min(MAX_DOWNLOAD);
+    let too_large = || match max >> 20 {
+        0 => format!("the file is larger than {} KiB", max >> 10),
+        mib => format!("the file is larger than {mib} MiB"),
+    };
     let Followed { response, url } = follow(url).await?;
+    ensure!(
+        response.content_length().is_none_or(|n| n <= max),
+        too_large()
+    );
     let content_type = content_type(&response);
     let mut data = Vec::new();
     let mut body = response.bytes_stream();
 
     while let Some(chunk) = body.next().await {
         let chunk = chunk.context("the download broke off")?;
-        ensure!(
-            (data.len() + chunk.len()) as u64 <= MAX_DOWNLOAD,
-            "the file is larger than {} MiB",
-            MAX_DOWNLOAD >> 20
-        );
+        ensure!((data.len() + chunk.len()) as u64 <= max, too_large());
         data.extend_from_slice(&chunk);
     }
 

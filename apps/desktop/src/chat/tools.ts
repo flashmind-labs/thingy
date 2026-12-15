@@ -80,6 +80,9 @@ export const TOOL_LABELS: Record<string, string> = {
   stop_research: "Stopping the research",
   end_routine: "Ending this routine",
   request_grant: "Asking to allow a routine",
+  install_skill: "Installing a skill",
+  mac_brew_search: "Searching Homebrew",
+  mac_brew_install: "Installing with Homebrew",
   // Names from before the fold, still in older chats.
   memory_history: "Checking how a memory changed",
   spawn_agent: "Starting an agent",
@@ -94,6 +97,7 @@ export const TOOL_LABELS: Record<string, string> = {
 export const DESCRIBED = new Set([
   "memory", "skill", "habit", "background", "reminder", "node",
   "desktop", "send_file", "exec", "attach", "connect_app",
+  "install_skill", "mac_brew_search", "mac_brew_install",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.
@@ -109,7 +113,7 @@ export const PAST: Record<string, string> = {
   following: "Followed", unfollowing: "Unfollowed", taking: "Took", answering: "Answered",
   clicking: "Clicked", typing: "Typed", pressing: "Pressed", scrolling: "Scrolled", writing: "Wrote",
   linking: "Linked", copying: "Copied", typesetting: "Typeset", making: "Made",
-  connecting: "Connected", adding: "Added",
+  connecting: "Connected", adding: "Added", installing: "Installed",
 };
 export function doneLabel(label: string) {
   const text = label.replace(/[.\u2026\s]+$/, "");

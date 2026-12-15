@@ -126,7 +126,10 @@ export interface LiveRun {
 export interface PendingApproval {
   queryId: string;
   turn: Turn;
+  /// A routine's grant.
   grant?: boolean;
+  /// Only Allow and Deny: a grant, or an install.
+  once?: boolean;
 }
 export interface LiveEntry {
   run: LiveRun | null;

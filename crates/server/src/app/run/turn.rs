@@ -318,6 +318,12 @@ impl App {
                 user: user.clone(),
                 desktop: desktop.clone(),
             }));
+            // A skill from a link asks every time, outside the rules.
+            registry.register(Arc::new(tools::InstallSkillTool {
+                store: self.store.clone(),
+                owner: user.skill_owner(),
+                approved: approved.0.clone(),
+            }));
         }
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
@@ -329,12 +335,23 @@ impl App {
                 let free = permissions::mac_free(&rules);
                 let act = free.is_some();
                 let mac = Arc::new(Mac {
-                    session: MacSession::new(connection, goal),
+                    session: MacSession::new(connection.clone(), goal),
                     approved: approved.0.clone(),
                     describer: self.describer(user, &model, sees_images),
                     free: free.unwrap_or_default(),
                 });
                 tools::mac::register(&mut registry, &mac, act);
+                registry.register(Arc::new(tools::BrewSearchTool {
+                    desktop: connection.clone(),
+                }));
+                // Installing asks every time, outside the rules; a Mac kept
+                // to reading never installs.
+                if act {
+                    registry.register(Arc::new(tools::BrewInstallTool {
+                        desktop: connection,
+                        approved: approved.0.clone(),
+                    }));
+                }
                 Some(mac)
             }
             None => None,

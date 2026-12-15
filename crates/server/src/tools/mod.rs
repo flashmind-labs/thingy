@@ -3,6 +3,7 @@
 mod alarm;
 pub(crate) mod args;
 pub(crate) mod blocked;
+mod brew;
 mod cards;
 mod charts;
 mod chat;
@@ -13,6 +14,7 @@ pub(crate) mod file;
 pub(crate) mod group_memory;
 mod habits;
 mod image;
+pub(crate) mod install_skill;
 mod location;
 pub(crate) mod mac;
 mod maps;
@@ -29,9 +31,11 @@ pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
 
+pub(crate) use brew::{BrewInstallTool, BrewSearchTool};
 pub(crate) use connect::ConnectAppTool;
 pub(crate) use file::SendFileTool;
 pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
+pub(crate) use install_skill::InstallSkillTool;
 pub(crate) use memory::{NAME as MEMORY, recall_tool};
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
 pub(crate) use route::GetRouteTool;

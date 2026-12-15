@@ -46,8 +46,8 @@ export function chatHints() {
   const approval = e?.approval, question = !approval && !e?.run && waitingQuestion(S.session);
 
   if (approval || question) {
-    const grant = question ? forRoutine(question.action) : approval?.grant;
-    return make([[`⌘${ICON.ret}`, "allow"], ...(grant ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "to hide"]]);
+    const once = question ? forRoutine(question.action) : approval?.once;
+    return make([[`⌘${ICON.ret}`, "allow"], ...(once ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "to hide"]]);
   }
 
   const editQueued: Hint[] = queued.get(S.session)?.list.length ? [["↑", "edit queued"]] : [];

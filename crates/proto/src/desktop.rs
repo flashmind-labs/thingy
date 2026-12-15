@@ -158,6 +158,79 @@ pub enum Request {
         #[serde(default)]
         add: bool,
     },
+    /// Searches Homebrew for formulae and casks matching `query`. Like
+    /// `ConnectApp` it needs no `Begin`; answered `Done` with brew's output,
+    /// else `Failed`. Apps released before it drop the stream.
+    BrewSearch {
+        query: BrewName,
+    },
+    /// Installs the formula `name`, or the cask when `cask`, with Homebrew.
+    /// The server sends it only after the user allowed that one install.
+    /// Answered `Done` with the end of brew's output, else `Failed`.
+    BrewInstall {
+        name: BrewName,
+        #[serde(default)]
+        cask: bool,
+    },
+}
+
+/// A Homebrew formula or cask name, or a word to search for: lowercase
+/// letters, digits and `@._+-`, starting with a letter or digit, so it can
+/// never be read as one of brew's options.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct BrewName(String);
+
+/// The longest `BrewName`.
+pub const BREW_NAME_MAX: usize = 100;
+
+impl TryFrom<String> for BrewName {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let starts_well = name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit());
+        let allowed = name.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '@' | '.' | '_' | '+' | '-')
+        });
+
+        if !starts_well || !allowed || name.len() > BREW_NAME_MAX {
+            return Err(format!(
+                "{name:?} is not a Homebrew name: use lowercase letters, digits and @._+-, \
+                 starting with a letter or digit"
+            ));
+        }
+
+        Ok(Self(name))
+    }
+}
+
+impl FromStr for BrewName {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::try_from(name.trim().to_owned())
+    }
+}
+
+impl From<BrewName> for String {
+    fn from(name: BrewName) -> Self {
+        name.0
+    }
+}
+
+impl AsRef<str> for BrewName {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BrewName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// A Chrome tab, by the id Chrome gives it for as long as Chrome runs.

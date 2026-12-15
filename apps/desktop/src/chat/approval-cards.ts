@@ -31,15 +31,19 @@ export type Decision = "allow" | "session" | "always" | "deny";
 /// its card has no Always, and the Always key allows it.
 export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");
 
+/// A card the user can only allow once: a routine's grant, or installing a
+/// program or a skill, which asks every time. Always and the session key allow it.
+export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || /^install /.test(action ?? "");
+
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();
 
 export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields }: Asking) {
   if (answeredTurns.has(query_id)) return;
-  const grant = forRoutine(action);
-  setView(turn, { approval: { app, action, fields, grant, answer: decision => void answer(decision) }, answered: null });
+  const grant = forRoutine(action), once = onlyOnce(action);
+  setView(turn, { approval: { app, action, fields, once, answer: decision => void answer(decision) }, answered: null });
   const e = entry(id);
-  e.approval = { queryId: query_id, turn, grant };
+  e.approval = { queryId: query_id, turn, grant, once };
   e.body ??= turn.body;
   if (id === S.session) refreshHints();
 }
@@ -53,8 +57,8 @@ export function approvalNotice(turn: Turn, message: string) {
 export function settle(id: string | null, e: LiveEntry, pending: PendingApproval, decision: Decision) {
   e.approval = null;
   answeredTurns.mark(pending.queryId, id);
-  const said = pending.grant
-    ? { allow: "Allowed for this routine", deny: "Denied" }[decision as "allow" | "deny"]
+  const said = pending.once
+    ? { allow: pending.grant ? "Allowed for this routine" : "Allowed once", deny: "Denied" }[decision as "allow" | "deny"]
     : { allow: "Allowed once", session: "Allowed for the rest of this chat", always: "Allowed, and always allowed from now on", deny: "Denied" }[decision];
   const turn = pending.turn;
   approvalNotice(turn, String(said));
@@ -68,7 +72,7 @@ export function settle(id: string | null, e: LiveEntry, pending: PendingApproval
 export async function answer(decision: Decision) {
   const id = S.session, e = live.get(id), pending = e?.approval;
   if (!e || !pending) return;
-  if (pending.grant && (decision === "always" || decision === "session")) decision = "allow";
+  if (pending.once && (decision === "always" || decision === "session")) decision = "allow";
   const turn = settle(id, e, pending, decision);
   await stopping.get(id);
   const answered = invoke("answer_approval", { session: id, queryId: pending.queryId, decision, onEvent: follow(id, turn) })

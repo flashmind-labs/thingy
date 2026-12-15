@@ -121,7 +121,7 @@ export function liveParts(v: LiveView) {
     : mode === "think" ? "Option to skip the spoken answer"
     : v.phase === "thinking" ? "Thingy reads the answer when it is ready · Option to stop"
     : "Say “stop” or tap Option to talk";
-  const grant = asked && (e?.approval ? e.approval.grant : forRoutine((asked as HeldQuestion).action));
+  const grant = asked && (e?.approval ? e.approval.once : forRoutine((asked as HeldQuestion).action));
   const keys = note ? [["tap ⌥", "stop"], ["⌥ ⌥", "open the chat"], ["esc", "dismiss"]]
     : asked ? [[`⌘${ICON.ret}`, "allow"], ...(grant ? [] : [[`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "leave live"]]
     : v.finishing ? [["esc", "leave live"]]

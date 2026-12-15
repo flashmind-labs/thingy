@@ -115,3 +115,43 @@ async fn connect_app_goes_through_and_add_defaults_to_false() {
         })
     );
 }
+
+#[test]
+fn a_brew_name_cannot_be_an_option_or_carry_a_path() {
+    assert_eq!("ripgrep".parse::<BrewName>().unwrap().as_ref(), "ripgrep");
+    assert!("python@3.12".parse::<BrewName>().is_ok());
+    assert!("visual-studio-code".parse::<BrewName>().is_ok());
+    assert!("-v".parse::<BrewName>().is_err());
+    assert!("--HEAD".parse::<BrewName>().is_err());
+    assert!("user/tap/thing".parse::<BrewName>().is_err());
+    assert!("rip grep".parse::<BrewName>().is_err());
+    assert!("Ripgrep".parse::<BrewName>().is_err());
+    assert!("".parse::<BrewName>().is_err());
+}
+
+#[tokio::test]
+async fn a_brew_request_with_a_bad_name_does_not_decode() {
+    let (mut a, mut b) = tokio::io::duplex(1024);
+    let sent = Request::BrewInstall {
+        name: "ripgrep".parse().unwrap(),
+        cask: false,
+    };
+
+    write_frame(&mut a, &sent).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+
+    #[derive(Serialize)]
+    enum Forged {
+        BrewInstall { name: String, cask: bool },
+    }
+    write_frame(
+        &mut a,
+        &Forged::BrewInstall {
+            name: "--force".into(),
+            cask: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(read_frame::<Request>(&mut b).await.is_err());
+}

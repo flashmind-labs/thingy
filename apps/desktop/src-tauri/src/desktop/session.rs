@@ -3,6 +3,7 @@
 //! `End` hides it, as does the stream ending or failing. Stop in the overlay
 //! ends the session: its next request is answered `Stopped`. `ConnectApp`
 //! needs no `Begin`: it runs the Apps page's sign-in and shows no overlay.
+//! Nor do the Homebrew requests.
 
 use super::hands::{self, Handled, Hands, Spot};
 use std::{
@@ -157,6 +158,14 @@ impl Desktop {
                         missing: None,
                     },
                 },
+                // Homebrew needs no permission and shows no overlay; an
+                // install runs for minutes, so off the async workers.
+                Request::BrewSearch { query } => {
+                    blocking(move || super::brew::search(&query)).await
+                }
+                Request::BrewInstall { name, cask } => {
+                    blocking(move || super::brew::install(&name, cask)).await
+                }
                 request => self.handle(&hands, request).await,
             };
 
@@ -199,6 +208,16 @@ impl Desktop {
 
         reply
     }
+}
+
+/// Runs `work` off the async workers, failing when it panics.
+async fn blocking(work: impl FnOnce() -> Reply + Send + 'static) -> Reply {
+    spawn_blocking(work)
+        .await
+        .unwrap_or_else(|e| Reply::Failed {
+            reason: format!("The request failed on this computer: {e}"),
+            missing: None,
+        })
 }
 
 /// How a session ended.

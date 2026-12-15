@@ -187,7 +187,13 @@ impl ConnectAppTool {
             add,
         };
 
-        match keep_alive(ctx, ask_once(desktop, &request, SIGN_IN_WAIT)).await {
+        match keep_alive(
+            ctx,
+            "Waiting for the sign-in",
+            ask_once(desktop, &request, SIGN_IN_WAIT),
+        )
+        .await
+        {
             Ok(Reply::Done { .. }) => {
                 ToolResult::success(id, format!("Connected {}. {NEXT_MESSAGE}", app.name))
             }
@@ -262,7 +268,13 @@ impl ConnectAppTool {
             }
         }
 
-        if keep_alive(ctx, self.until_connected(app.slug)).await {
+        if keep_alive(
+            ctx,
+            "Waiting for the sign-in",
+            self.until_connected(app.slug),
+        )
+        .await
+        {
             return ToolResult::success(id, format!("Connected {}. {NEXT_MESSAGE}", app.name));
         }
 
@@ -298,16 +310,20 @@ impl ConnectAppTool {
     }
 }
 
-/// Runs `work`, telling the turn now and then that the call is still going,
-/// so a sign-in that takes minutes does not read as a stalled turn.
-async fn keep_alive<T>(ctx: &ToolContext<'_>, work: impl Future<Output = T>) -> T {
+/// Runs `work`, telling the turn now and then with `note` that the call is
+/// still going, so a sign-in that takes minutes does not read as a stalled turn.
+pub(super) async fn keep_alive<T>(
+    ctx: &ToolContext<'_>,
+    note: &str,
+    work: impl Future<Output = T>,
+) -> T {
     tokio::pin!(work);
     let mut ticks = interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
 
     loop {
         tokio::select! {
             done = &mut work => return done,
-            _ = ticks.tick() => ctx.progress("Waiting for the sign-in"),
+            _ = ticks.tick() => ctx.progress(note),
         }
     }
 }
