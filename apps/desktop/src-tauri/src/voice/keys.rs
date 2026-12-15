@@ -83,8 +83,8 @@ impl Voice {
     /// a notice card up they open its chat.
     fn on_two_taps(self: &Arc<Self>) {
         let two = hotkey::on_two(self.voice(), self.bar());
-        // Before the bar takes focus, for a third tap.
-        let viewed = self.window_chat();
+        // Before the taps open or hide the bar, for a third tap.
+        let viewed = self.open_chat().or_else(|| self.window_chat());
         {
             let mut state = self.state();
             state.two = Some(two);

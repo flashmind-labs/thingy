@@ -206,7 +206,8 @@ pub(super) struct State {
     pub(super) card: Option<card::Pending>,
     /// What the last two taps of Option did, for a third that follows.
     pub(super) two: Option<hotkey::Two>,
-    /// The chat the main window showed with focus at those two taps.
+    /// The chat on screen at those two taps: the open bar's, or the main
+    /// window's while it had focus.
     pub(super) viewed: Option<Uuid>,
 }
 

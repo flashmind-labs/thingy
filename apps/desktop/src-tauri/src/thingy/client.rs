@@ -487,9 +487,18 @@ impl Thingy {
 
     /// Forgets `session`, deleted, as a chat live mode talked in.
     pub fn forget_live_chat(&self, session: Uuid) {
-        if self.saved().live_chats.contains(&session) {
-            self.update_saved(|s| s.live_chats.retain(|id| *id != session));
+        if !self.saved().live_chats.contains(&session) {
+            return;
         }
+
+        self.update_saved(|s| {
+            // `live_at` was this chat's; the one before it has no time kept.
+            if s.live_chats.last() == Some(&session) {
+                s.live_at = None;
+            }
+
+            s.live_chats.retain(|id| *id != session);
+        });
     }
 
     pub fn group(&self) -> Option<String> {
