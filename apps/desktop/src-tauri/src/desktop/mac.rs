@@ -3,8 +3,9 @@
 //! Graphics events for the mouse and keyboard. Acting prefers the paths that
 //! leave the pointer where the user put it: pressing an element (AXPress),
 //! focusing a text field, typing by setting the focused field's selected
-//! text, and clicking an element by posting the click to its app's process.
-//! A click at a point is a real click, and the pointer goes back after it.
+//! text. Any other click is a real click, since Chrome and other web views
+//! drop clicks posted to their process alone, and the pointer goes back
+//! after it.
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
@@ -272,10 +273,9 @@ impl Session {
             };
             let label = element.label.clone();
 
-            match element_pid(&element.ax) {
-                Some(pid) => click_in(pid, center, button, count),
-                None => click_back(center, button, count),
-            }
+            // A real click, not events posted to the app alone: Chrome and
+            // other web views drop clicks that do not come from the system.
+            click_back(center, button, count);
 
             return landed(done(format!("Clicked [{index}] {label}.")), center);
         }
@@ -842,16 +842,6 @@ fn type_through_accessibility(text: &str) -> bool {
     let value = CFString::from_str(text);
     // SAFETY: the element, the name and the value are live CF objects.
     unsafe { focused.set_attribute_value(&name, &value) == AXError::Success }
-}
-
-/// Clicks at `point` in process `pid` only: the events go to the app, not
-/// the system, so the pointer stays where it is.
-fn click_in(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
-    each_click(point, button, count, |event| {
-        crate::voice::hotkey::posting_press();
-        CGEvent::post_to_pid(pid, event.as_deref());
-        sleep(EVENT_GAP);
-    });
 }
 
 /// Where the pointer is, in points from the main display's top left.
