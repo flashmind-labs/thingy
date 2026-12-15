@@ -182,7 +182,7 @@ impl ModelChoices {
             choices: Vec::new(),
             selected: model.to_string(),
             thinking,
-            auto: !self.auto.is_empty(),
+            auto: false,
             auto_available: false,
         }
     }
