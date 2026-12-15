@@ -75,6 +75,11 @@ pub struct VoiceConfig {
     pub realtime_model: String,
     /// ElevenLabs' realtime model for live words, used with `elevenlabs_key`.
     pub elevenlabs_realtime_model: String,
+    /// ElevenLabs' model that speaks notes and live lines with
+    /// `elevenlabs_key`, in place of `speech_model`.
+    pub elevenlabs_speech_model: String,
+    /// The ElevenLabs voice id it speaks with.
+    pub elevenlabs_voice: String,
 }
 
 impl Default for VoiceConfig {
@@ -86,6 +91,9 @@ impl Default for VoiceConfig {
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
             elevenlabs_realtime_model: "scribe_v3_live".to_owned(),
+            elevenlabs_speech_model: "eleven_flash_v2_5".to_owned(),
+            // George, one of the voices every ElevenLabs account has.
+            elevenlabs_voice: "JBFqnCBsd6RMkjVDRZzb".to_owned(),
         }
     }
 }
@@ -120,6 +128,8 @@ pub struct Voice {
     pub(super) provider: Arc<dyn LlmProvider>,
     /// Mistral, which transcribes in place of `provider` when set.
     pub(super) mistral: Option<Arc<dyn LlmProvider>>,
+    /// ElevenLabs, which speaks in place of `provider` when set.
+    pub(super) speaker: Option<Arc<dyn LlmProvider>>,
     pub(super) config: VoiceConfig,
     pub(super) permits: Semaphore,
     /// When each user's recent calls were made, oldest first.
@@ -172,12 +182,20 @@ impl Voice {
         Self {
             provider,
             mistral,
+            speaker: None,
             config,
             permits: Semaphore::new(MAX_CALLS),
             calls: Mutex::default(),
             live_calls: Mutex::default(),
             said: Mutex::default(),
         }
+    }
+
+    /// Speaks through ElevenLabs, with `elevenlabs_speech_model` and
+    /// `elevenlabs_voice`, instead of the provider's `speech_model`.
+    pub fn speaking_with(mut self, elevenlabs: Arc<dyn LlmProvider>) -> Self {
+        self.speaker = Some(elevenlabs);
+        self
     }
 
     /// `text` spoken, as MP3.
@@ -207,14 +225,26 @@ impl Voice {
     }
 
     pub(super) async fn synthesize(&self, text: &str) -> Result<Vec<u8>, VoiceError> {
+        let (provider, model, voice) = match &self.speaker {
+            Some(speaker) => (
+                speaker,
+                self.config.elevenlabs_speech_model.as_str(),
+                &self.config.elevenlabs_voice,
+            ),
+            None => (
+                &self.provider,
+                self.config.speech_model.capability_name(),
+                &self.config.voice,
+            ),
+        };
         let request = TtsRequest {
-            model: self.config.speech_model.capability_name().to_owned(),
+            model: model.to_owned(),
             input: text.to_owned(),
-            voice: self.config.voice.clone(),
+            voice: voice.clone(),
             response_format: AudioFormat::Mp3,
         };
         let _permit = self.permit().await?;
-        let mut stream = self.provider.text_to_speech(request);
+        let mut stream = provider.text_to_speech(request);
         let mut audio = Vec::new();
         let read = async {
             while let Some(event) = stream.next().await {

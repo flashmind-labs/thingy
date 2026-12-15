@@ -441,7 +441,8 @@ impl App {
 
         let building = Instant::now();
         let apps = apps.unwrap_or_default();
-        let building_context = self.build_context(user, &conversation, message, &apps);
+        let building_context =
+            self.build_context(user, &conversation, message, &apps, mac.is_some());
         let Some(context) = cancel.run_until_cancelled(building_context).await else {
             return self.stopped_early(user, run, live).await;
         };

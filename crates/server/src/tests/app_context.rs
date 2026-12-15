@@ -24,3 +24,12 @@ fn location_line_gives_only_coordinates_and_age() {
         "Location: 35.6938 N, 139.7034 E (3 min ago)"
     );
 }
+
+#[test]
+fn spoken_messages_get_voice_lines_and_drive_with_a_mac() {
+    assert!(voice_lines(false, false, true).is_empty());
+    assert_eq!(voice_lines(true, false, true), vec![SPOKEN]);
+    assert_eq!(voice_lines(false, true, false), vec![SPOKEN, LIVE]);
+    assert_eq!(voice_lines(false, true, true), vec![SPOKEN, LIVE, DRIVE]);
+    assert!(DRIVE.contains("ask them first"));
+}

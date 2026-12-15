@@ -23,7 +23,9 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # openai_key = "sk-YOUR-KEY-HERE"
 # Optional: live dictation through ElevenLabs Scribe, or through Mistral
 # when only mistral_key is set. The model is `elevenlabs_realtime_model`
-# in the [voice] table, scribe_v3_live by default.
+# in the [voice] table, scribe_v3_live by default. With the key, ElevenLabs
+# also speaks live replies and voice notes, with `elevenlabs_speech_model`
+# (eleven_flash_v2_5) and `elevenlabs_voice` (a voice id) in [voice].
 # elevenlabs_key = "YOUR-ELEVENLABS-KEY"
 # mistral_key = "YOUR-MISTRAL-KEY"
 # Optional: enable Composio integration for third-party tools.

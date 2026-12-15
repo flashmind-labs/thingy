@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use flashmind::{
-    llm::{MistralProvider, OpenRouterProvider},
+    llm::{ElevenLabsProvider, MistralProvider, OpenRouterProvider},
     types::{AgentLlmConfig, LlmProvider, Model},
 };
 use iroh::SecretKey;
@@ -124,6 +124,7 @@ async fn main() -> Result<()> {
             voice: config.voice.clone(),
             realtime: realtime(mistral.as_ref(), &config),
             mistral: mistral.map(|m| m as Arc<dyn LlmProvider>),
+            speaker: speaker(&config)?,
             instance: config.instance.clone(),
             login: config.login.clone(),
             credential_key: Some(CredentialKey::derive(&secret_key)),
@@ -325,6 +326,15 @@ fn realtime(
         mistral.clone(),
         config.voice.realtime_model.clone(),
     )))
+}
+
+/// ElevenLabs speech when the server has its key.
+fn speaker(config: &Config) -> Result<Option<Arc<dyn LlmProvider>>> {
+    let Some(key) = &config.elevenlabs_key else {
+        return Ok(None);
+    };
+    let provider = ElevenLabsProvider::new(key.clone()).context("starting ElevenLabs speech")?;
+    Ok(Some(Arc::new(provider)))
 }
 
 /// Daily log files kept before the oldest is deleted.

@@ -135,6 +135,8 @@ pub struct ServerTools {
     pub realtime: Option<Arc<dyn RealtimeStt>>,
     /// Mistral, which transcribes spoken replies when set.
     pub mistral: Option<Arc<dyn LlmProvider>>,
+    /// ElevenLabs, which speaks voice notes and live lines when set.
+    pub speaker: Option<Arc<dyn LlmProvider>>,
     /// Runs the server for one owner; `None` serves everyone.
     pub instance: Option<InstanceConfig>,
     /// Hosted sign-in; `None` lets an unknown key make its own account.
@@ -189,6 +191,7 @@ impl App {
             voice,
             realtime,
             mistral,
+            speaker,
             instance,
             login,
             credential_key,
@@ -203,6 +206,10 @@ impl App {
             decision: decision.clone(),
         };
         let voice = Voice::new(provider.clone(), mistral, voice);
+        let voice = match speaker {
+            Some(speaker) => voice.speaking_with(speaker),
+            None => voice,
+        };
         let subagents = crate::agent::subagents::Subagents::new(provider.clone(), llm.clone());
         Arc::new(Self {
             store,

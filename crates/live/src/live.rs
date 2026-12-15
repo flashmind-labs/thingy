@@ -18,6 +18,11 @@ pub const PAUSE_SEND: Duration = Duration::from_millis(1500);
 pub const SOON_AFTER: Duration = Duration::from_millis(300);
 /// Live mode ends after this long with nothing said.
 pub const QUIET_LIMIT: Duration = Duration::from_secs(2 * 60);
+/// Fewest words that talk over Thingy, so a cough or a stray word does not.
+pub const BARGE_WORDS: usize = 2;
+/// Share of the words heard over Thingy that it said itself, in tenths, at
+/// or above which they count as its own voice coming back.
+const ECHO_TENTHS: usize = 6;
 
 /// How a spoken message ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,9 @@ pub enum Input {
     NotSent,
     /// Thingy finished speaking.
     SpeakDone,
+    /// Thingy starts saying this line aloud, so the words it hears of it
+    /// are not taken for the user talking over it.
+    Saying(String),
     /// The reply stopped on a tool call that waits for the user's OK, and
     /// everything before it was read out.
     Approval,
@@ -154,9 +162,12 @@ pub struct Live {
     phase: Phase,
     mode: EndMode,
     turn: Turn,
-    /// Words heard while Thingy thinks or speaks: only a command counts there,
-    /// since anything else may be Thingy's own voice.
+    /// Words heard while Thingy thinks or speaks. While it thinks only a
+    /// command counts; while it speaks, words it did not say itself talk
+    /// over it.
     barge: Turn,
+    /// The words of the lines Thingy said aloud in this reply, lowercase.
+    echo: Vec<String>,
     /// The last message sent, put back when its reply fails or is
     /// cancelled.
     sent: String,
@@ -183,6 +194,7 @@ impl Live {
             mode,
             turn: Turn::default(),
             barge: Turn::default(),
+            echo: Vec::new(),
             sent: String::new(),
             hold_only: false,
             active_at: now,
@@ -275,6 +287,10 @@ impl Live {
                 self.active_at = now;
                 Vec::new()
             }
+            (Phase::Thinking | Phase::Speaking, Input::Saying(line)) => {
+                self.echo.extend(words(&line));
+                Vec::new()
+            }
             (_, Input::Sound) => {
                 self.active_at = now;
                 self.not_soon()
@@ -306,6 +322,7 @@ impl Live {
             (Phase::Thinking, Input::ReplyReady) => {
                 self.phase = Phase::Speaking;
                 self.barge.clear();
+                self.echo.clear();
                 vec![Effect::Speak, Effect::Transcribe]
             }
             (Phase::Thinking | Phase::Speaking, Input::NotSent) => {
@@ -421,6 +438,7 @@ impl Live {
     fn listen(&mut self, now: Instant) {
         self.phase = self.idle();
         self.barge.clear();
+        self.echo.clear();
         self.active_at = now;
         self.heard_at = now;
         self.soon = false;
@@ -464,9 +482,11 @@ impl Live {
         Vec::new()
     }
 
-    /// Checks what was said while Thingy thinks or speaks for a command.
-    /// Only whole phrases that are commands count, so Thingy's own voice
-    /// coming back does nothing.
+    /// Checks what was said while Thingy thinks or speaks. A whole phrase
+    /// that is a command acts. While Thingy speaks, a phrase of its own
+    /// words is its voice coming back and does nothing; other words talk
+    /// over it: it stops, and they start the next message. Push to talk
+    /// only listens while held, so there only the command counts.
     fn barge_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
@@ -475,6 +495,7 @@ impl Live {
         }
 
         let closed = self.barge.close();
+        let heard = self.barge.text();
         self.barge.clear();
 
         match closed {
@@ -484,8 +505,30 @@ impl Live {
                 out.push(Effect::Toast(Toast::Stopped));
                 out
             }
+            Closed::Kept
+                if self.phase == Phase::Speaking && !self.hold_only && self.talks_over(&heard) =>
+            {
+                let mut out = self.interrupt(now);
+                self.turn.restore(&heard);
+                self.armed = true;
+                out.extend([self.resume(), Effect::Show]);
+                out
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether `heard`, said while Thingy speaks, is the user talking over
+    /// it rather than its own voice coming back.
+    fn talks_over(&self, heard: &str) -> bool {
+        let heard = words(heard);
+
+        if heard.len() < BARGE_WORDS {
+            return false;
+        }
+
+        let echoed = heard.iter().filter(|w| self.echo.contains(w)).count();
+        echoed * 10 < heard.len() * ECHO_TENTHS
     }
 
     /// A command said while the user talks: both end what they say and
@@ -536,6 +579,14 @@ impl Live {
         out.push(Effect::Leave { draft, why });
         out
     }
+}
+
+/// The words of `text`, lowercase and without punctuation.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 #[cfg(test)]

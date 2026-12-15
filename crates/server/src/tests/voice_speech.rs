@@ -160,3 +160,24 @@ pub(super) async fn a_failed_rewrite_speaks_the_notice_made_plain() {
     .await;
     assert_eq!(text, "Morning briefing. Rain until 11:00, see");
 }
+
+#[tokio::test]
+pub(super) async fn elevenlabs_speaks_in_place_of_the_provider_when_set() {
+    let provider = Arc::new(Stub::default());
+    let elevenlabs = Arc::new(Stub::default());
+    let voice = Voice::new(provider.clone(), None, VoiceConfig::default())
+        .speaking_with(elevenlabs.clone());
+    voice.say("u1", "Done.").await.expect("spoken");
+    assert!(provider.asked().is_empty());
+    assert_eq!(
+        elevenlabs.asked(),
+        vec!["speech:eleven_flash_v2_5:JBFqnCBsd6RMkjVDRZzb:mp3:Done."]
+    );
+
+    let plain = Voice::new(provider.clone(), None, VoiceConfig::default());
+    plain.say("u1", "Done.").await.expect("spoken");
+    assert_eq!(
+        provider.asked(),
+        vec!["speech:x-ai/grok-voice-tts-1.0:rex:mp3:Done."]
+    );
+}

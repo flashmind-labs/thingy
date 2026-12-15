@@ -17,12 +17,14 @@ use std::fmt::Write;
 
 impl App {
     /// The turn's developer message: time, location, apps, routine or event instructions, skills and profile.
+    /// `mac` says the user's Mac is linked for this turn.
     pub(super) async fn build_context(
         &self,
         user: &User,
         chat: &Conversation,
         message: &Message,
         apps: &[AppIntegration],
+        mac: bool,
     ) -> Option<String> {
         let mut ctx = String::new();
 
@@ -54,19 +56,8 @@ impl App {
             );
         }
 
-        if message.voice.is_some() || message.spoken {
-            let _ = writeln!(
-                ctx,
-                "The user spoke this message and it was transcribed, so a word may be misheard: \
-                 read it for what they meant. Your reply is output to voice: it is read aloud, \
-                 not shown. Keep it short, one to three sentences, leading with the answer. \
-                 Leave out lists, tables, links, markdown and anything the user can look up \
-                 later, unless they ask for it."
-            );
-        }
-
-        if message.spoken {
-            let _ = writeln!(ctx, "{LIVE}");
+        for line in voice_lines(message.voice.is_some(), message.spoken, mac) {
+            let _ = writeln!(ctx, "{line}");
         }
 
         if message.draws.charts {
@@ -222,6 +213,43 @@ fn sources_line(shown: bool) -> &'static str {
         "When you use web results, cite them as Markdown links beside the claims they support."
     }
 }
+
+/// What the context says about a message said aloud: `voice` for a held
+/// reply's recording, `spoken` for live mode and voice drive, and `mac`
+/// when the user's Mac is linked, so a spoken request acts on it.
+fn voice_lines(voice: bool, spoken: bool, mac: bool) -> Vec<&'static str> {
+    let mut lines = Vec::new();
+
+    if voice || spoken {
+        lines.push(SPOKEN);
+    }
+
+    if spoken {
+        lines.push(LIVE);
+    }
+
+    if spoken && mac {
+        lines.push(DRIVE);
+    }
+
+    lines
+}
+
+/// For any message said aloud and transcribed.
+const SPOKEN: &str = "The user spoke this message and it was transcribed, so a word may be \
+    misheard: read it for what they meant. Your reply is output to voice: it is read aloud, \
+    not shown. Keep it short, one to three sentences, leading with the answer. Leave out lists, \
+    tables, links, markdown and anything the user can look up later, unless they ask for it.";
+
+/// For a spoken message while the user's Mac is linked: voice drive, where
+/// the user holds a key, says what to do and lets go, often with no chat
+/// window open.
+const DRIVE: &str = "The user may be driving their Mac by voice, without looking at a chat \
+    window. When they ask for something on the Mac, such as opening, clicking, finding, typing \
+    or scrolling, do it right away with the mac tools instead of explaining how, and go on until \
+    it is done. Keep the spoken reply to one or two short sentences saying what you did or what \
+    you found. Before sending a message or email, posting, paying, buying or deleting anything, \
+    stop and ask them first, naming what you are about to do.";
 
 /// For a message said in live mode, where everything written is read aloud.
 const LIVE: &str = "This is a live spoken conversation: every sentence you write is read aloud \

@@ -97,9 +97,13 @@ fn a_tap_interrupts_speech() {
 }
 
 #[test]
-fn saying_stop_interrupts_speech_but_other_words_do_not() {
+fn saying_stop_interrupts_speech_and_its_own_voice_does_not() {
     let t = Instant::now();
     let (mut live, _) = Live::speaking(EndMode::Pause, t);
+    live.input(
+        Input::Saying("You have two emails that need a reply.".into()),
+        t,
+    );
     // Thingy's own voice leaking through is ignored.
     says(&mut live, "two emails need a reply", at(t, 100));
     assert!(
@@ -107,7 +111,8 @@ fn saying_stop_interrupts_speech_but_other_words_do_not() {
             .is_empty()
     );
     assert_eq!(live.phase(), Phase::Speaking);
-    says(&mut live, "Stop the server", at(t, 2000));
+    // So is a single word, such as a cough taken for one.
+    says(&mut live, "Hm.", at(t, 2000));
     assert!(
         live.input(Input::Tick, at(t, 2000) + PHRASE_PAUSE)
             .is_empty()
@@ -118,6 +123,53 @@ fn saying_stop_interrupts_speech_but_other_words_do_not() {
     assert_eq!(live.phase(), Phase::Listening);
     // What was heard while speaking is not part of the next message.
     assert_eq!(live.text(), "");
+}
+
+#[test]
+fn talking_over_speech_stops_it_and_starts_the_next_message() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    says(&mut live, "Read my mail", at(t, 100));
+    assert!(sends(&live.input(Input::Tick, at(t, 100) + PAUSE_SEND)).is_some());
+    live.input(Input::ReplyReady, at(t, 3000));
+    live.input(
+        Input::Saying("The first one is from Anna.".into()),
+        at(t, 3000),
+    );
+    says(&mut live, "No, open the one from Marc", at(t, 3500));
+    let out = live.input(Input::Tick, at(t, 3500) + PHRASE_PAUSE);
+    assert_eq!(
+        out,
+        vec![
+            Effect::StopSpeaking,
+            Effect::CancelReply,
+            Effect::Transcribe,
+            Effect::Show
+        ]
+    );
+    assert_eq!(live.phase(), Phase::Listening);
+    assert_eq!(live.text(), "No, open the one from Marc");
+    // A pause sends it like any other words.
+    let later = at(t, 3500) + PHRASE_PAUSE + PAUSE_SEND;
+    assert_eq!(
+        sends(&live.input(Input::Tick, later)),
+        Some("No, open the one from Marc")
+    );
+}
+
+#[test]
+fn push_to_talk_is_not_talked_over() {
+    let t = Instant::now();
+    let (mut live, _) = Live::hold_to_talk(EndMode::Pause, t);
+    says(&mut live, "Open Safari", at(t, 100));
+    live.input(Input::HoldEnd, at(t, 600));
+    live.input(Input::ReplyReady, at(t, 2000));
+    says(&mut live, "something else entirely", at(t, 2500));
+    assert!(
+        live.input(Input::Tick, at(t, 2500) + PHRASE_PAUSE)
+            .is_empty()
+    );
+    assert_eq!(live.phase(), Phase::Speaking);
 }
 
 #[test]
