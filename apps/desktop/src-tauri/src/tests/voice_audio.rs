@@ -95,3 +95,27 @@ fn the_meter_reports_one_channel() {
         "microphone peaks by channel: 0.2500; buffers sent by channel: [1]"
     );
 }
+
+#[test]
+fn bluetooth_and_remembered_microphones_start_without_voice_processing() {
+    let uid = DeviceUid::from("built-in".to_owned());
+    let wired = InputDevice {
+        uid: Some(uid.clone()),
+        bluetooth: false,
+    };
+    let headset = InputDevice {
+        uid: Some(DeviceUid::from("headset".to_owned())),
+        bluetooth: true,
+    };
+    let none = BTreeSet::new();
+    let remembered = BTreeSet::from([uid]);
+
+    assert_eq!(tries(&wired, &none).first(), Some(&(true, Duration::ZERO)));
+    assert_eq!(tries(&wired, &none).len(), 3);
+    assert!(tries(&headset, &none).iter().all(|(on, _)| !on));
+    assert!(tries(&wired, &remembered).iter().all(|(on, _)| !on));
+    assert_eq!(
+        tries(&headset, &none).first(),
+        Some(&(false, Duration::ZERO))
+    );
+}

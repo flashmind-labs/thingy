@@ -30,3 +30,18 @@ fn words_still_being_heard_show_while_the_user_may_talk() {
     // While it speaks they would mostly be its own voice.
     assert!(!super::super::control::hearing(Phase::Speaking));
 }
+
+#[test]
+fn words_kept_as_the_guess_grows_are_steady() {
+    assert_eq!(steady("", " open my"), "");
+    assert_eq!(steady(" open my", " open my git"), " open my ");
+    assert_eq!(steady(" open m", " open my git"), " open ");
+    assert_eq!(steady(" open my git", " open my github notif"), " open my ");
+    assert_eq!(
+        steady(" open my github", " open my github notif"),
+        " open my github "
+    );
+    assert_eq!(steady(" open my github", " open the github"), " open ");
+    assert_eq!(steady(" open", " open"), "");
+    assert_eq!(steady("héllo wörld", "héllo wörld again"), "héllo wörld ");
+}

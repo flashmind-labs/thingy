@@ -195,7 +195,7 @@ impl Voice {
                 return;
             }
 
-            state.warm = Some((press, open_audio(true)));
+            state.warm = Some((press, open_audio(true, self.thingy.mics())));
         }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -218,7 +218,7 @@ impl Voice {
                 return;
             }
 
-            state.warm = Some((AVATAR_PRESS, open_audio(true)));
+            state.warm = Some((AVATAR_PRESS, open_audio(true, self.thingy.mics())));
         }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {

@@ -13,6 +13,7 @@ use crate::{
     voice::{
         news::Teller,
         rows::{self, Progress, Row},
+        steps,
     },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -593,9 +594,10 @@ impl Thingy {
                     description,
                 } => {
                     broken |= !piece.is_empty();
+                    let step = steps::step(&name, &description);
                     tell(RunNews::Tool(ToolNews {
-                        label: description.clone(),
-                        app: rows::app_of(&name),
+                        label: step.label,
+                        app: step.app,
                     }));
                     BarEvent::ToolStarted {
                         call_id,

@@ -4,7 +4,7 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
-import { earconForToast, earconForView, mayPlay, play, type Earcon } from "./earcons.ts";
+import { earconForToast, earconForView, mayPlay, play, prime, type Earcon } from "./earcons.ts";
 import { island, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Capsule, type Notch } from "./pill-view.tsx";
 import { animateThrow, type ThrowAnimation } from "./throw-animation.ts";
@@ -98,13 +98,14 @@ export function Avatar() {
   const chime = useCallback((earcon: Earcon | null) => {
     if (earcon && mayPlay(heard.current)) play(earcon);
   }, []);
-  const onView = useCallback((event: unknown) => {
+  /// Live mode's view `event`; `loaded` when the page just loaded into a live mode already going, which plays nothing.
+  const onView = useCallback((event: unknown, loaded = false) => {
     const next = readView(event);
     if (!next) return;
     const panel = readPanelView(event);
     const was = heard.current;
     heard.current = panel;
-    if (panel) chime(earconForView(was, panel));
+    if (panel && !loaded) chime(earconForView(was, panel));
     live.current = true; setView(next); setPillView(panel); if (next.phase !== "listening") soon(null);
   }, [soon, chime]);
   const ask = useCallback((w: Waiting) => {
@@ -184,7 +185,7 @@ export function Avatar() {
       if (closed || !state) return;
       nativeDrag.current = state.native === true;
       setTucked(state.tucked); setBar(state.bar); setDocked(state.docked === true); setNotch(readNotch(state.notch)); setCorner(readCorner(state.corner)); setGoal(state.goal);
-      if (!live.current) onView(state.live);
+      if (!live.current) onView(state.live, true);
     }).catch(ignore);
     void invoke<Waiting[]>("live_approval").then(items => { if (!closed) for (const item of items ?? []) ask(item); }).catch(ignore);
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
@@ -221,6 +222,7 @@ export function Avatar() {
   // The press opens the microphone, so the live mode its click starts hears from the first word.
   const down = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
+    prime();
     // A press catches a robot in flight.
     const talk = !flight.current;
     flight.current?.catch();

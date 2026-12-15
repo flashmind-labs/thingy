@@ -381,6 +381,11 @@ impl Voice {
             } else {
                 String::new()
             },
+            steady: if hearing(s.live.phase()) {
+                s.steady.clone()
+            } else {
+                String::new()
+            },
             line: s.line.clone(),
             prev: s.prev.clone(),
             step: s.step.clone(),
@@ -389,6 +394,7 @@ impl Voice {
             rows: s.rows.clone(),
             progress: s.progress,
             sounds: self.thingy.voice_sounds(),
+            ready: s.mic_ready,
             speaking: s.playing.is_some(),
             pause_sends,
             session: s.known_chat().map(|c| c.to_string()),
@@ -403,7 +409,7 @@ impl Voice {
     /// sound for pauses, and as the orb's level.
     pub(super) async fn pump(self: Arc<Self>, id: u64, mut heard: mpsc::Receiver<MicChunk>) {
         while let Some(chunk) = heard.recv().await {
-            {
+            let first = {
                 let mut state = self.state();
                 let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                     return;
@@ -411,11 +417,26 @@ impl Voice {
                 s.mic_level = chunk.level;
                 s.loudest = s.loudest.max(super::audio::peak(&chunk.pcm));
                 s.heard_any = true;
+                let first = !std::mem::replace(&mut s.mic_ready, true);
+
+                if first {
+                    log::info!(
+                        "live mode hears {} ms after it started",
+                        s.started.elapsed().as_millis()
+                    );
+                }
 
                 if let Some(stt) = s.stt.as_ref() {
                     // A full queue drops a stretch rather than falling behind.
                     let _ = stt.try_send(chunk.pcm);
                 }
+
+                first
+            };
+
+            // The capsule turns ready, and its sound plays, only now.
+            if first {
+                self.show(id);
             }
 
             if chunk.level >= SOUND_LEVEL {

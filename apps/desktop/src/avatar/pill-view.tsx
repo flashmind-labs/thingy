@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, 
 import { AppLogo, useAppName } from "../chat/applogo-view.tsx";
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
-import { leadFit, leadText, replyHint, rowHeading, rowLine, rowTime, WAITING, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
+import { leadFit, leadText, replyHint, rowHeading, rowLine, rowTime, STARTING, WAITING, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
 
 const ignore = () => {};
 
@@ -83,7 +83,9 @@ function LeadView({ lead, robot, words }: { lead: Lead; robot: ReactNode; words:
   const said = words ? <LeadWords lead={lead} /> : null;
   const away = <span className="lprobot away">{robot}</span>;
   switch (lead.kind) {
-    case "ready": return <>{dot(lead.on)}<span className="lprobot">{robot}</span></>;
+    case "starting": return <><i className="lpspin" aria-hidden="true" />{said}{away}</>;
+    // Green and breathing only once the microphone sends sound.
+    case "ready": return <><i className={lead.on ? "lpdot ready" : "lpdot off"} id="ready" aria-hidden="true" /><span className="lprobot">{robot}</span></>;
     case "hearing":
     case "toast":
     case "reply": return <>{dot(true)}{said}{away}</>;
@@ -97,6 +99,7 @@ function LeadView({ lead, robot, words }: { lead: Lead; robot: ReactNode; words:
 function LeadWords({ lead }: { lead: Lead }) {
   switch (lead.kind) {
     case "ready": return null;
+    case "starting": return <span className="lptext dim" id="line" role="status">{STARTING}</span>;
     case "hearing": return <span className="lptext" id="line">{lead.words}{lead.partial && <span className="pt">{lead.partial}</span>}</span>;
     case "working": return <span className="lptext" id="line" role="status">{lead.text}</span>;
     case "waiting": return <span className="lptext" id="line" role="status">{WAITING}</span>;

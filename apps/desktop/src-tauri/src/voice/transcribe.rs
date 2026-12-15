@@ -44,6 +44,31 @@ enum SttEnd {
     },
 }
 
+/// The whole words `new` starts with that `old` had too, through the space
+/// after the last of them: words the transcription kept as it went on, which
+/// show like settled ones. A word still being said is never steady, as no
+/// space follows it yet.
+fn steady<'a>(old: &str, new: &'a str) -> &'a str {
+    let same = old
+        .char_indices()
+        .zip(new.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(old.len().min(new.len()), |((i, _), _)| i);
+    // A last word `old` ended on that `new` follows with a space is done.
+    let space = new[same..]
+        .chars()
+        .next()
+        .filter(|c| same == old.len() && c.is_whitespace())
+        .map_or(0, char::len_utf8);
+    let shared = &new[..same + space];
+
+    match shared.rfind(char::is_whitespace) {
+        Some(space) if shared[..space].trim().is_empty() => "",
+        Some(space) => &new[..=space],
+        None => "",
+    }
+}
+
 /// Whether a hold that heard `words` got nothing but silence from a
 /// microphone that gave sound (`heard_any`) whose loudest sample was
 /// `loudest`. A microphone that gave nothing yet, such as while macOS asks
@@ -68,7 +93,7 @@ impl Voice {
             s.stt = Some(stt);
             s.stt_run += 1;
             s.finishing = None;
-            s.partial.clear();
+            s.clear_partial();
             s.loudest = 0;
             s.heard_any = false;
             s.stt_run
@@ -101,7 +126,7 @@ impl Voice {
             s.stt = None;
             s.stt_run += 1;
             s.finishing = None;
-            s.partial.clear();
+            s.clear_partial();
         }
     }
 
@@ -165,7 +190,7 @@ impl Voice {
                         s.stt_failures = 0;
                         s.stt_busy = 0;
                         // Settled words take the place of the guess.
-                        s.partial.clear();
+                        s.clear_partial();
                     }
                     heard.push_str(&text);
                     super::reply::warm_screen(self.thingy.use_mac());
@@ -345,6 +370,7 @@ impl Voice {
             return false;
         }
 
+        s.steady = steady(&s.partial, &text).to_owned();
         s.partial = text;
         true
     }
@@ -360,7 +386,7 @@ impl Voice {
             .filter(|s| s.id == id && s.finishing == Some(run))
             .map(|s| {
                 s.finishing = None;
-                s.partial.clear();
+                s.clear_partial();
                 silent(&s.live.text(), s.heard_any, s.loudest)
             });
 

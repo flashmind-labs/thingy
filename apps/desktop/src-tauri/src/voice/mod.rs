@@ -20,6 +20,7 @@ mod reader;
 mod reply;
 pub(crate) mod rows;
 mod session;
+pub(crate) mod steps;
 mod talk;
 mod transcribe;
 

@@ -10,6 +10,7 @@ use crate::{
         AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame, Zoom,
     },
     thingy::sync::Chats,
+    voice::audio::Mics,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
@@ -404,6 +405,20 @@ impl Thingy {
 
     pub fn set_voice_sounds(&self, on: bool) {
         self.update_saved(|s| s.voice_sounds = on);
+    }
+
+    /// The microphones that open without voice processing, and how the
+    /// audio engine remembers another.
+    pub fn mics(self: &Arc<Self>) -> Mics {
+        let thingy = self.clone();
+        Mics {
+            without_processing: self.saved().mics_without_processing.clone(),
+            remember: Box::new(move |uid| {
+                thingy.update_saved(|s| {
+                    s.mics_without_processing.insert(uid);
+                });
+            }),
+        }
     }
 
     /// Whether the assistant may use this Mac through the desktop link.

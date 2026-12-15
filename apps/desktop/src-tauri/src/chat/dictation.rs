@@ -126,14 +126,18 @@ pub fn dictation_cancel(dictations: State<'_, Arc<Dictations>>) {
 }
 
 /// One dictation, from opening the microphone to its last words.
-async fn dictate(thingy: &Thingy, stopped: oneshot::Receiver<()>, emit: &impl Fn(DictationEvent)) {
+async fn dictate(
+    thingy: &Arc<Thingy>,
+    stopped: oneshot::Receiver<()>,
+    emit: &impl Fn(DictationEvent),
+) {
     if let Err(message) = listen(thingy, stopped, emit).await {
         emit(DictationEvent::Failed { message });
     }
 }
 
 async fn listen(
-    thingy: &Thingy,
+    thingy: &Arc<Thingy>,
     mut stopped: oneshot::Receiver<()>,
     emit: &impl Fn(DictationEvent),
 ) -> Result<(), String> {
@@ -146,10 +150,11 @@ async fn listen(
     }
 
     let (mic, mut sound) = mpsc::channel::<MicChunk>(MIC_CHUNKS);
+    let mics = thingy.mics();
     // Opening asks macOS for the microphone the first time, and waits. A
     // server with no voice says so meanwhile, and the engine closes as it
     // opens.
-    let opening = tauri::async_runtime::spawn_blocking(move || Audio::open(Some(mic)));
+    let opening = tauri::async_runtime::spawn_blocking(move || Audio::open(Some(mic), mics));
     let opened = tokio::select! {
         opened = opening => opened,
         heard = words.next() => return Err(match heard {

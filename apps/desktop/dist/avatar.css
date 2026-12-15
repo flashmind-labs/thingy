@@ -110,6 +110,9 @@
 .lpright { justify-content: flex-end; position: relative; min-width: 28px }
 .lpdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 6px var(--dot) }
 .lpdot.off { background: #555; box-shadow: none }
+/* Ready: the microphone sends sound. The dot breathes so it reads as live. */
+.lpdot.ready { animation: lp-breathe 1.6s ease-in-out infinite }
+@keyframes lp-breathe { 50% { box-shadow: 0 0 10px 2px var(--dot); transform: scale(1.25) } }
 .lprobot { display: contents }
 .lprobot.away .acell { display: none }
 .lpill .acell { width: 18px; height: 18px }

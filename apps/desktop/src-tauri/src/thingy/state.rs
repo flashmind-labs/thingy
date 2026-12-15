@@ -1,8 +1,9 @@
 //! What the app remembers between launches, in `state.json`.
 
 use crate::thingy::{address::AssistantAddress, sync};
+use crate::voice::audio::DeviceUid;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, path::PathBuf};
 use thingy_proto::LiveEngine;
 use uuid::Uuid;
 
@@ -148,6 +149,10 @@ pub struct Saved {
     /// request, is done, stops or fails.
     #[serde(default = "on")]
     pub voice_sounds: bool,
+    /// Microphones that sent no sound with voice processing on, which live
+    /// mode opens without it.
+    #[serde(default)]
+    pub mics_without_processing: BTreeSet<DeviceUid>,
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
@@ -225,6 +230,7 @@ impl Default for Saved {
             live_engine: default_engine(),
             speak_replies: false,
             voice_sounds: true,
+            mics_without_processing: BTreeSet::new(),
             live_chats: Vec::new(),
             signed_out: false,
             zoom: Zoom::default(),

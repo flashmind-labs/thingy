@@ -1,14 +1,16 @@
 // Live mode's sounds: short, quiet tones (about -24 dB, under 200 ms) made in the page, so no audio files ship.
-// Ready when live mode starts, a tick when a request is taken, a chime when a reply is done, a fall when it stops or
+// Ready once the microphone sends its first sound, so it never plays before live mode can hear; a tick when a request is taken, a chime when a reply is done, a fall when it stops or
 // leaves, and a low pair when something failed. None plays while the user talks, and Settings turns them off.
 
 import type { PanelView } from "./pill-state.ts";
 
 export type Earcon = "ready" | "got" | "done" | "off" | "error";
 
-/// The sound for live mode's view going from `was` to `now`: ready when it starts, done when a reply ends.
+/// The sound for live mode's view going from `was` (null when live mode just started) to `now`: ready when the
+/// microphone sent its first sound, done when a reply ends.
 export function earconForView(was: PanelView | null, now: PanelView): Earcon | null {
-  if (was === null) return now.title === null ? "ready" : null;
+  if (now.title === null && now.ready && !(was?.ready ?? false)) return "ready";
+  if (was === null) return null;
   const busy = (view: PanelView) => view.phase === "thinking" || view.phase === "speaking";
   const answered = !!(now.reply.trim() || now.line?.trim() || now.rows.length > 0);
   return busy(was) && now.phase === "listening" && answered ? "done" : null;
@@ -39,11 +41,24 @@ const TONES: Record<Earcon, Tone> = {
 
 let context: AudioContext | null = null;
 
-/// Plays `earcon`. A page with no Web Audio stays quiet.
-export function play(earcon: Earcon): void {
-  if (typeof AudioContext === "undefined") return;
+/// The page's audio, made and resumed on first use. A context made with no click on the page can start suspended,
+/// so `prime` also runs on the first press of the robot.
+function audioContext(): AudioContext | null {
+  if (typeof AudioContext === "undefined") return null;
   const audio = context ??= new AudioContext();
   if (audio.state === "suspended") void audio.resume().catch(() => {});
+  return audio;
+}
+
+/// Readies the page's audio, so the first sound plays on time.
+export function prime(): void {
+  audioContext();
+}
+
+/// Plays `earcon`. A page with no Web Audio stays quiet.
+export function play(earcon: Earcon): void {
+  const audio = audioContext();
+  if (!audio) return;
   const { freqs, dur, gap, type, vol } = TONES[earcon];
   let at = audio.currentTime + 0.01;
 

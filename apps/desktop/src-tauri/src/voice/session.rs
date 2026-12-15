@@ -4,7 +4,7 @@
 use super::{
     Voice,
     asks::Asks,
-    audio::{Audio, MicChunk, MicDenied, Played},
+    audio::{Audio, MicChunk, MicDenied, Mics, Played},
     avatar, card,
     event::LiveEvent,
     hotkey,
@@ -65,14 +65,15 @@ pub(super) struct Opening {
 }
 
 /// Opens the engine off the async workers. Without `listen` it only plays,
-/// which needs no microphone permission. Dropping the `Opening` closes it.
-pub(super) fn open_audio(listen: bool) -> Opening {
+/// which needs no microphone permission. `mics` says which microphones go
+/// without voice processing. Dropping the `Opening` closes it.
+pub(super) fn open_audio(listen: bool, mics: Mics) -> Opening {
     let (mic, heard) = mpsc::channel(MIC_CHUNKS);
     let (opened, audio) = watch::channel(None);
     let (fail, failed) = oneshot::channel();
     tauri::async_runtime::spawn(async move {
         let mic = listen.then_some(mic);
-        let open = tauri::async_runtime::spawn_blocking(move || Audio::open(mic)).await;
+        let open = tauri::async_runtime::spawn_blocking(move || Audio::open(mic, mics)).await;
         let failure = match open {
             Ok(Ok(audio)) => {
                 // Nobody waiting means live mode already ended, and the
@@ -129,11 +130,17 @@ pub(super) struct Session {
     /// Words after the settled ones that may still change, shown muted
     /// while Option is held.
     pub(super) partial: String,
+    /// The start of `partial` that stayed the same as it grew.
+    pub(super) steady: String,
     /// The loudest sample the microphone gave since the transcription
     /// opened, to tell a silent microphone from someone saying nothing.
     pub(super) loudest: u16,
     /// Whether the microphone gave any sound since then, silent or not.
     pub(super) heard_any: bool,
+    /// When live mode started, to log how long the microphone took.
+    pub(super) started: Instant,
+    /// The microphone sent its first sound: live mode hears from now on.
+    pub(super) mic_ready: bool,
     pub(super) failure: Option<String>,
     /// Counts messages sent, so a reply that ended late changes nothing.
     pub(super) reply: u64,
@@ -192,6 +199,12 @@ impl Session {
         super::reply::known_chat(self.chat, self.chat_before, self.fresh)
     }
 
+    /// Drops the words that may still change.
+    pub(super) fn clear_partial(&mut self) {
+        self.partial.clear();
+        self.steady.clear();
+    }
+
     /// Stops anything being read out.
     pub(super) fn hush(&mut self) {
         self.reader.stop();
@@ -245,9 +258,9 @@ impl Voice {
             let warm = state.warm.take().map(|(_, opening)| opening);
             // A voice note only plays: it never asks for the microphone.
             let opening = match (&note, warm) {
-                (Some(_), _) => open_audio(false),
+                (Some(_), _) => open_audio(false, self.thingy.mics()),
                 (None, Some(warm)) => warm,
-                (None, None) => open_audio(true),
+                (None, None) => open_audio(true, self.thingy.mics()),
             };
             let Opening {
                 heard,
@@ -289,8 +302,11 @@ impl Voice {
                 stt_busy: 0,
                 finishing: None,
                 partial: String::new(),
+                steady: String::new(),
                 loudest: 0,
                 heard_any: false,
+                started: now,
+                mic_ready: false,
                 failure: None,
                 reply: 0,
                 run: None,

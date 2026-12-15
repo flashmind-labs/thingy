@@ -17,6 +17,9 @@ pub(super) enum LiveEvent {
         /// The words after `words` that may still change, while the user
         /// may be talking: shown greyed until they settle.
         partial: String,
+        /// The start of `partial` that stayed the same as it grew, shown
+        /// like settled words.
+        steady: String,
         /// Thingy's sentence on screen, and the one before it.
         line: Option<String>,
         prev: Option<String>,
@@ -32,6 +35,8 @@ pub(super) enum LiveEvent {
         progress: Option<Progress>,
         /// Live mode plays its short sounds.
         sounds: bool,
+        /// The microphone sent its first sound, so live mode hears.
+        ready: bool,
         /// Whether Thingy's voice is playing, filler or answer.
         speaking: bool,
         pause_sends: bool,

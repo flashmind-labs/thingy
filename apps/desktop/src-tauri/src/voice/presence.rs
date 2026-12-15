@@ -25,9 +25,12 @@ impl Presence {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::Presence;
+    use crate::voice::audio::{DeviceUid, InputDevice};
     use objc2_core_audio::{
         AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
-        kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioHardwarePropertyDefaultInputDevice,
+        kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyDeviceUID,
+        kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeBluetooth,
+        kAudioDeviceTransportTypeBluetoothLE, kAudioHardwarePropertyDefaultInputDevice,
         kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
     };
     use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
@@ -75,19 +78,67 @@ mod mac {
 
     /// Whether any app is recording from the default input device.
     fn mic_busy() -> bool {
-        let Some(device) = property::<AudioObjectID>(
-            kAudioObjectSystemObject as AudioObjectID,
-            kAudioHardwarePropertyDefaultInputDevice,
-        ) else {
+        let Some(device) = default_input_id() else {
             return false;
         };
 
-        if device == 0 {
-            return false;
-        }
-
         property::<u32>(device, kAudioDevicePropertyDeviceIsRunningSomewhere)
             .is_some_and(|running| running != 0)
+    }
+
+    /// The default input device: its UID and whether it is Bluetooth.
+    pub(in crate::voice) fn default_input() -> InputDevice {
+        let Some(device) = default_input_id() else {
+            return InputDevice::default();
+        };
+        let transport = property::<u32>(device, kAudioDevicePropertyTransportType);
+        InputDevice {
+            uid: string_property(device, kAudioDevicePropertyDeviceUID).map(DeviceUid::from),
+            bluetooth: transport.is_some_and(|t| {
+                t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
+            }),
+        }
+    }
+
+    fn default_input_id() -> Option<AudioObjectID> {
+        property::<AudioObjectID>(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyDefaultInputDevice,
+        )
+        .filter(|device| *device != 0)
+    }
+
+    /// Reads a global property that holds a string.
+    fn string_property(object: AudioObjectID, selector: u32) -> Option<String> {
+        let mut address = AudioObjectPropertyAddress {
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let mut value: *const CFString = std::ptr::null();
+        let mut size = u32::try_from(size_of::<*const CFString>()).ok()?;
+        // SAFETY: the address, size and value pointers are valid for the
+        // call, and `size` is the size of `value`, one CFString reference.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                object,
+                NonNull::from(&mut address),
+                0,
+                std::ptr::null(),
+                NonNull::from(&mut size),
+                NonNull::from(&mut value).cast::<c_void>(),
+            )
+        };
+
+        if status != 0 {
+            return None;
+        }
+
+        let value = NonNull::new(value.cast_mut())?;
+        // SAFETY: Core Audio hands out a string the caller owns and
+        // releases, which `CFRetained` does as it drops.
+        let string = unsafe { CFRetained::from_raw(value) };
+        Some(string.to_string())
     }
 
     /// Reads a global property that holds one plain value.
@@ -115,6 +166,9 @@ mod mac {
         (status == 0).then_some(value)
     }
 }
+
+#[cfg(target_os = "macos")]
+pub(super) use mac::default_input;
 
 #[cfg(not(target_os = "macos"))]
 impl Presence {

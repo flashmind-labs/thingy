@@ -3,9 +3,10 @@
 //! one `AVAudioEngine`, which echo cancellation needs, on a thread of its
 //! own since the engine stays where it was made.
 
+use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "macos"))]
 use std::path::Path;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 #[cfg(not(target_os = "macos"))]
 use tokio::sync::{mpsc::Sender, oneshot::Receiver};
 
@@ -14,6 +15,71 @@ use tokio::sync::{mpsc::Sender, oneshot::Receiver};
 pub const RATE: u32 = thingy_proto::TRANSCRIBE_RATE;
 /// How finely the loudness of an answer is kept, for the orb.
 pub const ENVELOPE_STEP: Duration = Duration::from_millis(50);
+
+/// How long Bluetooth headphones get to finish switching modes.
+const DEVICE_SETTLE: Duration = Duration::from_millis(500);
+
+/// An audio device as Core Audio names it, the same across launches.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceUid(String);
+
+impl From<String> for DeviceUid {
+    fn from(uid: String) -> Self {
+        Self(uid)
+    }
+}
+
+impl std::fmt::Display for DeviceUid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The default input device, as far as Core Audio says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct InputDevice {
+    pub uid: Option<DeviceUid>,
+    pub bluetooth: bool,
+}
+
+/// What the microphone learned on earlier launches: the input devices that
+/// sent no sound with voice processing on, and how to remember another.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Mics {
+    pub without_processing: BTreeSet<DeviceUid>,
+    pub remember: Box<dyn Fn(DeviceUid) + Send>,
+}
+
+/// How the microphone is tried for `input`: with voice processing, again
+/// after the devices settle, then without it. Voice processing refuses to
+/// start when the microphone and the output run at different rates, and
+/// Bluetooth headphones switch to their call mode as it starts, so the first
+/// try can read the rate from before the switch. A Bluetooth microphone, or
+/// one that sent nothing with voice processing before, goes without it from
+/// the start: headphones need no echo cancellation, and each try that sends
+/// nothing costs over a second.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn tries(
+    input: &InputDevice,
+    without_processing: &BTreeSet<DeviceUid>,
+) -> Vec<(bool, Duration)> {
+    let known = input
+        .uid
+        .as_ref()
+        .is_some_and(|uid| without_processing.contains(uid));
+
+    if input.bluetooth || known {
+        return vec![(false, Duration::ZERO), (false, DEVICE_SETTLE)];
+    }
+
+    vec![
+        (true, Duration::ZERO),
+        (true, DEVICE_SETTLE),
+        (false, Duration::ZERO),
+    ]
+}
 
 /// A stretch of microphone sound: 16 kHz mono 16-bit little-endian PCM,
 /// and how loud it was from 0 to 1.
@@ -185,8 +251,10 @@ pub fn envelope(samples: &[f32], rate: f64) -> Vec<f32> {
 #[cfg(target_os = "macos")]
 mod engine {
     use super::{
-        Meter, MicChunk, MicDenied, Played, RATE, envelope, level, loudest, pcm16, resample,
+        Meter, MicChunk, MicDenied, Mics, Played, RATE, envelope, level, loudest, pcm16, resample,
+        tries,
     };
+    use crate::voice::presence::default_input;
     use anyhow::{Context, anyhow};
     use block2::RcBlock;
     use objc2::{
@@ -219,30 +287,13 @@ mod engine {
 
     /// Frames the microphone tap asks for at a time: about 100 ms.
     const TAP_FRAMES: u32 = 4096;
-    /// How long Bluetooth headphones get to finish switching modes.
-    const DEVICE_SETTLE: Duration = Duration::from_millis(500);
     /// How long a started microphone gets to send its first sound. A
     /// Bluetooth headset that was still switching modes can leave the
     /// engine running and sending nothing; it usually sends within 0.4 s.
     const FIRST_SOUND: Duration = Duration::from_millis(1200);
-    /// Set once voice processing started and sent no sound, as it can for
-    /// a Bluetooth headset reported as one channel; the microphone then
-    /// goes without it until Thingy quits.
-    static VOICE_PROCESSING_SILENT: AtomicBool = AtomicBool::new(false);
     /// The least time between two restarts for changed devices, which
     /// macOS can announce several times for one change.
     const RESTART_GAP: Duration = Duration::from_secs(1);
-    /// How the microphone is tried: with voice processing, again after the
-    /// devices settle, then without it. Voice processing refuses to start
-    /// when the microphone and the output run at different rates, and
-    /// Bluetooth headphones switch to their call mode as it starts, so the
-    /// first try can read the rate from before the switch. Headphones need
-    /// no echo cancellation, so the last try goes without.
-    const TRIES: [(bool, Duration); 3] = [
-        (true, Duration::ZERO),
-        (true, DEVICE_SETTLE),
-        (false, Duration::ZERO),
-    ];
 
     enum Command {
         Play {
@@ -273,7 +324,8 @@ mod engine {
         /// it to `mic`. The first time, macOS asks the user. Blocks until
         /// the engine runs, or fails with `MicDenied` when not allowed.
         /// Without `mic` only the player runs, which needs no permission.
-        pub fn open(mic: Option<Sender<MicChunk>>) -> anyhow::Result<Self> {
+        /// `mics` says which input devices go without voice processing.
+        pub fn open(mic: Option<Sender<MicChunk>>, mics: Mics) -> anyhow::Result<Self> {
             if mic.is_some() {
                 allowed()?;
             }
@@ -283,7 +335,7 @@ mod engine {
             let restart = commands.clone();
             thread::Builder::new()
                 .name("thingy-audio".into())
-                .spawn(move || run(mic, inbox, restart, ready))
+                .spawn(move || run(mic, mics, inbox, restart, ready))
                 .context("starting the audio thread")?;
             opened
                 .recv()
@@ -388,13 +440,14 @@ mod engine {
     /// change under it.
     fn run(
         mic: Option<Sender<MicChunk>>,
+        mut mics: Mics,
         inbox: mpsc::Receiver<Command>,
         restart: mpsc::Sender<Command>,
         ready: mpsc::Sender<anyhow::Result<()>>,
     ) {
         let listens = mic.is_some();
-        let start = || match &mic {
-            Some(mic) => listen(mic),
+        let mut start = || match &mic {
+            Some(mic) => listen(mic, &mut mics),
             None => build_player(),
         };
         let mut running = match start() {
@@ -459,14 +512,29 @@ mod engine {
         stop(&running, listens);
     }
 
-    /// Opens the microphone as `TRIES` says, until one sends sound within
-    /// `FIRST_SOUND`. A microphone that never does fails, so whoever
-    /// listens hears why rather than waiting on silence.
-    fn listen(mic: &Sender<MicChunk>) -> anyhow::Result<Running> {
+    /// Opens the microphone as `tries` says for the default input device,
+    /// until one try sends sound within `FIRST_SOUND`. A microphone that
+    /// never does fails, so whoever listens hears why rather than waiting on
+    /// silence. One that sent nothing with voice processing on goes without
+    /// it from then on, which `mics` remembers across launches.
+    fn listen(mic: &Sender<MicChunk>, mics: &mut Mics) -> anyhow::Result<Running> {
+        let began = Instant::now();
+        let input = default_input();
+        let plan = tries(&input, &mics.without_processing);
+        log::info!(
+            "opening the microphone: Bluetooth {}, voice processing {}",
+            input.bluetooth,
+            if plan.first().is_some_and(|(on, _)| *on) {
+                "on"
+            } else {
+                "off"
+            }
+        );
         let mut failed = anyhow!("the microphone did not start");
+        let mut silent_with_processing = false;
 
-        for (voice_processing, settle) in TRIES {
-            if voice_processing && VOICE_PROCESSING_SILENT.load(Ordering::Relaxed) {
+        for (voice_processing, settle) in plan {
+            if voice_processing && silent_with_processing {
                 continue;
             }
 
@@ -476,6 +544,10 @@ mod engine {
             match build(mic.clone(), voice_processing) {
                 Ok((running, first)) => {
                     if first.recv_timeout(FIRST_SOUND).is_ok() {
+                        log::info!(
+                            "the microphone sent its first sound {} ms after opening, voice processing {processing}",
+                            began.elapsed().as_millis()
+                        );
                         return Ok(running);
                     }
 
@@ -487,8 +559,14 @@ mod engine {
                     failed = anyhow!("the microphone sent no sound");
 
                     if voice_processing {
-                        log::warn!("the microphone goes without voice processing from now on");
-                        VOICE_PROCESSING_SILENT.store(true, Ordering::Relaxed);
+                        silent_with_processing = true;
+
+                        if let Some(uid) = &input.uid
+                            && mics.without_processing.insert(uid.clone())
+                        {
+                            log::warn!("this microphone goes without voice processing from now on");
+                            (mics.remember)(uid.clone());
+                        }
                     }
                 }
                 Err(e) => {
@@ -815,7 +893,7 @@ pub struct Audio;
 
 #[cfg(not(target_os = "macos"))]
 impl Audio {
-    pub fn open(_: Option<Sender<MicChunk>>) -> anyhow::Result<Self> {
+    pub fn open(_: Option<Sender<MicChunk>>, _: Mics) -> anyhow::Result<Self> {
         anyhow::bail!("Voice is unavailable on this platform")
     }
     pub async fn play(&self, _: &Path) -> anyhow::Result<(Played, Receiver<()>)> {

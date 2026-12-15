@@ -1,5 +1,6 @@
-// Live mode at the top of the screen: a black capsule, the notch grown sideways. Left of the notch it says what the
-// user says as they say it (words still being heard greyed), what Thingy is doing, or its reply; right of it the
+// Live mode at the top of the screen: a black capsule, the notch grown sideways. Left of the notch it says that it is
+// starting until the microphone sends its first sound, then what the user says as they say it (words still being
+// heard greyed), what Thingy is doing, or its reply; right of it the
 // voice's level, or how far a task got. Words too long for that line show whole under it, and a reply with results
 // grows it downward with compact rows. Drawn from the native `live` view.
 
@@ -34,6 +35,8 @@ export interface PanelView {
   words: string;
   /// The words after `words` that may still change.
   partial: string;
+  /// The start of `partial` that stayed the same as it grew: shown like settled words.
+  steady: string;
   /// Thingy's line: its reply as it is written or read out.
   line: string | null;
   /// The step Thingy is on while it acts.
@@ -48,6 +51,8 @@ export interface PanelView {
   progress: { done: number; total: number } | null;
   /// Live mode plays its short sounds.
   sounds: boolean;
+  /// The microphone sent its first sound: live mode hears from now on.
+  ready: boolean;
   speaking: boolean;
   /// Push to talk: nothing listens between holds.
   hold_only: boolean;
@@ -122,9 +127,13 @@ function modeOf(view: PanelView): Mode {
 
 function you(view: PanelView, said: string): YouLine {
   if (view.title !== null) return { kind: "none" };
+  // Words the guess kept as it grew read as settled; only its unconfirmed tail is muted.
+  const steady = view.partial.startsWith(view.steady) ? view.steady : "";
+  const rest = view.partial.slice(steady.length);
+  const words = flat(view.words + steady);
   // The words still changing carry their own leading space, as they follow the settled ones.
-  const words = flat(view.words);
-  const partial = (words ? view.partial.replace(/\s+/g, " ") : flat(view.partial)).trimEnd();
+  const coming = /\s$/.test(steady) && rest ? ` ${rest}` : rest;
+  const partial = (words ? coming.replace(/\s+/g, " ") : flat(coming)).trimEnd();
 
   if (words || partial.trim()) {
     // Clipped together, from the start.
@@ -162,6 +171,8 @@ const STOPPED = new Set(["Stopped", "Cancelled"]);
 
 /// What the capsule says left of the notch.
 export type Lead =
+  /// Live mode started and its microphone has sent nothing yet.
+  | { kind: "starting" }
   /// Nothing said yet: the robot, with a dot lit while live mode hears.
   | { kind: "ready"; on: boolean }
   /// The user talking: `partial` may still change and shows greyed.
@@ -179,6 +190,7 @@ export type Lead =
 export function leadText(lead: Lead): string | null {
   switch (lead.kind) {
     case "ready": return null;
+    case "starting": return STARTING;
     case "hearing": return lead.words + lead.partial;
     case "waiting": return WAITING;
     case "working":
@@ -187,6 +199,9 @@ export function leadText(lead: Lead): string | null {
     case "reply": return lead.text;
   }
 }
+
+/// What the capsule says until the microphone sends its first sound.
+export const STARTING = "Starting…";
 
 /// What the capsule says while an action waits for the user's OK.
 export const WAITING = "Waiting for your OK";
@@ -237,14 +252,15 @@ function leadOf({ you, thingy }: PanelLines, view: PanelView, toast: PillToast |
   const text = replyText(view);
   const streaming = view.title === null && (view.phase === "thinking" || view.phase === "speaking");
   if ((text || view.rows.length > 0) && replyKey(view) !== gone) return { kind: "reply", text, streaming };
-  return { kind: "ready", on: hears(view) };
+  if (hears(view) && !view.ready) return { kind: "starting" };
+  return { kind: "ready", on: hears(view) && view.ready };
 }
 
 function trailOf(lead: Lead, view: PanelView): Trail {
   if (lead.kind === "stopped") return { kind: "none" };
   const working = lead.kind === "working" || lead.kind === "waiting";
   if (working && view.progress && view.progress.total > 0) return { kind: "progress", done: view.progress.done, total: view.progress.total };
-  return { kind: "bars", on: hears(view) };
+  return { kind: "bars", on: hears(view) && view.ready };
 }
 
 /// The reply's words: the whole message when it came as one, else the line on screen.
@@ -350,12 +366,14 @@ export function readPanelView(payload: unknown): PanelView | null {
     phase,
     words: record.words,
     partial: text(record.partial) ?? "",
+    steady: text(record.steady) ?? "",
     line: text(record.line),
     step: text(record.step),
     step_app: text(record.step_app),
     reply: text(record.reply) ?? "",
     progress: readProgress(record.progress),
     sounds: record.sounds !== false,
+    ready: record.ready !== false,
     rows: Array.isArray(record.rows) ? record.rows.flatMap(row => { const read = readRow(row); return read ? [read] : []; }) : [],
     speaking: record.speaking === true,
     hold_only: record.hold_only === true,

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { hears, island, leadFit, leadText, panelLines, plain, readPanelView, replyHint, replyKey, replyShownMs, rowLine, rowTime, toastMs, type PanelView, type Row } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
-  phase: "listening", words: "", partial: "", line: null, step: null, step_app: null, reply: "", rows: [], progress: null, sounds: true, speaking: false, hold_only: false, finishing: false, title: null, ...over,
+  phase: "listening", words: "", partial: "", steady: "", ready: true, line: null, step: null, step_app: null, reply: "", rows: [], progress: null, sounds: true, speaking: false, hold_only: false, finishing: false, title: null, ...over,
 });
 
 test("before anything is said the user's line says what to do", () => {
@@ -83,6 +83,15 @@ test("left of the notch the capsule says what goes on, and right of it the voice
   // Only listening: the robot with a lit dot, and the voice's bars.
   assert.deepEqual(top({}), { lead: { kind: "ready", on: true }, trail: bars, rows: [], reply: null });
   assert.deepEqual(top({ hold_only: true }).lead, { kind: "ready", on: false });
+  // Until the microphone sends its first sound it says it is starting, with its bars flat.
+  assert.deepEqual(top({ ready: false }), { lead: { kind: "starting" }, trail: { kind: "bars", on: false }, rows: [], reply: null });
+  assert.equal(leadText({ kind: "starting" }), "Starting…");
+  // Push to talk between holds is not starting: nothing listens yet anyway.
+  assert.deepEqual(top({ ready: false, hold_only: true }).lead, { kind: "ready", on: false });
+  // Words the guess kept as it grew read as settled; only the tail still changing is greyed.
+  assert.deepEqual(top({ partial: "Open my GitHub notifica", steady: "Open my " }).lead, { kind: "hearing", words: "Open my", partial: " GitHub notifica" });
+  assert.deepEqual(top({ words: "Hi.", partial: " open my mail", steady: " open my " }).lead, { kind: "hearing", words: "Hi. open my", partial: " mail" });
+  assert.deepEqual(top({ partial: "Open my", steady: "Close " }).lead, { kind: "hearing", words: "", partial: "Open my" });
   // The words still being heard show greyed after the settled ones; a lone word still changing waits for more.
   assert.deepEqual(top({ words: "Open my GitHub", partial: " notifica" }).lead, { kind: "hearing", words: "Open my GitHub", partial: " notifica" });
   assert.deepEqual(top({ partial: "And" }).lead, { kind: "ready", on: true });

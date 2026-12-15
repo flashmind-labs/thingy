@@ -68,8 +68,16 @@ test("docked, live mode is a black capsule around the notch: the robot and the b
   await openDocked(page);
   const pill = page.locator("#pill");
 
+  // Until the microphone sends its first sound it says it is starting, with a spinner and flat bars.
+  await emit(page, "live", view({ ready: false }));
+  await expect(page.locator("#line")).toHaveText("Starting…");
+  await expect(pill.locator(".lpspin")).toHaveCount(1);
+  await expect(pill.locator(".lpdot")).toHaveCount(0);
+  await expect(pill.locator(".lpwave.on")).toHaveCount(0);
+
   await emit(page, "live", view({}));
   await expect(pill.locator("#robot")).toBeVisible();
+  await expect(pill.locator("#ready.lpdot.ready")).toHaveCount(1);
   await expect(pill.locator(".lpdot:not(.off)")).toHaveCount(1);
   await expect(pill.locator(".lpwave.on i")).toHaveCount(5);
   await expect(page.locator("#card")).toHaveCount(0);
@@ -87,6 +95,10 @@ test("docked, live mode is a black capsule around the notch: the robot and the b
   await emit(page, "live", view({ words: "Open my GitHub", partial: " notifica" }));
   await expect(page.locator("#line")).toHaveText("Open my GitHub notifica");
   await expect(page.locator("#line .pt")).toHaveText(" notifica");
+  // Words the guess kept as it grew show white; only its changing tail is grey.
+  await emit(page, "live", view({ partial: "Open my GitHub notifica", steady: "Open my " }));
+  await expect(page.locator("#line")).toHaveText("Open my GitHub notifica");
+  await expect(page.locator("#line .pt")).toHaveText(" GitHub notifica");
   // A lone word still changing shows nothing yet.
   await emit(page, "live", view({ partial: "And" }));
   await expect(page.locator("#line")).toHaveCount(0);
@@ -235,6 +247,10 @@ test("live mode's sounds play at its moments, never while the user talks, and no
   });
   await openDocked(page);
   const tones = () => page.evaluate(() => (Reflect.get(window, "__tones") as number[][]).flat());
+  // Ready plays when the microphone sends its first sound, not as live mode starts.
+  await emit(page, "live", view({ ready: false }));
+  await page.waitForTimeout(100);
+  expect(await tones()).toEqual([]);
   await emit(page, "live", view({}));
   await expect.poll(tones).toEqual([660, 990]);
   await emit(page, "live", view({ words: "open my mail" }));
