@@ -1,6 +1,6 @@
 //! Files, images and voice sent with a message.
 
-use crate::{Dictate, Duplex, Transcribe};
+use crate::{Dictate, Duplex, LiveTalk, Transcribe};
 
 /// The MIME type of a media file `GetAgentFile` reads, by the extension of
 /// `path`, any case; `None` for any other file.
@@ -47,6 +47,25 @@ impl Duplex for Dictate {
     type Up = serde_bytes::ByteBuf;
 }
 
+impl Duplex for LiveTalk {
+    type Up = serde_bytes::ByteBuf;
+}
+
+/// What hears and answers the user in live mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveEngine {
+    /// ElevenLabs hears the words, the server's model answers and drives
+    /// the Mac line by line (`Dictate`, then `Chat`).
+    ElevenLabs,
+    /// One OpenAI Realtime model hears and answers, in text, and drives the
+    /// Mac through tools (`LiveTalk`).
+    OpenaiRealtime,
+    /// An engine this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The only rate `Transcribe` takes.
 pub const TRANSCRIBE_RATE: u32 = 16_000;
 
@@ -61,6 +80,38 @@ ffi_enum! {
         0 Delta { text: String }
         1 Done { text: String }
         2 Unavailable {}
+    }
+}
+
+ffi_structs! {
+    /// A live engine the server offers, and whether it is set up there.
+    pub struct LiveEngineInfo {
+        pub engine: LiveEngine,
+        /// The name Settings shows.
+        pub name: String,
+        /// The server has what it needs, such as its key.
+        pub configured: bool,
+        /// What is missing, when it is not, such as "Needs an OpenAI key on the server".
+        pub hint: String,
+    }
+}
+
+ffi_enum! {
+    /// What a `LiveTalk` session says. `Heard` is what the user said, once
+    /// settled. `Text` adds to the reply. `Step` and `StepDone` are a step
+    /// on the Mac. `Interrupted` says the user talked over the reply, which
+    /// stops. `ReplyDone` ends a reply; the session keeps listening.
+    /// `Unavailable` alone says the server cannot run the engine.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum LiveTalkEvent {
+        0 Heard { text: String }
+        1 Text { delta: String }
+        2 Step { id: String, description: String }
+        3 StepDone { id: String, success: bool }
+        4 Interrupted {}
+        5 ReplyDone {}
+        6 Unavailable {}
+        7 Failed { message: String }
     }
 }
 

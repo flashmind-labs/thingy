@@ -1,0 +1,106 @@
+//! A test app with a database and iroh, and a fake Mac linked to it.
+
+use crate::{
+    account::user::User,
+    agent::models::ModelChoices,
+    api::peer,
+    app::{App, ServerTools},
+    protocol::desktop::{DESKTOP_ALPN, Reply, Request, Tree, read_frame, write_frame},
+    store::TestDb,
+};
+use flashmind::types::{AgentLlmConfig, LlmProvider};
+use iroh::{SecretKey, endpoint::Connection, protocol::Router};
+use std::{sync::Arc, time::Duration};
+use tokio::time::timeout;
+
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
+
+pub(crate) struct Linked {
+    pub _db: TestDb,
+    pub app: Arc<App>,
+    pub router: Router,
+}
+
+/// An app on `model` with `tools`, serving iroh on this machine.
+pub(crate) async fn linked(model: Arc<dyn LlmProvider>, tools: ServerTools) -> Linked {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let app = App::new(
+        store,
+        model,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        tools,
+        ModelChoices::only("openai:test".parse().expect("a model name")),
+    );
+    let endpoint = peer::bind_local(SecretKey::generate(), 0)
+        .await
+        .expect("the server's endpoint binds");
+    let router = peer::serve(endpoint, axum::Router::new(), app.clone());
+    Linked {
+        _db: db,
+        app,
+        router,
+    }
+}
+
+/// Signs in with a new key and links a Mac with it that answers every
+/// request, returning the user and the requests it saw.
+pub(crate) async fn with_mac(
+    linked: &Linked,
+) -> (
+    Arc<User>,
+    iroh::Endpoint,
+    tokio::task::JoinHandle<Vec<Request>>,
+) {
+    let key = SecretKey::generate();
+    let user = linked
+        .app
+        .sign_in(&key.public())
+        .await
+        .expect("signing in")
+        .expect("a new key is never revoked")
+        .user;
+    let endpoint = peer::bind_local(key, 0).await.expect("the Mac binds");
+    let connection = endpoint
+        .connect(linked.router.endpoint().addr(), DESKTOP_ALPN)
+        .await
+        .expect("the Mac dials");
+    timeout(WAIT, async {
+        while linked.app.desktop_of(user.id()).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the Mac links");
+    (user, endpoint, tokio::spawn(serve(connection)))
+}
+
+async fn serve(connection: Connection) -> Vec<Request> {
+    let mut seen = Vec::new();
+
+    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+        while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+            let reply = match &request {
+                Request::Tree { .. } => Reply::Tree(Tree {
+                    app: "Notes".into(),
+                    window: None,
+                    text: "[1] button \"New Note\"\n[2] text field \"Body\"".into(),
+                    elements: 2,
+                    truncated: false,
+                }),
+                _ => Reply::Done {
+                    detail: "pressed it".into(),
+                },
+            };
+            let ends = matches!(request, Request::End {});
+            seen.push(request);
+
+            if write_frame(&mut send, &reply).await.is_err() || ends {
+                let _ = send.finish();
+                break;
+            }
+        }
+    }
+
+    seen
+}

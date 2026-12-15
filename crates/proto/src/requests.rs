@@ -1323,6 +1323,22 @@ requests! {
     /// slugs from servers that answer this. A server from before it does
     /// not answer it, and the app shows `GetAppPermissions`.
     428 GetAppTools { slug: String } => Call<AppTools>
+    /// The live engines the server offers, configured or not.
+    429 ListLiveEngines {} => Call<Vec<LiveEngineInfo>>
+    /// Live mode on `engine`: the app streams 16 kHz mono 16-bit PCM up for
+    /// as long as live mode is on, as `Dictate` does, and the server
+    /// streams `LiveTalkEvent`s down. The engine decides when the user is
+    /// done, after about `pause_ms` of quiet. It drives the caller's linked
+    /// Mac without asking, and replies in `session_id` when it hands a job
+    /// to the assistant.
+    430 LiveTalk {
+        engine: LiveEngine,
+        sample_rate: u32,
+        #[serde(default)]
+        pause_ms: Option<u32>,
+        #[serde(default)]
+        session_id: Option<Uuid>,
+    } => Stream<LiveTalkEvent>
 }
 
 #[cfg(test)]

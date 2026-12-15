@@ -33,6 +33,11 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # `planner = false` in [voice] sends every spoken request to the full turn.
 # elevenlabs_key = "YOUR-ELEVENLABS-KEY"
 # mistral_key = "YOUR-MISTRAL-KEY"
+# Optional: OpenAI Realtime as a live engine the desktop can pick in
+# Settings. One model hears and answers in text and drives the Mac.
+# [live]
+# openai_key = "sk-YOUR-OPENAI-KEY"
+# openai_realtime_model = "gpt-realtime"
 # Optional: enable Composio integration for third-party tools.
 # composio_key = "YOUR-COMPOSIO-KEY"
 # Sends the browser back to the phone app once an app connects.

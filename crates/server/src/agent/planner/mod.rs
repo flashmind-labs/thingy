@@ -4,4 +4,4 @@
 pub(crate) mod lines;
 mod run;
 
-pub(crate) use run::{Ask, Brain, End, Show, Started, Step, plan};
+pub(crate) use run::{Ask, Brain, Driver, End, Hands, Show, Shown, Started, Step, plan};

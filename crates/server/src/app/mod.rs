@@ -11,6 +11,7 @@ mod group;
 mod group_reminders;
 mod group_tools;
 mod learning;
+mod live_talk;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
@@ -18,8 +19,11 @@ mod run;
 mod skills;
 mod starters;
 mod submit;
+#[cfg(test)]
+pub(crate) mod testing;
 mod voice;
 
+pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
 pub use voice::LiveTranscription;
 
@@ -46,6 +50,7 @@ use crate::{
     store::{Account, SessionRef, Store},
     tools::Transitous,
     tools::search::SearchTool,
+    voice::realtime::Brains,
     voice::stt::{RealtimeStt, Unavailable},
     voice::{Voice, VoiceConfig},
 };
@@ -102,6 +107,8 @@ pub struct App {
     realtime: Arc<dyn RealtimeStt>,
     /// Live transcriptions running at once, server-wide.
     live_transcriptions: voice::LiveSlots,
+    /// The realtime live engines set up here (`LiveTalk`).
+    brains: Brains,
     /// Account events on their way to the agent (see `crate::routines::events`).
     pub events: crate::routines::events::Hub,
     /// Sub-agent runs outside the chats, such as event triage.
@@ -143,6 +150,8 @@ pub struct ServerTools {
     pub login: Option<LoginConfig>,
     /// Seals users' credentials; `None` makes a process-lifetime key, for tests.
     pub credential_key: Option<CredentialKey>,
+    /// The realtime live engines; none by default.
+    pub brains: Brains,
 }
 
 /// The part of `ServerTools` a run registers itself.
@@ -204,6 +213,7 @@ impl App {
             instance,
             login,
             credential_key,
+            brains,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -245,6 +255,7 @@ impl App {
             voice,
             realtime: realtime.unwrap_or_else(|| Arc::new(Unavailable)),
             live_transcriptions: voice::LiveSlots::default(),
+            brains,
             events: crate::routines::events::Hub::default(),
             subagents,
             instance: instance.map(Instance::new),

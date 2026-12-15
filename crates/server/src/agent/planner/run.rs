@@ -135,10 +135,7 @@ pub(crate) async fn plan(
     ask: &Ask<'_>,
     cancel: &CancellationToken,
 ) -> Outcome {
-    let shown = Shown {
-        show,
-        said: Mutex::new(String::new()),
-    };
+    let shown = Shown::new(show);
     let mut state = State {
         hands,
         describer,
@@ -214,9 +211,18 @@ fn first_message(ask: &Ask<'_>, screen: &str) -> String {
 }
 
 /// Words shown so far, kept to save the turn.
-struct Shown<'a> {
+pub(crate) struct Shown<'a> {
     show: &'a dyn Show,
     said: Mutex<String>,
+}
+
+impl<'a> Shown<'a> {
+    pub(crate) fn new(show: &'a dyn Show) -> Self {
+        Self {
+            show,
+            said: Mutex::new(String::new()),
+        }
+    }
 }
 
 impl Shown<'_> {
@@ -788,6 +794,112 @@ impl<'a> State<'a> {
                 || format!("element {index}"),
                 |(_, _, name)| format!("\"{name}\""),
             )
+    }
+}
+
+/// Runs a live engine's tool calls as planner lines, on one Mac session.
+pub(crate) struct Driver<'a> {
+    state: State<'a>,
+}
+
+impl<'a> Driver<'a> {
+    pub(crate) fn new(
+        hands: &'a dyn Hands,
+        describer: Option<&'a Describer>,
+        shown: &'a Shown<'a>,
+        goal: &'a str,
+    ) -> Self {
+        Self {
+            state: State {
+                hands,
+                describer,
+                shown,
+                goal,
+                tree: None,
+                steps: Vec::new(),
+            },
+        }
+    }
+
+    /// Runs command lines in order, stopping at one that fails or that
+    /// changes what the screen shows. Returns what happened, for the model,
+    /// and how the session ended when the Mac stopped it.
+    pub(crate) async fn lines(&mut self, text: &str) -> (String, Option<End>) {
+        let mut out = String::new();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+
+        for (at, raw) in lines.iter().enumerate() {
+            let rest = lines.len() - at - 1;
+            let skipped = if rest > 0 {
+                format!(" The {rest} lines after it did not run.")
+            } else {
+                String::new()
+            };
+            let line = match raw.parse::<Line>() {
+                Ok(line) => line,
+                Err(reason) => {
+                    let _ = writeln!(out, "- {raw}: not run, {reason}.{skipped}");
+                    break;
+                }
+            };
+            let ends_pass = line.ends_pass();
+
+            match self.state.run(line).await {
+                Ran::Worked(detail) => {
+                    let _ = writeln!(out, "- {raw}: {detail}");
+                }
+                Ran::Failed(reason) => {
+                    let _ = writeln!(out, "- {raw}: failed, {reason}.{skipped}");
+                    let _ = writeln!(out, "{}", self.state.fresh_tree().await);
+                    break;
+                }
+                Ran::Saw(screen) => {
+                    let _ = writeln!(out, "- {raw}:\n{screen}");
+                }
+                Ran::End(End::Task(_)) => {
+                    let _ = writeln!(out, "- {raw}: not run; call the task tool for that.");
+                }
+                Ran::End(End::Done | End::Cancelled) | Ran::Quiet => {}
+                Ran::End(end) => return (out, Some(end)),
+            }
+
+            if ends_pass && rest > 0 {
+                let _ = writeln!(
+                    out,
+                    "The {rest} lines after it did not run: the screen changed."
+                );
+                break;
+            }
+        }
+
+        if out.is_empty() {
+            out.push_str("Done.");
+        }
+
+        (out, None)
+    }
+
+    /// The frontmost app's elements.
+    pub(crate) async fn look(&mut self) -> (String, Option<End>) {
+        self.screen(Line::Look).await
+    }
+
+    /// The listed elements whose names hold `words`.
+    pub(crate) async fn find(&mut self, words: String) -> (String, Option<End>) {
+        self.screen(Line::Find(words)).await
+    }
+
+    async fn screen(&mut self, line: Line) -> (String, Option<End>) {
+        match self.state.run(line).await {
+            Ran::Saw(screen) => (screen, None),
+            Ran::Failed(reason) => (format!("The screen could not be read: {reason}"), None),
+            Ran::End(end) => ("The user pressed Stop on their Mac.".to_owned(), Some(end)),
+            Ran::Worked(detail) => (detail, None),
+            Ran::Quiet => (String::new(), None),
+        }
     }
 }
 

@@ -15,7 +15,7 @@ use crate::{
     account::{instance::InstanceConfig, login::LoginConfig},
     memory::watchers::WatchersConfig,
     routines::events::EventsConfig,
-    voice::VoiceConfig,
+    voice::{VoiceConfig, realtime::LiveConfig},
 };
 use anyhow::{Context, Result};
 use flashmind::types::{Model, ProviderPreferences, ProviderSort, Quantization, ReasoningLevel};
@@ -89,6 +89,9 @@ pub struct Config {
     /// Speech and transcription models for voice notes.
     #[serde(default)]
     pub voice: VoiceConfig,
+    /// Optional realtime live engines, such as OpenAI Realtime.
+    #[serde(default)]
+    pub live: LiveConfig,
     /// The model account events are triaged on.
     #[serde(default)]
     pub events: EventsConfig,

@@ -60,114 +60,25 @@ fn reads_the_last_chat_lines_oldest_first() {
 mod linked {
     use crate::{
         account::user::User,
-        agent::models::ModelChoices,
-        api::peer,
-        app::{App, Draws, Message, ServerTools},
+        app::{
+            App, Draws, Message, ServerTools,
+            testing::{Linked, WAIT, with_mac},
+        },
         memory::watchers::testing::Scripted,
         protocol::{
             DeviceKind, RunEvent,
-            desktop::{
-                DESKTOP_ALPN, MouseButton, Reply, Request, Target, Tree, read_frame, write_frame,
-            },
+            desktop::{MouseButton, Request, Target},
         },
-        store::{CreateRun, StoredBody, TestDb},
+        store::{CreateRun, StoredBody},
     };
-    use flashmind::types::AgentLlmConfig;
-    use iroh::{SecretKey, endpoint::Connection, protocol::Router};
-    use std::{sync::Arc, time::Duration};
+    use std::sync::Arc;
     use tokio::time::timeout;
     use uuid::Uuid;
 
-    const WAIT: Duration = Duration::from_secs(30);
     const PLANNER: &str = "You are Thingy in live mode";
 
-    struct Linked {
-        _db: TestDb,
-        app: Arc<App>,
-        router: Router,
-    }
-
     async fn linked(model: Scripted) -> Linked {
-        let db = TestDb::new().await.expect("a test database");
-        let store = db.store().await.expect("a store");
-        let app = App::new(
-            store,
-            Arc::new(model),
-            AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-            ServerTools::default(),
-            ModelChoices::only("openai:test".parse().expect("a model name")),
-        );
-        let endpoint = peer::bind_local(SecretKey::generate(), 0)
-            .await
-            .expect("the server's endpoint binds");
-        let router = peer::serve(endpoint, axum::Router::new(), app.clone());
-        Linked {
-            _db: db,
-            app,
-            router,
-        }
-    }
-
-    /// Signs in with a new key and links a Mac with it that answers every
-    /// request, returning the user and the requests of each session.
-    async fn with_mac(
-        linked: &Linked,
-    ) -> (
-        Arc<User>,
-        iroh::Endpoint,
-        tokio::task::JoinHandle<Vec<Request>>,
-    ) {
-        let key = SecretKey::generate();
-        let user = linked
-            .app
-            .sign_in(&key.public())
-            .await
-            .expect("signing in")
-            .expect("a new key is never revoked")
-            .user;
-        let endpoint = peer::bind_local(key, 0).await.expect("the Mac binds");
-        let connection = endpoint
-            .connect(linked.router.endpoint().addr(), DESKTOP_ALPN)
-            .await
-            .expect("the Mac dials");
-        timeout(WAIT, async {
-            while linked.app.desktop_of(user.id()).is_none() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the Mac links");
-        (user, endpoint, tokio::spawn(serve(connection)))
-    }
-
-    async fn serve(connection: Connection) -> Vec<Request> {
-        let mut seen = Vec::new();
-
-        while let Ok((mut send, mut recv)) = connection.accept_bi().await {
-            while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
-                let reply = match &request {
-                    Request::Tree { .. } => Reply::Tree(Tree {
-                        app: "Notes".into(),
-                        window: None,
-                        text: "[1] button \"New Note\"\n[2] text field \"Body\"".into(),
-                        elements: 2,
-                        truncated: false,
-                    }),
-                    _ => Reply::Done {
-                        detail: "pressed it".into(),
-                    },
-                };
-                let ends = matches!(request, Request::End {});
-                seen.push(request);
-
-                if write_frame(&mut send, &reply).await.is_err() || ends {
-                    let _ = send.finish();
-                    break;
-                }
-            }
-        }
-
-        seen
+        crate::app::testing::linked(Arc::new(model), ServerTools::default()).await
     }
 
     fn spoken(session_id: Uuid, text: &str) -> Message {

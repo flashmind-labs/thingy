@@ -56,6 +56,11 @@ pub trait RealtimeStt: Send + Sync {
         let _ = pause;
         self.open()
     }
+
+    /// Whether it can transcribe at all.
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// No live transcription: the server has no provider for it.
@@ -64,6 +69,10 @@ pub struct Unavailable;
 impl RealtimeStt for Unavailable {
     fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
         Box::pin(async { Err(SttError::Unavailable) })
+    }
+
+    fn available(&self) -> bool {
+        false
     }
 }
 

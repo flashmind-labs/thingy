@@ -149,7 +149,7 @@ impl Default for LiveSlots {
 
 impl LiveSlots {
     /// A slot for `user`, unless the server or the user is at the limit.
-    fn take(&self, user: &str) -> Option<LiveSlot> {
+    pub(super) fn take(&self, user: &str) -> Option<LiveSlot> {
         let all = self.all.clone().try_acquire_owned().ok()?;
         let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         let running = users.entry(user.to_owned()).or_default();
@@ -167,7 +167,7 @@ impl LiveSlots {
 }
 
 /// One running live transcription's place, given back when dropped.
-struct LiveSlot {
+pub(super) struct LiveSlot {
     _all: OwnedSemaphorePermit,
     users: Arc<Mutex<HashMap<String, usize>>>,
     user: String,

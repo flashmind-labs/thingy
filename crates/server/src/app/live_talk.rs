@@ -1,0 +1,364 @@
+//! `LiveTalk`: live mode on a realtime engine (`crate::voice::realtime`).
+//! The engine hears the app's microphone and answers in text; its tool
+//! calls run on the user's Mac through the planner's lines, without asking,
+//! and a longer job goes to the full assistant in the chat.
+
+use super::{App, DeviceKind, Draws, Message, desktop::MacSession};
+use crate::{
+    account::user::User,
+    agent::planner::{Driver, End, Hands, Show, Shown, Started, Step},
+    app::desktop::MacError,
+    protocol::{
+        LiveEngine, LiveEngineInfo, LiveTalkEvent, RunEvent,
+        desktop::{Reply, Request},
+    },
+    store::CreateRun,
+    voice::realtime::{BrainError, BrainEvent, BrainSession, CallResult, Setup, ToolSpec},
+};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::mpsc::{Receiver, UnboundedSender};
+use uuid::Uuid;
+
+/// What the engine is told.
+const PROMPT: &str = include_str!("../../prompts/live-realtime.md");
+/// What the Mac shows while the engine uses it.
+const GOAL: &str = "Live mode";
+/// The longest a session runs.
+const MAX_SESSION: Duration = Duration::from_secs(30 * 60);
+
+/// Why a session did not run.
+#[derive(Debug, thiserror::Error)]
+pub enum TalkError {
+    #[error("{0}")]
+    Brain(#[from] BrainError),
+    #[error("too many live sessions at once")]
+    Busy,
+}
+
+impl App {
+    /// The live engines, with whether each is set up here.
+    pub fn live_engines(&self) -> Vec<LiveEngineInfo> {
+        self.brains.infos(self.realtime.available())
+    }
+
+    /// Runs one `LiveTalk` session until the app stops sending audio, the
+    /// engine fails or it runs too long. Audio comes in on `audio`; what the
+    /// app is told goes to `out`.
+    pub async fn live_talk(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        engine: LiveEngine,
+        pause: Duration,
+        chat: Option<Uuid>,
+        audio: Receiver<Vec<u8>>,
+        out: UnboundedSender<LiveTalkEvent>,
+    ) -> Result<(), TalkError> {
+        let Some(brain) = self.brains.get(engine).cloned() else {
+            let _ = out.send(LiveTalkEvent::Unavailable {});
+            return Ok(());
+        };
+        let _slot = self
+            .live_transcriptions
+            .take(user.id())
+            .ok_or(TalkError::Busy)?;
+        let instructions = match user.spoken_languages().await {
+            Ok(Some(languages)) => format!("{PROMPT}\nThe user speaks: {languages}"),
+            _ => PROMPT.to_owned(),
+        };
+        let session = brain
+            .open(Setup {
+                instructions,
+                tools: tools(),
+                pause,
+            })
+            .await?;
+        log::info!("live talk started; user={user} engine={engine:?}");
+
+        let mac = self.desktop_of(user.id()).map(|connection| {
+            // The user is right there, talking to it: using the Mac asks no one.
+            let session = MacSession::new(connection, GOAL.to_owned());
+            session.allow();
+            session
+        });
+        let hands: &dyn Hands = match &mac {
+            Some(mac) => mac,
+            None => &NoMac,
+        };
+        let show = TalkShow(out.clone());
+        let shown = Shown::new(&show);
+        let mut driver = Driver::new(hands, None, &shown, GOAL);
+        let talk = Talk {
+            app: self,
+            user,
+            chat: chat.unwrap_or_else(Uuid::new_v4),
+            out: &out,
+        };
+        let ended = tokio::time::timeout(MAX_SESSION, talk.run(session, audio, &mut driver)).await;
+
+        if ended.is_err() {
+            let _ = out.send(LiveTalkEvent::Failed {
+                message: "Live mode ran too long and stopped.".to_owned(),
+            });
+        }
+
+        if let Some(mac) = &mac {
+            mac.end().await;
+        }
+
+        log::info!("live talk ended; user={user}");
+        Ok(())
+    }
+}
+
+/// One session's loop.
+struct Talk<'a> {
+    app: &'a Arc<App>,
+    user: &'a Arc<User>,
+    /// Where a job handed to the assistant goes.
+    chat: Uuid,
+    out: &'a UnboundedSender<LiveTalkEvent>,
+}
+
+impl Talk<'_> {
+    async fn run(
+        &self,
+        session: BrainSession,
+        mut audio: Receiver<Vec<u8>>,
+        driver: &mut Driver<'_>,
+    ) {
+        let BrainSession {
+            audio: up,
+            results,
+            mut events,
+        } = session;
+
+        loop {
+            tokio::select! {
+                chunk = audio.recv() => match chunk {
+                    // A full engine queue drops a stretch rather than fall behind.
+                    Some(pcm) => { let _ = up.try_send(pcm); }
+                    None => return,
+                },
+                event = events.recv() => {
+                    let Some(event) = event else { return };
+
+                    match event {
+                        BrainEvent::Heard(text) => self.tell(LiveTalkEvent::Heard { text }),
+                        BrainEvent::SpeechStarted => self.tell(LiveTalkEvent::Interrupted {}),
+                        BrainEvent::Text(delta) => self.tell(LiveTalkEvent::Text { delta }),
+                        BrainEvent::ReplyDone => self.tell(LiveTalkEvent::ReplyDone {}),
+                        BrainEvent::Failed(_) => {
+                            self.tell(LiveTalkEvent::Failed {
+                                message: "The live engine stopped.".to_owned(),
+                            });
+                            return;
+                        }
+                        BrainEvent::Call { id, name, arguments } => {
+                            let (output, end) = self.call(&name, &arguments, driver).await;
+
+                            if results.send(CallResult { id, output }).await.is_err() {
+                                return;
+                            }
+
+                            if end == Some(End::MacStopped) {
+                                self.tell(LiveTalkEvent::Failed {
+                                    message: "You pressed Stop on the Mac.".to_owned(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn tell(&self, event: LiveTalkEvent) {
+        let _ = self.out.send(event);
+    }
+
+    /// Runs one tool call; returns its output and how the Mac ended it.
+    async fn call(
+        &self,
+        name: &str,
+        arguments: &str,
+        driver: &mut Driver<'_>,
+    ) -> (String, Option<End>) {
+        let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+
+        match name {
+            "act" => driver.lines(&text("lines")).await,
+            "look" => driver.look().await,
+            "find" => driver.find(text("words")).await,
+            "task" => (self.hand(text("job")).await, None),
+            other => (format!("There is no tool {other:?}."), None),
+        }
+    }
+
+    /// Hands `job` to the full assistant in the chat and streams its reply
+    /// to the app as it comes.
+    async fn hand(&self, job: String) -> String {
+        if job.trim().is_empty() {
+            return "Give the job to hand over.".to_owned();
+        }
+
+        let message = Message {
+            session_id: self.chat,
+            request_id: Uuid::new_v4(),
+            message: job,
+            cron_id: None,
+            scheduled: None,
+            always_sent: false,
+            woken: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            voice: None,
+            spoken: false,
+            answer: None,
+            model: None,
+            thinking: None,
+            origin: DeviceKind::Desktop {},
+            platform: None,
+            draws: Draws::default(),
+            handed: None,
+        };
+        let run = match self.app.submit(self.user, message).await {
+            Ok(CreateRun::Created(run)) => run,
+            Ok(_) => {
+                return "The assistant is busy with this chat; try again in a moment.".to_owned();
+            }
+            Err(error) => {
+                log::warn!("live talk could not hand a job over: {error:#}");
+                return "The assistant could not take it.".to_owned();
+            }
+        };
+        let Some(live) = self.app.live(&run.id).await else {
+            return "The assistant finished it already.".to_owned();
+        };
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            let mut feed = live.subscribe(0);
+            let mut backlog = std::mem::take(&mut feed.backlog).into_iter();
+            let _ = out.send(LiveTalkEvent::Text {
+                delta: " ".to_owned(),
+            });
+
+            loop {
+                let event = match backlog.next() {
+                    Some(event) => event,
+                    None => match feed.live.recv().await {
+                        Ok(event) => event,
+                        Err(_) => return,
+                    },
+                };
+
+                match event.event {
+                    RunEvent::TextDelta { delta } => {
+                        let _ = out.send(LiveTalkEvent::Text { delta });
+                    }
+                    RunEvent::RunFinished { .. } => {
+                        let _ = out.send(LiveTalkEvent::ReplyDone {});
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        "Handed to the assistant: its answer shows to the user as it comes. Say nothing more \
+         about it."
+            .to_owned()
+    }
+}
+
+/// The app is told about steps as they run.
+struct TalkShow(UnboundedSender<LiveTalkEvent>);
+
+impl Show for TalkShow {
+    fn said(&self, words: &str) {
+        let _ = self.0.send(LiveTalkEvent::Text {
+            delta: words.to_owned(),
+        });
+    }
+
+    fn started(&self, step: &Started) {
+        let _ = self.0.send(LiveTalkEvent::Step {
+            id: step.id.clone(),
+            description: step.description.clone(),
+        });
+    }
+
+    fn ended(&self, step: &Step) {
+        let _ = self.0.send(LiveTalkEvent::StepDone {
+            id: step.id.clone(),
+            success: step.success,
+        });
+    }
+}
+
+/// No Mac is linked: every step says so.
+struct NoMac;
+
+#[async_trait]
+impl Hands for NoMac {
+    async fn ask(&self, _: &Request) -> Result<Reply, MacError> {
+        Ok(Reply::Failed {
+            reason: "no Mac is linked to Thingy right now".to_owned(),
+            missing: None,
+        })
+    }
+}
+
+/// The engine's tools.
+fn tools() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "act",
+            description: "Run command lines on the user's Mac, one command a line, each as it \
+                          comes: click #N, click \"name\", type \"text\", type #N \"text\", \
+                          press cmd+t, scroll down 3, open \"Safari\", wait 500.",
+            parameters: json!({
+                "type": "object",
+                "properties": { "lines": { "type": "string" } },
+                "required": ["lines"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "look",
+            description: "List the frontmost app's elements, numbered for act.",
+            parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        ToolSpec {
+            name: "find",
+            description: "List the frontmost app's elements whose names hold these words.",
+            parameters: json!({
+                "type": "object",
+                "properties": { "words": { "type": "string" } },
+                "required": ["words"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "task",
+            description: "Hand a request to the full assistant, with the user's memory, mail, \
+                          calendar and apps. Its answer shows to the user by itself.",
+            parameters: json!({
+                "type": "object",
+                "properties": { "job": { "type": "string" } },
+                "required": ["job"],
+                "additionalProperties": false
+            }),
+        },
+    ]
+}
+
+#[cfg(test)]
+#[path = "../tests/app_live_talk.rs"]
+mod tests;

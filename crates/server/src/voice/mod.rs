@@ -4,4 +4,5 @@ mod speech;
 pub use speech::{Voice, VoiceConfig, VoiceError, spoken_text};
 
 pub mod filler;
+pub mod realtime;
 pub mod stt;

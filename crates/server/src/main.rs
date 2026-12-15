@@ -32,6 +32,7 @@ use thingy_server::{
     store::Store,
     tools::Transitous,
     tools::search::SearchTool,
+    voice::realtime::Brains,
     voice::stt::{ElevenLabsStt, MistralStt, RealtimeStt},
 };
 
@@ -128,6 +129,7 @@ async fn main() -> Result<()> {
             instance: config.instance.clone(),
             login: config.login.clone(),
             credential_key: Some(CredentialKey::derive(&secret_key)),
+            brains: Brains::from_config(&config.live),
         },
         models,
     );

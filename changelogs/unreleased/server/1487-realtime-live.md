@@ -9,6 +9,11 @@
   full assistant with its memory and apps. `planner = false` in `[voice]`
   turns it off.
 
+- Server: OpenAI Realtime as a second live engine. With `openai_key` in a
+  `[live]` table, one realtime model hears the user, answers in text and
+  drives the Mac through the same commands, handing other requests to the
+  full assistant. `openai_realtime_model` picks the model (gpt-realtime).
+
 ### Changed
 
 - Server: ElevenLabs live dictation settles words after the pause the app
