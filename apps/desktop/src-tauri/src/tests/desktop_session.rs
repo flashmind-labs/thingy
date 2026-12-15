@@ -356,6 +356,75 @@ async fn a_missing_permission_is_asked_for() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn keys_that_close_more_than_a_tab_need_the_users_words() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let key = |press: &str| Request::Key {
+        press: press.parse().unwrap(),
+    };
+    let refused = |reply: &Reply| matches!(reply, Reply::Failed { reason, missing: None } if reason.starts_with("Refused"));
+
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "Close it. Okay.".into(),
+        })
+        .await;
+
+    for press in ["cmd+q", "cmd+shift+w", "cmd+option+w", "cmd+shift+q"] {
+        let reply = session.ask(key(press)).await;
+        assert!(refused(&reply), "{press}: {reply:?}");
+    }
+
+    // Inside an Act too.
+    let acted = session
+        .ask(Request::Act {
+            action: Box::new(key("cmd+q")),
+            settle_ms: 100,
+            max_elements: 10,
+        })
+        .await;
+    assert!(refused(&acted), "{acted:?}");
+    // One tab goes on to the hands, which here lack Accessibility.
+    let one = session.ask(key("cmd+w")).await;
+    assert!(
+        matches!(
+            one,
+            Reply::Failed {
+                missing: Some(_),
+                ..
+            }
+        ),
+        "{one:?}"
+    );
+    session.finish().await;
+
+    // Without Begin there are no words at all.
+    let mut session = link.session().await;
+    assert!(refused(&session.ask(key("cmd+q")).await));
+    session.finish().await;
+
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "Quit Chrome".into(),
+        })
+        .await;
+    let quit = session.ask(key("cmd+q")).await;
+    assert!(
+        matches!(
+            quit,
+            Reply::Failed {
+                missing: Some(_),
+                ..
+            }
+        ),
+        "{quit:?}"
+    );
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sessions_run_side_by_side() {
     let overlay = Arc::new(Recorded::default());
     let link = Link::open(clicker(overlay.clone())).await;

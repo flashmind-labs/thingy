@@ -396,6 +396,98 @@ impl fmt::Display for KeyPress {
     }
 }
 
+impl KeyPress {
+    /// What this press closes beyond the front tab: `cmd+q` quits the app,
+    /// `cmd+shift+w` closes its window, `cmd+option+w` all its windows and
+    /// `cmd+shift+q` logs out. `None` for every other press, `cmd+w` included.
+    pub fn closes_more(&self) -> Option<Closes> {
+        let mut held: Vec<Modifier> = self
+            .modifiers
+            .iter()
+            .copied()
+            .filter(|modifier| *modifier != Modifier::Function)
+            .collect();
+        held.sort();
+        held.dedup();
+
+        use Modifier::{Command, Option as Opt, Shift};
+        Some(match (self.key.as_str(), held.as_slice()) {
+            ("q", [Command] | [Command, Opt]) => Closes::App,
+            ("escape", [Command, Opt]) => Closes::App,
+            ("w", [Command, Shift]) => Closes::Window,
+            ("w", [Command, Opt] | [Command, Shift, Opt]) => Closes::Windows,
+            ("q", [Command, Shift] | [Command, Shift, Opt]) => Closes::Session,
+            _ => return None,
+        })
+    }
+}
+
+/// More than one tab a key press closes, from `KeyPress::closes_more`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum Closes {
+    /// The front window and every tab in it.
+    #[strum(to_string = "closes the whole window")]
+    Window,
+    /// Every window of the front app.
+    #[strum(to_string = "closes every window of the app")]
+    Windows,
+    /// The front app, with all its windows.
+    #[strum(to_string = "quits the whole app")]
+    App,
+    /// The user's Mac session.
+    #[strum(to_string = "logs the user out")]
+    Session,
+}
+
+/// Words that ask to quit an app, in English, Spanish and Dutch. Not
+/// "exit", which is as often "exit full screen".
+const QUIT_WORDS: &[&str] = &["quit", "salir", "sal", "afsluiten"];
+/// Words for a window.
+const WINDOW_WORDS: &[&str] = &["window", "ventana", "venster"];
+/// Words for every window.
+const WINDOWS_WORDS: &[&str] = &["windows", "ventanas", "vensters"];
+/// Words that ask for all of something.
+const ALL_WORDS: &[&str] = &[
+    "all",
+    "every",
+    "everything",
+    "todas",
+    "todo",
+    "todos",
+    "alle",
+];
+
+impl Closes {
+    /// Whether `words`, what the user said, ask for this much: "quit Chrome"
+    /// for the app, "close the window" for a window, "close all windows" for
+    /// every window and "log out" for the session. Asking for more allows
+    /// less: quitting allows closing windows.
+    pub fn asked_in(self, words: &str) -> bool {
+        let words = words.to_lowercase();
+        let tokens: Vec<&str> = words
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .collect();
+        let has = |set: &[&str]| tokens.iter().any(|token| set.contains(token));
+        let quit = has(QUIT_WORDS);
+        let windows = has(WINDOWS_WORDS) || (has(WINDOW_WORDS) && has(ALL_WORDS));
+
+        match self {
+            Self::App => quit,
+            Self::Windows => quit || windows,
+            Self::Window => quit || windows || has(WINDOW_WORDS),
+            Self::Session => {
+                tokens.windows(2).any(|pair| {
+                    matches!(
+                        pair,
+                        ["log" | "sign", "out"] | ["cerrar" | "cierra", "sesión" | "sesion"]
+                    )
+                }) || has(&["logout", "uitloggen", "afmelden"])
+            }
+        }
+    }
+}
+
 /// The app's answer to one request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

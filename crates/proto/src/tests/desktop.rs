@@ -212,3 +212,61 @@ async fn an_act_and_its_reply_go_both_ways() {
     assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
     assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
 }
+
+#[test]
+fn keys_that_close_more_than_a_tab_are_known() {
+    let closes = |press: &str| press.parse::<KeyPress>().unwrap().closes_more();
+
+    assert_eq!(closes("cmd+q"), Some(Closes::App));
+    assert_eq!(closes("cmd+option+escape"), Some(Closes::App));
+    assert_eq!(closes("cmd+shift+w"), Some(Closes::Window));
+    assert_eq!(closes("shift+cmd+w"), Some(Closes::Window));
+    assert_eq!(closes("cmd+option+w"), Some(Closes::Windows));
+    assert_eq!(closes("cmd+alt+shift+w"), Some(Closes::Windows));
+    assert_eq!(closes("cmd+shift+q"), Some(Closes::Session));
+    assert_eq!(closes("fn+cmd+q"), Some(Closes::App));
+
+    for one in [
+        "cmd+w",
+        "cmd+t",
+        "cmd+shift+t",
+        "ctrl+cmd+q",
+        "q",
+        "w",
+        "cmd+l",
+    ] {
+        assert_eq!(closes(one), None, "{one}");
+    }
+}
+
+#[test]
+fn only_words_that_name_the_scope_allow_it() {
+    assert!(Closes::App.asked_in("Quit Chrome"));
+    assert!(Closes::App.asked_in("sal de Chrome, por favor"));
+    assert!(Closes::Window.asked_in("close this window"));
+    assert!(Closes::Window.asked_in("cierra la ventana"));
+    assert!(Closes::Window.asked_in("quit it"));
+    assert!(Closes::Windows.asked_in("close all the windows"));
+    assert!(Closes::Windows.asked_in("close the windows"));
+    assert!(Closes::Session.asked_in("log out of the Mac"));
+    assert!(Closes::Session.asked_in("cerrar sesión"));
+
+    for words in [
+        "Close GitHub.",
+        "Close it. Okay.",
+        "Now close this screen.",
+        "close the tab",
+        "close all my tabs",
+        "exit full screen",
+        "",
+    ] {
+        assert!(!Closes::App.asked_in(words), "{words}");
+        assert!(!Closes::Window.asked_in(words), "{words}");
+        assert!(!Closes::Windows.asked_in(words), "{words}");
+        assert!(!Closes::Session.asked_in(words), "{words}");
+    }
+
+    // A window is not every window, nor the app.
+    assert!(!Closes::Windows.asked_in("close the window"));
+    assert!(!Closes::App.asked_in("close the window"));
+}

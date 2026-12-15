@@ -3,7 +3,9 @@
 //! `End` hides it, as does the stream ending or failing. Stop in the overlay
 //! ends the session: its next request is answered `Stopped`. `ConnectApp`
 //! needs no `Begin`: it runs the Apps page's sign-in and shows no overlay.
-//! Nor do the Homebrew requests.
+//! Nor do the Homebrew requests. A key that closes more than the front tab
+//! (`KeyPress::closes_more`) is refused unless the session's goal, the
+//! user's own words, asks for that much.
 
 use super::hands::{self, Handled, Hands, Spot};
 use std::{
@@ -119,6 +121,8 @@ impl Desktop {
         };
         let hands = Arc::new(Mutex::new((self.hands)()));
         let mut started = self.stops();
+        // What the user asked for, from `Begin`: none before it.
+        let mut goal = String::new();
 
         while let Some(request) = read_frame::<Request>(&mut recv).await? {
             // A Stop pressed before this task began was for another.
@@ -130,10 +134,11 @@ impl Desktop {
             }
 
             let reply = match request {
-                Request::Begin { goal } => {
+                Request::Begin { goal: asked } => {
                     // A Stop pressed before this task is not for it.
                     started = self.stops();
-                    self.overlay.begin(id, &goal);
+                    self.overlay.begin(id, &asked);
+                    goal = asked;
 
                     for permission in hands::missing(hands::permissions()) {
                         self.overlay.missing(permission);
@@ -166,7 +171,10 @@ impl Desktop {
                 Request::BrewInstall { name, cask } => {
                     blocking(move || super::brew::install(&name, cask)).await
                 }
-                request => self.handle(&hands, request).await,
+                request => match too_wide(&request, &goal) {
+                    Some(refused) => refused,
+                    None => self.handle(&hands, request).await,
+                },
             };
 
             write_frame(&mut send, &reply).await?;
@@ -208,6 +216,33 @@ impl Desktop {
 
         reply
     }
+}
+
+/// The refusal for a key that closes more than the front tab, such as
+/// `cmd+q`, when `goal` does not ask for that much. Keys inside `Act` count.
+fn too_wide(request: &Request, goal: &str) -> Option<Reply> {
+    let press = match request {
+        Request::Key { press } => press,
+        Request::Act { action, .. } => match &**action {
+            Request::Key { press } => press,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let closes = press.closes_more()?;
+
+    if closes.asked_in(goal) {
+        return None;
+    }
+
+    log::warn!("refused {press} from the assistant: it {closes} and the user did not ask for that");
+    Some(Reply::Failed {
+        reason: format!(
+            "Refused {press}: it {closes}, and the user did not ask for that. Close one tab \
+             with cmd+w after checking it is the one they named, or ask them."
+        ),
+        missing: None,
+    })
 }
 
 /// Runs `work` off the async workers, failing when it panics.

@@ -2,11 +2,14 @@
 //! once whole while the model keeps writing, and the results go back to it
 //! only when it asked to see the screen or a line failed.
 
-use super::lines::{Line, LineReader, MAX_WAIT, Piece, Spot};
+use super::{
+    guard::{self, Closing},
+    lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
+};
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
-    protocol::desktop::{ElementRef, MouseButton, Page, Reply, Request, Target, Tree},
+    protocol::desktop::{ElementRef, KeyPress, MouseButton, Page, Reply, Request, Target, Tree},
     tools::mac::{MacTool, PAGE_CHARS},
 };
 use async_trait::async_trait;
@@ -138,6 +141,8 @@ pub(crate) struct Ask<'a> {
     pub languages: Option<&'a str>,
     /// What the Mac showed when the message was sent, when it came with it.
     pub screen: Option<&'a Tree>,
+    /// Whether the turn before closed a tab, so a bare "close it" asks.
+    pub closed_before: bool,
 }
 
 /// Runs one planner turn.
@@ -161,6 +166,10 @@ pub(crate) async fn plan(
         page: None,
         acted: false,
         steps: Vec::new(),
+        tabs: Tabs::Checked {
+            closed: 0,
+            closed_before: ask.closed_before,
+        },
     };
     let reading = Instant::now();
     // The screen sent with the message saves reading it before the first reply.
@@ -356,6 +365,17 @@ struct State<'a> {
     /// Whether a step changed something on the Mac this turn.
     acted: bool,
     steps: Vec<Step>,
+    /// How `cmd+w` is checked against the user's words.
+    tabs: Tabs,
+}
+
+/// Whether a turn checks the tabs it closes against the user's words.
+enum Tabs {
+    /// `goal` is what the user said.
+    Checked { closed: usize, closed_before: bool },
+    /// `goal` is not the user's words, as in live talk, whose model hears
+    /// them: only keys that close more than a tab are refused.
+    Unchecked,
 }
 
 /// What a line did, for the results.
@@ -689,17 +709,33 @@ impl<'a> State<'a> {
                 .await
             }
             Line::Press(press) => {
+                if let Some(reason) = self.refusal(&press) {
+                    log::info!("planner refused {press}: {reason}");
+                    return Ran::Failed(reason);
+                }
+
+                let closes_tab = guard::closes_tab(&press);
                 let args = json!({ "keys": press.to_string() });
                 let description = format!("press {press}");
                 let request = Request::Key { press };
-                self.act(
-                    MacTool::Key,
-                    args,
-                    description,
-                    request,
-                    Some(SETTLE_KEY_MS),
-                )
-                .await
+                let ran = self
+                    .act(
+                        MacTool::Key,
+                        args,
+                        description,
+                        request,
+                        Some(SETTLE_KEY_MS),
+                    )
+                    .await;
+
+                if closes_tab
+                    && matches!(ran, Ran::Worked(_))
+                    && let Tabs::Checked { closed, .. } = &mut self.tabs
+                {
+                    *closed += 1;
+                }
+
+                ran
             }
             Line::Scroll { at, dx, dy } => {
                 let index = match at.as_ref().map(|at| self.resolve(at)).transpose() {
@@ -870,17 +906,21 @@ impl<'a> State<'a> {
             description,
         });
 
-        let read = self.read_tree().await;
+        let read = self.ask_tree().await;
         let (ran, success) = match read {
-            Ok(()) => match &find {
+            Ok(Ok(())) => match &find {
                 Some(words) => (Ran::Saw(self.found(words)), true),
                 None => (Ran::Saw(self.tree_text()), true),
             },
+            Ok(Err(reason)) => (Ran::Failed(reason), false),
             Err(MacError::Stopped) => (Ran::End(End::MacStopped), false),
-            Err(MacError::Lost(reason)) => (Ran::Failed(reason), false),
+            // The link broke: nothing more can be done or checked, so the
+            // turn ends rather than claim a result it cannot see.
+            Err(MacError::Lost(reason)) => (Ran::End(End::Failed(reason)), false),
         };
         let output = match &ran {
             Ran::Saw(text) | Ran::Failed(text) => text.clone(),
+            Ran::End(End::Failed(reason)) => format!("Could not use the user's Mac: {reason}"),
             _ => "The user pressed Stop on their Mac.".to_owned(),
         };
         self.record(id, tool, args, output, success);
@@ -935,6 +975,29 @@ impl<'a> State<'a> {
         };
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
+    }
+
+    /// Why `press` may not run now: see `guard`.
+    fn refusal(&self, press: &KeyPress) -> Option<String> {
+        let (closed, closed_before) = match self.tabs {
+            Tabs::Checked {
+                closed,
+                closed_before,
+            } => (closed, closed_before),
+            Tabs::Unchecked => {
+                let closes = press.closes_more()?;
+                return Some(format!(
+                    "refused: {press} {closes}; close one tab with press cmd+w"
+                ));
+            }
+        };
+        let closing = Closing {
+            words: self.goal,
+            front: self.latest.as_ref().or(self.tree.as_ref()),
+            closed,
+            closed_before,
+        };
+        guard::refusal(press, &closing)
     }
 
     /// Whether the Mac keeps element tables, so actions name elements by
@@ -1123,20 +1186,27 @@ impl<'a> State<'a> {
 
     /// Reads the frontmost app's elements, which later numbers name.
     async fn read_tree(&mut self) -> Result<(), MacError> {
-        match self
+        self.ask_tree().await?.map_err(MacError::Lost)
+    }
+
+    /// Reads the elements: the outer error is the link to the Mac failing,
+    /// the inner one the Mac answering without them.
+    async fn ask_tree(&mut self) -> Result<Result<(), String>, MacError> {
+        let reply = self
             .hands
             .ask(&Request::Tree {
                 max_elements: MAX_ELEMENTS,
             })
-            .await?
-        {
+            .await?;
+
+        Ok(match reply {
             Reply::Tree(tree) => {
                 self.tree = Some(tree);
                 self.latest = None;
                 Ok(())
             }
-            reply => Err(MacError::Lost(failure(reply))),
-        }
+            reply => Err(failure(reply)),
+        })
     }
 
     /// The elements again, or why they could not be read.
@@ -1251,6 +1321,7 @@ impl<'a> Driver<'a> {
                 page: None,
                 acted: false,
                 steps: Vec::new(),
+                tabs: Tabs::Unchecked,
             },
         }
     }
@@ -1336,6 +1407,10 @@ impl<'a> Driver<'a> {
         match self.state.run(line).await {
             Ran::Saw(screen) => (screen, None),
             Ran::Failed(reason) => (format!("The screen could not be read: {reason}"), None),
+            Ran::End(End::Failed(reason)) => (
+                format!("Could not use the user's Mac: {reason}"),
+                Some(End::Failed(reason)),
+            ),
             Ran::End(end) => ("The user pressed Stop on their Mac.".to_owned(), Some(end)),
             Ran::Worked(detail) => (detail, None),
             Ran::Quiet => (String::new(), None),

@@ -10,6 +10,8 @@ fn languages_come_in_the_order_the_memory_names_them() {
         more,
         Languages(vec![Lang::Spa, Lang::Eng, Lang::Nld, Lang::Cat])
     );
+    // As the logs name them.
+    assert_eq!(more.to_string(), "spa,eng,nld,cat");
     // Only whole words name a language.
     assert!(Languages::named_in("Speaks Englishy jargon").is_empty());
     assert!(Languages::named_in("").is_empty());

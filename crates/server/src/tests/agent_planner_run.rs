@@ -113,6 +113,8 @@ struct Mac {
     asked: Mutex<Vec<Request>>,
     fails: Vec<Request>,
     stopped: bool,
+    /// The link breaks for reading the screen.
+    lost: bool,
     acted: Notify,
 }
 
@@ -136,6 +138,10 @@ impl Hands for Mac {
 
         if self.stopped && !matches!(request, Request::Tree { .. }) {
             return Err(MacError::Stopped);
+        }
+
+        if self.lost && matches!(request, Request::Tree { .. }) {
+            return Err(MacError::Lost("connection lost".into()));
         }
 
         if self.fails.contains(request) {
@@ -220,6 +226,7 @@ async fn run(model: &Model, mac: &Mac, screen: &Screen, said: &str) -> Outcome {
         earlier: &[],
         languages: None,
         screen: None,
+        closed_before: false,
     };
     plan(
         &brain(model),
@@ -421,6 +428,7 @@ async fn a_cancelled_turn_stops_at_once() {
         earlier: &[],
         languages: None,
         screen: None,
+        closed_before: false,
     };
     let brain = brain(&model);
     let planning = plan(&brain, &mac, None, &screen, &ask, &cancel);
@@ -558,6 +566,7 @@ async fn run_on(
         earlier: &[],
         languages: None,
         screen: Some(sent),
+        closed_before: false,
     };
     plan(
         &brain(model),
@@ -686,4 +695,109 @@ fn reads_a_point_from_the_vision_model() {
     assert_eq!(point_in("(412, 88).", (1280, 800)), Some((412.0, 88.0)));
     assert_eq!(point_in("none", (1280, 800)), None);
     assert_eq!(point_in("2000 88", (1280, 800)), None);
+}
+
+#[tokio::test]
+async fn quitting_or_closing_the_window_needs_the_users_words() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["press cmd+q\n"]),
+        Script::Fixed(vec!["done \"Which one?\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "Close it. Okay.").await;
+
+    assert_eq!(outcome.end, End::Done);
+    // The Mac never got the key.
+    assert!(mac.actions().is_empty(), "{:?}", mac.actions());
+    let feedback = model.asked()[1].last().unwrap().clone();
+    assert!(
+        feedback.contains("press cmd+q: failed, refused: cmd+q quits the whole app"),
+        "{feedback}"
+    );
+
+    let model = Model::with(vec![Script::Fixed(vec!["press cmd+q\ndone\n"])]);
+    let mac = Mac::default();
+    run(&model, &mac, &screen, "quit Notes").await;
+    assert_eq!(
+        mac.actions(),
+        vec![Request::Key {
+            press: "cmd+q".parse::<KeyPress>().unwrap()
+        }]
+    );
+}
+
+#[tokio::test]
+async fn close_it_right_after_a_close_presses_nothing() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["press cmd+w\npress cmd+w\n"]),
+        Script::Fixed(vec!["done \"Which tab?\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let ask = Ask {
+        message: "Close it. Okay.",
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: true,
+    };
+    let outcome = plan(
+        &brain(&model),
+        &mac,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(mac.actions().is_empty(), "{:?}", mac.actions());
+    assert!(outcome.steps.is_empty());
+}
+
+#[tokio::test]
+async fn one_unnamed_close_closes_one_tab() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["press cmd+w\npress cmd+w\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    run(&model, &mac, &screen, "Now close this screen.").await;
+
+    assert_eq!(
+        mac.actions(),
+        vec![Request::Key {
+            press: "cmd+w".parse::<KeyPress>().unwrap()
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_broken_link_ends_the_turn_instead_of_claiming_a_result() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["press cmd+w\nlook\n"]),
+        Script::Fixed(vec!["done \"Closed the Explore screen.\"\n"]),
+    ]);
+    let mac = Mac {
+        lost: true,
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let outcome = run_on(
+        &model,
+        &mac,
+        &screen,
+        None,
+        &tree(),
+        "Now close this screen.",
+    )
+    .await;
+
+    assert!(matches!(outcome.end, End::Failed(_)), "{:?}", outcome.end);
+    // The model was not asked again, so it claimed nothing.
+    assert_eq!(model.asked().len(), 1);
+    assert!(!outcome.said.contains("Closed"));
 }

@@ -127,6 +127,14 @@ impl RealtimeStt for ElevenLabsStt {
                 }
                 connected => connected?,
             };
+            log::info!(
+                "live transcription opened; languages={}",
+                if languages.is_empty() {
+                    "any".to_owned()
+                } else {
+                    languages.to_string()
+                }
+            );
             let (audio, chunks) = mpsc::channel(AUDIO_QUEUE);
             let (said, heard) = mpsc::channel(HEARD_QUEUE);
             // Owned by the session: it ends when the text is done, the

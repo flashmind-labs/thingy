@@ -16,7 +16,7 @@ use crate::{
     agent::live::LiveRun,
     agent::planner::{self, Ask, Brain, End, Show, Started, Step},
     agent::steps::{self, TurnsByTime},
-    protocol::{DeviceKind, Run, RunEvent},
+    protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
     store::{FinishedTurn, PicturesOf, RunStatus, TurnRecord},
 };
 use anyhow::Result;
@@ -111,6 +111,7 @@ impl App {
             earlier: &earlier,
             languages: languages.as_deref(),
             screen: message.screen.as_ref(),
+            closed_before: closed_a_tab(&conversation),
         };
         let turn_started = Utc::now();
         let outcome = planner::plan(
@@ -404,6 +405,32 @@ fn did(entry: &ConversationEntry) -> Option<String> {
         .map(|call| format!("{} {}", call.name, call.arguments))
         .collect();
     (!calls.is_empty()).then(|| calls.join("; "))
+}
+
+/// Whether the turn before the request pressed `cmd+w`, closing a tab.
+fn closed_a_tab(conversation: &Conversation) -> bool {
+    conversation
+        .entries()
+        .iter()
+        .rev()
+        .take_while(|entry| !entry.is_user())
+        .filter_map(|entry| match &entry.kind {
+            EntryKind::Assistant {
+                tool_calls: Some(calls),
+                ..
+            } => Some(calls),
+            _ => None,
+        })
+        .flatten()
+        .filter(|call| call.name == "mac_key")
+        .filter_map(|call| {
+            call.arguments
+                .get("keys")?
+                .as_str()?
+                .parse::<KeyPress>()
+                .ok()
+        })
+        .any(|press| planner::closes_tab(&press))
 }
 
 #[cfg(test)]

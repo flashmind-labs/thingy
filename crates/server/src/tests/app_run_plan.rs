@@ -77,6 +77,56 @@ fn joins_the_notes_there_are() {
     );
 }
 
+/// A planner turn that pressed `keys` for `said`.
+fn pressed(conversation: &mut Conversation, said: &str, keys: &[&str], reply: &str) {
+    conversation.add(ConversationEntry::user(said));
+    let steps: Vec<Step> = keys
+        .iter()
+        .enumerate()
+        .map(|(at, keys)| Step {
+            id: format!("live_{at}"),
+            tool: MacTool::Key,
+            args: json!({ "keys": keys }),
+            output: format!("Pressed {keys}."),
+            success: true,
+        })
+        .collect();
+    add_steps(conversation, &steps);
+    conversation.add(ConversationEntry::assistant(reply));
+}
+
+#[test]
+fn earlier_lines_say_which_keys_thingy_pressed() {
+    let mut conversation = Conversation::new();
+    pressed(
+        &mut conversation,
+        "Close GitHub.",
+        &["cmd+w", "cmd+w"],
+        "Closed the GitHub tab.",
+    );
+
+    assert_eq!(
+        earlier(&conversation),
+        vec![
+            "User: Close GitHub.",
+            "Thingy did: mac_key {\"keys\":\"cmd+w\"}; mac_key {\"keys\":\"cmd+w\"}",
+            "Thingy: Closed the GitHub tab.",
+        ]
+    );
+}
+
+#[test]
+fn knows_when_the_turn_before_closed_a_tab() {
+    let mut conversation = Conversation::new();
+    assert!(!closed_a_tab(&conversation));
+
+    pressed(&mut conversation, "Close GitHub.", &["cmd+w"], "Closed it.");
+    assert!(closed_a_tab(&conversation));
+
+    pressed(&mut conversation, "New tab", &["cmd+t"], "Opened one.");
+    assert!(!closed_a_tab(&conversation));
+}
+
 #[test]
 fn a_finished_turn_shows_what_it_did_for_the_next_one() {
     let mut conversation = Conversation::new();

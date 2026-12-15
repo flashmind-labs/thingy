@@ -46,6 +46,14 @@ pub enum SttError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Languages(Vec<Lang>);
 
+/// Their codes, first one first, such as `spa,eng`.
+impl std::fmt::Display for Languages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let codes: Vec<&str> = self.0.iter().map(|lang| lang.code()).collect();
+        f.write_str(&codes.join(","))
+    }
+}
+
 impl Languages {
     /// The languages `memory` names, such as "Speaks Spanish and English".
     pub fn named_in(memory: &str) -> Self {
