@@ -4,7 +4,6 @@ use super::{Reply, owned_run};
 use crate::{
     agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES},
     agent::live::Subscription,
-    agent::titles,
     api::router::{Cx, Sink},
     app::{Answer, Draws, Message},
     apps::permissions,
@@ -54,15 +53,6 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
 
         let said = cx.app.transcribe(&cx.user, voice).await?;
         req.message = spoken_message(&req.message, &said);
-    }
-
-    // Live mode hearing only noise, or a sound tag, leaves no chat behind.
-    if req.spoken
-        && req.images.is_empty()
-        && req.files.is_empty()
-        && titles::words(&req.message) == 0
-    {
-        return Err(ApiError::bad_request("heard no words"));
     }
 
     if req.research {

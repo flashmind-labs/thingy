@@ -171,7 +171,7 @@ fn clean(answer: &str) -> Option<String> {
 /// How many words `text` holds, leaving out sound tags a transcript marks
 /// such as "(music)" or "[silence]". Text without spaces between words, as
 /// in Chinese or Japanese, counts a word for every two characters.
-pub(crate) fn words(text: &str) -> usize {
+fn words(text: &str) -> usize {
     let mut spoken = String::with_capacity(text.len());
     let mut depth = 0usize;
 
