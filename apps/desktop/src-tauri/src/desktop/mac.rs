@@ -194,6 +194,10 @@ impl Session {
         let Some(app) = app else {
             return failed("No app is in front.");
         };
+
+        if is_own(&app) {
+            return failed("Thingy itself is in front. Open the app to use first.");
+        }
         // SAFETY: `app` is a live element; the timeout covers its children.
         unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
 
@@ -475,6 +479,10 @@ fn front_window_center() -> Option<CGPoint> {
     let pid = NSWorkspace::sharedWorkspace()
         .frontmostApplication()?
         .processIdentifier();
+    if own_pid(pid) {
+        return None;
+    }
+
     // SAFETY: making an element for a pid has no preconditions.
     let app = unsafe { AXUIElement::new_application(pid) };
     // SAFETY: `app` is a live element.
@@ -780,6 +788,19 @@ fn settable(element: &AXUIElement, name: &str) -> bool {
     error == AXError::Success && settable != 0
 }
 
+/// Whether `pid` is Thingy's own process. Its windows are web views, and
+/// reading their accessibility tree from a background thread is answered
+/// in this process, where WebKit aborts the app; so Thingy never reads its
+/// own tree.
+fn own_pid(pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| pid == std::process::id())
+}
+
+/// Whether `element` belongs to Thingy itself; see [`own_pid`].
+fn is_own(element: &AXUIElement) -> bool {
+    element_pid(element).is_some_and(own_pid)
+}
+
 /// The process `element` belongs to.
 fn element_pid(element: &AXUIElement) -> Option<i32> {
     let mut pid: i32 = 0;
@@ -796,11 +817,22 @@ fn type_through_accessibility(text: &str) -> bool {
         return false;
     }
 
+    let front = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier());
+    if front.is_some_and(own_pid) {
+        return false;
+    }
+
     // SAFETY: creates a new owned system-wide element.
     let system = unsafe { AXUIElement::new_system_wide() };
     let Some(focused) = attr(&system, "AXFocusedUIElement").and_then(as_element) else {
         return false;
     };
+
+    if is_own(&focused) {
+        return false;
+    }
 
     if !settable(&focused, "AXSelectedText") {
         return false;
