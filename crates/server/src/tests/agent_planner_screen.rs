@@ -316,11 +316,13 @@ fn focus_back_on_an_element_that_reads_as_before_is_not_taken_for_a_change_to_it
     let before = Seen {
         version: 1,
         update: page(None),
+        frame: None,
     };
     let waited = Waited {
         after: Some(Seen {
             version: 2,
             update: page(Some(liked)),
+            frame: None,
         }),
         took: Duration::from_millis(700),
         how: How::Changed,

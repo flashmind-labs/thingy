@@ -1351,6 +1351,36 @@ async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
             closed_before: false,
         },
         &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(pushing.mac.asked().is_empty());
+    assert_eq!(model.images.lock().unwrap().len(), 2);
+    assert!(model.images.lock().unwrap().iter().all(Option::is_some));
+}
+
+#[tokio::test]
+async fn run_sends_a_command_and_shows_the_model_its_output() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["run \"brew list\"\n"]),
+        Script::Fixed(vec!["done \"Listed.\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "what is installed with brew").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(
+        mac.actions(),
+        vec![Request::RunCommand {
+            command: "brew list".into(),
+            cwd: None,
+            timeout_secs: COMMAND_SECS,
+        }]
+    );
+    assert!(model.asked()[1].last().unwrap().contains("ripgrep"));
+}
 
 #[tokio::test]
 async fn a_turn_has_no_count_of_replies_and_goes_on_until_done() {
@@ -1463,10 +1493,6 @@ async fn find_lists_a_misheard_name_with_its_posts_controls() {
     .await;
 
     assert_eq!(outcome.end, End::Done);
-    assert!(pushing.mac.asked().is_empty());
-    assert_eq!(model.images.lock().unwrap().len(), 2);
-    assert!(model.images.lock().unwrap().iter().all(Option::is_some));
-
     let found = model.asked()[1].last().unwrap().clone();
     assert!(found.contains("close to it"), "{found}");
     assert!(found.contains("[4] link \"Marlowe\""), "{found}");
@@ -1487,26 +1513,4 @@ fn a_heard_name_matches_names_that_sound_like_it() {
     assert!(!sounds_like("More", "marla"));
     assert!(!sounds_like("Lena Park", "marla"));
     assert!(!sounds_like("Marlowe", "a"));
-}
-
-#[tokio::test]
-async fn run_sends_a_command_and_shows_the_model_its_output() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["run \"brew list\"\n"]),
-        Script::Fixed(vec!["done \"Listed.\"\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "what is installed with brew").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(
-        mac.actions(),
-        vec![Request::RunCommand {
-            command: "brew list".into(),
-            cwd: None,
-            timeout_secs: COMMAND_SECS,
-        }]
-    );
-    assert!(model.asked()[1].last().unwrap().contains("ripgrep"));
 }
