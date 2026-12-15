@@ -1,0 +1,93 @@
+// JavaScript for Automation, run by `osascript -l JavaScript` with its
+// arguments in argv: what to do, then its arguments. It answers with one
+// line of JSON, `{"ok": true, ...}` or `{"ok": false, "error": ..., "number": ...}`.
+// `chrome.rs` reads it.
+function run(argv) {
+  const LOAD_WAIT = 10;
+
+  try {
+    const chrome = Application("Google Chrome");
+    const op = argv[0];
+
+    if (op === "allow_javascript") return reply(allowJavaScript());
+    if (op !== "open" && !chrome.running()) return reply({ ok: false, error: "not_running" });
+
+    switch (op) {
+      case "tabs": return reply({ ok: true, tabs: tabs(chrome) });
+      case "open": return reply(open(chrome, argv[1], argv[2]));
+      case "js": return reply(js(chrome, argv[1], argv[2]));
+      default: return reply({ ok: false, error: "unknown op " + op });
+    }
+  } catch (e) {
+    return reply({ ok: false, error: String(e.message || e), number: e.errorNumber || 0 });
+  }
+
+  function reply(value) {
+    return JSON.stringify(value);
+  }
+
+  function tabs(chrome) {
+    const listed = [];
+    chrome.windows().forEach((window, index) => {
+      const active = window.activeTab.id();
+      window.tabs().forEach(tab => listed.push({
+        id: tab.id(),
+        title: tab.title(),
+        url: tab.url(),
+        window: index + 1,
+        active: tab.id() === active,
+      }));
+    });
+    return listed;
+  }
+
+  function find(chrome, id) {
+    if (!id) {
+      const windows = chrome.windows();
+      if (!windows.length) return null;
+      return windows[0].activeTab();
+    }
+    for (const window of chrome.windows()) {
+      for (const tab of window.tabs()) if (String(tab.id()) === id) return tab;
+    }
+    return null;
+  }
+
+  function open(chrome, url, id) {
+    if (id) {
+      const tab = find(chrome, id);
+      if (!tab) return { ok: false, error: "no_tab" };
+      tab.url = url;
+      return { ok: true, tab: tab.id() };
+    }
+    if (!chrome.windows().length) {
+      chrome.Window().make();
+      delay(0.5);
+    }
+    const window = chrome.windows[0];
+    window.tabs.push(chrome.Tab({ url: url }));
+    const tabs = window.tabs();
+    return { ok: true, tab: tabs[tabs.length - 1].id() };
+  }
+
+  function js(chrome, id, code) {
+    const tab = find(chrome, id);
+    if (!tab) return { ok: false, error: id ? "no_tab" : "no_window" };
+    for (let waited = 0; tab.loading() && waited < LOAD_WAIT; waited += 0.2) delay(0.2);
+    const result = tab.execute({ javascript: code });
+    return { ok: true, tab: tab.id(), result: result === undefined ? null : result };
+  }
+
+  // View > Developer > Allow JavaScript from Apple Events, through System
+  // Events; never turns it off. Works only with Chrome's menus in English.
+  function allowJavaScript() {
+    const events = Application("System Events");
+    const process = events.processes.byName("Google Chrome");
+    const item = process.menuBars[0].menuBarItems.byName("View").menus[0]
+      .menuItems.byName("Developer").menus[0]
+      .menuItems.byName("Allow JavaScript from Apple Events");
+    const mark = item.attributes.byName("AXMenuItemMarkChar").value();
+    if (!mark) item.click();
+    return { ok: true, tab: 0 };
+  }
+}

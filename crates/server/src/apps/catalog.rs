@@ -72,7 +72,7 @@ pub(super) const fn composio(
     }
 }
 
-/// Shown in this order. GitHub, Linear, Todoist and SharePoint are left out (Composio's GitHub was mistaken for gh).
+/// Shown in this order. Linear, Todoist and SharePoint are left out.
 pub(crate) const CATALOG: &[CatalogApp] = &[
     composio(
         "gmail",
@@ -202,6 +202,25 @@ pub(crate) const CATALOG: &[CatalogApp] = &[
             read_over_hints("SLACK_OPEN_DM"),
             act("SLACK_SEND_MESSAGE"),
             act("SLACK_ADD_REACTION_TO_AN_ITEM"),
+        ],
+    ),
+    composio(
+        "github",
+        "GitHub",
+        "Notifications, issues and pull requests",
+        &[
+            read("GITHUB_LIST_NOTIFICATIONS"),
+            read("GITHUB_GET_A_THREAD"),
+            read("GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS"),
+            read("GITHUB_GET_AN_ISSUE"),
+            read("GITHUB_GET_A_PULL_REQUEST"),
+            read("GITHUB_LIST_ISSUE_COMMENTS"),
+            read("GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER"),
+            act("GITHUB_MARK_A_THREAD_AS_READ"),
+            act("GITHUB_MARK_A_THREAD_AS_DONE"),
+            act("GITHUB_CREATE_AN_ISSUE"),
+            act("GITHUB_CREATE_AN_ISSUE_COMMENT"),
+            act("GITHUB_UPDATE_AN_ISSUE"),
         ],
     ),
     CatalogApp {

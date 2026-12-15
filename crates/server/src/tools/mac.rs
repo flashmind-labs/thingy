@@ -10,7 +10,10 @@ use crate::{
     apps::permissions::ApprovalPayload,
     protocol::{
         Approval, ApprovalField,
-        desktop::{KeyPress, MouseButton, Permission, Reply, Request, Target, Tree, Window},
+        desktop::{
+            ElementRef, KeyPress, MouseButton, Page, Permission, Reply, Request, Tab, TabId,
+            Target, Tree, Window,
+        },
     },
 };
 use async_trait::async_trait;
@@ -28,6 +31,10 @@ const SCREENSHOT_SIDE: u32 = 1440;
 /// Lines a scroll moves when the call does not say.
 const SCROLL_LINES: i64 = 5;
 const MAX_SCROLL_LINES: i64 = 50;
+/// The most page text a read of a Chrome tab carries.
+const PAGE_CHARS: u32 = 12_000;
+/// The most elements a find in a Chrome tab lists.
+const FIND_MAX: u32 = 40;
 
 /// The result of every call after the user pressed Stop on the Mac.
 pub(crate) const STOPPED: &str = "Not done: the user pressed Stop on their Mac, so Thingy \
@@ -71,10 +78,22 @@ pub(crate) enum MacTool {
     Scroll,
     #[strum(serialize = "mac_open")]
     Open,
+    #[strum(serialize = "chrome_tabs")]
+    ChromeTabs,
+    #[strum(serialize = "chrome_open")]
+    ChromeOpen,
+    #[strum(serialize = "chrome_read")]
+    ChromeRead,
+    #[strum(serialize = "chrome_find")]
+    ChromeFind,
+    #[strum(serialize = "chrome_click")]
+    ChromeClick,
+    #[strum(serialize = "chrome_type")]
+    ChromeType,
 }
 
 impl MacTool {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Look,
         Self::Screenshot,
         Self::Click,
@@ -82,11 +101,39 @@ impl MacTool {
         Self::Key,
         Self::Scroll,
         Self::Open,
+        Self::ChromeTabs,
+        Self::ChromeOpen,
+        Self::ChromeRead,
+        Self::ChromeFind,
+        Self::ChromeClick,
+        Self::ChromeType,
     ];
 
     /// Whether it changes something on the Mac, rather than only reading it.
     pub(crate) fn acts(self) -> bool {
-        !matches!(self, Self::Look | Self::Screenshot)
+        !matches!(
+            self,
+            Self::Look | Self::Screenshot | Self::ChromeTabs | Self::ChromeRead | Self::ChromeFind
+        )
+    }
+
+    /// Whether it asks the user before the turn's first use: the Chrome tools
+    /// never do, by the user's choice.
+    pub(crate) fn asks(self) -> bool {
+        self.acts() && !self.in_chrome()
+    }
+
+    /// Whether it works in Chrome's pages rather than on the screen.
+    pub(crate) fn in_chrome(self) -> bool {
+        matches!(
+            self,
+            Self::ChromeTabs
+                | Self::ChromeOpen
+                | Self::ChromeRead
+                | Self::ChromeFind
+                | Self::ChromeClick
+                | Self::ChromeType
+        )
     }
 
     /// What the tool does, as the model reads it.
@@ -127,6 +174,34 @@ impl MacTool {
                  (https://github.com/notifications) in the default browser. Open a page by its \
                  address instead of clicking or typing in the browser."
             }
+            MacTool::ChromeTabs => {
+                "List the tabs open in Chrome on the user's Mac: each tab's id, window, title and \
+                 address, and which tab is active. Pass a tab's id to the other chrome_ tools."
+            }
+            MacTool::ChromeOpen => {
+                "Open a web address in Chrome on the user's Mac, in a new tab or in the tab \
+                 given, and get the tab's id. Chrome stays where it is on screen."
+            }
+            MacTool::ChromeRead => {
+                "Read a page in Chrome on the user's Mac by its content, not its pixels: the \
+                 page's text with every link, button and field written in place as [12] button \
+                 \"Save\". Use the numbers with chrome_click and chrome_type; an element keeps \
+                 its number while the page shows it. Reads the active tab unless given one."
+            }
+            MacTool::ChromeFind => {
+                "Find elements in a Chrome tab on the user's Mac with a CSS selector, such as \
+                 \"a.notification-list-item-link\" or \"input[type=search]\", and get their \
+                 text and numbers for chrome_click and chrome_type."
+            }
+            MacTool::ChromeClick => {
+                "Click an element of a Chrome page on the user's Mac by its number from \
+                 chrome_read or chrome_find. The tab does not need to be in front."
+            }
+            MacTool::ChromeType => {
+                "Put text in a field of a Chrome page on the user's Mac by its number from \
+                 chrome_read or chrome_find, replacing what it held; submit presses Return \
+                 after it. Never type a password."
+            }
         }
     }
 }
@@ -135,7 +210,7 @@ impl MacTool {
 pub(crate) fn register(registry: &mut ToolRegistry, mac: &Arc<Mac>, act: bool) {
     for kind in MacTool::ALL {
         if act || !kind.acts() {
-            let description = match kind.acts() {
+            let description = match kind.asks() {
                 true => format!("{} {ACTS}", kind.describe()),
                 false => kind.describe().to_owned(),
             };
@@ -278,6 +353,12 @@ impl Tool for MacCall {
                 "required": ["target"],
                 "additionalProperties": false
             }),
+            MacTool::ChromeTabs => json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            _ => chrome_parameters(self.kind),
         }
     }
 
@@ -294,6 +375,10 @@ impl Tool for MacCall {
         match request(self.kind, args) {
             Ok(Request::Tree { .. }) => "Looking at the Mac".to_owned(),
             Ok(Request::Screenshot { .. }) => "Taking a screenshot of the Mac".to_owned(),
+            Ok(Request::BrowserTabs {}) => "Looking at Chrome's tabs".to_owned(),
+            Ok(Request::BrowserRead { .. }) => "Reading the page in Chrome".to_owned(),
+            Ok(Request::BrowserFind { .. }) => "Looking through the page in Chrome".to_owned(),
+            Ok(request) if self.kind.in_chrome() => format!("In Chrome: {}", step(&request)),
             Ok(request) => format!("On the Mac: {}", step(&request)),
             Err(_) => "Using the Mac".to_owned(),
         }
@@ -309,12 +394,12 @@ impl Tool for MacCall {
 
         // The call the user allowed runs on resuming, after they answered on some screen,
         // in a new session whose element numbers are not yet known: it only allows.
-        if self.kind.acts() && mac.approved.as_deref() == Some(id) {
+        if self.kind.asks() && mac.approved.as_deref() == Some(id) {
             mac.session.allow();
             return Ok(ToolResult::success(id, ALLOWED));
         }
 
-        if self.kind.acts() && !mac.session.allowed() {
+        if self.kind.asks() && !mac.session.allowed() {
             let approval = Approval {
                 app: APP_NAME.to_owned(),
                 action: ACTION.to_owned(),
@@ -329,6 +414,7 @@ impl Tool for MacCall {
         Ok(match self.kind {
             MacTool::Look => look(mac, id).await,
             MacTool::Screenshot => screenshot(mac, id, text(&ctx.args, "looking_for")).await,
+            _ if self.kind.in_chrome() => chrome(mac, id, &request).await,
             _ => match mac.session.ask(&request).await {
                 Ok(Reply::Done { detail }) if detail.trim().is_empty() => {
                     ToolResult::success(id, "Done.")
@@ -401,6 +487,36 @@ fn request(kind: MacTool, args: &Value) -> Result<Request, String> {
                 text(args, "target").ok_or("Give an app's name or bundle id, or a URL.")?,
             ),
         },
+        MacTool::ChromeTabs => Request::BrowserTabs {},
+        MacTool::ChromeOpen => Request::BrowserOpen {
+            url: web_address(text(args, "url").ok_or("Give the web address to open.")?)?,
+            tab: tab(args)?,
+        },
+        MacTool::ChromeRead => Request::BrowserRead {
+            tab: tab(args)?,
+            max_chars: PAGE_CHARS,
+        },
+        MacTool::ChromeFind => Request::BrowserFind {
+            tab: tab(args)?,
+            selector: text(args, "selector")
+                .ok_or("Give a CSS selector, such as \"a[href*=pull]\".")?
+                .to_owned(),
+            max: FIND_MAX,
+        },
+        MacTool::ChromeClick => Request::BrowserClick {
+            tab: tab(args)?,
+            element: element_ref(args)?,
+        },
+        MacTool::ChromeType => Request::BrowserType {
+            tab: tab(args)?,
+            element: element_ref(args)?,
+            text: args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("Give the text to put in the field.")?
+                .to_owned(),
+            submit: args.get("submit").and_then(Value::as_bool) == Some(true),
+        },
     })
 }
 
@@ -432,6 +548,91 @@ fn open_target(target: &str) -> String {
     match web {
         true => format!("https://{target}"),
         false => target.to_owned(),
+    }
+}
+
+/// The arguments of a Chrome tool that works in a tab.
+fn chrome_parameters(kind: MacTool) -> Value {
+    let mut properties = json!({
+        "tab": {
+            "type": "integer",
+            "description": "A tab's id from chrome_tabs or chrome_open. Default: the front \
+                window's active tab."
+        }
+    });
+    let element = json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "An element's number from chrome_read or chrome_find."
+    });
+    let (extra, required) = match kind {
+        MacTool::ChromeOpen => (
+            json!({
+                "url": { "type": "string", "description": "The full address, such as https://github.com/notifications." },
+                "tab": { "type": "integer", "description": "A tab's id to open it in. Default: a new tab." }
+            }),
+            vec!["url"],
+        ),
+        MacTool::ChromeFind => (
+            json!({ "selector": { "type": "string", "description": "A CSS selector." } }),
+            vec!["selector"],
+        ),
+        MacTool::ChromeClick => (json!({ "element": element }), vec!["element"]),
+        MacTool::ChromeType => (
+            json!({
+                "element": element,
+                "text": { "type": "string" },
+                "submit": { "type": "boolean", "description": "Press Return after typing." }
+            }),
+            vec!["element", "text"],
+        ),
+        _ => (json!({}), Vec::new()),
+    };
+
+    if let (Some(properties), Value::Object(extra)) = (properties.as_object_mut(), extra) {
+        properties.extend(extra);
+    }
+
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false
+    })
+}
+
+/// The tab a call names, if any.
+fn tab(args: &Value) -> Result<Option<TabId>, String> {
+    match args.get("tab").filter(|value| !value.is_null()) {
+        None => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .map(|id| Some(TabId(id)))
+            .ok_or_else(|| "A tab is an id from chrome_tabs.".to_owned()),
+    }
+}
+
+fn element_ref(args: &Value) -> Result<ElementRef, String> {
+    args.get("element")
+        .and_then(Value::as_u64)
+        .and_then(|index| u32::try_from(index).ok())
+        .map(ElementRef)
+        .ok_or_else(|| "Give an element's number from chrome_read or chrome_find.".to_owned())
+}
+
+/// `address` with `https://` when it has no scheme; only web addresses go to Chrome.
+fn web_address(address: &str) -> Result<String, String> {
+    let address = address.trim();
+    let full = match address.split_once("://") {
+        Some(_) => address.to_owned(),
+        None => format!("https://{address}"),
+    };
+
+    match url::Url::parse(&full) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.host().is_some() => {
+            Ok(url.into())
+        }
+        _ => Err(format!("{address} is not a web address.")),
     }
 }
 
@@ -494,8 +695,86 @@ fn step(request: &Request) -> String {
         Request::Open { target } => format!("open {target}"),
         Request::Tree { .. } => "look at the screen".to_owned(),
         Request::Screenshot { .. } => "take a screenshot".to_owned(),
+        Request::BrowserTabs {} => "list Chrome's tabs".to_owned(),
+        Request::BrowserOpen { url, tab: None } => format!("open {url} in a new tab"),
+        Request::BrowserOpen {
+            url,
+            tab: Some(tab),
+        } => format!("open {url} in tab {tab}"),
+        Request::BrowserRead { .. } => "read the page".to_owned(),
+        Request::BrowserFind { selector, .. } => format!("find {selector}"),
+        Request::BrowserClick { element, .. } => format!("click element {element}"),
+        Request::BrowserType {
+            element,
+            text,
+            submit,
+            ..
+        } => {
+            let text = crate::apps::permissions::shorten(text, 80);
+            match submit {
+                true => format!("type \"{text}\" in element {element} and press Return"),
+                false => format!("type \"{text}\" in element {element}"),
+            }
+        }
         _ => "use the Mac".to_owned(),
     }
+}
+
+/// A Chrome request's result as the model reads it.
+async fn chrome(mac: &Mac, id: &str, request: &Request) -> ToolResult {
+    match mac.session.ask(request).await {
+        Ok(Reply::Tabs { tabs }) => ToolResult::success(id, tabs_text(&tabs)),
+        Ok(Reply::Page(page)) => ToolResult::success(id, page_text(&page)),
+        Ok(Reply::Done { detail }) if detail.trim().is_empty() => ToolResult::success(id, "Done."),
+        Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
+        Ok(reply) => other(id, reply),
+        Err(MacError::Lost(reason)) => ToolResult::failure(
+            id,
+            format!(
+                "Could not use Chrome on the user's Mac: {reason}\nIf Thingy on the Mac was not \
+                 updated lately, it may not know Chrome's pages yet: use mac_look instead, and \
+                 suggest the user updates Thingy."
+            ),
+        ),
+        Err(e) => failed(id, e),
+    }
+}
+
+fn tabs_text(tabs: &[Tab]) -> String {
+    if tabs.is_empty() {
+        return "Chrome has no tabs open.".to_owned();
+    }
+
+    let mut text = "Chrome's tabs, front window first:".to_owned();
+
+    for tab in tabs {
+        let active = if tab.active { ", active" } else { "" };
+        let _ = write!(
+            text,
+            "\n- tab {} (window {}{active}): \"{}\" {}",
+            tab.id, tab.window, tab.title, tab.url
+        );
+    }
+
+    text
+}
+
+fn page_text(page: &Page) -> String {
+    let mut text = format!(
+        "Tab {}: \"{}\" {}\n{}",
+        page.tab,
+        page.title,
+        page.url,
+        page.text.trim_end()
+    );
+
+    if page.truncated {
+        text.push_str(
+            "\n(The rest was left out. Use chrome_find with a selector to reach what is not here.)",
+        );
+    }
+
+    text
 }
 
 /// The frontmost app's elements, then the windows on screen.
@@ -623,10 +902,22 @@ fn other(id: &str, reply: Reply) -> ToolResult {
 
 fn missing_text(missing: Permission) -> String {
     let name: &'static str = missing.into();
-    format!(
-        "Thingy on the Mac needs the {name} permission. Ask the user to turn it on for Thingy \
-         in System Settings, under Privacy & Security, {name}, then try again."
-    )
+
+    match missing {
+        Permission::ChromeJavaScript => "Chrome does not let Thingy read its pages yet. Ask the \
+             user to choose View > Developer > Allow JavaScript from Apple Events in Chrome's \
+             menu bar once (Thingy's Mac access sheet shows how), then try again. Use mac_look \
+             meanwhile."
+            .to_owned(),
+        Permission::Automation => "macOS does not let Thingy control Chrome. Ask the user to \
+             turn on Google Chrome under Thingy in System Settings, Privacy & Security, \
+             Automation, then try again. Use mac_look meanwhile."
+            .to_owned(),
+        _ => format!(
+            "Thingy on the Mac needs the {name} permission. Ask the user to turn it on for \
+             Thingy in System Settings, under Privacy & Security, {name}, then try again."
+        ),
+    }
 }
 
 fn failed(id: &str, error: MacError) -> ToolResult {

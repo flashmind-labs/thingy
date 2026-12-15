@@ -118,6 +118,14 @@ impl Hands for Session {
             Request::Open { target } => open(&target).into(),
             Request::Windows {} => windows().into(),
             Request::Permissions {} => Reply::Permissions(permissions()).into(),
+            request @ (Request::BrowserTabs {}
+            | Request::BrowserOpen { .. }
+            | Request::BrowserRead { .. }
+            | Request::BrowserFind { .. }
+            | Request::BrowserClick { .. }
+            | Request::BrowserType { .. }) => {
+                super::chrome::handle(request, &super::chrome::osascript).into()
+            }
             other => failed(format!("This Mac cannot do {other:?} yet.")).into(),
         }
     }
@@ -347,6 +355,11 @@ pub(crate) fn request(permission: Permission) {
     let pane = match permission {
         Permission::ScreenRecording => "Privacy_ScreenCapture",
         Permission::Accessibility => "Privacy_Accessibility",
+        Permission::Automation => "Privacy_Automation",
+        Permission::ChromeJavaScript => {
+            allow_chrome_javascript();
+            return;
+        }
     };
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
 
@@ -374,6 +387,26 @@ pub(crate) fn prompt(permission: Permission) {
             // SAFETY: the options dictionary maps the prompt key to a boolean.
             unsafe { AXIsProcessTrustedWithOptions(Some(prompt.as_opaque())) };
         }
+        // macOS asks for Automation itself the first time Thingy sends Chrome
+        // an Apple Event, and Chrome's switch is in Chrome.
+        Permission::Automation | Permission::ChromeJavaScript => {}
+    }
+}
+
+/// Opens Chrome and turns on its Allow JavaScript from Apple Events through
+/// its menu; when that fails, as with Chrome's menus in another language,
+/// leaves Chrome in front for the user to choose it.
+fn allow_chrome_javascript() {
+    if let Err(e) = Command::new("open").args(["-a", "Google Chrome"]).status() {
+        log::warn!("opening Chrome: {e}");
+        return;
+    }
+
+    // Chrome needs a moment to build its menus when it was not open.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+
+    if let Err(e) = super::chrome::allow_javascript(&super::chrome::osascript) {
+        log::info!("turning on Chrome's JavaScript from Apple Events: {e}");
     }
 }
 

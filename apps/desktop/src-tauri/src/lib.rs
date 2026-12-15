@@ -171,6 +171,7 @@ pub fn run() {
             desktop::commands::desktop_open_settings,
             desktop::commands::desktop_permissions,
             desktop::commands::desktop_relaunch,
+            desktop::commands::desktop_chrome,
             desktop::commands::desktop_stop,
             desktop::commands::desktop_work,
             chat::groups::close_group,

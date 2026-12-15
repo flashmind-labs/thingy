@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { type Granted, type Setup, START, offersReopen, readGranted, readPermissions, step, stepState } from "../src/center/mac-access-state.ts";
+import { type Granted, type Setup, START, offersReopen, readChrome, readChromeNeed, readGranted, readPermissions, step, stepState, watchesChrome } from "../src/center/mac-access-state.ts";
 
 const none: Granted = { Accessibility: false, ScreenRecording: false, Microphone: false };
 const all: Granted = { Accessibility: true, ScreenRecording: true, Microphone: true };
@@ -67,4 +67,30 @@ test("the microphone is the third step, and the sheet waits for it before closin
   assert.equal(stepState(opened(setup), "Microphone"), "asked");
   assert.equal(offersReopen(setup), false);
   assert.deepEqual(step(setup, { kind: "checked", granted: all }), { kind: "closed", dismissed: false });
+});
+
+test("a Chrome switch the assistant needed opens the sheet even after Not now", () => {
+  const dismissed = step(step(START, { kind: "needed", missing: ["Accessibility"] }), { kind: "dismiss" });
+  const setup = opened(step(dismissed, { kind: "chrome", state: "ChromeJavaScript" }));
+  assert.equal(setup.chrome, "ChromeJavaScript");
+  assert.equal(watchesChrome(setup.chrome), true);
+  // A check that finds Chrome ready only updates an open sheet, never opens one.
+  assert.deepEqual(step(START, { kind: "chrome", state: "Ready" }), START);
+  const ready = opened(step(setup, { kind: "chrome", state: "Ready" }));
+  assert.equal(ready.chrome, "Ready");
+  assert.equal(watchesChrome(ready.chrome), false);
+  // Chrome stays optional: the three switches alone close the sheet.
+  const needed = step(START, { kind: "needed", missing: ["ScreenRecording"] });
+  assert.equal(opened(needed).chrome, "unchecked");
+  assert.deepEqual(step(needed, { kind: "checked", granted: all }), { kind: "closed", dismissed: false });
+});
+
+test("the app's Chrome answers are read strictly", () => {
+  assert.equal(readChrome("Ready"), "Ready");
+  assert.equal(readChrome("unchecked"), null);
+  assert.equal(readChrome(3), null);
+  assert.equal(readChromeNeed(["Accessibility", "ChromeJavaScript"]), "ChromeJavaScript");
+  assert.equal(readChromeNeed(["Automation", "ChromeJavaScript"]), "Automation");
+  assert.equal(readChromeNeed(["Accessibility"]), null);
+  assert.deepEqual(readPermissions(["ChromeJavaScript", "Accessibility"]), ["Accessibility"]);
 });

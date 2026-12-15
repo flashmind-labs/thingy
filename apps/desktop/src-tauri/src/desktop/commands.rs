@@ -1,6 +1,6 @@
 //! The overlay's and the main window's commands for the desktop link.
 
-use super::{Desktop, hands, overlay::ScreenOverlay};
+use super::{Desktop, chrome::Readiness, hands, overlay::ScreenOverlay};
 use crate::voice::audio;
 use crate::{
     error::{DesktopError, Result},
@@ -74,6 +74,18 @@ pub(crate) async fn desktop_allow_microphone() -> Result<()> {
     tokio::task::spawn_blocking(audio::allow_mic)
         .await
         .map_err(|e| DesktopError::Other(e.into()))
+}
+
+/// Where Chrome stands for the setup sheet's Chrome step. It sends Chrome an
+/// Apple Event, so the first check makes macOS ask for Automation.
+#[tauri::command]
+pub(crate) async fn desktop_chrome() -> Result<Readiness> {
+    #[cfg(target_os = "macos")]
+    return tokio::task::spawn_blocking(|| super::chrome::readiness(&super::chrome::osascript))
+        .await
+        .map_err(|e| DesktopError::Other(e.into()));
+    #[cfg(not(target_os = "macos"))]
+    return Ok(Readiness::Failed);
 }
 
 /// Quits and opens Thingy again, which macOS wants before Screen Recording

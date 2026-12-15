@@ -1,5 +1,6 @@
 // The guided setup for what Thingy needs on this Mac: Accessibility, Screen Recording, then the
-// Microphone for voice, each checked off as macOS grants it. No page behind it.
+// Microphone for voice, each checked off as macOS grants it, and the optional Chrome step that
+// lets the assistant use Chrome's pages. No page behind it.
 
 export type Permission = "Accessibility" | "ScreenRecording" | "Microphone";
 
@@ -13,6 +14,11 @@ export interface Granted { Accessibility: boolean; ScreenRecording: boolean; Mic
 
 /// Nothing granted, for a sheet opened before the first check.
 export const NONE: Granted = { Accessibility: false, ScreenRecording: false, Microphone: false };
+const ALL: Granted = { Accessibility: true, ScreenRecording: true, Microphone: true };
+
+/// Where Chrome stands, as `desktop_chrome` answers, or unchecked before the sheet's first check:
+/// checking sends Chrome an Apple Event, which makes macOS ask, so only the user starts it.
+export type ChromeState = "unchecked" | "Ready" | "Automation" | "ChromeJavaScript" | "NotRunning" | "Failed";
 
 /// One step of the sheet: waiting for its Allow, waiting for the switch in System Settings
 /// after Allow, or done.
@@ -22,7 +28,7 @@ export type StepState = "todo" | "asked" | "done";
 /// it any time.
 export type Setup =
   | { kind: "closed"; dismissed: boolean }
-  | { kind: "open"; granted: Granted; asked: Permission[] };
+  | { kind: "open"; granted: Granted; asked: Permission[]; chrome: ChromeState };
 
 /// Something that changes the sheet.
 export type SetupEvent =
@@ -34,6 +40,8 @@ export type SetupEvent =
   | { kind: "checked"; granted: Granted }
   /// Allow on a step: macOS was asked and its page in System Settings opened.
   | { kind: "asked"; permission: Permission }
+  /// A check of Chrome, or the assistant finding a Chrome switch off.
+  | { kind: "chrome"; state: ChromeState }
   /// Not now, Esc or a click beside the sheet.
   | { kind: "dismiss" };
 
@@ -45,9 +53,15 @@ export function step(setup: Setup, event: SetupEvent): Setup {
     case "needed":
       if (setup.kind === "open" || setup.dismissed || !event.missing.length) return setup;
       // What is not named missing counts as granted until the sheet's first check.
-      return { kind: "open", granted: { Accessibility: !event.missing.includes("Accessibility"), ScreenRecording: !event.missing.includes("ScreenRecording"), Microphone: !event.missing.includes("Microphone") }, asked: [] };
+      return { kind: "open", granted: { Accessibility: !event.missing.includes("Accessibility"), ScreenRecording: !event.missing.includes("ScreenRecording"), Microphone: !event.missing.includes("Microphone") }, asked: [], chrome: "unchecked" };
     case "open":
-      return setup.kind === "open" ? setup : { kind: "open", granted: event.granted, asked: [] };
+      return setup.kind === "open" ? setup : { kind: "open", granted: event.granted, asked: [], chrome: "unchecked" };
+    case "chrome":
+      if (setup.kind === "open") return setup.chrome === event.state ? setup : { ...setup, chrome: event.state };
+      // The assistant needed a Chrome switch: the user asked for it just now, so a Not now from
+      // earlier does not hold. What macOS grants shows at the sheet's first check.
+      if (event.state === "Automation" || event.state === "ChromeJavaScript") return { kind: "open", granted: ALL, asked: [], chrome: event.state };
+      return setup;
     case "checked":
       if (setup.kind === "closed") return setup;
       // The last switch went on: the sheet has nothing left to ask. One opened with everything
@@ -86,6 +100,28 @@ export function readPermissions(payload: unknown): Permission[] {
   const known: Permission[] = [];
   for (const item of payload) if ((item === "Accessibility" || item === "ScreenRecording" || item === "Microphone") && !known.includes(item)) known.push(item);
   return known;
+}
+
+/// The Chrome switch `payload`, the app's list of missing permissions, names as off; null when
+/// it names none.
+export function readChromeNeed(payload: unknown): ChromeState | null {
+  if (!Array.isArray(payload)) return null;
+  if (payload.includes("Automation")) return "Automation";
+  return payload.includes("ChromeJavaScript") ? "ChromeJavaScript" : null;
+}
+
+/// `payload`, the app's answer to `desktop_chrome`; null when it is not one.
+export function readChrome(payload: unknown): ChromeState | null {
+  switch (payload) {
+    case "Ready": case "Automation": case "ChromeJavaScript": case "NotRunning": case "Failed": return payload;
+    default: return null;
+  }
+}
+
+/// Whether the open sheet keeps checking Chrome: only while it waits for a switch the user is
+/// turning on.
+export function watchesChrome(chrome: ChromeState): boolean {
+  return chrome === "Automation" || chrome === "ChromeJavaScript";
 }
 
 /// `payload`, the app's `{ accessibility, screen_recording, microphone }`, as what is granted;

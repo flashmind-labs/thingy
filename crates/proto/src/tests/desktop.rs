@@ -48,3 +48,43 @@ async fn a_frame_past_the_limit_is_refused() {
         .unwrap();
     assert!(read_frame::<Reply>(&mut b).await.is_err());
 }
+
+#[tokio::test]
+async fn browser_requests_and_their_replies_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let sent = Request::BrowserType {
+        tab: Some(TabId(41)),
+        element: ElementRef(3),
+        text: "ci".into(),
+        submit: true,
+    };
+    let page = Reply::Page(Page {
+        tab: TabId(41),
+        title: "Pulls".into(),
+        url: "https://example.com/pulls".into(),
+        text: "[3] textbox \"Filter\"".into(),
+        truncated: false,
+    });
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &page).await.unwrap();
+    write_frame(
+        &mut a,
+        &Reply::Failed {
+            reason: "off".into(),
+            missing: Some(Permission::ChromeJavaScript),
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(page));
+    assert!(matches!(
+        read_frame::<Reply>(&mut b).await.unwrap(),
+        Some(Reply::Failed {
+            missing: Some(Permission::ChromeJavaScript),
+            ..
+        })
+    ));
+}

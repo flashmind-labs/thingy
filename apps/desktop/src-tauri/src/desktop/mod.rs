@@ -3,6 +3,8 @@
 //! with the overlay that shows the work and offers Stop. Only a Mac dials;
 //! elsewhere the commands answer that nothing is running.
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod chrome;
 pub(crate) mod commands;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod escape;

@@ -17,7 +17,7 @@ use flashmind::{
         tool::{Tool, ToolContext, ToolResult},
     },
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::Arc};
 
 #[test]
@@ -38,6 +38,49 @@ fn tools_are_classified_by_app() {
     );
     assert!(call_acts("MCP_MY-NOTES_SEARCH_PAGES", &Value::Null).is_none());
     assert!(lookup("MCP_").is_none());
+    // GitHub's notifications only read; using the Mac's Chrome never asks.
+    let (app, acts) = lookup("GITHUB_LIST_NOTIFICATIONS").unwrap();
+    assert_eq!((app.as_ref(), acts), ("github", Acts::Never));
+    assert_eq!(
+        lookup("GITHUB_CREATE_AN_ISSUE_COMMENT").unwrap().1,
+        Acts::Always
+    );
+    assert_eq!(lookup("chrome_click").unwrap().1, Acts::Never);
+    assert_eq!(lookup("mac_click").unwrap().1, Acts::Always);
+}
+
+#[test]
+fn a_read_back_finds_the_record_and_not_a_person_named_like_the_owner() {
+    let call = ToolCall {
+        id: "comment".into(),
+        name: "GITHUB_CREATE_AN_ISSUE_COMMENT".into(),
+        arguments: json!({"owner": "ana", "repo": "notes", "issue_number": 7, "body": "On it"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"GITHUB_CREATE_AN_ISSUE_COMMENT"))
+        .unwrap();
+    let args = read_args(lookup, &call.arguments).remove(0);
+    assert_eq!(
+        Value::Object(args.clone()),
+        json!({"owner": "ana", "repo": "notes", "issue_number": 7})
+    );
+    let issue = json!({"number": 7, "title": "Sync breaks", "user": {"login": "ana"}});
+    let shown = record_fields(read_record_of(&issue, &args, &call), &call);
+    assert_eq!(shown[0].label, "Title");
+    assert_eq!(shown[0].value, "Sync breaks");
+
+    // A notification thread keeps its title under `subject`.
+    let thread = json!({
+        "id": "9",
+        "reason": "mention",
+        "repository": {"full_name": "ana/notes"},
+        "subject": {"title": "Release 0.4", "type": "PullRequest"}
+    });
+    let mut args = Map::new();
+    args.insert("thread_id".into(), json!(9));
+    let shown = record_fields(read_record_of(&thread, &args, &call), &call);
+    assert_eq!(shown[0].value, "Release 0.4");
 }
 
 #[test]
@@ -535,6 +578,18 @@ const CLASSES: &[(&str, Acts)] = &[
     ("SLACK_OPEN_DM", READS),
     ("SLACK_SEND_MESSAGE", WRITES),
     ("SLACK_ADD_REACTION_TO_AN_ITEM", WRITES),
+    ("GITHUB_LIST_NOTIFICATIONS", READS),
+    ("GITHUB_GET_A_THREAD", READS),
+    ("GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS", READS),
+    ("GITHUB_GET_AN_ISSUE", READS),
+    ("GITHUB_GET_A_PULL_REQUEST", READS),
+    ("GITHUB_LIST_ISSUE_COMMENTS", READS),
+    ("GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER", READS),
+    ("GITHUB_MARK_A_THREAD_AS_READ", WRITES),
+    ("GITHUB_MARK_A_THREAD_AS_DONE", WRITES),
+    ("GITHUB_CREATE_AN_ISSUE", WRITES),
+    ("GITHUB_CREATE_AN_ISSUE_COMMENT", WRITES),
+    ("GITHUB_UPDATE_AN_ISSUE", WRITES),
     ("FASTMAIL_SEARCH_EMAIL", READS),
     ("FASTMAIL_READ_EMAIL", READS),
     ("FASTMAIL_READ_THREAD", READS),

@@ -191,7 +191,7 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
     }
 
     if let Ok(kind) = tool.parse::<MacTool>() {
-        let acts = if kind.acts() {
+        let acts = if kind.asks() {
             Acts::Always
         } else {
             Acts::Never

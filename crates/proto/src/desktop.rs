@@ -105,6 +105,71 @@ pub enum Request {
     },
     /// The assistant is done with the Mac for now.
     End {},
+    /// Chrome's open tabs, answered with `Reply::Tabs`.
+    BrowserTabs {},
+    /// Opens `url` in Chrome: in `tab` when given, else in a new tab of the
+    /// front window. Answered with `Reply::Done` naming the tab.
+    BrowserOpen {
+        url: String,
+        #[serde(default)]
+        tab: Option<TabId>,
+    },
+    /// A tab's text and the elements on it that can be used, each numbered
+    /// for `ElementRef`; the front window's active tab when `tab` is not
+    /// given. Answered with `Reply::Page`.
+    BrowserRead {
+        #[serde(default)]
+        tab: Option<TabId>,
+        /// The longest text the reply carries.
+        max_chars: u32,
+    },
+    /// The elements matching the CSS `selector`, at most `max`, numbered
+    /// like `BrowserRead`'s. Answered with `Reply::Page`.
+    BrowserFind {
+        #[serde(default)]
+        tab: Option<TabId>,
+        selector: String,
+        max: u32,
+    },
+    /// Clicks an element a read or find numbered.
+    BrowserClick {
+        #[serde(default)]
+        tab: Option<TabId>,
+        element: ElementRef,
+    },
+    /// Puts `text` in a field a read or find numbered, replacing what it
+    /// held, and presses Return after it when `submit`.
+    BrowserType {
+        #[serde(default)]
+        tab: Option<TabId>,
+        element: ElementRef,
+        text: String,
+        #[serde(default)]
+        submit: bool,
+    },
+}
+
+/// A Chrome tab, by the id Chrome gives it for as long as Chrome runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TabId(pub i64);
+
+impl fmt::Display for TabId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// An element of a page, by the number a read gave it. It keeps that number
+/// on later reads for as long as the page keeps the element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ElementRef(pub u32);
+
+impl fmt::Display for ElementRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// Where a click or scroll lands.
@@ -240,6 +305,41 @@ pub enum Reply {
     },
     /// The person pressed Stop: the session is over and the app ends the stream.
     Stopped {},
+    /// Chrome's tabs, for `BrowserTabs`.
+    Tabs {
+        tabs: Vec<Tab>,
+    },
+    /// A page, for `BrowserRead` and `BrowserFind`.
+    Page(Page),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: TabId,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    /// The window's place, frontmost first, from 1.
+    pub window: u32,
+    /// Its window's active tab.
+    #[serde(default)]
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    pub tab: TabId,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    /// The page's text, one block a line, with each usable element written
+    /// in place like `[12] button "Save"`.
+    pub text: String,
+    /// Text past `max_chars`, or matches past `max`, were left out.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +409,14 @@ pub enum Permission {
     ScreenRecording,
     #[strum(serialize = "Accessibility")]
     Accessibility,
+    /// Sending Apple Events to another app, such as Chrome. Only a browser
+    /// request reports it missing.
+    #[strum(serialize = "Automation")]
+    Automation,
+    /// Chrome's View > Developer > Allow JavaScript from Apple Events. Only
+    /// a browser request reports it missing.
+    #[strum(serialize = "Allow JavaScript from Apple Events")]
+    ChromeJavaScript,
 }
 
 #[cfg(test)]

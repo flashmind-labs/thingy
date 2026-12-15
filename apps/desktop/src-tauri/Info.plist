@@ -4,6 +4,8 @@
 <dict>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Thingy reads and uses pages in Chrome when you ask the assistant to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Thingy listens in live mode, while you hold Option in the bar or after you tap it twice, so you can talk to it.</string>
 	<key>SUFeedURL</key>

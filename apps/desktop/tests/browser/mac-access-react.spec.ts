@@ -83,3 +83,29 @@ test("nothing missing shows no sheet", async ({ page }) => {
   await expect(page.getByRole("main").or(page.locator("#side")).first()).toBeVisible();
   await expect(sheet).toHaveCount(0);
 });
+
+test("the Chrome step checks Chrome only when asked and turns its switch on", async ({ page }) => {
+  const errors = pageErrors(page);
+  const sheet = await openWith(page, ["Accessibility"], { accessibility: false, screen_recording: true, microphone: true });
+  const chrome = sheet.getByRole("listitem", { name: "Chrome pages: off" });
+  await expect(chrome).toContainText("Chrome pages (optional)");
+  await page.waitForTimeout(1600);
+  expect((await called(page, "desktop_chrome")).length).toBe(0);
+
+  await page.evaluate(() => window.__navigation.respond("desktop_chrome", "ChromeJavaScript"));
+  await sheet.getByRole("button", { name: "Check Chrome pages" }).click();
+  await expect(chrome).toContainText("View > Developer > Allow JavaScript from Apple Events");
+  await sheet.getByRole("button", { name: "Turn on Chrome pages" }).click();
+  await expect.poll(async () => (await called(page, "desktop_open_settings")).map(call => call.args.permission)).toEqual(["ChromeJavaScript"]);
+
+  await page.evaluate(() => window.__navigation.respond("desktop_chrome", "Ready"));
+  await expect(sheet.getByRole("listitem", { name: "Chrome pages: on" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("the assistant finding Chrome's switch off opens the sheet at the Chrome step", async ({ page }) => {
+  const sheet = await openWith(page, [], { accessibility: true, screen_recording: true, microphone: true });
+  await expect(sheet).toHaveCount(0);
+  await page.evaluate(() => window.__navigation.emit("desktop-access", ["ChromeJavaScript"]));
+  await expect(sheet.getByRole("listitem", { name: "Chrome pages: off" })).toContainText("Allow JavaScript from Apple Events");
+});

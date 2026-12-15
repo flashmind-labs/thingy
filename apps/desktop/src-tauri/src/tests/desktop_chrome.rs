@@ -1,0 +1,171 @@
+use super::*;
+use std::cell::RefCell;
+use thingy_proto::desktop::ElementRef;
+
+/// A runner that answers `printed` and records the arguments it was given.
+fn fake(printed: &'static str) -> (RefCell<Vec<Vec<String>>>, &'static str) {
+    (RefCell::new(Vec::new()), printed)
+}
+
+fn handled(request: Request, printed: &'static str) -> (Reply, Vec<Vec<String>>) {
+    let (calls, printed) = fake(printed);
+    let run = |args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(printed.to_owned())
+    };
+    let reply = handle(request, &run);
+    (reply, calls.into_inner())
+}
+
+#[test]
+fn tabs_come_back_with_their_ids_and_windows() {
+    let (reply, calls) = handled(
+        Request::BrowserTabs {},
+        r#"{"ok":true,"tabs":[{"id":41,"title":"Inbox","url":"https://mail.example.com","window":1,"active":true}]}"#,
+    );
+    assert_eq!(calls, [["tabs"]]);
+    assert_eq!(
+        reply,
+        Reply::Tabs {
+            tabs: vec![Tab {
+                id: TabId(41),
+                title: "Inbox".to_owned(),
+                url: "https://mail.example.com".to_owned(),
+                window: 1,
+                active: true,
+            }]
+        }
+    );
+}
+
+#[test]
+fn a_read_runs_the_page_script_in_the_tab_and_reads_its_answer() {
+    let (reply, calls) = handled(
+        Request::BrowserRead {
+            tab: Some(TabId(7)),
+            max_chars: 500,
+        },
+        r#"{"ok":true,"tab":7,"result":"{\"title\":\"Pulls\",\"url\":\"https://example.com/pulls\",\"text\":\"[1] link \\\"Fix\\\"\",\"truncated\":false}"}"#,
+    );
+    assert_eq!(calls[0][0], "js");
+    assert_eq!(calls[0][1], "7");
+    assert!(calls[0][2].starts_with("// Runs in a Chrome page"));
+    assert!(calls[0][2].ends_with(r#"({"max_chars":500,"op":"read"})"#));
+    assert_eq!(
+        reply,
+        Reply::Page(Page {
+            tab: TabId(7),
+            title: "Pulls".to_owned(),
+            url: "https://example.com/pulls".to_owned(),
+            text: "[1] link \"Fix\"".to_owned(),
+            truncated: false,
+        })
+    );
+}
+
+#[test]
+fn a_click_says_what_the_page_did_and_a_gone_element_says_so() {
+    let click = Request::BrowserClick {
+        tab: None,
+        element: ElementRef(3),
+    };
+    let (reply, calls) = handled(
+        click.clone(),
+        r#"{"ok":true,"tab":7,"result":"{\"detail\":\"Clicked button \\\"Save\\\".\"}"}"#,
+    );
+    assert_eq!(calls[0][1], "");
+    assert_eq!(
+        reply,
+        Reply::Done {
+            detail: "Clicked button \"Save\".".to_owned()
+        }
+    );
+
+    let (reply, _) = handled(
+        click,
+        r#"{"ok":true,"tab":7,"result":"{\"error\":\"Element 3 is no longer on the page.\"}"}"#,
+    );
+    assert_eq!(
+        reply,
+        Reply::Failed {
+            reason: "Element 3 is no longer on the page.".to_owned(),
+            missing: None
+        }
+    );
+}
+
+#[test]
+fn missing_permissions_are_named() {
+    let read = || Request::BrowserRead {
+        tab: None,
+        max_chars: 100,
+    };
+    let (reply, _) = handled(
+        read(),
+        r#"{"ok":false,"error":"Executing JavaScript through AppleScript is turned off.","number":12}"#,
+    );
+    assert!(matches!(
+        reply,
+        Reply::Failed {
+            missing: Some(Permission::ChromeJavaScript),
+            ..
+        }
+    ));
+    let (reply, _) = handled(read(), r#"{"ok":true,"tab":7,"result":null}"#);
+    assert!(matches!(
+        reply,
+        Reply::Failed {
+            missing: Some(Permission::ChromeJavaScript),
+            ..
+        }
+    ));
+    let (reply, _) = handled(
+        read(),
+        r#"{"ok":false,"error":"Not authorized to send Apple events to Google Chrome.","number":-1743}"#,
+    );
+    assert!(matches!(
+        reply,
+        Reply::Failed {
+            missing: Some(Permission::Automation),
+            ..
+        }
+    ));
+    let (reply, _) = handled(
+        Request::BrowserTabs {},
+        r#"{"ok":false,"error":"not_running"}"#,
+    );
+    assert!(
+        matches!(reply, Reply::Failed { missing: None, ref reason } if reason.contains("not open"))
+    );
+}
+
+#[test]
+fn readiness_follows_the_probe() {
+    let ready = |printed: &'static str| readiness(&|_: &[String]| Ok(printed.to_owned()));
+    assert_eq!(
+        ready(r#"{"ok":true,"tab":1,"result":"{\"detail\":\"ready\"}"}"#),
+        Readiness::Ready
+    );
+    assert_eq!(
+        ready(r#"{"ok":false,"error":"x","number":-1743}"#),
+        Readiness::Automation
+    );
+    assert_eq!(
+        ready(r#"{"ok":false,"error":"no_window"}"#),
+        Readiness::NotRunning
+    );
+    assert_eq!(
+        readiness(&|_: &[String]| {
+            Err("osascript: execution error: Not authorized to send Apple events to Google Chrome. (-1743)".to_owned())
+        }),
+        Readiness::Automation
+    );
+}
+
+#[test]
+fn the_runner_script_goes_first_and_its_arguments_after() {
+    let args = osascript_args(&["tabs".to_owned()]);
+    assert_eq!(args[..3], ["-l", "JavaScript", "-e"]);
+    assert!(args[3].contains("function run(argv)"));
+    assert_eq!(args[4], "tabs");
+}

@@ -310,6 +310,23 @@ pub(super) const LOOKUPS: &[Lookup] = &[
         read: "ONE_DRIVE_GET_ITEM",
         args: &[("item_id", "item_id"), ("drive_id", "drive_id")],
     },
+    Lookup {
+        tools: &[
+            "GITHUB_MARK_A_THREAD_AS_READ",
+            "GITHUB_MARK_A_THREAD_AS_DONE",
+        ],
+        read: "GITHUB_GET_A_THREAD",
+        args: &[("thread_id", "thread_id")],
+    },
+    Lookup {
+        tools: &["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_UPDATE_AN_ISSUE"],
+        read: "GITHUB_GET_AN_ISSUE",
+        args: &[
+            ("owner", "owner"),
+            ("repo", "repo"),
+            ("issue_number", "issue_number"),
+        ],
+    },
 ];
 
 /// What the records of `call_id` are, from earlier results or read back with the app's tool.
@@ -348,11 +365,8 @@ pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField
         match read_record(user, lookup.read, account, args.clone()).await {
             Ok(found) => {
                 listed += 1;
-                // The record is the object holding the ID it was read by;
-                // a read that answers with the record alone is that object.
-                let id = args.values().find_map(Value::as_str).unwrap_or_default();
                 shown.extend(in_item(
-                    record_fields(find_record(&found, id).unwrap_or(&found), call),
+                    record_fields(read_record_of(&found, &args, call), call),
                     listed,
                 ));
             }
@@ -504,6 +518,53 @@ pub(super) fn notion_title(page: &Value) -> Option<String> {
 pub(super) fn parse_output(output: &str) -> Option<Value> {
     let start = output.find(['{', '['])?;
     serde_json::from_str(&output[start..]).ok()
+}
+
+/// The record a read for `args` answered with: the object holding the ID it was read by, else
+/// the answer itself when it tells the record apart, else the first object a level or two down
+/// with a title, such as a GitHub thread's `subject`.
+pub(super) fn read_record_of<'a>(
+    found: &'a Value,
+    args: &Map<String, Value>,
+    call: &ToolCall,
+) -> &'a Value {
+    let id = args
+        .iter()
+        .filter(|(key, _)| is_id(key))
+        .find_map(|(_, value)| value.as_str());
+
+    if let Some(record) = id.and_then(|id| find_record(found, id)) {
+        return record;
+    }
+
+    if !record_fields(found, call).is_empty() {
+        return found;
+    }
+
+    let mut level: Vec<&Value> = vec![found];
+
+    for _ in 0..2 {
+        level = level
+            .into_iter()
+            .flat_map(|value| match value {
+                Value::Object(map) => map.values().filter(|v| v.is_object()).collect(),
+                Value::Array(items) => items.iter().filter(|v| v.is_object()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+
+        let titled = level.iter().find(|value| {
+            record_fields(value, call)
+                .iter()
+                .any(|field| matches!(field.label.as_str(), "Title" | "Subject"))
+        });
+
+        if let Some(record) = titled {
+            return record;
+        }
+    }
+
+    found
 }
 
 /// The object in `value` that has `id` as one of its own values.

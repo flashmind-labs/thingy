@@ -29,10 +29,11 @@ pub(super) async fn lists_catalog_without_composio_key() {
             "one_drive",
             "excel",
             "slack",
+            "github",
             "fastmail"
         ]
     );
-    let (composio, fastmail) = list.split_at(9);
+    let (composio, fastmail) = list.split_at(10);
     assert!(
         composio
             .iter()
@@ -46,12 +47,12 @@ pub(super) async fn lists_catalog_without_composio_key() {
         .await
         .unwrap();
     let list = alice.apps().await.unwrap();
-    assert!(list[9].connected);
+    assert!(list[10].connected);
     User::for_test(store.clone(), "bob")
         .save_mcp_credentials("fastmail", json!({"client_id": "c"}))
         .await
         .unwrap();
-    assert!(alice.apps().await.unwrap()[9].connected);
+    assert!(alice.apps().await.unwrap()[10].connected);
 }
 
 #[tokio::test]

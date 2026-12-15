@@ -4,7 +4,9 @@ use crate::{
     agent::models::ModelChoices,
     api::peer,
     app::ServerTools,
-    protocol::desktop::{DESKTOP_ALPN, MouseButton, Permission, Target, Tree, Window},
+    protocol::desktop::{
+        DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, Target, Tree, Window,
+    },
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, STOPPED},
 };
@@ -545,4 +547,144 @@ async fn the_allowed_call_alone_never_reaches_the_mac() {
         .await
         .expect("the fake Mac ran");
     assert!(sessions.is_empty(), "{sessions:?}");
+}
+
+/// A Mac whose Chrome has one tab, on GitHub's notifications.
+fn chrome(request: &Request) -> Reply {
+    match request {
+        Request::BrowserTabs {} => Reply::Tabs {
+            tabs: vec![Tab {
+                id: TabId(41),
+                title: "Notifications".to_owned(),
+                url: "https://github.com/notifications".to_owned(),
+                window: 1,
+                active: true,
+            }],
+        },
+        Request::BrowserRead { .. } | Request::BrowserFind { .. } => Reply::Page(Page {
+            tab: TabId(41),
+            title: "Notifications".to_owned(),
+            url: "https://github.com/notifications".to_owned(),
+            text: "[3] link \"Fix the build\"\n[4] textbox \"Filter\"".to_owned(),
+            truncated: true,
+        }),
+        Request::BrowserOpen { .. } => done("Opened it in tab 42."),
+        other => willing(other),
+    }
+}
+
+#[tokio::test]
+async fn chrome_tools_read_and_act_without_asking() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), chrome);
+    let (mac, registry) = turn(connection, None);
+
+    let tabs = run(&registry, "tabs-1", "chrome_tabs", json!({})).await;
+    assert!(
+        tabs.output().contains(
+            "- tab 41 (window 1, active): \"Notifications\" https://github.com/notifications"
+        ),
+        "{}",
+        tabs.output()
+    );
+    let page = run(&registry, "read-1", "chrome_read", json!({ "tab": 41 })).await;
+    assert!(page.output().starts_with("Tab 41: \"Notifications\""));
+    assert!(page.output().contains("[3] link \"Fix the build\""));
+    assert!(page.output().contains("chrome_find"));
+
+    // The user chose that using the Mac never asks: acting in Chrome runs at once.
+    let clicked = run(
+        &registry,
+        "click-1",
+        "chrome_click",
+        json!({ "element": 3 }),
+    )
+    .await;
+    assert!(clicked.payload().is_none());
+    assert_eq!(clicked.output(), "Done.");
+    let typed = run(
+        &registry,
+        "type-1",
+        "chrome_type",
+        json!({ "element": 4, "text": "ci", "submit": true }),
+    )
+    .await;
+    assert!(typed.is_success());
+    let opened = run(
+        &registry,
+        "open-1",
+        "chrome_open",
+        json!({ "url": "github.com/pulls" }),
+    )
+    .await;
+    assert_eq!(opened.output(), "Opened it in tab 42.");
+    let refused = run(
+        &registry,
+        "open-2",
+        "chrome_open",
+        json!({ "url": "file:///etc/hosts" }),
+    )
+    .await;
+    assert!(!refused.is_success());
+    assert!(!mac.session.allowed());
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(
+        sessions[0][1..sessions[0].len() - 1],
+        [
+            Request::BrowserTabs {},
+            Request::BrowserRead {
+                tab: Some(TabId(41)),
+                max_chars: 12_000,
+            },
+            Request::BrowserClick {
+                tab: None,
+                element: ElementRef(3),
+            },
+            Request::BrowserType {
+                tab: None,
+                element: ElementRef(4),
+                text: "ci".to_owned(),
+                submit: true,
+            },
+            Request::BrowserOpen {
+                url: "https://github.com/pulls".to_owned(),
+                tab: None,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn chrome_says_how_to_turn_on_its_javascript_setting() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let _fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::BrowserRead { .. } => Reply::Failed {
+            reason: "Chrome refused the page script.".to_owned(),
+            missing: Some(Permission::ChromeJavaScript),
+        },
+        other => willing(other),
+    });
+    let (_mac, registry) = turn(connection, None);
+
+    let read = run(&registry, "read-1", "chrome_read", json!({})).await;
+    assert!(!read.is_success());
+    assert!(
+        read.output()
+            .contains("View > Developer > Allow JavaScript from Apple Events"),
+        "{}",
+        read.output()
+    );
 }
