@@ -92,3 +92,14 @@ fn starters_go_stale_after_moving_to_another_city() {
     assert!(cached.fresh(None));
     assert!(!cached.fresh(Some(&at(1.29, 103.85))));
 }
+
+#[test]
+fn a_refusal_pauses_background_passes_for_an_hour() {
+    let refusals = Refusals::new();
+    let start = Instant::now();
+    assert!(!refusals.paused(start));
+    refusals.refuse(start);
+    assert!(refusals.paused(start));
+    assert!(refusals.paused(start + REFUSED_PAUSE - Duration::from_secs(1)));
+    assert!(!refusals.paused(start + REFUSED_PAUSE));
+}

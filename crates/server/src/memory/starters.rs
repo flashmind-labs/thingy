@@ -8,12 +8,13 @@ use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use chrono_tz::Tz;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, LlmProvider, Message, ReasoningLevel, SamplingParams,
-    StreamEvent,
+    AgentLlmConfig, CompletionRequest, LlmError, LlmErrorKind, LlmProvider, Message,
+    ReasoningLevel, SamplingParams, StreamEvent,
 };
 use futures::StreamExt;
 use std::{
     fmt::Write,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -281,6 +282,8 @@ pub struct Generator<'a> {
     /// The assistant's model and provider routing; reasoning and budget are set here.
     pub llm: &'a AgentLlmConfig,
     pub user: &'a str,
+    /// Low for answers people wait on; off for background passes, where thinking used up the answer room.
+    pub reasoning: ReasoningLevel,
 }
 
 impl Generator<'_> {
@@ -307,7 +310,7 @@ impl Generator<'_> {
             // Off leaves the provider default, and reasoning models then spend
             // a small budget thinking before writing any text.
             max_tokens: Some(max_tokens),
-            reasoning: ReasoningLevel::Low,
+            reasoning: self.reasoning,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,
@@ -326,12 +329,52 @@ impl Generator<'_> {
                 Ok(StreamEvent::Finished(_)) => break,
                 Ok(_) => {}
                 // Provider errors can echo upstream bodies; only the fact is kept.
+                Err(error) if refused(&error) => {
+                    REFUSALS.refuse(Instant::now());
+                    bail!("provider refused the key or has no credit");
+                }
                 Err(_) => bail!("provider error"),
             }
         }
 
         Ok(answer)
     }
+}
+
+/// How long background passes wait after the provider refuses the key or has no credit.
+pub(crate) const REFUSED_PAUSE: Duration = Duration::from_secs(60 * 60);
+
+/// When the provider last refused, for every user: one key serves them all.
+pub(crate) static REFUSALS: Refusals = Refusals::new();
+
+/// When the provider last refused the key or credit (HTTP 401, 402, 403 or 404).
+pub(crate) struct Refusals(Mutex<Option<Instant>>);
+
+impl Refusals {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    pub(crate) fn refuse(&self, now: Instant) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+    }
+
+    /// Whether background passes should wait at `now`, until the next window after `REFUSED_PAUSE`.
+    pub(crate) fn paused(&self, now: Instant) -> bool {
+        let refused = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        refused.is_some_and(|at| now.saturating_duration_since(at) < REFUSED_PAUSE)
+    }
+}
+
+/// Whether background memory passes should not call the model now.
+pub(crate) fn background_paused() -> bool {
+    REFUSALS.paused(Instant::now())
+}
+
+fn refused(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<LlmError>()
+        .is_some_and(|error| error.kind == LlmErrorKind::Configuration)
 }
 
 /// Strips an optional Markdown code fence around a JSON answer.

@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use chrono::NaiveDate;
 use futures::{StreamExt, stream};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::mem;
 
 /// Text per extraction call.
@@ -116,7 +116,7 @@ pub(super) fn parse_notes(answer: &str) -> Result<Vec<ProfileNote>> {
     let answer = unfence(answer);
     let notes = match serde_json::from_str::<Notes>(answer) {
         Ok(notes) => notes.notes,
-        Err(error) => match complete_notes(answer) {
+        Err(error) => match complete_items::<RawNote>(answer, "notes") {
             Some(notes) if !notes.is_empty() => notes,
             _ => return Err(error).context("notes are not JSON"),
         },
@@ -131,12 +131,12 @@ pub(super) fn parse_notes(answer: &str) -> Result<Vec<ProfileNote>> {
         .collect())
 }
 
-/// The notes that arrived whole when the answer was cut off partway.
-pub(super) fn complete_notes(answer: &str) -> Option<Vec<RawNote>> {
-    let start = answer.find("\"notes\"")?;
+/// The items of the list `key` that arrived whole when the answer was cut off partway.
+pub(super) fn complete_items<T: DeserializeOwned>(answer: &str, key: &str) -> Option<Vec<T>> {
+    let start = answer.find(&format!("\"{key}\""))?;
     let mut rest = &answer[start..];
     rest = &rest[rest.find('[')? + 1..];
-    let mut notes = Vec::new();
+    let mut items = Vec::new();
 
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
@@ -145,18 +145,18 @@ pub(super) fn complete_notes(answer: &str) -> Option<Vec<RawNote>> {
             break;
         }
 
-        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<RawNote>();
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<T>();
 
         match values.next() {
-            Some(Ok(note)) => {
-                notes.push(note);
+            Some(Ok(item)) => {
+                items.push(item);
                 rest = &rest[values.byte_offset()..];
             }
             _ => break,
         }
     }
 
-    Some(notes)
+    Some(items)
 }
 
 pub(super) fn parse_day(text: &str) -> Option<NaiveDate> {

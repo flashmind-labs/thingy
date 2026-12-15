@@ -87,7 +87,7 @@ pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
 pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
-pub use profile::{ProfileNote, ProfileRead};
+pub use profile::{ProfileNote, ProfileRead, StoredNote};
 pub use runs::{CreateRun, FinishedTurn, RunStatus, SavedTurn};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,

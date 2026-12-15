@@ -129,6 +129,7 @@ async fn follow_up_evals() {
         provider: &provider,
         llm: &llm,
         user: "eval",
+        reasoning: flashmind::types::ReasoningLevel::Low,
     };
     let decision = DecisionTool::new(SecretString::from(key)).expect("Jev builds");
     let only = env::var("THINGY_EVAL").ok();

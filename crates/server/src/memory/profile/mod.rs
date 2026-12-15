@@ -12,11 +12,12 @@ pub use source::{Calendar, Source};
 use crate::{
     account::user::User,
     app::{App, Reach, UserNotice},
+    memory::starters::{Generator, background_paused},
     protocol::{MemoryRead, Notice},
-    store::MemoryRow,
+    store::{MemoryRow, ProfileRead},
 };
 use anyhow::Result;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use std::{
     collections::{HashMap, HashSet},
     fmt, mem,
@@ -28,6 +29,9 @@ mod mail;
 
 use calendar::read_calendar;
 use mail::read_mail;
+
+/// How long an unfinished read waits after it last started.
+const RETRY_AFTER: TimeDelta = TimeDelta::days(1);
 
 /// People and senders a yearly count note names.
 const TOP_COUNT: usize = 15;
@@ -101,17 +105,26 @@ pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Resul
 }
 
 async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
-    match user.profile_read(source.key()).await {
-        Ok(read) if read.finished => return,
-        Ok(_) => {}
+    let generator = app.background_generator(user.id());
+    let state = match user.profile_read(source.key()).await {
+        Ok(state) => state,
         Err(error) => {
             log::warn!("profile: unable to read state: {error:#}; user={user}");
             return;
         }
+    };
+
+    // Notes a failed condensing left wait for the next read's condensing.
+    if !due(&state, Utc::now()) || background_paused() {
+        return;
+    }
+    // Saved before any call, so a restart partway waits like a failure does.
+    if let Err(error) = user.start_profile_read(source.key()).await {
+        log::warn!("profile: unable to save state: {error:#}; user={user}");
+        return;
     }
 
     log::info!("profile: reading {source}; user={user}");
-    let generator = app.generator(user.id());
     let mut summary = Summary::default();
     let read = match source {
         Source::Mail(mailbox) => {
@@ -121,16 +134,13 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
     };
 
     if let Err(error) = read {
-        // Not finished, so the next listing of apps resumes it. What it noted
-        // so far is condensed now, or it would wait for a read that may keep
-        // stopping.
+        // Not finished, so it is tried again a day after it started. What it
+        // noted so far is condensed now, or it would wait for a read that may
+        // keep stopping.
         log::warn!("profile: read of {source} stopped: {error:#}; user={user} {summary}");
 
         if claim.release_last() {
-            match condense(generator, &user, source).await {
-                Ok(learned) => log::info!("profile: condensed; user={user} learned={learned}"),
-                Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
-            }
+            condense_left(generator, &user, source).await;
         }
 
         return;
@@ -149,6 +159,27 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
 
     match condense(generator, &user, source).await {
         Ok(learned) => notify(&user, source, &summary, learned),
+        Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
+    }
+}
+
+/// Whether a read of a source in `state` should start at `now`: never once
+/// finished, and at most once per `RETRY_AFTER` while not.
+fn due(state: &ProfileRead, now: DateTime<Utc>) -> bool {
+    if state.finished {
+        return false;
+    }
+
+    state
+        .attempted_at
+        .is_none_or(|attempted| now - attempted >= RETRY_AFTER)
+}
+
+/// Condenses the notes not condensed yet, logging the outcome.
+async fn condense_left(generator: Generator<'_>, user: &User, source: Source) {
+    match condense(generator, user, source).await {
+        Ok(0) => {}
+        Ok(learned) => log::info!("profile: condensed; user={user} learned={learned}"),
         Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
     }
 }

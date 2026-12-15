@@ -151,6 +151,7 @@ pub(super) async fn a_failed_rewrite_speaks_the_notice_made_plain() {
         provider: &stub,
         llm: &llm,
         user: "u1",
+        reasoning: ReasoningLevel::Low,
     };
     let text = spoken_text(
         &generator,

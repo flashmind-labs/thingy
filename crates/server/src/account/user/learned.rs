@@ -5,6 +5,7 @@ use crate::{
     memory::memories::{
         FILE_CONCURRENCY, FILE_QUESTION, FILING, MAX_FILED, file_question_for, languages, profile,
     },
+    memory::starters::background_paused,
     protocol::Memory,
     store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillOwner, SkillPatch, SkillRow},
 };
@@ -97,7 +98,7 @@ impl User {
 
     /// Files unfiled or stale-category memories a few at a time; returns how many.
     pub(crate) async fn file_memories(&self) -> Result<usize> {
-        if self.decision.is_none() {
+        if self.decision.is_none() || background_paused() {
             return Ok(0);
         }
 

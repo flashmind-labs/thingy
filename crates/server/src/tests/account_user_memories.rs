@@ -215,6 +215,7 @@ async fn curation_splits_a_memory_and_preserves_its_metadata() {
         provider: &answer,
         llm: &llm,
         user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Low,
     };
     alice.split_existing_memories(generator).await.unwrap();
     let rows = alice.memory_rows().await.unwrap();
@@ -315,6 +316,7 @@ async fn curation_merges_within_one_scope_and_keeps_what_it_replaced() {
         provider: &answer,
         llm: &llm,
         user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Low,
     };
     alice.curate_if_needed(generator).await;
 

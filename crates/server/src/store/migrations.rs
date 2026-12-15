@@ -447,6 +447,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "turn thoughts",
         include_str!("../../migrations/0104_turn_thoughts.sql"),
     ),
+    (
+        105,
+        "profile attempts",
+        include_str!("../../migrations/0105_profile_attempts.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

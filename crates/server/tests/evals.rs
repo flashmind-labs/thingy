@@ -691,6 +691,7 @@ async fn wake_evals() {
         provider: &judge_provider,
         llm: &judge_llm,
         user: "eval",
+        reasoning: flashmind::types::ReasoningLevel::Low,
     };
 
     let runs = join_all(cases.iter().map(|case| server.wake(case))).await;

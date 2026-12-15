@@ -1,12 +1,14 @@
 //! Condensing a source's notes into facts to remember.
 
-use super::{CONCURRENCY, DOSSIER_SYSTEM, Source, pack, parse_day, read_reference};
+use super::{
+    CONCURRENCY, DOSSIER_SYSTEM, Source, notes::complete_items, pack, parse_day, read_reference,
+};
 use crate::{
     account::user::User,
     memory::memories::clip,
     memory::starters::{Generator, unfence},
     protocol::MemorySource,
-    store::{Fact, Origin, Scope, Validity},
+    store::{Fact, Origin, Scope, StoredNote, Validity},
 };
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -19,10 +21,11 @@ pub(super) const CONDENSE_CHARS: usize = 60_000;
 
 pub(super) const MAX_FACTS: usize = 80;
 
-/// Answer room for a dossier and for the final facts.
+/// Answer room for a dossier and for the final facts; 80 facts with evidence
+/// take about 8000 tokens, and a cut-off answer keeps its whole facts.
 pub(super) const DOSSIER_TOKENS: u32 = 6000;
 
-pub(super) const FACTS_TOKENS: u32 = 12_000;
+pub(super) const FACTS_TOKENS: u32 = 16_000;
 
 pub(super) const FACTS_SYSTEM: &str = "You keep the long-term memory of a personal assistant app. You get dossiers \
 on the user built from their mail and calendar, and the memories already kept. Write the facts most worth \
@@ -60,17 +63,18 @@ pub(super) async fn condense(
     user: &User,
     source: Source,
 ) -> Result<usize> {
-    let notes = user.profile_notes().await?;
+    let stored = user.profile_notes().await?;
 
-    if notes.is_empty() {
+    if stored.is_empty() {
         return Ok(0);
     }
 
-    let mut texts: Vec<String> = notes
-        .iter()
-        .map(|note| match note.date {
+    let ids: Vec<i64> = stored.iter().map(|stored| stored.id).collect();
+    let mut texts: Vec<String> = stored
+        .into_iter()
+        .map(|StoredNote { note, .. }| match note.date {
             Some(day) => format!("{day} {}", note.text),
-            None => note.text.clone(),
+            None => note.text,
         })
         .collect();
     // Each round merges chunks of notes, then of dossiers, until one is left.
@@ -105,11 +109,11 @@ pub(super) async fn condense(
     let answer = generator
         .text_up_to(FACTS_SYSTEM, prompt, FACTS_TOKENS)
         .await?;
-    let facts: Facts = serde_json::from_str(unfence(&answer)).context("facts are not JSON")?;
+    let facts = parse_facts(&answer)?;
     let read = read_reference(source, Utc::now());
     let mut saved = 0;
 
-    for fact in facts.facts.into_iter().take(MAX_FACTS) {
+    for fact in facts.into_iter().take(MAX_FACTS) {
         let content = fact.content.trim();
 
         if content.is_empty() {
@@ -139,5 +143,20 @@ pub(super) async fn condense(
         }
     }
 
+    // Kept memories now carry what they said; the next condensing leaves them out.
+    user.condensed_profile_notes(&ids).await?;
     Ok(saved)
+}
+
+/// The facts in `answer`, or those that arrived whole when it was cut off.
+pub(super) fn parse_facts(answer: &str) -> Result<Vec<RawFact>> {
+    let answer = unfence(answer);
+
+    match serde_json::from_str::<Facts>(answer) {
+        Ok(facts) => Ok(facts.facts),
+        Err(error) => match complete_items::<RawFact>(answer, "facts") {
+            Some(facts) if !facts.is_empty() => Ok(facts),
+            _ => Err(error).context("facts are not JSON"),
+        },
+    }
 }

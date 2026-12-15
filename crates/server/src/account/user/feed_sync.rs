@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     apps::feeds::mail::Mailbox,
-    store::{AttentionItem, Feed, ProfileNote, ProfileRead},
+    store::{AttentionItem, Feed, ProfileNote, ProfileRead, StoredNote},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -41,6 +41,10 @@ impl User {
             .await
     }
 
+    pub(crate) async fn start_profile_read(&self, source: &str) -> Result<()> {
+        self.store.start_profile_read(&self.key, source).await
+    }
+
     pub(crate) async fn finish_profile_read(&self, source: &str) -> Result<()> {
         self.store.finish_profile_read(&self.key, source).await
     }
@@ -49,8 +53,12 @@ impl User {
         self.store.reset_profile_read(&self.key, source).await
     }
 
-    pub(crate) async fn profile_notes(&self) -> Result<Vec<ProfileNote>> {
+    pub(crate) async fn profile_notes(&self) -> Result<Vec<StoredNote>> {
         self.store.profile_notes(&self.key).await
+    }
+
+    pub(crate) async fn condensed_profile_notes(&self, ids: &[i64]) -> Result<()> {
+        self.store.condensed_profile_notes(&self.key, ids).await
     }
 
     /// The input schema of `tool` on MCP server `server`, once it has connected.

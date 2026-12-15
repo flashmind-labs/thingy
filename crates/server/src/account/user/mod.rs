@@ -214,7 +214,8 @@ impl User {
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while user.tick(&mut ticks).await {
-                user.curate_if_needed(app.generator(user.id())).await;
+                user.curate_if_needed(app.background_generator(user.id()))
+                    .await;
             }
         });
     }

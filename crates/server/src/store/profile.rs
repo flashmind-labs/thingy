@@ -20,12 +20,22 @@ pub struct ProfileRead {
     /// Mail before this is still to read; `None` before the first year.
     pub read_before: Option<DateTime<Utc>>,
     pub finished: bool,
+    /// When a read of it last started; `None` before the first.
+    pub attempted_at: Option<DateTime<Utc>>,
+}
+
+/// A saved note that is not condensed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredNote {
+    pub id: i64,
+    pub note: ProfileNote,
 }
 
 impl Store {
     pub(crate) async fn profile_read(&self, user: &UserKey, source: &str) -> Result<ProfileRead> {
         let row = sqlx::query(
-            "SELECT read_before, finished_at FROM profile_reads WHERE user_id=$1 AND source=$2",
+            "SELECT read_before, finished_at, attempted_at FROM profile_reads
+             WHERE user_id=$1 AND source=$2",
         )
         .bind(user.as_ref())
         .bind(source)
@@ -38,6 +48,7 @@ impl Store {
         Ok(ProfileRead {
             read_before: row.try_get("read_before")?,
             finished: finished.is_some(),
+            attempted_at: row.try_get("attempted_at")?,
         })
     }
 
@@ -75,6 +86,19 @@ impl Store {
         Ok(())
     }
 
+    /// Notes that a read of `source` starts now.
+    pub(crate) async fn start_profile_read(&self, user: &UserKey, source: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO profile_reads (user_id, source, attempted_at) VALUES ($1, $2, now())
+             ON CONFLICT (user_id, source) DO UPDATE SET attempted_at=now()",
+        )
+        .bind(user.as_ref())
+        .bind(source)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn finish_profile_read(&self, user: &UserKey, source: &str) -> Result<()> {
         sqlx::query(
             "INSERT INTO profile_reads (user_id, source, finished_at) VALUES ($1, $2, now())
@@ -105,10 +129,11 @@ impl Store {
         Ok(())
     }
 
-    /// Every note about the user, undated ones first, then oldest first.
-    pub(crate) async fn profile_notes(&self, user: &UserKey) -> Result<Vec<ProfileNote>> {
+    /// The notes about the user not condensed yet, undated ones first, then oldest first.
+    pub(crate) async fn profile_notes(&self, user: &UserKey) -> Result<Vec<StoredNote>> {
         let rows = sqlx::query(
-            "SELECT noted_on, note FROM profile_notes WHERE user_id=$1
+            "SELECT id, noted_on, note FROM profile_notes
+             WHERE user_id=$1 AND condensed_at IS NULL
              ORDER BY noted_on NULLS FIRST, id",
         )
         .bind(user.as_ref())
@@ -116,11 +141,30 @@ impl Store {
         .await?;
         rows.iter()
             .map(|row| {
-                Ok(ProfileNote {
-                    date: row.try_get("noted_on")?,
-                    text: row.try_get("note")?,
+                Ok(StoredNote {
+                    id: row.try_get("id")?,
+                    note: ProfileNote {
+                        date: row.try_get("noted_on")?,
+                        text: row.try_get("note")?,
+                    },
                 })
             })
             .collect()
     }
+
+    /// Marks the notes `ids` condensed, so the next condensing leaves them out.
+    pub(crate) async fn condensed_profile_notes(&self, user: &UserKey, ids: &[i64]) -> Result<()> {
+        sqlx::query(
+            "UPDATE profile_notes SET condensed_at=now() WHERE user_id=$1 AND id = ANY($2)",
+        )
+        .bind(user.as_ref())
+        .bind(ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+#[path = "../tests/store_profile.rs"]
+mod tests;

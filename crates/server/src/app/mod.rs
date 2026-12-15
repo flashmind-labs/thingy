@@ -420,6 +420,7 @@ impl App {
             provider: self.provider.as_ref(),
             llm,
             user,
+            reasoning: ReasoningLevel::Low,
         }
     }
 
@@ -434,6 +435,15 @@ impl App {
             provider: self.provider.as_ref(),
             llm: &self.llm,
             user,
+            reasoning: ReasoningLevel::Low,
+        }
+    }
+
+    /// [`Self::generator`] without thinking, for background memory passes nobody waits on.
+    pub fn background_generator<'a>(&'a self, user: &'a str) -> Generator<'a> {
+        Generator {
+            reasoning: ReasoningLevel::Off,
+            ..self.generator(user)
         }
     }
 }

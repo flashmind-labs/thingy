@@ -9,7 +9,7 @@ use crate::{
         crowded_scopes, curate_prompt, curate_system, curation_needs, hit, learn_prompt,
         parse_curation, parse_learn_ops, plan_curation, reading_prompt, settle,
     },
-    memory::starters::Generator,
+    memory::starters::{Generator, background_paused},
     protocol::MemorySource,
     store::{Fact, MAX_MEMORY_ROWS, MemoryRow, Origin, Scope, Scored, Superseded},
 };
@@ -495,6 +495,10 @@ impl User {
 
     /// Curates the scopes that need it, a few per call.
     pub(crate) async fn curate_if_needed(&self, generator: Generator<'_>) {
+        if background_paused() {
+            return;
+        }
+
         let read = tokio::try_join!(self.memory_rows(), self.store.curation_states(&self.key));
         let (rows, states) = match read {
             Ok(read) => read,

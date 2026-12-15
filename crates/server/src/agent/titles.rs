@@ -6,7 +6,7 @@ use crate::{
     store::{SessionRef, Store, StoredBody, StoredMessage},
 };
 use anyhow::{Result, bail};
-use flashmind::types::{AgentLlmConfig, LlmProvider};
+use flashmind::types::{AgentLlmConfig, LlmProvider, ReasoningLevel};
 use std::{sync::Arc, time::Duration};
 
 /// A session is retitled once nobody has used it for this long.
@@ -77,6 +77,7 @@ pub async fn retitle_idle(
             provider,
             llm,
             user: &session.user,
+            reasoning: ReasoningLevel::Low,
         };
 
         match retitle(store, generator, &session).await {
