@@ -145,6 +145,8 @@ test("words too long for the line show whole under it, wrapping, and the notch s
   await expect(body).toHaveText(long);
   await expect(pill).toHaveClass(/tall/);
   await expect(pill.locator(".lpleft .lptext")).toHaveCount(0);
+  // Measured, not guessed from its length.
+  expect(await pill.locator(".lpmeasure").evaluate(el => el.scrollWidth)).toBeGreaterThan(260);
   // All of it shows, over more than one line.
   expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height > 30)).toBe(true);
   await expect.poll(centred).toBe(true);

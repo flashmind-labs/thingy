@@ -140,10 +140,12 @@
 /* Tall: words too long for the line show whole under it, wrapping. Grown:
    a reply's rows under the line, then a tiny footer. */
 .lpill.tall, .lpill.grown { padding: 0 12px 8px; border-radius: 0 0 16px 16px; min-width: 380px; max-width: 480px }
-.lpbody { max-height: 300px; overflow-y: auto; scrollbar-width: none; padding: 2px 2px 0; font-size: 13px; line-height: 18px;
+.lpbody { max-height: 480px; overflow-y: auto; scrollbar-width: none; padding: 2px 2px 0; font-size: 13px; line-height: 18px;
   overflow-wrap: anywhere; animation: lp-grow .25s var(--bot-ease) both }
 .lpbody .lptext { display: block; max-width: none; white-space: normal; overflow: visible }
-.lpmeasure { position: absolute; left: 0; top: 0; visibility: hidden; white-space: pre; pointer-events: none }
+/* An unseen copy of the words on one line, for their width: none of it
+   spills out of the window. */
+.lpmeasure { position: absolute; left: 0; top: 0; width: 0; overflow: hidden; visibility: hidden; white-space: pre; pointer-events: none }
 .lpgrown { animation: lp-grow .25s var(--bot-ease) both; cursor: default }
 @keyframes lp-grow { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
 .lprows { display: grid; gap: 2px; margin-top: 6px; max-height: 220px; overflow-y: auto; scrollbar-width: none }

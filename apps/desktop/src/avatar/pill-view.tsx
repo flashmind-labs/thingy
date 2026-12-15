@@ -61,7 +61,7 @@ function useLineWidth(text: string | null): [RefObject<HTMLSpanElement | null>, 
   const line = useRef<HTMLSpanElement>(null);
   const [found, setFound] = useState<{ text: string; width: number } | null>(null);
   useLayoutEffect(() => {
-    const width = line.current?.offsetWidth;
+    const width = line.current?.scrollWidth;
     if (text !== null && width !== undefined && (found?.text !== text || found.width !== width)) setFound({ text, width });
   }, [text, found]);
   return [line, found?.text === text ? found.width : null];
