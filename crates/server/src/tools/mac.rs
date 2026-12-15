@@ -33,7 +33,7 @@ const SCREENSHOT_SIDE: u32 = 1440;
 const SCROLL_LINES: i64 = 5;
 const MAX_SCROLL_LINES: i64 = 50;
 /// The most page text a read of a Chrome tab carries.
-const PAGE_CHARS: u32 = 12_000;
+pub(crate) const PAGE_CHARS: u32 = 12_000;
 /// The most elements a find in a Chrome tab lists.
 const FIND_MAX: u32 = 40;
 
@@ -837,8 +837,8 @@ fn tree_text(tree: &Tree) -> String {
     if tree.truncated {
         let _ = write!(
             text,
-            "\n(Only the first {} elements are listed. Take a screenshot if what you need is \
-             not here.)",
+            "\n(Only the first {} elements are listed. For a web page in Chrome use \
+             chrome_read; take a screenshot only when neither lists what you need.)",
             tree.elements
         );
     }

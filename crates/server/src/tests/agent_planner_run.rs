@@ -1,10 +1,13 @@
 use super::*;
-use crate::protocol::desktop::KeyPress;
+use crate::protocol::desktop::{KeyPress, TabId};
 use flashmind::types::{CompletionStream, FinishReason, Provider};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
 
 const TREE: &str = "window \"Notes\"\n  [1] button \"New Note\"\n  [2] text field \"Search\"\n  [3] button \"Save as PDF\"\n  [4] button \"Save\"";
+
+const PAGE: &str =
+    "# Search\nQuery [1] text field \"Search\" [2] button \"Go\"\n[3] link \"Sign in\" /login";
 
 fn tree() -> Tree {
     Tree {
@@ -124,6 +127,13 @@ impl Hands for Mac {
 
         Ok(match request {
             Request::Tree { .. } => Reply::Tree(tree()),
+            Request::BrowserRead { .. } => Reply::Page(Page {
+                tab: TabId(4),
+                title: "Search".into(),
+                url: "https://example.com".into(),
+                text: PAGE.into(),
+                truncated: false,
+            }),
             _ => {
                 self.acted.notify_one();
                 Reply::Done {
@@ -245,8 +255,9 @@ async fn streams_words_as_they_are_written() {
     let outcome = run(&model, &mac, &screen, "save it").await;
 
     assert_eq!(outcome.end, End::Done);
-    assert_eq!(*screen.words.lock().unwrap(), "Opening it Saved.");
-    assert_eq!(outcome.said, "Opening it Saved.");
+    // The say line is held; the user reads only the result.
+    assert_eq!(*screen.words.lock().unwrap(), "Saved.");
+    assert_eq!(outcome.said, "Saved.");
     // "save" is the button named Save, not the longer "Save as PDF".
     assert_eq!(mac.actions(), vec![click(4)]);
 }
@@ -391,4 +402,107 @@ fn reads_list_lines_and_finds_names() {
     assert_eq!(named(TREE, "save as"), Some(3));
     assert_eq!(named(TREE, "search"), Some(2));
     assert_eq!(named(TREE, "nothing"), None);
+}
+
+#[tokio::test]
+async fn a_screenshot_never_comes_first() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["screenshot \"the save button\"\n"]),
+        Script::Fixed(vec!["click \"Save\"\ndone\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "save it").await;
+
+    assert_eq!(outcome.end, End::Done);
+    // No screenshot was asked of the Mac, and no step was shown for it.
+    assert_eq!(mac.actions(), vec![click(4)]);
+    assert_eq!(*screen.started.lock().unwrap(), vec!["click \"Save\""]);
+    assert!(model.asked()[1].last().unwrap().contains("act first"));
+}
+
+#[tokio::test]
+async fn reads_and_uses_the_page_in_chrome() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["page\n"]),
+        Script::Fixed(vec![
+            "page type \"search\" \"rust\" submit\npage click \"Sign in\"\ndone\n",
+        ]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "search rust").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(
+        mac.actions(),
+        vec![
+            Request::BrowserRead {
+                tab: None,
+                max_chars: PAGE_CHARS
+            },
+            Request::BrowserType {
+                tab: None,
+                element: ElementRef(1),
+                text: "rust".into(),
+                submit: true
+            },
+            Request::BrowserClick {
+                tab: None,
+                element: ElementRef(3)
+            },
+        ]
+    );
+    assert!(
+        model.asked()[1]
+            .last()
+            .unwrap()
+            .contains("[2] button \"Go\"")
+    );
+    assert_eq!(
+        *screen.started.lock().unwrap(),
+        vec![
+            "read the page",
+            "type \"rust\" on the page",
+            "click \"Sign in\" on the page"
+        ]
+    );
+}
+
+#[test]
+fn finds_elements_written_inside_page_lines() {
+    assert_eq!(
+        page_elements("Query [1] text field \"Search\" [2] button [x] \"Go\""),
+        vec![
+            (1, "text field".into(), "Search".into()),
+            (2, "button [x]".into(), "Go".into())
+        ]
+    );
+    assert_eq!(page_named(PAGE, "go"), Some(2));
+    assert_eq!(page_named(PAGE, "sign"), Some(3));
+}
+
+#[tokio::test]
+async fn shows_only_the_result_not_every_step_line() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "say \"Opening notes\"\nclick #1\nsay \"PRs and issues listed.\"\ndone \"Opened \u{2014} 64 notifications.\"\n",
+    ])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "open my notifications").await;
+
+    assert_eq!(outcome.said, "Opened, 64 notifications.");
+    assert_eq!(*screen.words.lock().unwrap(), "Opened, 64 notifications.");
+}
+
+#[tokio::test]
+async fn a_turn_without_done_shows_its_last_line() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "say \"Opening notes\"\nsay \"The Save button is greyed out.\"\n",
+    ])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "save it").await;
+
+    assert_eq!(outcome.said, "The Save button is greyed out.");
 }

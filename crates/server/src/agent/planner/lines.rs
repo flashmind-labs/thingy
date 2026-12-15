@@ -1,12 +1,14 @@
 //! The planner's command lines: one command a line, read as the model
-//! writes them. A line runs once its newline arrives; the words of a `say`
-//! line, and of a line that is not a command at all, go out as they come.
+//! writes them. A line runs once its newline arrives; the words of a line
+//! that is not a command go out as they come. A `say` line is held: the
+//! user reads one result, not each step's line.
 //!
 //! ```text
 //! click #12 | click "Save" [right|double]     double #12
 //! type "text" | type #12 "text"               press cmd+t
 //! scroll down [N] [#12]                       open "Safari" | open https://...
 //! look                                        find "Send"
+//! page | page click #7 | page type #7 "t" [submit]   (the page in Chrome)
 //! screenshot ["what to look for"]             wait 500
 //! say "short line"                            done ["short line"]
 //! task "a job for the full assistant"
@@ -63,6 +65,16 @@ pub(crate) enum Line {
     Look,
     /// The elements whose names hold these words, for the next pass.
     Find(String),
+    /// The page in Chrome's front tab, its elements numbered, for the next pass.
+    Page,
+    /// Clicks an element of the last page read.
+    PageClick(Spot),
+    /// Puts text in a field of the last page read, pressing Return after it when `submit`.
+    PageType {
+        at: Spot,
+        text: String,
+        submit: bool,
+    },
     /// A screenshot described, for the next pass, when the list lacks what is needed.
     Screenshot(String),
     Wait(Duration),
@@ -80,7 +92,7 @@ impl Line {
     pub(crate) fn ends_pass(&self) -> bool {
         matches!(
             self,
-            Self::Look | Self::Find(_) | Self::Screenshot(_) | Self::Open(_)
+            Self::Look | Self::Find(_) | Self::Page | Self::Screenshot(_) | Self::Open(_)
         )
     }
 }
@@ -102,6 +114,7 @@ const VERBS: &[&str] = &[
     "open_url",
     "look",
     "find",
+    "page",
     "screenshot",
     "wait",
     "sleep",
@@ -186,6 +199,7 @@ impl FromStr for Line {
 
                 Ok(Self::Find(name))
             }
+            "page" => page(rest),
             "screenshot" => Ok(Self::Screenshot(text(rest))),
             "wait" | "sleep" => {
                 let ms = rest
@@ -211,6 +225,44 @@ impl FromStr for Line {
             }
             _ => Err(format!("{verb:?} is not a command")),
         }
+    }
+}
+
+/// `page`, `page click #N` or `page type #N "text" [submit]`.
+fn page(rest: &str) -> Result<Line, String> {
+    let (verb, tail) = split_word(rest);
+
+    match verb.to_lowercase().as_str() {
+        "" | "read" => Ok(Line::Page),
+        "click" => {
+            let (at, tail) = spot(tail)?.ok_or("page click needs #N or a quoted name")?;
+
+            if !tail.trim().is_empty() {
+                return Err(format!("page click does not take {:?}", tail.trim()));
+            }
+
+            Ok(Line::PageClick(at))
+        }
+        "type" => {
+            let (at, tail) = spot(tail)?.ok_or("page type needs #N or a quoted name")?;
+            let tail = tail.trim();
+            let (text, after) = match quoted(tail) {
+                Some((text, after)) => (text, after.trim()),
+                None => return Err("page type needs the text, in quotes".to_owned()),
+            };
+            let submit = match after.to_lowercase().as_str() {
+                "" => false,
+                "submit" | "return" | "enter" => true,
+                other => return Err(format!("page type does not take {other:?}")),
+            };
+
+            if text.chars().count() > MAX_TYPE_CHARS {
+                return Err(format!("type takes at most {MAX_TYPE_CHARS} characters"));
+            }
+
+            Ok(Line::PageType { at, text, submit })
+        }
+        other => Err(format!("page does not take {other:?}")),
     }
 }
 
@@ -366,8 +418,6 @@ pub(crate) enum Piece {
 enum Kind {
     /// Too little of it came to tell.
     Unknown,
-    /// A `say` line: its words go out as they come.
-    Say,
     /// Not a command: the user reads it as it comes.
     Prose,
     /// A command, run once whole.
@@ -461,7 +511,7 @@ impl LineReader {
         }
 
         match self.kind {
-            Kind::Say | Kind::Prose => {
+            Kind::Prose => {
                 if let Some(words) = self.words(true) {
                     self.send(words, out);
                 }
@@ -481,7 +531,6 @@ impl LineReader {
     /// The words of the current line not sent yet; `whole` once the line ended.
     fn words(&self, whole: bool) -> Option<String> {
         let words = match self.kind {
-            Kind::Say => say_words(&self.line, whole),
             Kind::Prose => self.line.trim_start().to_owned(),
             _ => return None,
         };
@@ -532,47 +581,9 @@ fn kind(line: &str, whole: bool) -> Kind {
     }
 
     match verb {
-        "say" => Kind::Say,
         verb if VERBS.contains(&verb) => Kind::Command,
         _ => Kind::Prose,
     }
-}
-
-/// The words of a `say` line so far, without its quotes; `whole` once it ended.
-fn say_words(line: &str, whole: bool) -> String {
-    let cleaned = clean(line);
-    let (_, rest) = split_word(&cleaned);
-    let rest = rest.trim_start();
-
-    if whole {
-        return text(rest);
-    }
-
-    let Some(open) = rest.chars().next() else {
-        return String::new();
-    };
-
-    if !matches!(open, '"' | '\'') {
-        return rest.to_owned();
-    }
-
-    let mut out = String::new();
-    let mut chars = rest[open.len_utf8()..].chars();
-
-    while let Some(c) = chars.next() {
-        match c {
-            // An escape cut in half waits for its second character.
-            '\\' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some(other) => out.push(other),
-                None => break,
-            },
-            c if c == open => break,
-            c => out.push(c),
-        }
-    }
-
-    out
 }
 
 /// `text` without model markup: DeepSeek's call blocks and `<｜...｜>` tags.
@@ -900,6 +911,7 @@ fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
             Some(what) => format!("screenshot {}", quote(&what)),
             None => "screenshot".to_owned(),
         },
+        "page" => "page".to_owned(),
         "look" => match given("find") {
             Some(_) => format!("find {}", quote(&named(&["find"])?)),
             None => "look".to_owned(),

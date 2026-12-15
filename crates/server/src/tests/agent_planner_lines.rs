@@ -172,19 +172,16 @@ fn runs_each_line_once_its_newline_arrives() {
 }
 
 #[test]
-fn streams_the_words_of_a_say_line_as_they_come() {
+fn a_say_line_is_a_command_not_streamed_words() {
     let mut reader = LineReader::default();
 
-    assert_eq!(said(&reader.push("sa")), "");
-    assert_eq!(said(&reader.push("y \"Open")), "Open");
-    assert_eq!(said(&reader.push("ing Saf")), "ing Saf");
-    // Half an escape waits for the rest.
-    assert_eq!(said(&reader.push("ari \\")), "ari ");
-    assert_eq!(said(&reader.push("\"now\\\"\"\n")), "\"now\"");
-    // A second line of words starts with a space, and is no command.
-    let pieces = reader.push("say \"Done.\"\n");
-    assert_eq!(said(&pieces), " Done.");
-    assert!(lines(&pieces).is_empty());
+    assert_eq!(said(&reader.push("say \"Open")), "");
+    let pieces = reader.push("ing Safari \\\"now\\\"\"\n");
+    assert_eq!(said(&pieces), "");
+    assert_eq!(
+        lines(&pieces),
+        vec![Line::Say("Opening Safari \"now\"".into())]
+    );
 }
 
 #[test]
@@ -264,10 +261,11 @@ fn a_deepseek_call_block_becomes_its_command_and_is_never_shown() {
         let pieces = stream(&text, size);
         let said = said(&pieces);
         no_markup(&said);
-        assert_eq!(said, "Checking what's addressed to you first");
+        assert_eq!(said, "");
         assert_eq!(
             lines(&pieces),
             vec![
+                Line::Say("Checking what's addressed to you first".into()),
                 review_screenshot(),
                 Line::Done(Some("Nothing urgent".into())),
             ],
@@ -317,8 +315,8 @@ fn an_unknown_call_and_stray_tags_are_dropped() {
     let text = "Looking<｜end▁of▁sentence｜> now\n<｜DSML｜function_calls><｜DSML｜invoke name=\"chrome_read\"><｜DSML｜parameter name=\"tab\">3</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>\nsay \"a < b\"\n";
     let pieces = stream(text, 3);
 
-    assert_eq!(said(&pieces), "Looking now a < b");
-    assert!(lines(&pieces).is_empty());
+    assert_eq!(said(&pieces), "Looking now");
+    assert_eq!(lines(&pieces), vec![Line::Say("a < b".into())]);
 }
 
 #[test]
@@ -334,4 +332,34 @@ fn the_history_keeps_command_lines_not_markup() {
         ),
         "Done.\n"
     );
+}
+
+#[test]
+fn reads_page_lines() {
+    assert_eq!(line("page"), Line::Page);
+    assert_eq!(line("page click #7"), Line::PageClick(Spot::Element(7)));
+    assert_eq!(
+        line("page click \"Sign in\""),
+        Line::PageClick(Spot::Named("Sign in".into()))
+    );
+    assert_eq!(
+        line("page type #3 \"rust\" submit"),
+        Line::PageType {
+            at: Spot::Element(3),
+            text: "rust".into(),
+            submit: true
+        }
+    );
+    assert_eq!(
+        line("page type #3 \"rust\""),
+        Line::PageType {
+            at: Spot::Element(3),
+            text: "rust".into(),
+            submit: false
+        }
+    );
+    assert!(line("page").ends_pass());
+    assert!(!line("page click #7").ends_pass());
+    assert!("page type #3".parse::<Line>().is_err());
+    assert!("page scroll".parse::<Line>().is_err());
 }

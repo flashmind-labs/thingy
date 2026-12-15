@@ -6,8 +6,8 @@ use super::lines::{Line, LineReader, MAX_WAIT, Piece, Spot};
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
-    protocol::desktop::{MouseButton, Reply, Request, Target, Tree},
-    tools::mac::MacTool,
+    protocol::desktop::{ElementRef, MouseButton, Page, Reply, Request, Target, Tree},
+    tools::mac::{MacTool, PAGE_CHARS},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -19,7 +19,11 @@ use flashmind::{
 };
 use futures::StreamExt;
 use serde_json::{Value, json};
-use std::{fmt::Write, sync::Mutex, time::Duration};
+use std::{
+    fmt::Write,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tokio::{sync::mpsc, time::timeout};
 use uuid::Uuid;
 
@@ -142,6 +146,8 @@ pub(crate) async fn plan(
         shown: &shown,
         goal: ask.message,
         tree: None,
+        page: None,
+        acted: false,
         steps: Vec::new(),
     };
     let first = cancel
@@ -214,6 +220,9 @@ fn first_message(ask: &Ask<'_>, screen: &str) -> String {
 pub(crate) struct Shown<'a> {
     show: &'a dyn Show,
     said: Mutex<String>,
+    /// The latest `say` line, held back: the user reads one short result,
+    /// not every step's line run together.
+    held: Mutex<Option<String>>,
 }
 
 impl<'a> Shown<'a> {
@@ -221,11 +230,41 @@ impl<'a> Shown<'a> {
         Self {
             show,
             said: Mutex::new(String::new()),
+            held: Mutex::new(None),
         }
     }
 }
 
 impl Shown<'_> {
+    /// A `say` line: it replaces the one held before it.
+    fn say(&self, line: &str) {
+        let line = line.trim();
+
+        if !line.is_empty() {
+            *self
+                .held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(line.to_owned());
+        }
+    }
+
+    /// The result: `words` when given, else the last `say` line.
+    fn finish(&self, words: Option<&str>) {
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+
+        if let Some(line) = words
+            .filter(|w| !w.trim().is_empty())
+            .map(str::to_owned)
+            .or(held)
+        {
+            self.line(&line);
+        }
+    }
+
     fn words(&self, words: &str) {
         self.said
             .lock()
@@ -236,7 +275,8 @@ impl Shown<'_> {
 
     /// A line of its own, after the words before it.
     fn line(&self, line: &str) {
-        let line = line.trim();
+        let line = plain_dashes(line.trim());
+        let line = line.as_str();
 
         if line.is_empty() {
             return;
@@ -274,6 +314,10 @@ struct State<'a> {
     goal: &'a str,
     /// The element list the model saw last.
     tree: Option<Tree>,
+    /// The Chrome page the model read last, whose numbers `page` lines use.
+    page: Option<Page>,
+    /// Whether a step changed something on the Mac this turn.
+    acted: bool,
     steps: Vec<Step>,
 }
 
@@ -292,6 +336,12 @@ enum Ran {
 
 impl<'a> State<'a> {
     fn outcome(self, end: End) -> Outcome {
+        // A turn that ends without done still shows its last line; one
+        // handed on leaves the reply to the full assistant.
+        if !matches!(end, End::Task(_)) {
+            self.shown.finish(None);
+        }
+
         let said = self
             .shown
             .said
@@ -444,13 +494,11 @@ impl<'a> State<'a> {
     async fn run(&mut self, line: Line) -> Ran {
         match line {
             Line::Say(words) => {
-                self.shown.line(&words);
+                self.shown.say(&words);
                 Ran::Quiet
             }
             Line::Done(words) => {
-                if let Some(words) = words {
-                    self.shown.line(&words);
-                }
+                self.shown.finish(words.as_deref());
                 Ran::End(End::Done)
             }
             Line::Task(goal) => Ran::End(End::Task(goal)),
@@ -463,7 +511,41 @@ impl<'a> State<'a> {
                 let args = json!({ "find": words });
                 self.look(MacTool::Look, args, Some(words)).await
             }
-            Line::Screenshot(focus) => self.screenshot(focus).await,
+            Line::Screenshot(focus) => match self.screenshot_refused() {
+                Some(reason) => Ran::Failed(reason),
+                None => self.screenshot(focus).await,
+            },
+            Line::Page => self.read_page().await,
+            Line::PageClick(at) => {
+                let element = match self.resolve_on_page(&at) {
+                    Ok(element) => element,
+                    Err(reason) => return Ran::Failed(reason),
+                };
+                let request = Request::BrowserClick { tab: None, element };
+                let description = format!("click {} on the page", self.page_name_of(element));
+                let args = json!({ "element": element.0 });
+                self.act(MacTool::ChromeClick, args, description, &request)
+                    .await
+            }
+            Line::PageType { at, text, submit } => {
+                let element = match self.resolve_on_page(&at) {
+                    Ok(element) => element,
+                    Err(reason) => return Ran::Failed(reason),
+                };
+                let description = format!(
+                    "type \"{}\" on the page",
+                    crate::apps::permissions::shorten(&text, 40)
+                );
+                let args = json!({ "element": element.0, "text": text, "submit": submit });
+                let request = Request::BrowserType {
+                    tab: None,
+                    element,
+                    text,
+                    submit,
+                };
+                self.act(MacTool::ChromeType, args, description, &request)
+                    .await
+            }
             Line::Click { at, button, count } => {
                 let index = match self.resolve(&at) {
                     Ok(index) => index,
@@ -572,8 +654,16 @@ impl<'a> State<'a> {
             args: args.clone(),
             description,
         });
-        let (ran, output, success) = match self.hands.ask(request).await {
+        let started = Instant::now();
+        let reply = self.hands.ask(request).await;
+        log::info!(
+            "planner step: {} in {} ms",
+            Into::<&'static str>::into(tool),
+            started.elapsed().as_millis()
+        );
+        let (ran, output, success) = match reply {
             Ok(Reply::Done { detail }) => {
+                self.acted = true;
                 let detail = if detail.trim().is_empty() {
                     "done".to_owned()
                 } else {
@@ -691,6 +781,105 @@ impl<'a> State<'a> {
         };
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
+    }
+
+    /// Why a screenshot may not run yet: one is never a first or routine
+    /// step. It waits until something was done and the list still lacks
+    /// the target, unless the list holds nothing at all.
+    fn screenshot_refused(&self) -> Option<String> {
+        let listed = self.tree.as_ref().is_some_and(|tree| tree.elements > 0);
+
+        (listed && !self.acted).then(|| {
+            "not run: act first on the list (open the app or address, click, press a \
+             shortcut, or find a name), or write page for a web page in Chrome; take a \
+             screenshot only when the list has no usable target"
+                .to_owned()
+        })
+    }
+
+    /// Reads the page in Chrome's front tab as a step.
+    async fn read_page(&mut self) -> Ran {
+        let id = step_id();
+        let args = json!({});
+        self.shown.show.started(&Started {
+            id: id.clone(),
+            tool: MacTool::ChromeRead,
+            args: args.clone(),
+            description: "read the page".to_owned(),
+        });
+        let started = Instant::now();
+        let reply = self
+            .hands
+            .ask(&Request::BrowserRead {
+                tab: None,
+                max_chars: PAGE_CHARS,
+            })
+            .await;
+        log::info!(
+            "planner step: chrome_read in {} ms",
+            started.elapsed().as_millis()
+        );
+        let ran = match reply {
+            Ok(Reply::Page(page)) => {
+                let mut text = format!(
+                    "Page in Chrome: \"{}\" {}\n{}",
+                    page.title,
+                    page.url,
+                    page.text.trim_end()
+                );
+
+                if page.truncated {
+                    text.push_str("\n(The rest of the page was left out.)");
+                }
+
+                self.page = Some(page);
+                Ran::Saw(text)
+            }
+            Ok(reply) => Ran::Failed(failure(reply)),
+            Err(MacError::Stopped) => Ran::End(End::MacStopped),
+            // Apps released before Chrome's pages drop the request.
+            Err(MacError::Lost(reason)) => Ran::Failed(format!(
+                "Chrome's page could not be read ({reason}); use look instead"
+            )),
+        };
+        let (output, success) = match &ran {
+            Ran::Saw(text) => (text.clone(), true),
+            Ran::Failed(text) => (text.clone(), false),
+            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
+        };
+        self.record(id, MacTool::ChromeRead, args, output, success);
+        ran
+    }
+
+    /// The page element a spot names in the last page read.
+    fn resolve_on_page(&self, at: &Spot) -> Result<ElementRef, String> {
+        let Some(page) = &self.page else {
+            return Err("no page has been read; write page".to_owned());
+        };
+
+        match at {
+            Spot::Element(index) => Ok(ElementRef(*index)),
+            Spot::Named(name) => page_named(&page.text, name)
+                .map(ElementRef)
+                .ok_or_else(|| format!("no element named \"{name}\" is on the page")),
+        }
+    }
+
+    /// A page element as the user reads it: its name, else its number.
+    fn page_name_of(&self, element: ElementRef) -> String {
+        self.page
+            .as_ref()
+            .and_then(|page| {
+                page.text
+                    .lines()
+                    .flat_map(page_elements)
+                    .find(|(number, _, _)| *number == element.0)
+            })
+            .filter(|(_, _, name)| !name.is_empty())
+            .map_or_else(
+                || format!("element {element}"),
+                |(_, _, name)| format!("\"{name}\""),
+            )
     }
 
     /// Reads the frontmost app's elements, which later numbers name.
@@ -815,6 +1004,8 @@ impl<'a> Driver<'a> {
                 shown,
                 goal,
                 tree: None,
+                page: None,
+                acted: false,
                 steps: Vec::new(),
             },
         }
@@ -873,6 +1064,8 @@ impl<'a> Driver<'a> {
                 break;
             }
         }
+
+        self.state.shown.finish(None);
 
         if out.is_empty() {
             out.push_str("Done.");
@@ -936,10 +1129,40 @@ pub(crate) fn element(line: &str) -> Option<(u32, String, String)> {
 /// first, then one that starts with it, then one that holds it, the
 /// shortest name winning each.
 pub(crate) fn named(text: &str, name: &str) -> Option<u32> {
+    best_named(text.lines().filter_map(element), name)
+}
+
+/// The elements a page writes in place within a line of its text, such as
+/// `Sign in [3] link "Help" [4] button "Save"`.
+fn page_elements(line: &str) -> Vec<(u32, String, String)> {
+    let starts: Vec<usize> = line
+        .match_indices('[')
+        .map(|(at, _)| at)
+        .filter(|at| {
+            let rest = &line[at + 1..];
+            let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+            digits > 0 && rest[digits..].starts_with(']')
+        })
+        .collect();
+
+    starts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, start)| {
+            let end = starts.get(i + 1).copied().unwrap_or(line.len());
+            element(&line[*start..end])
+        })
+        .collect()
+}
+
+/// The number of the element named `name` on a page, as `named` picks it.
+fn page_named(text: &str, name: &str) -> Option<u32> {
+    best_named(text.lines().flat_map(page_elements), name)
+}
+
+fn best_named(elements: impl Iterator<Item = (u32, String, String)>, name: &str) -> Option<u32> {
     let wanted = name.trim().to_lowercase();
-    let elements: Vec<(u32, String)> = text
-        .lines()
-        .filter_map(element)
+    let elements: Vec<(u32, String)> = elements
         .map(|(number, _, name)| (number, name.to_lowercase()))
         .filter(|(_, name)| !name.is_empty())
         .collect();
@@ -969,6 +1192,13 @@ fn failure(reply: Reply) -> String {
         Reply::Failed { reason, .. } => reason,
         _ => "the Mac answered with something unexpected".to_owned(),
     }
+}
+
+/// `line` with its dashes made commas, as the user reads it.
+fn plain_dashes(line: &str) -> String {
+    line.replace(" \u{2014} ", ", ")
+        .replace(" \u{2013} ", ", ")
+        .replace('\u{2014}', ", ")
 }
 
 fn step_id() -> String {
