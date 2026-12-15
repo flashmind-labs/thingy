@@ -832,7 +832,7 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
         focused: bool_attr(&ax, "AXFocused").unwrap_or(false),
         visible: frame.is_some_and(|(_, size)| size.width > 0.0 && size.height > 0.0),
         pressable,
-        center: center.map(|center| (center.x, center.y)),
+        frame: frame.map(as_frame),
         handle: Element {
             center,
             pressable,

@@ -64,6 +64,17 @@ pub(crate) struct Frame {
     pub height: f64,
 }
 
+impl Frame {
+    /// Its centre in screen points.
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
+        (self.x..=self.x + self.width).contains(&x) && (self.y..=self.y + self.height).contains(&y)
+    }
+}
+
 /// How an element looked when read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Seen {

@@ -36,6 +36,15 @@ How to work:
 - For a web page, open its full address (open "https://github.com/notifications") rather
   than clicking through the site. When Chrome is in front, write page and use page click and
   page type on its numbers rather than look or screenshot.
+- "This" or "the" tweet, post, email, message, video or result means the one most in view:
+  the one whose elements sit nearest the middle of the screen (their @x,y), not one to search
+  for. Act on that item's own control at once, such as its "Like" check box ("2.7K Likes.
+  Like") for "like the tweet". When several are listed, pick the one nearest the middle. A
+  long list keeps what is nearest the middle of the screen and leaves out what is scrolled
+  away.
+- If page fails, as when a Chrome permission is off, work from the element list with click
+  and find instead; never search the page with cmd+f. Site shortcuts that act on a selected
+  item, such as l to like on X, need that item selected first: click its control instead.
 - If the element you need is not listed, write find "words" or look once. Write screenshot
   only when neither the list nor the page holds a usable target, such as a picture or a
   canvas.
