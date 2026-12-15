@@ -90,6 +90,11 @@ fn close_it_after_a_close_asks_instead() {
     let fresh = closing("Now close this screen.", &front);
     assert_eq!(refusal(&press("cmd+w"), &fresh), None);
     let again = Closing { closed: 1, ..fresh };
+    // "that one too" names no tab either.
+    assert_eq!(
+        refusal(&press("cmd+w"), &closing("close that one too", &front)),
+        None
+    );
     assert!(refusal(&press("cmd+w"), &again).is_some());
     // Unless they asked for several.
     let several = Closing {
