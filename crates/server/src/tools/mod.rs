@@ -27,7 +27,7 @@ mod products;
 mod progress;
 mod route;
 pub mod search;
-mod shell;
+pub(crate) mod shell;
 pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;

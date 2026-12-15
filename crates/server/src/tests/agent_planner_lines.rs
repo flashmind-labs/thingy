@@ -382,3 +382,11 @@ fn reads_look_more_and_bracketed_numbers() {
         }
     );
 }
+
+#[test]
+fn run_takes_a_shell_command_and_ends_the_pass() {
+    let run = line("run \"ls -la ~/Downloads\"");
+    assert_eq!(run, Line::Run("ls -la ~/Downloads".into()));
+    assert!(run.ends_pass());
+    assert!("run".parse::<Line>().is_err());
+}

@@ -12,7 +12,7 @@
 //! screenshot ["what to look for"]             wait 500
 //! see ["what to read"]                       (a picture of the screen)
 //! say "short line"                            done ["short line"]
-//! task "a job for the full assistant"
+//! task "a job for the full assistant"       run "shell command"
 //! ```
 //!
 //! The reader takes what models write: bullets, numbering, backticks, code
@@ -90,6 +90,8 @@ pub(crate) enum Line {
     Done(Option<String>),
     /// A job for the full assistant, with its memory and apps.
     Task(String),
+    /// A shell command on the Mac, whose output goes back to the model.
+    Run(String),
 }
 
 impl Line {
@@ -107,6 +109,7 @@ impl Line {
                 | Self::Screenshot(_)
                 | Self::See(_)
                 | Self::Open(_)
+                | Self::Run(_)
         )
     }
 }
@@ -137,6 +140,7 @@ const VERBS: &[&str] = &[
     "done",
     "finish",
     "task",
+    "run",
 ];
 
 impl FromStr for Line {
@@ -244,6 +248,15 @@ impl FromStr for Line {
                 }
 
                 Ok(Self::Task(goal))
+            }
+            "run" => {
+                let command = text(rest);
+
+                if command.is_empty() {
+                    return Err("run needs the command, in quotes".to_owned());
+                }
+
+                Ok(Self::Run(command))
             }
             _ => Err(format!("{verb:?} is not a command")),
         }
@@ -1020,6 +1033,7 @@ fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
             "task {}",
             quote(&named(&["job", "task", "goal", "request", "text"])?)
         ),
+        "run" => format!("run {}", quote(&named(&["command", "cmd", "text"])?)),
         _ => return None,
     };
     Some(line)

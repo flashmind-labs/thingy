@@ -21,6 +21,9 @@ see "what to read"          a picture of the screen as it is then, given to you 
 wait MS                     at most 5000
 say "short line"            a line shown only if the turn ends without done
 done ["short line"]         the request is done
+run "command"               runs a shell command on the Mac (zsh, no input, at most 45 s), its
+                            output given to you next; use it for anything a terminal does, and
+                            never type commands into Terminal
 task "the job"              hands the request to the full assistant, with the user's memory,
                             mail, calendar and other connected apps
 

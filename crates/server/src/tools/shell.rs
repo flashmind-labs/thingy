@@ -99,7 +99,7 @@ impl Call {
 }
 
 /// What the model reads of a finished command.
-fn report(run: &CommandRun) -> String {
+pub(crate) fn report(run: &CommandRun) -> String {
     let ended = match (run.timed_out, run.exit_code) {
         (true, _) => "It ran out of time and was stopped.".to_owned(),
         (false, Some(code)) => format!("Exit code {code}."),

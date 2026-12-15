@@ -38,6 +38,8 @@ use uuid::Uuid;
 
 /// The planner's instructions.
 const PROMPT: &str = include_str!("../../../prompts/live-planner.md");
+/// How long a live command may run: within the Mac session's reply wait.
+const COMMAND_SECS: u64 = 45;
 /// Replies the model writes before the turn gives up.
 const MAX_PASSES: usize = 8;
 /// The longest one reply may be.
@@ -751,6 +753,7 @@ impl<'a> State<'a> {
                 Ran::End(End::Done)
             }
             Line::Task(goal) => Ran::End(End::Task(goal)),
+            Line::Run(command) => self.run_command(command).await,
             Line::Wait(wait) => {
                 let _ = self
                     .cancel
@@ -1570,6 +1573,28 @@ impl<'a> State<'a> {
         };
         self.record(id, MacTool::ChromeRead, args, output, success);
         ran
+    }
+
+    /// Runs a shell command on the Mac, without asking (`tools::shell`), and
+    /// gives the model how it ended.
+    async fn run_command(&mut self, command: String) -> Ran {
+        let request = Request::RunCommand {
+            command,
+            cwd: None,
+            timeout_secs: COMMAND_SECS,
+        };
+        self.acted = true;
+
+        match self.hands.ask(&request).await {
+            Ok(Reply::Ran(run)) => Ran::Saw(crate::tools::shell::report(&run)),
+            Ok(reply) => Ran::Failed(failure(reply)),
+            Err(MacError::Stopped) => Ran::End(End::MacStopped),
+            // Apps released before commands drop the request.
+            Err(MacError::Lost(reason)) => Ran::Failed(format!(
+                "the command did not run ({reason}); Thingy on the Mac may need an update. \
+                 Never type it into Terminal instead"
+            )),
+        }
     }
 
     /// The page element a spot names in the last page read.
