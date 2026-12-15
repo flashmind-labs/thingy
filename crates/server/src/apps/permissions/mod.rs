@@ -9,7 +9,7 @@ pub(crate) use guard::{
     ApprovalPayload, Check, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, check,
     close_open_calls, guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
 };
-pub(crate) use records::{describe_call, field_label, is_id, read_back, shorten};
+pub(crate) use records::{append_fields, describe_call, field_label, is_id, read_back, shorten};
 use records::{fields, moves_mail, parse_output, records, warning};
 
 use crate::{

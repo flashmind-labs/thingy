@@ -1,8 +1,8 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Approved, MAC_RULE, Rules, ToolApp, ToolSlug, action_name, approval_for, call_fields, lookup,
-    lookup_in, records, row, went_through,
+    Approved, MAC_RULE, Rules, ToolApp, ToolSlug, action_name, append_fields, approval_for,
+    call_fields, lookup, lookup_in, records, row, went_through,
 };
 use crate::{
     account::user::User,
@@ -233,7 +233,7 @@ pub(crate) fn waiting_approval(
         }
         _ => {
             let mut fields = call_fields(&app, &call.name, &call.arguments);
-            fields.extend(records(&call, conversation));
+            append_fields(&mut fields, records(&call, conversation));
             fields
         }
     };

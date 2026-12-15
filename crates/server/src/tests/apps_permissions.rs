@@ -1221,6 +1221,12 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
             ("And", "38 more"),
         ]
     );
+    // Each email is its own item; the counts and labels are the card's.
+    let items: Vec<_> = approval.fields.iter().map(|f| f.item).collect();
+    assert_eq!(
+        items,
+        [None, None, None, Some(1), Some(1), Some(2), Some(2), None]
+    );
     // No bare ID reaches the card.
     assert!(shown.iter().all(|(_, value)| !value.contains("m17")));
     // Fastmail's delete counts the same way.
@@ -1297,4 +1303,61 @@ fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
             ("First step", "click element 3")
         ]
     );
+}
+
+#[test]
+fn a_list_of_objects_shows_its_count_and_each_as_an_item() {
+    let args = json!({
+        "folder": "Receipts",
+        "messages": [
+            {"id": "e1", "to": "sam@example.com", "subject": "Your order", "priority": 2},
+            {"id": "e2", "subject": "Trip booked", "from": "travel@example.com"},
+            {"id": "e3"},
+        ],
+    });
+    let shown: Vec<_> = fields(&args)
+        .into_iter()
+        .map(|f| (f.label, f.value, f.item))
+        .collect();
+    let field =
+        |label: &str, value: &str, item: Option<u32>| (label.to_owned(), value.to_owned(), item);
+    assert_eq!(
+        shown,
+        [
+            field("Folder", "Receipts", None),
+            field("Messages", "3", None),
+            field("Subject", "Your order", Some(1)),
+            field("Priority", "2", Some(1)),
+            field("To", "sam@example.com", Some(1)),
+            field("Subject", "Trip booked", Some(2)),
+            field("From", "travel@example.com", Some(2)),
+        ]
+    );
+    // Recipients stay one line.
+    let to = fields(&json!({"to": [{"name": "Sam", "email": "sam@example.com"}]}));
+    assert_eq!(to.len(), 1);
+    assert_eq!(
+        (to[0].value.as_str(), to[0].item),
+        ("Sam <sam@example.com>", None)
+    );
+}
+
+#[test]
+fn appended_items_follow_the_cards_own() {
+    let field = |label: &str, item: Option<u32>| ApprovalField {
+        label: label.to_owned(),
+        value: "text".to_owned(),
+        item,
+    };
+    let mut card = vec![field("Folder", None), field("Subject", Some(1))];
+    append_fields(
+        &mut card,
+        vec![
+            field("Subject", Some(1)),
+            field("Subject", Some(2)),
+            field("And", None),
+        ],
+    );
+    let items: Vec<_> = card.iter().map(|f| f.item).collect();
+    assert_eq!(items, [None, Some(1), Some(2), Some(3), None]);
 }

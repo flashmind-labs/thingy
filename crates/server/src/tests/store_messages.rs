@@ -81,3 +81,79 @@ async fn tool_steps_keep_what_they_showed() {
         .collect();
     assert_eq!(described, ["Recalling memories", ""]);
 }
+
+#[tokio::test]
+async fn approval_steps_keep_which_item_each_field_describes() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let chat = test_chat("s1");
+    let CreateRun::Created(run) = store
+        .create_run(&alice, chat, "req-1", "File these")
+        .await
+        .unwrap()
+    else {
+        panic!("the run was not created");
+    };
+    let field = |label: &str, value: &str, item: Option<u32>| ApprovalField {
+        label: label.to_owned(),
+        value: value.to_owned(),
+        item,
+    };
+    let fields = vec![
+        field("Folder", "Receipts", None),
+        field("Subject", "Your order", Some(1)),
+        field("From", "shop@example.com", Some(1)),
+        field("Subject", "Trip booked", Some(2)),
+        field("And", "3 more", None),
+    ];
+    let steps = [
+        Step {
+            sent_at: Utc::now(),
+            body: StepBody::User {
+                content: "File these".to_owned(),
+                turn: TurnRecord::default(),
+            },
+        },
+        Step {
+            sent_at: Utc::now(),
+            body: StepBody::Approval {
+                query_id: "q1".to_owned(),
+                approval: Approval {
+                    app: "Fastmail".to_owned(),
+                    action: "update email".to_owned(),
+                    fields: fields.clone(),
+                },
+            },
+        },
+    ];
+    let mut context = Conversation::new();
+    context.add(ConversationEntry::user("File these"));
+    store
+        .finish(
+            &alice,
+            &run,
+            Some(FinishedTurn {
+                context: &context,
+                prompt_tokens: Some(0),
+                steps: &steps,
+                stands_alone: false,
+                carried: TurnRecord::default(),
+            }),
+            RunStatus::Completed,
+        )
+        .await
+        .unwrap();
+
+    let stored: Vec<Vec<ApprovalField>> = store
+        .chat_messages(chat)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|message| match message.body {
+            StoredBody::Approval { approval, .. } => Some(approval.fields),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stored, [fields]);
+}

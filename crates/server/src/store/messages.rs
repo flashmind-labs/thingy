@@ -431,19 +431,31 @@ pub(super) async fn insert_steps(
                 .bind(&approval.action)
                 .execute(&mut *tx)
                 .await?;
-                let (labels, values): (Vec<&str>, Vec<&str>) = approval
+                let labels: Vec<&str> = approval
                     .fields
                     .iter()
-                    .map(|field| (field.label.as_str(), field.value.as_str()))
-                    .unzip();
+                    .map(|field| field.label.as_str())
+                    .collect();
+                let values: Vec<&str> = approval
+                    .fields
+                    .iter()
+                    .map(|field| field.value.as_str())
+                    .collect();
+                let items: Vec<Option<i32>> = approval
+                    .fields
+                    .iter()
+                    .map(|field| field.item.and_then(|item| i32::try_from(item).ok()))
+                    .collect();
                 sqlx::query(
-                    "INSERT INTO approval_fields (message_id, position, label, value)
-                     SELECT $1, n - 1, label, value
-                     FROM unnest($2::text[], $3::text[]) WITH ORDINALITY f (label, value, n)",
+                    "INSERT INTO approval_fields (message_id, position, label, value, item)
+                     SELECT $1, n - 1, label, value, item
+                     FROM unnest($2::text[], $3::text[], $4::int[])
+                         WITH ORDINALITY f (label, value, item, n)",
                 )
                 .bind(id)
                 .bind(&labels)
                 .bind(&values)
+                .bind(&items)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -610,7 +622,7 @@ impl Store {
             .any(|m| matches!(m.body, StoredBody::Approval { .. }))
         {
             let rows = sqlx::query(
-                "SELECT message_id, label, value FROM approval_fields
+                "SELECT message_id, label, value, item FROM approval_fields
                  WHERE message_id = ANY($1) ORDER BY message_id, position",
             )
             .bind(&ids)
@@ -624,6 +636,9 @@ impl Store {
                     .push(ApprovalField {
                         label: row.try_get(1)?,
                         value: row.try_get(2)?,
+                        item: row
+                            .try_get::<Option<i32>, _>(3)?
+                            .and_then(|item| u32::try_from(item).ok()),
                     });
             }
         }

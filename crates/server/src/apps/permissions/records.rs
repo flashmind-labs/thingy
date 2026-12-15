@@ -73,6 +73,7 @@ pub(super) fn warning(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Ap
     risk(app, tool, args).map(|risk| ApprovalField {
         label: "Warning".to_owned(),
         value: risk.to_string(),
+        item: None,
     })
 }
 
@@ -176,10 +177,32 @@ pub(super) fn records(call: &ToolCall, conversation: &Conversation) -> Vec<Appro
         .collect();
     let mut shown: Vec<ApprovalField> = found
         .iter()
-        .flat_map(|record| record_fields(record, call))
+        .zip(1..)
+        .flat_map(|(record, item)| in_item(record_fields(record, call), item))
         .collect();
     shown.extend(rest(&call.arguments, found.len()));
     shown
+}
+
+/// `fields` as the fields of the card's `item`th item.
+fn in_item(fields: Vec<ApprovalField>, item: u32) -> impl Iterator<Item = ApprovalField> {
+    fields.into_iter().map(move |field| ApprovalField {
+        item: Some(item),
+        ..field
+    })
+}
+
+/// Adds `more` to a card's `fields`, numbering its items after the ones the card has.
+pub(crate) fn append_fields(fields: &mut Vec<ApprovalField>, more: Vec<ApprovalField>) {
+    let after = fields
+        .iter()
+        .filter_map(|field| field.item)
+        .max()
+        .unwrap_or(0);
+    fields.extend(more.into_iter().map(|field| ApprovalField {
+        item: field.item.map(|item| item.saturating_add(after)),
+        ..field
+    }));
 }
 
 /// "37 more" after the records a batch names, when the card lists only `listed` of them.
@@ -194,6 +217,7 @@ fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
     (listed > 0 && named > listed).then(|| ApprovalField {
         label: "And".to_owned(),
         value: format!("{} more", named - listed),
+        item: None,
     })
 }
 
@@ -313,7 +337,7 @@ pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField
     // A Fastmail call reads back from the account it acts in.
     let account = call.arguments.get("account").and_then(Value::as_str);
     let mut shown = Vec::new();
-    let mut listed = 0;
+    let mut listed: u32 = 0;
 
     for args in read_args(lookup, &call.arguments) {
         match read_record(user, lookup.read, account, args.clone()).await {
@@ -322,16 +346,16 @@ pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField
                 // The record is the object holding the ID it was read by;
                 // a read that answers with the record alone is that object.
                 let id = args.values().find_map(Value::as_str).unwrap_or_default();
-                shown.extend(record_fields(
-                    find_record(&found, id).unwrap_or(&found),
-                    call,
+                shown.extend(in_item(
+                    record_fields(find_record(&found, id).unwrap_or(&found), call),
+                    listed,
                 ));
             }
             Err(error) => log::debug!("approval: unable to read {}: {error:#}", lookup.read),
         }
     }
 
-    shown.extend(rest(&call.arguments, listed));
+    shown.extend(rest(&call.arguments, listed as usize));
     shown
 }
 
@@ -435,6 +459,7 @@ pub(super) fn record_fields(record: &Value, call: &ToolCall) -> Vec<ApprovalFiel
             labels.insert(label).then(|| ApprovalField {
                 label: label.to_owned(),
                 value: value.chars().take(MAX_VALUE_CHARS).collect(),
+                item: None,
             })
         })
         .collect();
@@ -446,6 +471,7 @@ pub(super) fn record_fields(record: &Value, call: &ToolCall) -> Vec<ApprovalFiel
             ApprovalField {
                 label: "Title".to_owned(),
                 value: title.chars().take(MAX_VALUE_CHARS).collect(),
+                item: None,
             },
         );
     }
@@ -510,13 +536,21 @@ pub(super) fn record_value(record: &Value, key: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// The call's arguments as the user reads them.
+/// The call's arguments as the user reads them. A list of objects, such as
+/// the emails a batch sends, shows how many it has and each as an item.
 pub(super) fn fields(args: &Value) -> Vec<ApprovalField> {
     let Value::Object(args) = args else {
         return Vec::new();
     };
+    let mut items: u32 = 0;
     args.iter()
         .filter_map(|(key, value)| {
+            if let Value::Array(objects) = value
+                && is_item_list(objects)
+            {
+                return Some(listed_items(key, objects, &mut items));
+            }
+
             let value = match value {
                 // A list of IDs means nothing to the user, but how many it
                 // names does, as when a batch trashes hundreds of emails.
@@ -541,12 +575,88 @@ pub(super) fn fields(args: &Value) -> Vec<ApprovalField> {
                 return None;
             }
 
-            Some(ApprovalField {
+            Some(vec![ApprovalField {
                 label: field_label(key),
                 value: shorten(&value, MAX_VALUE_CHARS),
-            })
+                item: None,
+            }])
         })
         .take(MAX_FIELDS)
+        .flatten()
+        .collect()
+}
+
+/// Most fields an item of a listed argument shows.
+const MAX_ITEM_FIELDS: usize = 3;
+
+/// Whether an argument is a list of objects to show one by one, rather than recipients.
+fn is_item_list(values: &[Value]) -> bool {
+    !values.is_empty()
+        && values.iter().all(Value::is_object)
+        && !values.iter().all(|value| address(value).is_some())
+}
+
+/// A list argument as its count, then each object as an item numbered after `items`.
+fn listed_items(key: &str, objects: &[Value], items: &mut u32) -> Vec<ApprovalField> {
+    let mut shown = vec![ApprovalField {
+        label: field_label(key),
+        value: objects.len().to_string(),
+        item: None,
+    }];
+
+    for object in objects.iter().take(MAX_RECORDS) {
+        let described = item_fields(object);
+
+        if described.is_empty() {
+            continue;
+        }
+
+        *items += 1;
+        shown.extend(in_item(described, *items));
+    }
+
+    shown
+}
+
+/// The few fields that tell one object of a list from the others: the names
+/// records use first, such as subject then sender, then its other text.
+fn item_fields(object: &Value) -> Vec<ApprovalField> {
+    let Value::Object(map) = object else {
+        return Vec::new();
+    };
+    let mut labels = HashSet::new();
+    let known = RECORD_KEYS.iter().filter_map(|(key, label)| {
+        let value = record_value(object, key)?;
+        labels.insert(*label).then(|| ((*label).to_owned(), value))
+    });
+    let known: Vec<(String, String)> = known.collect();
+    let named: HashSet<String> = RECORD_KEYS
+        .iter()
+        .map(|(key, _)| key.to_ascii_lowercase())
+        .collect();
+    let other = map.iter().filter_map(|(key, value)| {
+        if is_id(key) || named.contains(&key.to_ascii_lowercase()) {
+            return None;
+        }
+
+        let text = match value {
+            Value::String(text) => text.trim().to_owned(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(flag) => flag.to_string(),
+            _ => address(value)?,
+        };
+        (!text.is_empty()).then(|| (field_label(key), text))
+    });
+
+    known
+        .into_iter()
+        .chain(other)
+        .take(MAX_ITEM_FIELDS)
+        .map(|(label, value)| ApprovalField {
+            label,
+            value: shorten(&value, MAX_VALUE_CHARS),
+            item: None,
+        })
         .collect()
 }
 

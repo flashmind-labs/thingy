@@ -252,10 +252,12 @@ pub(super) async fn card(
         ApprovalField {
             label: "Routine".to_owned(),
             value: permissions::shorten(&routine, 200),
+            item: None,
         },
         ApprovalField {
             label: "Allows".to_owned(),
             value: format!("{calls} each time it runs, without asking"),
+            item: None,
         },
         ApprovalField {
             label: "To".to_owned(),
@@ -268,6 +270,7 @@ pub(super) async fn card(
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            item: None,
         },
     ];
 
@@ -283,11 +286,13 @@ pub(super) async fn card(
                         .trim_end_matches("Id")
                         .to_lowercase()
                 ),
+                item: None,
             }
         } else {
             ApprovalField {
                 label,
                 value: value.clone(),
+                item: None,
             }
         });
     }
@@ -304,12 +309,13 @@ pub(super) async fn card(
                     .collect(),
             ),
         };
-        fields.extend(permissions::read_back(user, &named).await);
+        permissions::append_fields(&mut fields, permissions::read_back(user, &named).await);
     }
 
     fields.push(ApprovalField {
         label: "Ends".to_owned(),
         value: format!("When the routine ends, or in {}", span(about.hours)),
+        item: None,
     });
     Approval {
         app,

@@ -237,6 +237,12 @@ ffi_structs! {
     pub struct ApprovalField {
         pub label: String,
         pub value: String,
+        /// Which of the items the action is on this field describes, from 1,
+        /// such as one of several emails it moves; `None` for the card as a
+        /// whole. Defaults so a card from before items still decodes, and an
+        /// app from before them shows every field in one list.
+        #[serde(default)]
+        pub item: Option<u32>,
     }
 
     /// An approval a run is waiting on, carried by a `Notice` so the phone can

@@ -155,6 +155,7 @@ pub(crate) fn approval_fields(goal: &str, tool: &str, args: &Value) -> Vec<Appro
         fields.push(ApprovalField {
             label: "For".to_owned(),
             value: goal.to_owned(),
+            item: None,
         });
     }
 
@@ -164,6 +165,7 @@ pub(crate) fn approval_fields(goal: &str, tool: &str, args: &Value) -> Vec<Appro
         fields.push(ApprovalField {
             label: "First step".to_owned(),
             value: step(&request),
+            item: None,
         });
     }
 

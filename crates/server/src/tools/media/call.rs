@@ -183,6 +183,7 @@ pub(crate) fn approval_fields(kind: MediaKind, args: &Value) -> Vec<ApprovalFiel
     let field = |label: &str, value: &str| ApprovalField {
         label: label.to_owned(),
         value: shorten(value, MAX_SHOWN),
+        item: None,
     };
     let mut fields = Vec::new();
     if let Some(prompt) = text(args, "prompt") {
