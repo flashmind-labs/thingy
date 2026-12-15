@@ -16,7 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use thingy_proto::desktop::{Noticed, Push, ScreenUpdate, write_frame};
+use thingy_proto::desktop::{Held, Noticed, Push, ScreenUpdate, write_frame};
 use tokio::sync::watch;
 
 /// The shortest time between two looks, so at most four a second.
@@ -35,14 +35,19 @@ const PIXEL_STEP: u8 = 6;
 const RETRY_PAUSE: Duration = Duration::from_secs(2);
 
 /// Pushes the screen on `connection` whenever `live` is on, until the
-/// connection closes. Never returns otherwise.
-pub(crate) async fn push(connection: &Connection, mut live: watch::Receiver<bool>) {
+/// connection closes, with what `held` says holds the next action. Never
+/// returns otherwise.
+pub(crate) async fn push(
+    connection: &Connection,
+    mut live: watch::Receiver<bool>,
+    held: watch::Receiver<Option<Held>>,
+) {
     loop {
         if live.wait_for(|on| *on).await.is_err() {
             return std::future::pending().await;
         }
 
-        match push_while_live(connection, &mut live).await {
+        match push_while_live(connection, &mut live, held.clone()).await {
             Ok(updates) => {
                 log::info!("live screen stream ended after {updates} updates");
 
@@ -65,13 +70,14 @@ pub(crate) async fn push(connection: &Connection, mut live: watch::Receiver<bool
 async fn push_while_live(
     connection: &Connection,
     live: &mut watch::Receiver<bool>,
+    held: watch::Receiver<Option<Held>>,
 ) -> anyhow::Result<u64> {
     let mut send = connection.open_uni().await?;
     let stop = Arc::new(AtomicBool::new(false));
     let _stop = StopOnDrop(stop.clone());
     let (newest, mut updates) = watch::channel::<Option<ScreenUpdate>>(None);
     tokio::task::spawn_blocking(move || {
-        hands::watch(MAX_ELEMENTS, &stop, &mut |update| {
+        hands::watch(MAX_ELEMENTS, &stop, &|| *held.borrow(), &mut |update| {
             newest.send(Some(update)).is_ok()
         });
     });
@@ -287,6 +293,7 @@ pub(crate) fn differs(last: Option<&ScreenUpdate>, update: &ScreenUpdate) -> boo
         || last.focused != update.focused
         || last.url != update.url
         || last.loading != update.loading
+        || last.held != update.held
 }
 
 #[cfg(test)]

@@ -791,32 +791,41 @@ fn cancel_while_listening_is_still_a_message() {
 #[test]
 fn the_turn_decides_from_the_closed_phrase() {
     assert_eq!(
-        barge(Closed::Command(Command::Stop), "", false, false),
+        barge(Closed::Command(Command::Stop), "", false, false, false),
         Barge::Stop
     );
-    assert_eq!(barge(Closed::Kept, "cancel", false, true), Barge::Stop);
-    assert_eq!(barge(Closed::Kept, "cancela", true, false), Barge::Stop);
     assert_eq!(
-        barge(Closed::Kept, "open Slack", false, true),
+        barge(Closed::Kept, "cancel", false, true, false),
+        Barge::Stop
+    );
+    assert_eq!(
+        barge(Closed::Kept, "cancela", true, false, false),
+        Barge::Stop
+    );
+    assert_eq!(
+        barge(Closed::Kept, "open Slack", false, true, false),
         Barge::Redirect
     );
     assert_eq!(
-        barge(Closed::Kept, "open Slack", false, false),
+        barge(Closed::Kept, "open Slack", false, false, false),
         Barge::Merge
     );
     assert_eq!(
-        barge(Closed::Kept, "cancel my meeting", false, true),
+        barge(Closed::Kept, "cancel my meeting", false, true, false),
         Barge::Redirect
     );
     assert_eq!(
-        barge(Closed::Kept, "open Slack", true, true),
+        barge(Closed::Kept, "open Slack", true, true, false),
         Barge::Nothing
     );
     assert_eq!(
-        barge(Closed::Command(Command::Send), "", false, true),
+        barge(Closed::Command(Command::Send), "", false, true, false),
         Barge::Nothing
     );
-    assert_eq!(barge(Closed::Nothing, "", false, true), Barge::Nothing);
+    assert_eq!(
+        barge(Closed::Nothing, "", false, true, false),
+        Barge::Nothing
+    );
 }
 
 #[test]
@@ -828,4 +837,66 @@ fn words_open_when_the_reply_ends_start_the_next_message() {
     assert_eq!(out, vec![Effect::Transcribe, Effect::Show]);
     assert_eq!(live.phase(), Phase::Listening);
     assert_eq!(live.text(), "and then open Slack");
+}
+
+/// A live mode that sent "open my mail" and works on it at `t + 2 s`.
+fn on_mail(t: Instant) -> Live {
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    says(&mut live, "open my mail", at(t, 100));
+    let out = live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    assert_eq!(sends(&out), Some("open my mail"));
+    live.input(Input::Acted, at(t, 1500));
+    live
+}
+
+#[test]
+fn go_on_said_over_a_paused_task_lets_it_go_on() {
+    let t = Instant::now();
+    let mut live = on_mail(t);
+    live.input(Input::Paused(true), at(t, 2000));
+
+    says(&mut live, "OK, go on", at(t, 2500));
+    let out = live.input(Input::Tick, at(t, 2500) + PHRASE_PAUSE);
+    assert_eq!(out, vec![Effect::GoOn, Effect::Toast(Toast::GoingOn)]);
+    assert_eq!(live.phase(), Phase::Thinking);
+
+    // Not paused, the same words talk over the turn as before.
+    says(&mut live, "go on", at(t, 5000));
+    let out = live.input(Input::Tick, at(t, 5000) + PHRASE_PAUSE);
+    assert!(!out.contains(&Effect::GoOn), "{out:?}");
+}
+
+#[test]
+fn holding_option_over_a_paused_task_stops_it_only_for_other_words() {
+    let t = Instant::now();
+    let mut live = on_mail(t);
+    live.input(Input::Paused(true), at(t, 2000));
+
+    let out = live.input(Input::HoldStart, at(t, 2500));
+    assert_eq!(out, vec![Effect::Transcribe]);
+    assert_eq!(live.phase(), Phase::Holding);
+    says(&mut live, "continue", at(t, 2700));
+    let out = live.input(Input::HoldEnd, at(t, 3000));
+    assert_eq!(
+        out,
+        vec![Effect::GoOn, Effect::Toast(Toast::GoingOn), Effect::Show]
+    );
+    assert_eq!(live.phase(), Phase::Thinking);
+
+    live.input(Input::Paused(true), at(t, 4000));
+    live.input(Input::HoldStart, at(t, 4500));
+    says(&mut live, "open Safari instead", at(t, 4700));
+    let out = live.input(Input::HoldEnd, at(t, 5000));
+    assert_eq!(out.first(), Some(&Effect::CancelReply));
+    assert_eq!(sends(&out), Some("open Safari instead"));
+}
+
+#[test]
+fn go_on_counts_only_while_paused() {
+    assert_eq!(barge(Closed::Kept, "go on", true, true, true), Barge::GoOn);
+    assert_eq!(
+        barge(Closed::Kept, "go on", true, true, false),
+        Barge::Nothing
+    );
+    assert_eq!(barge(Closed::Kept, "stop", false, true, true), Barge::Stop);
 }

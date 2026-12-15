@@ -3,6 +3,8 @@
 // approval it shows reads. The native side sends `live` events (`View`) and `desktop-work` while the assistant uses
 // the Mac.
 
+import { PAUSED_LINE } from "../overlay/overlay-state.ts";
+
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
 
@@ -122,11 +124,13 @@ export function readCorner(payload: unknown): Corner {
   return { side: record.side === "left" ? "left" : "right", edge: record.edge === "top" ? "top" : "bottom" };
 }
 
-/// The goal from a `desktop-work` event: set by `begin`, cleared by `end`, unchanged by anything else.
+/// The goal from a `desktop-work` event: set by `begin`, cleared by `end`, the pause line while the user took over,
+/// unchanged by anything else.
 export function readWork(payload: unknown, goal: string | null): string | null {
   if (typeof payload !== "object" || payload === null) return goal;
   const record: Record<string, unknown> = { ...payload };
   if (record.kind === "begin") return typeof record.goal === "string" && record.goal.trim() ? record.goal : null;
+  if (record.kind === "paused") return PAUSED_LINE;
   if (record.kind === "end") return null;
   return goal;
 }

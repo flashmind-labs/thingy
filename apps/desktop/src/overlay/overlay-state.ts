@@ -11,12 +11,17 @@ export interface Spot { x: number; y: number }
 export type Work =
   | { kind: "begin"; goal: string }
   | { kind: "point"; x: number; y: number }
+  /// The user took over the mouse or keyboard: the work waits until they say "go on". A `begin` follows then.
+  | { kind: "paused" }
   | { kind: "end" };
 
 /// What the overlay shows. `pointed` counts the points, so each new one plays the ring again.
 export type Shown =
   | { kind: "idle" }
-  | { kind: "working"; goal: string; spot: Spot | null; pointed: number };
+  | { kind: "working"; goal: string; spot: Spot | null; pointed: number; paused: boolean };
+
+/// What the strip and the avatar say while the work waits for the user.
+export const PAUSED_LINE = "Paused · say “go on” to continue";
 
 export const IDLE: Shown = { kind: "idle" };
 
@@ -36,6 +41,7 @@ export function readWork(payload: unknown): Work | null {
     case "begin": return "goal" in payload && typeof payload.goal === "string" ? { kind: "begin", goal: payload.goal } : null;
     case "point": return "x" in payload && "y" in payload && typeof payload.x === "number" && typeof payload.y === "number" && Number.isFinite(payload.x) && Number.isFinite(payload.y)
       ? { kind: "point", x: payload.x, y: payload.y } : null;
+    case "paused": return { kind: "paused" };
     case "end": return { kind: "end" };
     default: return null;
   }
@@ -44,8 +50,9 @@ export function readWork(payload: unknown): Work | null {
 /// What the overlay shows after `work`. A point while idle is dropped: nothing is at work.
 export function step(shown: Shown, work: Work): Shown {
   switch (work.kind) {
-    case "begin": return shown.kind === "working" ? { ...shown, goal: work.goal } : { kind: "working", goal: work.goal, spot: null, pointed: 0 };
+    case "begin": return shown.kind === "working" ? { ...shown, goal: work.goal, paused: false } : { kind: "working", goal: work.goal, spot: null, pointed: 0, paused: false };
     case "point": return shown.kind === "working" ? { ...shown, spot: { x: work.x, y: work.y }, pointed: shown.pointed + 1 } : shown;
+    case "paused": return shown.kind === "working" ? { ...shown, paused: true } : shown;
     case "end": return IDLE;
   }
 }

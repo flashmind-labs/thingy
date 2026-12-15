@@ -23,6 +23,7 @@ fn update(
         loading: false,
         noticed: Vec::new(),
         frame: None,
+        held: None,
     }
 }
 

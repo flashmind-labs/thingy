@@ -615,6 +615,25 @@ pub struct ScreenUpdate {
     /// elements changed: the last picture still holds.
     #[serde(default)]
     pub frame: Option<Frame>,
+    /// Why the app holds the assistant's next action for the user, while it
+    /// does: a server waits for its reply for as long as the app holds it.
+    /// `None` from older apps.
+    #[serde(default)]
+    pub held: Option<Held>,
+}
+
+/// Why an app holds the assistant's next action.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::AsRefStr, strum::Display,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum Held {
+    /// The user used the mouse or keyboard: the task waits until they say
+    /// to go on.
+    Paused,
+    /// Something a later app holds for that this one does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// A picture of one display, pushed with a `ScreenUpdate`. Thingy's own
@@ -687,6 +706,8 @@ pub enum Noticed {
     Loaded,
     /// The pixels changed where accessibility said nothing.
     Pixels,
+    /// The app started or stopped holding the assistant's next action.
+    Held,
     /// Something a later app notices that this one does not know.
     #[serde(other)]
     Other,

@@ -18,6 +18,8 @@ mod shell;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tables;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) mod takeover;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tree;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod watch;

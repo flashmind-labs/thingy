@@ -5,7 +5,8 @@
 //! needs no `Begin`: it runs the Apps page's sign-in and shows no overlay.
 //! Nor do the Homebrew requests. A key that closes more than the front tab
 //! (`KeyPress::closes_more`) is refused unless the session's goal, the
-//! user's own words, asks for that much.
+//! user's own words, asks for that much. While the user has taken over the
+//! mouse or keyboard (`pause`), each action waits until they say to go on.
 
 use super::hands::{self, Handled, Hands, Spot};
 use std::{
@@ -16,7 +17,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use thingy_proto::desktop::{Permission, Reply, Request, read_frame, write_frame};
+use thingy_proto::desktop::{Held, Permission, Reply, Request, read_frame, write_frame};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::watch,
@@ -38,6 +39,8 @@ pub(crate) trait Overlay: Send + Sync + 'static {
     fn missing(&self, permission: Permission);
     /// The person pressed Stop: every session's overlay goes at once.
     fn stopped(&self);
+    /// The next action is held for the person, or no longer.
+    fn held(&self, held: Option<Held>);
 }
 
 /// Signs in to app `slug` through this computer, as the Apps page does, for
@@ -61,6 +64,8 @@ pub(crate) struct Desktop {
     asked: AtomicBool,
     /// Whether live mode is on, so the screen is pushed as it changes.
     live: watch::Sender<bool>,
+    /// Why the next action waits for the person, while it does.
+    held: watch::Sender<Option<Held>>,
 }
 
 impl Desktop {
@@ -83,6 +88,7 @@ impl Desktop {
             sessions: AtomicU64::new(0),
             asked: AtomicBool::new(false),
             live: watch::Sender::new(false),
+            held: watch::Sender::new(None),
         })
     }
 
@@ -102,7 +108,75 @@ impl Desktop {
     /// Stop: every session running now ends at its next request.
     pub(crate) fn stop(&self) {
         self.stops.send_modify(|stops| *stops += 1);
+        self.held.send_replace(None);
         self.overlay.stopped();
+    }
+
+    /// The person took over the mouse or keyboard: the next action waits
+    /// until `go_on`. Nothing changes while something else holds it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn pause(&self) {
+        let paused = self.held.send_if_modified(|held| {
+            if held.is_some() {
+                return false;
+            }
+
+            *held = Some(Held::Paused);
+            true
+        });
+
+        if paused {
+            log::info!("the user took over: the assistant pauses");
+            self.overlay.held(Some(Held::Paused));
+        }
+    }
+
+    /// The person said to go on, or asked something new: a paused task
+    /// goes on. Says whether it was paused.
+    pub(crate) fn go_on(&self) -> bool {
+        let resumed = self.held.send_if_modified(|held| {
+            if *held != Some(Held::Paused) {
+                return false;
+            }
+
+            *held = None;
+            true
+        });
+
+        if resumed {
+            log::info!("the assistant goes on");
+            self.overlay.held(None);
+        }
+
+        resumed
+    }
+
+    /// Follows why the next action waits for the person.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn held(&self) -> watch::Receiver<Option<Held>> {
+        self.held.subscribe()
+    }
+
+    /// Waits while a pause holds the next action. False when Stop was
+    /// pressed meanwhile, since `started`.
+    async fn until_going(&self, started: u64) -> bool {
+        let mut held = self.held.subscribe();
+        let mut stops = self.stops.subscribe();
+
+        loop {
+            if self.stops() != started {
+                return false;
+            }
+
+            if *held.borrow_and_update() != Some(Held::Paused) {
+                return true;
+            }
+
+            tokio::select! {
+                changed = held.changed() => if changed.is_err() { return true },
+                changed = stops.changed() => if changed.is_err() { return true },
+            }
+        }
     }
 
     /// Asks the system for each permission the assistant needs and does not
@@ -145,6 +219,12 @@ impl Desktop {
             let begins = matches!(request, Request::Begin { .. });
 
             if !begins && self.stops() != started {
+                write_frame(&mut send, &Reply::Stopped {}).await?;
+                return Ok(Ending::Stopped);
+            }
+
+            // The person took over: the action waits for them.
+            if acts(&request) && !self.until_going(started).await {
                 write_frame(&mut send, &Reply::Stopped {}).await?;
                 return Ok(Ending::Stopped);
             }
@@ -265,6 +345,22 @@ fn too_wide(request: &Request, goal: &str) -> Option<Reply> {
         ),
         missing: None,
     })
+}
+
+/// Whether `request` changes something on the Mac, rather than reading it.
+fn acts(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Click { .. }
+            | Request::Type { .. }
+            | Request::Key { .. }
+            | Request::Scroll { .. }
+            | Request::Open { .. }
+            | Request::Act { .. }
+            | Request::BrowserOpen { .. }
+            | Request::BrowserClick { .. }
+            | Request::BrowserType { .. }
+    )
 }
 
 /// Runs `work` off the async workers, failing when it panics.

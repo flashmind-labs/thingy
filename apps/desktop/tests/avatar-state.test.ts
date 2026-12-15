@@ -106,4 +106,5 @@ test("the corner and the work goal come from native events", () => {
   assert.equal(readWork({ kind: "begin", goal: "Open Notes" }, null), "Open Notes");
   assert.equal(readWork({ kind: "point", x: 1, y: 2 }, "Open Notes"), "Open Notes");
   assert.equal(readWork({ kind: "end" }, "Open Notes"), null);
+  assert.match(readWork({ kind: "paused" }, "Open Notes") ?? "", /go on/);
 });

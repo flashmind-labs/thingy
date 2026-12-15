@@ -122,6 +122,7 @@ fn only_a_screen_that_shows_something_else_goes_out() {
         loading: false,
         noticed: vec![Noticed::Pixels],
         frame: None,
+        held: None,
     };
 
     assert!(differs(None, &update(1, None)));

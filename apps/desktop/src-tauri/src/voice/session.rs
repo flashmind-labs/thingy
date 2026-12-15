@@ -343,6 +343,7 @@ impl Voice {
         self.watch_escape();
         // A voice note only plays; live mode watches the screen for the Mac's turns.
         self.watch_screen(note.is_none());
+        self.follow_pause(id);
 
         if let Some((note, _, notice)) = note {
             if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
@@ -403,6 +404,30 @@ impl Voice {
     fn watch_screen(&self, on: bool) {
         if let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() {
             desktop.set_live(on);
+        }
+    }
+
+    /// Tells live session `id` when the task on the Mac pauses for the user
+    /// and goes on, so "go on" lets it go on rather than talking over it.
+    fn follow_pause(self: &Arc<Self>, id: u64) {
+        let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() else {
+            return;
+        };
+        let mut held = desktop.held();
+        let me = self.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            loop {
+                let paused = held.borrow_and_update().is_some();
+                me.input(id, Input::Paused(paused));
+
+                if held.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.tasks.push(task.inner().abort_handle());
         }
     }
 

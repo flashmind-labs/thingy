@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use thingy_proto::desktop::{
-    DESKTOP_ALPN, MouseButton, Permission, Permissions, Reply, Request, Target, read_frame,
+    DESKTOP_ALPN, Held, MouseButton, Permission, Permissions, Reply, Request, Target, read_frame,
     write_frame,
 };
 use tokio::task::JoinHandle;
@@ -27,6 +27,7 @@ enum Seen {
     End(SessionId),
     Missing(Permission),
     Stopped,
+    Held(Option<Held>),
 }
 
 #[derive(Default)]
@@ -61,6 +62,10 @@ impl Overlay for Recorded {
 
     fn stopped(&self) {
         self.push(Seen::Stopped);
+    }
+
+    fn held(&self, held: Option<Held>) {
+        self.push(Seen::Held(held));
     }
 }
 
@@ -475,4 +480,77 @@ fn startup_asks_for_what_is_missing_once_a_launch() {
             Seen::Missing(Permission::ScreenRecording),
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_task_reads_but_acts_only_once_told_to_go_on() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "open mail".into(),
+        })
+        .await;
+
+    desktop.pause();
+    // Pausing twice is one pause.
+    desktop.pause();
+    assert_eq!(*desktop.held().borrow(), Some(Held::Paused));
+
+    // Reading goes on.
+    let read = session.ask(Request::Tree { max_elements: 10 }).await;
+    assert!(matches!(read, Reply::Done { .. }), "{read:?}");
+
+    // An action waits.
+    let click = Request::Click {
+        target: Target::Point { x: 1.0, y: 2.0 },
+        button: MouseButton::Left,
+        count: 1,
+    };
+    write_frame(&mut session.send, &click).await.unwrap();
+    let waiting = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        read_frame::<Reply>(&mut session.recv),
+    )
+    .await;
+    assert!(waiting.is_err(), "the click ran while paused");
+
+    assert!(desktop.go_on());
+    assert!(!desktop.go_on());
+    let reply = read_frame::<Reply>(&mut session.recv).await.unwrap();
+    assert!(matches!(reply, Some(Reply::Done { .. })), "{reply:?}");
+    assert_eq!(
+        overlay
+            .seen()
+            .into_iter()
+            .filter(|seen| matches!(seen, Seen::Held(_)))
+            .collect::<Vec<_>>(),
+        vec![Seen::Held(Some(Held::Paused)), Seen::Held(None)]
+    );
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_a_paused_task() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "open mail".into(),
+        })
+        .await;
+    desktop.pause();
+
+    let key = Request::Type { text: "hi".into() };
+    write_frame(&mut session.send, &key).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    desktop.stop();
+
+    let reply = read_frame::<Reply>(&mut session.recv).await.unwrap();
+    assert_eq!(reply, Some(Reply::Stopped {}));
+    assert_eq!(*desktop.held().borrow(), None);
 }

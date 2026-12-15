@@ -24,7 +24,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-use thingy_proto::desktop::{Noticed, ScreenUpdate};
+use thingy_proto::desktop::{Held, Noticed, ScreenUpdate};
 
 /// Elements of the front window searched for its web page.
 const WEB_SEARCH_NODES: usize = 400;
@@ -36,10 +36,12 @@ thread_local! {
     static NOTICED: RefCell<Vec<Noticed>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Watches until `stop` is set or `push` refuses an update. Blocks.
+/// Watches until `stop` is set or `push` refuses an update, telling what
+/// `held` says holds the next action. Blocks.
 pub(super) fn watch(
     max_elements: u32,
     stop: &AtomicBool,
+    held: &dyn Fn() -> Option<Held>,
     push: &mut dyn FnMut(ScreenUpdate) -> bool,
 ) {
     let Some(run_loop) = CFRunLoop::current() else {
@@ -106,6 +108,11 @@ pub(super) fn watch(
             std::thread::sleep(wait);
         }
 
+        // Holding the next action, or no longer, goes out at once.
+        if held() != last.as_ref().and_then(|last| last.held) {
+            throttle.note(Noticed::Held);
+        }
+
         NOTICED.with_borrow_mut(|noticed| {
             for each in noticed.drain(..) {
                 throttle.note(each);
@@ -118,6 +125,7 @@ pub(super) fn watch(
         let Some(mut update) = read(max_elements, last.as_ref(), noticed, seq + 1) else {
             continue;
         };
+        update.held = held();
 
         if let Some(shot) = changed.take() {
             match shot.frame(frames + 1) {
@@ -180,6 +188,7 @@ fn read(
         loading,
         noticed,
         frame: None,
+        held: None,
     })
 }
 

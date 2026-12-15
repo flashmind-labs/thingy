@@ -26,7 +26,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::time::{error::Elapsed, timeout};
 
 /// How long one request may take on the Mac, opening an app included.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
@@ -278,7 +278,7 @@ impl MacSession {
             },
         };
 
-        match timeout(REPLY_WAIT, stream.exchange(request)).await {
+        match self.reply(&mut stream, request).await {
             Ok(Ok(Reply::Stopped {})) => {
                 stream.forget();
                 *state = State::Stopped;
@@ -293,6 +293,34 @@ impl MacSession {
             ))),
             Err(_) => Err(MacError::Lost("the Mac did not answer in time".to_owned())),
         }
+    }
+
+    /// Sends `request` on `stream` and waits for its reply: up to
+    /// `REPLY_WAIT`, and on for as long as the Mac says it holds the action
+    /// for the user, such as while they took over the mouse.
+    async fn reply(
+        &self,
+        stream: &mut Stream,
+        request: &Request,
+    ) -> std::result::Result<io::Result<Reply>, Elapsed> {
+        let exchange = stream.exchange(request);
+        tokio::pin!(exchange);
+
+        loop {
+            match timeout(REPLY_WAIT, &mut exchange).await {
+                Ok(reply) => return Ok(reply),
+                Err(elapsed) if !self.held() => return Err(elapsed),
+                Err(_) => log::info!("the Mac holds the action for the user; waiting on"),
+            }
+        }
+    }
+
+    /// Whether the Mac's newest screen says it holds the next action.
+    fn held(&self) -> bool {
+        self.screens
+            .as_ref()
+            .and_then(|screens| screens.newest())
+            .is_some_and(|seen| seen.update.held.is_some())
     }
 
     /// Ends the open session, if any, and waits for the Mac to take it.

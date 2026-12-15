@@ -300,6 +300,7 @@ async fn a_pushed_screen_goes_through_and_an_unknown_cause_reads_as_other() {
                 height: 945.0,
             },
         }),
+        held: None,
     });
 
     write_frame(&mut a, &pushed).await.unwrap();
@@ -373,6 +374,7 @@ fn a_server_released_before_pictures_reads_an_update_that_carries_one() {
             height: 1,
             display: Display::default(),
         }),
+        held: None,
     };
     let bytes = rmp_serde::to_vec_named(&update).unwrap();
     let older: Older = rmp_serde::from_slice(&bytes).unwrap();

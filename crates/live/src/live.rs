@@ -3,7 +3,7 @@
 //! server and plays the audio for each `Effect`.
 
 use crate::{
-    command::{Command, stops_turn},
+    command::{Command, goes_on, stops_turn},
     turn::{Closed, Turn},
 };
 use std::time::{Duration, Instant};
@@ -99,6 +99,10 @@ pub enum Input {
     /// listens again, with the message that asked for it back in the
     /// words. With no reply going on it leaves, like `Escape`.
     Cancel,
+    /// The task on the Mac paused because the user took over the mouse or
+    /// keyboard, or no longer is: while it is, "go on" lets it go on rather
+    /// than talking over the turn.
+    Paused(bool),
 }
 
 /// A short note the bar shows when a command was heard.
@@ -117,6 +121,8 @@ pub enum Toast {
     /// "stop" while nothing plays.
     #[strum(serialize = "Nothing playing · say bye to leave")]
     NothingPlaying,
+    #[strum(serialize = "Going on")]
+    GoingOn,
 }
 
 /// Why live mode ended.
@@ -165,6 +171,9 @@ pub enum Effect {
     Soon(Option<Duration>),
     /// The words changed.
     Show,
+    /// The task paused on the Mac goes on.
+    #[strum(serialize = "go on")]
+    GoOn,
 }
 
 #[derive(Debug)]
@@ -199,6 +208,10 @@ pub struct Live {
     approval: bool,
     /// The turn running took a step.
     acted: bool,
+    /// The task on the Mac is paused for the user.
+    paused: bool,
+    /// Option is held over a paused turn, which goes on if the words say so.
+    over_paused: bool,
     over: bool,
 }
 
@@ -220,6 +233,8 @@ impl Live {
             soon: false,
             approval: false,
             acted: false,
+            paused: false,
+            over_paused: false,
             over: false,
         }
     }
@@ -346,6 +361,21 @@ impl Live {
                 out.push(Effect::Toast(Toast::Stopped));
                 out
             }
+            (_, Input::Paused(paused)) => {
+                self.paused = paused;
+                Vec::new()
+            }
+            // Holding over a paused turn may only tell it to go on.
+            (Phase::Thinking | Phase::Speaking, Input::HoldStart) if self.paused => {
+                let mut out = Vec::new();
+                if self.phase == Phase::Speaking {
+                    out.push(Effect::StopSpeaking);
+                }
+                self.phase = Phase::Holding;
+                self.over_paused = true;
+                out.push(Effect::Transcribe);
+                out
+            }
             (Phase::Thinking | Phase::Speaking, Input::HoldStart) => {
                 let mut out = self.interrupt(now);
                 self.phase = Phase::Holding;
@@ -419,6 +449,26 @@ impl Live {
     /// Option came up after a hold: a command said on its own acts, other
     /// words are sent. Either way what follows starts clean.
     fn hold_end(&mut self) -> Vec<Effect> {
+        // Over a paused turn: "go on" lets it go on, anything else stops it
+        // and goes as the next message.
+        if std::mem::take(&mut self.over_paused) {
+            if goes_on(&self.turn.text()) {
+                self.turn.clear();
+                self.paused = false;
+                self.phase = Phase::Thinking;
+                return vec![Effect::GoOn, Effect::Toast(Toast::GoingOn), Effect::Show];
+            }
+
+            let mut out = vec![Effect::CancelReply];
+            out.extend(self.hold_end_sent());
+            return out;
+        }
+
+        self.hold_end_sent()
+    }
+
+    /// Option came up: the words go, or the command they are runs.
+    fn hold_end_sent(&mut self) -> Vec<Effect> {
         let closed = self.turn.close();
         self.phase = self.idle();
         let mut out = match closed {
@@ -534,8 +584,13 @@ impl Live {
         let heard = self.barge.text();
         self.barge.clear();
         let ignored = self.hold_only || !self.talks_over(&heard);
+        let paused = self.paused && !self.hold_only;
 
-        match barge(closed, &heard, ignored, self.acted) {
+        match barge(closed, &heard, ignored, self.acted, paused) {
+            Barge::GoOn => {
+                self.paused = false;
+                vec![Effect::GoOn, Effect::Toast(Toast::GoingOn)]
+            }
             Barge::Stop => {
                 let mut out = self.interrupt(now);
                 out.push(self.resume());
@@ -675,15 +730,19 @@ enum Barge {
     /// Thingy's own voice coming back, a stray word, or words while only
     /// a hold of Option listens.
     Nothing,
+    /// "go on" while the turn's task is paused for the user: it goes on.
+    GoOn,
 }
 
 /// What the phrase that closed as `closed`, with `heard` its words kept,
 /// does to the turn running. `ignored` says the words do not talk over it:
 /// too few, Thingy's own voice, or push to talk between holds. `acted`
-/// says the turn already took a step.
-fn barge(closed: Closed, heard: &str, ignored: bool, acted: bool) -> Barge {
+/// says the turn already took a step, and `paused` that its task waits for
+/// the user to say go on.
+fn barge(closed: Closed, heard: &str, ignored: bool, acted: bool, paused: bool) -> Barge {
     match closed {
         Closed::Command(Command::Stop) => Barge::Stop,
+        Closed::Kept if paused && goes_on(heard) => Barge::GoOn,
         Closed::Kept if stops_turn(heard) => Barge::Stop,
         Closed::Kept if ignored => Barge::Nothing,
         Closed::Kept if acted => Barge::Redirect,

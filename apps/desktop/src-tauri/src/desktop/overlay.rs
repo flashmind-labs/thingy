@@ -16,7 +16,7 @@ use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
-use thingy_proto::desktop::Permission;
+use thingy_proto::desktop::{Held, Permission};
 
 pub(crate) const RING: &str = "desktop-ring";
 pub(crate) const STRIP: &str = "desktop-strip";
@@ -48,6 +48,9 @@ pub(crate) enum Work {
         x: f64,
         y: f64,
     },
+    /// The user took over: the assistant waits until they say to go on.
+    /// A `Begin` follows when it goes on.
+    Paused,
     End,
 }
 
@@ -123,9 +126,16 @@ impl<R: Runtime> ScreenOverlay<R> {
         {
             let app = self.app.clone();
             let watched = self.app.run_on_main_thread(move || {
+                let stopper = app.clone();
                 super::escape::watch(ESCAPE_OWNER, move || {
-                    if let Some(desktop) = app.try_state::<std::sync::Arc<super::Desktop>>() {
+                    if let Some(desktop) = stopper.try_state::<std::sync::Arc<super::Desktop>>() {
                         desktop.stop();
+                    }
+                });
+                // The user taking over the mouse or keyboard pauses the work.
+                super::takeover::watch(move || {
+                    if let Some(desktop) = app.try_state::<std::sync::Arc<super::Desktop>>() {
+                        desktop.pause();
                     }
                 });
             });
@@ -148,10 +158,10 @@ impl<R: Runtime> ScreenOverlay<R> {
         }
 
         #[cfg(target_os = "macos")]
-        if let Err(e) = self
-            .app
-            .run_on_main_thread(|| super::escape::unwatch(ESCAPE_OWNER))
-        {
+        if let Err(e) = self.app.run_on_main_thread(|| {
+            super::escape::unwatch(ESCAPE_OWNER);
+            super::takeover::unwatch();
+        }) {
             log::debug!("unwatching Escape: {e}");
         }
     }
@@ -238,6 +248,18 @@ impl<R: Runtime> Overlay for ScreenOverlay<R> {
 
         if !was.is_empty() {
             self.hide();
+        }
+    }
+
+    fn held(&self, held: Option<Held>) {
+        match held {
+            Some(Held::Paused) => self.emit(&Work::Paused),
+            // Going on shows the work again.
+            Some(Held::Other) | None => {
+                if let Some(goal) = self.goal() {
+                    self.emit(&Work::Begin { goal });
+                }
+            }
         }
     }
 }

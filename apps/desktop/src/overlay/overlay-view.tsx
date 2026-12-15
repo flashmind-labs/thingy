@@ -1,7 +1,7 @@
 import { useEffect, useReducer, type CSSProperties } from "react";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
-import { IDLE, type Part, type Shown, type Spot, type Work, goalLine, readWork, step } from "./overlay-state.ts";
+import { IDLE, PAUSED_LINE, type Part, type Shown, type Spot, type Work, goalLine, readWork, step } from "./overlay-state.ts";
 
 const ignore = () => {};
 
@@ -25,7 +25,7 @@ export function Overlay({ part }: { part: Part }) {
   }, []);
 
   if (shown.kind === "idle") return null;
-  return part === "ring" ? <Ring shown={shown} /> : <Strip goal={shown.goal} />;
+  return part === "ring" ? <Ring shown={shown} /> : <Strip goal={shown.goal} paused={shown.paused} />;
 }
 
 type Working = Extract<Shown, { kind: "working" }>;
@@ -42,11 +42,11 @@ function Ring({ shown }: { shown: Working }) {
   </>;
 }
 
-/// What the assistant is working on, and Stop.
-function Strip({ goal }: { goal: string }) {
+/// What the assistant is working on, or that it waits while the user took over, and Stop.
+function Strip({ goal, paused }: { goal: string; paused: boolean }) {
   return <div className="wstrip" id="strip" role="status">
     <AvatarFace mood="thinking" className="wface" />
-    <div className="wtext"><small>Thingy is working on:</small><b title={goal}>{goalLine(goal)}</b></div>
+    <div className="wtext"><small>{paused ? PAUSED_LINE : "Thingy is working on:"}</small><b title={goal}>{goalLine(goal)}</b></div>
     <span className="whint" aria-hidden="true"><kbd>esc</kbd><kbd>esc</kbd></span>
     <button type="button" className="dbtn warn wstop" id="stop" onClick={() => void invoke("desktop_stop").catch(ignore)}>Stop</button>
   </div>;

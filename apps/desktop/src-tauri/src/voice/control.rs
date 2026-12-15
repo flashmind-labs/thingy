@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tauri::async_runtime::JoinHandle;
+use tauri::{Manager, async_runtime::JoinHandle};
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
 use tokio::{
@@ -198,6 +198,13 @@ impl Voice {
         self.show(id);
     }
 
+    /// The task on the Mac paused for the user goes on.
+    fn go_on(&self) {
+        if let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() {
+            desktop.go_on();
+        }
+    }
+
     /// Cancels run `run` on the server, or the run going on in `chat` when
     /// it had not started yet as far as live mode heard. The next message
     /// waits for it, as the chat takes no new one before.
@@ -303,7 +310,12 @@ impl Voice {
                 Effect::Transcribe if self.transcribing(id) => {}
                 Effect::Transcribe => self.transcribe(id),
                 Effect::EndTranscription => self.end_transcription(id),
-                Effect::Send { text, new_chat } => self.send_or_finish(id, text, new_chat),
+                // A new request takes over from a task paused for the user.
+                Effect::Send { text, new_chat } => {
+                    self.go_on();
+                    self.send_or_finish(id, text, new_chat);
+                }
+                Effect::GoOn => self.go_on(),
                 // The reader already plays the reply as it comes.
                 Effect::Speak => {}
                 Effect::Repeat => nothing_to_repeat = !self.repeat(id),

@@ -77,3 +77,28 @@ fn normalize_keeps_words_and_drops_marks() {
     assert_eq!(normalize("Atura’t"), "atura't");
     assert_eq!(normalize("Bye-bye"), "bye bye");
 }
+
+#[test]
+fn go_on_in_a_few_words_and_languages() {
+    for said in [
+        "go on",
+        "Go on.",
+        "OK, go on please",
+        "continue",
+        "Thingy, carry on",
+        "sigue por favor",
+        "ga door",
+    ] {
+        assert!(goes_on(said), "{said}");
+    }
+
+    for said in [
+        "go on and open Safari",
+        "stop",
+        "don't continue",
+        "",
+        "open mail",
+    ] {
+        assert!(!goes_on(said), "{said}");
+    }
+}

@@ -1084,6 +1084,7 @@ fn chrome_update(window: &str, url: &str, focused: Option<&str>, table: u64) -> 
         loading: false,
         noticed: Vec::new(),
         frame: None,
+        held: None,
     }
 }
 

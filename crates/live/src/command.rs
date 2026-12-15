@@ -117,6 +117,50 @@ pub fn stops_turn(phrase: &str) -> bool {
     phrase_command(phrase) == Some(Command::Stop) || STOP_TURN.contains(&normalize(phrase).as_str())
 }
 
+/// Phrases that tell a task paused for the user to go on, in English,
+/// Spanish and Dutch.
+const GO_ON: &[&str] = &[
+    "go on",
+    "go ahead",
+    "carry on",
+    "continue",
+    "keep going",
+    "resume",
+    "sigue",
+    "seguir",
+    "continúa",
+    "continua",
+    "adelante",
+    "ga door",
+    "ga verder",
+    "doorgaan",
+];
+/// Words around them that change nothing.
+const POLITE: &[&str] = &[
+    "please",
+    "thingy",
+    "ok",
+    "okay",
+    "now",
+    "you",
+    "can",
+    "por",
+    "favor",
+    "vale",
+    "alsjeblieft",
+];
+
+/// Whether `phrase` only tells a paused task to go on, as in "OK, go on
+/// please".
+pub fn goes_on(phrase: &str) -> bool {
+    let phrase = normalize(phrase);
+    let words: Vec<&str> = phrase
+        .split(' ')
+        .filter(|word| !word.is_empty() && !POLITE.contains(word))
+        .collect();
+    GO_ON.contains(&words.join(" ").as_str())
+}
+
 /// Where a send word that ends `text` starts, when one does.
 pub fn send_at_end(text: &str) -> Option<usize> {
     let end = text.trim_end_matches(|c: char| !c.is_alphanumeric());

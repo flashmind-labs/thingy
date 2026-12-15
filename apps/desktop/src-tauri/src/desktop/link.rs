@@ -97,7 +97,7 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
             ended = serve(&connection, desktop.clone()) => {
                 log::info!("the desktop link closed: {ended}");
             }
-            () = super::watch::push(&connection, desktop.live()) => {}
+            () = super::watch::push(&connection, desktop.live(), desktop.held()) => {}
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");
             }
