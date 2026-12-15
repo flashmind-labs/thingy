@@ -1,4 +1,4 @@
-//! Fixed replies for apps that still send machine, project, research or coding-agent requests to the server.
+//! Fixed replies for apps that still send machine, project, research, coding-agent or chat sharing requests to the server.
 
 use super::{
     Reply,
@@ -145,6 +145,10 @@ pub(super) fn routes(router: Router) -> Router {
         .call(gone::<ListLabeledGitItems>)
         .call(gone::<GetAgentThumb>)
         .call(gone::<MirrorImport>)
+        .call(unshared::<ShareSession>)
+        .call(unshared::<UnshareSession>)
+        .call(unshared::<GetShare>)
+        .call(unshared::<CopyShare>)
         .stream(watch_project)
         .call(add_machine_over_ssh)
         .call(get_node_token)
@@ -176,6 +180,12 @@ async fn gone<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
     Err(ApiError::bad_request(
         "This server runs the assistant only: projects, research and coding agents are not available.",
     ))
+}
+
+/// Refuses sharing a chat, opening a shared one and copying it.
+async fn unshared<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    asked::<R>();
+    Err(ApiError::bad_request("Sharing was removed."))
 }
 
 async fn empty<R: Call>(_: Cx, _: R) -> Reply<R::Reply>

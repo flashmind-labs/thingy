@@ -33,7 +33,7 @@ export interface ChatRow {
   typing?: boolean;
 }
 
-export type ChatsMode = "list" | "actions" | "rename" | "delete" | "share";
+export type ChatsMode = "list" | "actions" | "rename" | "delete";
 
 export interface ChatsState {
   list: ChatRow[];
@@ -42,7 +42,6 @@ export interface ChatsState {
   mode?: ChatsMode;
   /// The group the list was opened from, for Esc.
   back?: string | null;
-  share?: { id: string; url?: string; error?: string } | null;
 }
 
 export interface BarState {

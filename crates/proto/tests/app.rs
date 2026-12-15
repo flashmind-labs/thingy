@@ -112,8 +112,7 @@ mod urls {
     }
 
     #[test]
-    fn share_token_reads_only_share_links() {
-        assert_eq!(share_url("ab12"), "https://thingy.flashmind.com/s/ab12");
+    fn link_tokens_read_only_their_own_links() {
         assert_eq!(
             mcp_callback(
                 "https://thingy.flashmind.com/oauth/callback?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"
@@ -141,24 +140,9 @@ mod urls {
             None
         );
         assert_eq!(mcp_callback("thingy://oauth?code=%zz&state=s"), None);
-        assert_eq!(share_token(&share_url("ab12")), Some("ab12"));
-        assert_eq!(
-            share_token(" https://thingy.flashmind.com/s/ab12/\n"),
-            Some("ab12")
-        );
-        assert_eq!(share_token(" thingy://share/ab12\n"), Some("ab12"));
-        assert_eq!(share_token("thingy://share/"), None);
-        assert_eq!(share_token("thingy://share/../x"), None);
-        assert_eq!(share_token("https://thingy.flashmind.com/s/"), None);
-        assert_eq!(
-            share_token("https://thingy.flashmind.com.evil/s/ab12"),
-            None
-        );
-        assert_eq!(share_token("http://thingy.flashmind.com/s/ab12"), None);
-        assert_eq!(share_token("thingy://apps"), None);
         assert_eq!(group_token(&group_url("cd34")), Some("cd34"));
         assert_eq!(group_token("thingy://group/cd34"), Some("cd34"));
-        assert_eq!(group_token(&share_url("cd34")), None);
+        assert_eq!(group_token("https://thingy.flashmind.com/s/cd34"), None);
     }
 
     #[test]
@@ -175,7 +159,7 @@ mod urls {
         );
         assert_eq!(group_code("hey there!"), None);
         assert_eq!(group_code("ab"), None);
-        assert_eq!(group_code(&share_url("cd34ef")), None);
+        assert_eq!(group_code("https://thingy.flashmind.com/s/cd34ef"), None);
         assert_eq!(format_group_code("K7QM4X9TRP"), "K7QM4-X9TRP");
         assert_eq!(format_group_code("7A2D5F90BE13"), "7A2D5F90BE13");
     }

@@ -109,7 +109,12 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
 
     let context = store.context(&alice, chat).await.unwrap().unwrap();
     assert_eq!(context.conversation.entries().len(), 6);
-    assert!(store.share("tok").await.unwrap().is_some());
+    let shares: i64 = sqlx::query_scalar("SELECT count(*) FROM shares WHERE chat_id=$1")
+        .bind(chat)
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(shares, 1);
 
     let page = store.updates_page(&alice, 0).await.unwrap();
     let chats = page

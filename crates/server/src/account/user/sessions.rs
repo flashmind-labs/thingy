@@ -9,13 +9,12 @@ use crate::{
         UpdatePage, Upload, WebSource,
     },
     store::{
-        AlertRow, CopiedShare, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment,
-        NewFile, NewPicture, PicturesOf, RunStatus, SavedTurn, Share, StoredContext, StoredMessage,
-        TurnRecord, TurnsToDelete,
+        AlertRow, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment, NewFile,
+        NewPicture, PicturesOf, RunStatus, SavedTurn, StoredContext, StoredMessage, TurnRecord,
+        TurnsToDelete,
     },
 };
 use anyhow::Result;
-use flashmind::core::Conversation;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -229,33 +228,6 @@ impl User {
         len: u64,
     ) -> Result<Option<FilePart>> {
         self.store.file_part(&self.key, id, offset, len).await
-    }
-
-    /// Shares `session_id` as `conversation`; `None` when the user has no such session.
-    pub async fn share_session(
-        &self,
-        session_id: Uuid,
-        conversation: &Conversation,
-    ) -> Result<Option<Share>> {
-        self.store
-            .share_session(&self.key, session_id, conversation)
-            .await
-    }
-
-    /// Stops sharing `session_id`; `false` when it was not shared.
-    pub async fn unshare_session(&self, session_id: Uuid) -> Result<bool> {
-        self.store.unshare_session(&self.key, session_id).await
-    }
-
-    /// Copies the share with `token` into the user's chats as `session_id`.
-    pub async fn copy_share(&self, token: &str, session_id: Uuid) -> Result<CopiedShare> {
-        let copied = self.store.copy_share(&self.key, token, session_id).await?;
-
-        if copied == CopiedShare::Copied {
-            self.changed("");
-        }
-
-        Ok(copied)
     }
 
     /// Tells the user's phones `session_id` changed, or the chat list when it is empty.

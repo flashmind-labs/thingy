@@ -20,11 +20,10 @@ use super::{
         list_memory_scopes, list_skills, undo_skill, update_memory, update_skill,
     },
     sessions::{
-        copy_share, delete_session, delete_sessions, delete_turn, delete_turns_from,
-        existing_sessions, get_file, get_route, get_route_card, get_session, get_session_agents,
-        get_session_files, get_session_images, get_session_sources, get_share, get_tool_labels,
-        list_chats, list_sessions, pin_session, rename_session, search_chats, search_sessions,
-        share_session, unshare_session,
+        delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
+        get_file, get_route, get_route_card, get_session, get_session_agents, get_session_files,
+        get_session_images, get_session_sources, get_tool_labels, list_chats, list_sessions,
+        pin_session, rename_session, search_chats, search_sessions,
     },
     settings::{
         add_app_account, add_mcp_server, connect_app, connect_mcp_server, disconnect_app,
@@ -103,10 +102,6 @@ pub fn router() -> Router {
         .call(join_account)
         .call(start_login)
         .call(complete_login)
-        .call(share_session)
-        .call(unshare_session)
-        .call(get_share)
-        .call(copy_share)
         .call(create_group)
         .call(list_groups)
         .call(get_group)

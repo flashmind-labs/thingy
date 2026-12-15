@@ -10,7 +10,7 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
     GetSessionSources, ListActiveRuns, PinSession, RenameSession, RouteCard, SentFiles, Session,
-    SessionMatch, ShareSession, SharedLink, StockChart, TurnAgent, TurnSources, UnshareSession,
+    SessionMatch, StockChart, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -163,16 +163,6 @@ pub async fn delete_session(
 
     shown.forget_session(&id);
     Ok(())
-}
-
-#[tauri::command]
-pub async fn share_session(thingy: Service<'_>, id: String) -> Result<SharedLink> {
-    thingy.call(ShareSession { id }).await
-}
-
-#[tauri::command]
-pub async fn unshare_session(thingy: Service<'_>, id: String) -> Result<()> {
-    thingy.call(UnshareSession { id }).await
 }
 
 /// A stock chart over another range, for a chart's range buttons.

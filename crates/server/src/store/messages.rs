@@ -277,7 +277,7 @@ impl StoredMessage {
         }
     }
 
-    /// The text a search matches, or a share keeps.
+    /// The text a search matches.
     pub fn text(&self) -> &str {
         match &self.body {
             StoredBody::User { content, .. }

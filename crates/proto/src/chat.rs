@@ -381,7 +381,7 @@ ffi_structs! {
         pub updated_at: i64,
     }
 
-    /// A shared copy of a session.
+    /// A shared copy of a session. Sharing was removed; released apps still read it.
     pub struct SharedLink {
         pub token: String,
         pub url: String,

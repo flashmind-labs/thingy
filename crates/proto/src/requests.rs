@@ -173,16 +173,11 @@ requests! {
     /// Unlinks a device. The primary key may unlink any; a device only
     /// itself.
     51 RemoveDevice { id: String } => Call<()>
-    /// Freezes a copy of the session that anyone with the link can open,
-    /// replacing the copy an earlier share made and keeping its link. The
-    /// copy holds the messages only: no tool results, reasoning or context.
+    /// Sharing was removed: the server refuses these four with `BadRequest`.
+    /// Released apps still send them.
     52 ShareSession { id: String } => Call<SharedLink>
-    /// Deletes the session's shared copy, so its link stops working.
     53 UnshareSession { id: String } => Call<()>
-    /// The shared copy behind a link's `token`, made by any account.
     54 GetShare { token: String } => Call<SharedSession>
-    /// Copies a shared session into the caller's chats as `session_id`, so
-    /// they can carry it on. Returns the new session.
     55 CopyShare { token: String, session_id: Uuid } => Call<Session>
     /// The phone's timezone, such as "Europe/Madrid", which routines and
     /// reminders run in. Sent on connect, so no location is needed for it.

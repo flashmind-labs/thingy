@@ -72,20 +72,6 @@ test("rename keeps focus and caret when another chat moves above it", async ({ p
   await expect(rename).toHaveJSProperty('selectionStart', 3);
 });
 
-test("chat share and unshare actions use the selected conversation", async ({ page }) => {
-  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, list_sessions: [session('one', 1)], list_groups: [], share_session: { url: 'https://example.test/share' } });
-  await page.evaluate(() => window.__navigation.open('chats'));
-  const search = page.getByPlaceholder('Search chats and groups');
-  await expect(page.getByRole('option', { name: /Chat one/ })).toBeVisible();
-  await search.press('Tab');
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
-  await expect(page.locator('.dshare .code')).toHaveText('https://example.test/share');
-  await page.getByRole('button', { name: 'Stop sharing' }).click();
-  await expect(page.locator('.dshare')).toHaveCount(0);
-  const calls = await page.evaluate(() => window.__navigation.calls().filter(call => ['share_session', 'unshare_session'].includes(call.command)));
-  expect(calls.map(call => [call.command, call.args.id])).toEqual([['share_session', 'one'], ['unshare_session', 'one']]);
-});
-
 test("chat search preserves its field and caret when results arrive", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [], list_groups: [], search_sessions: [] });
   await page.evaluate(() => window.__navigation.open("chats"));

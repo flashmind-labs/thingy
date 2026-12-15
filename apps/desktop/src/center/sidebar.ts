@@ -1,6 +1,5 @@
 import { WINDOWS } from "../ui/platform.ts";
 // The sidebar: its links and its groups (pinned, chats and the app's own pages).
-import { writeClipboard } from "../ui/parts.ts";
 import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
@@ -145,8 +144,6 @@ function chatMenu(e: MouseEvent, c: ChatItem) {
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
     { label: "Open in window", on: () => void openInWindow(c.id) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
-    { label: "Copy share link", on: () => void invoke<{ url: string }>("share_session", { id: c.id }).then(link => writeClipboard(link.url), err => console.warn("sharing a chat:", err)) },
-    { label: "Stop sharing", on: () => void invoke("unshare_session", { id: c.id }).catch(err => console.warn("unsharing a chat:", err)) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
   ]);
 }

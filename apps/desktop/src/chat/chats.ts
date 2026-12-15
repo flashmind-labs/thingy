@@ -1,7 +1,6 @@
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { openInWindow } from "./chat.ts";
-import { copy } from "../ui/parts.ts";
 import { $, $$, type ChatRow, type ChatsMode, G, live, PANE, S } from "../bar/core.ts";
 import { authorName, GROUPS_ENABLED, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -33,7 +32,7 @@ interface SessionMatch {
 /// A chat action, as the row buttons name it.
 export type ChatAction =
   | "rename" | "delete" | "cancel" | "window" | "rename-save" | "delete-yes" | "pin"
-  | "share" | "copy-share" | "unshare" | "invite" | "info" | "leave";
+  | "invite" | "info" | "leave";
 
 // Chats and groups share the list: pinned first, then the latest.
 const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
@@ -68,7 +67,7 @@ export function renderChats() {
   const back = S.view === "group" ? G.id : null;
   S.view = "chats";
   invoke("close_group").catch(() => {});
-  S.chats = { list: S.cache, sel: 0, query: "", mode: "list", back, share: null };
+  S.chats = { list: S.cache, sel: 0, query: "", mode: "list", back };
   listRoot = openBarPage(disposeChats);
   drawChats();
   loadChats("");
@@ -181,27 +180,6 @@ export async function chatAction(a: ChatAction) {
       case "pin":
         await invoke(c.kind === "group" ? "pin_group" : "pin_session", { id: c.id, pinned: !c.pinned });
         reload();
-        break;
-      case "share":
-        S.chats.share = { id: c.id };
-        chatMode("share");
-
-        try {
-          const link = await invoke<{ url: string }>("share_session", { id: c.id });
-          if (S.chats.share?.id === c.id) S.chats.share!.url = link.url;
-        } catch (e) {
-          if (S.chats.share?.id === c.id) S.chats.share!.error = String(e);
-        }
-
-        if (S.view === "chats" && S.chats.mode === "share") drawChats();
-        break;
-      case "copy-share":
-        await copy(S.chats.share!.url!, $('[data-a="copy-share"]'));
-        break;
-      case "unshare":
-        await invoke("unshare_session", { id: c.id });
-        S.chats.share = null;
-        chatMode("list");
         break;
       case "invite": renderInvite(c.id, c.title); break;
       case "info": await renderGroup(c.id, "info"); break;

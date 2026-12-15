@@ -1,14 +1,12 @@
-//! Chats: listing, searching, sharing and deleting them, and what they hold.
+//! Chats: listing, searching and deleting them, and what they hold.
 
 use super::{Reply, chat_id, found};
 use crate::{
     agent::steps,
     api::router::Cx,
     protocol::{search::match_snippet, *},
-    store::{CopiedShare, DeletedTurn, FoundSession, Listing, TurnsToDelete},
+    store::{DeletedTurn, FoundSession, Listing, TurnsToDelete},
 };
-use chrono::DateTime;
-use flashmind::core::{Conversation, ConversationEntry, EntryKind};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -27,70 +25,6 @@ pub(super) async fn get_session(cx: Cx, GetSession { id }: GetSession) -> Reply<
         .await?
         .ok_or(ApiError::NotFound {})?;
     Ok(steps::history(&messages))
-}
-
-pub(super) async fn share_session(cx: Cx, ShareSession { id }: ShareSession) -> Reply<SharedLink> {
-    let id = chat_id(&id)?;
-    let messages = cx
-        .user
-        .session_messages(id)
-        .await?
-        .ok_or(ApiError::NotFound {})?;
-    let entries = steps::history(&messages);
-    let share = cx
-        .user
-        .share_session(id, &shared_conversation(&entries))
-        .await?
-        .ok_or(ApiError::NotFound {})?;
-    Ok(SharedLink {
-        url: share_url(&share.token),
-        token: share.token,
-        title: share.title,
-        shared_at: share.shared_at.timestamp_millis(),
-    })
-}
-
-pub(super) async fn unshare_session(cx: Cx, UnshareSession { id }: UnshareSession) -> Reply<()> {
-    cx.user.unshare_session(chat_id(&id)?).await?;
-    Ok(())
-}
-
-pub(super) async fn get_share(cx: Cx, GetShare { token }: GetShare) -> Reply<SharedSession> {
-    let share = cx
-        .app
-        .store
-        .share(&token)
-        .await?
-        .ok_or(ApiError::NotFound {})?;
-    Ok(SharedSession {
-        entries: share_history(&share.conversation),
-        title: share.title,
-        shared_at: share.shared_at.timestamp_millis(),
-    })
-}
-
-pub(super) async fn copy_share(
-    cx: Cx,
-    CopyShare { token, session_id }: CopyShare,
-) -> Reply<Session> {
-    let id = session_id.to_string();
-
-    match cx.user.copy_share(&token, session_id).await? {
-        CopiedShare::Copied => {}
-        CopiedShare::NotFound => return Err(ApiError::NotFound {}),
-        CopiedShare::Taken => {
-            return Err(ApiError::Conflict {
-                message: "session id is taken".into(),
-            });
-        }
-    }
-
-    cx.user
-        .sessions()
-        .await?
-        .into_iter()
-        .find(|session| session.id == id)
-        .ok_or(ApiError::Internal {})
 }
 
 pub(super) async fn get_session_images(
@@ -160,64 +94,6 @@ pub(super) async fn get_file(cx: Cx, GetFile { id, offset }: GetFile) -> Reply<F
         .file_part(&id, offset, FILE_PART)
         .await?
         .ok_or(ApiError::NotFound {})
-}
-
-/// Only the user and assistant message text of `entries`, as a share keeps it.
-fn shared_conversation(entries: &[HistoryEntry]) -> Conversation {
-    let at = |millis| DateTime::from_timestamp_millis(millis).unwrap_or_default();
-    let mut conversation = Conversation::new();
-
-    for entry in entries {
-        let mut shared = match entry {
-            HistoryEntry::User { content, .. } => ConversationEntry::user(content.clone()),
-            HistoryEntry::Assistant { content, .. } if !content.is_empty() => {
-                ConversationEntry::assistant(content.clone())
-            }
-            HistoryEntry::Assistant { .. }
-            | HistoryEntry::Scheduled { .. }
-            | HistoryEntry::Approval { .. } => continue,
-        };
-
-        if let HistoryEntry::User { timestamp, .. } | HistoryEntry::Assistant { timestamp, .. } =
-            entry
-        {
-            shared.timestamp = at(*timestamp);
-        }
-
-        conversation.add(shared);
-    }
-
-    conversation
-}
-
-/// A share's messages as history: it keeps only user messages and replies.
-fn share_history(conversation: &Conversation) -> Vec<HistoryEntry> {
-    conversation
-        .entries()
-        .iter()
-        .filter_map(|entry| {
-            let timestamp = entry.timestamp.timestamp_millis();
-
-            match &entry.kind {
-                EntryKind::User { content, .. } => Some(HistoryEntry::User {
-                    content: content.clone(),
-                    timestamp,
-                    auto: None,
-                }),
-                EntryKind::Assistant { content, .. } if !content.is_empty() => {
-                    Some(HistoryEntry::Assistant {
-                        content: content.clone(),
-                        timestamp,
-                        tools: Vec::new(),
-                        memory_score: None,
-                        reasoning: String::new(),
-                        model: String::new(),
-                    })
-                }
-                _ => None,
-            }
-        })
-        .collect()
 }
 
 /// Sessions the database may hand over for a search, before tool-only matches are dropped.
@@ -363,7 +239,3 @@ fn deleted_turn(deleted: DeletedTurn) -> Reply<()> {
 pub(super) async fn pin_session(cx: Cx, PinSession { id, pinned }: PinSession) -> Reply<()> {
     found(cx.user.pin_session(chat_id(&id)?, pinned).await?)
 }
-
-#[cfg(test)]
-#[path = "../tests/api_sessions.rs"]
-mod tests;

@@ -1,19 +1,8 @@
-//! Share, group and OAuth callback links.
+//! Group and OAuth callback links.
 
-/// The web host share and invite links point at. The Cloudflare Worker in
+/// The web host invite links point at. The Cloudflare Worker in
 /// `deploy/links` serves it, and the Android manifest claims it for App Links.
 pub(crate) const LINK_HOST: &str = "thingy.flashmind.com";
-
-/// The link to the shared session `token`.
-pub fn share_url(token: &str) -> String {
-    format!("https://{LINK_HOST}/s/{token}")
-}
-
-/// The token in a shared session's link, if `url` is one. Old `thingy://share/`
-/// links still read.
-pub fn share_token(url: &str) -> Option<&str> {
-    link_token(url, "s", "thingy://share/")
-}
 
 /// Where MCP sign-ins come back. The Worker hands it to the app: Android
 /// claims it as an App Link, and the page sends other apps on to
