@@ -230,7 +230,7 @@ impl Voice {
     /// Turns the reply into lines as it streams, with fillers in its
     /// quiet stretches.
     async fn feed(
-        &self,
+        self: &Arc<Self>,
         id: u64,
         feed: Feed,
         lines: mpsc::Sender<Line>,

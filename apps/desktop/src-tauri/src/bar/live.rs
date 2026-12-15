@@ -96,6 +96,12 @@ pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
 #[tauri::command]
 pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<()> {
     if avatar::released(&app)? {
+        // A click Thingy posted while using the Mac can land on the robot.
+        if voice.is_live() && hotkey::posted_just_now() {
+            log::info!("a click by Thingy reached the avatar; live mode goes on");
+            return Ok(());
+        }
+
         voice.talk();
     }
 
@@ -166,10 +172,17 @@ pub fn leave_live(voice: Live<'_>) {
     voice.leave_live();
 }
 
-/// The leave button on the avatar's pill. A click, unlike a key, is never
-/// one Thingy typed, so it always leaves.
+/// The leave button on the avatar's pill. Thingy clicks the screen where
+/// things are while it uses the Mac, and the pill sits over the top of
+/// other windows, so a click it posted just now is not the user's.
 #[tauri::command]
 pub fn leave_live_now(voice: Live<'_>) {
+    if hotkey::posted_just_now() {
+        log::info!("a click by Thingy reached the pill's leave button; live mode stays");
+        return;
+    }
+
+    log::info!("the pill's leave button was clicked");
     voice.leave_live();
 }
 

@@ -53,7 +53,11 @@ fn notes_a_turn_the_user_just_stopped() {
         "Opening Mail.\n\n{STOPPED}"
     )));
     let note = stopped_note(&conversation, Utc::now()).expect("just stopped");
-    assert!(note.contains("stopped the request above"), "{note}");
+    assert!(
+        note.contains("stopped their last request, \"open my mail\""),
+        "{note}"
+    );
+    assert!(!note.contains("  "), "{note}");
     // Long ago, it is only history.
     let later = Utc::now() + STOPPED_RECENT + chrono::TimeDelta::seconds(1);
     assert_eq!(stopped_note(&conversation, later), None);
@@ -71,6 +75,19 @@ fn joins_the_notes_there_are() {
         join_notes([Some("a".into()), Some("b".into())]),
         Some("a\nb".into())
     );
+}
+
+#[test]
+fn a_finished_turn_shows_what_it_did_for_the_next_one() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("open Chrome"));
+    add_steps(&mut conversation, &[step("live_1", MacTool::Open, true)]);
+    conversation.add(ConversationEntry::assistant("Done."));
+
+    let lines = earlier(&conversation);
+    assert_eq!(lines[0], "User: open Chrome");
+    assert_eq!(lines[1], "Thingy did: mac_open {\"element\":4}");
+    assert_eq!(lines[2], "Thingy: Done.");
 }
 
 #[test]

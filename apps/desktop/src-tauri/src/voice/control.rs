@@ -460,10 +460,19 @@ impl Voice {
         }
     }
 
-    pub(super) fn set_step(&self, id: u64, step: Option<String>) {
+    /// The reply is on `step`. A step taken means words said over the turn
+    /// from now on are a new request, not the rest of the last one.
+    pub(super) fn set_step(self: &Arc<Self>, id: u64, step: Option<String>) {
+        let acted = step.is_some();
+
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
             s.step = step;
         }
+
+        if acted {
+            self.input(id, Input::Acted);
+        }
+
         self.show(id);
     }
 }

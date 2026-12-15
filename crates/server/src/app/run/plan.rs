@@ -22,7 +22,7 @@ use crate::{
 use anyhow::Result;
 use chrono::Utc;
 use flashmind::{
-    core::{Conversation, ConversationEntry},
+    core::{Conversation, ConversationEntry, EntryKind},
     types::ToolCall,
 };
 use iroh::endpoint::Connection;
@@ -30,7 +30,7 @@ use std::{collections::HashSet, sync::Arc, time::SystemTime};
 use uuid::Uuid;
 
 /// Chat lines the planner reads before the request.
-const EARLIER_LINES: usize = 6;
+const EARLIER_LINES: usize = 8;
 /// How much of each it reads.
 const EARLIER_CHARS: usize = 300;
 
@@ -318,18 +318,37 @@ const STOPPED_RECENT: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 /// talking over it in live mode: the new words often correct it ("no, the
 /// other one"), add to it ("also open Slack") or replace it.
 fn stopped_note(conversation: &Conversation, now: chrono::DateTime<Utc>) -> Option<String> {
-    let last = conversation
+    let mut said = conversation
         .entries()
         .iter()
         .rev()
-        .find(|entry| entry.is_user() || entry.is_assistant())?;
+        .filter(|entry| entry.is_user() || entry.is_assistant())
+        .filter(|entry| !entry.content().trim().is_empty());
+    let last = said.next()?;
     let stopped = last.is_assistant()
         && last.content().trim_end().ends_with(STOPPED)
         && now - last.timestamp < STOPPED_RECENT;
-    stopped.then(|| {
-        "Note: the user stopped the request above before it finished, to say this. What it          did on the Mac is above. Read their words as correcting it, adding to it or          replacing it, and do not redo what is done."
-            .to_owned()
-    })
+
+    if !stopped {
+        return None;
+    }
+
+    let asked = said
+        .find(|entry| entry.is_user())
+        .map(|entry| {
+            entry
+                .content()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|asked| !asked.is_empty())?;
+    Some(format!(
+        "Note: the user stopped their last request, \"{}\", before it finished, to say \
+         this. What it did on the Mac is above. Read their words as correcting it, adding \
+         to it or replacing it, and do not redo what is done.",
+        crate::apps::permissions::shorten(&asked, EARLIER_CHARS)
+    ))
 }
 
 fn join_notes(notes: [Option<String>; 2]) -> Option<String> {
@@ -350,7 +369,13 @@ fn earlier(conversation: &Conversation) -> Vec<String> {
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
             if text.is_empty() {
-                return None;
+                // What a turn did on the Mac, so "again" or "the other one" can follow it.
+                return did(entry).map(|did| {
+                    format!(
+                        "Thingy did: {}",
+                        crate::apps::permissions::shorten(&did, EARLIER_CHARS)
+                    )
+                });
             }
 
             let who = if entry.is_user() { "User" } else { "Thingy" };
@@ -363,6 +388,22 @@ fn earlier(conversation: &Conversation) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
+}
+
+/// The calls an assistant entry made, as `name args` in order.
+fn did(entry: &ConversationEntry) -> Option<String> {
+    let EntryKind::Assistant {
+        tool_calls: Some(calls),
+        ..
+    } = &entry.kind
+    else {
+        return None;
+    };
+    let calls: Vec<String> = calls
+        .iter()
+        .map(|call| format!("{} {}", call.name, call.arguments))
+        .collect();
+    (!calls.is_empty()).then(|| calls.join("; "))
 }
 
 #[cfg(test)]

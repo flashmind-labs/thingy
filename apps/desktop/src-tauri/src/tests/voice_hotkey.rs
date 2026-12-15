@@ -605,3 +605,9 @@ fn holding_option_after_two_taps_talks_rather_than_counting_three() {
     assert_eq!(taps.on_event(UP, ms(t, 1500)), TapStep::Nothing);
     assert_eq!(hold.on_event(UP, ms(t, 1500)), HoldStep::Send);
 }
+
+#[test]
+fn a_change_of_option_right_after_thingys_own_key_is_its_own() {
+    posting_press();
+    assert!(own_modifier());
+}

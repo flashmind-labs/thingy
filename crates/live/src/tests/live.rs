@@ -656,14 +656,28 @@ fn working(t: Instant) -> Live {
     live
 }
 
-#[test]
-fn words_while_thingy_works_stop_the_turn_and_go_next() {
-    let t = Instant::now();
+/// `working`, once the turn took a step on the Mac.
+fn acting(t: Instant) -> Live {
     let mut live = working(t);
+    assert!(live.input(Input::Acted, at(t, 1500)).is_empty());
+    live
+}
+
+/// When a phrase said over a turn closes: a whole pause, never less than a
+/// phrase's.
+fn closes(t: Instant, ms: u64) -> Instant {
+    at(t, ms) + PHRASE_PAUSE.max(PAUSE_SEND)
+}
+
+#[test]
+fn words_once_thingy_acted_stop_the_turn_and_go_next() {
+    let t = Instant::now();
+    let mut live = acting(t);
     says(&mut live, "No, the other one", at(t, 2000));
-    // Still talking: nothing yet.
+    // A breath mid-sentence does not cut the turn short.
+    assert!(live.input(Input::Tick, at(t, 2000) + PAUSE_SEND).is_empty());
     assert!(live.input(Input::Tick, at(t, 2500)).is_empty());
-    let out = live.input(Input::Tick, at(t, 2000) + PAUSE_SEND);
+    let out = live.input(Input::Tick, closes(t, 2000));
     assert_eq!(
         out,
         vec![
@@ -676,19 +690,54 @@ fn words_while_thingy_works_stop_the_turn_and_go_next() {
     assert_eq!(live.phase(), Phase::Listening);
     assert_eq!(live.text(), "No, the other one");
     // The pause has passed: the next tick sends them.
-    let out = live.input(Input::Tick, at(t, 2100) + PAUSE_SEND);
+    let out = live.input(Input::Tick, closes(t, 2050));
     assert_eq!(sends(&out), Some("No, the other one"));
     assert_eq!(live.phase(), Phase::Thinking);
 }
 
 #[test]
-fn more_words_while_thingy_works_go_next_too() {
+fn more_words_once_thingy_acted_go_next_too() {
     let t = Instant::now();
-    let mut live = working(t);
+    let mut live = acting(t);
     says(&mut live, "Also open Slack", at(t, 2000));
-    let out = live.input(Input::Tick, at(t, 2000) + PAUSE_SEND);
+    let out = live.input(Input::Tick, closes(t, 2000));
     assert!(out.contains(&Effect::CancelReply));
     assert_eq!(live.text(), "Also open Slack");
+}
+
+#[test]
+fn words_before_thingy_acted_finish_the_same_request() {
+    let t = Instant::now();
+    let mut live = working(t);
+    says(&mut live, "and search for flights to Lisbon", at(t, 1800));
+    let out = live.input(Input::Tick, closes(t, 1800));
+    // The turn on half the request stops, without a "Stopped".
+    assert_eq!(
+        out,
+        vec![Effect::CancelReply, Effect::Transcribe, Effect::Show]
+    );
+    assert_eq!(live.text(), "Open Gmail and search for flights to Lisbon");
+    let out = live.input(Input::Tick, closes(t, 1850));
+    assert_eq!(
+        sends(&out),
+        Some("Open Gmail and search for flights to Lisbon")
+    );
+}
+
+#[test]
+fn one_request_said_in_pieces_goes_as_one() {
+    let t = Instant::now();
+    let mut live = working(t);
+    says(&mut live, "in Chrome", at(t, 1800));
+    let out = live.input(Input::Tick, closes(t, 1800));
+    assert!(out.contains(&Effect::CancelReply));
+    let out = live.input(Input::Tick, closes(t, 1850));
+    assert_eq!(sends(&out), Some("Open Gmail in Chrome"));
+    says(&mut live, "the work account", at(t, 4000));
+    let out = live.input(Input::Tick, closes(t, 4000));
+    assert!(out.contains(&Effect::CancelReply));
+    let out = live.input(Input::Tick, closes(t, 4050));
+    assert_eq!(sends(&out), Some("Open Gmail in Chrome the work account"));
 }
 
 #[test]
@@ -708,23 +757,25 @@ fn stop_words_only_stop_the_turn() {
         "basta",
         "detente",
     ] {
-        let t = Instant::now();
-        let mut live = working(t);
-        says(&mut live, word, at(t, 2000));
-        let out = live.input(Input::Tick, at(t, 2000) + PAUSE_SEND);
-        assert_eq!(
-            out,
-            vec![
-                Effect::CancelReply,
-                Effect::Transcribe,
-                Effect::Toast(Toast::Stopped)
-            ],
-            "{word}"
-        );
-        assert_eq!(live.phase(), Phase::Listening, "{word}");
-        assert_eq!(live.text(), "", "{word}");
-        // Nothing is sent after the pause either.
-        assert_eq!(sends(&live.input(Input::Tick, at(t, 9000))), None, "{word}");
+        for acted in [false, true] {
+            let t = Instant::now();
+            let mut live = if acted { acting(t) } else { working(t) };
+            says(&mut live, word, at(t, 2000));
+            let out = live.input(Input::Tick, closes(t, 2000));
+            assert_eq!(
+                out,
+                vec![
+                    Effect::CancelReply,
+                    Effect::Transcribe,
+                    Effect::Toast(Toast::Stopped)
+                ],
+                "{word}"
+            );
+            assert_eq!(live.phase(), Phase::Listening, "{word}");
+            assert_eq!(live.text(), "", "{word}");
+            // Nothing is sent after the pause either.
+            assert_eq!(sends(&live.input(Input::Tick, at(t, 9000))), None, "{word}");
+        }
     }
 }
 
@@ -740,22 +791,32 @@ fn cancel_while_listening_is_still_a_message() {
 #[test]
 fn the_turn_decides_from_the_closed_phrase() {
     assert_eq!(
-        barge(Closed::Command(Command::Stop), "", false),
+        barge(Closed::Command(Command::Stop), "", false, false),
         Barge::Stop
     );
-    assert_eq!(barge(Closed::Kept, "cancel", false), Barge::Stop);
-    assert_eq!(barge(Closed::Kept, "cancela", true), Barge::Stop);
-    assert_eq!(barge(Closed::Kept, "open Slack", false), Barge::Redirect);
+    assert_eq!(barge(Closed::Kept, "cancel", false, true), Barge::Stop);
+    assert_eq!(barge(Closed::Kept, "cancela", true, false), Barge::Stop);
     assert_eq!(
-        barge(Closed::Kept, "cancel my meeting", false),
+        barge(Closed::Kept, "open Slack", false, true),
         Barge::Redirect
     );
-    assert_eq!(barge(Closed::Kept, "open Slack", true), Barge::Nothing);
     assert_eq!(
-        barge(Closed::Command(Command::Send), "", false),
+        barge(Closed::Kept, "open Slack", false, false),
+        Barge::Merge
+    );
+    assert_eq!(
+        barge(Closed::Kept, "cancel my meeting", false, true),
+        Barge::Redirect
+    );
+    assert_eq!(
+        barge(Closed::Kept, "open Slack", true, true),
         Barge::Nothing
     );
-    assert_eq!(barge(Closed::Nothing, "", false), Barge::Nothing);
+    assert_eq!(
+        barge(Closed::Command(Command::Send), "", false, true),
+        Barge::Nothing
+    );
+    assert_eq!(barge(Closed::Nothing, "", false, true), Barge::Nothing);
 }
 
 #[test]

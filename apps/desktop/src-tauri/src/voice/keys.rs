@@ -110,6 +110,7 @@ impl Voice {
                 bar::show(&self.app, None);
             }
             hotkey::Two::Leave => {
+                log::info!("two taps of Option leave live mode");
                 self.cool(None);
                 self.leave_live();
 

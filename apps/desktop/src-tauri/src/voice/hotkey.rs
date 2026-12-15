@@ -412,6 +412,17 @@ pub fn posted_just_now() -> bool {
     since_own_press().is_some_and(|since| since < OWN_KEY_ECHO)
 }
 
+/// How soon after one of Thingy's own keys a change of Option is taken
+/// for that key. Modifier changes come later than keys, so it is longer.
+const OWN_MODIFIER_ECHO: Duration = Duration::from_secs(1);
+
+/// Whether a change of Option now is most likely Thingy's own, from a key
+/// it posted.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn own_modifier() -> bool {
+    since_own_press().is_some_and(|since| since < OWN_MODIFIER_ECHO)
+}
+
 /// How long ago Thingy last posted a key or click, if it did.
 fn since_own_press() -> Option<Duration> {
     match OWN_PRESS.load(Ordering::Relaxed) {
@@ -458,6 +469,13 @@ mod monitor {
         let key = event.keyCode();
 
         if key != LEFT_OPTION && key != RIGHT_OPTION {
+            return Input::Other;
+        }
+
+        // Thingy's own keys, such as Option in a shortcut it pressed while
+        // using the Mac, are not the user tapping Option: two of them would
+        // leave live mode.
+        if super::own_modifier() {
             return Input::Other;
         }
 

@@ -73,6 +73,9 @@ pub enum Input {
     Words(String),
     /// Time passed; checks pauses.
     Tick,
+    /// The turn took a step, such as on the Mac: words said over it from
+    /// now on are a new request, not the rest of the last one.
+    Acted,
     /// The answer is ready to be spoken.
     ReplyReady,
     /// The message or its answer failed.
@@ -194,6 +197,8 @@ pub struct Live {
     soon: bool,
     /// The reply waits on an approval: listening goes to `Waiting`.
     approval: bool,
+    /// The turn running took a step.
+    acted: bool,
     over: bool,
 }
 
@@ -214,6 +219,7 @@ impl Live {
             armed: true,
             soon: false,
             approval: false,
+            acted: false,
             over: false,
         }
     }
@@ -305,6 +311,10 @@ impl Live {
                 self.active_at = now;
                 Vec::new()
             }
+            (Phase::Thinking | Phase::Speaking, Input::Acted) => {
+                self.acted = true;
+                Vec::new()
+            }
             (Phase::Thinking | Phase::Speaking, Input::Saying(line)) => {
                 self.echo.extend(words(&line));
                 Vec::new()
@@ -344,6 +354,8 @@ impl Live {
             }
             (Phase::Thinking, Input::ReplyReady) => {
                 self.phase = Phase::Speaking;
+                // It answered: words over it are a new request.
+                self.acted = true;
                 self.barge.clear();
                 self.echo.clear();
                 vec![Effect::Speak, Effect::Transcribe]
@@ -512,15 +524,18 @@ impl Live {
     fn barge_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
-        if !self.barge.is_open() || quiet < self.phrase_pause() {
+        // Talking over a turn takes a whole pause, never less than a
+        // phrase's: a breath mid-sentence must not cut the turn short.
+        if !self.barge.is_open() || quiet < PHRASE_PAUSE.max(self.pause) {
             return Vec::new();
         }
 
         let closed = self.barge.close();
         let heard = self.barge.text();
         self.barge.clear();
+        let ignored = self.hold_only || !self.talks_over(&heard);
 
-        match barge(closed, &heard, self.hold_only || !self.talks_over(&heard)) {
+        match barge(closed, &heard, ignored, self.acted) {
             Barge::Stop => {
                 let mut out = self.interrupt(now);
                 out.push(self.resume());
@@ -535,6 +550,17 @@ impl Live {
                 // The pause that sends them counts from their last word.
                 self.active_at = last_word;
                 out.extend([self.resume(), Effect::Toast(Toast::Stopped), Effect::Show]);
+                out
+            }
+            Barge::Merge => {
+                let last_word = self.active_at;
+                let mut out = self.interrupt(now);
+                // The message just sent and what followed it go again as one.
+                self.turn.restore(&heard);
+                self.restore();
+                self.armed = true;
+                self.active_at = last_word;
+                out.extend([self.resume(), Effect::Show]);
                 out
             }
             Barge::Nothing => Vec::new(),
@@ -604,6 +630,7 @@ impl Live {
         self.hold_only = false;
         // A new message leaves an approval unanswered.
         self.approval = false;
+        self.acted = false;
         self.barge.clear();
         text.clone_into(&mut self.sent);
         // A fresh transcription, so what is heard while Thingy thinks starts
@@ -637,9 +664,13 @@ impl Live {
 /// What a phrase said while Thingy works on a turn does to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Barge {
+    /// The turn has not acted yet: the user is still saying their request,
+    /// so it stops and goes again with these words added.
+    Merge,
     /// "stop", "cancel", "para": the turn stops and nothing is sent.
     Stop,
-    /// Other words: the turn stops and they start the next message.
+    /// Other words once the turn acted: it stops and they start the next
+    /// message.
     Redirect,
     /// Thingy's own voice coming back, a stray word, or words while only
     /// a hold of Option listens.
@@ -648,12 +679,15 @@ enum Barge {
 
 /// What the phrase that closed as `closed`, with `heard` its words kept,
 /// does to the turn running. `ignored` says the words do not talk over it:
-/// too few, Thingy's own voice, or push to talk between holds.
-fn barge(closed: Closed, heard: &str, ignored: bool) -> Barge {
+/// too few, Thingy's own voice, or push to talk between holds. `acted`
+/// says the turn already took a step.
+fn barge(closed: Closed, heard: &str, ignored: bool, acted: bool) -> Barge {
     match closed {
         Closed::Command(Command::Stop) => Barge::Stop,
         Closed::Kept if stops_turn(heard) => Barge::Stop,
-        Closed::Kept if !ignored => Barge::Redirect,
+        Closed::Kept if ignored => Barge::Nothing,
+        Closed::Kept if acted => Barge::Redirect,
+        Closed::Kept => Barge::Merge,
         _ => Barge::Nothing,
     }
 }
