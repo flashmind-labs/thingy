@@ -500,6 +500,10 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .daction span:first-child { flex: 1; font-size: 13.5px }
 .daction span:first-child small { display: block; font-size: 12px; color: var(--muted) }
 .daction.off span:first-child { color: var(--muted) }
+.dtool .dchips { flex: none; flex-wrap: nowrap; gap: 4px }
+.dtool .dchip { min-height: 24px; padding: 0 10px; font-size: 12px }
+.dtool .dtag, .dtool .dbtn { flex: none; white-space: nowrap }
+.daction.dtool span:first-child small.derr { color: var(--err) }
 .dsplit { display: flex; justify-content: space-between }
 .dsplit .over { color: var(--err) }
 .dmono { font-family: var(--mono) }

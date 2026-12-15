@@ -3,8 +3,8 @@
 use super::Reply;
 use crate::app::TurnKind;
 use crate::{
-    api::router::Cx, apps::catalog_app, apps::feeds, apps::permissions, memory::profile,
-    protocol::*, store::Feed,
+    api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::feeds,
+    apps::permissions, memory::profile, protocol::*, store::Feed,
 };
 
 pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>> {
@@ -90,9 +90,45 @@ pub(super) async fn get_app_permissions(
 }
 
 pub(super) async fn set_app_permissions(cx: Cx, req: SetAppPermissions) -> Reply<()> {
-    let app = catalog_app(&req.slug).ok_or(ApiError::NotFound {})?;
-    let row = permissions::row(app, req.level, req.allowed);
+    let row = if req.slug == permissions::MAC_APP {
+        permissions::tools_row(
+            &req.slug,
+            req.level,
+            req.allowed,
+            &permissions::mac_actions(),
+        )
+    } else if is_custom(&req.slug) {
+        let known = permissions::added_actions(&cx.user.server_tools(&req.slug).await?);
+        permissions::tools_row(
+            &req.slug.to_ascii_lowercase(),
+            req.level,
+            req.allowed,
+            &known,
+        )
+    } else {
+        let app = catalog_app(&req.slug).ok_or(ApiError::NotFound {})?;
+        permissions::row(app, req.level, req.allowed)
+    };
     Ok(cx.user.save_app_permissions(&row).await?)
+}
+
+pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> Reply<AppTools> {
+    if slug == permissions::MAC_APP {
+        return Ok(permissions::mac_tools(&cx.user.app_rules().await?));
+    }
+
+    if is_custom(&slug) {
+        let tools = cx.user.server_tools(&slug).await?;
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::added_tools(
+            &slug.to_ascii_lowercase(),
+            &tools,
+            &rules,
+        ));
+    }
+
+    let app = catalog_app(&slug).ok_or(ApiError::NotFound {})?;
+    Ok(permissions::app_tools(app, &cx.user.app_rules().await?))
 }
 
 pub(super) async fn start_app_auth(

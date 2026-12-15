@@ -225,6 +225,7 @@ pub fn run() {
             report::commands::report_send,
             settings::apps::add_mcp_server,
             settings::apps::app_permissions,
+            settings::apps::app_tools,
             settings::apps::cancel_app_sign_in,
             settings::apps::connect_app,
             settings::apps::connect_mcp_server,

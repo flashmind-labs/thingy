@@ -1,29 +1,54 @@
 import { Spinner } from "../ui/kit.tsx";
-import { useState } from "react";
-import type { App, AppAccount, AppPermissions, Level } from "./apps.ts";
+import { useState, type ReactNode } from "react";
+import type { App, AppAccount, Level } from "./apps.ts";
+import { groupTools, stateOf, type AppTool, type AppTools, type ToolState } from "./tool-permissions-state.ts";
 
-interface Props {
-  app: App; permissions: AppPermissions | null; error: string; accountsError: string; accounts: AppAccount[] | null;
-  connecting: boolean; busy: string | null; removing: string | null; saving: boolean;
-  retry(): void; addAccount(): void; cancelSignIn(): void; confirmAccount(id: string): void; cancelAccount(): void; removeAccount(id: string): void; disconnect(): void; setLevel(level: Level): void; toggleAction(tool: string): void;
+/// What each tool page does with one tool: set it, and confirm or cancel letting one that sends or deletes run.
+export interface ToolActions {
+  confirming: string | null; saving: boolean;
+  choose(tool: string, state: "allow" | "ask"): void; confirm(): void; cancel(): void;
 }
+interface Props extends ToolActions {
+  app: App; tools: AppTools | null; error: string; accountsError: string; accounts: AppAccount[] | null;
+  connecting: boolean; busy: string | null; removing: string | null;
+  retry(): void; addAccount(): void; cancelSignIn(): void; confirmAccount(id: string): void; cancelAccount(): void; removeAccount(id: string): void; disconnect(): void; setLevel(level: Level): void;
+}
+/// The Mac's slug, which has no accounts to disconnect.
+export const MAC = "mac";
 const levels: [Level, string, string][] = [["ask", "Ask first", "Thingy shows what it is about to do and waits for you."], ["allow", "Always allow", "Thingy sends, changes and deletes without asking."], ["read", "Read only", "Thingy can search and read, never change anything."]];
+const macLevels: [Level, string, string][] = [["allow", "Allow", "Thingy clicks, types and opens apps without asking."], ["ask", "Ask first", "Thingy asks once a request before it acts, except for the actions you allow."], ["read", "Off", "Thingy can look at the screen, never click or type."]];
+const NOTES: Record<AppTool["kind"], string> = { reads: "", acts: "", destroys: "Sends to other people or deletes", mac: "" };
+
+/// One tool and its Allow or Ask control; letting a tool that sends or deletes run asks to confirm first.
+export function ToolRow({ tools, tool, label, p, extra }: { tools: AppTools; tool: AppTool; label: string; p: ToolActions; extra: ReactNode }) {
+  const state: ToolState = stateOf(tools, tool), note = NOTES[tool.kind];
+  if (p.confirming === tool.tool) return <div className="daction dtool" data-tool={tool.tool}><span>{label}<small className="derr">Runs without asking, even when it sends or deletes</small></span><button className="dbtn quiet" onClick={p.cancel}>Cancel</button><button className="dbtn warn" disabled={p.saving} onClick={p.confirm}>Allow</button>{extra}</div>;
+  return <div className="daction dtool" data-tool={tool.tool}><span>{label}{note && <small>{note}</small>}</span>
+    {tool.kind === "reads" ? <span className="dtag ok">Allowed</span> : state === "off" ? <span className="dtag">Off</span>
+      : <div className="dchips" role="radiogroup" aria-label={label}>{(["allow", "ask"] as const).map(choice => <button key={choice} type="button" className="dchip" role="radio" aria-checked={state === choice} aria-pressed={state === choice} data-choice={choice} disabled={p.saving} onClick={() => p.choose(tool.tool, choice)}>{choice === "allow" ? "Allow" : "Ask"}</button>)}</div>}
+    {extra}</div>;
+}
+
+/// An app's tools in groups by what they do.
+function ToolGroups({ tools, p }: { tools: AppTools; p: ToolActions }) {
+  return <>{groupTools(tools).map(group => <div key={group.kind}><div className="dsec">{group.title}</div>{group.tools.map(tool => <ToolRow key={tool.tool} tools={tools} tool={tool} label={tool.label} p={p} extra={null} />)}</div>)}</>;
+}
 function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = app.slug === "fastmail" ? "fastmail.svg" : app.logo_url;
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo">{app.name.slice(0, 1).toUpperCase()}</span>;
 }
 export function AppPermissionsView(p: Props) {
-  const { app, permissions, accounts } = p;
+  const { app, tools, accounts } = p, mac = app.slug === MAC;
   return <><div className="dhead"><Logo key={app.slug} app={app} /><span className="tt"><b>{app.name}</b><small>What Thingy may do here</small></span></div><div className="dlist dapps" id="plist">
-    {p.error ? <div className="derr dpad">{p.error}</div> : !permissions && <div className="dmuted dpad"><Spinner /></div>}
+    {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {p.accountsError && <><div className="dsec">Accounts</div><div className="daction"><span className="derr">{app.name} accounts did not load: {p.accountsError}</span></div></>}
     {(p.error || p.accountsError) && <div className="dpad"><button className="dbtn" onClick={p.retry}>Retry</button></div>}
     {!!accounts?.length && <><div className="dsec">Accounts</div>{accounts.map((account, index) => <div className="daction" key={account.id}><span>{account.address ?? `${app.name} account`}{index === 0 && accounts.length > 1 && <> <small className="dmuted dinline">Default</small></>}</span>{p.busy === `account:${account.id}` ? <span className="dmuted"><Spinner /></span> : p.removing === account.id ? <><span className="dmuted">{accounts.length === 1 ? `Disconnects ${app.name}` : "Thingy stops using this account"}</span><button className="dbtn quiet" onClick={p.cancelAccount}>Cancel</button><button className="dbtn warn" onClick={() => p.removeAccount(account.id)}>Remove</button></> : <button className="dbtn quiet warn" onClick={() => p.confirmAccount(account.id)}>Remove</button>}</div>)}
       {p.connecting ? <div className="dpad dline"><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={p.cancelSignIn}>Cancel</button></div> : <div className="dpad"><button className="dbtn" onClick={p.addAccount}>Add another account</button></div>}
       <div className="dmuted dpad dblock">Thingy uses the first account unless you name another, like "check my work inbox". To add a different account, sign out of {app.name} in the browser first.</div></>}
-    {permissions && <><div className="dsec">When Thingy acts in {app.name}</div>{levels.map(([level, title, detail]) => <button className="dlevel" role="radio" aria-checked={permissions.level === level} disabled={p.saving} key={level} onClick={() => p.setLevel(level)}><span className="dradio" /><span className="tt"><b>{title}</b><small>{detail}</small></span></button>)}
-      {permissions.actions.length > 0 && <><div className="dsec">Actions</div>{permissions.actions.map(action => { const tag = permissions.level === "read" ? "Off" : permissions.level === "allow" || action.allowed ? "Allowed" : "Asks"; return <div className="daction" key={action.tool}><span>{action.label}</span><span className={`dtag${tag === "Allowed" ? " ok" : tag === "Asks" ? " ask" : ""}`}>{tag}</span>{permissions.level === "ask" && <button type="button" className="dswitch" role="switch" aria-label={`Always allow ${action.label}`} aria-checked={action.allowed} disabled={p.saving} onClick={() => p.toggleAction(action.tool)} />}</div>; })}</>}
-      <div className="dmuted dpad dblock">Searching and reading is always allowed.</div></>}
-    <div className="dpad"><button className="dbtn warn" id="disconnect" disabled={p.saving} onClick={p.disconnect}>Disconnect {app.name}{(accounts?.length ?? 0) > 1 ? " (all accounts)" : ""}</button></div>
+    {tools && <><div className="dsec">When Thingy acts {mac ? "on this Mac" : `in ${app.name}`}</div>{(mac ? macLevels : levels).map(([level, title, detail]) => <button className="dlevel" role="radio" aria-checked={tools.level === level} disabled={p.saving} key={level} onClick={() => p.setLevel(level)}><span className="dradio" /><span className="tt"><b>{title}</b><small>{detail}</small></span></button>)}
+      <ToolGroups tools={tools} p={p} />
+      <div className="dmuted dpad dblock">{mac ? "Before Thingy sends, pays, deletes or enters a password on this Mac, it asks you in the chat." : "Tools that only read run without asking. Choose Allow to let one run without asking, or Always allow this tool on its card in the chat."}</div></>}
+    {!mac && <div className="dpad"><button className="dbtn warn" id="disconnect" disabled={p.saving} onClick={p.disconnect}>Disconnect {app.name}{(accounts?.length ?? 0) > 1 ? " (all accounts)" : ""}</button></div>}
   </div></>;
 }

@@ -22,11 +22,11 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use thingy_proto::{
-    AddAppAccount, AddMcpServer, AppAccount, AppIntegration, AppKind, AppPermissions, ConnectApp,
-    ConnectLink, ConnectMcpServer, DisconnectApp, FinishAppAuth, FinishMcpAuth, GetAppPermissions,
-    ListAppAccounts, ListApps, ListMcpServers, ListMcpTools, McpCallback, McpConnect, McpServer,
-    McpTools, PermissionLevel, RemoveAppAccount, RemoveMcpServer, SetAppPermissions, SetMcpTool,
-    StartAppAuth, mcp_callback,
+    AddAppAccount, AddMcpServer, AppAccount, AppIntegration, AppKind, AppPermissions, AppTools,
+    ConnectApp, ConnectLink, ConnectMcpServer, DisconnectApp, FinishAppAuth, FinishMcpAuth,
+    GetAppPermissions, GetAppTools, ListAppAccounts, ListApps, ListMcpServers, ListMcpTools,
+    McpCallback, McpConnect, McpServer, McpTools, PermissionLevel, RemoveAppAccount,
+    RemoveMcpServer, SetAppPermissions, SetMcpTool, StartAppAuth, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -121,6 +121,53 @@ impl From<AppPermissions> for PermissionsView {
     }
 }
 
+/// Every tool of an app, as the tools view groups them.
+#[derive(Serialize)]
+pub struct ToolsView {
+    /// `ask`, `allow` or `read`.
+    level: &'static str,
+    tools: Vec<ToolView>,
+}
+
+#[derive(Serialize)]
+pub struct ToolView {
+    tool: String,
+    name: String,
+    label: String,
+    /// `reads`, `acts`, `destroys` or `mac`.
+    kind: &'static str,
+    allowed: bool,
+}
+
+/// The tools view's name for what a tool does.
+fn kind_name(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Reads {} => "reads",
+        ToolKind::Acts {} => "acts",
+        ToolKind::Destroys {} => "destroys",
+        ToolKind::Mac {} => "mac",
+    }
+}
+
+impl From<AppTools> for ToolsView {
+    fn from(listed: AppTools) -> Self {
+        Self {
+            level: Into::<&'static str>::into(listed.level),
+            tools: listed
+                .tools
+                .into_iter()
+                .map(|tool| ToolView {
+                    kind: kind_name(tool.kind),
+                    tool: tool.tool,
+                    name: tool.name,
+                    label: tool.label,
+                    allowed: tool.allowed,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The browser sign-in under way, so Cancel can stop its listener.
 #[derive(Default)]
 pub struct SignIn(Mutex<Option<AbortHandle>>);
@@ -201,6 +248,12 @@ pub async fn remove_app_account(thingy: Service<'_>, slug: String, id: String) -
 #[tauri::command]
 pub async fn app_permissions(thingy: Service<'_>, slug: String) -> Result<PermissionsView> {
     Ok(thingy.call(GetAppPermissions { slug }).await?.into())
+}
+
+/// Every tool of an app, an added server (by id) or this Mac (`mac`).
+#[tauri::command]
+pub async fn app_tools(thingy: Service<'_>, slug: String) -> Result<ToolsView> {
+    Ok(thingy.call(GetAppTools { slug }).await?.into())
 }
 
 /// `level` is `ask`, `allow` or `read`; `allowed` names the actions that

@@ -8,7 +8,7 @@ use crate::{
         DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, Target, Tree, Window,
     },
     store::TestDb,
-    tools::mac::{self, Mac, STOPPED},
+    tools::mac::{self, ALLOWED, Mac, MacTool, STOPPED},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -24,7 +24,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use serde_json::{Value, json};
-use std::{future::Future, sync::Arc};
+use std::{collections::HashSet, future::Future, sync::Arc};
 use tokio::sync::mpsc;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -158,12 +158,23 @@ async fn run(registry: &ToolRegistry, id: &str, name: &str, args: Value) -> Tool
         .await
 }
 
-/// A turn's Mac tools on `connection`, with `approved` the call the user allowed.
+/// A turn's Mac tools on `connection`, with `approved` the call the user allowed, where the
+/// user set every action to ask.
 fn turn(connection: Connection, approved: Option<&str>) -> (Arc<Mac>, ToolRegistry) {
+    turn_freeing(connection, approved, HashSet::new())
+}
+
+/// [`turn`] where the actions in `free` run without asking.
+fn turn_freeing(
+    connection: Connection,
+    approved: Option<&str>,
+    free: HashSet<MacTool>,
+) -> (Arc<Mac>, ToolRegistry) {
     let mac = Arc::new(Mac {
         session: MacSession::new(connection, "add milk to my shopping note".to_owned()),
         approved: approved.map(str::to_owned),
         describer: None,
+        free,
     });
     let mut registry = ToolRegistry::new();
     mac::register(&mut registry, &mac, true);
@@ -184,7 +195,7 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
         .await
         .expect("a link");
     let fake = fake_mac(mac_connection.clone(), willing);
-    let (mac, registry) = turn(connection, None);
+    let (mac, registry) = turn(connection, Some("click-1"));
 
     let looked = run(&registry, "look-1", "mac_look", json!({})).await;
     assert!(looked.is_success(), "{}", looked.output());
@@ -199,8 +210,12 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
         "{looked}"
     );
 
-    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    // The allowed call only allows: the model looks again first.
+    let allowed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(allowed.output(), ALLOWED);
+    let clicked = run(&registry, "click-2", "mac_click", json!({ "element": 0 })).await;
     assert_eq!(clicked.output(), "pressed New Note");
+    // The OK covers the rest of the turn.
     let typed = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
     assert_eq!(typed.output(), "Done.");
     let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "cmd+s" })).await;
@@ -236,7 +251,7 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
 }
 
 #[tokio::test]
-async fn acting_on_the_mac_never_asks() {
+async fn the_first_action_of_a_turn_asks_once() {
     let (router, mut connections) = server().await;
     let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
     let connection = within("the link", connections.recv())
@@ -245,29 +260,40 @@ async fn acting_on_the_mac_never_asks() {
     let fake = fake_mac(mac_connection.clone(), willing);
     let (mac, registry) = turn(connection, None);
 
-    // The user chose that using the Mac never asks: the first action runs at once.
-    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
-    assert!(clicked.payload().is_none());
-    assert_eq!(clicked.output(), "pressed New Note");
-    let typed = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
-    assert!(typed.payload().is_none());
-    assert_eq!(typed.output(), "Done.");
+    // Reading never asks.
+    assert!(
+        run(&registry, "look-1", "mac_look", json!({}))
+            .await
+            .is_success()
+    );
 
-    mac.session.end().await;
+    let asked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    let payload = asked.payload().expect("the click asks first");
+    let approval = &payload
+        .as_any()
+        .downcast_ref::<crate::apps::permissions::ApprovalPayload>()
+        .expect("an approval card")
+        .approval;
+    assert_eq!(approval.app, "Mac");
+    assert_eq!(approval.action, "use your Mac");
+    assert_eq!(approval.fields[0].label, "For");
+    assert_eq!(approval.fields[0].value, "add milk to my shopping note");
+    assert_eq!(approval.fields[1].value, "click element 0");
+    // Still asking: nothing was allowed.
+    let asked = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
+    assert!(asked.payload().is_some());
+
+    drop(registry);
+    drop(mac);
     mac_connection.close(VarInt::from_u32(0), b"done");
     let sessions = within("the fake Mac", fake)
         .await
         .expect("the fake Mac ran");
     assert_eq!(sessions.len(), 1);
     assert!(
-        sessions[0]
+        !sessions[0]
             .iter()
-            .any(|request| matches!(request, Request::Click { .. }))
-    );
-    assert!(
-        sessions[0]
-            .iter()
-            .any(|request| matches!(request, Request::Type { .. }))
+            .any(|request| matches!(request, Request::Click { .. } | Request::Type { .. }))
     );
 }
 
@@ -511,6 +537,29 @@ async fn an_unknown_key_is_refused_and_gets_no_account() {
     );
 }
 
+#[tokio::test]
+async fn the_allowed_call_alone_never_reaches_the_mac() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn(connection, Some("click-1"));
+    // Allowed always: the turn starts allowed, and the resumed call still only allows.
+    mac.session.allow();
+
+    let resumed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(resumed.output(), ALLOWED);
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert!(sessions.is_empty(), "{sessions:?}");
+}
+
 /// A Mac whose Chrome has one tab, on GitHub's notifications.
 fn chrome(request: &Request) -> Reply {
     match request {
@@ -649,4 +698,27 @@ async fn chrome_says_how_to_turn_on_its_javascript_setting() {
         "{}",
         read.output()
     );
+}
+
+#[tokio::test]
+async fn an_action_the_user_lets_run_never_asks() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn_freeing(connection, None, HashSet::from([MacTool::Click]));
+
+    let clicked = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(clicked.output(), "pressed New Note");
+    // An action still set to ask asks.
+    let typed = run(&registry, "type-1", "mac_type", json!({ "text": "milk" })).await;
+    assert!(typed.payload().is_some(), "typing asks first");
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
 }

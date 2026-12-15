@@ -1,6 +1,8 @@
 //! The tools that use the user's Mac through its desktop link (see
 //! `crate::app::desktop`): reading its screen, and clicking, typing and
-//! opening apps on it. None of them asks the user first, by the user's choice.
+//! opening apps on it. Its tools act without asking unless the user set them
+//! to ask; then the turn's first such action asks once, and after they allow
+//! it, the rest of the turn acts without asking.
 
 use super::args::text;
 use crate::{
@@ -21,7 +23,7 @@ use flashmind::types::{
     tool::{Tool, ToolContext, ToolResult},
 };
 use serde_json::{Value, json};
-use std::{fmt::Write, sync::Arc};
+use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 /// Most elements a look lists.
 const MAX_ELEMENTS: u32 = 300;
@@ -45,9 +47,14 @@ pub(crate) const ALLOWED: &str = "The user allowed Thingy to use their Mac for t
      this step was not done yet. The screen may have changed while they answered: call \
      mac_look, then do this step and the rest.";
 
-/// What an acting tool's description adds.
-const ACTS: &str = "Before you send a message, post, pay, buy, or delete anything on the Mac, \
-     stop and ask the user in the chat first.";
+/// What an acting tool's description adds when the user set it to ask.
+const ASKS: &str = "The first action in a turn shows the user a card asking to let Thingy use \
+     their Mac for this request; once they allow it, the turn's other actions run without \
+     asking.";
+
+/// What every acting tool's description adds.
+const CAREFUL: &str = "Before you send a message, post, pay, buy, delete anything or enter a \
+     password on the Mac, stop and ask the user in the chat first.";
 
 /// A turn's Mac: the session, and what it needs to ask and to see.
 pub(crate) struct Mac {
@@ -56,9 +63,11 @@ pub(crate) struct Mac {
     pub(crate) approved: Option<String>,
     /// Describes screenshots; `None` when no model here sees images.
     pub(crate) describer: Option<Describer>,
+    /// The acting tools that run without asking, as the user's rules say.
+    pub(crate) free: HashSet<MacTool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
 #[strum(ascii_case_insensitive)]
 pub(crate) enum MacTool {
     #[strum(serialize = "mac_look")]
@@ -114,10 +123,10 @@ impl MacTool {
         )
     }
 
-    /// Whether it asks the user before the turn's first use: none does, by the
-    /// user's choice.
+    /// Whether it asks the user before the turn's first use: the Chrome tools
+    /// never do, by the user's choice.
     pub(crate) fn asks(self) -> bool {
-        false
+        self.acts() && !self.in_chrome()
     }
 
     /// Whether it works in Chrome's pages rather than on the screen.
@@ -131,6 +140,25 @@ impl MacTool {
                 | Self::ChromeClick
                 | Self::ChromeType
         )
+    }
+
+    /// What the tool does, as Settings lists it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            MacTool::Look => "Read the screen",
+            MacTool::Screenshot => "Take screenshots",
+            MacTool::Click => "Click",
+            MacTool::Type => "Type",
+            MacTool::Key => "Press keys",
+            MacTool::Scroll => "Scroll",
+            MacTool::Open => "Open apps and links",
+            MacTool::ChromeTabs => "List Chrome tabs",
+            MacTool::ChromeOpen => "Open pages in Chrome",
+            MacTool::ChromeRead => "Read Chrome pages",
+            MacTool::ChromeFind => "Find on Chrome pages",
+            MacTool::ChromeClick => "Click in Chrome",
+            MacTool::ChromeType => "Type in Chrome",
+        }
     }
 
     /// What the tool does, as the model reads it.
@@ -207,9 +235,10 @@ impl MacTool {
 pub(crate) fn register(registry: &mut ToolRegistry, mac: &Arc<Mac>, act: bool) {
     for kind in MacTool::ALL {
         if act || !kind.acts() {
-            let description = match kind.acts() {
-                true => format!("{} {ACTS}", kind.describe()),
-                false => kind.describe().to_owned(),
+            let description = match (kind.acts(), kind.asks() && !mac.free.contains(&kind)) {
+                (true, false) => format!("{} {CAREFUL}", kind.describe()),
+                (true, true) => format!("{} {ASKS} {CAREFUL}", kind.describe()),
+                (false, _) => kind.describe().to_owned(),
             };
             registry.register(Arc::new(MacCall {
                 kind,
@@ -396,7 +425,7 @@ impl Tool for MacCall {
             return Ok(ToolResult::success(id, ALLOWED));
         }
 
-        if self.kind.asks() && !mac.session.allowed() {
+        if self.kind.asks() && !mac.free.contains(&self.kind) && !mac.session.allowed() {
             let approval = Approval {
                 app: APP_NAME.to_owned(),
                 action: ACTION.to_owned(),

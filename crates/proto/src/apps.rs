@@ -85,6 +85,45 @@ ffi_structs! {
 }
 
 ffi_enum! {
+    /// What one tool of an app does, as Settings groups it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ToolKind {
+        /// Only reads, so it runs without asking.
+        0 Reads {}
+        /// Changes something the user can undo; asks first unless allowed.
+        1 Acts {}
+        /// Sends to other people, deletes, or its server says it destroys.
+        /// Asks every time unless the user allows it on purpose.
+        2 Destroys {}
+        /// Uses the user's Mac. Runs without asking unless the user says to ask.
+        3 Mac {}
+    }
+}
+
+ffi_structs! {
+    /// Every tool of one app or added server, with what it does and whether
+    /// it runs without asking.
+    pub struct AppTools {
+        pub level: PermissionLevel,
+        /// In the order Thingy lists them.
+        pub tools: Vec<AppTool>,
+    }
+
+    pub struct AppTool {
+        /// The tool as `SetAppPermissions::allowed` names it.
+        pub tool: String,
+        /// Its name in its app: an added server's own name for it, such as
+        /// `create_note`, or `tool` for other apps.
+        pub name: String,
+        /// Such as "Send email".
+        pub label: String,
+        pub kind: ToolKind,
+        /// Picked to run without asking under `Ask`. Always true for `Reads`.
+        pub allowed: bool,
+    }
+}
+
+ffi_enum! {
     /// Who provides an app connection: `Composio` apps are connected per user
     /// through OAuth, `Fastmail` is set up on the server with an API token.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

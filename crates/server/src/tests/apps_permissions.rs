@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     apps::catalog_app,
-    protocol::{HistoryEntry, PermissionLevel},
+    protocol::{AppTools, HistoryEntry, PermissionLevel, ToolKind},
     store::{AppPermissionRow, ChatAllow},
 };
 use async_trait::async_trait;
@@ -38,7 +38,7 @@ fn tools_are_classified_by_app() {
     );
     assert!(call_acts("MCP_MY-NOTES_SEARCH_PAGES", &Value::Null).is_none());
     assert!(lookup("MCP_").is_none());
-    // GitHub's notifications only read; using the Mac never asks.
+    // GitHub's notifications only read; using the Mac's Chrome never asks.
     let (app, acts) = lookup("GITHUB_LIST_NOTIFICATIONS").unwrap();
     assert_eq!((app.as_ref(), acts), ("github", Acts::Never));
     assert_eq!(
@@ -46,7 +46,7 @@ fn tools_are_classified_by_app() {
         Acts::Always
     );
     assert_eq!(lookup("chrome_click").unwrap().1, Acts::Never);
-    assert_eq!(lookup("mac_click").unwrap().1, Acts::Never);
+    assert_eq!(lookup("mac_click").unwrap().1, Acts::Always);
 }
 
 #[test]
@@ -1311,7 +1311,7 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
 fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
     assert!(matches!(
         lookup("mac_click"),
-        Some((ToolApp::Mac, Acts::Never))
+        Some((ToolApp::Mac, Acts::Always))
     ));
     assert!(matches!(
         lookup("MAC_LOOK"),
@@ -1319,7 +1319,7 @@ fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
     ));
 
     // An allow of any Mac action is kept as the one that covers them all.
-    let mut rules = Rules::default();
+    let mut rules = mac_asks(&[]);
     rules.allow_in_chat(vec![ChatAllow {
         app: "mac".into(),
         tool: MAC_RULE.into(),
@@ -1329,7 +1329,7 @@ fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
         Check::Run
     ));
     assert!(matches!(
-        check(&Rules::default(), &ToolApp::Mac, MAC_RULE, &Value::Null),
+        check(&mac_asks(&[]), &ToolApp::Mac, MAC_RULE, &Value::Null),
         Check::Ask(_)
     ));
 
@@ -1551,4 +1551,149 @@ fn a_read_of_an_added_server_is_not_logged_as_an_action() {
         let actions = actions_since(&conversation, since, &hints);
         assert_eq!(actions.len(), logged, "said={said:?} {actions:?}");
     }
+}
+
+/// Rules where the user set the Mac to ask, allowing only `allowed`.
+fn mac_asks(allowed: &[&str]) -> Rules {
+    Rules::from(vec![AppPermissionRow {
+        app: MAC_APP.into(),
+        level: PermissionLevel::Ask {},
+        allowed: allowed.iter().map(|&tool| tool.to_owned()).collect(),
+    }])
+}
+
+fn kinds(tools: &AppTools) -> Vec<(&str, ToolKind, bool)> {
+    tools
+        .tools
+        .iter()
+        .map(|tool| (tool.tool.as_str(), tool.kind, tool.allowed))
+        .collect()
+}
+
+#[test]
+fn settings_group_an_apps_tools_by_what_they_do() {
+    let gmail = catalog_app("gmail").unwrap();
+    let listed = app_tools(gmail, &Rules::default());
+    let shown = kinds(&listed);
+    assert!(shown.contains(&("GMAIL_FETCH_EMAILS", ToolKind::Reads {}, true)));
+    assert!(shown.contains(&("GMAIL_SEND_EMAIL", ToolKind::Destroys {}, false)));
+    assert!(shown.contains(&("GMAIL_MOVE_TO_TRASH", ToolKind::Destroys {}, false)));
+    assert!(shown.contains(&("GMAIL_BATCH_MODIFY_MESSAGES", ToolKind::Acts {}, false)));
+    let send = listed
+        .tools
+        .iter()
+        .find(|tool| tool.tool == "GMAIL_SEND_EMAIL")
+        .unwrap();
+    assert_eq!(send.label, "Send email");
+
+    // A tool the user allowed runs without asking; read only turns every action off.
+    let allowed = Rules::from(vec![row(
+        gmail,
+        PermissionLevel::Ask {},
+        vec!["GMAIL_SEND_EMAIL".into(), "GMAIL_FETCH_EMAILS".into()],
+    )]);
+    assert!(kinds(&app_tools(gmail, &allowed)).contains(&(
+        "GMAIL_SEND_EMAIL",
+        ToolKind::Destroys {},
+        true
+    )));
+
+    let fastmail = app_tools(catalog_app("fastmail").unwrap(), &Rules::default());
+    let fastmail = kinds(&fastmail);
+    assert!(fastmail.contains(&("FASTMAIL_DELETE_EMAIL", ToolKind::Destroys {}, false)));
+    assert!(fastmail.contains(&("FASTMAIL_READ_EMAIL", ToolKind::Reads {}, true)));
+}
+
+#[test]
+fn an_added_servers_tools_follow_its_hints_and_the_users_picks() {
+    let tools = [
+        ServerTool {
+            name: "list_notes".into(),
+            slug: ToolSlug::new("MCP_NOTES_LIST_NOTES"),
+            hint: Some(ServerHint::ReadOnly),
+        },
+        ServerTool {
+            name: "add_note".into(),
+            slug: ToolSlug::new("MCP_NOTES_ADD_NOTE"),
+            hint: None,
+        },
+        ServerTool {
+            name: "drop_all".into(),
+            slug: ToolSlug::new("MCP_NOTES_DROP_ALL"),
+            hint: Some(ServerHint::Destructive),
+        },
+    ];
+    let listed = added_tools("mcp_notes", &tools, &Rules::default());
+    assert_eq!(
+        kinds(&listed),
+        [
+            ("MCP_NOTES_LIST_NOTES", ToolKind::Reads {}, true),
+            ("MCP_NOTES_ADD_NOTE", ToolKind::Acts {}, false),
+            ("MCP_NOTES_DROP_ALL", ToolKind::Destroys {}, false),
+        ]
+    );
+    assert_eq!(listed.tools[1].label, "Add note");
+    assert_eq!(listed.tools[1].name, "add_note");
+
+    // Reads and tools it does not have are not kept as allowed.
+    let saved = tools_row(
+        "mcp_notes",
+        PermissionLevel::Ask {},
+        vec![
+            "MCP_NOTES_DROP_ALL".into(),
+            "MCP_NOTES_LIST_NOTES".into(),
+            "MCP_OTHER_X".into(),
+        ],
+        &added_actions(&tools),
+    );
+    assert_eq!(saved.allowed, ["MCP_NOTES_DROP_ALL"]);
+    let rules = Rules::from(vec![saved]);
+    assert!(kinds(&added_tools("mcp_notes", &tools, &rules)).contains(&(
+        "MCP_NOTES_DROP_ALL",
+        ToolKind::Destroys {},
+        true
+    )));
+    let (app, _) = lookup("MCP_NOTES_DROP_ALL").unwrap();
+    assert!(matches!(
+        check(&rules, &app, "MCP_NOTES_DROP_ALL", &Value::Null),
+        Check::Run
+    ));
+    assert!(matches!(
+        check(&rules, &app, "MCP_NOTES_ADD_NOTE", &Value::Null),
+        Check::Ask(_)
+    ));
+}
+
+#[test]
+fn the_mac_runs_without_asking_until_the_user_says_to_ask() {
+    use crate::tools::mac::MacTool;
+
+    let free = mac_free(&Rules::default()).unwrap();
+    assert!(free.contains(&MacTool::Click) && free.contains(&MacTool::Open));
+    assert!(!free.contains(&MacTool::Look));
+    assert_eq!(
+        mac_tools(&Rules::default()).level,
+        PermissionLevel::Allow {}
+    );
+
+    let some = mac_asks(&["MAC_CLICK"]);
+    assert_eq!(mac_free(&some).unwrap(), HashSet::from([MacTool::Click]));
+    let listed = mac_tools(&some);
+    let shown = kinds(&listed);
+    assert!(shown.contains(&("MAC_CLICK", ToolKind::Mac {}, true)));
+    assert!(shown.contains(&("MAC_OPEN", ToolKind::Mac {}, false)));
+    assert!(shown.contains(&("MAC_LOOK", ToolKind::Reads {}, true)));
+
+    // "Always" on a Mac card allows every action.
+    let always = mac_asks(&[MAC_RULE]);
+    assert_eq!(mac_free(&always).unwrap().len(), 5);
+    assert!(mac_tools(&always).tools.iter().all(|tool| tool.allowed));
+
+    let off = Rules::from(vec![tools_row(
+        MAC_APP,
+        PermissionLevel::ReadOnly {},
+        vec![],
+        &mac_actions(),
+    )]);
+    assert!(mac_free(&off).is_none());
 }

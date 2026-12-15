@@ -32,7 +32,7 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::markdown,
-    apps::permissions::{self, ApprovalPayload, Approved, Rules, ToolApp},
+    apps::permissions::{self, ApprovalPayload, Approved, Rules},
     memory::memories::{Exchange, Turn, clip},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage},
     routines::cron,
@@ -311,29 +311,20 @@ impl App {
             }
         }
 
-        // One session per turn; its actions never ask, and read only leaves just the reading ones.
+        // One session per turn. The Mac's tools run without asking unless the user set them to
+        // ask; then the first such action asks once.
         let mac = match desktop {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);
                 let sees_images = self.provider.capabilities(&model).await.images;
+                let free = permissions::mac_free(&rules);
+                let act = free.is_some();
                 let mac = Arc::new(Mac {
                     session: MacSession::new(connection, goal),
                     approved: approved.0.clone(),
                     describer: self.describer(user, &model, sees_images),
+                    free: free.unwrap_or_default(),
                 });
-                let act = match permissions::check(
-                    &rules,
-                    &ToolApp::Mac,
-                    permissions::MAC_RULE,
-                    &serde_json::Value::Null,
-                ) {
-                    permissions::Check::Run => {
-                        mac.session.allow();
-                        true
-                    }
-                    permissions::Check::Ask(_) => true,
-                    permissions::Check::Refuse(_) => false,
-                };
                 tools::mac::register(&mut registry, &mac, act);
                 Some(mac)
             }

@@ -1,20 +1,23 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 const app = { slug: "fastmail", name: "Fastmail", description: "Mail", logo_url: null, connected: true, configured: true, kind: "fastmail" };
-const permissions = { level: "ask", actions: [{ tool: "send", label: "Send mail", allowed: false }] };
+const send = { tool: "send", name: "send", label: "Send mail", kind: "acts", allowed: false };
+const permissions = { level: "ask", tools: [send, { tool: "read", name: "read", label: "Read mail", kind: "reads", allowed: true }, { tool: "delete", name: "delete", label: "Delete mail", kind: "destroys", allowed: false }] };
+const choice = (settings: Locator, label: string, name: "Allow" | "Ask") => settings.getByRole("radiogroup", { name: label }).getByRole("radio", { name, exact: true });
+const allow = (settings: Locator) => choice(settings, "Send mail", "Allow");
 async function openApp(page: Page) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_permissions: permissions, list_app_accounts: [{ id: "one", address: "sample@example.test" }, { id: "two", address: "other@example.test" }] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_tools: permissions, list_app_accounts: [{ id: "one", address: "sample@example.test" }, { id: "two", address: "other@example.test" }] });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-open=fastmail]").click();
-  await expect(settings.getByRole("switch", { name: "Always allow Send mail" })).toBeVisible();
+  await expect(allow(settings)).toBeVisible();
   return settings;
 }
 test("permissions update in place and account removal requires confirmation", async ({ page }) => {
   const settings = await openApp(page);
-  const toggle = settings.getByRole("switch", { name: "Always allow Send mail" });
+  const toggle = allow(settings);
   await toggle.focus();
   await toggle.evaluate(el => Reflect.set(window, "permissionToggle", el));
   await toggle.click();
@@ -31,11 +34,11 @@ test("permissions update in place and account removal requires confirmation", as
 test("late permission updates do not affect a reopened app", async ({ page }) => {
   const settings = await openApp(page);
   await page.evaluate(() => window.__navigation.hold("set_app_permissions"));
-  await settings.getByRole("switch", { name: "Always allow Send mail" }).click();
+  await allow(settings).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_app_permissions"))).toBe(true);
   await page.keyboard.press("Escape");
   await settings.locator("[data-open=fastmail]").click();
-  const toggle = settings.getByRole("switch", { name: "Always allow Send mail" });
+  const toggle = allow(settings);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await page.evaluate(() => window.__navigation.release("set_app_permissions"));
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -44,7 +47,7 @@ test("late permission updates do not affect a reopened app", async ({ page }) =>
 test("failed permission changes roll back and allow retry", async ({ page }) => {
   const settings = await openApp(page);
   await page.evaluate(() => window.__navigation.rejectOnce("set_app_permissions"));
-  const toggle = settings.getByRole("switch", { name: "Always allow Send mail" });
+  const toggle = allow(settings);
   await toggle.click();
   await expect(settings.getByText("Error: Requested test failure")).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -57,17 +60,17 @@ test("failed permission changes roll back and allow retry", async ({ page }) => 
 test("permission writes stay serialized across reopening", async ({ page }) => {
   const settings = await openApp(page);
   await page.evaluate(() => window.__navigation.hold("set_app_permissions"));
-  await settings.getByRole("switch", { name: "Always allow Send mail" }).click();
+  await allow(settings).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").length)).toBe(1);
   await page.keyboard.press("Escape");
   await settings.locator("[data-open=fastmail]").click();
-  const toggle = settings.getByRole("switch", { name: "Always allow Send mail" });
+  const toggle = allow(settings);
   await expect(toggle).toBeDisabled();
-  await page.evaluate(value => window.__navigation.respond("app_permissions", value), { ...permissions, actions: [{ ...permissions.actions[0], allowed: true }] });
+  await page.evaluate(value => window.__navigation.respond("app_tools", value), { ...permissions, tools: [{ ...send, allowed: true }, ...permissions.tools.slice(1)] });
   await page.evaluate(() => window.__navigation.release("set_app_permissions"));
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(toggle).toBeEnabled();
-  await toggle.click();
+  await choice(settings, "Send mail", "Ask").click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").length)).toBe(2);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").at(-1)?.args.allowed)).toEqual([]);
 });
@@ -75,19 +78,63 @@ test("permission writes stay serialized across reopening", async ({ page }) => {
 test("a stale read failure cannot replace a newer permissions refresh", async ({ page }) => {
   const settings = await openApp(page);
   await page.evaluate(() => window.__navigation.hold("set_app_permissions"));
-  await settings.getByRole("switch", { name: "Always allow Send mail" }).click();
+  await allow(settings).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").length)).toBe(1);
   await page.keyboard.press("Escape");
-  await page.evaluate(() => window.__navigation.holdNext("app_permissions"));
+  await page.evaluate(() => window.__navigation.holdNext("app_tools"));
   await settings.locator("[data-open=fastmail]").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "app_permissions").length)).toBe(2);
-  await page.evaluate(value => window.__navigation.respond("app_permissions", value), { ...permissions, actions: [{ ...permissions.actions[0], allowed: true }] });
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "app_tools").length)).toBe(2);
+  await page.evaluate(value => window.__navigation.respond("app_tools", value), { ...permissions, tools: [{ ...send, allowed: true }, ...permissions.tools.slice(1)] });
   await page.evaluate(() => window.__navigation.release("set_app_permissions"));
-  const toggle = settings.getByRole("switch", { name: "Always allow Send mail" });
+  const toggle = allow(settings);
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(toggle).toBeEnabled();
-  await page.evaluate(() => { window.__navigation.rejectOnce("app_permissions"); window.__navigation.release("app_permissions"); });
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "app_permissions").length)).toBe(3);
+  await page.evaluate(() => { window.__navigation.rejectOnce("app_tools"); window.__navigation.release("app_tools"); });
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "app_tools").length)).toBe(3);
   await expect(settings.getByText("Error: Requested test failure")).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
+test("tools are grouped by what they do, and a tool that deletes runs freely only once confirmed", async ({ page }) => {
+  const settings = await openApp(page);
+  await expect(settings.locator(".dsec", { hasText: "Asks first" })).toBeVisible();
+  await expect(settings.locator(".dsec", { hasText: "Always asks" })).toBeVisible();
+  await expect(settings.locator(".dsec", { hasText: "Runs without asking" })).toBeVisible();
+  await expect(settings.locator("[data-tool=read]").getByText("Allowed", { exact: true })).toBeVisible();
+  await choice(settings, "Delete mail", "Allow").click();
+  const row = settings.locator("[data-tool=delete]");
+  await expect(row).toContainText("Runs without asking, even when it sends or deletes");
+  await row.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(choice(settings, "Delete mail", "Ask")).toHaveAttribute("aria-checked", "true");
+  expect(await page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_app_permissions"))).toBe(false);
+  await choice(settings, "Delete mail", "Allow").click();
+  if (process.env.TOOL_PERMISSIONS_SCREEN) await settings.screenshot({ path: process.env.TOOL_PERMISSIONS_SCREEN });
+  await row.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(choice(settings, "Delete mail", "Allow")).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").at(-1)?.args.allowed)).toEqual(["delete"]);
+});
+
+test("asking for one tool of an app that allows everything keeps the rest allowed", async ({ page }) => {
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_tools: { ...permissions, level: "allow" }, list_app_accounts: [] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.locator("[data-open=fastmail]").click();
+  await choice(settings, "Send mail", "Ask").click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "set_app_permissions")?.args ?? null)).toMatchObject({ level: "ask", allowed: ["delete"] });
+});
+
+test("this Mac runs without asking and opens from Apps like an app", async ({ page }) => {
+  const mac = { level: "allow", tools: [{ tool: "MAC_LOOK", name: "MAC_LOOK", label: "Read the screen", kind: "reads", allowed: true }, { tool: "MAC_CLICK", name: "MAC_CLICK", label: "Click", kind: "mac", allowed: false }] };
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_tools: mac, list_app_accounts: [] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await expect(settings.locator("[data-open=fastmail]")).toBeVisible();
+  if (test.info().project.name === "Windows") return void await expect(settings.locator("[data-open=mac]")).toHaveCount(0);
+  await settings.locator("[data-open=mac]").click();
+  await expect(settings.locator("#plist").getByText("This Mac", { exact: true })).toBeVisible();
+  await expect(choice(settings, "Click", "Allow")).toHaveAttribute("aria-checked", "true");
+  await expect(settings.locator("#disconnect")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__navigation.calls().find(call => call.command === "app_tools")?.args.slug)).toBe("mac");
 });

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
+import { MAC } from "./app-permissions-view.tsx";
 import { hostOf, type App, type AppAccount, type ConnectError, type McpServer } from "./apps.ts";
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
   servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
   connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
+  /// This Mac, when the app runs on one.
+  mac: App | null;
 }
 function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = app.slug === "fastmail" ? "fastmail.svg" : app.logo_url;
@@ -48,7 +51,8 @@ export function AppsListView(p: Props) {
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {!!connected.length && <><div className="dsec">Connected</div>{connected.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
     {!!more.length && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
-    {p.servers && <><div className="dsec">Your MCP servers</div>{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Thingy asks before every tool on a server you add.</div></>}
+    {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo">M</span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
+    {p.servers && <><div className="dsec">Your MCP servers</div>{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Tools a server marks as read only run without asking; the rest ask first.</div></>}
   </div>;
 }
 

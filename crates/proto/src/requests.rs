@@ -1311,6 +1311,12 @@ requests! {
     /// voice drive can start the turn before they let go. A server that
     /// cannot tell answers both false.
     427 CheckUtterance { text: String } => Call<UtteranceCheck>
+    /// Every tool of a connected app, an added server (by `McpServer::id`)
+    /// or the user's Mac (`mac`), grouped by what it does, and which run
+    /// without asking. Save with `SetAppPermissions`, which takes the same
+    /// slugs from servers that answer this. A server from before it does
+    /// not answer it, and the app shows `GetAppPermissions`.
+    428 GetAppTools { slug: String } => Call<AppTools>
 }
 
 #[cfg(test)]

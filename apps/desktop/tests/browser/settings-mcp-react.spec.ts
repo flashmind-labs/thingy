@@ -64,3 +64,18 @@ test("a Connect that fails says so on the app's row", async ({ page }) => {
   await settings.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(settings.getByRole("alert")).toHaveCount(0);
 });
+
+test("a server's tools are grouped by its hints and set to Allow or Ask", async ({ page }) => {
+  const perms = { level: "ask", tools: [{ tool: "MCP_NOTES_SEARCH", name: "search", label: "Search", kind: "reads", allowed: true }, { tool: "MCP_NOTES_WRITE", name: "write", label: "Write", kind: "acts", allowed: false }] };
+  const both = { ...tools, limit: 25, tools: tools.tools.map(tool => ({ ...tool, enabled: true })) };
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: both, app_tools: perms });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await settings.getByRole("button", { name: /Notes/ }).click();
+  await expect(settings.locator(".dsec", { hasText: "Runs without asking" })).toBeVisible();
+  await expect(settings.locator("[data-tool=MCP_NOTES_SEARCH]").getByText("Allowed", { exact: true })).toBeVisible();
+  await settings.getByRole("radiogroup", { name: "Write" }).getByRole("radio", { name: "Allow", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "set_app_permissions")?.args ?? null)).toMatchObject({ slug: "notes", level: "ask", allowed: ["MCP_NOTES_WRITE"] });
+  await expect(settings.getByRole("switch", { name: "Use Write" })).toHaveAttribute("aria-checked", "true");
+});

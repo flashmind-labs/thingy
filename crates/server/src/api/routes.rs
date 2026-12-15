@@ -28,10 +28,10 @@ use super::{
     },
     settings::{
         add_app_account, add_mcp_server, connect_app, connect_mcp_server, disconnect_app,
-        finish_app_auth, finish_mcp_auth, get_agents, get_app_permissions, get_models,
-        list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools, remove_app_account,
-        remove_mcp_server, set_agents, set_app_permissions, set_auto_model, set_mcp_tool,
-        set_model, set_thinking, start_app_auth,
+        finish_app_auth, finish_mcp_auth, get_agents, get_app_permissions, get_app_tools,
+        get_models, list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools,
+        remove_app_account, remove_mcp_server, set_agents, set_app_permissions, set_auto_model,
+        set_mcp_tool, set_model, set_thinking, start_app_auth,
     },
     *,
 };
@@ -83,6 +83,7 @@ pub fn router() -> Router {
         .call(suggest_prompts)
         .call(get_app_permissions)
         .call(set_app_permissions)
+        .call(get_app_tools)
         .call(answer_approval)
         .call(get_models)
         .call(set_model)

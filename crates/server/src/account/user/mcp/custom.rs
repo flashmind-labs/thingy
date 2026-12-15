@@ -6,10 +6,12 @@ use crate::{
     apps::{
         custom_mcp::{
             self, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Outcome, check_url, choose, config_of,
-            enabled_names, host_of, info, is_custom, recheck, register, server_name, tool_list,
+            enabled_names, host_of, info, is_custom, recheck, register, server_name, server_tools,
+            tool_list,
         },
         internal,
         mcp::lost_login,
+        permissions::ServerTool,
     },
     protocol::{ApiError, McpConnect, McpServer, McpTools, Notice, mcp_callback_url},
     store::{CustomMcp, McpServerRow},
@@ -171,6 +173,14 @@ impl User {
         let custom = row.custom.as_ref().ok_or(ApiError::NotFound {})?;
         let defs = config_of(&row, custom).cached_tools;
         Ok(tool_list(id, &defs, custom.tools.as_deref()))
+    }
+
+    /// Every usable tool of the added server `id`, with what the server says each does.
+    pub(crate) async fn server_tools(&self, id: &str) -> Result<Vec<ServerTool>, ApiError> {
+        let row = self.custom_row(id).await?;
+        let custom = row.custom.as_ref().ok_or(ApiError::NotFound {})?;
+        let defs = config_of(&row, custom).cached_tools;
+        Ok(server_tools(id, &defs))
     }
 
     /// Turns one tool of the added server `id` on or off for the agent.

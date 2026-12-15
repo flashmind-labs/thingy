@@ -11,7 +11,7 @@ use crate::{
     account::user::User,
     apps::{
         mcp::lost_login,
-        permissions::{ServerHint, ServerHints, ToolSlug},
+        permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
     },
     lock,
     protocol::{McpServer as McpServerInfo, McpTool, McpTools},
@@ -522,6 +522,19 @@ pub(crate) fn tool_list(server: &str, defs: &[McpToolDef], chosen: Option<&[Stri
         tools,
         limit: MAX_TOOLS as u32,
     }
+}
+
+/// Every usable tool of a server, as Settings lists it with what the server says it does.
+pub(crate) fn server_tools(server: &str, defs: &[McpToolDef]) -> Vec<ServerTool> {
+    defs.iter()
+        .zip(usable(server, defs))
+        .filter(|(_, usable)| *usable)
+        .map(|(def, _)| ServerTool {
+            name: def.name.clone(),
+            slug: ToolSlug::new(&tool_name(server, &def.name)),
+            hint: hint_of(def),
+        })
+        .collect()
 }
 
 /// The user's picks after turning `tool` on or off; picks of unlisted tools are kept.

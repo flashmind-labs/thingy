@@ -6,18 +6,21 @@ mod guard;
 mod records;
 pub(crate) use actions::{actions_since, went_through};
 pub(crate) use guard::{
-    ApprovalPayload, Check, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, check,
-    close_open_calls, guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
+    ApprovalPayload, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, close_open_calls,
+    guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
 };
+use records::{DELETES, SENDS, fields, moves_mail, parse_output, records, warning};
 pub(crate) use records::{append_fields, describe_call, field_label, is_id, read_back, shorten};
-use records::{fields, moves_mail, parse_output, records, warning};
 
 use crate::{
     apps::{
         CATALOG, CatalogApp, catalog_app, custom_mcp::PREFIX as ADDED_PREFIX, mcp::FASTMAIL_TOOLS,
         read,
     },
-    protocol::{AppAction, AppKind, AppPermissions, Approval, ApprovalField, PermissionLevel},
+    protocol::{
+        AppAction, AppKind, AppPermissions, AppTool, AppTools, Approval, ApprovalField,
+        PermissionLevel, ToolKind,
+    },
     store::{AppPermissionRow, ChatAllow},
     tools::mac::{self, MacTool},
     tools::media::{self, MediaKind},
@@ -149,8 +152,8 @@ pub(crate) enum ToolApp {
 
 /// The rules' name for media made with the user's keys.
 const MEDIA_APP: &str = "media";
-/// The rules' name for the user's Mac.
-const MAC_APP: &str = "mac";
+/// The rules' name for the user's Mac, and the slug Settings asks for it by.
+pub(crate) const MAC_APP: &str = "mac";
 /// The one action the rules keep for the Mac: an allow covers all its actions.
 pub(crate) const MAC_RULE: &str = "MAC";
 
@@ -400,10 +403,16 @@ impl From<Vec<AppPermissionRow>> for Rules {
 }
 
 impl Rules {
+    /// The app's level; the Mac allows until the user picks, every other app asks.
     pub(crate) fn level(&self, app: &str) -> PermissionLevel {
-        self.0
-            .get(app)
-            .map_or(Rule::default().level, |rule| rule.level)
+        self.0.get(app).map_or(
+            if app == MAC_APP {
+                PermissionLevel::Allow {}
+            } else {
+                Rule::default().level
+            },
+            |rule| rule.level,
+        )
     }
 
     /// Whether `tool` of `app` runs without asking under ask first.
@@ -460,6 +469,197 @@ pub(crate) fn row(
         level,
         allowed,
     }
+}
+
+/// What Settings shows of `tool` of `app`: reads run freely, sends and deletes always ask.
+fn catalog_kind(slug: &str, acts: Acts) -> ToolKind {
+    match acts {
+        Acts::Never => ToolKind::Reads {},
+        _ if SENDS.contains(&slug) || DELETES.contains(&slug) => ToolKind::Destroys {},
+        _ => ToolKind::Acts {},
+    }
+}
+
+/// Every tool of `app` the agent gets, by the rules' name, and whether it acts.
+fn catalog_tools(app: &CatalogApp) -> Vec<(String, Acts)> {
+    if app.slug == "fastmail" {
+        return FASTMAIL_TOOLS
+            .iter()
+            .map(|&(name, acts)| (format!("FASTMAIL_{}", name.to_uppercase()), acts))
+            .collect();
+    }
+
+    app.tools
+        .iter()
+        .map(|picked| (picked.slug.to_owned(), picked.acts))
+        .collect()
+}
+
+/// One tool on the Settings page, allowed when it reads or the user picked it to run.
+fn app_tool(rules: &Rules, app: &ToolApp, tool: String, name: String, kind: ToolKind) -> AppTool {
+    let allowed = kind == (ToolKind::Reads {}) || rules.allows(app.as_ref(), &tool);
+    AppTool {
+        label: capitalize(&action_name(app, &tool)),
+        name,
+        tool,
+        kind,
+        allowed,
+    }
+}
+
+/// Every tool of the catalog app `app`, grouped by what it does.
+pub(crate) fn app_tools(app: &'static CatalogApp, rules: &Rules) -> AppTools {
+    let owner = ToolApp::Catalog(app);
+    let tools = catalog_tools(app)
+        .into_iter()
+        .map(|(tool, acts)| {
+            let kind = catalog_kind(&tool, acts);
+            app_tool(rules, &owner, tool.clone(), tool, kind)
+        })
+        .collect();
+    AppTools {
+        level: rules.level(app.slug),
+        tools,
+    }
+}
+
+/// One tool of an added server: its own name, the agent's, and what the server says of it.
+pub(crate) struct ServerTool {
+    pub(crate) name: String,
+    pub(crate) slug: ToolSlug,
+    pub(crate) hint: Option<ServerHint>,
+}
+
+impl ServerTool {
+    fn kind(&self) -> ToolKind {
+        match self.hint {
+            Some(ServerHint::ReadOnly) => ToolKind::Reads {},
+            Some(ServerHint::Destructive) => ToolKind::Destroys {},
+            None => ToolKind::Acts {},
+        }
+    }
+}
+
+/// Every tool of the added server `slug`, grouped by what its server says it does.
+pub(crate) fn added_tools(slug: &str, tools: &[ServerTool], rules: &Rules) -> AppTools {
+    let owner = ToolApp::Added {
+        slug: slug.to_owned(),
+        destructive: false,
+    };
+    let tools = tools
+        .iter()
+        .map(|tool| {
+            app_tool(
+                rules,
+                &owner,
+                tool.slug.as_ref().to_owned(),
+                tool.name.clone(),
+                tool.kind(),
+            )
+        })
+        .collect();
+    AppTools {
+        level: rules.level(slug),
+        tools,
+    }
+}
+
+/// The rules' name for one Mac tool, such as `MAC_CLICK`.
+fn mac_slug(tool: MacTool) -> String {
+    Into::<&'static str>::into(tool).to_ascii_uppercase()
+}
+
+/// The Mac's tools: looking and Chrome run freely, the rest act and run without asking until
+/// the user says.
+pub(crate) fn mac_tools(rules: &Rules) -> AppTools {
+    let tools = MacTool::ALL
+        .into_iter()
+        .map(|tool| {
+            let slug = mac_slug(tool);
+            let kind = match tool.asks() {
+                true => ToolKind::Mac {},
+                false => ToolKind::Reads {},
+            };
+            let label = tool.label().to_owned();
+            AppTool {
+                allowed: !tool.asks()
+                    || rules.allows(MAC_APP, MAC_RULE)
+                    || rules.allows(MAC_APP, &slug),
+                name: slug.clone(),
+                tool: slug,
+                label,
+                kind,
+            }
+        })
+        .collect();
+    AppTools {
+        level: rules.level(MAC_APP),
+        tools,
+    }
+}
+
+/// Whether the Mac tool `tool` runs without asking: under allow, or picked, or allowed as a whole.
+fn mac_runs(rules: &Rules, tool: MacTool) -> bool {
+    match rules.level(MAC_APP) {
+        PermissionLevel::Allow {} => true,
+        PermissionLevel::ReadOnly {} => false,
+        PermissionLevel::Ask {} => {
+            rules.allows(MAC_APP, MAC_RULE) || rules.allows(MAC_APP, &mac_slug(tool))
+        }
+    }
+}
+
+/// The Mac tools that act without asking, or `None` when the user keeps Thingy off the Mac.
+pub(crate) fn mac_free(rules: &Rules) -> Option<HashSet<MacTool>> {
+    if rules.read_only(MAC_APP) {
+        return None;
+    }
+
+    Some(
+        MacTool::ALL
+            .into_iter()
+            .filter(|tool| tool.asks() && mac_runs(rules, *tool))
+            .collect(),
+    )
+}
+
+/// The row to save for `app`, an added server or the Mac, keeping only tools that act.
+pub(crate) fn tools_row(
+    app: &str,
+    level: PermissionLevel,
+    allowed: Vec<String>,
+    known: &[String],
+) -> AppPermissionRow {
+    let mut allowed: Vec<String> = allowed
+        .into_iter()
+        .filter(|tool| known.contains(tool))
+        .collect();
+    allowed.sort();
+    allowed.dedup();
+    AppPermissionRow {
+        app: app.to_owned(),
+        level,
+        allowed,
+    }
+}
+
+/// The Mac tools a row may allow: each that acts, and the one action covering them all.
+pub(crate) fn mac_actions() -> Vec<String> {
+    MacTool::ALL
+        .into_iter()
+        .filter(|tool| tool.asks())
+        .map(mac_slug)
+        .chain([MAC_RULE.to_owned()])
+        .collect()
+}
+
+/// The tools of an added server a row may allow: those its server does not call read only.
+pub(crate) fn added_actions(tools: &[ServerTool]) -> Vec<String> {
+    tools
+        .iter()
+        .filter(|tool| tool.hint != Some(ServerHint::ReadOnly))
+        .map(|tool| tool.slug.as_ref().to_owned())
+        .collect()
 }
 
 /// The tool call the user just allowed once, which runs without asking.

@@ -2,7 +2,9 @@ import { createElement, createRef, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { openBarPage } from "../bar/bar-app.tsx";
 import { AppsListView } from "./apps-list-view.tsx";
-import { AppPermissionsView } from "./app-permissions-view.tsx";
+import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
+import { allowedTools, chooseTool, fromPermissions, needsConfirm, type AppTools } from "./tool-permissions-state.ts";
+import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
@@ -57,6 +59,20 @@ export interface AppPermissions {
   actions: { tool: string; label: string; allowed: boolean }[];
 }
 
+/// The user's Mac, opened from Apps like an app. Not on Windows.
+export const THIS_MAC: App | null = WINDOWS ? null : { slug: MAC, name: "This Mac", description: "Clicks, types and opens apps for you", logo_url: null, connected: true, configured: true, kind: "composio" };
+
+/// Every tool of `slug`, or from a server too old to list them, its actions
+/// as `app_permissions` gives them.
+async function readTools(slug: string): Promise<AppTools> {
+  let tools: AppTools | null = null, failure: unknown = null;
+  try { tools = await invoke<AppTools | null>("app_tools", { slug }); }
+  catch (error) { failure = error; }
+  if (tools) return tools;
+  if (slug === MAC) throw failure ?? new Error("This Mac's tools did not load");
+  return fromPermissions(await invoke<AppPermissions>("app_permissions", { slug }));
+}
+
 /// A Connect that failed, by app slug.
 export interface ConnectError {
   slug: string;
@@ -71,9 +87,11 @@ interface AppsState {
   /// Why the last Connect failed, shown on that app's row until the next try.
   connectError: ConnectError | null;
   poll: ReturnType<typeof setInterval> | null;
-  /// The app whose permissions are open, and them once read.
+  /// The app whose permissions are open, its tools once read, and the tool
+  /// that sends or deletes waiting on a confirm before it runs without asking.
   open: App | null;
-  perms: AppPermissions | null;
+  perms: AppTools | null;
+  confirmTool: string | null;
   /// MCP servers added by URL: null until listed, the add form, and the one
   /// whose sign-in is open in the browser.
   servers: McpServer[] | null;
@@ -89,6 +107,8 @@ interface AppsState {
   /// Remove waits for a second click.
   server: McpServer | null;
   tools: McpTools | null;
+  /// What each of the open server's tools does, when the server says.
+  serverPerms: AppTools | null;
   asking: string | null;
   unadd: boolean;
   /// Fastmail's accounts by app slug, the agent's default first; missing when
@@ -101,9 +121,9 @@ interface AppsState {
 
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
-export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null,
+export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
   servers: null, adding: false, serverName: "", serverUrl: "", addError: "", waiting: null, busy: null,
-  server: null, tools: null, asking: null, unadd: false,
+  server: null, tools: null, serverPerms: null, asking: null, unadd: false,
   accounts: {}, removing: null, accountsError: "" };
 
 /// Stops waiting for a browser sign-in.
@@ -243,7 +263,8 @@ export function drawApps() {
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
     connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug)),
-    openApp: (slug: string) => void renderAppPermissions(A.apps?.find(app => app.slug === slug)),
+    openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug)),
+    mac: THIS_MAC,
     cancelApp: () => { cancelSignIn(); stopConnecting(); },
   }));
 }
@@ -367,14 +388,14 @@ export async function renderMcpServer(server: McpServer | undefined) {
   disposePerms();
   disposeApps();
   showView("mcp", server.id);
-  Object.assign(A, { server, tools: null, asking: null, unadd: false, error: "" });
+  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, asking: null, unadd: false, error: "" });
   mcpBusy = false;
   mcpRoot = mountView("mcp");
   const owner = mcpRoot;
   drawMcpTools();
   try {
-    const tools = await invoke<McpTools>("list_mcp_tools", { id: server.id });
-    if (mcpRoot === owner && viewIs("mcp") && A.server === server) A.tools = tools;
+    const [tools, perms] = await Promise.all([invoke<McpTools>("list_mcp_tools", { id: server.id }), invoke<AppTools>("app_tools", { slug: server.id }).catch(() => null)]);
+    if (mcpRoot === owner && viewIs("mcp") && A.server === server) { A.tools = tools; A.serverPerms = perms; }
   } catch (error) {
     if (mcpRoot === owner && viewIs("mcp") && A.server === server) A.error = String(error);
   }
@@ -389,7 +410,16 @@ export function drawMcpTools() {
     if (!tool.enabled && tools.tools.filter(item => item.enabled).length >= tools.limit) { A.asking = name; drawMcpTools(); }
     else void setTool(name, !tool.enabled);
   };
-  current.render(createElement(McpView, { server, tools: A.tools, error: A.error, asking: A.asking, confirming: A.unadd, busy: mcpBusy, toggle,
+  const pick = (name: string, state: "allow" | "ask") => {
+    const perms = A.serverPerms, tool = perms?.tools.find(item => item.tool === name);
+    if (!perms || !tool || mcpBusy) return;
+    if (needsConfirm(perms, tool, state)) { A.confirmTool = name; drawMcpTools(); return; }
+    void saveServerTools(server, chooseTool(perms, name, state));
+  };
+  const actions = { confirming: A.confirmTool, saving: mcpBusy, choose: pick,
+    confirm: () => { const perms = A.serverPerms; if (perms && A.confirmTool) void saveServerTools(server, chooseTool(perms, A.confirmTool, "allow")); },
+    cancel: () => { A.confirmTool = null; drawMcpTools(); } };
+  current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, asking: A.asking, confirming: A.unadd, busy: mcpBusy, toggle,
     confirmTool: () => { if (A.asking) void setTool(A.asking, true); },
     cancelTool: () => { A.asking = null; drawMcpTools(); },
     confirmRemove: () => { A.unadd = true; drawMcpTools(); },
@@ -406,6 +436,17 @@ async function setTool(name: string, enabled: boolean) {
     const tools = await invoke<McpTools>("set_mcp_tool", { id: server.id, tool: name, enabled });
     if (mcpRoot === owner && viewIs("mcp") && A.server === server) { A.tools = tools; A.error = ""; }
   } catch (error) { if (mcpRoot === owner && viewIs("mcp") && A.server === server) A.error = String(error); }
+  if (mcpRoot === owner && viewIs("mcp") && A.server === server) { mcpBusy = false; drawMcpTools(); }
+}
+async function saveServerTools(server: McpServer, next: AppTools) {
+  const previous = A.serverPerms;
+  if (!previous || mcpBusy) return;
+  const owner = mcpRoot;
+  mcpBusy = true; A.confirmTool = null; A.serverPerms = next; drawMcpTools();
+  try {
+    await invoke("set_app_permissions", { slug: server.id, level: next.level, allowed: allowedTools(next) });
+    if (mcpRoot === owner && viewIs("mcp") && A.server === server) A.error = "";
+  } catch (error) { if (mcpRoot === owner && viewIs("mcp") && A.server === server) { A.serverPerms = previous; A.error = String(error); } }
   if (mcpRoot === owner && viewIs("mcp") && A.server === server) { mcpBusy = false; drawMcpTools(); }
 }
 async function removeServer(server: McpServer) {
@@ -437,15 +478,15 @@ export async function renderAppPermissions(app: App | undefined) {
   if (!app) return;
   disposeMcp(); disposePerms(); disposeApps();
   showView("appperms", app.slug);
-  Object.assign(A, { open: app, perms: null, removing: null, error: "", accountsError: "" });
+  Object.assign(A, { open: app, perms: null, confirmTool: null, removing: null, error: "", accountsError: "" });
   permsBusy = false;
   permsRoot = mountView("appperms");
   const owner = permsRoot, version = permsVersions.get(app.slug) ?? 0;
   drawPerms();
   if (app.kind === "fastmail") void loadPageAccounts(app, owner);
   try {
-    const permissions = await invoke<AppPermissions>("app_permissions", { slug: app.slug });
-    if (permsOn(app, owner) && (permsVersions.get(app.slug) ?? 0) === version) A.perms = permissions;
+    const tools = await readTools(app.slug);
+    if (permsOn(app, owner) && (permsVersions.get(app.slug) ?? 0) === version) A.perms = tools;
   } catch (error) { if (permsOn(app, owner) && (permsVersions.get(app.slug) ?? 0) === version) A.error = String(error); }
   if (permsOn(app, owner)) drawPerms();
 }
@@ -484,7 +525,7 @@ function drawPerms() {
   const app = A.open, owner = permsRoot;
   if (!app || !owner || !permsOn(app, owner)) return;
   owner.render(createElement(AppPermissionsView, {
-    app, permissions: A.perms, error: A.error, accountsError: A.accountsError, accounts: A.accounts[app.slug] ?? null,
+    app, tools: A.perms, error: A.error, accountsError: A.accountsError, accounts: A.accounts[app.slug] ?? null,
     connecting: A.connecting === app.slug, busy: A.busy, removing: A.removing, saving: permsBusy || permsPending.has(app.slug),
     retry: () => void renderAppPermissions(app), addAccount: () => void addAccount(app, owner),
     cancelSignIn: () => { accountSignInVersion++; cancelSignIn(); A.connecting = null; drawPerms(); },
@@ -492,8 +533,16 @@ function drawPerms() {
     cancelAccount: () => { A.removing = null; drawPerms(); },
     removeAccount: (id: string) => void removeAccount(app, id, owner),
     disconnect: () => void disconnectApp(app, owner),
-    setLevel: (level: Level) => void savePermissions(app, owner, level, null),
-    toggleAction: (tool: string) => void savePermissions(app, owner, null, tool),
+    setLevel: (level: Level) => { const tools = A.perms; if (tools && tools.level !== level) void savePermissions(app, owner, { ...tools, level }); },
+    confirming: A.confirmTool,
+    choose: (name: string, state: "allow" | "ask") => {
+      const tools = A.perms, tool = tools?.tools.find(item => item.tool === name);
+      if (!tools || !tool) return;
+      if (needsConfirm(tools, tool, state)) { A.confirmTool = name; drawPerms(); return; }
+      void savePermissions(app, owner, chooseTool(tools, name, state));
+    },
+    confirm: () => { const tools = A.perms; if (tools && A.confirmTool) void savePermissions(app, owner, chooseTool(tools, A.confirmTool, "allow")); },
+    cancel: () => { A.confirmTool = null; drawPerms(); },
   }));
 }
 async function disconnectApp(app: App, owner: typeof permsRoot) {
@@ -504,15 +553,15 @@ async function disconnectApp(app: App, owner: typeof permsRoot) {
     if (permsOn(app, owner)) { A.apps = null; renderApps(); }
   } catch (error) { if (permsOn(app, owner)) { A.error = String(error); permsBusy = false; drawPerms(); } }
 }
-async function savePermissions(app: App, owner: typeof permsRoot, level: Level | null, tool: string | null) {
+async function savePermissions(app: App, owner: typeof permsRoot, next: AppTools) {
   const previous = A.perms;
-  if (!previous || permsBusy || permsPending.has(app.slug) || (level === previous.level && !tool)) return;
-  const next: AppPermissions = { level: level ?? previous.level, actions: previous.actions.map(action => action.tool === tool ? { ...action, allowed: !action.allowed } : action) };
+  if (!previous || permsBusy || permsPending.has(app.slug)) return;
+  A.confirmTool = null;
   permsPending.add(app.slug);
   permsVersions.set(app.slug, (permsVersions.get(app.slug) ?? 0) + 1);
   A.perms = next; drawPerms();
   let failure: unknown = null;
-  try { await invoke("set_app_permissions", { slug: app.slug, level: next.level, allowed: next.actions.filter(action => action.allowed).map(action => action.tool) }); }
+  try { await invoke("set_app_permissions", { slug: app.slug, level: next.level, allowed: allowedTools(next) }); }
   catch (error) { failure = error; }
   permsVersions.set(app.slug, (permsVersions.get(app.slug) ?? 0) + 1);
   if (permsOn(app, owner)) {
@@ -521,8 +570,8 @@ async function savePermissions(app: App, owner: typeof permsRoot, level: Level |
     const current = permsRoot, open = A.open;
     if (current && open?.slug === app.slug && permsOn(open, current)) {
       try {
-        const permissions = await invoke<AppPermissions>("app_permissions", { slug: app.slug });
-        if (permsOn(open, current)) { A.perms = permissions; A.error = failure ? String(failure) : ""; }
+        const tools = await readTools(app.slug);
+        if (permsOn(open, current)) { A.perms = tools; A.error = failure ? String(failure) : ""; }
       } catch (error) { if (permsOn(open, current)) { A.perms = null; A.error = String(error); } }
     }
   }
