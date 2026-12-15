@@ -8,6 +8,7 @@ import { renderSettings } from "../settings/settings.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { waitingQuestion } from "./work.ts";
 import { ICON } from "../ui/icons.tsx";
+import { invoke } from "../ui/tauri.ts";
 import type { HintViewModel } from "./hints-view.tsx";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
@@ -17,7 +18,13 @@ import { chatAsk } from "../chat/chat-shell.tsx";
 export type Hint = readonly string[];
 
 export function hintModel(items: readonly Hint[]): HintViewModel {
-  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut) };
+  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle() };
+}
+
+/// Whether the avatar is on screen, for the bar's Show avatar / Hide avatar button; null where there is none: the
+/// window, and bar views other than the chat.
+function avatarToggle(): boolean | null {
+  return !PANE && S.view === "chat" ? S.avatar : null;
 }
 
 /// The window does not hide and has no live mode, and ⌘K searches there.
@@ -29,7 +36,7 @@ export function forPane(items: readonly Hint[]) {
 }
 export function chatHints() {
   const e = here();
-  const make = (items: readonly Hint[]): HintViewModel => ({ items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut) });
+  const make = (items: readonly Hint[]): HintViewModel => hintModel(items);
   const approval = e?.approval, question = !approval && !e?.run && waitingQuestion(S.session);
 
   if (approval || question) {
@@ -53,12 +60,14 @@ export const KNOWS_HOTKEY = "thingy.knowsHotkey";
 export function knowsHotkey() { try { return localStorage.getItem(KNOWS_HOTKEY) === "1"; } catch { return false; } }
 export function learnedHotkey() { try { localStorage.setItem(KNOWS_HOTKEY, "1"); } catch {} }
 /// What a button in the hint row does.
-export type HintAction = "window" | "link";
+export type HintAction = "window" | "link" | "avatar";
 
 export function runHint(action: HintAction) {
   switch (action) {
     case "window": return openInWindow(S.session);
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
+    // Rust answers with `avatar-shown`, which every window follows.
+    case "avatar": return void invoke("set_show_avatar", { enabled: !S.avatar }).catch(() => {});
   }
 }
 
@@ -69,7 +78,7 @@ export function refreshHints() {
 }
 
 export function currentChatHints(): HintViewModel {
-  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut) };
+  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle() };
   return chatHints();
 }
 

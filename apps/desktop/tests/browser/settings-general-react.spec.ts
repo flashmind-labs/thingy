@@ -59,3 +59,17 @@ test("a computer that is not a Mac has no switch for it", async ({ page }) => {
   await expect(settings.getByRole("switch", { name: "Launch at login" })).toBeVisible();
   await expect(settings.getByRole("switch", { name: "Let Thingy use this Mac" })).toHaveCount(0);
 });
+
+test("the switch to show the assistant on screen sends the choice", async ({ page }) => {
+  const shown = { ...responses.settings, show_avatar: true };
+  await openDesktop(page, { ...responses, settings: shown });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const avatar = settings.getByRole("switch", { name: "Show the assistant on screen" });
+  await expect(avatar).toHaveAttribute("aria-checked", "true");
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...shown, show_avatar: false });
+  await avatar.click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_show_avatar" && call.args.enabled === false))).toBe(true);
+  await expect(avatar).toHaveAttribute("aria-checked", "false");
+  await expect(settings.getByText("It only comes up while you talk or a message arrives")).toBeVisible();
+});

@@ -56,6 +56,8 @@ export interface BarState {
   server: boolean;
   /// Whether live mode can start, as Rust says (`status`). Off, no hint mentions it or the orb.
   live: boolean;
+  /// Show the assistant on screen (`status`, then `avatar-shown`).
+  avatar: boolean;
 
   session: string | null;
   chats: ChatsState;
@@ -98,6 +100,7 @@ export const S: BarState = new Proxy<BarState>({
   signedOut: false,
   server: false,
   live: false,
+  avatar: true,
   session: null,
   chats: { list: [], sel: 0, query: "" },
   cache: [],

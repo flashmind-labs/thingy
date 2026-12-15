@@ -1,7 +1,9 @@
 //! Live mode's controls and its loop: taps, Esc, the sheet, the inputs
 //! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
-use super::{Voice, audio::MicChunk, event::LiveEvent, hotkey, orb};
+use super::{
+    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
+};
 use crate::bar;
 use std::{
     sync::Arc,
@@ -50,7 +52,7 @@ impl Voice {
     }
 
     /// The bar was hidden during live mode: live mode carries on in the
-    /// orb. A voice note was never in the bar and only shows there.
+    /// avatar. A voice note was never in the bar and only shows there.
     pub fn minimize(&self) {
         let id = match self.state().live.as_mut() {
             Some(s) => {
@@ -61,10 +63,10 @@ impl Voice {
             None => return,
         };
 
-        if let Err(e) = orb::show(&self.app) {
-            log::warn!("showing the orb: {e}");
+        if let Err(e) = avatar::show(&self.app) {
+            log::warn!("showing the avatar: {e}");
         }
-        // A new orb has seen nothing yet.
+        // A new avatar has seen nothing yet.
         self.show(id);
 
         for waiting in self.waiting() {
@@ -72,7 +74,27 @@ impl Voice {
         }
     }
 
-    /// A tap from the bar, such as a click on the orb.
+    /// A click on the avatar: starts live mode with the bar hidden, the
+    /// avatar as its face; in live mode it acts as a tap of Option.
+    pub fn talk(self: &Arc<Self>) {
+        let can_talk = LIVE_ENABLED && self.thingy.linked();
+
+        match hotkey::on_click(self.voice(), can_talk) {
+            hotkey::Click::StartLive => self.start(Start::Live, None),
+            hotkey::Click::Tap => self.input_now(Input::Tap),
+            hotkey::Click::EndNote => self.leave_live(),
+            hotkey::Click::OpenBar => bar::show(&self.app, None),
+        }
+    }
+
+    /// Whether the avatar is needed whatever its setting says: live mode
+    /// or a notice card shows in it.
+    pub fn needs_avatar(&self) -> bool {
+        let state = self.state();
+        state.live.is_some() || state.card.is_some()
+    }
+
+    /// A tap from the bar, such as a click on the orb in the live dock.
     pub fn tap(self: &Arc<Self>) {
         if self.voice() == hotkey::Voice::Note {
             return self.leave_live();

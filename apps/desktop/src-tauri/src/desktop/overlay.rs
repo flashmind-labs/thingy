@@ -90,8 +90,13 @@ impl<R: Runtime> ScreenOverlay<R> {
         state.needed.clone()
     }
 
+    /// Tells the overlay's pages, and the avatar, whose chip says what the
+    /// assistant is doing.
     fn emit(&self, work: &Work) {
-        for label in [RING, STRIP] {
+        // The avatar has no use for where the assistant clicks.
+        let avatar = (!matches!(work, Work::Point { .. })).then_some(crate::voice::avatar::LABEL);
+
+        for label in [RING, STRIP].into_iter().chain(avatar) {
             if let Err(e) = self.app.emit_to(label, WORK_EVENT, work) {
                 log::debug!("telling the overlay: {e}");
             }

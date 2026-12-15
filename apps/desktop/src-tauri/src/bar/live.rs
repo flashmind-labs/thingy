@@ -1,11 +1,15 @@
-//! Commands for live mode and the orb: taps, leaving, the sheet, and the
-//! orb's approval and notice cards.
+//! Commands for live mode and the avatar: taps, leaving, the sheet, the
+//! avatar's approval and notice cards, and the avatar itself.
 
 use crate::{
     bar,
+    desktop::commands::Screen,
     error::{DesktopError, Result},
     thingy::Service,
-    voice::{NoticeCard, Voice, Waiting, orb},
+    voice::{
+        NoticeCard, Voice, Waiting,
+        avatar::{self, AvatarState, Corner},
+    },
 };
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -60,12 +64,49 @@ pub fn hold_notice(voice: Live<'_>, id: u64, held: bool) {
     voice.hold_card(id, held);
 }
 
-/// Puts the orb's window at `width` by `height` of its page, zoomed, kept
-/// in the top right.
+/// Puts the avatar's window at `width` by `height` of its page, zoomed,
+/// with the robot kept where it is; `tab` while it is tucked into the edge.
+/// Returns the window's corner the robot is in.
 #[tauri::command]
-pub fn fit_orb(app: AppHandle, thingy: Service<'_>, width: f64, height: f64) -> Result<()> {
+pub fn fit_avatar(
+    app: AppHandle,
+    thingy: Service<'_>,
+    width: f64,
+    height: f64,
+    tab: bool,
+) -> Result<Corner> {
     let zoom = thingy.zoom().factor();
-    Ok(orb::fit(&app, width * zoom, height * zoom)?)
+    Ok(avatar::fit(&app, width * zoom, height * zoom, tab)?)
+}
+
+/// What the avatar's page needs when it loads.
+#[tauri::command]
+pub fn avatar_state(app: AppHandle, screen: Screen<'_>) -> AvatarState {
+    avatar::state(&app, screen.goal())
+}
+
+/// A click on the avatar: starts live mode, or acts as a tap in it.
+#[tauri::command]
+pub fn avatar_talk(voice: Live<'_>) {
+    voice.talk();
+}
+
+/// A right click on the avatar opens its menu.
+#[tauri::command]
+pub fn avatar_menu(app: AppHandle) -> Result<()> {
+    Ok(avatar::menu(&app)?)
+}
+
+/// Tucks the avatar into the screen's edge, or brings it back.
+#[tauri::command]
+pub fn avatar_tuck(app: AppHandle, tucked: bool) {
+    avatar::tuck(&app, tucked);
+}
+
+/// Show the assistant on screen, from Settings or the bar.
+#[tauri::command]
+pub fn set_show_avatar(app: AppHandle, voice: Live<'_>, enabled: bool) {
+    avatar::set_shown(&app, enabled, voice.needs_avatar());
 }
 
 /// A tap in the live view: interrupts Thingy, or leaves while listening.

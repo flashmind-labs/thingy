@@ -7,7 +7,7 @@ import { join } from "node:path";
 /// delete it from Rust, then remove it here.
 const UNCALLED: string[] = [];
 
-/// The one name built at run time: orb.ts calls `${act}_notice`, and `act` is
+/// The one name built at run time: avatar-view.tsx calls `${act}_notice`, and `act` is
 /// "play", "open" or "dismiss".
 const BUILT = ["dismiss_notice", "open_notice", "play_notice"];
 

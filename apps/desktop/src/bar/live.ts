@@ -81,8 +81,8 @@ export const LV: {
   chat: string | null;
 } = { on: false, view: null, toast: "", toastTimer: undefined, soon: null, sent: "", chat: null };
 export const redrawLive = () => LV.on && renderLive();
-/// What stands for Thingy in the live dock. Only the orb for now; a
-/// "show avatar" choice (#1481) adds its variant here.
+/// What stands for Thingy in the live dock: the small orb. Outside the bar the
+/// avatar window is Thingy's face (src/avatar).
 export type LiveFace = "orb";
 export const liveFace = (): LiveFace => "orb";
 /// Chats live mode talked in, marked with a mic in the chat list.
@@ -261,7 +261,7 @@ export function heard(turn: Turn, text: string) {
   setPrompt(turn, text, esc(text));
   if (S.session) touch(S.session, text);
 }
-// Live mode stays in the bar and the orb.
+// Live mode stays in the bar and the avatar.
 if (!PANE) listen<LiveEvent>("live", e => {
   const v = e.payload;
 

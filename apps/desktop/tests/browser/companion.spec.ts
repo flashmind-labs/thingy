@@ -7,7 +7,7 @@ import { pageErrors } from "./harness.ts";
 interface Companion { emit(name: string, payload: unknown): void; calls: { command: string; args: Record<string, unknown> }[] }
 declare global { interface Window { __companion: Companion } }
 
-/// The orb page as live mode's companion, on a stubbed native side.
+/// The avatar page as live mode's companion, on a stubbed native side.
 async function openCompanion(page: Page) {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
   const types = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"]]);
@@ -31,8 +31,8 @@ async function openCompanion(page: Page) {
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen }) },
     } });
   });
-  await page.goto("https://app.test/orb.html");
-  await expect(page.locator("#orb")).toBeVisible();
+  await page.goto("https://app.test/avatar.html");
+  await expect(page.locator("#robot")).toBeVisible();
 }
 
 const view = (over: Record<string, unknown>) => ({
@@ -48,7 +48,8 @@ test("listening shows the words as they come", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ words: "" }));
-  await expect(page.locator("#mini")).toHaveClass(/hold/);
+  await expect(page.locator("#robot")).toHaveClass(/hold/);
+  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "listening");
   await expect(page.locator("#toast")).toHaveText("Let go to send");
   await expect(page.locator("#say")).toBeHidden();
 
@@ -56,17 +57,17 @@ test("listening shows the words as they come", async ({ page }) => {
   await emit(page, { kind: "level", level: 0.6 });
   await expect(page.locator("#say")).toHaveText("open safari and");
   await expect(page.locator("#say")).toHaveClass(/words/);
-  expect(await page.locator("#orb").evaluate(el => el.style.getPropertyValue("--lvl"))).toBe("0.600");
+  expect(await page.locator("#robot").evaluate(el => el.style.getPropertyValue("--lvl"))).toBe("0.600");
   expect(errors).toEqual([]);
 });
 
-test("working shows the step", async ({ page }) => {
+test("working shows the step in the chip beside the robot", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
   await emit(page, view({ phase: "thinking", words: "", step: "Looking at the Mac" }));
-  await expect(page.locator("#say")).toContainText("Looking at the Mac");
-  await expect(page.locator("#say")).toHaveClass(/step/);
-  await expect(page.locator("#orb")).toHaveClass(/think/);
+  await expect(page.locator("#chip")).toHaveText("Looking at the Mac");
+  await expect(page.locator("#say")).toBeHidden();
+  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "working");
   expect(errors).toEqual([]);
 });
 
@@ -96,9 +97,38 @@ test("the reply shows in a bubble and goes when live mode ends", async ({ page }
   await emit(page, view({ phase: "speaking", line: "Safari is open on the news.", speaking: true }));
   await expect(page.locator("#say")).toHaveText(/Safari is open on the news\./);
   await expect(page.locator("#say")).toHaveClass(/reply/);
-  await expect(page.locator("#orb")).toHaveClass(/speak/);
+  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "speaking");
 
   await emit(page, { kind: "left" });
   await expect(page.locator("#say")).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+test("a click talks, a right click opens the menu, and the tab brings it back", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openCompanion(page);
+  const robot = page.locator("#robot");
+  await robot.click();
+  await robot.click({ button: "right" });
+  const commands = await page.evaluate(() => window.__companion.calls.map(c => c.command));
+  expect(commands).toContain("avatar_talk");
+  expect(commands).toContain("avatar_menu");
+
+  await page.evaluate(() => window.__companion.emit("avatar-tucked", true));
+  await expect(robot).toBeHidden();
+  await page.locator("#tab").click();
+  const back = await page.evaluate(() => window.__companion.calls.find(c => c.command === "avatar_tuck")?.args ?? null);
+  expect(back).toEqual({ tucked: false });
+  // Live mode brings the robot out of its tab.
+  await emit(page, view({ phase: "listening", hold_only: false }));
+  await expect(robot).toHaveAttribute("data-mood", "listening");
+  expect(errors).toEqual([]);
+});
+
+test("the window is fitted to what shows, with the robot in its corner", async ({ page }) => {
+  await openCompanion(page);
+  const fits = () => page.evaluate(() => window.__companion.calls.filter(c => c.command === "fit_avatar").map(c => c.args));
+  await expect.poll(async () => (await fits()).at(-1)).toEqual({ width: 72, height: 72, tab: false });
+  await emit(page, view({ phase: "thinking", step: "Filing 3 emails in Mail" }));
+  await expect.poll(async () => Number((await fits()).at(-1)?.width)).toBeGreaterThan(72);
 });

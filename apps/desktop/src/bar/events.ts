@@ -27,6 +27,8 @@ interface UndoButton extends HTMLElement {
 // Only the Option double tap shows the bar without naming a view.
 if (!PANE) listen<string | null>("bar-shown", e => { forgetHeight(); if (e.payload == null) learnedHotkey(); show(e.payload); });
 listen<boolean>("signed-out", e => { S.signedOut = e.payload; });
+// Show the assistant on screen changed, here or in Settings.
+listen<boolean>("avatar-shown", e => { S.avatar = e.payload === true; refreshHints(); });
 listen<LinkState>("link-state", async e => {
   S.link = e.payload;
   // Signed out while the bar shows the assistant: it opens on signing in instead.

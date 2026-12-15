@@ -30,6 +30,8 @@ pub struct Status {
     live: bool,
     /// The app has no server address yet: the window shows the connect screen.
     needs_address: bool,
+    /// Show the assistant on screen: the avatar stays up.
+    avatar: bool,
 }
 
 #[tauri::command]
@@ -41,6 +43,7 @@ pub fn status(thingy: Service<'_>) -> Status {
         server: SERVER_ENABLED,
         live: SERVER_ENABLED && LIVE_ENABLED,
         needs_address: SERVER_ENABLED && thingy.address().is_none(),
+        avatar: thingy.show_avatar(),
     }
 }
 
@@ -84,6 +87,8 @@ pub struct Settings {
     mac: bool,
     /// Let Thingy use this Mac.
     use_mac: bool,
+    /// Show the assistant on screen.
+    show_avatar: bool,
 }
 
 #[tauri::command]
@@ -96,6 +101,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         send_on_pause: thingy.send_on_pause(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),
+        show_avatar: thingy.show_avatar(),
     }
 }
 

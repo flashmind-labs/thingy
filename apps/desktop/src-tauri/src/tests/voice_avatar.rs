@@ -1,0 +1,71 @@
+use super::*;
+
+const SCREEN: Area = Area {
+    x: 0.0,
+    y: 25.0,
+    width: 1440.0,
+    height: 875.0,
+};
+
+fn point(x: f64, y: f64) -> AvatarPoint {
+    AvatarPoint { x, y }
+}
+
+#[test]
+fn it_starts_in_the_bottom_right_corner() {
+    let at = default_spot(SCREEN, 1.0);
+    assert_eq!(at, point(1440.0 - 48.0, 900.0 - 48.0));
+    assert_eq!(
+        corner_at(at, SCREEN),
+        Corner {
+            side: Side::Right,
+            edge: Edge::Bottom
+        }
+    );
+
+    let robot = frame(at, PhysicalSize::new(CELL, CELL), 1.0, SCREEN, false);
+    assert_eq!(robot, PhysicalPosition::new(1440.0 - 84.0, 900.0 - 84.0));
+}
+
+#[test]
+fn the_window_grows_away_from_the_robot() {
+    let at = default_spot(SCREEN, 2.0);
+    let wide = PhysicalSize::new(600.0, 144.0);
+    let window = frame(at, wide, 2.0, SCREEN, false);
+    // The robot keeps its spot in the window's bottom right corner.
+    assert_eq!(spot_of(window, wide, 2.0, corner_at(at, SCREEN)), at);
+
+    // In the top left quarter the robot takes the top left corner.
+    let top_left = point(100.0, 120.0);
+    let window = frame(top_left, wide, 2.0, SCREEN, false);
+    assert_eq!(window, PhysicalPosition::new(28.0, 48.0));
+    assert_eq!(
+        spot_of(window, wide, 2.0, corner_at(top_left, SCREEN)),
+        top_left
+    );
+}
+
+#[test]
+fn the_window_stays_on_the_screen() {
+    let window = frame(
+        point(1435.0, 895.0),
+        PhysicalSize::new(300.0, 200.0),
+        1.0,
+        SCREEN,
+        false,
+    );
+    assert_eq!(window, PhysicalPosition::new(1140.0, 700.0));
+}
+
+#[test]
+fn tucked_it_is_a_tab_on_its_own_side() {
+    let tab = PhysicalSize::new(18.0, 44.0);
+    assert_eq!(
+        frame(point(1300.0, 500.0), tab, 1.0, SCREEN, true),
+        PhysicalPosition::new(1422.0, 478.0)
+    );
+    assert_eq!(
+        frame(point(200.0, 500.0), tab, 1.0, SCREEN, true),
+        PhysicalPosition::new(0.0, 478.0)
+    );
+}

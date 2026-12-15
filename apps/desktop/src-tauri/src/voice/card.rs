@@ -5,7 +5,7 @@
 //! `CARD_FOR` it goes, and the notice shows as its banner instead.
 
 use super::Voice;
-use crate::{bar, voice::orb};
+use crate::{bar, voice::avatar};
 use serde::Serialize;
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -72,8 +72,8 @@ impl Voice {
             crate::notices::notify::notice(&self.app, &before.notice);
         }
 
-        if let Err(e) = orb::show(&self.app) {
-            log::warn!("showing the orb for a notice: {e}");
+        if let Err(e) = avatar::show(&self.app) {
+            log::warn!("showing the avatar for a notice: {e}");
         }
 
         self.emit_card(Some(card));
@@ -98,7 +98,7 @@ impl Voice {
             me.clone().speak_notice(card.notice).await;
             // It did not start, and its banner shows instead.
             if !me.is_live() {
-                orb::hide(&me.app);
+                avatar::rest(&me.app);
             }
         });
     }
@@ -125,7 +125,7 @@ impl Voice {
     pub fn dismiss_card(&self, id: u64) {
         if self.take_card(Some(id)).is_some() {
             self.emit_card(None);
-            self.hide_orb_unless_live();
+            self.rest_avatar_unless_live();
         }
     }
 
@@ -175,7 +175,7 @@ impl Voice {
 
             if let Some(card) = gone {
                 self.card_gone(card);
-                self.hide_orb_unless_live();
+                self.rest_avatar_unless_live();
                 return;
             }
         }
@@ -197,7 +197,7 @@ impl Voice {
 
     fn open_chat_of(&self, card: &Pending) {
         self.emit_card(None);
-        self.hide_orb_unless_live();
+        self.rest_avatar_unless_live();
 
         if Uuid::parse_str(&card.notice.session_id).is_ok() {
             self.thingy
@@ -207,15 +207,15 @@ impl Voice {
         bar::show(&self.app, Some("open"));
     }
 
-    fn hide_orb_unless_live(&self) {
+    fn rest_avatar_unless_live(&self) {
         if !self.is_live() {
-            orb::hide(&self.app);
+            avatar::rest(&self.app);
         }
     }
 
     fn emit_card(&self, card: Option<NoticeCard>) {
-        if let Err(e) = self.app.emit_to(orb::LABEL, "notice-card", &card) {
-            log::debug!("telling the orb about a notice: {e}");
+        if let Err(e) = self.app.emit_to(avatar::LABEL, "notice-card", &card) {
+            log::debug!("telling the avatar about a notice: {e}");
         }
     }
 }

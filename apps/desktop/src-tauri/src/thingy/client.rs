@@ -6,7 +6,7 @@ use crate::{
     error::{DesktopError, Result, known},
     thingy::address::{AddressSource, AssistantAddress, Candidates, ServerChoice, chosen_server},
     thingy::identity::{Identity, secret_key},
-    thingy::state::{LinkState, NoticeVoice, Saved, StateFile, WindowFrame, Zoom},
+    thingy::state::{AvatarSpot, LinkState, NoticeVoice, Saved, StateFile, WindowFrame, Zoom},
     thingy::sync::Chats,
 };
 use iroh::{EndpointId, SecretKey};
@@ -384,6 +384,26 @@ impl Thingy {
 
     pub fn set_use_mac(&self, on: bool) {
         self.update_saved(|s| s.use_mac = on);
+    }
+
+    /// Whether the avatar stays on screen.
+    pub fn show_avatar(&self) -> bool {
+        self.saved().show_avatar
+    }
+
+    pub fn set_show_avatar(&self, on: bool) {
+        self.update_saved(|s| s.show_avatar = on);
+    }
+
+    /// Where the avatar is, and whether it is tucked away.
+    pub fn avatar_spot(&self) -> AvatarSpot {
+        self.saved().avatar
+    }
+
+    pub fn set_avatar_spot(&self, spot: AvatarSpot) {
+        if self.saved().avatar != spot {
+            self.update_saved(|s| s.avatar = spot);
+        }
     }
 
     /// The main window's last frame.

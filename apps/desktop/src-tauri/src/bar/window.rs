@@ -1,7 +1,7 @@
 //! The bar's window: showing it on the screen under the mouse, sizing it to
 //! the page, and handing focus back when it hides.
 
-use crate::{error::Result, thingy::Service, voice::orb};
+use crate::{error::Result, thingy::Service, voice::avatar};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -26,7 +26,7 @@ pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the bar, in place of the orb when live mode runs. `view` asks the
+/// Shows the bar, which takes live mode over from the avatar. `view` asks the
 /// page to open a view, such as "link".
 pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     let Some(bar) = window(app) else { return };
@@ -35,7 +35,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
         log::warn!("placing the bar: {e}");
     }
 
-    orb::hide(app);
+    avatar::bar_shown(app, true);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
@@ -81,6 +81,7 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
     if let Some(bar) = window(app) {
         let _ = bar.hide();
         let _ = app.emit_to(LABEL, "bar-hidden", ());
+        avatar::bar_shown(app, false);
     }
 }
 
@@ -93,7 +94,7 @@ fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     let others = app
         .webview_windows()
         .into_values()
-        .any(|w| w.label() != LABEL && w.is_visible().unwrap_or(false));
+        .any(|w| ![LABEL, avatar::LABEL].contains(&w.label()) && w.is_visible().unwrap_or(false));
     if focused && !others {
         give_back_focus(app);
     }
@@ -149,10 +150,4 @@ pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()
 #[tauri::command]
 pub fn hide_bar(app: AppHandle) {
     dismiss(&app);
-}
-
-/// A click on the orb: the bar comes back in its place.
-#[tauri::command]
-pub fn show_bar(app: AppHandle) {
-    show(&app, None);
 }

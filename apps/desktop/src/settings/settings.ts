@@ -39,6 +39,8 @@ export interface MacSettings {
   mac: boolean;
   /// Let Thingy use this Mac.
   use_mac: boolean;
+  /// Show the assistant on screen.
+  show_avatar: boolean;
 }
 /// A device on the account (DeviceView).
 export interface Device {
@@ -360,6 +362,7 @@ function localView(kind: LocalView): ReactNode {
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
+      avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
       macAccess: windowHooks ? windowHooks.openMacAccess : null,

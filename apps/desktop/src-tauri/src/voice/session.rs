@@ -5,11 +5,10 @@ use super::{
     Voice,
     asks::Asks,
     audio::{Audio, MicChunk, MicDenied, Played},
-    card,
+    avatar, card,
     event::LiveEvent,
     hotkey,
     news::Heard,
-    orb,
     reader::Reader,
 };
 use crate::bar;
@@ -379,7 +378,7 @@ impl Voice {
         // The bar stays on the chat when the user has it up. From the orb,
         // a draft waits in the chat's box for the next time it opens.
         let reopen = bar::is_open(&self.app);
-        orb::hide(&self.app);
+        avatar::rest(&self.app);
         let failure = session.failure.take();
 
         if !reopen {

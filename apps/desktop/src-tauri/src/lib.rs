@@ -76,6 +76,9 @@ pub fn run() {
                     voice.minimize();
                 }
             }
+            WindowEvent::Moved(at) if window.label() == voice::avatar::LABEL => {
+                voice::avatar::moved(window, *at);
+            }
             WindowEvent::CloseRequested { api, .. } => {
                 if center::hide_on_close(window) {
                     api.prevent_close();
@@ -110,7 +113,11 @@ pub fn run() {
             bar::app::unlink,
             bar::live::cancel_live,
             bar::live::dismiss_notice,
-            bar::live::fit_orb,
+            bar::live::avatar_menu,
+            bar::live::avatar_state,
+            bar::live::avatar_talk,
+            bar::live::avatar_tuck,
+            bar::live::fit_avatar,
             bar::live::hold_notice,
             bar::live::leave_live,
             bar::live::live_approval,
@@ -122,10 +129,10 @@ pub fn run() {
             bar::live::open_notice,
             bar::live::play_notice,
             bar::live::set_send_on_pause,
+            bar::live::set_show_avatar,
             bar::pasted_image::read_pasted_image,
             bar::window::hide_bar,
             bar::window::resize_bar,
-            bar::window::show_bar,
             bar::zoom::set_zoom_level,
             bar::zoom::zoom_level,
             thingy::assistant::assistant,
@@ -408,6 +415,8 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     tauri::async_runtime::spawn(thingy::sync::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(platform::update::follow(handle.clone()));
+    app.manage(voice::avatar::Avatar::default());
+    voice::avatar::start(&handle);
     voice::hotkey::start(move |input| voice.on_input(input));
 
     // Sign-ins come back as thingy:// links, while running or as the reason

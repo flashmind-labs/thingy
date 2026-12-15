@@ -1,6 +1,6 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "windows": ["bar", "orb", "center", "desktop-ring", "desktop-strip"],
+  "windows": ["bar", "avatar", "center", "desktop-ring", "desktop-strip"],
   "permissions": ["core:default", "notification:default", "core:window:allow-start-dragging", "core:window:allow-close"]
 }

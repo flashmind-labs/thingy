@@ -422,3 +422,12 @@ fn a_hold_is_not_a_tap() {
     };
     assert_eq!(hold.on_event(UP, ms(t, 900)), HoldStep::Nothing);
 }
+
+#[test]
+fn a_click_on_the_avatar_starts_live_mode_then_acts_as_a_tap() {
+    assert_eq!(on_click(Voice::Off, true), Click::StartLive);
+    assert_eq!(on_click(Voice::Off, false), Click::OpenBar);
+    assert_eq!(on_click(Voice::Live, true), Click::Tap);
+    assert_eq!(on_click(Voice::Live, false), Click::Tap);
+    assert_eq!(on_click(Voice::Note, true), Click::EndNote);
+}

@@ -5,6 +5,7 @@
 mod approvals;
 mod asks;
 pub(crate) mod audio;
+pub(crate) mod avatar;
 mod card;
 mod control;
 mod early;
@@ -13,7 +14,6 @@ pub(crate) mod hotkey;
 mod keys;
 pub(crate) mod news;
 mod note;
-pub(crate) mod orb;
 pub(crate) mod presence;
 mod reader;
 mod reply;
@@ -60,7 +60,7 @@ impl Voice {
 
     /// Tells the bar and the orb about live mode.
     fn emit(&self, event: LiveEvent) {
-        for label in [bar::LABEL, orb::LABEL] {
+        for label in [bar::LABEL, avatar::LABEL] {
             if let Err(e) = self.app.emit_to(label, "live", &event) {
                 log::debug!("telling the {label} about live mode: {e}");
             }

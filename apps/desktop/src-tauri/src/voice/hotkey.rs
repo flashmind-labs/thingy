@@ -318,6 +318,30 @@ pub fn on_held(voice: Voice, bar: Bar) -> Act {
     }
 }
 
+/// What a click on the avatar does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    /// Start live mode in a new chat, the avatar as its face.
+    StartLive,
+    /// As a tap of Option: interrupt Thingy, or leave while listening.
+    Tap,
+    /// Stop the voice note.
+    EndNote,
+    /// Talking needs a server: open the bar instead.
+    OpenBar,
+}
+
+/// A click on the avatar. A click has no key to hold, so it starts live
+/// mode rather than push to talk, and a second click acts as a tap.
+pub fn on_click(voice: Voice, can_talk: bool) -> Click {
+    match voice {
+        Voice::Off if can_talk => Click::StartLive,
+        Voice::Off => Click::OpenBar,
+        Voice::Live => Click::Tap,
+        Voice::Note => Click::EndNote,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod monitor {
     use super::Input;

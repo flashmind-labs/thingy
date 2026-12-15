@@ -25,7 +25,7 @@ const options = {
   entryPoints: {
     app: "src/bar/app.ts",
     center: "src/center/center.ts",
-    orb: "src/orb/orb.ts",
+    avatar: "src/avatar/avatar.ts",
     overlay: "src/overlay/overlay.ts",
   },
   outdir: "dist",

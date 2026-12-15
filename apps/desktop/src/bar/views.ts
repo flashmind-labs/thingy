@@ -27,6 +27,8 @@ export interface Status {
   live: boolean;
   /// The app has no server address yet: the window shows the connect screen.
   needs_address: boolean;
+  /// Show the assistant on screen: the avatar stays up.
+  avatar: boolean;
 }
 
 export async function refreshStatus() {
@@ -35,6 +37,7 @@ export async function refreshStatus() {
   S.signedOut = st.signed_out;
   S.server = st.server;
   S.live = st.live;
+  S.avatar = st.avatar;
   // The bar's chat is not the window's.
   if (S.session === null && !PANE) S.session = st.session;
   return st;

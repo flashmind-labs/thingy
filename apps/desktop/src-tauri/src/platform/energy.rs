@@ -68,7 +68,12 @@ pub(crate) fn start(app: AppHandle) -> Option<Sampling> {
 fn context(app: &AppHandle) -> Context {
     let mut visible = false;
 
+    // The avatar is up most of the time; it alone is not Thingy in use.
     for window in app.webview_windows().into_values() {
+        if window.label() == crate::voice::avatar::LABEL {
+            continue;
+        }
+
         if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
             visible = true;
 

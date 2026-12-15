@@ -1,0 +1,562 @@
+//! The avatar: Thingy on screen while the rest of it is out of sight. A
+//! small window that stays on top and never takes focus, with the robot of
+//! the app icon in it. It shows live mode and its approvals while the bar is
+//! hidden, new notices, and what the assistant does on the Mac. "Show the
+//! assistant on screen" keeps it up the rest of the time; off, it only comes
+//! for those. The user drags it anywhere, which is remembered, or tucks it
+//! into the screen's edge as a small tab.
+//!
+//! The window is only as big as what it shows, so the desktop around it
+//! takes clicks. The robot sits in one corner of the window, the one facing
+//! the middle of the screen, and the chip and cards grow away from it.
+
+use crate::{
+    center,
+    thingy::{
+        Thingy,
+        state::{AvatarPoint, AvatarSpot},
+    },
+};
+use serde::Serialize;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window,
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+};
+
+pub const LABEL: &str = "avatar";
+/// The robot's square, in logical pixels: the 56 px robot and room for its
+/// bob, its antenna's ping and its shadow.
+const CELL: f64 = 72.0;
+/// Gap between the robot's square and the screen's corner it starts in.
+const MARGIN: f64 = 12.0;
+/// How far, in physical pixels, a move may land from where Thingy put the
+/// window and still be Thingy's own.
+const SLOP: f64 = 2.0;
+/// How long after the last move of a drag the spot is written down.
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+/// What the page hears when the robot's corner changes after a drag.
+const CORNER_EVENT: &str = "avatar-corner";
+/// What the page hears when Hide tucks it away or it comes back.
+const TUCKED_EVENT: &str = "avatar-tucked";
+/// What the page hears when the bar opens or hides.
+const BAR_EVENT: &str = "avatar-bar";
+/// What every window hears when the setting changes.
+pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
+
+const TALK: &str = "avatar-talk";
+const HIDE: &str = "avatar-hide";
+const OPEN: &str = "avatar-open";
+
+/// The side of the screen the robot is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+/// The half of the screen, top or bottom, the robot is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    #[default]
+    Bottom,
+}
+
+/// The window's corner that holds the robot: the one nearest the screen's
+/// own corner, so what grows beside it grows towards the middle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Corner {
+    pub side: Side,
+    pub edge: Edge,
+}
+
+/// A screen's work area, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    fn contains(self, at: AvatarPoint) -> bool {
+        (self.x..self.x + self.width).contains(&at.x)
+            && (self.y..self.y + self.height).contains(&at.y)
+    }
+}
+
+/// The corner of the window the robot takes with its centre at `at`.
+pub fn corner_at(at: AvatarPoint, area: Area) -> Corner {
+    let side = if at.x < area.x + area.width / 2.0 {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    let edge = if at.y < area.y + area.height / 2.0 {
+        Edge::Top
+    } else {
+        Edge::Bottom
+    };
+    Corner { side, edge }
+}
+
+/// Where the robot starts: the bottom right corner of `area`.
+pub fn default_spot(area: Area, scale: f64) -> AvatarPoint {
+    let inset = (MARGIN + CELL / 2.0) * scale;
+    AvatarPoint {
+        x: area.x + area.width - inset,
+        y: area.y + area.height - inset,
+    }
+}
+
+/// The window's top left corner for a window `size` big with the robot's
+/// centre at `at`, kept inside `area`. Tucked, it is a tab on the side of
+/// `area` the robot is on, level with it.
+pub fn frame(
+    at: AvatarPoint,
+    size: PhysicalSize<f64>,
+    scale: f64,
+    area: Area,
+    tab: bool,
+) -> PhysicalPosition<f64> {
+    let corner = corner_at(at, area);
+    let half = CELL / 2.0 * scale;
+    let x = match (tab, corner.side) {
+        (true, Side::Left) => area.x,
+        (true, Side::Right) => area.x + area.width - size.width,
+        (false, Side::Left) => at.x - half,
+        (false, Side::Right) => at.x + half - size.width,
+    };
+    let y = match (tab, corner.edge) {
+        (true, _) => at.y - size.height / 2.0,
+        (false, Edge::Top) => at.y - half,
+        (false, Edge::Bottom) => at.y + half - size.height,
+    };
+    let clamp = |v: f64, lo: f64, span: f64| v.min(lo + span).max(lo);
+    PhysicalPosition::new(
+        clamp(x, area.x, area.width - size.width).round(),
+        clamp(y, area.y, area.height - size.height).round(),
+    )
+}
+
+/// The robot's centre for a window at `at`, `size` big, with the robot in
+/// `corner`: the inverse of `frame` for a robot that is not tucked.
+pub fn spot_of(
+    at: PhysicalPosition<f64>,
+    size: PhysicalSize<f64>,
+    scale: f64,
+    corner: Corner,
+) -> AvatarPoint {
+    let half = CELL / 2.0 * scale;
+    AvatarPoint {
+        x: match corner.side {
+            Side::Left => at.x + half,
+            Side::Right => at.x + size.width - half,
+        },
+        y: match corner.edge {
+            Edge::Top => at.y + half,
+            Edge::Bottom => at.y + size.height - half,
+        },
+    }
+}
+
+/// Where the avatar is, between moves.
+#[derive(Default)]
+pub struct Avatar(Mutex<Place>);
+
+#[derive(Default)]
+struct Place {
+    /// Where Thingy last put the window, so its own moves are told from the
+    /// user's.
+    placed: Option<PhysicalPosition<i32>>,
+    /// The page's shape, which `fit` last placed.
+    tab: bool,
+    corner: Corner,
+    /// Counts the user's moves, so only the last one of a drag is saved.
+    moves: u64,
+}
+
+impl Avatar {
+    fn place(&self) -> MutexGuard<'_, Place> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What the page needs when it loads.
+#[derive(Debug, Clone, Serialize)]
+pub struct AvatarState {
+    pub tucked: bool,
+    /// The bar is up, and shows live mode and its cards itself.
+    pub bar: bool,
+    pub corner: Corner,
+    /// What the assistant is doing on the Mac, if it is at work.
+    pub goal: Option<String>,
+}
+
+/// The page's state at load.
+pub fn state<R: Runtime>(app: &AppHandle<R>, goal: Option<String>) -> AvatarState {
+    AvatarState {
+        tucked: spot(app).tucked,
+        bar: crate::bar::is_open(app),
+        corner: app
+            .try_state::<Avatar>()
+            .map(|a| a.place().corner)
+            .unwrap_or_default(),
+        goal,
+    }
+}
+
+/// Shows the avatar at launch when the setting asks for it.
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    if wanted(app)
+        && let Err(e) = show(app)
+    {
+        log::warn!("showing the avatar: {e}");
+    }
+}
+
+/// Shows the avatar, making its window the first time.
+pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let avatar = match app.get_webview_window(LABEL) {
+        Some(avatar) => avatar,
+        None => build(app)?,
+    };
+    avatar.set_focusable(false)?;
+    let size = avatar.inner_size()?.cast();
+    let tab = app.try_state::<Avatar>().is_some_and(|a| a.place().tab);
+    put(app, &avatar, size, tab)?;
+    avatar.show()
+}
+
+/// The avatar goes back to how it rests: up when the setting shows it,
+/// otherwise hidden.
+pub fn rest<R: Runtime>(app: &AppHandle<R>) {
+    if wanted(app) {
+        return;
+    }
+
+    if let Some(avatar) = app.get_webview_window(LABEL)
+        && let Err(e) = avatar.hide()
+    {
+        log::warn!("hiding the avatar: {e}");
+    }
+}
+
+/// Sizes the window to `width` by `height` of its page, in logical
+/// pixels, keeping the robot where it is; `tab` when it is tucked into the
+/// edge. Returns the corner the page puts the robot in.
+pub fn fit<R: Runtime>(
+    app: &AppHandle<R>,
+    width: f64,
+    height: f64,
+    tab: bool,
+) -> tauri::Result<Corner> {
+    let Some(avatar) = app.get_webview_window(LABEL) else {
+        return Ok(Corner::default());
+    };
+    let scale = avatar.scale_factor()?;
+    let size = PhysicalSize::new(
+        (width.max(1.0) * scale).round(),
+        (height.max(1.0) * scale).round(),
+    );
+    let now = avatar.inner_size()?;
+    // Resizing keeps the top left corner, so the window moves first when it
+    // shrinks: what is past the robot for a moment is never seen.
+    if size.width >= f64::from(now.width) && size.height >= f64::from(now.height) {
+        avatar.set_size(size.cast::<u32>())?;
+        put(app, &avatar, size, tab)?;
+    } else {
+        put(app, &avatar, size, tab)?;
+        avatar.set_size(size.cast::<u32>())?;
+    }
+
+    Ok(app
+        .try_state::<Avatar>()
+        .map(|a| a.place().corner)
+        .unwrap_or_default())
+}
+
+/// The window moved. A move Thingy did not make is the user dragging the
+/// robot: its new spot is kept, and written down once the drag stops.
+pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
+    let app = window.app_handle();
+    let Some(avatar) = app.try_state::<Avatar>() else {
+        return;
+    };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+        return;
+    };
+    let (moves, corner, spot) = {
+        let mut place = avatar.place();
+        let own = place.placed.is_some_and(|p| {
+            f64::from((p.x - at.x).abs()) <= SLOP && f64::from((p.y - at.y).abs()) <= SLOP
+        });
+
+        if own || place.tab {
+            return;
+        }
+
+        place.moves += 1;
+        let spot = spot_of(at.cast(), size.cast(), scale, place.corner);
+        let corner = area_at(app, spot).map(|area| corner_at(spot, area));
+        (place.moves, corner, spot)
+    };
+
+    // Past the middle of the screen the robot takes the window's other
+    // corner, and the page lays out the other way round.
+    if let Some(corner) = corner
+        && corner != avatar.place().corner
+        && let Err(e) = app.emit_to(LABEL, CORNER_EVENT, corner)
+    {
+        log::debug!("telling the avatar its corner: {e}");
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SAVE_AFTER).await;
+        let Some(avatar) = app.try_state::<Avatar>() else {
+            return;
+        };
+
+        if avatar.place().moves != moves {
+            return;
+        }
+
+        if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+            let tucked = thingy.avatar_spot().tucked;
+            thingy.set_avatar_spot(AvatarSpot {
+                at: Some(spot),
+                tucked,
+            });
+        }
+    });
+}
+
+/// Hide tucks the avatar into the screen's edge as a tab; a click on the
+/// tab brings it back.
+pub fn tuck<R: Runtime>(app: &AppHandle<R>, tucked: bool) {
+    if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+        let spot = thingy.avatar_spot();
+        thingy.set_avatar_spot(AvatarSpot { tucked, ..spot });
+    }
+
+    if let Err(e) = app.emit_to(LABEL, TUCKED_EVENT, tucked) {
+        log::debug!("telling the avatar it is tucked: {e}");
+    }
+}
+
+/// The bar opened or hid: while it is up it shows live mode and its cards,
+/// and the avatar only the robot.
+pub fn bar_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
+    if app.get_webview_window(LABEL).is_some()
+        && let Err(e) = app.emit_to(LABEL, BAR_EVENT, open)
+    {
+        log::debug!("telling the avatar about the bar: {e}");
+    }
+}
+
+/// Show the assistant on screen was turned on or off. Off, the avatar
+/// stays while it is needed: live mode or a notice card is in it.
+pub fn set_shown<R: Runtime>(app: &AppHandle<R>, shown: bool, needed: bool) {
+    if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+        thingy.set_show_avatar(shown);
+    }
+
+    if shown {
+        if let Err(e) = show(app) {
+            log::warn!("showing the avatar: {e}");
+        }
+    } else if !needed {
+        rest(app);
+    }
+
+    if let Err(e) = app.emit(SHOWN_EVENT, shown) {
+        log::debug!("telling the windows about the avatar: {e}");
+    }
+}
+
+/// The menu a right click on the robot opens: Talk, Hide and Open Thingy.
+pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let Some(avatar) = app.get_webview_window(LABEL) else {
+        return Ok(());
+    };
+    let tucked = spot(app).tucked;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, TALK, "Talk", true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                HIDE,
+                if tucked { "Show" } else { "Hide" },
+                true,
+                None::<&str>,
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, OPEN, "Open Thingy", true, None::<&str>)?,
+        ],
+    )?;
+    avatar.popup_menu(&menu)
+}
+
+fn on_menu<R: Runtime>(window: &Window<R>, event: MenuEvent) {
+    let app = window.app_handle();
+
+    match event.id().as_ref() {
+        TALK => {
+            if let Some(voice) = app.try_state::<Arc<super::Voice>>() {
+                voice.talk();
+            }
+        }
+        HIDE => tuck(app, !spot(app).tucked),
+        OPEN => {
+            if let Err(e) = center::open(app) {
+                log::warn!("opening Thingy from the avatar: {e}");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    let avatar = crate::navigation::guard(WebviewWindowBuilder::new(
+        app,
+        LABEL,
+        WebviewUrl::App("avatar.html".into()),
+    ))
+    .title("Thingy")
+    .inner_size(CELL, CELL)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .resizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible_on_all_workspaces(true)
+    .accept_first_mouse(true)
+    .focused(false)
+    .visible(false)
+    .on_menu_event(on_menu)
+    .build()?;
+    over_full_screen(&avatar);
+    Ok(avatar)
+}
+
+/// Lets the avatar show on every Space and over full-screen apps, above
+/// ordinary floating windows.
+#[cfg(target_os = "macos")]
+fn over_full_screen<R: Runtime>(avatar: &WebviewWindow<R>) {
+    use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+
+    let window = avatar.clone();
+    let done = avatar.run_on_main_thread(move || {
+        let Ok(ns_window) = window.ns_window() else {
+            return;
+        };
+        // SAFETY: Tauri hands out the window's live NSWindow, and this runs
+        // on the main thread, where AppKit wants it changed.
+        let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
+        ns_window.setCollectionBehavior(
+            ns_window.collectionBehavior()
+                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+        ns_window.setLevel(NSStatusWindowLevel);
+    });
+
+    if let Err(e) = done {
+        log::debug!("letting the avatar over full-screen apps: {e}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn over_full_screen<R: Runtime>(_: &WebviewWindow<R>) {}
+
+/// Puts the window, `size` big, with the robot at its spot: the one the user
+/// left it at, or the bottom right corner of the main screen.
+fn put<R: Runtime>(
+    app: &AppHandle<R>,
+    avatar: &WebviewWindow<R>,
+    size: PhysicalSize<f64>,
+    tab: bool,
+) -> tauri::Result<()> {
+    let Some((at, area, scale)) = spot_on_screen(app)? else {
+        return Ok(());
+    };
+    let to = frame(at, size, scale, area, tab).cast::<i32>();
+
+    if let Some(state) = app.try_state::<Avatar>() {
+        let mut place = state.place();
+        place.placed = Some(to);
+        place.tab = tab;
+        place.corner = corner_at(at, area);
+    }
+
+    avatar.set_position(to)
+}
+
+/// The robot's spot, the work area of the screen it is on and that screen's
+/// scale. A spot on a screen no longer there starts over in the corner.
+fn spot_on_screen<R: Runtime>(
+    app: &AppHandle<R>,
+) -> tauri::Result<Option<(AvatarPoint, Area, f64)>> {
+    if let Some(at) = spot(app).at
+        && let Some(monitor) = app.monitor_from_point(at.x, at.y)?
+    {
+        let area = work_area(&monitor);
+        if area.contains(at) {
+            return Ok(Some((at, area, monitor.scale_factor())));
+        }
+    }
+
+    let Some(monitor) = app.primary_monitor()? else {
+        return Ok(None);
+    };
+    let area = work_area(&monitor);
+    let scale = monitor.scale_factor();
+    Ok(Some((default_spot(area, scale), area, scale)))
+}
+
+fn area_at<R: Runtime>(app: &AppHandle<R>, at: AvatarPoint) -> Option<Area> {
+    app.monitor_from_point(at.x, at.y)
+        .ok()
+        .flatten()
+        .map(|m| work_area(&m))
+}
+
+fn work_area(monitor: &tauri::Monitor) -> Area {
+    let work = monitor.work_area();
+    Area {
+        x: f64::from(work.position.x),
+        y: f64::from(work.position.y),
+        width: f64::from(work.size.width),
+        height: f64::from(work.size.height),
+    }
+}
+
+fn spot<R: Runtime>(app: &AppHandle<R>) -> AvatarSpot {
+    app.try_state::<Arc<Thingy>>()
+        .map(|thingy| thingy.avatar_spot())
+        .unwrap_or_default()
+}
+
+/// Whether the setting keeps the avatar up.
+fn wanted<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Arc<Thingy>>()
+        .is_some_and(|thingy| thingy.show_avatar())
+}
+
+#[cfg(test)]
+#[path = "../tests/voice_avatar.rs"]
+mod tests;

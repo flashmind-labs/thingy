@@ -71,6 +71,22 @@ pub struct WindowFrame {
     pub height: f64,
 }
 
+/// Where the avatar is: the centre of the robot in physical screen pixels,
+/// none until the user moves it, and whether Hide tucked it into the edge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct AvatarSpot {
+    #[serde(default)]
+    pub at: Option<AvatarPoint>,
+    #[serde(default)]
+    pub tucked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AvatarPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
@@ -110,6 +126,13 @@ pub struct Saved {
     /// The main window's last frame, which the next launch opens it at.
     #[serde(default)]
     pub window: Option<WindowFrame>,
+    /// Show the assistant on screen: the avatar stays up while the rest of
+    /// Thingy is out of sight.
+    #[serde(default = "on")]
+    pub show_avatar: bool,
+    /// Where the avatar was put, and whether it is tucked into the edge.
+    #[serde(default)]
+    pub avatar: AvatarSpot,
 }
 
 fn on() -> bool {
@@ -161,6 +184,8 @@ impl Default for Saved {
             assistant: None,
             use_mac: true,
             window: None,
+            show_avatar: true,
+            avatar: AvatarSpot::default(),
         }
     }
 }

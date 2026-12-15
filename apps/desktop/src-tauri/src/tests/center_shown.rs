@@ -170,7 +170,7 @@ fn center_send_leaves_bar_session() {
 fn holder_reads_labels() {
     assert_eq!(holder("center"), Holder::Center);
     assert_eq!(holder("bar"), Holder::Bar);
-    assert_eq!(holder("orb"), Holder::Bar);
+    assert_eq!(holder("avatar"), Holder::Bar);
 }
 
 #[test]

@@ -3,7 +3,7 @@ import "../ui/zoom.ts";
 import { followSkin } from "../ui/skin.ts";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { Orb } from "./orb-view.tsx";
+import { Avatar } from "./avatar-view.tsx";
 
 followSkin();
-createRoot(document.body).render(createElement(Orb));
+createRoot(document.body).render(createElement(Avatar));

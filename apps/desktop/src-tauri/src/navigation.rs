@@ -33,7 +33,7 @@ fn allowed(url: &Url) -> bool {
             "" | "/"
                 | "/index.html"
                 | "/center.html"
-                | "/orb.html"
+                | "/avatar.html"
                 | "/overlay.html"
                 | "/diagrams/index.html"
         )
