@@ -1,7 +1,8 @@
 //! Turns an accessibility tree into the few lines a model reads: one
 //! element a line, indented by depth, the ones that can be clicked numbered.
 //! Unlabelled containers drop out and their children move up, which is most
-//! of what an app's tree is.
+//! of what an app's tree is. A numbered element ends with its centre in
+//! screen points, as in `[12] button "Save" @734,144`.
 
 use std::fmt::Write;
 
@@ -24,6 +25,8 @@ pub struct Node<H> {
     pub pressable: bool,
     /// It has a size on screen.
     pub visible: bool,
+    /// Its centre in screen points, when it has a frame.
+    pub center: Option<(f64, f64)>,
     pub children: Vec<Node<H>>,
     pub handle: H,
 }
@@ -130,6 +133,7 @@ fn walk<H>(
         focused,
         children,
         handle,
+        center,
         ..
     } = node;
     let child_depth = if shown {
@@ -161,6 +165,10 @@ fn walk<H>(
             out.text.push_str(" (focused)");
         }
 
+        if control && let Some((x, y)) = center {
+            let _ = write!(out.text, " @{:.0},{:.0}", x, y);
+        }
+
         out.text.push('\n');
         *lines += 1;
         depth + 1
@@ -176,10 +184,16 @@ fn walk<H>(
 /// What the element is called: its title, else its description, else the
 /// text it shows.
 fn label<H>(node: &Node<H>) -> Option<String> {
-    let text_role = matches!(node.role.as_str(), "AXStaticText" | "AXHeading");
-    [&node.title, &node.description]
+    name(&node.role, [&node.title, &node.description, &node.value])
+}
+
+/// What an element with `role` and its `[title, description, value]` is
+/// called, as its line shows it.
+pub fn name(role: &str, [title, description, value]: [&Option<String>; 3]) -> Option<String> {
+    let text_role = matches!(role, "AXStaticText" | "AXHeading");
+    [title, description]
         .into_iter()
-        .chain(text_role.then_some(&node.value))
+        .chain(text_role.then_some(value))
         .flatten()
         .map(|text| text.trim())
         .find(|text| !text.is_empty())

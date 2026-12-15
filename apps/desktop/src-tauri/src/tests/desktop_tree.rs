@@ -72,3 +72,18 @@ fn long_trees_are_cut_at_the_limit() {
     assert_eq!(compact.handles.len(), 5);
     assert!(compact.truncated);
 }
+
+#[test]
+fn a_numbered_element_ends_with_its_centre() {
+    let mut save = node("AXButton", Some("Save"), 2, vec![]);
+    save.center = Some((734.4, 143.6));
+    let mut text = node("AXStaticText", None, 3, vec![]);
+    text.value = Some("Draft".into());
+    text.center = Some((10.0, 10.0));
+    let window = node("AXWindow", Some("Docs"), 1, vec![save, text]);
+    let compact = compact(window, 10);
+    assert_eq!(
+        compact.text,
+        "window \"Docs\"\n  [1] button \"Save\" @734,144\n  text \"Draft\""
+    );
+}

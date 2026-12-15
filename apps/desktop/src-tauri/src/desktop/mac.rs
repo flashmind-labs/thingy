@@ -12,6 +12,7 @@ use super::{
     hands::{Handled, Hands, Spot},
     keys,
     overlay::TITLE,
+    tables::{self, Frame, Seen, Tables},
     tree::{self, Node},
 };
 use block2::RcBlock;
@@ -42,13 +43,13 @@ use std::{
     hash::{Hash, Hasher},
     process::Command,
     ptr::{self, NonNull},
-    sync::mpsc::sync_channel,
+    sync::{Mutex, MutexGuard, PoisonError, mpsc::sync_channel},
     thread::sleep,
     time::{Duration, Instant},
 };
 use thingy_proto::desktop::{
-    KeyPress, Modifier, MouseButton, Permission, Permissions, Reply, Request, Screenshot, Target,
-    Tree, Window,
+    ActTiming, Acted, KeyPress, Modifier, MouseButton, Permission, Permissions, Reply, Request,
+    Screenshot, TableId, Target, Tree, Window,
 };
 
 /// How long a screenshot may take.
@@ -73,20 +74,47 @@ const PRESS_CHECK: Duration = Duration::from_millis(600);
 const GLANCE_EVERY: Duration = Duration::from_millis(50);
 /// Elements of the front window a glance reads.
 const GLANCE_NODES: usize = 300;
+/// The longest an `Act` waits for the screen to change.
+const MAX_SETTLE: Duration = Duration::from_secs(5);
+/// How long a screen read for a spoken message stays good while a glance
+/// finds nothing changed.
+const CACHE_FOR: Duration = Duration::from_secs(20);
 
-/// An element from the session's last tree.
+/// Every table read, shared by the sessions and the screen sent with a
+/// spoken message, whose elements a later session clicks.
+static TABLES: Mutex<Tables<Element>> = Mutex::new(Tables::new());
+/// Apps already asked to list their web content.
+static WEB_ASKED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+/// The last screen read for a spoken message, with the glance taken just
+/// before it.
+static CACHED: Mutex<Option<Cached>> = Mutex::new(None);
+
+struct Cached {
+    glance: u64,
+    at: Instant,
+    tree: Tree,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An element of a table.
+#[derive(Clone)]
 pub(crate) struct Element {
     ax: CFRetained<AXUIElement>,
-    /// Its frame in screen points.
+    /// Its centre in screen points.
     center: Option<CGPoint>,
     pressable: bool,
     /// How the tree named it, for the reply.
     label: String,
+    /// How it looked when read, to tell whether it is still the same.
+    seen: Seen,
 }
 
 // SAFETY: an AXUIElementRef is an immutable CF object, retained and released
 // atomically, and the accessibility API may be called from any thread. The
-// session only uses its elements behind a mutex, one call at a time.
+// tables keep their elements behind a mutex and hand out clones.
 unsafe impl Send for Element {}
 
 /// What one desktop session remembers between requests.
@@ -95,9 +123,8 @@ pub(crate) struct Session {
     scale: f64,
     /// Where the last screenshot's display starts, in global points.
     origin: CGPoint,
-    elements: Vec<Element>,
-    /// Apps already asked to list their web content.
-    web_asked: Vec<i32>,
+    /// The table of the session's last tree, which `Target::Element` names.
+    last: Option<TableId>,
 }
 
 impl Default for Session {
@@ -105,8 +132,7 @@ impl Default for Session {
         Self {
             scale: 1.0,
             origin: CGPoint::new(0.0, 0.0),
-            elements: Vec::new(),
-            web_asked: Vec::new(),
+            last: None,
         }
     }
 }
@@ -127,6 +153,11 @@ impl Hands for Session {
             Request::Open { target } => open(&target).into(),
             Request::Windows {} => windows().into(),
             Request::Permissions {} => Reply::Permissions(permissions()).into(),
+            Request::Act {
+                action,
+                settle_ms,
+                max_elements,
+            } => self.act(*action, settle_ms, max_elements),
             request @ (Request::BrowserTabs {}
             | Request::BrowserOpen { .. }
             | Request::BrowserRead { .. }
@@ -185,64 +216,71 @@ impl Session {
     }
 
     fn tree(&mut self, max_elements: u32) -> Reply {
-        if let Some(no) = trusted() {
-            return no;
-        }
-        // SAFETY: making the system-wide element has no preconditions.
-        let system = unsafe { AXUIElement::new_system_wide() };
-        // The system-wide focus can be unreadable, for one from a process
-        // without windows; the workspace still knows the frontmost app.
-        let front = NSWorkspace::sharedWorkspace().frontmostApplication();
-        let app = attr(&system, "AXFocusedApplication")
-            .and_then(as_element)
-            .or_else(|| {
-                let pid = front.as_ref()?.processIdentifier();
-                // SAFETY: making an element for a pid has no preconditions.
-                Some(unsafe { AXUIElement::new_application(pid) })
-            });
-        let Some(app) = app else {
-            return failed("No app is in front.");
-        };
-
-        if is_own(&app) {
-            return failed("Thingy itself is in front. Open the app to use first.");
-        }
-        // SAFETY: `app` is a live element; the timeout covers its children.
-        unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
-
-        if let Some(pid) = element_pid(&app)
-            && !self.web_asked.contains(&pid)
-        {
-            self.web_asked.push(pid);
-
-            if web_content(&app) {
-                // The app builds the page's tree once asked; give it a moment.
-                sleep(WEB_TREE_WAIT);
+        match read_screen(max_elements) {
+            Ok(tree) => {
+                self.last = tree.table;
+                Reply::Tree(tree)
             }
+            Err(no) => *no,
+        }
+    }
+
+    /// Runs `action`, then waits up to `settle_ms` for the screen to change
+    /// and reads it.
+    fn act(&mut self, action: Request, settle_ms: u32, max_elements: u32) -> Handled {
+        if !matches!(
+            action,
+            Request::Click { .. }
+                | Request::Type { .. }
+                | Request::Key { .. }
+                | Request::Scroll { .. }
+                | Request::Open { .. }
+        ) {
+            return failed("Only a click, typing, a key, a scroll or an open can be acted.").into();
         }
 
-        let app_name = string_attr(&app, "AXTitle")
-            .filter(|name| !name.is_empty())
-            .or_else(|| Some(front.as_ref()?.localizedName()?.to_string()))
-            .unwrap_or_default();
-        let window = attr(&app, "AXFocusedWindow")
-            .and_then(as_element)
-            .or_else(|| children(&app, "AXWindows").into_iter().next());
-        let title = window.as_ref().and_then(|w| string_attr(w, "AXTitle"));
-        let root = window.unwrap_or_else(|| app.clone());
-        let mut budget = MAX_READ;
-        let node = read(root, 0, &mut budget);
-        let compact = tree::compact(node, usize::try_from(max_elements).unwrap_or(usize::MAX));
-        let elements = u32::try_from(compact.handles.len()).unwrap_or(u32::MAX);
-        self.elements = compact.handles;
-        Reply::Tree(Tree {
-            app: app_name,
-            window: title.filter(|t| !t.is_empty()),
-            text: compact.text,
-            elements,
-            truncated: compact.truncated || budget == 0,
-            table: None,
-        })
+        let started = Instant::now();
+        let before = glance(None);
+        let Handled { reply, at } = self.handle(action);
+        let detail = match reply {
+            Reply::Done { detail } => detail,
+            reply => return Handled { reply, at },
+        };
+        let acted = Instant::now();
+        let wait = Duration::from_millis(u64::from(settle_ms)).min(MAX_SETTLE);
+        let changed = settle(before, wait);
+        let settled = Instant::now();
+        let screen = match read_screen(max_elements) {
+            Ok(tree) => {
+                self.last = tree.table;
+                Some(tree)
+            }
+            Err(_) => None,
+        };
+        let ms = |from: Instant, to: Instant| {
+            u32::try_from(to.duration_since(from).as_millis()).unwrap_or(u32::MAX)
+        };
+        let timing = ActTiming {
+            act_ms: ms(started, acted),
+            settle_ms: ms(acted, settled),
+            read_ms: ms(settled, Instant::now()),
+        };
+        log::info!(
+            "acted: {} ms, screen {} after {} ms, read in {} ms",
+            timing.act_ms,
+            if changed { "changed" } else { "unchanged" },
+            timing.settle_ms,
+            timing.read_ms
+        );
+        Handled {
+            reply: Reply::Acted(Acted {
+                detail,
+                screen,
+                changed,
+                timing,
+            }),
+            at,
+        }
     }
 
     fn click(&mut self, target: Target, button: MouseButton, count: u8) -> Handled {
@@ -252,9 +290,10 @@ impl Session {
 
         let count = count.clamp(1, 3);
 
-        if let Target::Element { index } = target {
-            let Some(element) = self.element(index) else {
-                return failed(format!("No element {index}; take a new tree.")).into();
+        if let Target::Element { index } | Target::Ref { index, .. } = target {
+            let element = match self.element(target) {
+                Ok(element) => element,
+                Err(reason) => return failed(reason).into(),
             };
 
             let left_once = button == MouseButton::Left && count == 1;
@@ -318,8 +357,9 @@ impl Session {
             return landed(done(detail), center);
         }
 
-        let Some(point) = self.point(target) else {
-            return failed("That target is not on screen.").into();
+        let point = match self.point(target) {
+            Ok(point) => point,
+            Err(reason) => return failed(reason).into(),
         };
 
         if covered_by_own(point) {
@@ -342,8 +382,9 @@ impl Session {
         let mut landed_at = None;
 
         if let Some(target) = at {
-            let Some(point) = self.point(target) else {
-                return failed("That target is not on screen.").into();
+            let point = match self.point(target) {
+                Ok(point) => point,
+                Err(reason) => return failed(reason).into(),
             };
             landed_at = Some(point);
             post(CGEvent::new_mouse_event(
@@ -369,19 +410,37 @@ impl Session {
         }
     }
 
-    fn element(&self, index: u32) -> Option<&Element> {
-        let at = usize::try_from(index).ok()?.checked_sub(1)?;
-        self.elements.get(at)
+    /// The element `target` names, once read again and found the same as
+    /// when its table was read; else why not.
+    fn element(&self, target: Target) -> Result<Element, String> {
+        let (table, index) = match target {
+            Target::Element { index } => (
+                self.last
+                    .ok_or("No elements were read yet; take a new tree.")?,
+                index,
+            ),
+            Target::Ref { table, index } => (table, index),
+            Target::Point { .. } => return Err("A point is not an element.".to_owned()),
+        };
+        let element = lock(&TABLES)
+            .get(table, index)
+            .cloned()
+            .map_err(|stale| stale.to_string())?;
+        tables::check(&element.seen, seen_now(&element.ax).as_ref())
+            .map_err(|stale| format!("{stale} (element {index})"))?;
+        Ok(element)
     }
 
     /// A target in screen points.
-    fn point(&self, target: Target) -> Option<CGPoint> {
+    fn point(&self, target: Target) -> Result<CGPoint, String> {
         match target {
-            Target::Element { index } => self.element(index)?.center,
-            Target::Ref { .. } => None,
+            Target::Element { .. } | Target::Ref { .. } => self
+                .element(target)?
+                .center
+                .ok_or_else(|| "That element has no place on screen.".to_owned()),
             // Screenshot pixels to global points: scaled by the points per pixel, from the
             // corner of the display it showed.
-            Target::Point { x, y } => Some(CGPoint::new(
+            Target::Point { x, y } => Ok(CGPoint::new(
                 self.origin.x + x * self.scale,
                 self.origin.y + y * self.scale,
             )),
@@ -521,17 +580,7 @@ fn front_display() -> CGDirectDisplayID {
 
 /// The centre of the frontmost app's focused window, in global points.
 fn front_window_center() -> Option<CGPoint> {
-    let pid = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()?
-        .processIdentifier();
-    if own_pid(pid) {
-        return None;
-    }
-
-    // SAFETY: making an element for a pid has no preconditions.
-    let app = unsafe { AXUIElement::new_application(pid) };
-    // SAFETY: `app` is a live element.
-    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+    let (app, _) = front_app()?;
     let window = attr(&app, "AXFocusedWindow")
         .and_then(as_element)
         .or_else(|| children(&app, "AXWindows").into_iter().next())?;
@@ -652,6 +701,11 @@ fn jpeg(image: &CGImage) -> Result<Vec<u8>, String> {
 
 /// The value of `name` on `element`, when it has one.
 fn attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
+    // Thingy's own elements are never read here; see `own_pid`.
+    if is_own(element) {
+        return None;
+    }
+
     let name = CFString::from_str(name);
     let mut value: *const CFType = ptr::null();
     // SAFETY: `value` is a valid out pointer; on success it holds a +1
@@ -763,17 +817,27 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
         .find(|text| !text.trim().is_empty())
         .cloned()
         .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
+    let enabled = bool_attr(&ax, "AXEnabled").unwrap_or(true);
+    let center = frame.map(|(origin, size)| {
+        CGPoint::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0)
+    });
+    let seen = Seen {
+        role: role.clone(),
+        name: tree::name(&role, [&title, &description, &value]).unwrap_or_default(),
+        frame: frame.map(as_frame),
+        enabled,
+    };
     Node {
-        enabled: bool_attr(&ax, "AXEnabled").unwrap_or(true),
+        enabled,
         focused: bool_attr(&ax, "AXFocused").unwrap_or(false),
         visible: frame.is_some_and(|(_, size)| size.width > 0.0 && size.height > 0.0),
         pressable,
+        center: center.map(|center| (center.x, center.y)),
         handle: Element {
-            center: frame.map(|(origin, size)| {
-                CGPoint::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0)
-            }),
+            center,
             pressable,
             label: format!("{label:?}"),
+            seen,
             ax,
         },
         role,
@@ -781,6 +845,163 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
         description,
         value,
         children: nodes,
+    }
+}
+
+fn as_frame((origin, size): (CGPoint, CGSize)) -> Frame {
+    Frame {
+        x: origin.x,
+        y: origin.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// How `ax` looks now, or `None` when it is gone.
+fn seen_now(ax: &AXUIElement) -> Option<Seen> {
+    let role = string_attr(ax, "AXRole")?;
+    let title = string_attr(ax, "AXTitle");
+    let description = string_attr(ax, "AXDescription");
+    let value = string_attr(ax, "AXValue");
+    Some(Seen {
+        name: tree::name(&role, [&title, &description, &value]).unwrap_or_default(),
+        frame: frame(ax).map(as_frame),
+        enabled: bool_attr(ax, "AXEnabled").unwrap_or(true),
+        role,
+    })
+}
+
+/// The app the assistant works on: the frontmost one, or when that is
+/// Thingy itself, the one whose window is frontmost behind it. Never
+/// Thingy, whose own tree must not be read here.
+fn front_app() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
+    let front = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| {
+            (
+                app.processIdentifier(),
+                app.localizedName().map(|name| name.to_string()),
+            )
+        });
+    let behind: Vec<i32> = listed_windows(true).iter().map(|w| w.pid).collect();
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    let pid = super::hands::working_pid(front.as_ref().map(|(pid, _)| *pid), &behind, own)?;
+    let name = front
+        .filter(|(front, _)| *front == pid)
+        .and_then(|(_, name)| name);
+    // SAFETY: making an element for a pid has no preconditions.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: `app` is a live element; the timeout covers its children.
+    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+    Some((app, name))
+}
+
+/// Reads the app the assistant works on as a new table.
+fn read_screen(max_elements: u32) -> Result<Tree, Box<Reply>> {
+    if let Some(no) = trusted() {
+        return Err(Box::new(no));
+    }
+
+    let Some((app, front_name)) = front_app() else {
+        return Err(Box::new(failed("No app is in front.")));
+    };
+
+    if let Some(pid) = element_pid(&app) {
+        let asked = {
+            let mut asked = lock(&WEB_ASKED);
+            let first = !asked.contains(&pid);
+            if first {
+                asked.push(pid);
+            }
+            first
+        };
+
+        if asked && web_content(&app) {
+            // The app builds the page's tree once asked; give it a moment.
+            sleep(WEB_TREE_WAIT);
+        }
+    }
+
+    let app_name = string_attr(&app, "AXTitle")
+        .filter(|name| !name.is_empty())
+        .or(front_name)
+        .unwrap_or_default();
+    let window = attr(&app, "AXFocusedWindow")
+        .and_then(as_element)
+        .or_else(|| children(&app, "AXWindows").into_iter().next());
+    let title = window.as_ref().and_then(|w| string_attr(w, "AXTitle"));
+    let root = window.unwrap_or_else(|| app.clone());
+    let mut budget = MAX_READ;
+    let node = read(root, 0, &mut budget);
+    let compact = tree::compact(node, usize::try_from(max_elements).unwrap_or(usize::MAX));
+    let elements = u32::try_from(compact.handles.len()).unwrap_or(u32::MAX);
+    let table = lock(&TABLES).add(compact.handles);
+    Ok(Tree {
+        app: app_name,
+        window: title.filter(|t| !t.is_empty()),
+        text: compact.text,
+        elements,
+        truncated: compact.truncated || budget == 0,
+        table: Some(table),
+    })
+}
+
+/// The screen as a spoken message carries it: the last one read while a
+/// glance finds nothing changed since, else a new read. `None` when it
+/// cannot be read.
+pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
+    let glance = glance(None);
+
+    if let Some(cached) = lock(&CACHED).as_ref()
+        && cached.glance == glance
+        && cached.at.elapsed() < CACHE_FOR
+        && cached.tree.elements <= max_elements
+    {
+        return Some(cached.tree.clone());
+    }
+
+    let started = Instant::now();
+    let tree = read_screen(max_elements).ok()?;
+    log::info!(
+        "read the screen for live mode: {} elements in {} ms",
+        tree.elements,
+        started.elapsed().as_millis()
+    );
+    *lock(&CACHED) = Some(Cached {
+        glance,
+        at: Instant::now(),
+        tree: tree.clone(),
+    });
+    Some(tree)
+}
+
+/// Waits up to `wait` for what the frontmost app shows to differ from
+/// `before`, then for it to hold still for a glance; says whether it
+/// changed. A change that leaves no window in front yet, as an app that is
+/// opening, waits on.
+fn settle(before: u64, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    let mut changed = false;
+    let mut last = before;
+
+    loop {
+        sleep(GLANCE_EVERY);
+        let now = glance(None);
+        let windowed = front_window_center().is_some();
+
+        if changed && now == last && windowed {
+            return true;
+        }
+
+        if now != before {
+            changed = true;
+        }
+
+        last = now;
+
+        if Instant::now() >= until {
+            return changed;
+        }
     }
 }
 
@@ -1058,22 +1279,14 @@ fn glance(also: Option<&AXUIElement>) -> u64 {
         node_hash(also, &mut hash);
     }
 
-    let Some(pid) = NSWorkspace::sharedWorkspace()
+    NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| app.processIdentifier())
-    else {
+        .hash(&mut hash);
+    let Some((app, _)) = front_app() else {
         return hash.finish();
     };
-    pid.hash(&mut hash);
-
-    if own_pid(pid) {
-        return hash.finish();
-    }
-
-    // SAFETY: making an element for a pid has no preconditions.
-    let app = unsafe { AXUIElement::new_application(pid) };
-    // SAFETY: `app` is a live element.
-    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+    element_pid(&app).hash(&mut hash);
 
     if let Some(focused) = attr(&app, "AXFocusedUIElement").and_then(as_element) {
         node_hash(&focused, &mut hash);

@@ -8,10 +8,23 @@ use super::{
     reader::{Feed, Voiced},
 };
 use crate::thingy::{Failure, RunNews, Sent};
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 use tauri::ipc::Channel;
 use thingy_live::{Input, Phase, Reading};
+use thingy_proto::desktop::Tree;
 use uuid::Uuid;
+
+/// Elements the screen sent with a spoken message lists.
+const SCREEN_ELEMENTS: u32 = 150;
+/// How long reading it may hold the message back.
+const SCREEN_WAIT: Duration = Duration::from_millis(1500);
+/// How often the screen is read ahead while the user talks.
+const WARM_EVERY: Duration = Duration::from_secs(2);
+/// When the screen was last read ahead.
+static WARMED: Mutex<Option<Instant>> = Mutex::new(None);
 
 const NOT_SENT: &str = "Could not send";
 const NO_ANSWER: &str = "Thingy could not answer";
@@ -122,13 +135,14 @@ impl Voice {
         // The run goes on in the chat whatever happens to the reader, so
         // it marks itself over here.
         tauri::async_runtime::spawn(async move {
+            let screen = screen_now(thingy.use_mac()).await;
             let sent = Sent {
                 message: text,
                 images: Vec::new(),
                 files: Vec::new(),
                 voice: None,
                 spoken: true,
-                screen: None,
+                screen,
             };
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = Channel::new(|_| Ok(()));
@@ -307,3 +321,47 @@ impl Voice {
 #[cfg(test)]
 #[path = "../tests/voice_reply.rs"]
 mod tests;
+
+/// What the Mac shows, for a spoken message to carry when "Let Thingy use
+/// this Mac" is on (`use_mac`): live mode then acts on it at once.
+async fn screen_now(use_mac: bool) -> Option<Tree> {
+    if !use_mac {
+        return None;
+    }
+
+    let read = tauri::async_runtime::spawn_blocking(|| crate::desktop::screen(SCREEN_ELEMENTS));
+
+    match tokio::time::timeout(SCREEN_WAIT, read).await {
+        Ok(Ok(screen)) => screen,
+        Ok(Err(e)) => {
+            log::warn!("reading the screen for live mode: {e}");
+            None
+        }
+        Err(_) => {
+            log::info!("the screen took too long to read; sending without it");
+            None
+        }
+    }
+}
+
+/// Reads the screen ahead while the user talks, at most every
+/// `WARM_EVERY`, so the message finds it read when it is sent.
+pub(super) fn warm_screen(use_mac: bool) {
+    if !use_mac {
+        return;
+    }
+
+    {
+        let mut warmed = WARMED.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if warmed.is_some_and(|at| at.elapsed() < WARM_EVERY) {
+            return;
+        }
+
+        *warmed = Some(Instant::now());
+    }
+
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = crate::desktop::screen(SCREEN_ELEMENTS);
+    });
+}

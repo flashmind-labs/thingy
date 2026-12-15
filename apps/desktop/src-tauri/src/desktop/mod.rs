@@ -15,6 +15,8 @@ mod link;
 mod overlay;
 mod session;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod tables;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tree;
 
 #[cfg(target_os = "macos")]
@@ -22,7 +24,7 @@ mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
 
-pub(crate) use hands::{pointer, run_here};
+pub(crate) use hands::{pointer, run_here, screen};
 pub(crate) use link::DesktopLink;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::make_windows;

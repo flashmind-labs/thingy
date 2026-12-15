@@ -2,7 +2,7 @@
 //! screen, keyboard and mouse, or on another system a stand-in that says
 //! it cannot.
 
-use thingy_proto::desktop::{Permission, Permissions, Reply, Request};
+use thingy_proto::desktop::{Permission, Permissions, Reply, Request, Tree};
 
 /// A place on screen in global points, from the main display's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -88,6 +88,31 @@ pub(crate) fn covers(own: &[Rect], screen: Option<Rect>, x: f64, y: f64) -> bool
     own.iter()
         .filter(|window| !screen.is_some_and(|screen| window.same(&screen)))
         .any(|window| window.holds(x, y))
+}
+
+/// The process the assistant reads and acts on: the frontmost app `front`,
+/// unless it is this app (`own`), then the first owner in `windows`
+/// (frontmost first) that is not. Thingy never reads its own windows: their
+/// web views abort the app when asked off the main thread.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn working_pid(front: Option<i32>, windows: &[i32], own: i32) -> Option<i32> {
+    front
+        .into_iter()
+        .chain(windows.iter().copied())
+        .find(|pid| *pid > 0 && *pid != own)
+}
+
+/// The screen as a spoken message carries it, read now or kept from a
+/// moment ago when nothing changed since; `None` off a Mac or when it
+/// cannot be read. Blocks.
+pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
+    #[cfg(target_os = "macos")]
+    return super::mac::screen(max_elements);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = max_elements;
+        None
+    }
 }
 
 /// Which permissions desktop control needs are granted.
