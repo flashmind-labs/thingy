@@ -23,11 +23,42 @@ button { font: inherit; color: inherit; cursor: default }
 .dinput textarea::placeholder { color: var(--dim) }
 .dinput .txt, .agtr .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* Thingy's avatar: a round face that plays the loop for its mood (src/ui/avatar.tsx). */
-.davatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; background: var(--elev); user-select: none; -webkit-user-drag: none; transition: width .25s var(--ease), height .25s var(--ease) }
+.davatar { width: 30px; height: 30px; flex: none; user-select: none; transition: width .25s var(--ease), height .25s var(--ease) }
 .dinput .davatar { align-self: flex-start }
+/* Thingy's robot, the pager: the avatar window floats it and the app shows it as .davatar. */
+.obody, .bot { --bot: #ee7d6d; --bot-dark: #cf6152; --bot-light: #f6a092; --bot-screen: #4fbf8f; --bot-pixel: #173a2d;
+  --bot-ease: cubic-bezier(0.22, 1, 0.36, 1) }
+.bot { display: block; overflow: visible; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .45)) }
+.bot * { transform-box: fill-box; transform-origin: center }
+.bot .eyes rect, .bot .blink rect, .bot .look rect, .bot .meter rect, .bot .dot { fill: var(--bot-pixel) }
+.bot .ping { fill: none; stroke: var(--bot-light); stroke-width: 1.5; opacity: 0 }
+
+@keyframes av-blink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(0.1) } }
+@keyframes av-look { 0%, 20% { transform: translateX(0) } 35%, 55% { transform: translateX(-3px) } 70%, 90% { transform: translateX(3px) } 100% { transform: translateX(0) } }
+@keyframes av-ping { 0% { transform: scale(0.6); opacity: .8 } 100% { transform: scale(2.6); opacity: 0 } }
+@keyframes av-dot { 0%, 100% { opacity: .25 } 40% { opacity: 1 } }
+@keyframes av-tilt { 0%, 100% { transform: rotate(-4deg) } 50% { transform: rotate(4deg) } }
+@keyframes av-in { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
+@keyframes av-nudge { 0%, 100% { transform: translateX(0) } 50% { transform: translateX(-3px) } }
+
+.bot.listening { animation: av-tilt 1.6s var(--bot-ease) infinite }
+.bot .blink { animation: av-blink 4s var(--bot-ease) infinite }
+.bot .look { animation: av-look 2.4s var(--bot-ease) infinite }
+.bot .dot { animation: av-dot 1.2s var(--bot-ease) infinite }
+.bot .dot:nth-child(2) { animation-delay: .2s }
+.bot .dot:nth-child(3) { animation-delay: .4s }
+.bot .ping { animation: av-ping 1.4s var(--bot-ease) infinite }
+.bot .ping.late { animation-delay: .7s }
+/* The mouth is a meter of the real voice level, the user's while listening
+   and Thingy's while speaking. */
+.bot .meter .lv { transform: scaleY(calc(0.25 + var(--lvl, 0) * var(--k))); transition: transform 90ms linear }
+.bot .meter .lv:nth-child(1) { --k: .55 }
+.bot .meter .lv:nth-child(2) { --k: .85 }
+.bot .meter .lv:nth-child(3) { --k: .75 }
+.bot .meter .lv:nth-child(4) { --k: .95 }
+.bot .meter .lv:nth-child(5) { --k: .6 }
+.bot.davatar { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .3)) }
 .dinput .davatar.big { width: 52px; height: 52px }
-.dskin.davpick { gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px }
-.davpick .davatar { width: 36px; height: 36px }
 .dlogo { width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--hot); color: var(--on-accent); display: grid; place-items: center; flex: none;
   font-family: var(--display); font-weight: 800; font-size: 16px }
 
@@ -1720,7 +1751,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* The connect screen: over the whole window until the app has its assistant. */
 .dconnect { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: 32px 24px; background: var(--ink); color: var(--fg) }
 .dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 400px; text-align: center; animation: drise .5s var(--glide) both }
-.dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px; border-radius: 50% }
+.dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
 .dconnect p.dconnect-note { font-size: 14px; line-height: 20px; color: var(--fg) }

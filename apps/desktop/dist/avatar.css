@@ -1,8 +1,6 @@
 /* The avatar window: Thingy's robot, the chip beside it, and the captions
    and cards that grow away from it. The window is sized to `.av`, which is
    pinned to the corner the robot is in. Only transform and opacity animate. */
-.obody { --bot: #ee7d6d; --bot-dark: #cf6152; --bot-light: #f6a092; --bot-screen: #4fbf8f; --bot-pixel: #173a2d;
-  --bot-ease: cubic-bezier(0.22, 1, 0.36, 1) }
 .av { position: fixed; width: max-content; display: flex; flex-direction: column; align-items: flex-end }
 .av.right { right: 0 }
 .av.left { left: 0; align-items: flex-start }
@@ -16,36 +14,6 @@
 
 /* The robot's square: room for its bob, the antenna's ping and its shadow. */
 .acell { position: relative; width: 72px; height: 72px; display: grid; place-items: center; flex: none; touch-action: none }
-.bot { display: block; overflow: visible; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .45)) }
-.bot * { transform-box: fill-box; transform-origin: center }
-.bot .eyes rect, .bot .blink rect, .bot .look rect, .bot .meter rect, .bot .dot { fill: var(--bot-pixel) }
-.bot .ping { fill: none; stroke: var(--bot-light); stroke-width: 1.5; opacity: 0 }
-
-@keyframes av-blink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(0.1) } }
-@keyframes av-look { 0%, 20% { transform: translateX(0) } 35%, 55% { transform: translateX(-3px) } 70%, 90% { transform: translateX(3px) } 100% { transform: translateX(0) } }
-@keyframes av-ping { 0% { transform: scale(0.6); opacity: .8 } 100% { transform: scale(2.6); opacity: 0 } }
-@keyframes av-dot { 0%, 100% { opacity: .25 } 40% { opacity: 1 } }
-@keyframes av-tilt { 0%, 100% { transform: rotate(-4deg) } 50% { transform: rotate(4deg) } }
-@keyframes av-in { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
-@keyframes av-nudge { 0%, 100% { transform: translateX(0) } 50% { transform: translateX(-3px) } }
-
-.bot.listening { animation: av-tilt 1.6s var(--bot-ease) infinite }
-.bot .blink { animation: av-blink 4s var(--bot-ease) infinite }
-.bot .look { animation: av-look 2.4s var(--bot-ease) infinite }
-.bot .dot { animation: av-dot 1.2s var(--bot-ease) infinite }
-.bot .dot:nth-child(2) { animation-delay: .2s }
-.bot .dot:nth-child(3) { animation-delay: .4s }
-.bot .ping { animation: av-ping 1.4s var(--bot-ease) infinite }
-.bot .ping.late { animation-delay: .7s }
-/* The mouth is a meter of the real voice level, the user's while listening
-   and Thingy's while speaking. */
-.bot .meter .lv { transform: scaleY(calc(0.25 + var(--lvl, 0) * var(--k))); transition: transform 90ms linear }
-.bot .meter .lv:nth-child(1) { --k: .55 }
-.bot .meter .lv:nth-child(2) { --k: .85 }
-.bot .meter .lv:nth-child(3) { --k: .75 }
-.bot .meter .lv:nth-child(4) { --k: .95 }
-.bot .meter .lv:nth-child(5) { --k: .6 }
-
 /* What Thingy is doing, beside the robot. */
 .achip { display: flex; align-items: center; gap: 6px; max-width: 280px; margin: 0 2px; padding: 6px 9px; border-radius: 8px;
   background: #2a2e33; border: 1px solid #383d43; color: #e9ebee; font-size: 11px; line-height: 14px; white-space: nowrap;

@@ -5,7 +5,7 @@ import { ApprovalFields } from "./approval-items-view.tsx";
 import { Fragment, memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
-import { useAvatar } from "../ui/avatar.tsx";
+import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
@@ -113,7 +113,7 @@ const Reply = memo(function Reply({ html, face }: { html: string; face: boolean 
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
 function ReplyFace() {
-  return <img className="dreplyface" src={`avatars/${useAvatar()}-still.webp`} alt="" aria-hidden="true" draggable={false} />;
+  return <AvatarFace mood="idle" className="dreplyface" still />;
 }
 
 const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLElement, string>();

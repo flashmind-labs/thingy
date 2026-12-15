@@ -22,7 +22,7 @@ html, .wbody { background: transparent; margin: 0; overflow: hidden; user-select
   border-radius: 999px; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1.5px solid color-mix(in srgb, var(--accent) 60%, var(--border));
   box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 45%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--fg); font-family: var(--body); cursor: default }
-.wface { width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--elev); animation: wbob 1.6s ease-in-out infinite }
+.wface { width: 40px; height: 40px; flex: none; animation: wbob 1.6s ease-in-out infinite }
 @keyframes wbob { 50% { transform: translateY(-2px) rotate(-4deg) } }
 .wtext { flex: 1; min-width: 0; display: grid; line-height: 17px }
 .wtext small { font-size: var(--label-size); text-transform: var(--label-case); letter-spacing: var(--label-track); color: var(--accent); font-weight: 600 }
