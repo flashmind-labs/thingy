@@ -1,15 +1,15 @@
 //! Desktop control on macOS: ScreenCaptureKit for screenshots, the
 //! accessibility API for the tree and for pressing elements, and Core
-//! Graphics events for the mouse and keyboard. Acting prefers the paths that
-//! leave the pointer where the user put it: pressing an element (AXPress),
-//! focusing a text field, typing by setting the focused field's selected
-//! text. Any other click is a real click, since Chrome and other web views
-//! drop clicks posted to their process alone, and the pointer goes back
-//! after it.
+//! Graphics events for the mouse and keyboard. The user's pointer never
+//! moves: a click presses the element (AXPress) or focuses a text field,
+//! and otherwise goes as mouse events posted to the app that owns the
+//! window there, carrying that window's number so the app routes them as
+//! if the pointer were over it. Scrolls go the same way. Typing sets the
+//! focused field's text and checks it landed, else types keys.
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
-    hands::{Handled, Hands, Spot},
+    hands::{self, AppWindow, Handled, Hands, Rect, Spot},
     keys,
     overlay::TITLE,
     tables::{self, Frame, Seen, Tables},
@@ -31,8 +31,8 @@ use objc2_core_graphics::{
     CGDataProvider, CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField,
     CGEventFlags, CGEventTapLocation, CGEventType, CGGetDisplaysWithPoint, CGImage,
     CGMainDisplayID, CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
-    CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName,
+    CGScrollEventUnit, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName,
     kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber};
@@ -70,11 +70,21 @@ const MAX_WINDOWS: usize = 60;
 /// How long an app that was just asked for its web content gets to list it.
 const WEB_TREE_WAIT: Duration = Duration::from_millis(250);
 /// How long a press gets to change the screen before it counts as ignored
-/// and a real click follows, and how often the screen is glanced at then.
+/// and a posted click follows, and how often the screen is glanced at then.
 const PRESS_CHECK: Duration = Duration::from_millis(600);
 const GLANCE_EVERY: Duration = Duration::from_millis(50);
 /// Elements of the front window a glance reads.
 const GLANCE_NODES: usize = 300;
+/// How long text set through accessibility gets to show in the field, and
+/// how often it is checked.
+const TYPE_CHECK: Duration = Duration::from_millis(200);
+const TYPE_CHECK_EVERY: Duration = Duration::from_millis(10);
+/// How many parents of what is under a clicked point are tried for one
+/// that presses.
+const PRESS_PARENTS: usize = 4;
+/// Marks the events Thingy posts, so watching the user's input leaves them
+/// out (`kCGEventSourceUserData`).
+pub(crate) const OWN_EVENT: i64 = 0x7468_696e;
 /// The longest an `Act` waits for the screen to change.
 const MAX_SETTLE: Duration = Duration::from_secs(5);
 /// How long a screen read for a spoken message stays good while a glance
@@ -106,7 +116,6 @@ pub(crate) struct Element {
     ax: CFRetained<AXUIElement>,
     /// Its centre in screen points.
     center: Option<CGPoint>,
-    pressable: bool,
     /// How the tree named it, for the reply.
     label: String,
     /// How it looked when read, to tell whether it is still the same.
@@ -290,14 +299,13 @@ impl Session {
         }
 
         let count = count.clamp(1, 3);
+        let left_once = button == MouseButton::Left && count == 1;
 
         if let Target::Element { index } | Target::Ref { index, .. } = target {
             let element = match self.element(target) {
                 Ok(element) => element,
                 Err(reason) => return failed(reason).into(),
             };
-
-            let left_once = button == MouseButton::Left && count == 1;
             let label = element.label.clone();
             let center = element.center;
             let landed_or = |reply: Reply| match center {
@@ -305,26 +313,21 @@ impl Session {
                 None => reply.into(),
             };
             // Some apps answer a press as done and do nothing, such as web
-            // views with their own buttons: when nothing changes, a real
+            // views with their own buttons: when nothing changes, a posted
             // click follows.
             let mut pressed = false;
 
-            if element.pressable && left_once {
-                let before = glance(Some(&element.ax));
-                let press = CFString::from_static_str("AXPress");
-                // SAFETY: the element and the action name are live CF objects.
-                let ok = !is_own(&element.ax)
-                    && unsafe { element.ax.perform_action(&press) } == AXError::Success;
-
-                if ok && changes(before, Some(&element.ax), PRESS_CHECK) {
-                    return landed_or(done(format!("Pressed [{index}] {label}.")));
+            if left_once {
+                match press(&element.ax, 0) {
+                    Pressed::Changed => {
+                        return landed_or(done(format!("Pressed [{index}] {label}.")));
+                    }
+                    Pressed::Focused => {
+                        return landed_or(done(format!("Focused [{index}] {label}.")));
+                    }
+                    Pressed::Unchanged => pressed = true,
+                    Pressed::Refused => {}
                 }
-
-                pressed = ok;
-            }
-
-            if !pressed && left_once && focus_field(&element.ax) {
-                return landed_or(done(format!("Focused [{index}] {label}.")));
             }
 
             let Some(center) = center else {
@@ -335,22 +338,11 @@ impl Session {
                     }
                 };
             };
+            let Some(pid) = element_pid(&element.ax).filter(|pid| !own_pid(*pid)) else {
+                return failed(format!("[{index}] {label} belongs to no app to click.")).into();
+            };
 
-            if covered_by_own(center) {
-                return landed_or(match pressed {
-                    true => done(format!(
-                        "Pressed [{index}] {label}; nothing changed, and Thingy's own window \
-                         covers it, so it was not clicked."
-                    )),
-                    false => failed(format!(
-                        "Thingy's own window covers [{index}] {label}, so it cannot be clicked."
-                    )),
-                });
-            }
-
-            // A real click, not events posted to the app alone: Chrome and
-            // other web views drop clicks that do not come from the system.
-            click_back(center, button, count);
+            post_click(pid, center, button, count);
             let detail = match pressed {
                 true => format!("Pressed [{index}] {label}, nothing changed, so clicked it."),
                 false => format!("Clicked [{index}] {label}."),
@@ -362,13 +354,22 @@ impl Session {
             Ok(point) => point,
             Err(reason) => return failed(reason).into(),
         };
+        let Some((pid, _)) = app_window_at(point) else {
+            return failed("No app's window is at that point.").into();
+        };
 
-        if covered_by_own(point) {
-            return failed("Thingy's own window covers that point, so it cannot be clicked.")
-                .into();
+        // What is under the point, pressed or focused as an element would be.
+        if left_once
+            && let Some(hit) = element_at(pid, point)
+            && let Pressed::Changed | Pressed::Focused = press(&hit, PRESS_PARENTS)
+        {
+            return landed(
+                done(format!("Clicked at {:.0},{:.0} points.", point.x, point.y)),
+                point,
+            );
         }
 
-        click_back(point, button, count);
+        post_click(pid, point, button, count);
         landed(
             done(format!("Clicked at {:.0},{:.0} points.", point.x, point.y)),
             point,
@@ -380,34 +381,35 @@ impl Session {
             return no.into();
         }
 
-        let mut landed_at = None;
-
-        if let Some(target) = at {
-            let point = match self.point(target) {
-                Ok(point) => point,
+        // Where it scrolls: the target, else the middle of the front window.
+        let (point, shown) = match at {
+            Some(target) => match self.point(target) {
+                Ok(point) => (point, true),
                 Err(reason) => return failed(reason).into(),
-            };
-            landed_at = Some(point);
-            post(CGEvent::new_mouse_event(
-                None,
-                CGEventType::MouseMoved,
-                point,
-                CGMouseButton::Left,
-            ));
-        }
+            },
+            None => match front_window_center() {
+                Some(point) => (point, false),
+                None => return failed("No window is in front to scroll.").into(),
+            },
+        };
+        let Some((pid, window)) = app_window_at(point) else {
+            return failed("No app's window is there to scroll.").into();
+        };
         // A positive wheel moves the content down, which is scrolling up.
-        post(CGEvent::new_scroll_wheel_event2(
+        let event = CGEvent::new_scroll_wheel_event2(
             None,
             CGScrollEventUnit::Line,
             2,
             -dy.clamp(-100, 100),
             -dx.clamp(-100, 100),
             0,
-        ));
+        );
+        CGEvent::set_location(event.as_deref(), point);
+        post_to(pid, Some(window), event);
 
-        match landed_at {
-            Some(at) => landed(done("Scrolled."), at),
-            None => done("Scrolled.").into(),
+        match shown {
+            true => landed(done("Scrolled."), point),
+            false => done("Scrolled.").into(),
         }
     }
 
@@ -876,6 +878,11 @@ fn frame(element: &AXUIElement) -> Option<(CGPoint, CGSize)> {
 }
 
 fn pressable(element: &AXUIElement) -> bool {
+    has_action(element, "AXPress")
+}
+
+/// Whether `element` lists the accessibility action `action`.
+fn has_action(element: &AXUIElement, action: &str) -> bool {
     let mut names: *const CFArray = ptr::null();
     // SAFETY: `names` is a valid out pointer; on success it holds a +1 array.
     let error = unsafe { element.copy_action_names(NonNull::from(&mut names)) };
@@ -887,7 +894,7 @@ fn pressable(element: &AXUIElement) -> bool {
     let names = unsafe { names.cast_unchecked::<CFType>() };
     names.iter().any(|name| {
         name.downcast_ref::<CFString>()
-            .is_some_and(|name| name.to_string() == "AXPress")
+            .is_some_and(|name| name.to_string() == action)
     })
 }
 
@@ -939,7 +946,6 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
         frame: frame.map(as_frame),
         handle: Element {
             center,
-            pressable,
             label: format!("{label:?}"),
             seen,
             ax,
@@ -1129,10 +1135,129 @@ fn settle(before: u64, wait: Duration) -> bool {
     }
 }
 
+/// Posts a key event to the app in front, marked as Thingy's own.
 fn post(event: Option<CFRetained<CGEvent>>) {
     crate::voice::hotkey::posting_press();
+    mark(event.as_deref());
     CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
     sleep(EVENT_GAP);
+}
+
+/// Posts a mouse event to process `pid` alone, as if the pointer were over
+/// its window `window`: the system's pointer stays where the user left it.
+/// Without the window's number the app could not tell which window it is
+/// for, and Chrome and other web views would drop it.
+fn post_to(pid: i32, window: Option<i64>, event: Option<CFRetained<CGEvent>>) {
+    let event = event.as_deref();
+
+    if let Some(window) = window {
+        CGEvent::set_integer_value_field(
+            event,
+            CGEventField::MouseEventWindowUnderMousePointer,
+            window,
+        );
+        CGEvent::set_integer_value_field(
+            event,
+            CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+            window,
+        );
+    }
+
+    crate::voice::hotkey::posting_press();
+    mark(event);
+    CGEvent::post_to_pid(pid, event);
+    sleep(EVENT_GAP);
+}
+
+/// Marks `event` as one Thingy posted.
+fn mark(event: Option<&CGEvent>) {
+    CGEvent::set_integer_value_field(event, CGEventField::EventSourceUserData, OWN_EVENT);
+}
+
+/// How pressing an element went.
+enum Pressed {
+    /// It pressed, and the screen changed.
+    Changed,
+    /// It is a text field, now focused.
+    Focused,
+    /// It pressed, and nothing changed.
+    Unchanged,
+    /// Neither it nor its near parents could be pressed or focused.
+    Refused,
+}
+
+/// Presses `element` through accessibility, or the nearest of its first
+/// `parents` parents that presses, or focuses it when it is a text field.
+fn press(element: &AXUIElement, parents: usize) -> Pressed {
+    if is_own(element) {
+        return Pressed::Refused;
+    }
+
+    if focus_field(element) {
+        return Pressed::Focused;
+    }
+
+    let mut node = Some(element.retain());
+
+    for _ in 0..=parents {
+        let Some(each) = node else {
+            break;
+        };
+
+        if pressable(&each) {
+            let before = glance(Some(&each));
+            let action = CFString::from_static_str("AXPress");
+            // SAFETY: the element and the action name are live CF objects.
+            let ok = unsafe { each.perform_action(&action) } == AXError::Success;
+
+            if !ok {
+                return Pressed::Refused;
+            }
+
+            return match changes(before, Some(&each), PRESS_CHECK) {
+                true => Pressed::Changed,
+                false => Pressed::Unchanged,
+            };
+        }
+
+        node = attr(&each, "AXParent").and_then(as_element);
+    }
+
+    Pressed::Refused
+}
+
+/// The deepest element of app `pid` at `point`, in global points.
+fn element_at(pid: i32, point: CGPoint) -> Option<CFRetained<AXUIElement>> {
+    if own_pid(pid) {
+        return None;
+    }
+
+    // SAFETY: making an element for a pid has no preconditions.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: `app` is a live element.
+    unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+    let mut hit: *const AXUIElement = ptr::null();
+    // Points are a few thousand at most, well inside f32.
+    #[allow(clippy::cast_possible_truncation)]
+    // SAFETY: `hit` is a valid out pointer; on success it holds a +1 element.
+    let error = unsafe {
+        app.copy_element_at_position(point.x as f32, point.y as f32, NonNull::from(&mut hit))
+    };
+    let hit = NonNull::new(hit.cast_mut()).filter(|_| error == AXError::Success)?;
+    // SAFETY: the copy returned an owned reference, released on drop.
+    Some(unsafe { CFRetained::from_raw(hit) })
+}
+
+/// A click at `point` posted to app `pid`'s window there: the pointer moves
+/// over it, the button goes down and up `count` times, for that app alone.
+fn post_click(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
+    let window = window_of(pid, point);
+    post_to(
+        pid,
+        window,
+        CGEvent::new_mouse_event(None, CGEventType::MouseMoved, point, CGMouseButton::Left),
+    );
+    each_click(point, button, count, |event| post_to(pid, window, event));
 }
 
 /// Asks `app` to list its web content, and says whether it was asked now.
@@ -1226,14 +1351,59 @@ fn type_through_accessibility(text: &str) -> bool {
         return false;
     }
 
-    if !settable(&focused, "AXSelectedText") {
+    // A field whose text cannot be read back, such as a password field,
+    // is trusted to take it.
+    let before = string_attr(&focused, "AXValue");
+    let Some(before) = before else {
+        return set_text(&focused, "AXSelectedText", text);
+    };
+
+    // As the selection, so it goes in at the caret, then as the whole value.
+    if set_text(&focused, "AXSelectedText", text) && shows(&focused, text, &before) {
+        return true;
+    }
+
+    let now = string_attr(&focused, "AXValue").unwrap_or_default();
+
+    // It went in after all, only late: typing it again would double it.
+    if now != before {
+        return hands::typed(text, &before, &now);
+    }
+
+    let whole = hands::with_typed(&before, text);
+    set_text(&focused, "AXValue", &whole) && shows(&focused, text, &before)
+}
+
+/// Sets `name` on `element` to `text`, when it can be set.
+fn set_text(element: &AXUIElement, name: &str, text: &str) -> bool {
+    if !settable(element, name) {
         return false;
     }
 
-    let name = CFString::from_str("AXSelectedText");
+    let name = CFString::from_str(name);
     let value = CFString::from_str(text);
     // SAFETY: the element, the name and the value are live CF objects.
-    unsafe { focused.set_attribute_value(&name, &value) == AXError::Success }
+    unsafe { element.set_attribute_value(&name, &value) == AXError::Success }
+}
+
+/// Waits up to `TYPE_CHECK` for `field`, which held `before`, to show
+/// `text` typed into it.
+fn shows(field: &AXUIElement, text: &str, before: &str) -> bool {
+    let until = Instant::now() + TYPE_CHECK;
+
+    loop {
+        let now = string_attr(field, "AXValue").unwrap_or_default();
+
+        if hands::typed(text, before, &now) {
+            return true;
+        }
+
+        if Instant::now() >= until {
+            return false;
+        }
+
+        sleep(TYPE_CHECK_EVERY);
+    }
 }
 
 /// Whether `element` is a browser's address bar.
@@ -1257,18 +1427,6 @@ pub(crate) fn pointer() -> Option<(f64, f64)> {
         let at = CGEvent::location(Some(&event));
         (at.x, at.y)
     })
-}
-
-/// A real click at `point`, then the pointer goes back where it was.
-fn click_back(point: CGPoint, button: MouseButton, count: u8) {
-    let was = CGEvent::new(None).map(|event| CGEvent::location(Some(&event)));
-    mouse_click(point, button, count);
-
-    if let Some(was) = was {
-        // Moving it back without a mouse event: the app saw the click at
-        // `point`, and the user finds the pointer where they left it.
-        let _ = CGWarpMouseCursorPosition(was);
-    }
 }
 
 /// The down and up events of a click at `point`, handed to `post` in order.
@@ -1304,16 +1462,6 @@ fn each_click(
     }
 }
 
-fn mouse_click(point: CGPoint, button: MouseButton, count: u8) {
-    post(CGEvent::new_mouse_event(
-        None,
-        CGEventType::MouseMoved,
-        point,
-        CGMouseButton::Left,
-    ));
-    each_click(point, button, count, post);
-}
-
 fn flags(modifiers: &[Modifier]) -> CGEventFlags {
     modifiers
         .iter()
@@ -1333,6 +1481,11 @@ fn key(press: &KeyPress) -> Reply {
     let Some(code) = keys::code(&press.key) else {
         return failed(format!("{:?} is not a key this Mac knows.", press.key));
     };
+
+    if let Some(action) = key_action(press) {
+        return done(format!("Pressed {press} ({action})."));
+    }
+
     let mut flags = flags(&press.modifiers);
 
     if press.key == "+" {
@@ -1346,6 +1499,36 @@ fn key(press: &KeyPress) -> Reply {
     }
 
     done(format!("Pressed {press}."))
+}
+
+/// Return or Escape alone as the focused element's own confirm or cancel,
+/// when it has one: named, when it ran. A browser's address bar gets the
+/// key itself, as only a typed Return opens the page.
+fn key_action(press: &KeyPress) -> Option<&'static str> {
+    let action = match (press.key.as_str(), press.modifiers.is_empty()) {
+        ("return", true) => "AXConfirm",
+        ("escape", true) => "AXCancel",
+        _ => return None,
+    };
+    let front = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier());
+
+    if front.is_some_and(own_pid) {
+        return None;
+    }
+
+    // SAFETY: creates a new owned system-wide element.
+    let system = unsafe { AXUIElement::new_system_wide() };
+    let focused = attr(&system, "AXFocusedUIElement").and_then(as_element)?;
+
+    if is_own(&focused) || address_bar(&focused) || !has_action(&focused, action) {
+        return None;
+    }
+
+    let name = CFString::from_static_str(action);
+    // SAFETY: the element and the action name are live CF objects.
+    (unsafe { focused.perform_action(&name) } == AXError::Success).then_some(action)
 }
 
 fn type_text(text: &str) -> Reply {
@@ -1485,36 +1668,34 @@ fn changes(before: u64, also: Option<&AXUIElement>, wait: Duration) -> bool {
     }
 }
 
-/// Whether one of Thingy's own windows that takes clicks, such as the
-/// strip with Stop or live mode's avatar, is over `point`: a real click
-/// there would land on Thingy.
-fn covered_by_own(point: CGPoint) -> bool {
-    let own = i32::try_from(std::process::id()).unwrap_or(-1);
-    let windows: Vec<Window> = listed_windows(false)
+/// App windows on screen, frontmost first.
+fn app_windows() -> Vec<AppWindow> {
+    on_screen(true)
         .into_iter()
-        .filter(|window| window.pid == own)
-        .collect();
-    let mut display: CGDirectDisplayID = 0;
-    let mut count: u32 = 0;
-    // SAFETY: both out pointers are valid, and room for one display is asked for.
-    let error = unsafe { CGGetDisplaysWithPoint(point, 1, &mut display, &mut count) };
-    let screen = (error == CGError::Success && count > 0).then(|| CGDisplayBounds(display));
-    let screen = screen.map(|b| super::hands::Rect {
-        x: b.origin.x,
-        y: b.origin.y,
-        width: b.size.width,
-        height: b.size.height,
-    });
-    let rects: Vec<super::hands::Rect> = windows
-        .iter()
-        .map(|w| super::hands::Rect {
-            x: f64::from(w.x),
-            y: f64::from(w.y),
-            width: f64::from(w.width),
-            height: f64::from(w.height),
+        .map(|(window, number)| AppWindow {
+            pid: window.pid,
+            number,
+            frame: Rect {
+                x: f64::from(window.x),
+                y: f64::from(window.y),
+                width: f64::from(window.width),
+                height: f64::from(window.height),
+            },
         })
-        .collect();
-    super::hands::covers(&rects, screen, point.x, point.y)
+        .collect()
+}
+
+/// The app at `point` and its window's number: the frontmost app window
+/// there that is not Thingy's.
+fn app_window_at(point: CGPoint) -> Option<(i32, i64)> {
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    hands::window_at(&app_windows(), own, point.x, point.y)
+        .map(|window| (window.pid, window.number))
+}
+
+/// The number of `pid`'s window an event at `point` is for.
+fn window_of(pid: i32, point: CGPoint) -> Option<i64> {
+    hands::window_of(&app_windows(), pid, point.x, point.y)
 }
 
 fn windows() -> Reply {
@@ -1526,6 +1707,14 @@ fn windows() -> Reply {
 /// The windows on screen, frontmost first: only apps' own windows when
 /// `apps_only`, else every layer, menus and panels too.
 fn listed_windows(apps_only: bool) -> Vec<Window> {
+    on_screen(apps_only)
+        .into_iter()
+        .map(|(window, _)| window)
+        .collect()
+}
+
+/// The windows on screen as `listed_windows` has them, with their numbers.
+fn on_screen(apps_only: bool) -> Vec<(Window, i64)> {
     let options =
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
     let Some(list) = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else {
@@ -1544,6 +1733,7 @@ fn listed_windows(apps_only: bool) -> Vec<Window> {
         let name = unsafe { kCGWindowName };
         let pid = unsafe { kCGWindowOwnerPID };
         let bounds = unsafe { kCGWindowBounds };
+        let window_number = unsafe { kCGWindowNumber };
         let number = |key: &CFString| {
             info.get(key)
                 .and_then(|v| v.downcast_ref::<CFNumber>().and_then(CFNumber::as_i64))
@@ -1570,7 +1760,7 @@ fn listed_windows(apps_only: bool) -> Vec<Window> {
                 .and_then(|v| v.downcast_ref::<CFNumber>().and_then(CFNumber::as_f64))
                 .map_or(0, |n| n.round() as i32)
         };
-        windows.push(Window {
+        let listed = Window {
             app: text(owner).unwrap_or_default(),
             title: text(name).unwrap_or_default(),
             pid: number(pid).and_then(|p| i32::try_from(p).ok()).unwrap_or(0),
@@ -1578,7 +1768,8 @@ fn listed_windows(apps_only: bool) -> Vec<Window> {
             y: side("Y"),
             width: side("Width"),
             height: side("Height"),
-        });
+        };
+        windows.push((listed, number(window_number).unwrap_or(0)));
 
         if windows.len() >= MAX_WINDOWS {
             break;

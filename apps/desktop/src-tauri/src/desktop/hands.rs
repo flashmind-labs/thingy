@@ -68,27 +68,65 @@ impl Rect {
     fn holds(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
-
-    fn same(&self, other: &Rect) -> bool {
-        [
-            (self.x, other.x),
-            (self.y, other.y),
-            (self.width, other.width),
-            (self.height, other.height),
-        ]
-        .iter()
-        .all(|(a, b)| (a - b).abs() < 1.0)
-    }
 }
 
-/// Whether one of `own` windows is over the point `x`, `y`, leaving out one
-/// as large as its `screen`: that is the overlay that lets every click
-/// through.
+/// An app window on screen: its owner, its number and its frame.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn covers(own: &[Rect], screen: Option<Rect>, x: f64, y: f64) -> bool {
-    own.iter()
-        .filter(|window| !screen.is_some_and(|screen| window.same(&screen)))
-        .any(|window| window.holds(x, y))
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AppWindow {
+    pub pid: i32,
+    pub number: i64,
+    pub frame: Rect,
+}
+
+/// The frontmost of `windows` (frontmost first) at `x`, `y` that is not
+/// one of this app's (`own`): where a click there is for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn window_at(windows: &[AppWindow], own: i32, x: f64, y: f64) -> Option<AppWindow> {
+    windows
+        .iter()
+        .find(|window| window.pid != own && window.frame.holds(x, y))
+        .copied()
+}
+
+/// The window of `pid` an event at `x`, `y` is for: its frontmost one
+/// there, else its frontmost one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn window_of(windows: &[AppWindow], pid: i32, x: f64, y: f64) -> Option<i64> {
+    let owned = || windows.iter().filter(|window| window.pid == pid);
+    owned()
+        .find(|window| window.frame.holds(x, y))
+        .or_else(|| owned().next())
+        .map(|window| window.number)
+}
+
+/// Whether a field that held `before` and now holds `after` took `text`
+/// typed into it. Editors differ in line breaks and spaces, so those are
+/// compared loosely; when it held `text` already, it must hold it once more.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn typed(text: &str, before: &str, after: &str) -> bool {
+    let loose = |text: &str| {
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\u{a0}', " ")
+    };
+    let (text, before, after) = (loose(text), loose(before), loose(after));
+
+    if text.is_empty() || after == before || !after.contains(&text) {
+        return false;
+    }
+
+    !before.contains(&text) || after.matches(&text).count() > before.matches(&text).count()
+}
+
+/// A field's whole text with `text` typed at its end. An empty web field
+/// may hold a lone line break, which the text replaces.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn with_typed(before: &str, text: &str) -> String {
+    match before {
+        "\n" | "\r\n" if !text.starts_with('\n') => text.to_owned(),
+        _ => format!("{before}{text}"),
+    }
 }
 
 /// The process the assistant reads and acts on: the frontmost app `front`,
