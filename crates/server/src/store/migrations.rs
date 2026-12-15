@@ -442,6 +442,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "approval field items",
         include_str!("../../migrations/0103_approval_field_items.sql"),
     ),
+    (
+        104,
+        "turn thoughts",
+        include_str!("../../migrations/0103_turn_thoughts.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

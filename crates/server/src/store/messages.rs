@@ -6,6 +6,7 @@ use super::{
 };
 use crate::protocol::{
     Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, ToolLabel, TurnInfo,
+    TurnThought,
 };
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
@@ -49,6 +50,8 @@ pub struct TurnRecord {
     /// Every step's reasoning, oldest first.
     pub reasoning: String,
     pub memory_score: Option<f64>,
+    /// The same reasoning in pieces, placed among the turn's messages.
+    pub thoughts: Vec<TurnThought>,
 }
 
 impl TurnRecord {
@@ -61,8 +64,19 @@ impl TurnRecord {
             }),
             reasoning: self.reasoning.clone(),
             memory_score: self.memory_score,
+            thoughts: self.thoughts.clone(),
         }
     }
+}
+
+/// A piece of reasoning among steps to save: it comes right before
+/// `steps[at]`, or at the end of the turn before when `at` is the length of
+/// the steps or that step opens a turn. Before an approval it also counts
+/// as at the end, since the card goes once answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepThought {
+    pub at: usize,
+    pub text: String,
 }
 
 /// One step of a session turn to save.
@@ -280,7 +294,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description";
+    c.description, t.thoughts";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -294,7 +308,15 @@ fn turn_record(row: &PgRow) -> Result<TurnRecord> {
         auto_thinking: thinking.and_then(|level| level.parse().ok()),
         reasoning: row.try_get::<Option<String>, _>(10)?.unwrap_or_default(),
         memory_score: row.try_get(11)?,
+        thoughts: read_thoughts(row.try_get(20)?),
     })
+}
+
+/// The thoughts a `turns.thoughts` value lists; none when it is unreadable.
+fn read_thoughts(value: Option<serde_json::Value>) -> Vec<TurnThought> {
+    value
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
 }
 
 fn stored(row: &PgRow) -> Result<StoredMessage> {
@@ -390,6 +412,15 @@ pub(super) async fn insert_steps(
                 .bind(turn.memory_score)
                 .execute(&mut *tx)
                 .await?;
+                // Set apart: the backfill writes turns before the migration
+                // that adds the column, and never with thoughts.
+                if !turn.thoughts.is_empty() {
+                    sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
+                        .bind(id)
+                        .bind(serde_json::to_value(&turn.thoughts)?)
+                        .execute(&mut *tx)
+                        .await?;
+                }
             }
             StepBody::Tool {
                 call_id,
@@ -478,6 +509,108 @@ pub(super) async fn latest_turn(tx: &mut PgConnection, chat: Uuid) -> Result<Opt
     )
 }
 
+/// Puts `thoughts` of the just saved `steps`, whose ids are `ids`, on their
+/// turns: `carried` for those before the first opener. A thought kept at the
+/// end of a turn that `steps` add to goes before the first step added.
+/// Returns whether `carried` changed.
+pub(super) async fn add_thoughts(
+    tx: &mut PgConnection,
+    steps: &[Step],
+    ids: &[i64],
+    carried: Option<i64>,
+    thoughts: &[StepThought],
+) -> Result<bool> {
+    // The turn each step is in, and the first step each turn gained here.
+    let mut turn = carried;
+    let mut turns = Vec::with_capacity(steps.len());
+    let mut gained: Vec<(i64, i64)> = Vec::new();
+
+    for (step, id) in steps.iter().zip(ids) {
+        if step.body.opens_turn() {
+            turn = Some(*id);
+        } else if let Some(turn) = turn
+            && !matches!(step.body, StepBody::Approval { .. })
+            && !gained.iter().any(|(t, _)| *t == turn)
+        {
+            gained.push((turn, *id));
+        }
+
+        turns.push(turn);
+    }
+
+    let mut placed: Vec<(i64, TurnThought)> = Vec::new();
+
+    for thought in thoughts {
+        let Some(turn) = (match thought.at.checked_sub(1) {
+            Some(last) => turns.get(last).copied().flatten(),
+            None => carried,
+        }) else {
+            continue;
+        };
+        let before = match (steps.get(thought.at), ids.get(thought.at)) {
+            (Some(step), Some(id))
+                if !step.body.opens_turn() && !matches!(step.body, StepBody::Approval { .. }) =>
+            {
+                *id
+            }
+            _ => 0,
+        };
+        placed.push((
+            turn,
+            TurnThought {
+                before,
+                text: thought.text.clone(),
+            },
+        ));
+    }
+
+    let mut changed = false;
+    let mut touched: Vec<i64> = gained.iter().map(|(turn, _)| *turn).collect();
+    touched.extend(placed.iter().map(|(turn, _)| *turn));
+    touched.sort_unstable();
+    touched.dedup();
+
+    for turn in touched {
+        let first = gained.iter().find(|(t, _)| *t == turn).map(|(_, id)| *id);
+        let kept: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT thoughts FROM turns WHERE message_id = $1 FOR UPDATE")
+                .bind(turn)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(kept) = kept else {
+            continue;
+        };
+        let mut list = read_thoughts(Some(kept));
+        let before = list.clone();
+
+        if let Some(first) = first {
+            for thought in list.iter_mut().filter(|thought| thought.before == 0) {
+                thought.before = first;
+            }
+        }
+
+        list.extend(
+            placed
+                .iter()
+                .filter(|(t, _)| *t == turn)
+                .map(|(_, thought)| thought.clone()),
+        );
+
+        if list == before {
+            continue;
+        }
+
+        sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
+            .bind(turn)
+            .bind(serde_json::to_value(&list)?)
+            .execute(&mut *tx)
+            .await?;
+        changed |= Some(turn) == carried;
+    }
+
+    Ok(changed)
+}
+
 /// Deletes `chat`'s pending approval cards and logs them gone.
 pub(super) async fn drop_approvals(tx: &mut PgConnection, chat: Uuid) -> Result<Vec<Bumped>> {
     let gone: Vec<i64> = sqlx::query_scalar(
@@ -518,7 +651,7 @@ impl Store {
     /// What the newest turn of `chat` ran with.
     pub(crate) async fn last_turn(&self, chat: Uuid) -> Result<Option<TurnRecord>> {
         let row = sqlx::query(
-            "SELECT t.model, t.auto_thinking::text, t.reasoning, t.memory_score
+            "SELECT t.model, t.auto_thinking::text, t.reasoning, t.memory_score, t.thoughts
              FROM turns t JOIN messages m ON m.id = t.message_id
              WHERE m.chat_id = $1 ORDER BY m.id DESC LIMIT 1",
         )
@@ -532,6 +665,7 @@ impl Store {
                 auto_thinking: thinking.and_then(|level| level.parse().ok()),
                 reasoning: row.try_get(2)?,
                 memory_score: row.try_get(3)?,
+                thoughts: read_thoughts(row.try_get(4)?),
             })
         })
         .transpose()

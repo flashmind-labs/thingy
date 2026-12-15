@@ -4,7 +4,7 @@ use crate::{
     protocol::{AutoPick, HistoryEntry, HistoryTool},
     routines::cron,
     routines::wake,
-    store::{Step, StepBody, StoredBody, StoredMessage, TurnRecord},
+    store::{Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord},
     tools,
 };
 use chrono::{DateTime, Utc};
@@ -36,6 +36,8 @@ pub struct Steps {
     pub steps: Vec<Step>,
     /// Reasoning before the first opener, carried on to a turn saved earlier.
     pub carried_reasoning: String,
+    /// The reasoning again in pieces, each where the model thought it.
+    pub thoughts: Vec<StepThought>,
 }
 
 /// The steps of `entries` from `since` on; earlier entries only name the tools their calls ran.
@@ -53,6 +55,8 @@ pub fn steps(
     // Where the open turn's record is in `out.steps`.
     let mut opener: Option<usize> = None;
     let mut reasoning = String::new();
+    // Reasoning not yet placed: it goes before the next step.
+    let mut thought = String::new();
 
     for entry in entries {
         if let EntryKind::Assistant {
@@ -72,6 +76,7 @@ pub fn steps(
 
         match &entry.kind {
             EntryKind::User { content, .. } => {
+                place(&mut out, &mut thought);
                 finish(&mut out, opener, &mut reasoning);
                 let turn = turns
                     .get(&sent_at.timestamp_millis())
@@ -106,9 +111,16 @@ pub fn steps(
                     }
 
                     reasoning.push_str(said);
+
+                    if !thought.is_empty() {
+                        thought.push_str("\n\n");
+                    }
+
+                    thought.push_str(said);
                 }
 
                 if !content.is_empty() {
+                    place(&mut out, &mut thought);
                     out.steps.push(Step {
                         sent_at,
                         body: StepBody::Assistant {
@@ -119,7 +131,9 @@ pub fn steps(
             }
             EntryKind::Tool {
                 call_id, output, ..
-            } => out.steps.push(Step {
+            } => {
+                place(&mut out, &mut thought);
+                out.steps.push(Step {
                 sent_at,
                 body: StepBody::Tool {
                     name: names
@@ -132,7 +146,8 @@ pub fn steps(
                     success: !calls.failed.contains(call_id),
                     description: calls.descriptions.get(call_id).cloned().unwrap_or_default(),
                 },
-            }),
+                });
+            }
             EntryKind::Developer { content, .. } => {
                 scheduled = cron::scheduled_label(content).or_else(|| wake::woken_label(content));
             }
@@ -140,8 +155,21 @@ pub fn steps(
         }
     }
 
+    place(&mut out, &mut thought);
     finish(&mut out, opener, &mut reasoning);
     out
+}
+
+/// Places the reasoning gathered so far before the next step.
+fn place(out: &mut Steps, thought: &mut String) {
+    if thought.is_empty() {
+        return;
+    }
+
+    out.thoughts.push(StepThought {
+        at: out.steps.len(),
+        text: cap_tail(&mem::take(thought), MAX_REASONING),
+    });
 }
 
 /// Tools whose results the apps show as what Thingy sent.
@@ -193,6 +221,7 @@ pub fn routine_notice(
             .chain(sent)
             .collect(),
         carried_reasoning: String::new(),
+        thoughts: Vec::new(),
     }
 }
 

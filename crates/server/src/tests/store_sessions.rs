@@ -168,6 +168,7 @@ async fn a_prompt_shows_while_its_run_goes_and_gives_way_to_the_turn() {
         steps: &steps,
         stands_alone: false,
         carried: TurnRecord::default(),
+        thoughts: &[],
     };
     store
         .finish(&alice, &run, Some(finished), RunStatus::Completed)

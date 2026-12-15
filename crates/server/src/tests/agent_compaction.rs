@@ -68,6 +68,7 @@ async fn save_chat(store: &Store, name: &str, chat: &Conversation, tokens: u32) 
         steps: &steps,
         stands_alone: false,
         carried: Default::default(),
+        thoughts: &[],
     };
     User::for_test(store.clone(), "alice")
         .finish(&run, Some(turn), RunStatus::Completed)
@@ -239,6 +240,7 @@ async fn a_run_during_compaction_wins() {
         steps: &steps[steps.len() - 1..],
         stands_alone: false,
         carried: Default::default(),
+        thoughts: &[],
     };
     User::for_test(store.clone(), "alice")
         .finish(&run, Some(turn), RunStatus::Completed)

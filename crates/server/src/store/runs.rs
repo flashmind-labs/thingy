@@ -4,7 +4,10 @@ use super::{
     Store,
     alerts::clear_alert,
     chats::{SessionChat, ensure_session, touch},
-    messages::{Step, TurnRecord, drop_approvals, insert_steps, latest_turn, patch_turn},
+    messages::{
+        Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps, latest_turn,
+        patch_turn,
+    },
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{account::user::UserKey, protocol::Run};
@@ -32,6 +35,8 @@ pub struct FinishedTurn<'a> {
     pub stands_alone: bool,
     /// Added to the carried-on turn: its reasoning and a resumed turn's memory score.
     pub carried: TurnRecord,
+    /// The reasoning in pieces, placed among `steps`.
+    pub thoughts: &'a [StepThought],
 }
 
 /// What `Store::finish` saved of a turn.
@@ -343,12 +348,14 @@ impl Store {
                 .zip(&ids)
                 .find(|(step, _)| step.body.opens_turn())
                 .map(|(_, id)| *id);
+            let thought =
+                add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
             );
 
             if let Some(carried) = carried
-                && turn.carried != TurnRecord::default()
+                && (thought || turn.carried != TurnRecord::default())
             {
                 bumped.extend(patch_turn(&mut tx, chat, carried, &turn.carried).await?);
             }

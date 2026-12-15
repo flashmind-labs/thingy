@@ -453,6 +453,19 @@ ffi_structs! {
         /// The model's reasoning over the whole turn.
         pub reasoning: String,
         pub memory_score: Option<f64>,
+        /// The same reasoning in pieces, each where the model thought it
+        /// among the turn's messages. Empty for a turn saved before the
+        /// server kept them; `reasoning` then has it all.
+        #[serde(default)]
+        pub thoughts: Vec<TurnThought>,
+    }
+
+    /// A piece of a turn's reasoning and where it goes.
+    pub struct TurnThought {
+        /// The id of the turn's message it comes right before, 0 when it
+        /// comes after all of them.
+        pub before: i64,
+        pub text: String,
     }
 }
 

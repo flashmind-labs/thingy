@@ -1019,6 +1019,7 @@ impl App {
             auto_thinking: auto.as_ref().map(|auto| auto.thinking),
             reasoning: String::new(),
             memory_score: if answer.is_none() { memory_score } else { None },
+            thoughts: Vec::new(),
         };
         let mut turns = TurnsByTime::new();
         let calls = steps::CallNotes {
@@ -1048,6 +1049,7 @@ impl App {
         };
         // What grants let through comes first, so the reply after it reads
         // in order.
+        let shift = used.len();
         saved.steps.splice(
             0..0,
             used.into_iter().map(|used| Step {
@@ -1055,6 +1057,10 @@ impl App {
                 body: StepBody::Assistant { content: used.text },
             }),
         );
+
+        for thought in &mut saved.thoughts {
+            thought.at += shift;
+        }
         // A call that only names its records, such as a message ID, says what
         // they are, so the user knows what it acts on.
         if let Some(parked) = &mut parked {
@@ -1113,6 +1119,7 @@ impl App {
                 memory_score: if answer.is_some() { memory_score } else { None },
                 ..TurnRecord::default()
             },
+            thoughts: &saved.thoughts,
         };
         let finished = user.finish(run, Some(turn), status).await?;
         // The pictures stay with the message they came with, so every device

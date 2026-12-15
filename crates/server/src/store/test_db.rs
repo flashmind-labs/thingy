@@ -148,6 +148,7 @@ pub async fn test_turn_with(
                 steps: &steps,
                 stands_alone: false,
                 carried: TurnRecord::default(),
+                thoughts: &[],
             }),
             RunStatus::Completed,
         )

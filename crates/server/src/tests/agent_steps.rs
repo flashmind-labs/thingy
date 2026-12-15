@@ -74,6 +74,7 @@ fn history_attaches_tools_to_the_turn() {
                 auto_thinking: Some(ReasoningLevel::High),
                 reasoning: String::new(),
                 memory_score: Some(0.8),
+                thoughts: Vec::new(),
             },
         )]),
     );
@@ -289,4 +290,60 @@ fn steps_before_the_first_opener_carry_their_reasoning() {
     );
     assert_eq!(out.carried_reasoning, "Approved.");
     assert!(out.steps.iter().all(|step| !step.body.opens_turn()));
+}
+
+#[test]
+fn reasoning_goes_before_the_step_it_led_to() {
+    let call = |id: &str| ToolCall {
+        id: id.into(),
+        name: "search_mail".into(),
+        arguments: json!({}),
+    };
+    let entries = [
+        ConversationEntry::user("Tidy my inbox"),
+        ConversationEntry::assistant_with_tool_calls(
+            "Progress so far.",
+            vec![call("a")],
+            Some("First look.".into()),
+        ),
+        ConversationEntry::tool("a", "ok"),
+        ConversationEntry::assistant_with_tool_calls("", vec![call("b")], Some("Need more.".into())),
+        ConversationEntry::tool("b", "ok"),
+        ConversationEntry::assistant_with_reasoning("Second pass done.", Some("Check again.".into())),
+        ConversationEntry::assistant_with_reasoning("", Some("Cut off.".into())),
+    ];
+    let out = steps(&entries, None, &CallNotes::default(), &HashMap::new());
+
+    let kinds: Vec<&str> = out
+        .steps
+        .iter()
+        .map(|step| match &step.body {
+            StepBody::User { .. } => "user",
+            StepBody::Assistant { .. } => "text",
+            StepBody::Tool { .. } => "tool",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["user", "text", "tool", "tool", "text"]);
+    let placed: Vec<(usize, &str)> = out
+        .thoughts
+        .iter()
+        .map(|thought| (thought.at, thought.text.as_str()))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            (1, "First look."),
+            (3, "Need more."),
+            (4, "Check again."),
+            (5, "Cut off.")
+        ]
+    );
+    let StepBody::User { turn, .. } = &out.steps[0].body else {
+        panic!("the turn has no opener");
+    };
+    assert_eq!(
+        turn.reasoning,
+        "First look.\n\nNeed more.\n\nCheck again.\n\nCut off."
+    );
 }
