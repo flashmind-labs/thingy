@@ -44,6 +44,8 @@ async fn fake(script: Vec<Line>) -> (Url, Arc<Mutex<Seen>>) {
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.expect("accepts");
         let upgrade = record.clone();
+        // The callback's error type is tungstenite's, a whole HTTP response.
+        #[allow(clippy::result_large_err)]
         let mut socket = accept_hdr_async(stream, move |req: &Upgrade, res: Response| {
             let mut seen = upgrade.lock().expect("not poisoned in tests");
             seen.key = req
