@@ -19,6 +19,7 @@
 use super::event::LiveEvent;
 use crate::{
     center,
+    desktop::{STRIP, ScreenOverlay},
     thingy::{
         Thingy,
         state::{AvatarPoint, AvatarSpot},
@@ -294,9 +295,7 @@ pub(super) fn state<R: Runtime>(
     AvatarState {
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
-        docked: app
-            .try_state::<Avatar>()
-            .is_some_and(|a| a.place().docked.is_some()),
+        docked: is_docked(app),
         corner: app
             .try_state::<Avatar>()
             .map(|a| a.place().corner)
@@ -361,6 +360,9 @@ pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     };
     let shown = avatar.is_visible().unwrap_or(false);
     let was = state.place().docked.replace(area);
+    // The pill says what Thingy does on the Mac: the strip at the top of the
+    // screen would sit behind it as a second overlay.
+    strip_shown(app, false);
 
     if was.is_none() {
         tell_docked(app, true);
@@ -388,6 +390,10 @@ pub fn undock<R: Runtime>(app: &AppHandle<R>) {
     }
 
     tell_docked(app, false);
+    let working = app
+        .try_state::<Arc<ScreenOverlay<R>>>()
+        .is_some_and(|overlay| overlay.goal().is_some());
+    strip_shown(app, working);
     let Some(avatar) = app.get_webview_window(LABEL) else {
         return;
     };
@@ -404,6 +410,24 @@ pub fn undock<R: Runtime>(app: &AppHandle<R>) {
         }
         Ok(_) => {}
         Err(e) => log::warn!("taking the avatar back to its spot: {e}"),
+    }
+}
+
+/// Whether the avatar is docked as live mode's pill.
+pub(crate) fn is_docked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Avatar>()
+        .is_some_and(|a| a.place().docked.is_some())
+}
+
+/// Shows or hides the strip that says what the assistant does on the Mac.
+fn strip_shown<R: Runtime>(app: &AppHandle<R>, shown: bool) {
+    let Some(strip) = app.get_webview_window(STRIP) else {
+        return;
+    };
+    let done = if shown { strip.show() } else { strip.hide() };
+
+    if let Err(e) = done {
+        log::debug!("showing or hiding the strip by the avatar: {e}");
     }
 }
 

@@ -84,6 +84,8 @@ test("the pill's one line follows the dialogue: the user's words as they talk, t
   assert.deepEqual(line({ line: "Two meetings." }, sent), { kind: "reply", text: "Two meetings.", streaming: false });
   assert.deepEqual(line({ line: "Two meetings.", partial: "and tomorrow" }, sent), { kind: "hearing", words: "", partial: "and tomorrow" });
   assert.deepEqual(line({ phase: "waiting" }, sent), { kind: "waiting" });
+  // At work on the Mac, the pill says what for: the strip at the top of the screen stays hidden behind it.
+  assert.deepEqual(bubble(panelLines(view({ phase: "thinking" }), sent), null, "Open Safari"), { kind: "step", text: "Open Safari" });
 });
 
 test("a toast stands in for Thingy's line, but not over the user talking", () => {

@@ -25,7 +25,7 @@ pub(crate) use hands::{pointer, run_here};
 pub(crate) use link::DesktopLink;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::make_windows;
-pub(crate) use overlay::{ACCESS_EVENT, ScreenOverlay};
+pub(crate) use overlay::{ACCESS_EVENT, STRIP, ScreenOverlay};
 pub(crate) use session::{Connector, Desktop};
 
 #[cfg(test)]

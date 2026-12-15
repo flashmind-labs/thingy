@@ -134,8 +134,9 @@ export type Bubble =
   | { kind: "toast"; text: string; bad: boolean };
 
 /// What the pill's line says for `lines`: the user's words while they talk, else a toast, else Thingy's reply or
-/// what it is doing, else what was last said, else that it listens.
-export function bubble(lines: PanelLines, toast: PillToast | null): Bubble {
+/// what it is doing (`doing`, its goal on the Mac, when it has no step of its own), else what was last said, else
+/// that it listens.
+export function bubble(lines: PanelLines, toast: PillToast | null, doing: string | null = null): Bubble {
   const { you, thingy } = lines;
   if (you.kind === "hearing") return you;
   if (toast) return { kind: "toast", text: toast.text, bad: toast.bad };
@@ -144,7 +145,9 @@ export function bubble(lines: PanelLines, toast: PillToast | null): Bubble {
     case "waiting": return thingy;
     case "step": return thingy;
     case "reply": return thingy;
-    case "thinking": return you.kind === "said" ? { kind: "said", text: you.text, working: true } : { kind: "step", text: "Thinking" };
+    case "thinking":
+      if (doing) return { kind: "step", text: tail(flat(doing)) };
+      return you.kind === "said" ? { kind: "said", text: you.text, working: true } : { kind: "step", text: "Thinking" };
     case "none": break;
   }
 

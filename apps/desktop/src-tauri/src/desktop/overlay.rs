@@ -108,9 +108,13 @@ impl<R: Runtime> ScreenOverlay<R> {
             return;
         };
 
+        // Docked as live mode's pill, the avatar says what Thingy does: the
+        // strip would sit behind it as a second overlay.
+        let docked = crate::voice::avatar::is_docked(&self.app);
+
         if let Err(e) = place(&self.app, &ring, &strip)
             .and_then(|()| ring.show())
-            .and_then(|()| strip.show())
+            .and_then(|()| if docked { Ok(()) } else { strip.show() })
         {
             log::warn!("showing the overlay: {e}");
         }

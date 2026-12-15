@@ -9,3 +9,5 @@
 - Desktop: a long line in the live pill wraps to three lines and keeps the newest words and the end of the reply in
   sight instead of cutting them off.
 - Desktop: the live pill shows what is said even when Thingy was hidden before live mode started.
+- Desktop (macOS): while Thingy uses the Mac in live mode, the pill says what it is doing instead of a second strip
+  showing behind it.

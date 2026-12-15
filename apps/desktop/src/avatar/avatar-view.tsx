@@ -187,7 +187,7 @@ export function Avatar() {
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
   const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
-  const pill = lines ? { mode: lines.mode, line: bubble(lines, toast) } : null;
+  const pill = lines ? { mode: lines.mode, line: bubble(lines, toast, goal) } : null;
   const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
