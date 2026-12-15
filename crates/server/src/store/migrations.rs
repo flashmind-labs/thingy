@@ -445,7 +445,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     (
         104,
         "turn thoughts",
-        include_str!("../../migrations/0103_turn_thoughts.sql"),
+        include_str!("../../migrations/0104_turn_thoughts.sql"),
     ),
 ];
 
