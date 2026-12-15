@@ -192,17 +192,18 @@ mod engine {
     use objc2::{
         AllocAnyThread,
         rc::Retained,
-        runtime::{Bool, NSObjectProtocol},
+        runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject},
         sel,
     };
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
     use objc2_avf_audio::{
-        AVAudioEngine, AVAudioFile, AVAudioFormat, AVAudioInputNode, AVAudioPCMBuffer,
-        AVAudioPlayerNode, AVAudioPlayerNodeCompletionCallbackType, AVAudioTime,
+        AVAudioEngine, AVAudioEngineConfigurationChangeNotification, AVAudioFile, AVAudioFormat,
+        AVAudioInputNode, AVAudioPCMBuffer, AVAudioPlayerNode,
+        AVAudioPlayerNodeCompletionCallbackType, AVAudioTime,
         AVAudioVoiceProcessingOtherAudioDuckingConfiguration,
         AVAudioVoiceProcessingOtherAudioDuckingLevel,
     };
-    use objc2_foundation::{NSString, NSURL};
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSString, NSURL};
     use std::{
         path::{Path, PathBuf},
         ptr::NonNull,
@@ -212,7 +213,7 @@ mod engine {
             mpsc,
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
     use tokio::sync::{mpsc::Sender, oneshot};
 
@@ -220,6 +221,28 @@ mod engine {
     const TAP_FRAMES: u32 = 4096;
     /// How long Bluetooth headphones get to finish switching modes.
     const DEVICE_SETTLE: Duration = Duration::from_millis(500);
+    /// How long a started microphone gets to send its first sound. A
+    /// Bluetooth headset that was still switching modes can leave the
+    /// engine running and sending nothing; it usually sends within 0.4 s.
+    const FIRST_SOUND: Duration = Duration::from_millis(1200);
+    /// Set once voice processing started and sent no sound, as it can for
+    /// a Bluetooth headset reported as one channel; the microphone then
+    /// goes without it until Thingy quits.
+    static VOICE_PROCESSING_SILENT: AtomicBool = AtomicBool::new(false);
+    /// The least time between two restarts for changed devices, which
+    /// macOS can announce several times for one change.
+    const RESTART_GAP: Duration = Duration::from_secs(1);
+    /// How the microphone is tried: with voice processing, again after the
+    /// devices settle, then without it. Voice processing refuses to start
+    /// when the microphone and the output run at different rates, and
+    /// Bluetooth headphones switch to their call mode as it starts, so the
+    /// first try can read the rate from before the switch. Headphones need
+    /// no echo cancellation, so the last try goes without.
+    const TRIES: [(bool, Duration); 3] = [
+        (true, Duration::ZERO),
+        (true, DEVICE_SETTLE),
+        (false, Duration::ZERO),
+    ];
 
     enum Command {
         Play {
@@ -228,6 +251,16 @@ mod engine {
             done: oneshot::Sender<()>,
         },
         StopPlaying,
+        /// The devices changed under the engine, which stopped it.
+        Restart,
+        /// `Audio` dropped.
+        Stop,
+    }
+
+    /// A running engine and its player.
+    struct Running {
+        engine: Retained<AVAudioEngine>,
+        player: Retained<AVAudioPlayerNode>,
     }
 
     /// The engine, running until dropped.
@@ -247,9 +280,10 @@ mod engine {
 
             let (commands, inbox) = mpsc::channel();
             let (ready, opened) = mpsc::channel();
+            let restart = commands.clone();
             thread::Builder::new()
                 .name("thingy-audio".into())
-                .spawn(move || run(mic, inbox, ready))
+                .spawn(move || run(mic, inbox, restart, ready))
                 .context("starting the audio thread")?;
             opened
                 .recv()
@@ -278,6 +312,14 @@ mod engine {
         pub fn stop_playing(&self) {
             // A stopped thread plays nothing already.
             let _ = self.commands.send(Command::StopPlaying);
+        }
+    }
+
+    impl Drop for Audio {
+        fn drop(&mut self) {
+            // The thread holds a sender of its own for restarts, so it is
+            // told to stop rather than left to see the channel close.
+            let _ = self.commands.send(Command::Stop);
         }
     }
 
@@ -342,46 +384,36 @@ mod engine {
     }
 
     /// The audio thread: builds the engine, then plays what it is asked
-    /// until `Audio` drops.
+    /// until `Audio` drops, starting the engine again when the devices
+    /// change under it.
     fn run(
         mic: Option<Sender<MicChunk>>,
         inbox: mpsc::Receiver<Command>,
+        restart: mpsc::Sender<Command>,
         ready: mpsc::Sender<anyhow::Result<()>>,
     ) {
         let listens = mic.is_some();
-        // Voice processing refuses to start when the microphone and the
-        // output run at different rates. Bluetooth headphones switch to
-        // their call mode when it starts, so the first try can read the
-        // microphone's rate from before the switch; the second sees the
-        // new one. Failing that, headphones need no echo cancellation.
-        let built = match mic {
-            Some(mic) => build(Some(mic.clone()), true)
-                .or_else(|e| {
-                    log::warn!("starting voice processing again: {e:#}");
-                    thread::sleep(DEVICE_SETTLE);
-                    build(Some(mic.clone()), true)
-                })
-                .or_else(|e| {
-                    log::warn!("starting without voice processing: {e:#}");
-                    build(Some(mic), false)
-                }),
-            None => build(None, false),
+        let start = || match &mic {
+            Some(mic) => listen(mic),
+            None => build_player(),
         };
-        let (engine, player) = match built {
-            Ok(built) => {
+        let mut running = match start() {
+            Ok(running) => {
                 log::info!(
                     "audio running, microphone {}",
                     if listens { "on" } else { "off" }
                 );
                 // `open` waits for this, so it is there to hear it.
                 let _ = ready.send(Ok(()));
-                built
+                running
             }
             Err(e) => {
                 let _ = ready.send(Err(e));
                 return;
             }
         };
+        let mut watching = watch(&running.engine, restart.clone());
+        let mut restarted: Option<Instant> = None;
 
         while let Ok(command) = inbox.recv() {
             match command {
@@ -390,17 +422,122 @@ mod engine {
                     started,
                     done,
                 } => {
-                    let played = play(&engine, &player, &path, done);
+                    let played = play(&running.engine, &running.player, &path, done);
                     // Nobody waiting means nobody wants to know.
                     let _ = started.send(played);
                 }
                 // SAFETY: the player belongs to this thread's engine.
-                Command::StopPlaying => unsafe { player.stop() },
+                Command::StopPlaying => unsafe { running.player.stop() },
+                Command::Restart => {
+                    if restarted.is_some_and(|at| at.elapsed() < RESTART_GAP) {
+                        continue;
+                    }
+
+                    log::info!("the audio devices changed; starting the engine again");
+                    unwatch(&watching);
+                    stop(&running, listens);
+                    restarted = Some(Instant::now());
+
+                    match start() {
+                        Ok(again) => {
+                            running = again;
+                            watching = watch(&running.engine, restart.clone());
+                        }
+                        Err(e) => {
+                            // Dropping the microphone's sender tells the
+                            // listener the sound ended.
+                            log::warn!("the audio did not start again: {e:#}");
+                            return;
+                        }
+                    }
+                }
+                Command::Stop => break,
             }
         }
+
+        unwatch(&watching);
+        stop(&running, listens);
+    }
+
+    /// Opens the microphone as `TRIES` says, until one sends sound within
+    /// `FIRST_SOUND`. A microphone that never does fails, so whoever
+    /// listens hears why rather than waiting on silence.
+    fn listen(mic: &Sender<MicChunk>) -> anyhow::Result<Running> {
+        let mut failed = anyhow!("the microphone did not start");
+
+        for (voice_processing, settle) in TRIES {
+            if voice_processing && VOICE_PROCESSING_SILENT.load(Ordering::Relaxed) {
+                continue;
+            }
+
+            thread::sleep(settle);
+            let processing = if voice_processing { "on" } else { "off" };
+
+            match build(mic.clone(), voice_processing) {
+                Ok((running, first)) => {
+                    if first.recv_timeout(FIRST_SOUND).is_ok() {
+                        return Ok(running);
+                    }
+
+                    log::warn!(
+                        "no sound from the microphone within {} ms, voice processing {processing}; starting it again",
+                        FIRST_SOUND.as_millis()
+                    );
+                    stop(&running, true);
+                    failed = anyhow!("the microphone sent no sound");
+
+                    if voice_processing {
+                        log::warn!("the microphone goes without voice processing from now on");
+                        VOICE_PROCESSING_SILENT.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(e) => {
+                    log::warn!(
+                        "the microphone did not start, voice processing {processing}: {e:#}"
+                    );
+                    failed = e;
+                }
+            }
+        }
+
+        Err(failed)
+    }
+
+    /// Stops the player and the engine.
+    fn stop(running: &Running, listens: bool) {
         // SAFETY: the player belongs to this thread's engine.
-        unsafe { player.stop() };
-        tear_down(&engine, listens);
+        unsafe { running.player.stop() };
+        tear_down(&running.engine, listens);
+    }
+
+    /// Asks for `Command::Restart` when `engine`'s devices change, as when
+    /// a headset connects, switches modes or goes.
+    fn watch(
+        engine: &AVAudioEngine,
+        restart: mpsc::Sender<Command>,
+    ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+        let changed = RcBlock::new(move |_: NonNull<NSNotification>| {
+            // A stopped thread has nothing to restart.
+            let _ = restart.send(Command::Restart);
+        });
+        let engine: &AnyObject = engine.as_ref();
+        // SAFETY: the name is a constant AVFoundation defines, the block
+        // only sends on a channel, which any thread may, and `unwatch`
+        // removes the observer before the engine goes.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(AVAudioEngineConfigurationChangeNotification),
+                Some(engine),
+                None,
+                &changed,
+            )
+        }
+    }
+
+    fn unwatch(observer: &ProtocolObject<dyn NSObjectProtocol>) {
+        let observer: &AnyObject = observer.as_ref();
+        // SAFETY: the observer came from `addObserverForName` on this center.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer) };
     }
 
     /// Stops `engine`, and when it `listens` removes its microphone tap
@@ -427,13 +564,12 @@ mod engine {
         }
     }
 
+    /// Starts the engine with the microphone tapped into `mic`, and gives
+    /// it with a receiver that hears when the first sound came.
     fn build(
-        mic: Option<Sender<MicChunk>>,
+        mic: Sender<MicChunk>,
         voice_processing: bool,
-    ) -> anyhow::Result<(Retained<AVAudioEngine>, Retained<AVAudioPlayerNode>)> {
-        let Some(mic) = mic else {
-            return build_player();
-        };
+    ) -> anyhow::Result<(Running, mpsc::Receiver<()>)> {
         // SAFETY: everything below runs on this one thread, on objects it
         // made, with the arguments AVFoundation documents.
         unsafe {
@@ -463,11 +599,14 @@ mod engine {
                 if voice_processing { "on" } else { "off" }
             );
             let heard = AtomicBool::new(false);
+            let (first, first_heard) = mpsc::sync_channel(1);
             let meter = Mutex::new(Meter::default());
             let tap = RcBlock::new(
                 move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                     if !heard.swap(true, Ordering::Relaxed) {
                         log::info!("first sound from the microphone");
+                        // Gone once `listen` stopped waiting.
+                        let _ = first.try_send(());
                     }
                     // SAFETY: AVFoundation passes a live buffer for the length
                     // of the call.
@@ -535,7 +674,7 @@ mod engine {
                 ));
             }
 
-            Ok((engine, player))
+            Ok((Running { engine, player }, first_heard))
         }
     }
 
@@ -561,7 +700,7 @@ mod engine {
 
     /// An engine that only plays, never touching the microphone, so it
     /// needs no permission.
-    fn build_player() -> anyhow::Result<(Retained<AVAudioEngine>, Retained<AVAudioPlayerNode>)> {
+    fn build_player() -> anyhow::Result<Running> {
         // SAFETY: everything below runs on this one thread, on objects it
         // made, with the arguments AVFoundation documents.
         unsafe {
@@ -579,7 +718,7 @@ mod engine {
                 ));
             }
 
-            Ok((engine, player))
+            Ok(Running { engine, player })
         }
     }
 

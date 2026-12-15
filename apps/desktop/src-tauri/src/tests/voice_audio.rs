@@ -76,3 +76,22 @@ fn the_meter_reports_each_second_and_starts_over() {
     );
     assert_eq!(meter.add(&[vec![0.0; 10]], 0, 200), None);
 }
+
+#[test]
+fn one_silent_channel_is_still_sent() {
+    // A headset microphone under voice processing can come as one channel;
+    // its silence still goes on, so the server hears the pause.
+    assert_eq!(loudest(&[vec![0.0; 2048]]), Some(0));
+}
+
+#[test]
+fn the_meter_reports_one_channel() {
+    let mut meter = Meter::default();
+    let line = meter
+        .add(&[vec![0.25; 24_000]], 0, 24_000)
+        .expect("a second went by");
+    assert_eq!(
+        line,
+        "microphone peaks by channel: 0.2500; buffers sent by channel: [1]"
+    );
+}
