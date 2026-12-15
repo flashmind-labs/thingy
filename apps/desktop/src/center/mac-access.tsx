@@ -17,8 +17,11 @@ const ignore = () => {};
 
 /// Listens for permissions the app finds missing, and opens the sheet for them.
 export function mountMacAccess() {
-  void invoke<unknown>("desktop_access").then(list => send({ kind: "needed", missing: readPermissions(list) })).catch(ignore);
-  void listen<unknown>("desktop-access", ({ payload }) => send({ kind: "needed", missing: readPermissions(payload) })).catch(ignore);
+  // The launch's ask may come before the window listens, so the window reads what is missing
+  // once it does, and again whenever it comes to the front.
+  const check = () => void invoke<unknown>("desktop_access").then(list => send({ kind: "needed", missing: readPermissions(list) })).catch(ignore);
+  void listen<unknown>("desktop-access", ({ payload }) => send({ kind: "needed", missing: readPermissions(payload) })).then(check).catch(ignore);
+  window.addEventListener("focus", check);
 }
 
 /// Settings > General's Set up Mac access: the sheet, whatever was dismissed before.

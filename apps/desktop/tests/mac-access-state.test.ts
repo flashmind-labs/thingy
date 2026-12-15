@@ -41,6 +41,7 @@ test("the sheet closes itself once the last permission is on", () => {
   // Opened from Settings with everything on, it stays to show that.
   const shown = step(START, { kind: "open", granted: both });
   assert.equal(step(shown, { kind: "checked", granted: both }), shown);
+  assert.deepEqual(step(shown, { kind: "dismiss" }), { kind: "closed", dismissed: false });
   assert.deepEqual(step(START, { kind: "checked", granted: both }), START);
 });
 

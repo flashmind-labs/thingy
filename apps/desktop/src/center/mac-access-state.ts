@@ -55,7 +55,8 @@ export function step(setup: Setup, event: SetupEvent): Setup {
       if (setup.kind === "closed" || setup.asked.includes(event.permission)) return setup;
       return { ...setup, asked: [...setup.asked, event.permission] };
     case "dismiss":
-      return { kind: "closed", dismissed: true };
+      // Done with everything on is no Not now: a permission turned off later asks again.
+      return { kind: "closed", dismissed: !(setup.kind === "open" && allGranted(setup.granted)) };
   }
 }
 
