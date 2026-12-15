@@ -16,6 +16,7 @@ use super::{
     SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_message, gave_up, keep_stopped,
     languages_line, register_web_tools,
 };
+use crate::app::TurnKind;
 use crate::{
     account::user::User,
     agent::attachments::{self, Handed},
@@ -103,7 +104,12 @@ impl App {
             images: message.images.len(),
             conversation: &conversation,
         };
-        let one_off = message.model.is_some() || message.thinking.is_some();
+        // Spoken turns, and turns resuming one, run on the fast voice model, without Auto.
+        let kind = self
+            .turn_kind(user, chat, message.is_spoken(), answer.is_some())
+            .await;
+        let one_off =
+            message.model.is_some() || message.thinking.is_some() || kind == TurnKind::Voice;
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
@@ -139,7 +145,7 @@ impl App {
             Some(auto) => (auto.model.clone(), auto.thinking),
             // The server picks; `message.model` and `message.thinking` from older apps
             // are ignored.
-            None => (self.model_for(), self.thinking_for()),
+            None => (self.model_for(kind), self.thinking_for(kind)),
         };
 
         if let Some(auto) = &auto {

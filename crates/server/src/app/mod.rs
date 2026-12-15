@@ -153,6 +153,15 @@ struct RunTools {
     transitous: Option<Arc<Transitous>>,
 }
 
+/// What a turn is, for the model it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnKind {
+    /// A typed message, a routine or an event.
+    Chat,
+    /// Said aloud: live mode or voice drive, or a turn resuming one.
+    Voice,
+}
+
 /// Who a connection signed in as.
 pub struct SignedIn {
     pub user: Arc<User>,
@@ -314,16 +323,23 @@ impl App {
         user
     }
 
-    /// The model every turn runs on: the server's default. Users do not pick it, and a
-    /// pick an older app stored or sent is ignored. A choice per kind of turn (a chat,
-    /// a voice reply, a routine) belongs here.
-    pub(crate) fn model_for(&self) -> Model {
-        self.models.default_model().clone()
+    /// The model a turn of `kind` runs on: the server's default for a chat, and the
+    /// `[voice] turn_model` for a voice turn, so spoken replies come fast. Users do not
+    /// pick it, and a pick an older app stored or sent is ignored.
+    pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
+        match kind {
+            TurnKind::Chat => self.models.default_model().clone(),
+            TurnKind::Voice => self.voice.config().turn_model.clone(),
+        }
     }
 
-    /// How long the model reasons on every turn: the config's level, for the same reasons.
-    pub(crate) fn thinking_for(&self) -> ReasoningLevel {
-        self.llm.reasoning
+    /// How long the model reasons on a turn of `kind`: the config's level, or the
+    /// `[voice] turn_thinking` for a voice turn.
+    pub(crate) fn thinking_for(&self, kind: TurnKind) -> ReasoningLevel {
+        match kind {
+            TurnKind::Chat => self.llm.reasoning,
+            TurnKind::Voice => self.voice.config().turn_thinking,
+        }
     }
 
     /// The image describer: the configured vision model, or `own` when it sees images.

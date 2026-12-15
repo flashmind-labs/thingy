@@ -3,7 +3,10 @@
 use super::Reply;
 use crate::{
     api::router::Cx,
-    protocol::{ApiError, Filler, MAX_SAY_CHARS, Say, SpokenTurns, VoiceNote},
+    protocol::{
+        ApiError, CheckUtterance, Filler, MAX_SAY_CHARS, Say, SpokenTurns, UtteranceCheck,
+        VoiceNote,
+    },
     voice::filler,
 };
 
@@ -35,4 +38,15 @@ pub(super) async fn filler(cx: Cx, Filler { step, said, still }: Filler) -> Repl
     cx.app
         .say(&cx.user, &filler::line(&step, &said, still))
         .await
+}
+
+pub(super) async fn check_utterance(
+    cx: Cx,
+    CheckUtterance { text }: CheckUtterance,
+) -> Reply<UtteranceCheck> {
+    if text.len() > MAX_FILLER_INPUT {
+        return Err(ApiError::bad_request("too long"));
+    }
+
+    Ok(cx.app.check_utterance(&text).await)
 }

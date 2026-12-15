@@ -153,6 +153,7 @@ pub fn router() -> Router {
         .call(live::spoken_turns)
         .call(live::say)
         .call(live::filler)
+        .call(live::check_utterance)
         .call(list_grants)
         .call(revoke_grant)
         .call(findings::list_findings)

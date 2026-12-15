@@ -1,6 +1,7 @@
 //! Apps, models, agents and what each app may do.
 
 use super::Reply;
+use crate::app::TurnKind;
 use crate::{
     api::router::Cx, apps::catalog_app, apps::feeds, apps::permissions, memory::profile,
     protocol::*, store::Feed,
@@ -41,9 +42,10 @@ pub(super) async fn get_models(cx: Cx, _: GetModels) -> Reply<Models> {
 
 /// What older apps show: no choices, so they hide their picker, and the server's pick.
 fn picker(cx: &Cx) -> Models {
-    cx.app
-        .models
-        .for_picker(&cx.app.model_for(), cx.app.thinking_for())
+    cx.app.models.for_picker(
+        &cx.app.model_for(TurnKind::Chat),
+        cx.app.thinking_for(TurnKind::Chat),
+    )
 }
 
 /// Accepted and ignored: the server picks the model.

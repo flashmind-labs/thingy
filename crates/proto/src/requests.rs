@@ -1306,6 +1306,11 @@ requests! {
     /// for the words after them that may still change, then one `Done`, or
     /// only `Unavailable` when it has no live transcription. See `Duplex`.
     426 Dictate { sample_rate: u32 } => Stream<Dictation>
+    /// Whether `text`, the words said so far while the user still talks to
+    /// Thingy, is likely addressed to it and already a whole request, so
+    /// voice drive can start the turn before they let go. A server that
+    /// cannot tell answers both false.
+    427 CheckUtterance { text: String } => Call<UtteranceCheck>
 }
 
 #[cfg(test)]

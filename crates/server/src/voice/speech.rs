@@ -5,7 +5,8 @@ use crate::{
     protocol::{MAX_VOICE, Upload, VOICE_TYPES},
 };
 use flashmind::types::{
-    AliasedModel, AudioFormat, LlmProvider, Model, Provider, StreamEvent, SttRequest, TtsRequest,
+    AliasedModel, AudioFormat, LlmProvider, Model, Provider, ReasoningLevel, StreamEvent,
+    SttRequest, TtsRequest,
 };
 use futures::StreamExt;
 use serde::Deserialize;
@@ -80,6 +81,11 @@ pub struct VoiceConfig {
     pub elevenlabs_speech_model: String,
     /// The ElevenLabs voice id it speaks with.
     pub elevenlabs_voice: String,
+    /// The model spoken turns (live mode and voice drive) run on, whatever
+    /// model the user picked, so they answer fast.
+    pub turn_model: Model,
+    /// How long spoken turns think.
+    pub turn_thinking: ReasoningLevel,
 }
 
 impl Default for VoiceConfig {
@@ -94,6 +100,8 @@ impl Default for VoiceConfig {
             elevenlabs_speech_model: "eleven_flash_v2_5".to_owned(),
             // George, one of the voices every ElevenLabs account has.
             elevenlabs_voice: "JBFqnCBsd6RMkjVDRZzb".to_owned(),
+            turn_model: openrouter("deepseek/deepseek-v4.1-flash-1214"),
+            turn_thinking: ReasoningLevel::Low,
         }
     }
 }
@@ -196,6 +204,10 @@ impl Voice {
     pub fn speaking_with(mut self, elevenlabs: Arc<dyn LlmProvider>) -> Self {
         self.speaker = Some(elevenlabs);
         self
+    }
+
+    pub fn config(&self) -> &VoiceConfig {
+        &self.config
     }
 
     /// `text` spoken, as MP3.

@@ -1,7 +1,7 @@
 //! Auto: Jev picks the thinking of each prompt on the server's model, whenever the config
 //! names `auto_models`. A user's own Auto switch from older apps is ignored.
 
-use super::{App, learning::earlier_turns};
+use super::{App, TurnKind, learning::earlier_turns};
 use crate::{
     account::user::User, agent::models::AutoModel, memory::memories::clip, store::TurnRecord,
 };
@@ -39,7 +39,7 @@ impl App {
             return None;
         }
 
-        let model = self.model_for();
+        let model = self.model_for(TurnKind::Chat);
         let own = AutoModel {
             name: model.name().to_owned(),
             model,
@@ -68,6 +68,27 @@ impl App {
         }
     }
 
+    /// What kind of turn this is for its model: a spoken prompt, or a turn
+    /// resuming one that ran on the voice model, is a voice turn, so a voice
+    /// reply ends as fast as it began.
+    pub(super) async fn turn_kind(
+        &self,
+        user: &User,
+        session: Uuid,
+        spoken_prompt: bool,
+        resumed: bool,
+    ) -> TurnKind {
+        let resumed_on = match resumed {
+            true => last_turn(user, session).await.map(|turn| turn.model),
+            false => None,
+        };
+        turn_kind(
+            &self.voice.config().turn_model,
+            spoken_prompt,
+            resumed_on.as_deref(),
+        )
+    }
+
     /// Jev's pick for the turn a resumed session stopped in, so it ends on the same model.
     pub(super) async fn resumed_pick(&self, user: &User, session: Uuid) -> Option<AutoChoice> {
         let turn = last_turn(user, session).await?;
@@ -75,6 +96,18 @@ impl App {
             thinking: turn.auto_thinking?,
             model: self.models.find(&turn.model)?.clone(),
         })
+    }
+}
+
+/// A voice turn for a spoken prompt, or for a turn resuming one that last
+/// ran on the voice model `model`; a chat turn otherwise.
+pub(super) fn turn_kind(model: &Model, spoken_prompt: bool, resumed_on: Option<&str>) -> TurnKind {
+    let resumes_voice = resumed_on.is_some_and(|on| on == model.to_string());
+
+    if spoken_prompt || resumes_voice {
+        TurnKind::Voice
+    } else {
+        TurnKind::Chat
     }
 }
 
@@ -104,3 +137,7 @@ fn state(prompt: &Prompt<'_>) -> String {
 
     state
 }
+
+#[cfg(test)]
+#[path = "../tests/app_auto.rs"]
+mod tests;

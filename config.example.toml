@@ -26,6 +26,8 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # in the [voice] table, scribe_v3_live by default. With the key, ElevenLabs
 # also speaks live replies and voice notes, with `elevenlabs_speech_model`
 # (eleven_flash_v2_5) and `elevenlabs_voice` (a voice id) in [voice].
+# Spoken turns (live mode and voice drive) run on [voice] `turn_model`
+# (openrouter:deepseek/deepseek-v4.1-flash-1214) with `turn_thinking` (low).
 # elevenlabs_key = "YOUR-ELEVENLABS-KEY"
 # mistral_key = "YOUR-MISTRAL-KEY"
 # Optional: enable Composio integration for third-party tools.

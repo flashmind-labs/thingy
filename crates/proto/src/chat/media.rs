@@ -97,6 +97,14 @@ pub const VOICE_TYPES: &[&str] = &[
 ];
 
 ffi_structs! {
+    /// What `CheckUtterance` makes of words said so far: how likely they
+    /// are addressed to Thingy, and how likely they are a whole request
+    /// already, each from 0 to 1.
+    pub struct UtteranceCheck {
+        pub addressed: f64,
+        pub complete: f64,
+    }
+
     /// A notice read out: the words spoken and the audio, an MP3.
     pub struct VoiceNote {
         pub text: String,

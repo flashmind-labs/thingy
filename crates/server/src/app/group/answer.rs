@@ -11,6 +11,7 @@ use super::{
     LEARN_CONTEXT, MAX_RUN, MEMORY_CRITERIA, MEMORY_QUESTION, NEEDS_APPROVAL, SETTLE, call_state,
     learn_text, said,
 };
+use crate::app::TurnKind;
 use crate::{
     account::user::User,
     apps::markdown,
@@ -302,12 +303,12 @@ impl App {
         }
 
         crate::agent::tool_cost::log("group", &registry);
-        let model = self.model_for();
+        let model = self.model_for(TurnKind::Chat);
         let mut llm = self
             .llm
             .with_model(model.clone())
             .with_user(actor.id())
-            .with_reasoning(self.thinking_for());
+            .with_reasoning(self.thinking_for(TurnKind::Chat));
         if let Some(routing) = self.models.routing(&model) {
             llm.provider_preferences = Some(routing.clone());
         }

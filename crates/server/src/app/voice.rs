@@ -3,7 +3,8 @@
 use super::App;
 use crate::{
     account::user::User,
-    protocol::{ApiError, Upload, VoiceNote},
+    agent::decision::Criteria,
+    protocol::{ApiError, Upload, UtteranceCheck, VoiceNote},
     voice::stt::{Session, SttError},
     voice::{self, VoiceError},
 };
@@ -22,7 +23,62 @@ const MAX_LIVE_PER_USER: usize = 2;
 const NOTE_NAME: &str = "voice-note.mp3";
 const NOTE_TYPE: &str = "audio/mpeg";
 
+const ADDRESSED: &str = "addressed";
+const ADDRESSED_QUESTION: &str = "Are these words, said so far, meant for the assistant rather than \
+someone else in the room or the user thinking aloud?";
+const ADDRESSED_CRITERIA: Criteria = Criteria {
+    yes: "A request, question or instruction for the assistant, such as opening an app, finding, \
+clicking, typing or asking about something",
+    no: "Talk to another person, a phone call, reading text aloud, filler words or thinking aloud",
+};
+const COMPLETE: &str = "complete";
+const COMPLETE_QUESTION: &str = "Are these words, said so far while the user is still talking, \
+already a whole request the assistant could start on now, so that what may follow would only add \
+detail?";
+const COMPLETE_CRITERIA: Criteria = Criteria {
+    yes: "A whole request: \"open Safari\", \"what is on my calendar today\", \"click the blue \
+button\", \"reply to Anna that I am late\"",
+    no: "Cut off mid-sentence or missing what it is about: \"open the\", \"send an email to\", \
+\"can you\", \"I want to\", or a request whose next words would likely change it",
+};
+
 impl App {
+    /// How likely the words said so far are addressed to Thingy and a whole
+    /// request already. Both 0 without Jev or when it fails.
+    pub async fn check_utterance(&self, text: &str) -> UtteranceCheck {
+        let unsure = UtteranceCheck {
+            addressed: 0.0,
+            complete: 0.0,
+        };
+        let Some(decision) = self.decision() else {
+            return unsure;
+        };
+
+        if text.trim().is_empty() {
+            return unsure;
+        }
+
+        let state = format!(
+            "The user is talking to Thingy, their voice assistant that can use their Mac, and \
+             has not finished. Words heard so far: {text}"
+        );
+        let questions = [
+            (ADDRESSED, ADDRESSED_QUESTION, &ADDRESSED_CRITERIA),
+            (COMPLETE, COMPLETE_QUESTION, &COMPLETE_CRITERIA),
+        ];
+
+        match decision.probabilities(&state, &questions).await {
+            Ok(answers) => UtteranceCheck {
+                addressed: answers.get(ADDRESSED).copied().unwrap_or(0.0),
+                complete: answers.get(COMPLETE).copied().unwrap_or(0.0),
+            },
+            Err(error) => {
+                log::warn!("checking an utterance failed: {error:#}");
+                unsure
+            }
+        }
+    }
+
     /// `title` and `body` rewritten for listening and spoken.
     pub async fn speak_notice(
         &self,
