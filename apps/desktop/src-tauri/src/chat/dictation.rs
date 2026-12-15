@@ -31,6 +31,7 @@ const FINISH_WAIT: Duration = Duration::from_secs(8);
 pub(crate) const NOT_SET_UP: &str = "Voice is not set up on your assistant yet.";
 const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
+const NO_DICTATION: &str = "Dictation is not available on this computer yet.";
 const NO_MIC: &str = "The microphone did not start. Try again in a moment.";
 const BUSY: &str = "Voice is busy in another window or on another device. Try again in a moment.";
 const BROKE: &str = "Dictation stopped. Your words so far are kept.";
@@ -140,6 +141,10 @@ async fn listen(
         log::warn!("dictation did not open: {e}");
         opening_failed(&e).to_owned()
     })?;
+    if cfg!(not(target_os = "macos")) {
+        return Err(NO_DICTATION.to_owned());
+    }
+
     let (mic, mut sound) = mpsc::channel::<MicChunk>(MIC_CHUNKS);
     // Opening asks macOS for the microphone the first time, and waits. A
     // server with no voice says so meanwhile, and the engine closes as it

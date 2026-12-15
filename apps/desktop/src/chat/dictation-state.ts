@@ -77,7 +77,7 @@ export function promptText({ before, words, partial }: Heard): string {
   const said = words + partial;
   if (!said.trim()) return before;
   const gap = before && !/\s$/.test(before) ? " " : "";
-  return before + gap + said.replace(/^\s+/, before ? "" : "");
+  return before + gap + said.replace(/^\s+/, "");
 }
 
 /// A native event, or `null` for anything else.
