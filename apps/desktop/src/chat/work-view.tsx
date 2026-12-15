@@ -48,8 +48,8 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.error !== null && <div className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></div>}
     {view.stopped && <Stopped value={view.stopped} />}
-    {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} /></div>}
     {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
+    {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} /></div>}
   </div>;
 });
 
