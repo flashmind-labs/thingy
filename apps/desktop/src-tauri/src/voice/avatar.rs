@@ -19,11 +19,15 @@
 //! When live mode ends it glides back to its spot, which docking never
 //! changes.
 //!
-//! A drag let go with speed throws it: the drag stays native, so it follows
+//! On macOS, motion tracks the pointer and coasts on the main run loop.
+//! Without native tracking, a drag let go with speed throws it: the drag stays native, so it follows
 //! the pointer smoothly, and its moves are kept. When the mouse button comes
 //! up the page gets the last of them and flies the robot on, slowing down,
 //! off the edges and onto another screen, until it settles
 //! (`throw-state.ts`), moving the window every frame with `throw_to`.
+
+#[cfg(target_os = "macos")]
+mod motion;
 
 use super::event::LiveEvent;
 use crate::{
@@ -370,6 +374,10 @@ struct Place {
     thrown_at: Option<Instant>,
     /// The press on the robot not let go yet.
     press: Option<Press>,
+    #[cfg(target_os = "macos")]
+    motion_id: u64,
+    native: bool,
+    suppress_click: bool,
 }
 
 impl Avatar {
@@ -381,6 +389,7 @@ impl Avatar {
 /// What the page needs when it loads.
 #[derive(Debug, Clone, Serialize)]
 pub struct AvatarState {
+    pub native: bool,
     pub tucked: bool,
     /// The bar is up, and shows the approval and notice cards itself.
     pub bar: bool,
@@ -403,6 +412,7 @@ pub(super) fn state<R: Runtime>(
     live: Option<LiveEvent>,
 ) -> AvatarState {
     AvatarState {
+        native: app.try_state::<Avatar>().is_some_and(|a| a.place().native),
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
         docked: is_docked(app),
@@ -669,6 +679,11 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
     let Some(avatar) = app.try_state::<Avatar>() else {
         return;
     };
+    // AppKit reports our own moves asynchronously, sometimes several frames late.
+    if avatar.place().native {
+        return;
+    }
+
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
         return;
     };
@@ -893,7 +908,7 @@ pub fn released<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
         moves: place.moves,
         thrown: place.thrown_at,
     };
-    Ok(is_click(press, release, scale))
+    Ok(!place.suppress_click && is_click(press, release, scale))
 }
 
 /// Writes `at` down as the robot's spot.
@@ -1013,6 +1028,8 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     .visible(false)
     .on_menu_event(on_menu)
     .build()?;
+    #[cfg(target_os = "macos")]
+    motion::install(&avatar)?;
     over_full_screen(&avatar);
     Ok(avatar)
 }

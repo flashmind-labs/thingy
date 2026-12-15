@@ -13,7 +13,7 @@ import { Robot } from "../ui/avatar.tsx";
 interface Waiting { session: string; approval: Approval; work: boolean }
 interface Notice { id: number; title: string; snippet: string }
 /// What the page needs when it loads; `live` is live mode's view, which a page made after live mode started missed.
-interface Loaded { tucked: boolean; bar: boolean; docked: boolean; notch: unknown; corner: unknown; goal: string | null; live: unknown }
+interface Loaded { native: boolean; tucked: boolean; bar: boolean; docked: boolean; notch: unknown; corner: unknown; goal: string | null; live: unknown }
 type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string; bad: boolean } | { kind: "soon"; ms: number | null } | { kind: "sent"; text: string } | { kind: "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
 type Decision = "allow" | "always" | "deny" | "session";
 type NoticeAction = "dismiss" | "play" | "open";
@@ -59,6 +59,7 @@ export function Avatar() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const robot = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const nativeDrag = useRef(false);
   const press = useRef<Press>(null);
   const flight = useRef<ThrowAnimation | null>(null);
   /// The native side hearing of the last press, which its release waits for.
@@ -181,6 +182,7 @@ export function Avatar() {
     }));
     void invoke<Loaded | null>("avatar_state").then(state => {
       if (closed || !state) return;
+      nativeDrag.current = state.native === true;
       setTucked(state.tucked); setBar(state.bar); setDocked(state.docked === true); setNotch(readNotch(state.notch)); setCorner(readCorner(state.corner)); setGoal(state.goal);
       if (!live.current) onView(state.live);
     }).catch(ignore);
@@ -232,13 +234,13 @@ export function Avatar() {
     if (docked) return;
     if (!from || !(e.buttons & 1) || Math.hypot(e.screenX - from.x, e.screenY - from.y) < DRAG_FROM) return;
     press.current = null;
-    void invoke("plugin:window|start_dragging", { label: "avatar" }).catch(ignore);
+    if (!nativeDrag.current) void invoke("plugin:window|start_dragging", { label: "avatar" }).catch(ignore);
   };
-  const up = () => {
+  const up = (e: ReactPointerEvent) => {
     if (!press.current) return;
-    const { talk } = press.current;
+    const { talk, x, y } = press.current;
     press.current = null;
-    if (talk) void pressed.current.then(() => invoke("avatar_talk")).catch(ignore);
+    if (talk && Math.hypot(e.screenX - x, e.screenY - y) < DRAG_FROM) void pressed.current.then(() => invoke("avatar_talk")).catch(ignore);
   };
 
   if (shown.shape === "tab") {

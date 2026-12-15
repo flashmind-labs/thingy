@@ -6400,6 +6400,7 @@ dependencies = [
  "block2",
  "chrono",
  "dirs 7.0.0",
+ "dispatch2",
  "image",
  "iroh",
  "log",

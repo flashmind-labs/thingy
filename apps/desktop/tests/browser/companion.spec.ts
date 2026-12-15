@@ -135,3 +135,17 @@ test("the window is fitted to what shows, with the robot in its corner", async (
   await emit(page, view({ phase: "thinking", step: "Filing 3 emails in Mail" }));
   await expect.poll(async () => Number((await fits()).at(-1)?.width)).toBeGreaterThan(72);
 });
+
+test("a drag or a distant release without a move never talks", async ({ page }) => {
+  await openCompanion(page);
+  const robot = page.locator("#robot");
+  const press = { button: 0, buttons: 1, screenX: 10, screenY: 10 };
+  await robot.dispatchEvent("pointerdown", press);
+  await robot.dispatchEvent("pointerup", { screenX: 30, screenY: 10 });
+  await robot.dispatchEvent("pointerdown", press);
+  await robot.dispatchEvent("pointermove", { ...press, screenX: 30 });
+  await robot.dispatchEvent("pointerup", { screenX: 10, screenY: 10 });
+  const commands = await page.evaluate(() => window.__companion.calls.map(c => c.command));
+  expect(commands.filter(command => command === "avatar_warm")).toHaveLength(2);
+  expect(commands).not.toContain("avatar_talk");
+});

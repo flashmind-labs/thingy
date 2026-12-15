@@ -145,6 +145,7 @@ fn live_mode_always_docks_and_a_voice_note_stays_at_its_spot() {
 #[test]
 fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
     let state = AvatarState {
+        native: false,
         tucked: false,
         bar: true,
         docked: true,

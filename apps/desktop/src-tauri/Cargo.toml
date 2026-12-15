@@ -77,6 +77,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # which a local build signed ad hoc cannot load under the hardened runtime.
 tauri-plugin-sparkle-updater = { version = "0.3", optional = true }
 block2 = "0.6"
+dispatch2 = "0.3"
 # Notifications with Allow and Deny, and what a click on one opens. The
 # notification plugin shows them through the same crate but drops actions.
 mac-notification-sys = "0.6"
