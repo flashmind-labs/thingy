@@ -27,7 +27,7 @@ use crate::{
         Composio,
         mcp::{KEEP_ALIVE, McpSlot},
     },
-    memory::memories::CURATE_SWEEP,
+    memory::memories::{CURATE_SWEEP, FILE_SWEEP},
     memory::starters::Cached,
     store::{Account, Feed, Store},
 };
@@ -171,7 +171,8 @@ impl User {
         }
     }
 
-    /// Starts the MCP keep-alive, the hourly feed sync and memory curation.
+    /// Starts the MCP keep-alive, the hourly feed sync and memory filing, and
+    /// memory curation every 12 hours.
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
         let user = self.clone();
         tokio::spawn(async move {
@@ -194,9 +195,9 @@ impl User {
             }
         });
 
-        let (app, user) = (app.clone(), self.clone());
+        let user = self.clone();
         tokio::spawn(async move {
-            let mut ticks = interval(CURATE_SWEEP);
+            let mut ticks = interval(FILE_SWEEP);
 
             while user.tick(&mut ticks).await {
                 match user.file_memories().await {
@@ -204,7 +205,15 @@ impl User {
                     Ok(filed) => log::info!("filed {filed} memories; user={user}"),
                     Err(error) => log::warn!("unable to file memories: {error}; user={user}"),
                 }
+            }
+        });
 
+        let (app, user) = (app.clone(), self.clone());
+        tokio::spawn(async move {
+            let mut ticks = interval(CURATE_SWEEP);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+            while user.tick(&mut ticks).await {
                 user.curate_if_needed(app.generator(user.id())).await;
             }
         });

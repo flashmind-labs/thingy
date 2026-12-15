@@ -524,7 +524,7 @@ impl User {
         if needs.is_empty() {
             return;
         }
-        // Marked even after a failure, so a bad answer does not come back every hour.
+        // Marked even after a failure, so a bad answer does not come back every sweep.
         let rows = match self.memory_rows().await {
             Ok(rows) => rows,
             Err(error) => {

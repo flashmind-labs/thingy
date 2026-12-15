@@ -74,8 +74,12 @@ const MAX_TURN_CHARS: usize = 1500;
 /// Earlier turns the extractor sees to resolve "she" or "that place".
 pub const LEARN_CONTEXT_TURNS: usize = 3;
 const MAX_CONTEXT_CHARS: usize = 600;
-/// How often each user's memories are filed and checked for curation needs.
-pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(60 * 60);
+/// How often each user's memories are filed into categories.
+pub(crate) const FILE_SWEEP: Duration = Duration::from_secs(60 * 60);
+/// How often each user's memories are checked for curation needs.
+pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
+/// How often memories whose days ended are deleted.
+const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// Newest memories one curation pass reads.
 pub(crate) const MAX_CURATED: usize = 200;
 const MAX_CURATE_OPS: usize = 40;
@@ -231,7 +235,7 @@ pub struct Remembered {
 /// Deletes memories of every user whose days ended a while ago, once an hour.
 pub fn start_purge(app: Arc<App>) {
     tokio::spawn(async move {
-        let mut interval = interval(CURATE_SWEEP);
+        let mut interval = interval(PURGE_SWEEP);
 
         loop {
             interval.tick().await;

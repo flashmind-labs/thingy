@@ -16,7 +16,7 @@ const CROWDED_PILE: u32 = 3;
 /// Hits scoring at least `CROWDED_SCORE` in one scope that make a recall crowded.
 const CROWDED_HITS: usize = 5;
 const CROWDED_SCORE: f32 = DUPLICATE;
-/// Most scopes one hourly check curates; the rest wait for the next.
+/// Most scopes one check (`CURATE_SWEEP`) curates; the rest wait for the next.
 pub(crate) const MAX_SCOPES_PER_SWEEP: usize = 3;
 
 /// What the check knows about one scope.
