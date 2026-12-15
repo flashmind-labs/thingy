@@ -1,9 +1,10 @@
 //! Watching the screen in live mode: while live mode is on, the app tells
 //! its server what the screen shows each time it changes, on a stream of
 //! its own (`thingy_proto::desktop::Push`). Accessibility notifications and
-//! a cheap look at the pixels a few times a second say when to look again;
+//! a look at the pixels a few times a second say when to look again;
 //! looks are coalesced to at most one per `PUSH_GAP`, and only a screen
-//! that differs from the last one sent goes out.
+//! that differs from the last one sent goes out. A screen whose pixels
+//! changed carries a picture of them (`Frame`), taken with its elements.
 
 use super::hands;
 use iroh::endpoint::Connection;
@@ -24,8 +25,10 @@ pub(crate) const PUSH_GAP: Duration = Duration::from_millis(250);
 pub(crate) const FRAME_EVERY: Duration = Duration::from_millis(250);
 /// Elements a pushed screen lists, as the planner reads them.
 const MAX_ELEMENTS: u32 = 150;
-/// The side of the grid the pixels are sampled on, and how much a sample
-/// must move to count as a change.
+/// The longer side of a pushed picture, in pixels.
+pub(crate) const FRAME_SIDE: u32 = 1280;
+/// The grid the pixels are sampled on, and how much a sample must move to
+/// count as a change. A coarser grid misses a word typed.
 pub(crate) const GRID: (usize, usize) = (256, 160);
 const PIXEL_STEP: u8 = 6;
 /// The pause before pushing again after a stream failed.
@@ -151,15 +154,27 @@ impl Throttle {
     }
 }
 
-/// Tells a changed frame from the last one that counted: any sample of a
-/// luma grid moving by more than `PIXEL_STEP`. The baseline only moves on
-/// a change, so small changes add up.
-#[derive(Debug, Default)]
+/// Tells a changed frame from the last one that counted: samples of a
+/// luma grid moving by more than `PIXEL_STEP`, over more than a blinking
+/// caret covers. The baseline only moves on a change, so small changes add
+/// up.
+#[derive(Debug)]
 pub(crate) struct FrameGate {
+    /// Samples a row of the grid.
+    width: usize,
     base: Option<Vec<u8>>,
 }
 
+/// A change narrower than this many samples and smaller than `BIG_CHANGE`
+/// is a caret blinking or a character typed, which accessibility reports.
+const NARROW: usize = 3;
+const BIG_CHANGE: usize = 12;
+
 impl FrameGate {
+    pub(crate) fn new(width: usize) -> Self {
+        Self { width, base: None }
+    }
+
     /// Whether `grid` differs from the baseline; the first grid counts as
     /// no change.
     pub(crate) fn changed(&mut self, grid: Vec<u8>) -> bool {
@@ -169,10 +184,23 @@ impl FrameGate {
                 return false;
             }
             Some(base) if base.len() != grid.len() => true,
-            Some(base) => base
-                .iter()
-                .zip(&grid)
-                .any(|(a, b)| a.abs_diff(*b) > PIXEL_STEP),
+            Some(base) => {
+                let moved = base
+                    .iter()
+                    .zip(&grid)
+                    .enumerate()
+                    .filter(|(_, (a, b))| a.abs_diff(**b) > PIXEL_STEP)
+                    .map(|(at, _)| at % self.width.max(1));
+                let (mut count, mut left, mut right) = (0, usize::MAX, 0);
+
+                for column in moved {
+                    count += 1;
+                    left = left.min(column);
+                    right = right.max(column);
+                }
+
+                count >= BIG_CHANGE || (count > 0 && right - left + 1 >= NARROW)
+            }
         };
 
         if changed {
@@ -183,12 +211,25 @@ impl FrameGate {
     }
 }
 
-/// The luma of each pixel of a BGRA image, `width` by `height` with
-/// `row` bytes a row.
-pub(crate) fn luma(bgra: &[u8], width: usize, height: usize, row: usize) -> Vec<u8> {
-    let mut grid = Vec::with_capacity(width * height);
+/// A BGRA image, `width` by `height` with `row` bytes a row, as a luma grid
+/// of `grid` samples: each the mean luma of the pixels in its cell.
+pub(crate) fn sample(
+    bgra: &[u8],
+    width: usize,
+    height: usize,
+    row: usize,
+    grid: (usize, usize),
+) -> Vec<u8> {
+    let (columns, rows) = grid;
+    let mut sums = vec![(0u32, 0u32); columns * rows];
+
+    if width == 0 || height == 0 || columns == 0 || rows == 0 {
+        return vec![0; columns * rows];
+    }
 
     for y in 0..height {
+        let cell_row = y * rows / height;
+
         for x in 0..width {
             let at = y * row + x * 4;
             let luma = match bgra.get(at..at + 4) {
@@ -197,11 +238,15 @@ pub(crate) fn luma(bgra: &[u8], width: usize, height: usize, row: usize) -> Vec<
                 }
                 _ => 0,
             };
-            grid.push(u8::try_from(luma).unwrap_or(u8::MAX));
+            let cell = &mut sums[cell_row * columns + x * columns / width];
+            cell.0 += luma;
+            cell.1 += 1;
         }
     }
 
-    grid
+    sums.into_iter()
+        .map(|(sum, count)| u8::try_from(sum / count.max(1)).unwrap_or(u8::MAX))
+        .collect()
 }
 
 /// What an accessibility notification says changed.

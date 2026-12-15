@@ -273,7 +273,7 @@ fn only_words_that_name_the_scope_allow_it() {
 
 #[tokio::test]
 async fn a_pushed_screen_goes_through_and_an_unknown_cause_reads_as_other() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
+    let (mut a, mut b) = tokio::io::duplex(8192);
     let pushed = Push::Screen(ScreenUpdate {
         seq: 4,
         tree: Tree {
@@ -288,6 +288,18 @@ async fn a_pushed_screen_goes_through_and_an_unknown_cause_reads_as_other() {
         url: Some("https://github.com/".into()),
         loading: true,
         noticed: vec![Noticed::Title, Noticed::Pixels],
+        frame: Some(Frame {
+            seq: 2,
+            jpeg: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 1280,
+            height: 800,
+            display: Display {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 945.0,
+            },
+        }),
     });
 
     write_frame(&mut a, &pushed).await.unwrap();
@@ -328,6 +340,45 @@ fn a_screen_update_from_an_app_that_sends_only_the_tree_reads() {
     assert_eq!(update.focused, None);
     assert!(!update.loading);
     assert!(update.noticed.is_empty());
+    assert_eq!(update.frame, None);
+}
+
+#[test]
+fn a_server_released_before_pictures_reads_an_update_that_carries_one() {
+    #[derive(Debug, serde::Deserialize)]
+    struct Older {
+        seq: u64,
+        tree: Tree,
+        #[serde(default)]
+        noticed: Vec<Noticed>,
+    }
+    let update = ScreenUpdate {
+        seq: 3,
+        tree: Tree {
+            app: "Notes".into(),
+            window: None,
+            text: String::new(),
+            elements: 0,
+            truncated: false,
+            table: Some(TableId(1)),
+        },
+        focused: None,
+        url: None,
+        loading: false,
+        noticed: vec![Noticed::Pixels],
+        frame: Some(Frame {
+            seq: 1,
+            jpeg: vec![1, 2, 3],
+            width: 2,
+            height: 1,
+            display: Display::default(),
+        }),
+    };
+    let bytes = rmp_serde::to_vec_named(&update).unwrap();
+    let older: Older = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(older.seq, 3);
+    assert_eq!(older.tree, update.tree);
+    assert_eq!(older.noticed, vec![Noticed::Pixels]);
 }
 
 #[tokio::test]

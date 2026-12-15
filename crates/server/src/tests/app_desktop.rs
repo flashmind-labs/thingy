@@ -784,6 +784,7 @@ async fn a_mac_in_live_mode_pushes_its_screen_until_it_finishes_the_stream() {
             url: None,
             loading: false,
             noticed: Vec::new(),
+            frame: None,
         })
     };
 

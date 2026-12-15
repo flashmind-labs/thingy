@@ -1,14 +1,15 @@
 //! The watcher behind live mode's screen stream on macOS. It runs on a
 //! thread of its own with that thread's run loop: an accessibility observer
 //! on the app in front says when its windows, focus, titles, values or
-//! layout change or a page finished loading, and the pixels of the front
-//! display, sampled small every `FRAME_EVERY`, catch what accessibility
-//! does not say, such as a page drawing or a canvas. Either way the screen
-//! is read again, coalesced by `Throttle`, and goes out when it differs.
+//! layout change or a page finished loading, and a picture of the front
+//! display every `FRAME_EVERY` catches what accessibility does not say,
+//! such as a page drawing or a canvas. Either way the screen is read
+//! again, coalesced by `Throttle`, and goes out when it differs; a picture
+//! whose pixels changed goes with it.
 
 use super::{
     mac, tree,
-    watch::{self, FRAME_EVERY, FrameGate, PUSH_GAP, Throttle},
+    watch::{self, FRAME_EVERY, FRAME_SIDE, FrameGate, GRID, PUSH_GAP, Throttle},
 };
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::{
@@ -46,7 +47,11 @@ pub(super) fn watch(
         return;
     };
     let mut throttle = Throttle::new(PUSH_GAP);
-    let mut gate = FrameGate::default();
+    let mut gate = FrameGate::new(GRID.0);
+    // The newest picture whose pixels changed and that has not gone out,
+    // and how many went out.
+    let mut changed: Option<mac::Shot> = None;
+    let mut frames = 0;
     let mut observed: Option<Observed> = None;
     let mut last: Option<ScreenUpdate> = None;
     let mut seq = 0;
@@ -68,10 +73,12 @@ pub(super) fn watch(
                 observed = pid.and_then(|pid| Observed::new(pid, &run_loop));
             }
 
-            match mac::frame_grid() {
-                Ok(grid) => {
-                    if gate.changed(grid) {
+            match mac::frame_shot(FRAME_SIDE).and_then(|shot| Ok((shot.grid(GRID)?, shot))) {
+                // The first picture of the stream goes with its first screen.
+                Ok((grid, shot)) => {
+                    if gate.changed(grid) || frames == 0 {
                         throttle.note(Noticed::Pixels);
+                        changed = Some(shot);
                     }
                 }
                 Err(reason) if !told_no_frames => {
@@ -108,17 +115,33 @@ pub(super) fn watch(
         let Some(noticed) = throttle.due(Instant::now()) else {
             continue;
         };
-        let Some(update) = read(max_elements, last.as_ref(), noticed, seq + 1) else {
+        let Some(mut update) = read(max_elements, last.as_ref(), noticed, seq + 1) else {
             continue;
         };
 
-        if !watch::differs(last.as_ref(), &update) {
+        if let Some(shot) = changed.take() {
+            match shot.frame(frames + 1) {
+                Ok(frame) => {
+                    frames += 1;
+                    update.frame = Some(frame);
+                }
+                Err(reason) => log::debug!("encoding a picture of the screen: {reason}"),
+            }
+        }
+
+        if update.frame.is_none() && !watch::differs(last.as_ref(), &update) {
             continue;
         }
 
         seq += 1;
 
-        if !push(update.clone()) {
+        // What went out is kept without its picture, to compare.
+        let pushed = ScreenUpdate {
+            frame: update.frame.take(),
+            ..update.clone()
+        };
+
+        if !push(pushed) {
             break;
         }
 
@@ -126,7 +149,7 @@ pub(super) fn watch(
     }
 
     drop(observed);
-    log::info!("stopped watching the screen after {seq} updates");
+    log::info!("stopped watching the screen after {seq} updates and {frames} pictures");
 }
 
 /// The screen now, on the table of `last` when it lists the same.
@@ -156,6 +179,7 @@ fn read(
         url,
         loading,
         noticed,
+        frame: None,
     })
 }
 

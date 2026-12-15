@@ -609,6 +609,50 @@ pub struct ScreenUpdate {
     /// What made the app look again, for the logs.
     #[serde(default)]
     pub noticed: Vec<Noticed>,
+    /// A picture of the display in front, taken with the elements, when its
+    /// pixels changed since the last update that carried one. `None` from
+    /// apps released before pictures were pushed, and when only the
+    /// elements changed: the last picture still holds.
+    #[serde(default)]
+    pub frame: Option<Frame>,
+}
+
+/// A picture of one display, pushed with a `ScreenUpdate`. Thingy's own
+/// windows are left out of it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    /// Counts the stream's pictures from 1.
+    pub seq: u64,
+    #[serde(with = "serde_bytes")]
+    pub jpeg: Vec<u8>,
+    /// The picture's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The display it shows, in global screen points: the points element
+    /// lines' `@x,y` centres are in.
+    pub display: Display,
+}
+
+/// A display's place and size in global screen points.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Display {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl fmt::Debug for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frame")
+            .field("seq", &self.seq)
+            .field("jpeg", &format_args!("{} bytes", self.jpeg.len()))
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("display", &self.display)
+            .finish()
+    }
 }
 
 /// What told the app the screen may have changed.

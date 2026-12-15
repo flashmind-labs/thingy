@@ -46,29 +46,53 @@ fn at_most_four_looks_a_second_however_much_is_noticed() {
 }
 
 #[test]
-fn a_frame_counts_as_changed_when_a_sample_moves_past_the_step() {
-    let mut gate = FrameGate::default();
-    assert!(!gate.changed(vec![100; 8]));
-    assert!(!gate.changed(vec![104; 8]));
+fn a_frame_counts_as_changed_when_samples_move_past_the_step() {
+    let mut gate = FrameGate::new(4);
+    assert!(!gate.changed(vec![100; 16]));
+    assert!(!gate.changed(vec![104; 16]));
 
     // Small moves add up against the baseline, which only moves on a change.
-    let mut drifted = vec![100; 8];
-    drifted[3] = 107;
+    let mut drifted = vec![100; 16];
+    drifted[4..7].fill(107);
     assert!(gate.changed(drifted.clone()));
     assert!(!gate.changed(drifted));
     assert!(gate.changed(vec![100; 9]));
 }
 
 #[test]
-fn luma_reads_bgra_rows_with_padding() {
-    // Two pixels a row, three bytes of padding: white, black; blue, red.
+fn a_caret_blinking_is_not_a_change() {
+    let mut gate = FrameGate::new(GRID.0);
+    let still = vec![200; GRID.0 * GRID.1];
+    assert!(!gate.changed(still.clone()));
+
+    // A column one or two samples wide, a few rows tall.
+    let mut caret = still.clone();
+    for row in 40..44 {
+        caret[row * GRID.0 + 100] = 0;
+        caret[row * GRID.0 + 101] = 0;
+    }
+    assert!(!gate.changed(caret.clone()));
+    assert!(!gate.changed(still.clone()));
+
+    // A button turning blue three samples wide is.
+    let mut button = still;
+    button[50 * GRID.0 + 10..50 * GRID.0 + 13].fill(90);
+    assert!(gate.changed(button));
+}
+
+#[test]
+fn sampling_averages_each_cell_of_bgra_rows_with_padding() {
+    // Four pixels a row, three bytes of padding: white, white, black, black;
+    // blue, blue, red, red.
     let bgra = [
-        255, 255, 255, 255, 0, 0, 0, 255, 9, 9, 9, //
-        255, 0, 0, 255, 0, 0, 255, 255, 9, 9, 9,
+        255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9, //
+        255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 9, 9, 9,
     ];
-    assert_eq!(luma(&bgra, 2, 2, 11), vec![255, 0, 28, 76]);
+    assert_eq!(sample(&bgra, 4, 2, 19, (2, 2)), vec![255, 0, 28, 76]);
+    // One cell for all: the mean.
+    assert_eq!(sample(&bgra, 4, 2, 19, (1, 1)), vec![89]);
     // A short buffer reads as black rather than failing.
-    assert_eq!(luma(&bgra[..4], 2, 1, 8), vec![255, 0]);
+    assert_eq!(sample(&bgra[..12], 4, 1, 19, (2, 1)), vec![255, 0]);
 }
 
 #[test]
@@ -97,6 +121,7 @@ fn only_a_screen_that_shows_something_else_goes_out() {
         url: None,
         loading: false,
         noticed: vec![Noticed::Pixels],
+        frame: None,
     };
 
     assert!(differs(None, &update(1, None)));

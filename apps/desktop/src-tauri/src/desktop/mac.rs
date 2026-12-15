@@ -25,7 +25,7 @@ use objc2_application_services::{
     kAXTrustedCheckOptionPrompt,
 };
 use objc2_core_foundation::{
-    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize, Type,
 };
 use objc2_core_graphics::{
     CGDataProvider, CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField,
@@ -49,8 +49,8 @@ use std::{
     time::{Duration, Instant},
 };
 use thingy_proto::desktop::{
-    ActTiming, Acted, KeyPress, Modifier, MouseButton, Permission, Permissions, Reply, Request,
-    Screenshot, TableId, Target, Tree, Window,
+    ActTiming, Acted, Display, Frame as Picture, KeyPress, Modifier, MouseButton, Permission,
+    Permissions, Reply, Request, Screenshot, TableId, Target, Tree, Window,
 };
 
 /// How long a screenshot may take.
@@ -594,46 +594,100 @@ fn front_window_center() -> Option<CGPoint> {
 
 /// Display `display_id` as a JPEG of `width` by `height` pixels.
 fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result<Vec<u8>, String> {
-    capture_with(display_id, width, height, is_overlay, jpeg)
+    capture_with(display_id, width, height, is_overlay, true, jpeg)
 }
 
-/// The front display sampled small, as a luma grid for telling frames apart.
-pub(super) fn frame_grid() -> Result<Vec<u8>, String> {
+/// A picture of the front display for live mode's stream, without
+/// Thingy's own windows, such as live mode's animated capsule, and without
+/// the pointer, which is the user's. At most `max_side` pixels on its longer
+/// side.
+pub(super) fn frame_shot(max_side: u32) -> Result<Shot, String> {
     if !CGPreflightScreenCaptureAccess() {
         return Err("Screen Recording is not allowed.".to_owned());
     }
 
-    // Thingy's own windows, such as live mode's animated capsule, are not
-    // the screen changing.
-    let (width, height) = super::watch::GRID;
-    capture_with(front_display(), width, height, is_own_window, luma_grid)
-}
+    let display = front_display();
+    let bounds = CGDisplayBounds(display);
+    let longest = bounds.size.width.max(bounds.size.height);
 
-fn luma_grid(image: &CGImage) -> Result<Vec<u8>, String> {
-    let image = Some(image);
-
-    if CGImage::bits_per_pixel(image) != 32 {
-        return Err("The frame is not 32 bits a pixel.".to_owned());
+    if longest <= 0.0 {
+        return Err("The display has no size.".to_owned());
     }
 
-    let data = CGImage::data_provider(image)
-        .and_then(|provider| CGDataProvider::data(Some(&provider)))
-        .ok_or("The frame has no pixels.")?;
-    Ok(super::watch::luma(
-        &data.to_vec(),
-        CGImage::width(image),
-        CGImage::height(image),
-        CGImage::bytes_per_row(image),
-    ))
+    let factor = (f64::from(max_side) / longest).min(1.0);
+    let (width, height) = (
+        pixels(bounds.size.width * factor),
+        pixels(bounds.size.height * factor),
+    );
+    let image = capture_with(display, width, height, is_own_window, false, |image| {
+        Ok(SentImage(image.retain()))
+    })?;
+    Ok(Shot {
+        image,
+        display: Display {
+            x: bounds.origin.x,
+            y: bounds.origin.y,
+            width: bounds.size.width,
+            height: bounds.size.height,
+        },
+    })
+}
+
+/// A picture `frame_shot` took.
+pub(super) struct Shot {
+    image: SentImage,
+    pub(super) display: Display,
+}
+
+/// A captured image, handed from ScreenCaptureKit's queue to the watcher.
+struct SentImage(CFRetained<CGImage>);
+
+// SAFETY: a CGImage is immutable once made, and Core Graphics allows using
+// one from any thread.
+unsafe impl Send for SentImage {}
+
+impl Shot {
+    /// Its pixels as a luma grid of `grid` samples, for telling pictures apart.
+    pub(super) fn grid(&self, grid: (usize, usize)) -> Result<Vec<u8>, String> {
+        let image = Some(&*self.image.0);
+
+        if CGImage::bits_per_pixel(image) != 32 {
+            return Err("The frame is not 32 bits a pixel.".to_owned());
+        }
+
+        let data = CGImage::data_provider(image)
+            .and_then(|provider| CGDataProvider::data(Some(&provider)))
+            .ok_or("The frame has no pixels.")?;
+        Ok(super::watch::sample(
+            &data.to_vec(),
+            CGImage::width(image),
+            CGImage::height(image),
+            CGImage::bytes_per_row(image),
+            grid,
+        ))
+    }
+
+    /// The picture as a JPEG for the stream, with its size in pixels.
+    pub(super) fn frame(&self, seq: u64) -> Result<Picture, String> {
+        let image = &*self.image.0;
+        Ok(Picture {
+            seq,
+            jpeg: jpeg(image)?,
+            width: u32::try_from(CGImage::width(Some(image))).unwrap_or(u32::MAX),
+            height: u32::try_from(CGImage::height(Some(image))).unwrap_or(u32::MAX),
+            display: self.display,
+        })
+    }
 }
 
 /// Display `display_id` at `width` by `height` pixels without the windows
-/// `exclude` picks, made into a `T` by `make`.
+/// `exclude` picks, with the pointer when `cursor`, made into a `T` by `make`.
 fn capture_with<T: Send + 'static>(
     display_id: CGDirectDisplayID,
     width: usize,
     height: usize,
     exclude: fn(&SCWindow) -> bool,
+    cursor: bool,
     make: fn(&CGImage) -> Result<T, String>,
 ) -> Result<T, String> {
     let (tx, rx) = sync_channel::<Result<T, String>>(1);
@@ -669,7 +723,7 @@ fn capture_with<T: Send + 'static>(
                     let config = SCStreamConfiguration::new();
                     config.setWidth(width);
                     config.setHeight(height);
-                    config.setShowsCursor(true);
+                    config.setShowsCursor(cursor);
                     (filter, config)
                 };
                 let tx = tx.clone();

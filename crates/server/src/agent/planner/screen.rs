@@ -1,12 +1,16 @@
 //! The screen a Mac in live mode pushes as it changes (`desktop::Push`):
-//! the newest one is kept per linked Mac, the planner reads it instead of
-//! asking, and after each action it waits for the push that shows what the
-//! action did, then tells the model what changed, or that nothing did.
+//! the newest one is kept per linked Mac, with the newest picture of it,
+//! the planner reads it instead of asking, and after each action it waits
+//! for the push that shows what the action did, then tells the model what
+//! changed, or that nothing did.
 
-use crate::protocol::desktop::{KeyPress, ScreenUpdate};
+use crate::protocol::desktop::{Frame, KeyPress, ScreenUpdate};
 use std::{
     fmt::Write,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -50,7 +54,18 @@ pub(crate) struct Screens {
 pub(crate) struct Seen {
     /// Its place among every update from this Mac.
     pub version: u64,
+    /// The update, without its picture.
     pub update: ScreenUpdate,
+    /// The newest picture of the screen: the update's own, else the one
+    /// before it, from the same stream. Shared, as every wait clones it.
+    pub frame: Option<Arc<Frame>>,
+}
+
+impl Seen {
+    /// The count of its picture on the stream.
+    fn picture(&self) -> Option<u64> {
+        self.frame.as_ref().map(|frame| frame.seq)
+    }
 }
 
 impl Default for Screens {
@@ -63,10 +78,19 @@ impl Default for Screens {
 }
 
 impl Screens {
-    /// Keeps `update` as the newest.
-    pub(crate) fn push(&self, update: ScreenUpdate) {
+    /// Keeps `update` as the newest, with its picture, or the last one when
+    /// it carries none.
+    pub(crate) fn push(&self, mut update: ScreenUpdate) {
         let version = self.count.fetch_add(1, Ordering::Relaxed) + 1;
-        self.newest.send_replace(Some(Seen { version, update }));
+        let pictured = update.frame.take().map(Arc::new);
+        self.newest.send_modify(|newest| {
+            let frame = pictured.or_else(|| newest.as_ref().and_then(|seen| seen.frame.clone()));
+            *newest = Some(Seen {
+                version,
+                update,
+                frame,
+            });
+        });
     }
 
     /// The Mac stopped pushing: what it pushed last may be stale now.
@@ -86,6 +110,7 @@ impl Screens {
         let mut deadline = started + wait.limit;
         let mut newest = self.newest.subscribe();
         let since = before.map_or(0, |seen| seen.version);
+        let picture = before.and_then(Seen::picture);
         let before = before.map(|seen| &seen.update);
         let mut last: Option<Seen> = None;
         let take = |current: &Option<Seen>, last: &mut Option<Seen>| match current {
@@ -112,7 +137,7 @@ impl Screens {
                 Ok(Ok(())) => {
                     take(&newest.borrow_and_update(), &mut last);
                 }
-                Ok(Err(_)) | Err(_) => return Waited::ended(before, last, started),
+                Ok(Err(_)) | Err(_) => return Waited::ended(before, picture, last, started),
             }
         }
 
@@ -128,7 +153,7 @@ impl Screens {
             }
         }
 
-        Waited::ended(before, last, started)
+        Waited::ended(before, picture, last, started)
     }
 }
 
@@ -169,17 +194,30 @@ pub(crate) enum How {
     Changed,
     /// A page was still loading when the time ran out.
     Loading,
+    /// Only the picture changed: the elements read the same.
+    Pictured,
     /// Nothing changed.
     Nothing,
 }
 
 impl Waited {
-    fn ended(before: Option<&ScreenUpdate>, after: Option<Seen>, started: Instant) -> Self {
+    fn ended(
+        before: Option<&ScreenUpdate>,
+        picture: Option<u64>,
+        after: Option<Seen>,
+        started: Instant,
+    ) -> Self {
         let how = match &after {
             None => How::Nothing,
             Some(seen) if seen.update.loading => How::Loading,
             Some(seen) if navigated(before, &seen.update) => How::Navigated,
-            Some(seen) if before.is_some_and(|before| same(before, &seen.update)) => How::Nothing,
+            Some(seen) if before.is_some_and(|before| same(before, &seen.update)) => {
+                if seen.picture() != picture {
+                    How::Pictured
+                } else {
+                    How::Nothing
+                }
+            }
             Some(_) => How::Changed,
         };
         Self {
@@ -339,6 +377,9 @@ pub(crate) fn feedback(action: Action, before: Option<&Seen>, waited: &Waited) -
     let ms = waited.took.as_millis();
     let before = before.map(|seen| &seen.update);
     let changes = match &waited.after {
+        Some(_) if waited.how == How::Pictured => {
+            vec!["the picture changed, the listed elements did not".to_owned()]
+        }
         Some(after) if waited.how != How::Nothing => changes(before, &after.update),
         _ => Vec::new(),
     };

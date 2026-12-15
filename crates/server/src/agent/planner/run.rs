@@ -12,7 +12,9 @@ use super::{
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
-    protocol::desktop::{ElementRef, KeyPress, MouseButton, Page, Reply, Request, Target, Tree},
+    protocol::desktop::{
+        ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree,
+    },
     tools::mac::{MacTool, PAGE_CHARS},
 };
 use async_trait::async_trait;
@@ -28,7 +30,7 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use std::{
     fmt::Write,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -250,10 +252,8 @@ pub(crate) async fn plan(
         }
     }
 
-    let mut messages = vec![
-        Message::system(PROMPT),
-        Message::user(first_message(ask, &screen)),
-    ];
+    let first = state.with_screen(first_message(ask, &screen));
+    let mut messages = vec![Message::system(PROMPT), first];
 
     for _ in 0..MAX_PASSES {
         // A cancel stops the turn between steps, never inside one, so what
@@ -287,10 +287,7 @@ pub(crate) async fn plan(
             }
         }
 
-        messages.push(match state.picture.take() {
-            Some(picture) => Message::user_with_parts(results, vec![picture]),
-            None => Message::user(results),
-        });
+        messages.push(state.with_screen(results));
     }
 
     state.outcome(End::Failed("too many replies".to_owned()))
@@ -1297,8 +1294,15 @@ impl<'a> State<'a> {
         ran
     }
 
-    /// Takes a picture of the screen for the model's next reply.
+    /// Takes a picture of the screen for the model's next reply. A Mac that
+    /// pushes pictures has one already, which the next reply carries.
     async fn see(&mut self, focus: String) -> Ran {
+        if self.pushed_frame().is_some() {
+            return Ran::Saw(
+                "The newest picture of the screen comes with the next message.".to_owned(),
+            );
+        }
+
         let id = step_id();
         let args = json!({ "looking_for": focus });
         self.shown.show.started(&Started {
@@ -1344,6 +1348,36 @@ impl<'a> State<'a> {
         };
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
+    }
+
+    /// The newest picture the Mac pushed, when the model reads pictures.
+    fn pushed_frame(&self) -> Option<Arc<Frame>> {
+        if !self.sees_images {
+            return None;
+        }
+
+        self.hands.screens()?.newest()?.frame
+    }
+
+    /// A message for the model with the newest picture of the screen, when
+    /// it reads pictures and there is one: the one the Mac pushed last, else
+    /// the one `see` took.
+    fn with_screen(&mut self, text: String) -> Message {
+        let taken = self.picture.take();
+
+        if let Some(frame) = self.pushed_frame() {
+            let text = format!("{text}\n\n{}", caption(&frame));
+            let picture = ContentPart::Image {
+                media_type: "image/jpeg".to_owned(),
+                data: STANDARD.encode(&frame.jpeg),
+            };
+            return Message::user_with_parts(text, vec![picture]);
+        }
+
+        match taken {
+            Some(picture) => Message::user_with_parts(text, vec![picture]),
+            None => Message::user(text),
+        }
     }
 
     /// Why `press` may not run now: see `guard`.
@@ -1991,6 +2025,34 @@ fn line_text(line: &Line) -> String {
         Line::Scroll { dy, .. } => format!("scroll up {}", -dy),
         other => format!("{other:?}"),
     }
+}
+
+/// What the model is told of a picture of the screen: how its pixels map
+/// to the screen points the element list's `@x,y` centres are in.
+fn caption(frame: &Frame) -> String {
+    let display = frame.display;
+    let scale = if display.width > 0.0 {
+        f64::from(frame.width) / display.width
+    } else {
+        1.0
+    };
+    let axis = |name: &str, from: f64| {
+        if from == 0.0 {
+            format!("{name} * {scale:.2}")
+        } else {
+            format!("({name} - {from:.0}) * {scale:.2}")
+        }
+    };
+    format!(
+        "The attached picture shows the screen as it is now: {} by {} pixels of a display of \
+         {:.0} by {:.0} points. An element @x,y is at pixel {}, {}.",
+        frame.width,
+        frame.height,
+        display.width,
+        display.height,
+        axis("x", display.x),
+        axis("y", display.y)
+    )
 }
 
 fn first_line(text: &str) -> &str {

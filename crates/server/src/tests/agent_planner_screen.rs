@@ -22,6 +22,7 @@ fn update(
         url: url.map(Into::into),
         loading: false,
         noticed: Vec::new(),
+        frame: None,
     }
 }
 
@@ -215,6 +216,7 @@ fn return_that_opened_nothing_is_tried_again_then_the_address_is_opened() {
     let before = Seen {
         version: 1,
         update: new_tab(),
+        frame: None,
     };
     let nothing = Waited {
         after: None,
@@ -233,6 +235,7 @@ fn return_that_opened_nothing_is_tried_again_then_the_address_is_opened() {
         after: Some(Seen {
             version: 2,
             update: github(false),
+            frame: None,
         }),
         took: Duration::from_millis(900),
         how: How::Navigated,
@@ -249,6 +252,7 @@ fn return_that_opened_nothing_is_tried_again_then_the_address_is_opened() {
                 Some("chrome://newtab/"),
                 Some("text field \"Address and search bar\" = \"github.com/login\""),
             ),
+            frame: None,
         }),
         took: PAGE_LIMIT,
         how: How::Changed,
@@ -261,11 +265,13 @@ fn the_feedback_says_what_changed() {
     let before = Seen {
         version: 1,
         update: new_tab(),
+        frame: None,
     };
     let waited = Waited {
         after: Some(Seen {
             version: 2,
             update: github(false),
+            frame: None,
         }),
         took: Duration::from_millis(1240),
         how: How::Navigated,
@@ -284,6 +290,7 @@ fn the_feedback_says_what_changed() {
                 focused: Some("text field \"Search\"".into()),
                 ..finder
             },
+            frame: None,
         }),
         took: Duration::from_millis(400),
         how: How::Navigated,
@@ -300,6 +307,7 @@ fn the_feedback_says_when_nothing_changed_and_why_that_may_be() {
     let before = Seen {
         version: 1,
         update: new_tab(),
+        frame: None,
     };
     let nothing = Waited {
         after: None,
@@ -316,10 +324,60 @@ fn the_feedback_says_when_nothing_changed_and_why_that_may_be() {
     let notes = Seen {
         version: 1,
         update: update("Notes", Some("Notes"), None, None),
+        frame: None,
     };
     assert_eq!(
         feedback(Action::Click, Some(&notes), &nothing),
         "nothing on the screen changed within 5000 ms; the click may have missed or the app \
          ignored it; try another element, or look"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_without_a_picture_keeps_the_last_one_and_pixels_alone_are_a_change() {
+    use crate::protocol::desktop::{Display, Frame};
+    let frame = |seq| Frame {
+        seq,
+        jpeg: vec![seq as u8],
+        width: 2,
+        height: 1,
+        display: Display::default(),
+    };
+    let screens = Screens::default();
+    screens.push(ScreenUpdate {
+        frame: Some(frame(1)),
+        ..update("Notes", Some("Notes"), None, None)
+    });
+    screens.push(ScreenUpdate {
+        focused: Some("text field \"Search\"".into()),
+        ..update("Notes", Some("Notes"), None, None)
+    });
+    let before = screens.newest().unwrap();
+    assert_eq!(before.frame.as_ref().map(|frame| frame.seq), Some(1));
+    assert_eq!(before.update.frame, None);
+
+    let waiting = screens.after(Some(&before), wait(1000, Until::Any));
+    let pushing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        screens.push(ScreenUpdate {
+            frame: Some(frame(2)),
+            ..before.update.clone()
+        });
+    };
+    let (waited, ()) = tokio::join!(waiting, pushing);
+    assert_eq!(waited.how, How::Pictured);
+    assert_eq!(
+        feedback(Action::Click, Some(&before), &waited),
+        "after 400 ms the picture changed, the listed elements did not"
+    );
+
+    // The same update again, with the same picture, is no change.
+    let before = screens.newest().unwrap();
+    let waiting = screens.after(Some(&before), wait(500, Until::Any));
+    let pushing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        screens.push(before.update.clone());
+    };
+    let (waited, ()) = tokio::join!(waiting, pushing);
+    assert_eq!(waited.how, How::Nothing);
 }

@@ -54,6 +54,8 @@ struct Model {
     asked: Mutex<Vec<Vec<String>>>,
     /// Per call, per message, whether it held a picture.
     pictures: Mutex<Vec<Vec<bool>>>,
+    /// Per call, the picture its last message held.
+    images: Mutex<Vec<Option<String>>>,
 }
 
 impl Model {
@@ -62,6 +64,7 @@ impl Model {
             replies: Mutex::new(replies.into()),
             asked: Mutex::default(),
             pictures: Mutex::default(),
+            images: Mutex::default(),
         }
     }
 
@@ -85,6 +88,18 @@ impl LlmProvider for Model {
     }
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        self.images.lock().unwrap().push(
+            request
+                .messages
+                .last()
+                .and_then(|message| message.parts.as_ref())
+                .and_then(|parts| {
+                    parts.iter().find_map(|part| match part {
+                        ContentPart::Image { data, .. } => Some(data.clone()),
+                        _ => None,
+                    })
+                }),
+        );
         self.asked.lock().unwrap().push(
             request
                 .messages
@@ -1041,6 +1056,8 @@ async fn a_shortcut_that_changes_nothing_goes_to_the_model() {
 struct Pushing {
     mac: Mac,
     screens: super::screen::Screens,
+    /// What a click shows, pushed once it ran.
+    clicked: Mutex<Option<ScreenUpdate>>,
 }
 
 fn chrome_update(window: &str, url: &str, focused: Option<&str>, table: u64) -> ScreenUpdate {
@@ -1058,6 +1075,7 @@ fn chrome_update(window: &str, url: &str, focused: Option<&str>, table: u64) -> 
         url: Some(url.into()),
         loading: false,
         noticed: Vec::new(),
+        frame: None,
     }
 }
 
@@ -1069,6 +1087,12 @@ impl Hands for Pushing {
         if let Request::Open { target } = request {
             self.screens
                 .push(chrome_update("GitHub", &format!("{target}/"), None, 21));
+        }
+
+        if let Request::Click { .. } = request
+            && let Some(update) = self.clicked.lock().unwrap().take()
+        {
+            self.screens.push(update);
         }
 
         reply
@@ -1172,4 +1196,158 @@ async fn a_click_that_changes_nothing_says_so() {
         output.contains("nothing on the screen changed within 1500 ms; the click may have missed"),
         "{output}"
     );
+}
+
+fn picture(seq: u64, jpeg: Vec<u8>) -> Frame {
+    Frame {
+        seq,
+        jpeg,
+        width: 1280,
+        height: 800,
+        display: crate::protocol::desktop::Display {
+            x: 0.0,
+            y: 0.0,
+            width: 1600.0,
+            height: 1000.0,
+        },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_reply_sees_the_newest_picture_of_the_screen() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click \"Address and search bar\"\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let pushing = Pushing::default();
+    pushing.screens.push(ScreenUpdate {
+        frame: Some(picture(1, vec![1, 1, 1])),
+        ..chrome_update("GitHub", "https://github.com/", None, 20)
+    });
+    // The click only redraws pixels: the list reads the same.
+    *pushing.clicked.lock().unwrap() = Some(ScreenUpdate {
+        frame: Some(picture(2, vec![2, 2, 2])),
+        ..chrome_update("GitHub", "https://github.com/", None, 20)
+    });
+    let screen = Screen::default();
+    let brain = Brain {
+        sees_images: true,
+        ..brain(&model)
+    };
+    let outcome = plan(
+        &brain,
+        &pushing,
+        None,
+        &screen,
+        &Ask {
+            message: "click the bar",
+            earlier: &[],
+            languages: None,
+            screen: None,
+            closed_before: false,
+        },
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    // A picture with the first message, then the newest with the results,
+    // the one before it gone from the history.
+    let images = model.images.lock().unwrap().clone();
+    assert_eq!(
+        images,
+        vec![
+            Some(STANDARD.encode([1, 1, 1])),
+            Some(STANDARD.encode([2, 2, 2]))
+        ]
+    );
+    let sent = model.pictures();
+    assert_eq!(sent[1].iter().filter(|&&picture| picture).count(), 1);
+    let first = &model.asked()[0][1];
+    assert!(
+        first.contains("1280 by 800 pixels of a display of 1600 by 1000 points"),
+        "{first}"
+    );
+    assert!(first.contains("pixel x * 0.80, y * 0.80"), "{first}");
+    // Pixels alone changing is a change, not a missed click.
+    let output = &outcome.steps[0].output;
+    assert!(
+        output.contains("the picture changed, the listed elements did not"),
+        "{output}"
+    );
+    // No screenshot was asked for: the pictures came pushed.
+    assert!(
+        !pushing
+            .mac
+            .asked()
+            .iter()
+            .any(|request| matches!(request, Request::Screenshot { .. }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_cannot_see_gets_only_the_list() {
+    let model = Model::with(vec![Script::Fixed(vec!["done\n"])]);
+    let pushing = Pushing::default();
+    pushing.screens.push(ScreenUpdate {
+        frame: Some(picture(1, vec![1, 1, 1])),
+        ..chrome_update("GitHub", "https://github.com/", None, 20)
+    });
+    let screen = Screen::default();
+    plan(
+        &brain(&model),
+        &pushing,
+        None,
+        &screen,
+        &Ask {
+            message: "what is new",
+            earlier: &[],
+            languages: None,
+            screen: None,
+            closed_before: false,
+        },
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(*model.images.lock().unwrap(), vec![None]);
+    assert!(!model.asked()[0][1].contains("attached picture"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["see \"the posts\"\n"]),
+        Script::Fixed(vec!["done \"Two posts.\"\n"]),
+    ]);
+    let pushing = Pushing::default();
+    pushing.screens.push(ScreenUpdate {
+        frame: Some(picture(1, vec![1, 1, 1])),
+        ..chrome_update("X", "https://x.com/home", None, 20)
+    });
+    let screen = Screen::default();
+    let brain = Brain {
+        sees_images: true,
+        ..brain(&model)
+    };
+    let outcome = plan(
+        &brain,
+        &pushing,
+        None,
+        &screen,
+        &Ask {
+            message: "which posts are there",
+            earlier: &[],
+            languages: None,
+            screen: None,
+            closed_before: false,
+        },
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(pushing.mac.asked().is_empty());
+    assert_eq!(model.images.lock().unwrap().len(), 2);
+    assert!(model.images.lock().unwrap().iter().all(Option::is_some));
 }
