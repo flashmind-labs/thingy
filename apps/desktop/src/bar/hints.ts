@@ -4,7 +4,6 @@ import { forRoutine } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
 import { liveParts, LV } from "./live.ts";
-import { modelChipLabel, renderModel } from "../settings/model.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { waitingQuestion } from "./work.ts";
@@ -18,7 +17,7 @@ import { chatAsk } from "../chat/chat-shell.tsx";
 export type Hint = readonly string[];
 
 export function hintModel(items: readonly Hint[]): HintViewModel {
-  return { items: forPane(items), window: !PANE && S.view === "chat", model: null, link: linkChip(S.server, S.link, S.signedOut) };
+  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut) };
 }
 
 /// The window does not hide and has no live mode, and ⌘K searches there.
@@ -30,8 +29,7 @@ export function forPane(items: readonly Hint[]) {
 }
 export function chatHints() {
   const e = here();
-  const chip = modelChipLabel();
-  const make = (items: readonly Hint[]): HintViewModel => ({ items: forPane(items), window: !PANE && S.view === "chat", model: chip, link: linkChip(S.server, S.link, S.signedOut) });
+  const make = (items: readonly Hint[]): HintViewModel => ({ items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut) });
   const approval = e?.approval, question = !approval && !e?.run && waitingQuestion(S.session);
 
   if (approval || question) {
@@ -55,12 +53,11 @@ export const KNOWS_HOTKEY = "thingy.knowsHotkey";
 export function knowsHotkey() { try { return localStorage.getItem(KNOWS_HOTKEY) === "1"; } catch { return false; } }
 export function learnedHotkey() { try { localStorage.setItem(KNOWS_HOTKEY, "1"); } catch {} }
 /// What a button in the hint row does.
-export type HintAction = "window" | "model" | "link";
+export type HintAction = "window" | "link";
 
 export function runHint(action: HintAction) {
   switch (action) {
     case "window": return openInWindow(S.session);
-    case "model": return renderModel();
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
   }
 }
@@ -72,7 +69,7 @@ export function refreshHints() {
 }
 
 export function currentChatHints(): HintViewModel {
-  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, model: null, link: linkChip(S.server, S.link, S.signedOut) };
+  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut) };
   return chatHints();
 }
 

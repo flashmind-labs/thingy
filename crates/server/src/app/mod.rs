@@ -307,25 +307,16 @@ impl App {
         user
     }
 
-    /// The model `user`'s turns run on.
-    pub(crate) async fn model_for(&self, user: &User) -> Model {
-        let picked = user.model().await.unwrap_or_else(|e| {
-            log::warn!("reading the picked model failed; user={}: {e:#}", user.id());
-            None
-        });
-        self.models.for_user(picked.as_deref()).clone()
+    /// The model every turn runs on: the server's default. Users do not pick it, and a
+    /// pick an older app stored or sent is ignored. A choice per kind of turn (a chat,
+    /// a voice reply, a routine) belongs here.
+    pub(crate) fn model_for(&self) -> Model {
+        self.models.default_model().clone()
     }
 
-    /// How long the model reasons on `user`'s turns: their pick, else the config's.
-    pub(crate) async fn thinking_for(&self, user: &User) -> ReasoningLevel {
-        let picked = user.thinking().await.unwrap_or_else(|e| {
-            log::warn!(
-                "reading the picked thinking failed; user={}: {e:#}",
-                user.id()
-            );
-            None
-        });
-        picked.unwrap_or(self.llm.reasoning)
+    /// How long the model reasons on every turn: the config's level, for the same reasons.
+    pub(crate) fn thinking_for(&self) -> ReasoningLevel {
+        self.llm.reasoning
     }
 
     /// The image describer: the configured vision model, or `own` when it sees images.

@@ -12,8 +12,6 @@ import { learnedHotkey, refreshHints } from "./hints.ts";
 import { refreshSession } from "../chat/history.ts";
 import { drawLink, loginFailed, renderRevoked } from "./link.ts";
 import { openViewer } from "../chat/media.ts";
-import { loadModels } from "../settings/model.ts";
-import { closeRerunMenu } from "../chat/rerun.ts";
 import { forgetHeight } from "./size.ts";
 import { show } from "./views.ts";
 import { copyCode } from "../chat/turnrows.ts";
@@ -39,7 +37,6 @@ listen<LinkState>("link-state", async e => {
     drawLink("linked");
     setTimeout(renderChat, 1800);
   } else if (S.view === "login" && S.link === "linked") {
-    loadModels();
     renderChat();
   } else if (S.link === "revoked") {
     renderRevoked();
@@ -77,7 +74,6 @@ function flash(b: UndoButton, done: string, back: string) {
 // copies its link instead.
 bar.addEventListener("click", e => {
   const t = e.target as HTMLElement;
-  if (!t.closest(".dmenu")) closeRerunMenu();
   // The sanitized markup of replies and cards brings its own copy buttons: a
   // product card's copies its link, a code block's or a quote's its text.
   const link = t.closest<UndoButton>(".dprod-copy[data-copy]");

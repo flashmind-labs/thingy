@@ -4,7 +4,7 @@
 use crate::{
     center::{self, Chat, Shown},
     error::{DesktopError, Result, unknown_op},
-    thingy::{BarEvent, DataImage, FileUpload, Pick, Sent, Service, Turn, chat_id},
+    thingy::{BarEvent, DataImage, FileUpload, Sent, Service, Turn, chat_id},
 };
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
@@ -38,26 +38,22 @@ pub async fn send_prompt(
         &thingy,
         Chat::Session(Some(session_id.to_string())),
     );
-    thingy
-        .post(session_id, sent, Pick::default(), on_event)
-        .await?;
+    thingy.post(session_id, sent, on_event).await?;
     Ok(session_id.to_string())
 }
 
-/// Sends the chat's `index`th prompt again on another model or thinking,
-/// dropping it and the turns after it first: an admin's Rerun. An empty
-/// `pick` is Retry, which anyone may use: the account's own pick.
+/// Sends the chat's `index`th prompt again, dropping it and the turns after
+/// it first: Rerun and Retry. The server picks the model.
 #[tauri::command]
 pub async fn rerun_prompt(
     window: WebviewWindow,
     thingy: Service<'_>,
     session: String,
     index: usize,
-    pick: Pick,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Chat::Session(Some(session.clone())));
-    thingy.rerun(session, index, pick, on_event).await
+    thingy.rerun(session, index, on_event).await
 }
 
 #[tauri::command]

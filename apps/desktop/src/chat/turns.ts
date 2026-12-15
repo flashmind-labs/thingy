@@ -6,7 +6,6 @@ import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
-import { canPickModel, modelName } from "../settings/model.ts";
 import { doneLabel } from "./tools.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
@@ -53,16 +52,6 @@ export function makeTurn(owner: ChatBody, question: string, images?: PicRef[], f
 export function setPrompt(turn: Turn, text: string, html: string) {
   turnState(turn).question = text;
   setView(turn, { prompt: html });
-}
-
-/// The model and thinking a prompt ran on, under it.
-export function ranOn(turn: Turn, model: string, thinking: string) {
-  if (!model) return;
-  const line = canPickModel()
-    ? (thinking ? `${modelName(model)} · ${thinking}` : modelName(model))
-    : thinking;
-  if (!line || viewOf(turn).prompt === null) return;
-  setView(turn, { ranOn: line });
 }
 
 /// What the prompt of `turn` says.

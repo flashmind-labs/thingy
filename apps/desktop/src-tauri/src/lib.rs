@@ -241,12 +241,6 @@ pub fn run() {
             settings::skills::list_skills,
             settings::skills::undo_skill,
             settings::skills::update_skill,
-            settings::models::get_agents,
-            settings::models::get_models,
-            settings::models::set_agents,
-            settings::models::set_auto_model,
-            settings::models::set_model,
-            settings::models::set_thinking,
         ]))
         .build(context)
         .expect("the app failed to start")

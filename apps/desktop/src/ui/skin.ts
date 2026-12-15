@@ -43,7 +43,7 @@ export function skinId(): string {
 
 const DETAIL = "thingy.detail";
 
-/// Whether the windows show everything: shortcuts, models, how long a reply
+/// Whether the windows show everything: shortcuts, how long a reply
 /// took. Off unless the user asked for it, so the app starts simple.
 export function detailed(): boolean {
   try { return localStorage.getItem(DETAIL) === "full"; } catch { return false; }

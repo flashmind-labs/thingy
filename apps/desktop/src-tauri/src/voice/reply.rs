@@ -7,7 +7,7 @@ use super::{
     news::{self, Heard},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{Pick, RunNews, Sent};
+use crate::thingy::{RunNews, Sent};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use thingy_live::{Input, Reading};
@@ -101,9 +101,7 @@ impl Voice {
             };
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = Channel::new(|_| Ok(()));
-            let answer = thingy
-                .post_heard(chat, sent, Pick::default(), quiet, Some(&teller))
-                .await;
+            let answer = thingy.post_heard(chat, sent, quiet, Some(&teller)).await;
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");
                 teller.tell(RunNews::Failed(e.to_string()));

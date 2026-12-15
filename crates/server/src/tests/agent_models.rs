@@ -7,24 +7,8 @@ fn choices() -> ModelChoices {
         name: "GPT-6 Luna".into(),
         input_price: Some(0.1),
         output_price: Some(0.5),
-        sees_images: true,
     });
     models
-}
-
-#[test]
-fn a_pick_no_longer_offered_falls_back_to_the_default() {
-    let models = choices();
-    let gone = Some("openrouter:retired/model");
-    assert_eq!(models.for_user(gone).name(), "z-ai/glm-5.3-flash");
-}
-
-fn picked(model: &Model, auto: bool) -> Picked<'_> {
-    Picked {
-        model,
-        thinking: ReasoningLevel::Low,
-        auto,
-    }
 }
 
 #[test]
@@ -40,11 +24,16 @@ fn auto_takes_only_offered_models_in_choice_order() {
     let auto: Vec<_> = models.auto().iter().map(|a| &a.model).collect();
     assert_eq!(auto, [&flash, &luna]);
     assert_eq!(models.auto()[1].name, "GPT-6 Luna");
+}
 
-    let on = picked(&flash, true);
-    let shown = models.for_picker(&on);
-    assert!(shown.auto && shown.auto_available);
-    let off = models.for_picker(&picked(&flash, false));
-    assert!(!off.auto && off.auto_available);
-    assert!(!choices().for_picker(&on).auto);
+#[test]
+fn older_apps_get_no_choices_and_the_server_pick() {
+    let models = choices();
+    let flash = models.default_model().clone();
+    let shown = models.for_picker(&flash, ReasoningLevel::Low);
+
+    assert!(shown.choices.is_empty());
+    assert_eq!(shown.selected, flash.to_string());
+    assert_eq!(shown.thinking, ReasoningLevel::Low);
+    assert!(!shown.auto_available);
 }

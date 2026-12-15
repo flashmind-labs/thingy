@@ -1,6 +1,6 @@
-//! The models users can pick for their turns; the server default otherwise.
+//! The server's default model, the other models it knows and the ones Auto may pick.
 
-use crate::protocol::{ModelChoice, Models};
+use crate::protocol::Models;
 use flashmind::types::{LlmProvider, Model, ModelInfo, ProviderPreferences, ReasoningLevel};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use std::{collections::HashMap, iter};
@@ -26,7 +26,6 @@ struct Choice {
     name: String,
     input_price: Option<f64>,
     output_price: Option<f64>,
-    sees_images: bool,
 }
 
 #[cfg(test)]
@@ -38,7 +37,6 @@ impl ModelChoices {
             model,
             input_price: None,
             output_price: None,
-            sees_images: false,
         });
         self
     }
@@ -53,7 +51,6 @@ impl ModelChoices {
                 model: default,
                 input_price: None,
                 output_price: None,
-                sees_images: false,
             }],
             routing: HashMap::new(),
             auto: Vec::new(),
@@ -92,7 +89,6 @@ impl ModelChoices {
                 }
                 None => Choice {
                     name: model.name().to_owned(),
-                    sees_images: provider.capabilities(&model).await.images,
                     model,
                     input_price: None,
                     output_price: None,
@@ -179,44 +175,17 @@ impl ModelChoices {
             .find(|model| model.to_string() == id)
     }
 
-    /// The model for a user's pick, or the default when it is no longer offered.
-    pub fn for_user(&self, picked: Option<&str>) -> &Model {
-        picked
-            .and_then(|id| self.find(id))
-            .unwrap_or_else(|| self.default_model())
-    }
-
-    /// What a user sees in the picker, with their settings marked.
-    pub fn for_picker(&self, picked: &Picked) -> Models {
-        let choices = self
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(i, choice)| ModelChoice {
-                id: choice.model.to_string(),
-                name: choice.name.clone(),
-                input_price: choice.input_price,
-                output_price: choice.output_price,
-                sees_images: choice.sees_images,
-                default: i == 0,
-            })
-            .collect();
-        let auto_available = !self.auto.is_empty();
+    /// What older apps' pickers read: no choices, which hides the picker, and the
+    /// server's model and thinking.
+    pub fn for_picker(&self, model: &Model, thinking: ReasoningLevel) -> Models {
         Models {
-            choices,
-            selected: picked.model.to_string(),
-            thinking: picked.thinking,
-            auto: auto_available && picked.auto,
-            auto_available,
+            choices: Vec::new(),
+            selected: model.to_string(),
+            thinking,
+            auto: !self.auto.is_empty(),
+            auto_available: false,
         }
     }
-}
-
-/// A user's own model settings.
-pub struct Picked<'a> {
-    pub model: &'a Model,
-    pub thinking: ReasoningLevel,
-    pub auto: bool,
 }
 
 impl Choice {
@@ -228,7 +197,6 @@ impl Choice {
                 .map_or_else(|| model.name().to_owned(), short_name),
             input_price: per_million(info.pricing.prompt),
             output_price: per_million(info.pricing.completion),
-            sees_images: info.capabilities.images,
             model,
         }
     }

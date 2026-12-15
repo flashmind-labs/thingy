@@ -1,4 +1,5 @@
-//! Auto: Jev picks the thinking of a user's prompts on their chosen model; on unless turned off.
+//! Auto: Jev picks the thinking of each prompt on the server's model, whenever the config
+//! names `auto_models`. A user's own Auto switch from older apps is ignored.
 
 use super::{App, learning::earlier_turns};
 use crate::{
@@ -30,23 +31,15 @@ pub(super) struct Prompt<'a> {
 }
 
 impl App {
-    /// Whether the user has Auto on, so Jev picks their thinking.
-    async fn auto_on(&self, user: &User) -> bool {
-        user.auto_model().await.unwrap_or_else(|error| {
-            log::warn!("reading auto failed; user={}: {error:#}", user.id());
-            false
-        })
-    }
-
-    /// Jev's thinking pick for `prompt`; `None` when Auto is off or Jev fails.
+    /// Jev's thinking pick for `prompt`; `None` when Auto is unavailable or Jev fails.
     pub(super) async fn auto_pick(&self, user: &User, prompt: &Prompt<'_>) -> Option<AutoChoice> {
         let decision = self.decision()?;
 
-        if self.models.auto().is_empty() || !self.auto_on(user).await {
+        if self.models.auto().is_empty() {
             return None;
         }
 
-        let model = self.model_for(user).await;
+        let model = self.model_for();
         let own = AutoModel {
             name: model.name().to_owned(),
             model,

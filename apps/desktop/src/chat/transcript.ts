@@ -29,8 +29,6 @@ export interface WorkLive { thinking: boolean; start: number | null }
 /// What the turn did before its answer, with its toggles. `key` names the box.
 export interface WorkView { key: string; heading: TurnHeading | null; thought: WorkThought | null; steps: WorkStep[]; live: WorkLive | null; toggleThought(open: boolean): void; toggleSteps(): void; touched(): void }
 export type Source = WebSource & { site: string };
-export interface RerunChoice { id: string; name: string; detail: string; used: boolean }
-export interface RerunView { choices: RerunChoice[]; levels: { id: string; label: string }[]; run(model: string, thinking: string | null): void }
 export interface ReplyActions { copy: boolean; rerun: (() => void) | null; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; grant: boolean; answer: (decision: Decision) => void }
 export interface Replies { list: readonly string[]; send(text: string): void }
@@ -54,12 +52,8 @@ export interface TurnView {
   system: string | null;
   /// The prompt, as HTML.
   prompt: string | null;
-  /// The model and thinking the prompt ran on.
-  ranOn: string | null;
   pictures: readonly PicRef[] | null;
   files: readonly AskFile[] | null;
-  /// The model a rerun asked for.
-  rerunOf: string | null;
   work: WorkView | null;
 
   /// The answer, as sanitized HTML.
@@ -72,7 +66,6 @@ export interface TurnView {
   error: string | null;
   stopped: StoppedView | null;
   actions: ReplyActions | null;
-  menu: RerunView | null;
   /// Follow-ups under the reply; picking one sends it.
   replies: Replies | null;
 }
@@ -131,8 +124,8 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, at: null, system: null, prompt: null, ranOn: null, pictures: null, files: null, rerunOf: null, work: null,
-    reply: null, sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, menu: null, replies: null, ...view,
+    turn, at: null, system: null, prompt: null, pictures: null, files: null, work: null,
+    reply: null, sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
 }

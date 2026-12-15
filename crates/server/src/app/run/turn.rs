@@ -137,16 +137,9 @@ impl App {
         });
         let (model, thinking) = match &auto {
             Some(auto) => (auto.model.clone(), auto.thinking),
-            None => (
-                match message.model.clone() {
-                    Some(model) => model,
-                    None => self.model_for(user).await,
-                },
-                match message.thinking {
-                    Some(thinking) => thinking,
-                    None => self.thinking_for(user).await,
-                },
-            ),
+            // The server picks; `message.model` and `message.thinking` from older apps
+            // are ignored.
+            None => (self.model_for(), self.thinking_for()),
         };
 
         if let Some(auto) = &auto {

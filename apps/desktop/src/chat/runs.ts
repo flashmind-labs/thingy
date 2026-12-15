@@ -10,14 +10,13 @@ import { refreshHints } from "../bar/hints.ts";
 import { loadTurnAgent, sourceRow } from "./history.ts";
 import type { WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
-import { canPickModel, MODELS } from "../settings/model.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
 import { DESCRIBED, QUIET_TOOLS, toolLabel } from "./tools.ts";
 import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
-import { drawWork, endThought, failed, newTurn, ranOn, removeChatSuggestions, setChatReply, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
+import { drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatReply, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
 import { approvalCard, type Asking } from "./approval-cards.ts";
 import { enqueue, sendQueued } from "./queue.ts";
 import { cancelDictation } from "./dictation.ts";
@@ -33,18 +32,9 @@ export type BarEvent =
   | { kind: "sources"; sources: WebSource[] }
   | { kind: "replies"; replies: string[] }
   | ({ kind: "approval" } & Asking)
-  /// Jev picked the model and thinking for this prompt.
-  | { kind: "auto_picked"; model: string; thinking: string }
   | { kind: "transcript"; text: string }
   | { kind: "error"; message: string }
   | { kind: "finished"; status: string };
-
-/// What this module reads of `MODELS.info` (`Models`).
-interface ModelPick {
-  auto: boolean;
-  selected: string;
-  thinking: string;
-}
 
 export function finish(id: string | null, turn: Turn) {
   // A chat with no id yet is in no list.
@@ -140,10 +130,6 @@ export function follow(id: string | null, turn: Turn) {
       case "sources": sourceRow(turn, ev.sources); break;
       case "replies": suggestions(turn, ev.replies); break;
       case "transcript": heard(turn, ev.text); break;
-      case "auto_picked":
-        turnState(turn).model = ev.model;
-        ranOn(turn, ev.model, ev.thinking);
-        break;
       case "approval":
         approvalCard(id, turn, ev);
         break;
@@ -211,10 +197,6 @@ export async function send(message: string) {
 
   const turn = newTurn(message, images.map(url => ({ url })), files);
   turnState(turn).user = true;
-  // Without Auto every prompt runs on the chosen model; with it, Jev's pick
-  // arrives as an event.
-  const m = MODELS.info as ModelPick | null;
-  if (m && !m.auto && canPickModel()) ranOn(turn, m.selected, m.thinking);
   startRun(id, turn, null);
   touch(id, message);
   refreshHints();

@@ -23,8 +23,6 @@ import { LV, VN } from "./live.ts";
 import { viewerKeys } from "../chat/media.ts";
 
 import { arrowKey, drawMemories, M, memKeys, renderMemories } from "../lists/memories.ts";
-import { canPickModel, modelKeys, renderModel } from "../settings/model.ts";
-import { closeRerunMenu } from "../chat/rerun.ts";
 import { stopDictation } from "../chat/dictation.ts";
 
 import { createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
@@ -66,7 +64,6 @@ export function back() {
   if (S.view === "mcp") return renderApps();
   if (S.view === "apps" && A.adding) return cancelServerAdd();
   if (S.view === "apps") return renderSettings();
-  if (S.view === "model") return backToChat();
   if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "settings") && S.link === "linked") return backToChat();
   if (S.view === "ginfo" || S.view === "invite") return renderGroup(G.id!);
 
@@ -171,7 +168,6 @@ document.addEventListener("keydown", e => {
   if (LV.on && liveKeys(e, cmd)) return;
   if (cmd && e.key === "/") { e.preventDefault(); return toggleShortcuts(); }
   if (e.key === "Escape" && LV.on) { e.preventDefault(); return invoke("cancel_live").catch(() => {}); }
-  if (e.key === "Escape" && closeRerunMenu()) { e.preventDefault(); return; }
   if (e.key === "Escape") { e.preventDefault(); return back(); }
   if (S.view === "link" || S.view === "login" || S.view === "revoked") return;
   const key = e.key.toLowerCase();
@@ -194,8 +190,6 @@ document.addEventListener("keydown", e => {
   if (cmd && key === "k") { e.preventDefault(); return S.view === "chats" ? null : renderChats(); }
   if (cmd && key === "i" && (S.view === "group" || S.view === "invite")) { e.preventDefault(); return renderGroupInfo(); }
   if (cmd && e.key === ".") { e.preventDefault(); return stop(); }
-  if (cmd && key === "e" && canPickModel()) { e.preventDefault(); return S.view === "model" ? back() : renderModel(); }
-  if (S.view === "model") return modelKeys(e);
 
   if (S.view === "chat") {
     if (cmd && e.key === "Enter" && here()?.approval) { e.preventDefault(); return answer(decision(e)); }

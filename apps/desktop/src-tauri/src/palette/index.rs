@@ -71,7 +71,6 @@ pub(crate) enum HitKind {
 #[strum(serialize_all = "snake_case")]
 enum SettingsSection {
     Devices,
-    Models,
     Apps,
     General,
 }
@@ -79,13 +78,12 @@ enum SettingsSection {
 impl SettingsSection {
     /// Whether the page is only there with a subscription.
     fn needs_subscription(self) -> bool {
-        matches!(self, Self::Devices | Self::Models | Self::Apps)
+        matches!(self, Self::Devices | Self::Apps)
     }
 
     fn title(self) -> &'static str {
         match self {
             Self::Devices => "Account",
-            Self::Models => "Models",
             Self::Apps => "Apps",
             Self::General => "General",
         }
@@ -100,9 +98,6 @@ fn settings() -> impl Iterator<Item = (String, SettingsSection)> {
         ("Account", Devices),
         ("Devices", Devices),
         ("Unlink this Mac", Devices),
-        ("Model", Models),
-        ("Thinking", Models),
-        ("Auto thinking", Models),
         ("Apps", Apps),
         ("Launch at login", General),
         ("Voice notes", General),

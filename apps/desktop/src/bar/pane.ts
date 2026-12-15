@@ -15,7 +15,6 @@ import { mountPane } from "./keys.ts";
 import { renderInvitePhone, renderLink, renderRevoked } from "./link.ts";
 
 import { renderMemories } from "../lists/memories.ts";
-import { loadModels } from "../settings/model.ts";
 
 import { renderRoutines, routineWhen } from "../lists/routines.ts";
 import { renderSettings, settingsBack } from "../settings/settings.ts";
@@ -57,7 +56,6 @@ async function refreshPaneStatus() {
   S.link = st.link;
   S.signedOut = st.signed_out;
   S.server = st.server;
-  if (S.link === "linked") loadModels();
 }
 
 /// Back on the chat or group the pane still shows, made current again

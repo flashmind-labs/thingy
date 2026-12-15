@@ -6,7 +6,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { createStore, useStore } from "zustand";
 import { bar } from "./core.ts";
 import { LinkScreenView } from "./link-view.tsx";
-import { ModelView } from "../settings/model-view.tsx";
 import { SettingsBarShell, SettingsFailure } from "../settings/settings-shell-view.tsx";
 import { AppBarFrame } from "../settings/apps-list-view.tsx";
 import { GrantsList, RoutineEditor, RoutinesList } from "../lists/routines-view.tsx";
@@ -30,7 +29,6 @@ export type BarPage =
   | { view: "group-invite"; props: ComponentProps<typeof GroupInviteView> }
   | { view: "group-form"; props: ComponentProps<typeof GroupFormView> }
   | { view: "link"; props: ComponentProps<typeof LinkScreenView> }
-  | { view: "model"; props: ComponentProps<typeof ModelView> }
   | { view: "settings"; props: ComponentProps<typeof SettingsBarShell> }
   | { view: "settings-failure"; error: string }
   | { view: "apps"; props: ComponentProps<typeof AppBarFrame> }
@@ -107,7 +105,6 @@ function Page({ page }: { page: BarPage }) {
     case "group-invite": return <GroupInviteView {...page.props} />;
     case "group-form": return <GroupFormView {...page.props} />;
     case "link": return <LinkScreenView {...page.props} />;
-    case "model": return <ModelView {...page.props} />;
     case "settings": return <SettingsBarShell {...page.props} />;
     case "settings-failure": return <SettingsFailure error={page.error} />;
     case "apps": return <AppBarFrame {...page.props} />;

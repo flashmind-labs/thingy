@@ -8,7 +8,6 @@ import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { drawDock, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
 import { renderMemories } from "../lists/memories.ts";
-import { loadModels } from "../settings/model.ts";
 
 import { renderRoutines } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
@@ -58,7 +57,6 @@ export async function show(view: string | null) {
   // Nothing works before the app has its assistant: the window asks for it.
   if (st.needs_address === true && !PANE) return invoke("open_center").catch(e => console.warn(e));
   loadLiveChats();
-  if (S.link === "linked") loadModels();
   if (S.link === "revoked") return renderRevoked();
   if (view === "settings") return renderSettings();
   if (view === "link") return S.link === "linked" ? renderChat() : renderLink();

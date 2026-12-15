@@ -122,8 +122,7 @@ test("live chat notices show errors and retain the retry action", async ({ page 
   await page.locator("#ask").fill("Try this");
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "noticeEvent"))).toBe("function");
-  await page.evaluate(() => { const send = Reflect.get(window, "noticeEvent"); send({ kind: "auto_picked", model: "example-model", thinking: "high" }); send({ kind: "error", message: "Example failure" }); send({ kind: "finished", status: "cancelled" }); });
-  await expect(page.locator(".dranon")).toContainText("high");
+  await page.evaluate(() => { const send = Reflect.get(window, "noticeEvent"); send({ kind: "error", message: "Example failure" }); send({ kind: "finished", status: "cancelled" }); });
   await expect(page.locator(".derrcard")).toContainText("Example failure");
   const retry = page.locator(".dstopped").getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();

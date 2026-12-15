@@ -5,7 +5,7 @@ const settings = { name: "build-box", version: "0.1", autostart: false, notice_v
 const signedIn = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const noAccount = { ...signedIn, link: "unlinked" };
 const chats = [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }];
-const chat = { open_session: [], session_agents: [], session_files: [], session_sources: [], get_models: { choices: [], thinking: [] } };
+const chat = { open_session: [], session_agents: [], session_files: [], session_sources: [] };
 
 test("the window opens on a new chat with its own navigation", async ({ page }) => {
   await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats, list_groups: [] });

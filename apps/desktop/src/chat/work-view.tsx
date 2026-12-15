@@ -22,7 +22,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeReplyElement, placeTurnElement, type Turn, type ApprovalView, type ReplyActions, type RerunView, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeReplyElement, placeTurnElement, type Turn, type ApprovalView, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -39,10 +39,8 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem">{view.system}</div>}
     {view.prompt !== null && <Prompt html={view.prompt} />}
-    {view.ranOn !== null && <div className="drerunof dranon">{view.ranOn}</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
-    {view.rerunOf !== null && <div className="drerunof">{view.rerunOf}</div>}
     {view.work && <WorkBox value={view.work} />}
 
     {view.reply !== null && <Reply turn={turn} html={view.reply} />}
@@ -52,8 +50,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.error !== null && <div className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></div>}
     {view.stopped && <Stopped value={view.stopped} />}
-    {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} menu={view.menu !== null} /></div>}
-    {view.menu && <div className="dmenu" role="menu" aria-label="Rerun on"><RerunMenu value={view.menu} /></div>}
+    {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} /></div>}
     {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
   </div>;
 });
@@ -271,11 +268,7 @@ const Sources = memo(function Sources({ items }: { items: readonly Source[] }) {
   const shown = open ? items : items.slice(0, 3), more = items.length - shown.length;
   return <>{shown.map((source, i) => <button key={`${source.url}:${i}`} className="dsrc" data-i={i} title={source.title || source.url} onClick={() => void invoke("open_url", { url: source.url }).catch(() => {})}><i>{source.site[0].toUpperCase()}</i><span>{source.site}</span></button>)}{more > 0 && <button className="dsrc more" aria-label={`Show ${more} more sources`} onClick={() => setOpen(true)}>+{more}</button>}</>;
 });
-function RerunMenu({ value }: { value: RerunView }) {
-  const [thinking, setThinking] = useState("default");
-  return <>{value.choices.map(choice => <button key={choice.id} className="mi" role="menuitem" data-rerun={choice.id} aria-current={choice.used ? "true" : undefined} onClick={event => { event.stopPropagation(); value.run(choice.id, thinking === "default" ? null : thinking); }}><b>{choice.name}</b>{choice.used && <span className="ok" dangerouslySetInnerHTML={{ __html: ICON.check }} />}<small>{choice.detail}</small></button>)}<div className="think">Thinking<span className="dchips">{value.levels.map(level => <button key={level.id} className="dchip" data-rthink={level.id} aria-pressed={level.id === thinking} onClick={event => { event.stopPropagation(); setThinking(level.id); }}>{level.label}</button>)}</span></div></>;
-}
-const ReplyActionsView = memo(function ReplyActionsView({ value, menu }: { value: ReplyActions; menu: boolean }) {
+const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: ReplyActions }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null), generation = useRef(0);
   useEffect(() => () => { generation.current++; if (timer.current) clearTimeout(timer.current); }, []);
@@ -288,7 +281,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value, menu }: { value
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);
   };
   const label = copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy";
-  return <>{value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}{value.rerun && <span className="drerun"><button className="dcopy" data-act="rerunMenu" aria-haspopup="menu" aria-expanded={menu} onClick={event => { event.stopPropagation(); value.rerun?.(); }}><span style={{ display: "contents" }}><Icon name="playSmall" /></span>Rerun<span className="dchev" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button></span>}{value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}</>;
+  return <>{value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}{value.rerun && <span className="drerun"><button className="dcopy" data-act="rerun" onClick={event => { event.stopPropagation(); value.rerun?.(); }}><span style={{ display: "contents" }}><Icon name="playSmall" /></span>Rerun</button></span>}{value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}</>;
 });
 const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>

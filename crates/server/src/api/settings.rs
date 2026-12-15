@@ -2,8 +2,8 @@
 
 use super::Reply;
 use crate::{
-    agent::models::Picked, api::router::Cx, apps::catalog_app, apps::feeds, apps::permissions,
-    memory::profile, protocol::*, store::Feed,
+    api::router::Cx, apps::catalog_app, apps::feeds, apps::permissions, memory::profile,
+    protocol::*, store::Feed,
 };
 
 pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>> {
@@ -36,47 +36,29 @@ pub(super) async fn disconnect_app(cx: Cx, DisconnectApp { slug }: DisconnectApp
 }
 
 pub(super) async fn get_models(cx: Cx, _: GetModels) -> Reply<Models> {
-    picker(&cx).await
+    Ok(picker(&cx))
 }
 
-/// The caller's picker with their current settings.
-async fn picker(cx: &Cx) -> Reply<Models> {
-    let model = cx.app.model_for(&cx.user).await;
-    let thinking = cx.app.thinking_for(&cx.user).await;
-    let auto = cx.user.auto_model().await?;
-    let picked = Picked {
-        model: &model,
-        thinking,
-        auto,
-    };
-    Ok(cx.app.models.for_picker(&picked))
-}
-
-pub(super) async fn set_model(cx: Cx, SetModel { id }: SetModel) -> Reply<Models> {
-    let model = cx
-        .app
+/// What older apps show: no choices, so they hide their picker, and the server's pick.
+fn picker(cx: &Cx) -> Models {
+    cx.app
         .models
-        .find(&id)
-        .ok_or(ApiError::NotFound {})?
-        .clone();
-    cx.user.set_model(&model).await?;
-    log::info!("model picked; user={} model={model}", cx.user.id());
-    picker(&cx).await
+        .for_picker(&cx.app.model_for(), cx.app.thinking_for())
 }
 
-pub(super) async fn set_thinking(cx: Cx, SetThinking { level }: SetThinking) -> Reply<Models> {
-    cx.user.set_thinking(level).await?;
-    log::info!("thinking picked; user={} level={level}", cx.user.id());
-    picker(&cx).await
+/// Accepted and ignored: the server picks the model.
+pub(super) async fn set_model(cx: Cx, _: SetModel) -> Reply<Models> {
+    Ok(picker(&cx))
 }
 
-pub(super) async fn set_auto_model(
-    cx: Cx,
-    SetAutoModel { enabled }: SetAutoModel,
-) -> Reply<Models> {
-    cx.user.set_auto_model(enabled).await?;
-    log::info!("auto model set; user={} enabled={enabled}", cx.user.id());
-    picker(&cx).await
+/// Accepted and ignored: the server picks the thinking.
+pub(super) async fn set_thinking(cx: Cx, _: SetThinking) -> Reply<Models> {
+    Ok(picker(&cx))
+}
+
+/// Accepted and ignored: Auto follows the server's config.
+pub(super) async fn set_auto_model(cx: Cx, _: SetAutoModel) -> Reply<Models> {
+    Ok(picker(&cx))
 }
 
 /// The per-prompt agents are gone: the list is empty and they are off.

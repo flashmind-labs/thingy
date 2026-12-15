@@ -2,7 +2,6 @@ import { flushSync } from "react-dom";
 import { renderChat } from "../chat/chat.ts";
 import { S } from "./core.ts";
 import { type BarPageSlot, openBarPage } from "./bar-app.tsx";
-import { loadModels } from "../settings/model.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { invoke } from "../ui/tauri.ts";
 import { paneShown } from "../ui/active.ts";
@@ -88,7 +87,7 @@ export function loginFailed(error: unknown) {
 async function useHere() {
   if (screen.kind !== "link" || screen.busy) return;
   const previous = screen, mine = ++generation; clearInterval(S.timer); S.view = "starting"; draw({ ...previous, busy: true });
-  try { await invoke("use_here"); if (mine !== generation || S.view !== "starting") return; S.link = "linked"; loadModels(); renderChat(); }
+  try { await invoke("use_here"); if (mine !== generation || S.view !== "starting") return; S.link = "linked"; renderChat(); }
   catch (error) { if (mine === generation && S.view === "starting") { S.view = "link"; draw({ ...previous, busy: false, error: String(error) }); } }
 }
 function renderJoinCode(error = "") { generation++; clearInterval(S.timer); S.view = "joincode"; draw({ kind: "join", error, busy: false }); }

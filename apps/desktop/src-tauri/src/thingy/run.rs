@@ -19,7 +19,7 @@ use tauri::ipc::Channel;
 use thingy_proto::{
     ActiveRun, AnswerApproval, ApprovalDecision, ApprovalField, Chart, Chat, DeleteTurnsFrom,
     DeviceAnswer, DeviceQuery, DeviceResult, Event, GetEvents, GetSession, HistoryEntry,
-    MAX_UPLOAD, Platform, ReasoningLevel, RunEvent, Upload, WebSource, client::Replies,
+    MAX_UPLOAD, Platform, RunEvent, Upload, WebSource, client::Replies,
 };
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -51,14 +51,6 @@ fn passing(e: &DesktopError) -> bool {
         DesktopError::Api(api) => api.is_restarting(),
         _ => false,
     }
-}
-
-/// An admin's one-off model and thinking for a single turn. Both empty
-/// sends the turn on the account's own pick.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Pick {
-    pub model: Option<String>,
-    pub thinking: Option<ReasoningLevel>,
 }
 
 /// Where the prompt of a run the bar follows was sent from.
@@ -120,11 +112,6 @@ pub enum BarEvent {
         app: String,
         action: String,
         fields: Vec<Field>,
-    },
-    /// Jev picked the model and thinking for this prompt.
-    AutoPicked {
-        model: String,
-        thinking: ReasoningLevel,
     },
     /// What the user said, once the server transcribed a spoken message.
     Transcript {
@@ -308,10 +295,9 @@ impl Thingy {
         &self,
         session_id: Uuid,
         sent: Sent,
-        pick: Pick,
         channel: Channel<BarEvent>,
     ) -> Result<String> {
-        self.post_heard(session_id, sent, pick, channel, None).await
+        self.post_heard(session_id, sent, channel, None).await
     }
 
     /// Like `post`, telling `news` of the reply's text and tool steps as
@@ -320,7 +306,6 @@ impl Thingy {
         &self,
         session_id: Uuid,
         sent: Sent,
-        pick: Pick,
         channel: Channel<BarEvent>,
         news: Option<&Teller>,
     ) -> Result<String> {
@@ -331,8 +316,9 @@ impl Thingy {
             request_id: Uuid::new_v4(),
             message: sent.message,
             images,
-            model: pick.model,
-            thinking: pick.thinking,
+            // The server picks the model and thinking.
+            model: None,
+            thinking: None,
             platform: Some(Platform::Macos {}),
             files,
             research: false,
@@ -374,14 +360,13 @@ impl Thingy {
         }
     }
 
-    /// Sends the session's `index`th prompt again on `pick`, after removing
+    /// Sends the session's `index`th prompt again, after removing
     /// it and every turn after it. Pictures and files sent with it are not
     /// resent.
     pub async fn rerun(
         &self,
         session: String,
         index: usize,
-        pick: Pick,
         channel: Channel<BarEvent>,
     ) -> Result<()> {
         let entries = self
@@ -415,8 +400,7 @@ impl Thingy {
             voice: None,
             spoken: false,
         };
-        self.post(chat_id(Some(&session)), sent, pick, channel)
-            .await?;
+        self.post(chat_id(Some(&session)), sent, channel).await?;
         Ok(())
     }
 
@@ -636,13 +620,11 @@ impl Thingy {
                     tell(RunNews::Finished(status.clone()));
                     BarEvent::Finished { status }
                 }
-                RunEvent::AutoPicked { pick } => BarEvent::AutoPicked {
-                    model: pick.model,
-                    thinking: pick.thinking,
-                },
                 RunEvent::Transcript { text } => BarEvent::Transcript { text },
                 RunEvent::Sources { sources } => BarEvent::Sources { sources },
-                RunEvent::Usage { .. } | RunEvent::MemoryScore { .. } => continue,
+                RunEvent::Usage { .. }
+                | RunEvent::MemoryScore { .. }
+                | RunEvent::AutoPicked { .. } => continue,
             };
             let finished = matches!(out, BarEvent::Finished { .. });
 

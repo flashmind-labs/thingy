@@ -53,21 +53,16 @@ test("with no account Settings lists General, Appearance and the server", async 
   for (const name of ["Models", "Apps"]) await expect(nav.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
-test("delayed empty model list reconciles navigation safely", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" }, get_models: { choices: [{ id: "one", name: "One", input_price: null, output_price: null, sees_images: false, default: true }], selected: "one", thinking: "", auto: false, auto_available: false }, list_credentials: [], list_github_accounts: [], agent_accounts: { claude: null, codex_key: null, machines: [] } });
-  await page.evaluate(() => { window.__navigation.respond("get_models", { choices: [], selected: "", thinking: "", auto: false, auto_available: false }); window.__navigation.holdNext("get_models"); });
+test("Settings has no Models page and asks for no models", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" }, list_apps: [], list_credentials: [], list_github_accounts: [], agent_accounts: { claude: null, codex_key: null, machines: [] } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   const nav = settings.getByRole("navigation", { name: "Settings pages" });
-  await expect(nav.getByRole("button", { name: "Models", exact: true })).toBeVisible();
-  await page.evaluate(() => window.__navigation.release("get_models"));
+  await expect(nav.getByRole("button", { name: /^Apps/ })).toBeVisible();
+  for (const name of ["General", "Appearance", "Thingy server"]) await expect(nav.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: "Models", exact: true })).toHaveCount(0);
-  await nav.getByRole("button", { name: "Appearance", exact: true }).click();
-  await nav.getByRole("button", { name: "General", exact: true }).click();
-  await expect(nav.getByRole("button", { name: "General", exact: true })).toHaveAttribute("aria-current", "true");
-  expect(errors).toEqual([]);
+  await expect(settings.locator("#setModel, #setAuto, [data-setlevel]")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => ["get_models", "set_model", "set_thinking", "set_auto_model"].includes(call.command)).length)).toBe(0);
 });
 
 test("Settings load failure replaces the placeholder and can recover in the same dialog", async ({ page }) => {

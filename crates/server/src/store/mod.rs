@@ -58,7 +58,6 @@ pub use update_chats::{UpdateDetail, UpdateEvent};
 mod updates;
 mod usage;
 mod user_keys;
-mod users;
 mod watchers;
 
 pub use actions::ActionRow;

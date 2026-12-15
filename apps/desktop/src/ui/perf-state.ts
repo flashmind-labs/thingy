@@ -186,7 +186,7 @@ export class PerfRecorder {
     this.changeView();
   }
 
-  /// An overlay such as Settings or the model picker, shown over the page while `on`.
+  /// An overlay such as Settings, shown over the page while `on`.
   layer(view: PerfView, on: boolean) {
     const at = this.layers.lastIndexOf(view);
     if (on) this.layers.push(view);

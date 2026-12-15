@@ -1,23 +1,21 @@
-// settings/: the Settings pages (general, appearance, models, apps, the server)
+// settings/: the Settings pages (general, appearance, apps, the server)
 // and the window's sheet (sheet.ts). Entry: this file.
 import { createElement, createRef, type ReactNode, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { AppsOverview } from "./overview-view.tsx";
-import { ModelSettingsView } from "./model-settings-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
-import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading, Mounted } from "./settings-shell-view.tsx";
+import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, renderAppPermissions, renderApps, renderMcpServer } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
-import { hintModel, refreshHints } from "../bar/hints.ts";
+import { hintModel } from "../bar/hints.ts";
 import { renderInvitePhone } from "../bar/link.ts";
 import { back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
-import { canPickModel, type Models, type Thinking, MODELS } from "./model.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
 
@@ -66,7 +64,6 @@ export const SET: {
   confirm: false | "unlink" | "signout";
   /// Whether the server answered the last list of devices; null before it did.
   reach: Reach | null;
-  modelsError?: boolean;
   path: SettingsPath | null;
   local: { set: MacSettings; linked: boolean } | null;
 } = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null };
@@ -118,18 +115,6 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
 function loadServerParts(alive: () => boolean) {
   invoke<DeviceList>("list_devices").then(d => { SET.devices = d.devices; SET.reach = d.server; }, e => { console.warn(e); SET.devices ??= []; SET.reach = "unreachable"; })
     .then(() => { if (alive()) redrawSettings(); });
-  modelRead.run(invoke<Models>("get_models")).then(m => {
-    if (m === STALE) return false;
-    MODELS.info = m;
-    SET.modelsError = false;
-    return true;
-  }, e => { console.warn(e); SET.modelsError = !MODELS.info; return true; })
-    .then(current => {
-      if (!alive() || !current) return;
-      // A server with no choices to offer leaves the section out.
-      if (SET.root && SET.path?.page === "models") return drawSheet();
-      redrawSettings();
-    });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
       if (alive()) redrawSettings();
@@ -306,7 +291,6 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")], ["appearance", sec("appearance", "Appearance")]];
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
-  if (!MODELS.info || canPickModel()) out.push(["models", sec("models", "Models")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")], server);
   return out;
 }
@@ -355,7 +339,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "appearance" | "devices" | "models" | "apps";
+type LocalView = "general" | "appearance" | "devices" | "apps";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -383,12 +367,6 @@ function localView(kind: LocalView): ReactNode {
       away: () => { if (SET.root) windowHooks?.settingsAway(null); show(null); },
       change: connectChange(),
     }) : null;
-    case "models": return createElement(Mounted, { entered: modelsEntered, left: modelsLeft, children: createElement(ModelSettingsView, {
-      model: MODELS.info, failed: !!SET.modelsError, busy: modelSettingsBusy, error: modelSettingsError,
-      pick: (id: string) => void setModelChange("set_model", { id }),
-      auto: (enabled: boolean) => void setModelChange("set_auto_model", { enabled }),
-      thinking: (level: Thinking) => void setModelChange("set_thinking", { level }),
-    }) });
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
 
   }
@@ -407,28 +385,8 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
   }
 }
 
-// `modelsMount` counts each time the Models section comes or goes, so an
-// error answered after it left is dropped with it. A change makes a list of
-// models read before or during it stale.
-let modelSettingsBusy = false, modelSettingsError = "", modelsMount = 0;
-const modelRead = latest();
-const modelsEntered = () => { modelsMount++; };
-const modelsLeft = () => { modelsMount++; modelSettingsError = ""; };
-async function setModelChange(command: string, args: Record<string, unknown>) {
-  if (modelSettingsBusy) return;
-  const mount = modelsMount;
-  modelSettingsBusy = true; modelSettingsError = ""; modelRead.cancel();
-  redrawSettings();
-  try {
-    MODELS.info = await invoke<Models>(command, args);
-    SET.modelsError = false;
-    refreshHints();
-  } catch (error) { if (mount === modelsMount) modelSettingsError = String(error); }
-  finally { modelRead.cancel(); modelSettingsBusy = false; redrawSettings(); }
-}
-
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "allow", "goto", "sub", "setlevel"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "allow", "goto", "sub"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

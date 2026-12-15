@@ -1,6 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnsOf, viewOf, type Turn } from "./transcript.ts";
-import { appendChatReply, askText, chatReplyHtml, drawWork, failed, makeTurn, newTurn, ranOn, suggestions, toolOutput } from "./turns.ts";
+import { appendChatReply, askText, chatReplyHtml, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
@@ -197,7 +197,6 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turnState(turn).user = true;
       turnState(turn).messageAt = t.at;
       setView(turn, { at: t.at });
-      ranOn(turn, t.model, t.thinking);
     } else if (t.role === "scheduled") {
       // The server started this turn: a small line, not a message the user sent.
       turn = drawTurn("");
@@ -210,12 +209,6 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       for (const x of t.tools) toolOutput(turn, x, x.route);
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
-
-      if (t.model) {
-        turnState(turn).model = t.model;
-        // A turn Auto did not pick still names the model that answered.
-        if (viewOf(turn).ranOn === null) ranOn(turn, t.model, "");
-      }
 
       drawWork(turn);
       replyActs(turn);
@@ -294,10 +287,8 @@ function mergeTurn(old: Turn, fresh: Turn) {
   setView(old, {
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
-    ranOn: next.ranOn ?? was.ranOn,
     pictures: was.pictures ?? next.pictures,
     files: was.files ?? next.files,
-    rerunOf: next.rerunOf ?? was.rerunOf,
 
     reply: next.reply ?? was.reply,
     sent: next.sent ? changedPart(was.sent, next.sent) : was.sent,
@@ -309,7 +300,6 @@ function mergeTurn(old: Turn, fresh: Turn) {
   });
 
   if (turnState(fresh).user !== null) turnState(old).user = turnState(fresh).user;
-  if (turnState(fresh).model) turnState(old).model = turnState(fresh).model;
   if (!turnState(fresh).done) return;
   turnState(old).done = true;
   turnState(old).steps = turnState(fresh).steps;

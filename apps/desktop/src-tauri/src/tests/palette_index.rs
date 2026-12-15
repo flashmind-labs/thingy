@@ -33,12 +33,13 @@ fn settings_carry_their_section() {
     assert_eq!(key.id, "general");
     assert_eq!(key.detail, "Settings · General");
     assert_eq!(key.keys, ["launch at login"]);
-    let thinking = index
-        .settings
-        .iter()
-        .filter(|e| e.keys[0].contains("thinking"));
-    assert!(thinking.clone().count() > 1);
-    assert!(thinking.clone().all(|e| e.id == "models"));
+    // Users do not pick the model: the palette finds no such setting.
+    assert!(
+        index
+            .settings
+            .iter()
+            .all(|e| e.id != "models" && !e.keys[0].contains("thinking"))
+    );
 }
 
 #[test]

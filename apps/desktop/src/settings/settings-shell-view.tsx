@@ -1,5 +1,5 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
-import { useLayoutEffect, type ReactNode, type Ref } from "react";
+import { type ReactNode, type Ref } from "react";
 import { navEntries, subKey, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
 
 interface NavigationProps {
@@ -33,13 +33,6 @@ export function SettingsSection({ page, title, children }: { page: SettingsPage;
 /// A page drawn by its own code: Apps renders here as children.
 export function SettingsHost({ page, loading, hostRef, children }: { page: SettingsPage; loading: boolean; hostRef: Ref<HTMLDivElement>; children: ReactNode }) {
   return <section id={`set-${page}-sec`} data-sec={page}><div className="dset-host" id={`set-${page}-host`} ref={hostRef}>{loading && <div className="dskel-rows">{[78, 56, 68].map(width => <div key={width} className="dskel" style={{ width: `${width}%` }} />)}</div>}{children}</div></section>;
-}
-
-/// Runs `entered` when its content mounts and `left` when it unmounts, so a
-/// section can drop pending work that belongs to the copy that left.
-export function Mounted({ entered, left, children }: { entered(): void; left(): void; children: ReactNode }) {
-  useLayoutEffect(() => { entered(); return left; }, [entered, left]);
-  return children;
 }
 
 
