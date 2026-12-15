@@ -4,6 +4,7 @@ import { BackgroundView } from "./background-view.tsx";
 import { Fragment, memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
+import { useAvatar } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
@@ -103,7 +104,12 @@ function Reply({ turn, html }: { turn: Turn; html: string }) {
     return () => { if (element) dropOpenUi(element); };
   }, []);
 
-  return <div className="dcoderen agent md"><span style={{ display: "contents" }} ref={box} /></div>;
+  return <div className="dcoderen agent md"><ReplyFace /><span style={{ display: "contents" }} ref={box} /></div>;
+}
+
+/// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
+function ReplyFace() {
+  return <img className="dreplyface" src={`avatars/${useAvatar()}-still.webp`} alt="" aria-hidden="true" draggable={false} />;
 }
 
 const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLElement, string>();

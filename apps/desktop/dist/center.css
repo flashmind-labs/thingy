@@ -1,7 +1,7 @@
 /* The command center window. Colors and type come from the skin (skins.css). */
 html, body.cbody { background: var(--ink) }
 .cwin .dlive { background: var(--ink) }
-.cwin { --side-w: 184px; position: relative; height: 100vh; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); background: var(--ink) }
+.cwin { --side-w: 224px; position: relative; height: 100vh; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); background: var(--ink) }
 /* The traffic lights sit over the top of the sidebar; both bars drag the window. */
 .cc-head { height: 38px; flex: none }
 .cc-err { color: var(--err); font-size: 12px }
@@ -16,7 +16,7 @@ html, body.cbody { background: var(--ink) }
 .cc-grp { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px }
 .cc-grp h3 { margin: 0 0 3px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between }
 .cc-si { cursor: default; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm); border: 0; background: transparent; text-align: left; width: 100%; font-size: 13px; color: color-mix(in srgb, var(--fg) 86%, transparent); white-space: nowrap }
-.cc-si:hover { background: color-mix(in srgb, var(--fg) 6%, transparent) }
+.cc-si:hover { background: var(--hover) }
 .cc-si[aria-current="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--fg) }
 .cc-si svg { flex: none; color: var(--muted) }
 .cc-si .n { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
@@ -1071,36 +1071,38 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 @keyframes move-out-up { to { transform: translateY(-40px); opacity: 0 } }
 
 /* Simple, the way the app starts (dist/style.css): a calm frame around the chat. No shortcut
-   keys or dates, compact rows, one clear button for a new chat. Sizes sit on a 4px grid and
-   the 11.5/13/14/17 type steps; movement is transform and opacity only. */
+   keys or dates, compact rows, one plain button for a new chat. Spacing comes from 2, 4, 8, 12,
+   16, 24, 32 and 48, type from 12 and 14; movement is transform and opacity only. */
 :root[data-detail="simple"] { --glide: cubic-bezier(.22, 1, .36, 1) }
 :root[data-detail="simple"] :is(.cc-si kbd, .cc-top small) { display: none }
-:root[data-detail="simple"] .cc-side { padding: 12px 10px 0; border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--deep) }
-:root[data-detail="simple"] .cc-side > .cc-brand { margin-bottom: 14px; padding: 0 4px }
-:root[data-detail="simple"] .cc-brand b { font-size: 17px; font-weight: 700; letter-spacing: -.02em }
-:root[data-detail="simple"] .cc-mark { gap: 10px }
-:root[data-detail="simple"] .cc-mark .davatar { width: 28px; height: 28px }
-:root[data-detail="simple"] .cc-side-list { gap: 20px }
-:root[data-detail="simple"] .cc-grp.cc-nav:not(.views) { display: grid; gap: 6px }
-:root[data-detail="simple"] .cc-si { gap: 10px; min-height: 30px; padding: 5px 10px; border-radius: var(--radius-sm); font-size: 13px; line-height: 20px; cursor: pointer;
-  transition: background-color .2s var(--glide), color .2s var(--glide), transform .2s var(--glide) }
+:root[data-detail="simple"] .cc-side { padding: 16px 12px 0; border-right: 0; background: var(--deep); box-shadow: inset -1px 0 0 var(--surface) }
+:root[data-detail="simple"] .cc-side > .cc-brand { margin-bottom: 0; padding: 4px 8px 12px }
+:root[data-detail="simple"] .cc-brand b { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px }
+:root[data-detail="simple"] .cc-mark { gap: 8px }
+:root[data-detail="simple"] .cc-mark .davatar { width: 24px; height: 24px }
+:root[data-detail="simple"] .cc-side-list { gap: 16px }
+:root[data-detail="simple"] .cc-grp { gap: 2px }
+:root[data-detail="simple"] .cc-grp.cc-nav:not(.views) { display: grid; gap: 8px }
+:root[data-detail="simple"] .cc-si { gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 14px; line-height: 20px; color: var(--muted); cursor: pointer;
+  transition: background-color .3s var(--glide), color .3s var(--glide), transform .3s var(--glide) }
+:root[data-detail="simple"] .cc-si svg { width: 16px; height: 16px }
+:root[data-detail="simple"] .cc-si:hover { color: var(--fg) }
 :root[data-detail="simple"] .cc-si:active { transform: scale(.98) }
 :root[data-detail="simple"] .cc-si:focus-visible, :root[data-detail="simple"] .cc-si .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 :root[data-detail="simple"] .cc-si[aria-current="true"], :root[data-detail="simple"] .cc-si:has(> .open[aria-current="true"]) { background: var(--elev); color: var(--fg) }
 :root[data-detail="simple"] .cc-si.cc-chat { padding: 0 }
-:root[data-detail="simple"] .cc-si.cc-chat .open { gap: 10px; padding: 5px 10px; cursor: pointer }
+:root[data-detail="simple"] .cc-si.cc-chat .open { gap: 8px; padding: 4px 8px; cursor: pointer }
 :root[data-detail="simple"] .cc-si.cc-chat .sidebar-icon { display: none }
-/* Search reads as a field, and a new chat is the one filled button. */
-:root[data-detail="simple"] .cc-si.cc-search { min-height: 32px; border: 1px solid var(--border); background: color-mix(in srgb, var(--fg) 3%, transparent); color: var(--muted) }
-:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search) { min-height: 32px; justify-content: center; background: var(--accent); color: var(--on-accent); font-weight: 600;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent) }
+/* Search reads as a field, and a new chat is a plain chip at the top. */
+:root[data-detail="simple"] .cc-si.cc-search { min-height: 32px; padding: 4px 12px; border: 1px solid var(--elev) }
+:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search) { min-height: 36px; padding: 8px 12px; background: var(--elev); color: var(--fg); font-weight: 500 }
 :root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search) svg { color: inherit }
-:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search):hover { filter: brightness(1.08) }
-:root[data-detail="simple"] .cc-grp h3 { margin-bottom: 2px; padding: 0 10px; font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--muted) }
-:root[data-detail="simple"] .cc-foot { padding: 10px; font-size: 11.5px }
-:root[data-detail="simple"] .cc-top { min-height: 40px; padding: 10px 20px; border-bottom: 0 }
+:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search):hover { background: var(--hover) }
+:root[data-detail="simple"] .cc-grp h3 { margin-bottom: 4px; padding: 0 8px; font-weight: 500; line-height: 16px }
+:root[data-detail="simple"] .cc-foot { padding: 8px; font-size: 12px }
+:root[data-detail="simple"] .cc-top { min-height: 40px; padding: 8px 24px; border-bottom: 0 }
 :root[data-detail="simple"] .cc-top h2 { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px; color: var(--fg) }
-:root[data-detail="simple"] .nt-bell { width: 28px; height: 28px; border: 0; border-radius: 50% }
+:root[data-detail="simple"] .nt-bell { width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm) }
 /* The assistant tried to use this Mac and a permission it needs is off. */
 .macaccess { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 40px);
   padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--elev); border: 1px solid var(--border-hi); box-shadow: 0 8px 22px color-mix(in srgb, var(--shade) 45%, transparent); font-size: 13px; color: var(--fg) }

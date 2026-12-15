@@ -11,6 +11,7 @@
   --dim: color-mix(in srgb, var(--muted) 62%, var(--ink));
   --deep: color-mix(in srgb, var(--ink) 80%, #000);
   --border-hi: color-mix(in srgb, var(--border) 75%, var(--fg));
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
   --radius-sm: calc(var(--radius) * .75);
   --radius-lg: calc(var(--radius) * 1.5);
   /* Shadows: a resting card, and a sheet or popover above the page. */
@@ -31,15 +32,17 @@
   --body: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --radius: 8px;
 }
-/* Thingy's own look and the default: green and coral, rounded, Rubik and Bricolage.
-   Compact: 13 to 15px text on a 4px grid, corners 8/12/18, quiet borders, soft shadows. */
+/* Thingy's own look and the default, Quiet: flat greys, hairlines, small type, and colour only
+   where it means something (green to go ahead, coral for the face, Deny and errors).
+   Corners 8 for rows and buttons, 12 for cards and the prompt; no shadows on cards. */
 :root[data-skin="classic"] {
-  --ink: #0A0E0C; --surface: #121916; --elev: #1A231E; --border: #243028;
-  --fg: #E4EEE8; --muted: #92A59A; --dim: #5E6F66; --accent: #3B9B7A; --on-accent: #0A0E0C; --hot: #F07A6A;
-  --ok: #6FCF97; --err: #E8685A; --warn: #E9B949; --link: #9DC3F0; --deep: #0B100E; --border-hi: #3A4A41; --dim: #7A8C81;
-  --body: "Rubik", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-  --display: "Bricolage Grotesque", ui-rounded, -apple-system, sans-serif;
-  --radius: 12px; --radius-sm: 8px; --radius-lg: 18px; --label-case: none; --label-track: 0; --label-size: 11.5px;
+  --ink: #181818; --surface: #1F1F1F; --elev: #272727; --border: #272727; --border-hi: #333333; --hover: #1F1F1F;
+  --fg: #ECECEC; --muted: #9B9B9B; --dim: #858585; --accent: #3B9B7A; --on-accent: #04140E; --hot: #F07A6A;
+  --ok: #6FCF97; --err: #F07A6A; --warn: #E9B949; --link: #9DC3F0; --deep: #131313;
+  --body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, "Helvetica Neue", sans-serif;
+  --display: var(--body);
+  --radius: 12px; --radius-sm: 8px; --radius-lg: 12px; --label-case: uppercase; --label-track: .06em; --label-size: 12px;
+  --shadow-card: none;
 }
 :root[data-skin="quiet"] {
   --ink: #121614; --surface: #161b18; --elev: #1f2622; --border: #232a26;

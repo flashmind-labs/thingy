@@ -5,7 +5,7 @@ import { dragHandle } from "../ui/drag.ts";
 
 const SIDE_MIN = 180;
 const SIDE_MAX = 420;
-const SIDE_DEFAULT = 184;
+const SIDE_DEFAULT = 224;
 const SIDE_STEP = 16;
 const KEY = "thingy.sideWidth";
 
