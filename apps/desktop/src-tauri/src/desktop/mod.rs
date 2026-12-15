@@ -14,6 +14,7 @@ mod hands;
 mod link;
 mod overlay;
 mod session;
+mod shell;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tables;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

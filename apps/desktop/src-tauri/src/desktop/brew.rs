@@ -79,7 +79,7 @@ fn find_brew<'a>(mut paths: impl Iterator<Item = &'a Path>) -> Option<PathBuf> {
 }
 
 /// The last `max` bytes of `text` or less, cut at a character.
-fn tail(text: &str, max: usize) -> String {
+pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }

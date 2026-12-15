@@ -187,6 +187,12 @@ impl Desktop {
                 Request::BrewInstall { name, cask } => {
                     blocking(move || super::brew::install(&name, cask)).await
                 }
+                // A command needs no permission and shows no overlay.
+                Request::RunCommand {
+                    command,
+                    cwd,
+                    timeout_secs,
+                } => super::shell::run(&command, cwd.as_deref(), timeout_secs).await,
                 request => match too_wide(&request, &goal) {
                     Some(refused) => refused,
                     None => self.handle(&hands, request).await,

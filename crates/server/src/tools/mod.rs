@@ -27,6 +27,7 @@ mod products;
 mod progress;
 mod route;
 pub mod search;
+mod shell;
 pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
@@ -40,6 +41,7 @@ pub(crate) use memory::{NAME as MEMORY, recall_tool};
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
 pub(crate) use route::GetRouteTool;
 pub use route::Transitous;
+pub(crate) use shell::RunCommandTool;
 pub(crate) use suggest::{
     NAME as SUGGEST_REPLIES, SUGGESTING as SUGGESTING_REPLIES, choice_output, replies_output,
 };

@@ -329,3 +329,47 @@ fn a_screen_update_from_an_app_that_sends_only_the_tree_reads() {
     assert!(!update.loading);
     assert!(update.noticed.is_empty());
 }
+
+#[tokio::test]
+async fn a_command_and_how_it_ran_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let sent = Request::RunCommand {
+        command: "ls -la".into(),
+        cwd: Some("/tmp".into()),
+        timeout_secs: 120,
+    };
+    let reply = Reply::Ran(CommandRun {
+        exit_code: Some(0),
+        stdout: "total 0".into(),
+        stderr: String::new(),
+        timed_out: false,
+    });
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &reply).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
+
+    // The names on the wire, and a request with no folder.
+    #[derive(Serialize)]
+    enum Bare {
+        RunCommand { command: String, timeout_secs: u64 },
+    }
+    write_frame(
+        &mut a,
+        &Bare::RunCommand {
+            command: "pwd".into(),
+            timeout_secs: 5,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_frame::<Request>(&mut b).await.unwrap(),
+        Some(Request::RunCommand {
+            command: "pwd".into(),
+            cwd: None,
+            timeout_secs: 5,
+        })
+    );
+}

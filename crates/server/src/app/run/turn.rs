@@ -353,6 +353,14 @@ impl App {
                 // to reading never installs.
                 if act {
                     registry.register(Arc::new(tools::BrewInstallTool {
+                        desktop: connection.clone(),
+                        approved: approved.0.clone(),
+                    }));
+                }
+                // Commands run without asking (`shell::ASKS_BEFORE_RUNNING`), so
+                // a Mac kept to reading and a turn on untrusted text never get them.
+                if act && !untrusted {
+                    registry.register(Arc::new(tools::RunCommandTool {
                         desktop: connection,
                         approved: approved.0.clone(),
                     }));

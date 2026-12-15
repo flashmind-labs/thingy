@@ -6403,6 +6403,7 @@ dependencies = [
  "dispatch2",
  "image",
  "iroh",
+ "libc",
  "log",
  "mac-notification-sys",
  "metrics",

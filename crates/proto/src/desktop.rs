@@ -10,7 +10,7 @@
 //! `Target::Ref`, and `Act` runs an action and waits for the screen to change.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fmt, io, str::FromStr};
+use std::{fmt, io, path::PathBuf, str::FromStr};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// The ALPN of the desktop link, which the app dials and the server serves.
@@ -173,6 +173,17 @@ pub enum Request {
         name: BrewName,
         #[serde(default)]
         cask: bool,
+    },
+    /// Runs `command` with the user's login shell, in `cwd` or else their
+    /// home folder, with no input, for at most `timeout_secs` (capped at
+    /// `COMMAND_TIMEOUT_MAX_SECS`). Like `BrewSearch` it needs no `Begin`;
+    /// answered `Ran`, else `Failed` when it could not start. Apps released
+    /// before it drop the stream.
+    RunCommand {
+        command: String,
+        #[serde(default)]
+        cwd: Option<PathBuf>,
+        timeout_secs: u64,
     },
     /// Runs `action` (a click, typing, a key, a scroll or an open), then
     /// waits up to `settle_ms` for the screen to change and reads it again,
@@ -518,6 +529,22 @@ pub enum Reply {
     Page(Page),
     /// An action ran, for `Act`.
     Acted(Acted),
+    /// A command ran, for `RunCommand`.
+    Ran(CommandRun),
+}
+
+/// The longest a `RunCommand` may run.
+pub const COMMAND_TIMEOUT_MAX_SECS: u64 = 15 * 60;
+
+/// How a `RunCommand` ended: its exit code, `None` when a signal ended it,
+/// and the end of what it wrote to each stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandRun {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    /// It ran out of time and was killed, with everything it started.
+    pub timed_out: bool,
 }
 
 /// What `Act` did: the action's detail, the screen after it and how long
