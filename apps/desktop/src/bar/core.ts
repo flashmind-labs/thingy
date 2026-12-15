@@ -165,6 +165,8 @@ export interface WindowHooks {
   openReport(): void;
   /// Settings' Keyboard shortcuts row: the sheet closes and the shortcuts sheet opens.
   openShortcuts(): void;
+  /// Settings' Set up Mac access row: the sheet closes and the Mac access setup opens.
+  openMacAccess(): void;
   /// Settings' Change beside the assistant: the sheet closes and the connect screen shows.
   openConnect(): void;
   /// A page Settings leads to, such as Apps: the sheet closes and the pane

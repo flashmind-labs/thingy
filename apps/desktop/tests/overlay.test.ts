@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { IDLE, goalLine, partOf, readWork, step } from "../src/overlay/overlay-state.ts";
-import { accessLine, readPermissions } from "../src/center/mac-access-state.ts";
 
 test("a page is the ring only when it says so", () => {
   assert.equal(partOf("?part=ring"), "ring");
@@ -36,11 +35,4 @@ test("a long goal is cut to one line", () => {
   const long = goalLine("a".repeat(200));
   assert.equal(long.length, 90);
   assert.ok(long.endsWith("…"));
-});
-
-test("the permission prompt names what is off", () => {
-  assert.deepEqual(readPermissions(["ScreenRecording", "Accessibility", "Other", "Accessibility"]), ["ScreenRecording", "Accessibility"]);
-  assert.deepEqual(readPermissions(null), []);
-  assert.equal(accessLine(["Accessibility"]), "To use this Mac for you, Thingy needs Accessibility.");
-  assert.equal(accessLine(["Accessibility", "ScreenRecording"]), "To use this Mac for you, Thingy needs Accessibility and Screen Recording.");
 });

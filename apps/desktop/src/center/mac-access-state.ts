@@ -1,9 +1,79 @@
-// The permissions the assistant needs to use this Mac, as the app names them, with no page
-// behind it.
+// The guided setup for what the assistant needs to use this Mac: Accessibility, then Screen
+// Recording, each checked off as macOS grants it. No page behind it.
 
 export type Permission = "Accessibility" | "ScreenRecording";
 
+/// The steps in the order the sheet shows them.
+export const STEPS: readonly Permission[] = ["Accessibility", "ScreenRecording"];
+
 const NAMES: Record<Permission, string> = { Accessibility: "Accessibility", ScreenRecording: "Screen Recording" };
+
+/// Which permissions macOS has granted Thingy, as `desktop_permissions` answers.
+export interface Granted { Accessibility: boolean; ScreenRecording: boolean }
+
+/// One step of the sheet: waiting for its Allow, waiting for the switch in System Settings
+/// after Allow, or done.
+export type StepState = "todo" | "asked" | "done";
+
+/// The setup sheet. It opens on its own once a launch, unless Not now closed it; Settings opens
+/// it any time.
+export type Setup =
+  | { kind: "closed"; dismissed: boolean }
+  | { kind: "open"; granted: Granted; asked: Permission[] };
+
+/// Something that changes the sheet.
+export type SetupEvent =
+  /// The app found permissions missing: at launch, or when the assistant needed one.
+  | { kind: "needed"; missing: Permission[] }
+  /// Settings > General asked for the sheet, with what macOS grants now.
+  | { kind: "open"; granted: Granted }
+  /// A check of what macOS grants now.
+  | { kind: "checked"; granted: Granted }
+  /// Allow on a step: macOS was asked and its page in System Settings opened.
+  | { kind: "asked"; permission: Permission }
+  /// Not now, Esc or a click beside the sheet.
+  | { kind: "dismiss" };
+
+export const START: Setup = { kind: "closed", dismissed: false };
+
+/// What `event` makes of `setup`.
+export function step(setup: Setup, event: SetupEvent): Setup {
+  switch (event.kind) {
+    case "needed":
+      if (setup.kind === "open" || setup.dismissed || !event.missing.length) return setup;
+      return { kind: "open", granted: { Accessibility: !event.missing.includes("Accessibility"), ScreenRecording: !event.missing.includes("ScreenRecording") }, asked: [] };
+    case "open":
+      return setup.kind === "open" ? setup : { kind: "open", granted: event.granted, asked: [] };
+    case "checked":
+      if (setup.kind === "closed") return setup;
+      // The last switch went on: the sheet has nothing left to ask. One opened with everything
+      // on already stays, to show it.
+      if (allGranted(event.granted) && !allGranted(setup.granted)) return { kind: "closed", dismissed: false };
+      if (STEPS.every(permission => setup.granted[permission] === event.granted[permission])) return setup;
+      return { ...setup, granted: event.granted };
+    case "asked":
+      if (setup.kind === "closed" || setup.asked.includes(event.permission)) return setup;
+      return { ...setup, asked: [...setup.asked, event.permission] };
+    case "dismiss":
+      return { kind: "closed", dismissed: true };
+  }
+}
+
+/// Where `permission` stands in the open sheet.
+export function stepState(setup: Extract<Setup, { kind: "open" }>, permission: Permission): StepState {
+  if (setup.granted[permission]) return "done";
+  return setup.asked.includes(permission) ? "asked" : "todo";
+}
+
+/// Whether the sheet should offer to reopen Thingy: Screen Recording was asked for and is still
+/// off, which is how it looks until macOS has Thingy quit and reopen.
+export function offersReopen(setup: Setup): boolean {
+  return setup.kind === "open" && setup.asked.includes("ScreenRecording") && !setup.granted.ScreenRecording;
+}
+
+export function allGranted(granted: Granted): boolean {
+  return STEPS.every(permission => granted[permission]);
+}
 
 /// `payload` as the permissions it names, leaving out what is not one.
 export function readPermissions(payload: unknown): Permission[] {
@@ -13,14 +83,17 @@ export function readPermissions(payload: unknown): Permission[] {
   return known;
 }
 
+/// `payload`, the app's `{ accessibility, screen_recording }`, as what is granted; null when it
+/// is not that.
+export function readGranted(payload: unknown): Granted | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const accessibility: unknown = Reflect.get(payload, "accessibility");
+  const screen: unknown = Reflect.get(payload, "screen_recording");
+  if (typeof accessibility !== "boolean" || typeof screen !== "boolean") return null;
+  return { Accessibility: accessibility, ScreenRecording: screen };
+}
+
 /// The name System Settings gives `permission`.
 export function permissionName(permission: Permission): string {
   return NAMES[permission];
-}
-
-/// What the prompt says for `needed`, one permission or both.
-export function accessLine(needed: Permission[]): string {
-  const names = needed.map(permissionName);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
-  return `To use this Mac for you, Thingy needs ${list}.`;
 }

@@ -159,6 +159,8 @@ pub fn run() {
             chat::groups::answer_group_approval,
             desktop::commands::desktop_access,
             desktop::commands::desktop_open_settings,
+            desktop::commands::desktop_permissions,
+            desktop::commands::desktop_relaunch,
             desktop::commands::desktop_stop,
             desktop::commands::desktop_work,
             chat::groups::close_group,

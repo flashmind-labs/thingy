@@ -362,6 +362,7 @@ function localView(kind: LocalView): ReactNode {
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
+      macAccess: windowHooks ? windowHooks.openMacAccess : null,
       report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
     }) : null;
     case "appearance": return createElement(AppearanceView);

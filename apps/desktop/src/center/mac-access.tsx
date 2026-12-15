@@ -1,40 +1,105 @@
-// A prompt at the bottom of the main window when the assistant tried to use this Mac and a
-// permission it needs is off, with a button to the right page of System Settings.
-import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+// The sheet that sets up what the assistant needs to use this Mac, one permission at a time. It
+// opens at launch when "Let Thingy use this Mac" is on and something is missing, and from
+// Settings > General any time. While it is open it checks every POLL_MS what macOS grants.
+import { useEffect, useSyncExternalStore } from "react";
 import { invoke, listen } from "../ui/tauri.ts";
-import { type Permission, accessLine, permissionName, readPermissions } from "./mac-access-state.ts";
+import { ICONS } from "../ui/icons.tsx";
+import { openSheet } from "../ui/parts.ts";
+import {
+  type Permission, type Setup, type SetupEvent, START, STEPS, type StepState,
+  allGranted, offersReopen, permissionName, readGranted, readPermissions, step, stepState,
+} from "./mac-access-state.ts";
+
+/// How often the open sheet asks what macOS grants.
+const POLL_MS = 1500;
 
 const ignore = () => {};
 
-/// Draws the prompt into its own place in the window.
+/// Listens for permissions the app finds missing, and opens the sheet for them.
 export function mountMacAccess() {
-  const host = document.createElement("div");
-  host.className = "macaccess-host";
-  document.body.append(host);
-  createRoot(host).render(<MacAccess />);
+  void invoke<unknown>("desktop_access").then(list => send({ kind: "needed", missing: readPermissions(list) })).catch(ignore);
+  void listen<unknown>("desktop-access", ({ payload }) => send({ kind: "needed", missing: readPermissions(payload) })).catch(ignore);
 }
 
-function MacAccess() {
-  const [needed, setNeeded] = useState<Permission[]>([]);
-  const [dismissed, setDismissed] = useState(false);
+/// Settings > General's Set up Mac access: the sheet, whatever was dismissed before.
+export function openMacAccess() {
+  void invoke<unknown>("desktop_permissions")
+    .then(payload => send({ kind: "open", granted: readGranted(payload) ?? { Accessibility: false, ScreenRecording: false } }))
+    .catch(ignore);
+}
+
+// ---------- The sheet's state ----------
+
+let setup: Setup = START;
+let shown: { close(): void } | null = null;
+const watchers = new Set<() => void>();
+
+function send(event: SetupEvent) {
+  const was = setup;
+  setup = step(setup, event);
+  if (setup === was) return;
+  for (const watcher of watchers) watcher();
+
+  if (setup.kind === "open" && !shown) show();
+  else if (setup.kind === "closed" && shown) {
+    const sheet = shown;
+    shown = null;
+    sheet.close();
+  }
+}
+
+function show() {
+  // Esc or a click beside the sheet is Not now.
+  const sheet = openSheet("Let Thingy use this Mac", "am-sheet ma-sheet", { onClose: () => { if (shown === sheet) { shown = null; send({ kind: "dismiss" }); } } });
+  shown = sheet;
+  sheet.render(<SetupSheet />);
+}
+
+function watch(watcher: () => void) {
+  watchers.add(watcher);
+  return () => { watchers.delete(watcher); };
+}
+
+// ---------- The sheet ----------
+
+function SetupSheet() {
+  const now = useSyncExternalStore(watch, () => setup);
 
   useEffect(() => {
-    let closed = false;
-    let stop: (() => void) | null = null;
-    // Granted in System Settings: coming back to the window clears what is on now.
-    const check = () => void invoke<unknown>("desktop_access").then(list => { if (!closed) setNeeded(readPermissions(list)); }).catch(ignore);
-    void listen<unknown>("desktop-access", ({ payload }) => { setNeeded(readPermissions(payload)); setDismissed(false); })
-      .then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(ignore);
+    const check = () => void invoke<unknown>("desktop_permissions").then(payload => {
+      const granted = readGranted(payload);
+      if (granted) send({ kind: "checked", granted });
+    }).catch(ignore);
+    const timer = window.setInterval(check, POLL_MS);
     window.addEventListener("focus", check);
     check();
-    return () => { closed = true; stop?.(); window.removeEventListener("focus", check); };
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", check); };
   }, []);
 
-  if (dismissed || !needed.length) return null;
-  return <div className="macaccess" role="alert">
-    <span className="macaccess-t">{accessLine(needed)}</span>
-    {needed.map(permission => <button key={permission} type="button" className="dbtn pri small" onClick={() => void invoke("desktop_open_settings", { permission }).catch(ignore)}>Open {permissionName(permission)}</button>)}
-    <button type="button" className="dbtn quiet small" onClick={() => setDismissed(true)}>Not now</button>
-  </div>;
+  if (now.kind !== "open") return null;
+  const done = allGranted(now.granted);
+  return <>
+    <div className="am-head"><b>Let Thingy use this Mac</b><kbd>esc</kbd></div>
+    <p className="am-sub">{done ? "Thingy has both. When you ask, the assistant can see the screen and use the mouse and keyboard." : "macOS needs two switches turned on for Thingy, one at a time. Allow opens the right page of System Settings."}</p>
+    <ol className="ma-steps">{STEPS.map((permission, index) => <Step key={permission} permission={permission} number={index + 1} state={stepState(now, permission)} />)}</ol>
+    {!now.granted.ScreenRecording && <p className="ma-note">After Screen Recording is on, macOS may ask to quit and reopen Thingy. Choose Quit and Reopen{offersReopen(now) ? ", or reopen it here" : ""}.</p>}
+    <div className="ma-foot">
+      {offersReopen(now) && <button type="button" className="dbtn" onClick={() => void invoke("desktop_relaunch").catch(ignore)}>Reopen Thingy</button>}
+      <button type="button" className={done ? "dbtn pri" : "dbtn quiet"} onClick={() => send({ kind: "dismiss" })}>{done ? "Done" : "Not now"}</button>
+    </div>
+  </>;
+}
+
+const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen." };
+const HINT: Record<StepState, string> = { todo: "Press Allow, then turn on Thingy in the list.", asked: "Turn on Thingy in the list in System Settings.", done: "On" };
+
+function Step({ permission, number, state }: { permission: Permission; number: number; state: StepState }) {
+  const name = permissionName(permission);
+  return <li className="ma-step" data-state={state} aria-label={`${name}: ${state === "done" ? "on" : "off"}`}>
+    <span className="ma-mark" aria-hidden="true">{state === "done" ? ICONS.check : number}</span>
+    <span className="ma-text"><b>{name}</b><small>{state === "done" ? PURPOSE[permission] : `${PURPOSE[permission]} ${HINT[state]}`}</small></span>
+    {state === "done"
+      ? <span className="ma-on">On</span>
+      : <button type="button" className={state === "todo" ? "dbtn pri small" : "dbtn small"} aria-label={`Allow ${name}`} onClick={() => { send({ kind: "asked", permission }); void invoke("desktop_open_settings", { permission }).catch(ignore); }}>{state === "todo" ? "Allow" : "Open again"}</button>}
+  </li>;
 }

@@ -333,7 +333,9 @@ pub(crate) fn request(permission: Permission) {
 pub(crate) fn prompt(permission: Permission) {
     match permission {
         Permission::ScreenRecording => {
-            CGRequestScreenCaptureAccess();
+            if !CGRequestScreenCaptureAccess() {
+                list_for_capture();
+            }
         }
         Permission::Accessibility => {
             let prompt = CFDictionary::from_slices(
@@ -345,6 +347,16 @@ pub(crate) fn prompt(permission: Permission) {
             unsafe { AXIsProcessTrustedWithOptions(Some(prompt.as_opaque())) };
         }
     }
+}
+
+/// Asks ScreenCaptureKit for what it could capture, once, and drops the
+/// answer: some versions of macOS list an app under Screen Recording only
+/// after it used ScreenCaptureKit, not after the Core Graphics request.
+fn list_for_capture() {
+    let ignore = RcBlock::new(|_: *mut SCShareableContent, _: *mut NSError| {});
+    // SAFETY: the handler is a valid block that outlives the call, as
+    // ScreenCaptureKit copies it, and it touches neither argument.
+    unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&ignore) };
 }
 
 fn trusted() -> Option<Reply> {

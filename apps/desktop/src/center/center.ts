@@ -11,7 +11,7 @@ import { pane } from "../bar/pane.ts";
 import { type LinkState, S, type View } from "../bar/core.ts";
 import type { Status } from "../bar/views.ts";
 import { mountNotices } from "./notices.ts";
-import { mountMacAccess } from "./mac-access.tsx";
+import { mountMacAccess, openMacAccess } from "./mac-access.tsx";
 import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
 import { state } from "./state.ts";
@@ -55,6 +55,10 @@ pane.connect({
   openShortcuts() {
     closeSettings();
     toggleShortcuts();
+  },
+  openMacAccess() {
+    closeSettings();
+    openMacAccess();
   },
   openReport() {
     closeSettings();

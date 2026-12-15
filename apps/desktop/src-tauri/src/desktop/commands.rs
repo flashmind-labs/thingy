@@ -6,8 +6,8 @@ use crate::{
     thingy::Service,
 };
 use std::sync::Arc;
-use tauri::{State, Wry};
-use thingy_proto::desktop::Permission;
+use tauri::{AppHandle, State, Wry};
+use thingy_proto::desktop::{Permission, Permissions};
 
 /// The screen's overlay, as a command takes it.
 pub(crate) type Screen<'a> = State<'a, Arc<ScreenOverlay<Wry>>>;
@@ -42,4 +42,20 @@ pub(crate) async fn desktop_open_settings(permission: Permission) -> Result<()> 
     tokio::task::spawn_blocking(move || hands::request(permission))
         .await
         .map_err(|e| DesktopError::Other(e.into()))
+}
+
+/// Which permissions the assistant needs on this Mac are granted now, for
+/// the setup sheet's check marks.
+#[tauri::command]
+pub(crate) async fn desktop_permissions() -> Result<Permissions> {
+    tokio::task::spawn_blocking(hands::permissions)
+        .await
+        .map_err(|e| DesktopError::Other(e.into()))
+}
+
+/// Quits and opens Thingy again, which macOS wants before Screen Recording
+/// takes effect.
+#[tauri::command]
+pub(crate) fn desktop_relaunch(app: AppHandle) {
+    app.restart();
 }
