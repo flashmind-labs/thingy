@@ -7,19 +7,18 @@ const fresh = { status: { link: "unlinked", signed_out: false, server: true, liv
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null, needs_address: false };
 const called = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
 
-test("an app with no address shows the connect screen, with its key and the way to create an assistant", async ({ page }) => {
+test("an app with no address shows the connect screen and the way to create an assistant", async ({ page }) => {
   const errors = pageErrors(page);
   await openDesktop(page, fresh, "simple");
   const connect = page.getByRole("dialog", { name: "Set up your assistant" });
   await expect(connect).toBeVisible();
-  await expect(connect.locator("#appKey")).toHaveText(KEY);
+  await expect(connect.locator("#appKey")).toHaveCount(0);
   await expect(connect.getByRole("button", { name: "Back" })).toHaveCount(0);
 
-  // In order: create, paste, then the key in small print.
+  // Create comes before paste.
   const create = await connect.getByRole("button", { name: "Create my assistant" }).boundingBox();
   const paste = await connect.getByLabel("Paste your assistant's address").boundingBox();
-  const key = await connect.locator("#appKey").boundingBox();
-  expect(create && paste && key && create.y < paste.y && paste.y < key.y).toBe(true);
+  expect(create && paste && create.y < paste.y).toBe(true);
 
   await connect.getByRole("button", { name: "Create my assistant" }).click();
   await expect.poll(() => called(page, "create_assistant")).toHaveLength(1);

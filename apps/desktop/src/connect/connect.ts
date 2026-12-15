@@ -38,7 +38,7 @@ function Screen() {
   const { shown, assistant, linkError } = useStore(screen);
   if (!shown) return null;
   return createElement(ConnectView, {
-    assistant, linkError,
+    linkError,
     back: assistant?.address != null ? closeConnect : null,
     connected: () => { closeConnect(); whenConnected(); },
   });

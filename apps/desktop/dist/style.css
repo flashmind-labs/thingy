@@ -1676,9 +1676,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect-paste .dfield input { min-height: 44px; font-family: var(--mono); font-size: 13px }
 .dconnect-paste .dbtn { min-height: 44px; padding: 0 16px; font-size: 14px }
 .dconnect .derr { min-height: 18px; font-size: 14px; line-height: 20px; text-wrap: pretty }
-.dconnect-key { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; margin-top: 8px; font-size: 12px; color: var(--muted) }
-.dconnect-key span { flex: none }
-.dconnect-key code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px }
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }

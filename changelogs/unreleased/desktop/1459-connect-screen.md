@@ -1,8 +1,7 @@
 ### Added
 
 - Desktop: an app with no assistant yet opens on a connect screen. "Create my
-  assistant" opens the website with this app's key, and the address the
-  website shows (`iroh:` and 64 letters and numbers) is pasted there to
+  assistant" opens the website, and the address the website shows (`iroh:` and 64 letters and numbers) is pasted there to
   connect, with no restart.
 - Desktop: a `thingy://assistant?address=iroh:...` link connects the app the
   same way as pasting the address.

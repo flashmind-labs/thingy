@@ -18,8 +18,6 @@ function CopyButton({ text, id, label }: { text: string; id: string; label: stri
 }
 
 interface ConnectProps {
-  /// Null while Rust has not said, or could not.
-  assistant: Assistant | null;
   /// Why a `thingy://assistant` link did not connect, empty when none failed.
   linkError: string;
   /// Leaves without connecting; null on first run, when there is nothing to go back to.
@@ -28,7 +26,7 @@ interface ConnectProps {
   connected(): void;
 }
 
-export function ConnectView({ assistant, linkError, back, connected }: ConnectProps) {
+export function ConnectView({ linkError, back, connected }: ConnectProps) {
   const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false), [opened, setOpened] = useState(false);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
@@ -65,7 +63,6 @@ export function ConnectView({ assistant, linkError, back, connected }: ConnectPr
         <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
       </form>
       <div className="derr" id="connectErr" role="alert">{error}</div>
-      {assistant && <div className="dconnect-key"><span>This app's key</span><code id="appKey">{assistant.key}</code><CopyButton text={assistant.key} id="copyKey" label="Copy this app's key" /></div>}
       {back && <button type="button" className="dbtn quiet" id="connectBack" onClick={back}>Back</button>}
     </div>
   </div>;

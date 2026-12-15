@@ -12,18 +12,15 @@ use crate::{
     },
     tray,
 };
-use iroh::EndpointId;
 use serde::Serialize;
 use std::{env, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
-/// The website that makes a person's assistant for their app's key.
+/// The website that makes a person's assistant and shows its address.
 const SITE_URL: &str = "https://thingy.flashmind.com";
 /// Names another website, for testing.
 const SITE_VARIABLE: &str = "THINGY_SITE_URL";
-/// The website reads the app's key from this part of the link.
-const KEY_PARAMETER: &str = "key";
 /// What starts the link the website hands back.
 pub(crate) const LINK: &str = "thingy://assistant";
 
@@ -50,23 +47,21 @@ pub fn assistant(thingy: Service<'_>) -> AssistantView {
     }
 }
 
-/// Opens the website in the browser, where this app's key gets an assistant.
+/// Opens the website in the browser, where the person creates an assistant
+/// and gets its address.
 #[tauri::command]
-pub fn create_assistant(thingy: Service<'_>) -> Result<()> {
+pub fn create_assistant() -> Result<()> {
     let site = env::var(SITE_VARIABLE)
         .ok()
         .filter(|site| !site.trim().is_empty());
-    let url = create_url(site.as_deref().unwrap_or(SITE_URL), thingy.id())?;
+    let url = site_url(site.as_deref().unwrap_or(SITE_URL))?;
     open_url(Into::<String>::into(url))
 }
 
-/// The website's page for `key`: `<site>/?key=<key>`.
-fn create_url(site: &str, key: EndpointId) -> Result<Url> {
-    let mut url = Url::parse(site.trim())
-        .map_err(|e| DesktopError::BadRequest(format!("{SITE_VARIABLE} is not a URL: {e}")))?;
-    url.query_pairs_mut()
-        .append_pair(KEY_PARAMETER, &key.to_string());
-    Ok(url)
+/// The website's page, checked to be a URL.
+fn site_url(site: &str) -> Result<Url> {
+    Url::parse(site.trim())
+        .map_err(|e| DesktopError::BadRequest(format!("{SITE_VARIABLE} is not a URL: {e}")))
 }
 
 /// Connects to the assistant at a pasted address, a bare endpoint id or a
