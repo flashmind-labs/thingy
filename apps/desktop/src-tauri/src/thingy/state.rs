@@ -144,6 +144,10 @@ pub struct Saved {
     /// by the avatar and in the bar.
     #[serde(default)]
     pub speak_replies: bool,
+    /// Live mode plays short, quiet sounds when it is ready, takes a
+    /// request, is done, stops or fails.
+    #[serde(default = "on")]
+    pub voice_sounds: bool,
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
@@ -220,6 +224,7 @@ impl Default for Saved {
             pause_length: PauseLength::default(),
             live_engine: default_engine(),
             speak_replies: false,
+            voice_sounds: true,
             live_chats: Vec::new(),
             signed_out: false,
             zoom: Zoom::default(),

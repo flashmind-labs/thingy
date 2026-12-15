@@ -12,7 +12,7 @@ use crate::{
     thingy::Thingy,
     voice::{
         news::Teller,
-        rows::{self, Row},
+        rows::{self, Progress, Row},
     },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -183,6 +183,8 @@ pub enum RunNews {
     Tool(ToolNews),
     /// What a tool step found, for live mode's card.
     Rows(Vec<Row>),
+    /// How far the task's checklist got.
+    Progress(Progress),
     /// The run waits for the user to allow an action.
     Approval(Asking),
     /// The run, or the stream of it, failed.
@@ -622,6 +624,10 @@ impl Thingy {
 
                     if !found.is_empty() {
                         tell(RunNews::Rows(found));
+                    }
+
+                    if let Some(progress) = rows::progress_of(&name, &output) {
+                        tell(RunNews::Progress(progress));
                     }
 
                     BarEvent::ToolResult {

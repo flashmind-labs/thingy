@@ -397,6 +397,15 @@ impl Thingy {
         self.update_saved(|s| s.speak_replies = on);
     }
 
+    /// Whether live mode plays its short sounds.
+    pub fn voice_sounds(&self) -> bool {
+        self.saved().voice_sounds
+    }
+
+    pub fn set_voice_sounds(&self, on: bool) {
+        self.update_saved(|s| s.voice_sounds = on);
+    }
+
     /// Whether the assistant may use this Mac through the desktop link.
     pub fn use_mac(&self) -> bool {
         self.saved().use_mac

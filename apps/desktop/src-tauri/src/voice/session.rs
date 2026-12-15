@@ -10,7 +10,7 @@ use super::{
     hotkey,
     news::Heard,
     reader::Reader,
-    rows::Row,
+    rows::{Progress, Row},
 };
 use crate::bar;
 use std::{
@@ -165,6 +165,8 @@ pub(super) struct Session {
     pub(super) step_app: Option<String>,
     /// What the reply's tool steps found, for the card under it.
     pub(super) rows: Vec<Row>,
+    /// How far the reply's task checklist got.
+    pub(super) progress: Option<Progress>,
     /// The approvals waiting, for an orb opened after they came and for
     /// their notifications if live mode ends first.
     pub(super) asks: Asks,
@@ -306,6 +308,7 @@ impl Voice {
                 step: None,
                 step_app: None,
                 rows: Vec::new(),
+                progress: None,
                 asks: Asks::default(),
                 sheet: false,
                 early: None,

@@ -164,6 +164,8 @@ fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
             step_app: None,
             reply: String::new(),
             rows: Vec::new(),
+            progress: None,
+            sounds: true,
             speaking: false,
             pause_sends: true,
             session: None,
@@ -285,4 +287,44 @@ fn a_press_that_catches_a_flying_robot_is_no_click() {
         ..release(now + Duration::from_millis(260))
     };
     assert!(is_click(pressed, old, 1.0));
+}
+
+#[test]
+fn the_docked_window_centres_on_the_notch_and_stays_on_screen() {
+    let air = DockScreen {
+        x: 0.0,
+        width: 1470.0,
+        top: 956.0,
+        notch: Some((
+            640.0,
+            Notch {
+                width: 190.0,
+                height: 32.0,
+            },
+        )),
+    };
+    // Its centre is the notch's, 735 points in.
+    assert_eq!(dock_left(air, 430.0), 520.0);
+
+    let plain = DockScreen {
+        x: -1920.0,
+        width: 1920.0,
+        top: 1080.0,
+        notch: None,
+    };
+    assert_eq!(dock_left(plain, 400.0), -1920.0 + 760.0);
+    // Wider than the screen, it starts at its left edge.
+    assert_eq!(dock_left(plain, 2400.0), -1920.0);
+
+    let off_centre = DockScreen {
+        notch: Some((
+            20.0,
+            Notch {
+                width: 100.0,
+                height: 32.0,
+            },
+        )),
+        ..air
+    };
+    assert_eq!(dock_left(off_centre, 430.0), 0.0);
 }

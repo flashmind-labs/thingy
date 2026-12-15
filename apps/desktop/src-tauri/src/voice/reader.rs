@@ -1,7 +1,14 @@
 //! Reading lines aloud: each line's audio fetched while the one before
 //! plays, fillers in quiet stretches, and captions for lines without voice.
 
-use super::{Voice, audio::Audio, news::Heard, reply::Outcome, rows::Row, session::Playing};
+use super::{
+    Voice,
+    audio::Audio,
+    news::Heard,
+    reply::Outcome,
+    rows::{Progress, Row},
+    session::Playing,
+};
 use crate::thingy::RunNews;
 use anyhow::Context;
 use std::{
@@ -192,6 +199,7 @@ impl Voice {
                     self.set_step(id, Some(step.label), step.app);
                 }
                 RunNews::Rows(rows) => self.add_rows(id, rows),
+                RunNews::Progress(progress) => self.set_progress(id, progress),
                 RunNews::Approval(approval) => {
                     outcome.asked = true;
                     self.asking(id, approval);
@@ -215,6 +223,15 @@ impl Voice {
     fn add_rows(&self, id: u64, rows: Vec<Row>) {
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
             s.rows.extend(rows);
+        }
+
+        self.show(id);
+    }
+
+    /// Shows how far the task's checklist got.
+    fn set_progress(&self, id: u64, progress: Progress) {
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.progress = Some(progress);
         }
 
         self.show(id);
@@ -295,6 +312,7 @@ impl Voice {
                         self.set_step(id, Some(step.label), step.app);
                     }
                     Some(RunNews::Rows(rows)) => self.add_rows(id, rows),
+                    Some(RunNews::Progress(progress)) => self.set_progress(id, progress),
                     Some(RunNews::Approval(approval)) => {
                         outcome.asked = true;
                         self.asking(id, approval);

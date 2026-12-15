@@ -2,7 +2,7 @@ import type { LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength 
 
 interface Props {
   settings: MacSettings; server: boolean; busy: ReadonlySet<string>;
-  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; useMac(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void;
+  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void; useMac(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void;
   /// Opens the Mac access setup; null where the window has none.
   macAccess: (() => void) | null; report(): void;
 }
@@ -20,6 +20,7 @@ export function GeneralView(p: Props) {
       {s.send_on_pause && <><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={p.busy.size > 0} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></>}</>}
     {p.server && p.engines && p.engines.length > 1 && <LiveEngines engines={p.engines} picked={s.live_engine ?? "eleven_labs"} busy={p.busy.size > 0} pick={p.engine} />}
     {p.server && <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={p.busy.size > 0} onClick={() => p.speak(s.speak_replies !== true)} /></div>}
+    {p.server && <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={p.busy.size > 0} onClick={() => p.sounds(s.voice_sounds === false)} /></div>}
     <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div><div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>
   </>;
 }

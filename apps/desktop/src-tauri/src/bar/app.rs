@@ -92,6 +92,8 @@ pub struct Settings {
     live_engine: LiveEngine,
     /// Live mode reads replies aloud.
     speak_replies: bool,
+    /// Live mode plays its short sounds.
+    voice_sounds: bool,
     /// Whether this computer is a Mac the assistant could use.
     mac: bool,
     /// Let Thingy use this Mac.
@@ -111,6 +113,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         pause_length: thingy.pause_length(),
         live_engine: thingy.live_engine(),
         speak_replies: thingy.speak_replies(),
+        voice_sounds: thingy.voice_sounds(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),
         show_avatar: thingy.show_avatar(),

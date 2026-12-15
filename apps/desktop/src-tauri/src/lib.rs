@@ -136,6 +136,7 @@ pub fn run() {
             bar::live::live_engines,
             bar::live::set_live_engine,
             bar::live::set_speak_replies,
+            bar::live::set_voice_sounds,
             bar::live::set_show_avatar,
             bar::live::toggle_live,
             bar::pasted_image::read_pasted_image,

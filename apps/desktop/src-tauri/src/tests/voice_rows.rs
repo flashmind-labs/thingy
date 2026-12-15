@@ -109,3 +109,19 @@ fn other_results_give_no_rows() {
     );
     assert!(of("GMAIL_SEND_EMAIL", "sent").is_empty());
 }
+
+#[test]
+fn a_task_checklist_tells_how_far_it_got() {
+    let output = json!({ "type": "task_progress", "steps": [
+        { "label": "Open GitHub", "status": "completed" },
+        { "label": "Read notifications", "status": "completed" },
+        { "label": "Sum up", "status": "in_progress" },
+    ] })
+    .to_string();
+    assert_eq!(
+        progress_of("task_progress", &output),
+        Some(Progress { done: 2, total: 3 })
+    );
+    assert_eq!(progress_of("task_progress", r#"{"steps":[]}"#), None);
+    assert_eq!(progress_of("web_search", &output), None);
+}

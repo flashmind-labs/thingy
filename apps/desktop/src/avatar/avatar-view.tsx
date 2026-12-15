@@ -4,8 +4,9 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
-import { cardShownMs, hears, island, panelLines, readPanelView, toastMs, type CardBody, type PanelView, type PillToast } from "./pill-state.ts";
-import { Capsule, LiveCard, type Notch } from "./pill-view.tsx";
+import { earconForToast, earconForView, mayPlay, play, type Earcon } from "./earcons.ts";
+import { island, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
+import { Capsule, type Notch } from "./pill-view.tsx";
 import { animateThrow, type ThrowAnimation } from "./throw-animation.ts";
 import { Robot } from "../ui/avatar.tsx";
 
@@ -24,8 +25,6 @@ const ringStyle = (ms: number): CSSProperties & { "--ms": string } => ({ "--ms":
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
 /// How far a press moves, in CSS pixels, before it drags the robot instead of clicking it.
 const DRAG_FROM = 4;
-/// How long the card takes to fade and slide away.
-const CARD_OUT_MS = 220;
 
 /// `payload` as the notch's size, or null for a screen with none.
 function readNotch(payload: unknown): Notch | null {
@@ -35,15 +34,6 @@ function readNotch(payload: unknown): Notch | null {
   return typeof width === "number" && typeof height === "number" && width > 0 && height > 0 ? { width, height } : null;
 }
 
-/// What the card shows, as one string, so a new reply or new rows bring a dismissed card back.
-function cardKey(body: CardBody): string {
-  switch (body.kind) {
-    // A turn's first words name it, so a card dismissed while the user talked comes back for the next turn.
-    case "hearing": return `hearing:${(body.words || body.partial).slice(0, 24)}`;
-    case "said": return `said:${body.text}`;
-    case "reply": return `reply:${body.text}:${body.rows.length}`;
-  }
-}
 
 export function Avatar() {
   const [view, setView] = useState<View | null>(null);
@@ -101,11 +91,21 @@ export function Avatar() {
   const soon = useCallback((ms: number | null) => {
     setRing(was => ms === null ? null : { ms: Math.max(1, ms), key: (was?.key ?? 0) + 1 });
   }, []);
+  /// Live mode's view as the page last read it, for the sounds its changes make.
+  const heard = useRef<PanelView | null>(null);
+  /// Plays `earcon` unless the user is talking or sounds are off.
+  const chime = useCallback((earcon: Earcon | null) => {
+    if (earcon && mayPlay(heard.current)) play(earcon);
+  }, []);
   const onView = useCallback((event: unknown) => {
     const next = readView(event);
     if (!next) return;
-    live.current = true; setView(next); setPillView(readPanelView(event)); if (next.phase !== "listening") soon(null);
-  }, [soon]);
+    const panel = readPanelView(event);
+    const was = heard.current;
+    heard.current = panel;
+    if (panel) chime(earconForView(was, panel));
+    live.current = true; setView(next); setPillView(panel); if (next.phase !== "listening") soon(null);
+  }, [soon, chime]);
   const ask = useCallback((w: Waiting) => {
     if (!asks.current.add(w)) return;
     if (asks.current.count === 1) setFailure("");
@@ -167,11 +167,13 @@ export function Avatar() {
         if (asks.current.remove(event.query_id)) { if (first) setFailure(""); redrawAsks(); }
       } else if (event.kind === "toast") {
         const bad = event.bad === true;
+        chime(earconForToast(event.text, bad));
         setToast({ text: event.text, bad }); if (timer.current !== null) clearTimeout(timer.current);
         timer.current = setTimeout(() => setToast(null), toastMs(bad));
       } else if (event.kind === "soon") soon(event.ms);
-      else if (event.kind === "sent") { soon(null); setSent(typeof event.text === "string" ? event.text : ""); }
+      else if (event.kind === "sent") { soon(null); chime("got"); setSent(typeof event.text === "string" ? event.text : ""); }
       else if (event.kind === "left") {
+        chime("off"); heard.current = null;
         asks.current.clear(); redrawAsks(); setFailure(""); live.current = false; setView(null); setPillView(null); setSent("");
         if (timer.current !== null) clearTimeout(timer.current);
         setToast(null); soon(null);
@@ -188,7 +190,7 @@ export function Avatar() {
       closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current);
       flight.current?.cancel();
     };
-  }, [ask, soon, onView, onThrown]);
+  }, [ask, soon, onView, onThrown, chime]);
 
   // A finished reply hides after a while; one still being written stays.
   useEffect(() => {
@@ -197,37 +199,20 @@ export function Avatar() {
     return () => clearTimeout(hide);
   }, [finished]);
 
-  // The card under the capsule: a finished reply goes after a while unless the pointer is on it, and a click
-  // dismisses it. It fades and slides away before it goes.
-  const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
-  const top = lines && pillView ? island(lines, pillView, toast, goal) : null;
-  const body = top?.card ?? null;
-  const key = body ? cardKey(body) : null;
+  // The capsule: a finished reply goes after a while unless the pointer is on it, and a click dismisses it.
   const [gone, setGone] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
-  const settled = body?.kind === "reply" && !body.streaming;
-  const shownFor = body ? cardShownMs(body) : 0;
+  const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
+  const top = lines && pillView ? island(lines, pillView, toast, goal, gone) : null;
+  const reply = top?.reply ?? null;
+  const settled = top?.lead.kind === "reply" && !top.lead.streaming;
+  const shownFor = replyShownMs(top?.rows.length ?? 0);
   useEffect(() => {
-    if (!settled || held || key === null || key === gone) return;
-    const hide = setTimeout(() => setGone(key), shownFor);
+    if (!settled || held || reply === null) return;
+    const hide = setTimeout(() => setGone(reply), shownFor);
     return () => clearTimeout(hide);
-  }, [settled, held, key, gone, shownFor]);
-  const cardShown = body && key !== gone ? body : null;
-  const shownKey = cardShown ? key : null;
-  /// The last card shown, kept while it fades out.
-  const lastCard = useRef<CardBody | null>(null);
-  if (cardShown) lastCard.current = cardShown;
-  const [leaving, setLeaving] = useState<CardBody | null>(null);
-  useEffect(() => {
-    if (shownKey !== null) { setLeaving(null); return; }
-    const was = lastCard.current;
-    if (!was) return;
-    lastCard.current = null;
-    setLeaving(was);
-    const out = setTimeout(() => setLeaving(null), CARD_OUT_MS);
-    return () => clearTimeout(out);
-  }, [shownKey]);
-  const cardBody = cardShown ?? leaving;
+  }, [settled, held, reply, shownFor]);
+
 
   // A press that stays put is a click and talks; one that moves drags the window, natively, so it follows the
   // pointer smoothly. Rust keeps where it is let go, or throws it on when it is let go moving (`onThrown`).
@@ -268,7 +253,7 @@ export function Avatar() {
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
-  const pill = lines && pillView && top ? { mode: lines.mode, hears: hears(pillView), status: top.status, holdOnly: pillView.hold_only } : null;
+  const pill = lines && pillView && top ? { mode: lines.mode, island: top, holdOnly: pillView.hold_only } : null;
   const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
@@ -277,9 +262,8 @@ export function Avatar() {
     {live.current && !pill && <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>}
   </div>;
   return <div ref={root} className={pill ? "av docked" : `av ${corner.side} ${corner.edge}`}>
-    {pill && <Capsule mode={pill.mode} hears={pill.hears} status={pill.status} notch={notch} robot={cell} />}
-    {pill && cardBody && <LiveCard key={cardBody.kind} body={cardBody} leaving={!cardShown}
-      holdOnly={pill.holdOnly} onDismiss={() => { if (key) setGone(key); }} onHold={setHeld} />}
+    {pill && <Capsule mode={pill.mode} island={pill.island} notch={notch} robot={cell} holdOnly={pill.holdOnly}
+      onDismiss={() => { if (reply) setGone(reply); }} onHold={setHeld} />}
     {shown.cards && <div className="astack">
       <div className={`otoast${toast?.bad ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
       <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>

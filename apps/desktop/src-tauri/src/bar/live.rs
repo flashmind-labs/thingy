@@ -237,6 +237,13 @@ pub fn set_speak_replies(thingy: Service<'_>, enabled: bool) {
     thingy.set_speak_replies(enabled);
 }
 
+/// Whether live mode plays its short sounds.
+#[tauri::command]
+pub fn set_voice_sounds(thingy: Service<'_>, voice: Live<'_>, enabled: bool) {
+    thingy.set_voice_sounds(enabled);
+    voice.show_now();
+}
+
 /// Whether a pause sends in live mode, rather than only saying "send".
 #[tauri::command]
 pub fn set_send_on_pause(thingy: Service<'_>, voice: Live<'_>, enabled: bool) {

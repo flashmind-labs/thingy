@@ -466,12 +466,16 @@ pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(area) = screen_under_mouse(app)? else {
         return show(app);
     };
-    find_notch(app);
     let Some(state) = app.try_state::<Avatar>() else {
         return show(app);
     };
     let shown = avatar.is_visible().unwrap_or(false);
-    let was = state.place().docked.replace(area);
+    let was = {
+        let mut place = state.place();
+        // It goes straight to the top: no glide from its spot.
+        place.glide = None;
+        place.docked.replace(area)
+    };
     // The pill says what Thingy does on the Mac: the strip at the top of the
     // screen would sit behind it as a second overlay.
     strip_shown(app, false);
@@ -481,13 +485,11 @@ pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
 
     if !shown {
-        // Nothing on screen to glide from: it starts at the top.
-        show(app)?;
-        return Ok(());
+        return show(app);
     }
 
     let size = avatar.inner_size()?.cast();
-    glide(app, &avatar, dock_frame(size, area).cast())
+    put(app, &avatar, size, false)
 }
 
 /// Live mode ended: the avatar glides back to its
@@ -1050,6 +1052,10 @@ fn put<R: Runtime>(
     size: PhysicalSize<f64>,
     tab: bool,
 ) -> tauri::Result<()> {
+    if let Some(area) = app.try_state::<Avatar>().and_then(|a| a.place().docked) {
+        return put_docked(app, avatar, size, area);
+    }
+
     let Some(to) = target(app, size, tab)? else {
         return Ok(());
     };
@@ -1122,57 +1128,123 @@ fn screen_under_mouse<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Ar
     Ok(app.primary_monitor()?.map(|monitor| full(&monitor)))
 }
 
-/// Tells the page the notch of the screen under the mouse, from the main
-/// thread, where AppKit lists the screens.
-fn find_notch<R: Runtime>(app: &AppHandle<R>) {
-    let handle = app.clone();
-    let done = app.run_on_main_thread(move || {
-        let notch = notch_under_mouse();
-
-        if let Some(state) = handle.try_state::<Avatar>() {
-            state.place().notch = notch;
-        }
-
-        if let Err(e) = handle.emit_to(LABEL, NOTCH_EVENT, notch) {
-            log::debug!("telling the avatar the notch: {e}");
-        }
-    });
-
-    if let Err(e) = done {
-        log::debug!("finding the notch: {e}");
-    }
+/// The top of a screen live mode docks on, in AppKit's points: where its
+/// left edge is, how wide it is, the height of its top edge, and its notch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DockScreen {
+    pub x: f64,
+    pub width: f64,
+    pub top: f64,
+    /// The notch's left edge from the screen's, and its size.
+    pub notch: Option<(f64, Notch)>,
 }
 
-/// The notch of the screen under the mouse: the strip between the menu
-/// bar's two sides, as tall as the screen's unsafe top.
+/// The left edge of a docked window `width` wide on `screen`: centred on
+/// the notch, or on the screen without one, and never past either side.
+pub fn dock_left(screen: DockScreen, width: f64) -> f64 {
+    let centre = match screen.notch {
+        Some((left, notch)) => screen.x + left + notch.width / 2.0,
+        None => screen.x + screen.width / 2.0,
+    };
+    let most = (screen.x + screen.width - width).max(screen.x);
+    (centre - width / 2.0).clamp(screen.x, most).round()
+}
+
+/// Puts the docked window at the top of the screen with the notch, or the
+/// main screen, centred on it. On the Mac AppKit places it, in points, so
+/// no saved spot, glide or pixel conversion can move it off the notch.
 #[cfg(target_os = "macos")]
-fn notch_under_mouse() -> Option<Notch> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSEvent, NSScreen};
+fn put_docked<R: Runtime>(
+    app: &AppHandle<R>,
+    avatar: &WebviewWindow<R>,
+    _: PhysicalSize<f64>,
+    _: Area,
+) -> tauri::Result<()> {
+    let window = avatar.clone();
+    let app = app.clone();
+    avatar.run_on_main_thread(move || {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSWindow;
+        use objc2_foundation::NSPoint;
 
-    let mtm = MainThreadMarker::new()?;
-    let at = NSEvent::mouseLocation();
-    let screens = NSScreen::screens(mtm);
-    let screen = screens.iter().find(|screen| {
-        let frame = screen.frame();
-        (frame.origin.x..=frame.origin.x + frame.size.width).contains(&at.x)
-            && (frame.origin.y..=frame.origin.y + frame.size.height).contains(&at.y)
-    })?;
-    let height = screen.safeAreaInsets().top;
-
-    if height <= 0.0 {
-        return None;
-    }
-
-    let sides =
-        screen.auxiliaryTopLeftArea().size.width + screen.auxiliaryTopRightArea().size.width;
-    let width = screen.frame().size.width - sides;
-    (width > 0.0).then_some(Notch { width, height })
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(screen) = dock_screen(mtm) else {
+            return;
+        };
+        let Ok(ns_window) = window.ns_window() else {
+            return;
+        };
+        // SAFETY: Tauri hands out the window's live NSWindow, and this runs
+        // on the main thread, where AppKit wants it changed.
+        let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
+        let width = ns_window.frame().size.width;
+        ns_window.setFrameTopLeftPoint(NSPoint::new(dock_left(screen, width), screen.top));
+        tell_notch(&app, screen.notch.map(|(_, notch)| notch));
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn notch_under_mouse() -> Option<Notch> {
-    None
+fn put_docked<R: Runtime>(
+    app: &AppHandle<R>,
+    avatar: &WebviewWindow<R>,
+    size: PhysicalSize<f64>,
+    area: Area,
+) -> tauri::Result<()> {
+    tell_notch(app, None);
+    let screen = DockScreen {
+        x: area.x,
+        width: area.width,
+        top: area.y,
+        notch: None,
+    };
+    avatar.set_position(PhysicalPosition::new(dock_left(screen, size.width), area.y).cast::<i32>())
+}
+
+/// The screen live mode docks on: the one with the notch, else the main
+/// screen, the one in use.
+#[cfg(target_os = "macos")]
+fn dock_screen(mtm: objc2::MainThreadMarker) -> Option<DockScreen> {
+    use objc2_app_kit::NSScreen;
+
+    let of = |screen: &NSScreen| {
+        let frame = screen.frame();
+        let height = screen.safeAreaInsets().top;
+        let left = screen.auxiliaryTopLeftArea().size.width;
+        let sides = left + screen.auxiliaryTopRightArea().size.width;
+        let width = frame.size.width - sides;
+        let notch =
+            (height > 0.0 && width > 0.0 && left > 0.0).then_some((left, Notch { width, height }));
+        DockScreen {
+            x: frame.origin.x,
+            width: frame.size.width,
+            top: frame.origin.y + frame.size.height,
+            notch,
+        }
+    };
+    let screens: Vec<DockScreen> = NSScreen::screens(mtm).iter().map(|s| of(&s)).collect();
+    screens
+        .iter()
+        .copied()
+        .find(|screen| screen.notch.is_some())
+        .or_else(|| NSScreen::mainScreen(mtm).map(|s| of(&s)))
+        .or_else(|| screens.first().copied())
+}
+
+/// Tells the page the notch it sits around, when it changed.
+fn tell_notch<R: Runtime>(app: &AppHandle<R>, notch: Option<Notch>) {
+    let Some(state) = app.try_state::<Avatar>() else {
+        return;
+    };
+
+    if std::mem::replace(&mut state.place().notch, notch) == notch {
+        return;
+    }
+
+    if let Err(e) = app.emit_to(LABEL, NOTCH_EVENT, notch) {
+        log::debug!("telling the avatar the notch: {e}");
+    }
 }
 
 /// The robot's spot, the work area of the screen it is on and that screen's

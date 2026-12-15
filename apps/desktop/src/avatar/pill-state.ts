@@ -1,7 +1,7 @@
-// Live mode at the top of the screen: a black capsule around the notch, with the robot and the voice's level, and a
-// status line under it while Thingy works; and a card under the capsule with what the user says as they say it
-// (words still being heard greyed), then Thingy's reply and the rows its steps found. Drawn from the native `live`
-// view.
+// Live mode at the top of the screen: a black capsule, the notch grown sideways. Left of the notch it says what the
+// user says as they say it (words still being heard greyed), what Thingy is doing, or its reply on one line; right of
+// it the voice's level, or how far a task got. A reply with results grows it downward with compact rows. Drawn from
+// the native `live` view.
 
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
@@ -44,6 +44,10 @@ export interface PanelView {
   reply: string;
   /// What the reply's steps found.
   rows: Row[];
+  /// How far a task with a checklist got.
+  progress: { done: number; total: number } | null;
+  /// Live mode plays its short sounds.
+  sounds: boolean;
   speaking: boolean;
   /// Push to talk: nothing listens between holds.
   hold_only: boolean;
@@ -150,57 +154,80 @@ export function toastMs(bad: boolean): number {
   return bad ? 7000 : 1600;
 }
 
-/// A toast in the capsule's status line; `bad` when it says why something failed.
+/// A toast in the capsule; `bad` when it says why something failed.
 export interface PillToast { text: string; bad: boolean }
 
-/// The capsule's status line, under the notch, while Thingy works or when something happened.
-export type Status =
-  /// What Thingy is doing, with the logo of the app it uses.
-  | { kind: "step"; text: string; app: string | null }
-  | { kind: "waiting" }
-  | { kind: "toast"; text: string; bad: boolean };
+/// The toasts that say live mode stopped what it did: the capsule greys out for them.
+const STOPPED = new Set(["Stopped", "Cancelled"]);
 
-/// What the card under the capsule shows.
-export type CardBody =
+/// What the capsule says left of the notch.
+export type Lead =
+  /// Nothing said yet: the robot, with a dot lit while live mode hears.
+  | { kind: "ready"; on: boolean }
   /// The user talking: `partial` may still change and shows greyed.
   | { kind: "hearing"; words: string; partial: string }
-  /// What the user said, sent, while Thingy has not answered yet.
-  | { kind: "said"; text: string }
-  /// Thingy's reply and the rows its steps found; `streaming` while it is still written or read out.
-  | { kind: "reply"; text: string; streaming: boolean; rows: Row[] };
+  /// What Thingy is doing, with the logo of the app it uses.
+  | { kind: "working"; text: string; app: string | null }
+  | { kind: "waiting" }
+  | { kind: "toast"; text: string; bad: boolean }
+  /// Live mode stopped what it did: greyed.
+  | { kind: "stopped"; text: string }
+  /// Thingy's reply, on one line; `streaming` while it is still written or read out.
+  | { kind: "reply"; text: string; streaming: boolean };
 
-export interface Island { status: Status | null; card: CardBody | null }
+/// What the capsule shows right of the notch: the voice's level, or how far a task with a checklist got.
+export type Trail = { kind: "bars"; on: boolean } | { kind: "progress"; done: number; total: number } | { kind: "none" };
 
-/// What the capsule and the card show for `lines` of `view`: a toast, or what Thingy is doing (`doing`, its goal on
-/// the Mac, when it has no step of its own), in the status line; the user's words while they talk, else the reply
-/// and its rows, else what was said while Thingy works, on the card.
-export function island(lines: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null = null): Island {
-  return { status: status(lines, view, toast, doing), card: card(lines, view) };
+/// The capsule: one line around the notch, and the rows a reply found, which grow it downward.
+export interface Island { lead: Lead; trail: Trail; rows: Row[]; reply: string | null }
+
+/// What the capsule shows for `lines` of `view`: the user's words while they talk, else a toast, else what Thingy
+/// is doing (`doing`, its goal on the Mac, when it has no step of its own), else its reply and the rows it found
+/// until `gone`, the reply dismissed, names it, else that it listens.
+export function island(lines: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null = null, gone: string | null = null): Island {
+  const lead = leadOf(lines, view, toast, doing, gone);
+  const reply = lead.kind === "reply" ? replyKey(view) : null;
+  return { lead, trail: trailOf(lead, view), rows: lead.kind === "reply" ? view.rows : [], reply };
 }
 
-function status({ thingy }: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null): Status | null {
-  if (toast) return { kind: "toast", text: toast.text, bad: toast.bad };
+function leadOf({ you, thingy }: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null, gone: string | null): Lead {
+  // A lone word still being heard may be a cough or a false start: it waits for more.
+  if (you.kind === "hearing" && (you.words.trim() || you.partial.trim().split(/\s+/).length > 1)) return you;
+  if (toast) return STOPPED.has(toast.text) ? { kind: "stopped", text: toast.text } : { kind: "toast", text: toast.text, bad: toast.bad };
 
   switch (thingy.kind) {
     case "waiting": return thingy;
-    case "step": return { kind: "step", text: thingy.text, app: view.step_app };
-    case "thinking": return { kind: "step", text: doing ? tail(flat(doing)) : "Thinking", app: null };
+    case "step": return { kind: "working", text: thingy.text, app: view.step_app };
+    case "thinking": return { kind: "working", text: doing ? tail(flat(doing)) : "Thinking", app: null };
     case "reply":
-    case "none": return null;
+    case "none": break;
   }
-}
 
-function card({ you, thingy }: PanelLines, view: PanelView): CardBody | null {
-  if (you.kind === "hearing") return you;
-  const text = plain(view.reply) || (view.line ? flat(view.line) : "");
+  const text = replyText(view);
   const streaming = view.title === null && (view.phase === "thinking" || view.phase === "speaking");
-  if (text || view.rows.length > 0) return { kind: "reply", text: tail(text, MAX_REPLY), streaming, rows: view.rows };
-  if (you.kind === "said" && (thingy.kind === "thinking" || thingy.kind === "step" || thingy.kind === "waiting")) return you;
-  return null;
+  if ((text || view.rows.length > 0) && replyKey(view) !== gone) return { kind: "reply", text: streaming ? tail(text, MAX_STREAMING) : text, streaming };
+  return { kind: "ready", on: hears(view) };
 }
 
-/// The longest reply the card shows; past it the start goes.
-const MAX_REPLY = 1200;
+function trailOf(lead: Lead, view: PanelView): Trail {
+  if (lead.kind === "stopped") return { kind: "none" };
+  const working = lead.kind === "working" || lead.kind === "waiting";
+  if (working && view.progress && view.progress.total > 0) return { kind: "progress", done: view.progress.done, total: view.progress.total };
+  return { kind: "bars", on: hears(view) };
+}
+
+/// The reply's words: the whole message when it came as one, else the line on screen.
+function replyText(view: PanelView): string {
+  return plain(view.reply) || (view.line ? flat(view.line) : "");
+}
+
+/// The reply as one string, so a dismissed reply stays gone and a new one, or new rows, come back.
+export function replyKey(view: PanelView): string {
+  return `${replyText(view)}|${view.rows.length}`;
+}
+
+/// How much of a reply still being written the one line keeps: its newest words.
+const MAX_STREAMING = 90;
 
 /// `markdown` read as plain words: no emphasis marks, code ticks, heading marks or link targets.
 export function plain(markdown: string): string {
@@ -219,8 +246,8 @@ export function rowLine(row: Row, format: TimeFormat = LOCAL): string {
 }
 
 /// How the page writes times: in the user's own language and time zone, or fixed ones in tests.
-export interface TimeFormat { locale: string | undefined; timeZone: string | undefined }
-const LOCAL: TimeFormat = { locale: undefined, timeZone: undefined };
+export interface TimeFormat { locale: string | undefined; timeZone: string | undefined; now: Date | null }
+const LOCAL: TimeFormat = { locale: undefined, timeZone: undefined, now: null };
 
 /// The detail view's lines for a row's time: the time itself, big, and the day with how long it lasts.
 export interface RowTime { time: string; day: string }
@@ -240,7 +267,7 @@ export function rowTime(row: Row, format: TimeFormat = LOCAL): RowTime | null {
   return { time: clock.formatRange(start, end), day: `${day.format(start)} · ${duration(end.getTime() - start.getTime())}` };
 }
 
-function whenText(start: string, end: string | null, { locale, timeZone }: TimeFormat): string | null {
+function whenText(start: string, end: string | null, { locale, timeZone, now }: TimeFormat): string | null {
   const day = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", timeZone });
   if (wholeDay(start)) return day.format(dateOnly(start));
   const from = new Date(start);
@@ -248,7 +275,8 @@ function whenText(start: string, end: string | null, { locale, timeZone }: TimeF
   const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone });
   const to = end ? new Date(end) : null;
   const time = to && !Number.isNaN(to.getTime()) && to > from ? clock.formatRange(from, to) : clock.format(from);
-  return `${day.format(from)} · ${time}`;
+  // Today goes without saying.
+  return day.format(from) === day.format(now ?? new Date()) ? time : `${day.format(from)} · ${time}`;
 }
 
 const wholeDay = (at: string) => /^\d{4}-\d{2}-\d{2}$/.test(at);
@@ -273,14 +301,14 @@ export function rowHeading(kind: RowKind): string {
   }
 }
 
-/// How long a finished reply's card stays: longer when it has rows to look at.
-export function cardShownMs(body: CardBody): number {
-  return body.kind === "reply" && body.rows.length > 0 ? 20000 : 9000;
+/// How long a finished reply stays: longer when it has rows to look at.
+export function replyShownMs(rows: number): number {
+  return rows > 0 ? 20000 : 9000;
 }
 
-/// The card's hint, by how the user talks.
-export function cardHint(holdOnly: boolean): string {
-  return `${holdOnly ? "Hold Option to reply" : "Talk to reply"} · Click to dismiss`;
+/// How the user replies, for the grown capsule's footer.
+export function replyHint(holdOnly: boolean): string {
+  return holdOnly ? "Hold Option to reply" : "Talk to reply";
 }
 
 /// `payload` as a `PanelView`, or null when it is not one.
@@ -298,12 +326,22 @@ export function readPanelView(payload: unknown): PanelView | null {
     step: text(record.step),
     step_app: text(record.step_app),
     reply: text(record.reply) ?? "",
+    progress: readProgress(record.progress),
+    sounds: record.sounds !== false,
     rows: Array.isArray(record.rows) ? record.rows.flatMap(row => { const read = readRow(row); return read ? [read] : []; }) : [],
     speaking: record.speaking === true,
     hold_only: record.hold_only === true,
     finishing: record.finishing === true,
     title: text(record.title),
   };
+}
+
+/// `value` as a task's progress, or null.
+function readProgress(value: unknown): { done: number; total: number } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record: Record<string, unknown> = { ...value };
+  const { done, total } = record;
+  return typeof done === "number" && typeof total === "number" && total > 0 ? { done, total } : null;
 }
 
 const ROW_KINDS: readonly RowKind[] = ["event", "mail", "place", "product", "other"];

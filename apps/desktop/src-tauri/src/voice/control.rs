@@ -350,6 +350,13 @@ impl Voice {
         }
     }
 
+    /// Shows live mode's view again, as a setting it reads changed.
+    pub fn show_now(&self) {
+        if let Some(view) = self.view(None) {
+            self.emit(view);
+        }
+    }
+
     pub(super) fn show(&self, id: u64) {
         if let Some(view) = self.view(Some(id)) {
             self.emit(view);
@@ -380,6 +387,8 @@ impl Voice {
             step_app: s.step_app.clone(),
             reply: s.reply_text.clone(),
             rows: s.rows.clone(),
+            progress: s.progress,
+            sounds: self.thingy.voice_sounds(),
             speaking: s.playing.is_some(),
             pause_sends,
             session: s.known_chat().map(|c| c.to_string()),

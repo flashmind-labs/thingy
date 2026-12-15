@@ -61,6 +61,32 @@ impl Row {
     }
 }
 
+/// How far a task with a checklist got: steps done of all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// The progress a `task_progress` result reports, or None for any other
+/// tool or an empty checklist.
+pub fn progress_of(name: &str, output: &str) -> Option<Progress> {
+    if name != "task_progress" {
+        return None;
+    }
+
+    let value = serde_json::from_str::<Value>(output).ok()?;
+    let steps = value.get("steps")?.as_array()?;
+    let done = steps
+        .iter()
+        .filter(|step| step.get("status").and_then(Value::as_str) == Some("completed"))
+        .count();
+    (!steps.is_empty()).then_some(Progress {
+        done,
+        total: steps.len(),
+    })
+}
+
 /// The rows the result of tool `name` lists, newest first as it gave them.
 pub fn of(name: &str, output: &str) -> Vec<Row> {
     let rows = match name {

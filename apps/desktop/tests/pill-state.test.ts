@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardHint, cardShownMs, hears, island, panelLines, plain, readPanelView, rowLine, rowTime, toastMs, type PanelView, type Row } from "../src/avatar/pill-state.ts";
+import { hears, island, panelLines, plain, readPanelView, replyHint, replyKey, replyShownMs, rowLine, rowTime, toastMs, type PanelView, type Row } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
-  phase: "listening", words: "", partial: "", line: null, step: null, step_app: null, reply: "", rows: [], speaking: false, hold_only: false, finishing: false, title: null, ...over,
+  phase: "listening", words: "", partial: "", line: null, step: null, step_app: null, reply: "", rows: [], progress: null, sounds: true, speaking: false, hold_only: false, finishing: false, title: null, ...over,
 });
 
 test("before anything is said the user's line says what to do", () => {
@@ -73,36 +73,47 @@ test("a failure stays up long enough to read", () => {
 const row = (over: Partial<Row>): Row => ({
   kind: "event", title: "Design Review", subtitle: null, start: null, end: null, app: null, url: null, image: null, people: [], facts: [], ...over,
 });
-const UTC = { locale: "en-US", timeZone: "UTC" };
+const UTC = { locale: "en-US", timeZone: "UTC", now: null };
 /// Intl's thin and narrow spaces as plain ones.
 const spaced = (text: string | undefined) => text?.replace(/[\u2009\u202f]/g, " ");
 
-test("the capsule's status line says what Thingy does, and the card holds the dialogue", () => {
-  const top = (over: Partial<PanelView>, said = "", doing: string | null = null) => island(panelLines(view(over), said), view(over), null, doing);
-  // Only listening: the capsule alone, with no status and no card.
-  assert.deepEqual(top({}), { status: null, card: null });
-  // Hands-free, the words still being heard show greyed after the settled ones, on the card.
-  assert.deepEqual(top({ words: "What's on", partial: " my calendar" }), { status: null, card: { kind: "hearing", words: "What's on", partial: " my calendar" } });
-  const sent = "What's on my calendar today?";
-  assert.deepEqual(top({ phase: "thinking" }, sent), { status: { kind: "step", text: "Thinking", app: null }, card: { kind: "said", text: sent } });
-  assert.deepEqual(top({ phase: "thinking", step: "Checking your calendar", step_app: "googlecalendar" }, sent).status, { kind: "step", text: "Checking your calendar", app: "googlecalendar" });
-  // At work on the Mac, the capsule says what for: the strip at the top of the screen stays hidden behind it.
-  assert.deepEqual(top({ phase: "thinking" }, sent, "Open Safari").status, { kind: "step", text: "Open Safari", app: null });
-  assert.deepEqual(top({ phase: "waiting" }, sent).status, { kind: "waiting" });
-  // The reply takes the card, whole, with what the steps found.
+test("left of the notch the capsule says what goes on, and right of it the voice or the task's steps", () => {
+  const top = (over: Partial<PanelView>, said = "", doing: string | null = null, gone: string | null = null) => island(panelLines(view(over), said), view(over), null, doing, gone);
+  const bars = { kind: "bars", on: true };
+  // Only listening: the robot with a lit dot, and the voice's bars.
+  assert.deepEqual(top({}), { lead: { kind: "ready", on: true }, trail: bars, rows: [], reply: null });
+  assert.deepEqual(top({ hold_only: true }).lead, { kind: "ready", on: false });
+  // The words still being heard show greyed after the settled ones; a lone word still changing waits for more.
+  assert.deepEqual(top({ words: "Open my GitHub", partial: " notifica" }).lead, { kind: "hearing", words: "Open my GitHub", partial: " notifica" });
+  assert.deepEqual(top({ partial: "And" }).lead, { kind: "ready", on: true });
+  assert.deepEqual(top({ words: "And" }).lead, { kind: "hearing", words: "And", partial: "" });
+  const sent = "Open my GitHub notifications";
+  assert.deepEqual(top({ phase: "thinking" }, sent).lead, { kind: "working", text: "Thinking", app: null });
+  // At work on the Mac, it says what for: the strip at the top of the screen stays hidden behind it.
+  assert.deepEqual(top({ phase: "thinking" }, sent, "Open Safari").lead, { kind: "working", text: "Open Safari", app: null });
+  const step = top({ phase: "thinking", step: "Opening github.com", step_app: "github", progress: { done: 2, total: 3 } }, sent);
+  assert.deepEqual(step.lead, { kind: "working", text: "Opening github.com", app: "github" });
+  assert.deepEqual(step.trail, { kind: "progress", done: 2, total: 3 });
+  assert.deepEqual(top({ phase: "thinking", step: "Opening github.com" }, sent).trail, bars);
+  assert.deepEqual(top({ phase: "waiting" }, sent).lead, { kind: "waiting" });
+  // Done: the reply on one line, and the rows it found, until it is dismissed.
   const rows = [row({})];
-  assert.deepEqual(top({ phase: "speaking", speaking: true, line: "Two meetings.", reply: "You have **two** meetings. Two meetings.", rows }, sent),
-    { status: null, card: { kind: "reply", text: "You have two meetings. Two meetings.", streaming: true, rows } });
-  assert.deepEqual(top({ line: "Two meetings." }, sent).card, { kind: "reply", text: "Two meetings.", streaming: false, rows: [] });
-  // The user talking again takes the card back.
-  assert.deepEqual(top({ line: "Two meetings.", partial: "and tomorrow" }, sent).card, { kind: "hearing", words: "", partial: "and tomorrow" });
+  const done = top({ line: "Done.", reply: "Opened, **62** notifications", rows }, sent);
+  assert.deepEqual(done, { lead: { kind: "reply", text: "Opened, 62 notifications", streaming: false }, trail: bars, rows, reply: "Opened, 62 notifications|1" });
+  assert.deepEqual(top({ line: "Done.", reply: "Opened, **62** notifications", rows }, sent, null, done.reply), { lead: { kind: "ready", on: true }, trail: bars, rows: [], reply: null });
+  // Still written, the line keeps its newest words.
+  const long = top({ phase: "speaking", speaking: true, line: `${"word ".repeat(40)}end.` }, sent).lead;
+  assert.ok(long.kind === "reply" && long.streaming && long.text.endsWith("end.") && long.text.length <= 90);
+  // The user talking again takes the line back.
+  assert.equal(top({ line: "Two meetings.", partial: "and tomorrow" }, sent).lead.kind, "hearing");
 });
 
-test("a toast takes the status line, and the user's words keep the card", () => {
-  const failed = { text: "Out of model credits.", bad: true };
-  const shown = island(panelLines(view({ words: "hello" }), ""), view({ words: "hello" }), failed);
-  assert.deepEqual(shown.status, { kind: "toast", text: "Out of model credits.", bad: true });
-  assert.equal(shown.card?.kind, "hearing");
+test("a toast takes the line, and one that says live mode stopped greys the capsule", () => {
+  const lead = (text: string, bad: boolean, over: Partial<PanelView> = {}) => island(panelLines(view(over), ""), view(over), { text, bad }).lead;
+  assert.deepEqual(lead("Out of model credits.", true), { kind: "toast", text: "Out of model credits.", bad: true });
+  assert.deepEqual(lead("Stopped", false), { kind: "stopped", text: "Stopped" });
+  assert.deepEqual(island(panelLines(view({}), ""), view({}), { text: "Cancelled", bad: false }).trail, { kind: "none" });
+  assert.equal(lead("Stopped", false, { words: "hello there" }).kind, "hearing");
 });
 
 test("a reply reads as plain words", () => {
@@ -113,6 +124,7 @@ test("rows say when they are, and how many guests an event has", () => {
   const review = row({ start: "2026-12-09T15:00:00Z", end: "2026-12-09T16:00:00Z", people: ["maya@example.com", "marcus@example.com", "thomas@example.com"] });
   assert.equal(spaced(rowLine(review, UTC)), "Wed, Dec 9 · 3:00 – 4:00 PM · 3 guests");
   assert.equal(rowLine(row({ start: "2026-12-10" }), UTC), "Thu, Dec 10");
+  assert.equal(spaced(rowLine(review, { ...UTC, now: new Date("2026-12-09T08:00:00Z") })), "3:00 – 4:00 PM · 3 guests");
   assert.equal(spaced(rowLine(row({ kind: "mail", title: "Lease", subtitle: "Sam Lee", start: "2026-12-09T09:12:00Z" }), UTC)), "Sam Lee · Wed, Dec 9 · 9:12 AM");
   assert.equal(rowLine(row({ kind: "product", subtitle: "Shop · €49" }), UTC), "Shop · €49");
   const time = rowTime(review, UTC);
@@ -121,15 +133,19 @@ test("rows say when they are, and how many guests an event has", () => {
   assert.equal(rowTime(row({}), UTC), null);
 });
 
-test("a card with rows stays longer, and its hint follows how the user talks", () => {
-  assert.ok(cardShownMs({ kind: "reply", text: "x", streaming: false, rows: [row({})] }) > cardShownMs({ kind: "reply", text: "x", streaming: false, rows: [] }));
-  assert.equal(cardHint(true), "Hold Option to reply · Click to dismiss");
-  assert.equal(cardHint(false), "Talk to reply · Click to dismiss");
+test("a reply with rows stays longer, and its hint follows how the user talks", () => {
+  assert.ok(replyShownMs(2) > replyShownMs(0));
+  assert.equal(replyHint(true), "Hold Option to reply");
+  assert.equal(replyHint(false), "Talk to reply");
+  assert.notEqual(replyKey(view({ line: "x" })), replyKey(view({ line: "x", rows: [row({})] })));
 });
 
 test("rows come from the native event, and broken ones are dropped", () => {
   const read = readPanelView({ phase: "listening", words: "", rows: [{ kind: "event", title: "Gym", start: "2026-12-09", people: ["a", 3] }, { kind: "dance", title: "x" }, { kind: "mail" }] });
   assert.deepEqual(read?.rows, [row({ title: "Gym", start: "2026-12-09", people: ["a"] })]);
+  assert.equal(read?.sounds, true);
+  assert.equal(readPanelView({ phase: "listening", words: "", sounds: false, progress: { done: 1, total: 4 } })?.progress?.total, 4);
+  assert.equal(readPanelView({ phase: "listening", words: "", progress: { done: 1, total: 0 } })?.progress, null);
 });
 
 test("live mode hears all the time it is on, while Thingy works and speaks too", () => {

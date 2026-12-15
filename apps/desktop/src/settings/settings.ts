@@ -59,6 +59,8 @@ export interface MacSettings {
   live_engine?: LiveEngine;
   /// Live mode reads replies aloud; off, they show by the avatar. Older apps leave it out.
   speak_replies?: boolean;
+  /// Live mode plays its short sounds. Older apps leave it out.
+  voice_sounds?: boolean;
   /// Whether this computer is a Mac the assistant could use.
   mac: boolean;
   /// Let Thingy use this Mac.
@@ -414,6 +416,7 @@ function localView(kind: LocalView): ReactNode {
       engines: SET.engines,
       engine: (engine: LiveEngine) => void changeGeneral("engine", "set_live_engine", { engine }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
+      sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
 

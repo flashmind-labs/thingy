@@ -1,6 +1,9 @@
 //! The `live` event: what the bar and the orb hear about live mode.
 
-use super::{Waiting, rows::Row};
+use super::{
+    Waiting,
+    rows::{Progress, Row},
+};
 use crate::thingy::Decision;
 use serde::Serialize;
 
@@ -25,6 +28,10 @@ pub(super) enum LiveEvent {
         reply: String,
         /// What the reply's tool steps found.
         rows: Vec<Row>,
+        /// How far a task with a checklist got.
+        progress: Option<Progress>,
+        /// Live mode plays its short sounds.
+        sounds: bool,
         /// Whether Thingy's voice is playing, filler or answer.
         speaking: bool,
         pause_sends: bool,
