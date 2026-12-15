@@ -68,7 +68,7 @@ export function renderChat() {
   if (kept) b.scrollTop = returnScroll(b, b.top ?? 0);
   let top = b.scrollTop;
   b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, top, b); top = b.top = b.scrollTop; drawLatest(); };
-  followEnd(b, drawLatest);
+  followEnd(b, { streaming: () => !!here()?.run, leftEnd: drawLatest });
   drawLatest();
   drawQueue();
   drawAttached();

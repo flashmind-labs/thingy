@@ -23,11 +23,19 @@ function boxes(parent: Element): HTMLElement[] {
     : []);
 }
 
+/// How a log hears that a click took it off its end.
+export interface EndHooks {
+  /// Whether a reply is still arriving: its growth is not the click's, so the log keeps following.
+  streaming: () => boolean;
+  /// The log let go of its end.
+  leftEnd: () => void;
+}
+
 /// Pins a following log when its content grows; a reader above the end stays
 /// put. What the reader clicks stays where it was on screen while the layout
 /// the click changed settles, whatever grew or shrank around it; when that
-/// leaves the view above the end, the log lets go of it and calls `leftEnd`.
-export function followEnd(box: ChatBody, leftEnd: () => void) {
+/// leaves the view above the end, the log lets go of it.
+export function followEnd(box: ChatBody, hooks: EndHooks) {
   if (followed.has(box)) return;
   const resize = frameResize(() => {
     if (box.isConnected && box.stuck !== false && !followed.get(box)?.hold) box.scrollTop = box.scrollHeight;
@@ -41,7 +49,7 @@ export function followEnd(box: ChatBody, leftEnd: () => void) {
   };
   const changes = new MutationObserver(update);
   changes.observe(box, { childList: true, subtree: true });
-  const follow: Follow = { resize, changes, hold: null, off: holdClicks(box, leftEnd) };
+  const follow: Follow = { resize, changes, hold: null, off: holdClicks(box, hooks) };
   followed.set(box, follow);
   update();
 }
@@ -66,7 +74,7 @@ export function releaseClick(box: ChatBody) {
 /// Holds what a click, or a key the log handles, lands on in `box`. Scroll
 /// anchoring does not cover it: a log at its end is pinned there on every
 /// resize, and WebKit moves the scroll while React swaps rows.
-function holdClicks(box: ChatBody, leftEnd: () => void): () => void {
+function holdClicks(box: ChatBody, hooks: EndHooks): () => void {
   let keyed: { element: Element; top: number } | null = null;
   const start = (element: Element, top: number) => {
     const follow = followed.get(box);
@@ -81,9 +89,9 @@ function holdClicks(box: ChatBody, leftEnd: () => void): () => void {
       if (moved !== 0) box.scrollTop += moved;
       hold.scrollTop = box.scrollTop;
 
-      if (box.stuck !== false && box.scrollHeight - box.scrollTop - box.clientHeight > END_SLACK) {
+      if (box.stuck !== false && !hooks.streaming() && box.scrollHeight - box.scrollTop - box.clientHeight > END_SLACK) {
         box.stuck = false;
-        leftEnd();
+        hooks.leftEnd();
       }
       hold.frame = requestAnimationFrame(keep);
     };

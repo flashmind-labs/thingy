@@ -80,6 +80,11 @@ for (const where of ["end", "middle"] as const) test(`paging a card's items at t
   await expect(pager).toContainText("7-8 of 8");
   await settle(page);
   expect(await top(next)).toBe(before);
+  // And back: they grow again.
+  await clickInPlace(page, pager.getByRole("button", { name: "Previous items" }));
+  await expect(pager).toContainText("4-6 of 8");
+  await settle(page);
+  expect(await top(next)).toBe(before);
   expect(errors).toEqual([]);
 });
 
@@ -108,4 +113,32 @@ test("scrolling right after a click is not undone", async ({ page }) => {
   await settle(page);
   expect(await scrollTop(page)).toBe(scrolled);
   await expect(page.locator("#latest")).toBeVisible();
+});
+
+test("a click at the end of a reply still arriving keeps following it", async ({ page }) => {
+  await openChat(page, earlier(4));
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.locator("#ask").fill("Show code");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(60)}</p>` }));
+  const copy = page.locator("#body pre button[data-copy]").last();
+  await expect(copy).toBeVisible();
+  await settle(page);
+
+  await clickInPlace(page, copy);
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(400)}</p>` }));
+  await settle(page);
+  expect(await page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
 });
