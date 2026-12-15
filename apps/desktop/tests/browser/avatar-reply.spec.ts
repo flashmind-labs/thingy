@@ -55,7 +55,7 @@ test("docked at the top the reply shows in the pill, not in a bubble by the avat
   await page.evaluate(() => (window as unknown as { __avatarEvent: (name: string, payload: unknown) => void }).__avatarEvent("avatar-docked", true));
   await view(page, "thinking", "GitHub is open.");
   await expect(page.locator("#robot")).toHaveAttribute("data-mood", "working");
-  await expect(page.locator("#pill #thingy .lptext")).toHaveText("GitHub is open.");
+  await expect(page.locator("#pill #line .lptext")).toHaveText("GitHub is open.");
   await expect(page.locator("#say")).toBeHidden();
   await expect(page.locator("#chip")).toHaveCount(0);
 });

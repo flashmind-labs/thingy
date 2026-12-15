@@ -16,15 +16,17 @@ import { ICON } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import type { Turn } from "../chat/transcript.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
-import { panelLines, readPanelView, toastMs, type PanelLines } from "../avatar/pill-state.ts";
+import { toastMs } from "../avatar/pill-state.ts";
 
 // ---------- Live voice ----------
 
-// Live mode keeps the chat on screen as it always is: turns stream in, it
-// scrolls, and links, cards and the approval card work as usual. A dock takes
-// the field's place: a small orb that follows the microphone while listening
-// and Thingy's voice while speaking, one status word, the caption, the hint
-// and the way out. Rust runs the microphone, the server's live transcription
+// Live mode shows in the avatar's pill at the top of the screen, and the bar
+// goes when it starts. A bar the user opens during it keeps the chat on screen
+// as it always is: turns stream in, it scrolls, and links, cards and the
+// approval card work as usual. A dock takes the field's place: a small orb
+// that follows the microphone while listening and Thingy's voice while
+// speaking, one status word, the hint and the way out; the dialogue stays in
+// the pill. Rust runs the microphone, the server's live transcription
 // and the player; this draws.
 /// What live mode shows (LiveEvent::View).
 export interface LiveView {
@@ -108,9 +110,8 @@ export function liveParts(v: LiveView) {
     : { listen: [v.hold_only && !holding ? "Push to talk" : "Listening", "on"], think: ["Thinking", ""], speak: ["Speaking", "sp"] }[mode];
   // Holding Option lights the orb at once, before any words come.
   const orb = waiting ? "idle" : holding ? "hold" : mode === "listen" ? (v.words ? "" : "idle") : mode;
-  // What the user says and Thingy's reply, both at once, as the panel at the top of the screen shows them.
-  const shown = readPanelView(v);
-  const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>' : shown ? dockLines(panelLines(shown, LV.sent)) : "";
+  // What the user says and Thingy's reply show in the avatar's pill at the top of the screen, not here too.
+  const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>' : "";
   const hint = note ? "Tap Option to stop"
     : waiting ? "Thingy goes on once you answer"
     : v.finishing ? "Sending…"
@@ -133,19 +134,6 @@ export function liveParts(v: LiveView) {
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
   const label = mode === "speak" ? "Stop Thingy speaking" : mode === "think" ? "Skip the spoken answer" : "Leave live mode";
   return { mode, word, orb, cap, hint, keys, replying, label, title: v.title ? esc(v.title) : "" };
-}
-/// The dock's two lines as markup: the user's, then Thingy's.
-function dockLines({ you, thingy }: PanelLines) {
-  const user = you.kind === "hint" ? `<span class="ph">${esc(you.text)}</span>`
-    : you.kind === "hearing" ? `${esc(you.words)}${you.partial ? `<span class="pt">${esc(you.partial)}</span>` : ""}`
-    : you.kind === "said" ? `<span class="said">${esc(you.text)}</span>`
-    : "";
-  const step = (text: string) => `<span class="step"><span class="dspin"></span>${esc(text)}</span>`;
-  const reply = thingy.kind === "reply" ? esc(thingy.text)
-    : thingy.kind === "step" ? step(thingy.text)
-    : thingy.kind === "thinking" ? step("Thinking")
-    : "";
-  return `${user ? `<span class="lyou">${user}</span>` : ""}${reply ? `<span class="lthingy">${reply}</span>` : ""}`;
 }
 /// Draws live mode: the live chat with the dock, built once, then only the
 /// dock changes as Rust sends views.

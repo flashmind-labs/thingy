@@ -135,3 +135,39 @@ fn a_glide_starts_where_it_was_and_lands_where_it_goes() {
     let mid = glide_step(from, to, 0.5);
     assert!(mid.x < (from.x + to.x) / 2.0 && mid.y < (from.y + to.y) / 2.0);
 }
+
+#[test]
+fn live_mode_always_docks_and_a_voice_note_stays_at_its_spot() {
+    assert_eq!(live_place(false), LivePlace::Dock);
+    assert_eq!(live_place(true), LivePlace::Spot);
+}
+
+#[test]
+fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
+    let state = AvatarState {
+        tucked: false,
+        bar: true,
+        docked: true,
+        corner: Corner::default(),
+        goal: None,
+        live: Some(LiveEvent::View {
+            phase: "listening",
+            words: "What's on".into(),
+            partial: " my calendar".into(),
+            line: None,
+            prev: None,
+            step: None,
+            speaking: false,
+            pause_sends: true,
+            session: None,
+            title: None,
+            hold_only: false,
+            finishing: false,
+            sheet: false,
+        }),
+    };
+    let json = serde_json::to_value(&state).expect("the avatar's state serializes");
+    assert_eq!(json["docked"], true);
+    assert_eq!(json["live"]["kind"], "view");
+    assert_eq!(json["live"]["partial"], " my calendar");
+}

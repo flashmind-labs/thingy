@@ -14,6 +14,12 @@ use thingy_proto::CancelRun;
 use tokio::{sync::mpsc, time::interval};
 use uuid::Uuid;
 
+/// Whether the user may be talking in `phase`, so words still being heard
+/// show.
+pub(super) fn hearing(phase: Phase) -> bool {
+    matches!(phase, Phase::Listening | Phase::Holding)
+}
+
 /// How often live mode checks pauses and moves the orb.
 const TICK: Duration = Duration::from_millis(50);
 /// Loudness above which the microphone counts as hearing someone.
@@ -51,8 +57,9 @@ impl Voice {
             .is_some_and(|s| s.id == id && s.note)
     }
 
-    /// The bar was hidden during live mode: live mode carries on in the
-    /// avatar. A voice note was never in the bar and only shows there.
+    /// Live mode started, or the bar was hidden during it: live mode shows
+    /// in the avatar's pill, with what waits for an OK. A voice note only
+    /// plays, by the robot.
     pub fn minimize(&self) {
         let (id, note) = match self.state().live.as_mut() {
             Some(s) => {
@@ -63,22 +70,26 @@ impl Voice {
             None => return,
         };
 
-        // The avatar docks at the top of the screen with what is said and
-        // the reply; a voice note only plays, by the avatar at its spot.
-        let shown = if note {
-            avatar::show(&self.app)
-        } else {
-            avatar::dock(&self.app)
-        };
-
-        if let Err(e) = shown {
-            log::warn!("showing the avatar: {e}");
-        }
+        self.put_avatar(note);
         // A new avatar has seen nothing yet.
         self.show(id);
 
         for waiting in self.waiting() {
             self.emit(LiveEvent::Approval(waiting));
+        }
+    }
+
+    /// Puts live mode's face on screen. The avatar docks at the top of the
+    /// screen with what is said and the reply, whether or not the bar is
+    /// up; a voice note only plays, by the avatar at its spot.
+    pub(super) fn put_avatar(&self, note: bool) {
+        let shown = match avatar::live_place(note) {
+            avatar::LivePlace::Dock => avatar::dock(&self.app),
+            avatar::LivePlace::Spot => avatar::show(&self.app),
+        };
+
+        if let Err(e) = shown {
+            log::warn!("showing the avatar: {e}");
         }
     }
 
@@ -93,6 +104,12 @@ impl Voice {
             hotkey::Click::EndNote => self.leave_live(),
             hotkey::Click::OpenBar => bar::show(&self.app, None),
         }
+    }
+
+    /// What the avatar's page needs when it loads, with live mode's view
+    /// now.
+    pub fn avatar_state(&self, goal: Option<String>) -> avatar::AvatarState {
+        avatar::state(&self.app, goal, self.view(None))
     }
 
     /// Whether the avatar is needed whatever its setting says: live mode
@@ -211,6 +228,11 @@ impl Voice {
             return None;
         }
 
+        self.bar_chat()
+    }
+
+    /// The chat the bar has, up or not.
+    pub(super) fn bar_chat(&self) -> Option<Uuid> {
         self.thingy.session().and_then(|s| Uuid::parse_str(&s).ok())
     }
 
@@ -310,34 +332,40 @@ impl Voice {
     }
 
     pub(super) fn show(&self, id: u64) {
+        if let Some(view) = self.view(Some(id)) {
+            self.emit(view);
+        }
+    }
+
+    /// Live mode's view now, of session `id` or of any session, for an
+    /// avatar page that loads after live mode started.
+    pub(super) fn view(&self, id: Option<u64>) -> Option<LiveEvent> {
         let pause_sends = self.thingy.send_on_pause();
-        let view = {
-            let state = self.state();
-            let Some(s) = state.live.as_ref().filter(|s| s.id == id) else {
-                return;
-            };
-            LiveEvent::View {
-                phase: Into::<&'static str>::into(s.live.phase()),
-                words: s.live.text(),
-                // Only a hold shows words that may still change.
-                partial: if s.live.phase() == Phase::Holding {
-                    s.partial.clone()
-                } else {
-                    String::new()
-                },
-                line: s.line.clone(),
-                prev: s.prev.clone(),
-                step: s.step.clone(),
-                speaking: s.playing.is_some(),
-                pause_sends,
-                session: s.known_chat().map(|c| c.to_string()),
-                title: s.title.clone(),
-                hold_only: s.live.hold_only(),
-                finishing: s.finishing.is_some(),
-                sheet: s.sheet,
-            }
-        };
-        self.emit(view);
+        let state = self.state();
+        let s = state
+            .live
+            .as_ref()
+            .filter(|s| id.is_none_or(|id| s.id == id))?;
+        Some(LiveEvent::View {
+            phase: Into::<&'static str>::into(s.live.phase()),
+            words: s.live.text(),
+            // Words that may still change show while the user talks.
+            partial: if hearing(s.live.phase()) {
+                s.partial.clone()
+            } else {
+                String::new()
+            },
+            line: s.line.clone(),
+            prev: s.prev.clone(),
+            step: s.step.clone(),
+            speaking: s.playing.is_some(),
+            pause_sends,
+            session: s.known_chat().map(|c| c.to_string()),
+            title: s.title.clone(),
+            hold_only: s.live.hold_only(),
+            finishing: s.finishing.is_some(),
+            sheet: s.sheet,
+        })
     }
 
     /// Forwards the microphone: to the transcription while one runs, as

@@ -319,12 +319,13 @@ impl Voice {
         }
 
         self.apply(id, effects);
-        // Only a voice note starts with the bar closed; it shows in the orb.
+        // Live mode shows in the avatar's pill, however it started: a bar
+        // that is up goes, so it never shows live mode twice.
         if bar::is_open(&self.app) {
-            self.show(id);
-        } else {
-            self.minimize();
+            bar::put_away(&self.app);
         }
+
+        self.minimize();
     }
 
     fn watch_escape(self: &Arc<Self>) {

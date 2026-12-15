@@ -1,5 +1,6 @@
-// Live mode's two lines, what the user says and what Thingy answers: in the pill the avatar becomes at the top of
-// the screen while the bar is hidden, and in the bar's live dock. Both draw them from the native `live` view.
+// Live mode's dialogue in the pill the avatar becomes at the top of the screen: one line beside the robot, what the
+// user says as they say it (words still being heard greyed), then Thingy's reply in its place. Drawn from the
+// native `live` view.
 
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
@@ -56,11 +57,12 @@ export interface PanelLines {
 
 const PHASES: readonly Phase[] = ["listening", "holding", "thinking", "speaking", "waiting"];
 
-/// The user's line before anything is said; the small pill says it listens instead.
-const START_HINT = "Start talking…";
+/// The user's line before anything is said.
+const START_HINT = "Listening";
 
-/// The longest line shown whole; past it the start goes, since the newest words matter.
-const MAX_LINE = 140;
+/// The longest line kept; past it the start goes, since the newest words matter. The pill shows the last three
+/// lines of it.
+const MAX_LINE = 400;
 
 /// The two lines for `view`, with `said`, the last message live mode sent ("" for none).
 export function panelLines(view: PanelView, said: string): PanelLines {
@@ -113,15 +115,42 @@ export function toastMs(bad: boolean): number {
   return bad ? 7000 : 1600;
 }
 
-/// Whether the pill stays small: nothing said yet, nothing from Thingy and no toast, so it only says it listens.
-export function compact(lines: PanelLines, toast: string | null): boolean {
-  return toast === null && lines.you.kind === "hint" && lines.thingy.kind === "none";
-}
+/// A toast standing in for Thingy's line; `bad` when it says why something failed.
+export interface PillToast { text: string; bad: boolean }
 
-/// What the small pill says: that it listens, or the hint when there is more to it, such as holding Option.
-export function compactLabel(lines: PanelLines): string {
-  if (lines.you.kind !== "hint" || lines.you.text === START_HINT) return "Listening";
-  return lines.you.text;
+/// The one line beside the robot in the pill.
+export type Bubble =
+  /// Nothing said yet: that it listens, or how to talk.
+  | { kind: "hint"; text: string }
+  /// The user talking: `partial` may still change and shows greyed.
+  | { kind: "hearing"; words: string; partial: string }
+  /// What the user said, sent; `working` while Thingy has not answered yet.
+  | { kind: "said"; text: string; working: boolean }
+  /// A small status while Thingy acts.
+  | { kind: "step"; text: string }
+  /// Thingy's reply in place of what was said; `streaming` while it is still written or read out.
+  | { kind: "reply"; text: string; streaming: boolean }
+  | { kind: "waiting" }
+  | { kind: "toast"; text: string; bad: boolean };
+
+/// What the pill's line says for `lines`: the user's words while they talk, else a toast, else Thingy's reply or
+/// what it is doing, else what was last said, else that it listens.
+export function bubble(lines: PanelLines, toast: PillToast | null): Bubble {
+  const { you, thingy } = lines;
+  if (you.kind === "hearing") return you;
+  if (toast) return { kind: "toast", text: toast.text, bad: toast.bad };
+
+  switch (thingy.kind) {
+    case "waiting": return thingy;
+    case "step": return thingy;
+    case "reply": return thingy;
+    case "thinking": return you.kind === "said" ? { kind: "said", text: you.text, working: true } : { kind: "step", text: "Thinking" };
+    case "none": break;
+  }
+
+  if (you.kind === "said") return { kind: "said", text: you.text, working: false };
+  if (you.kind === "hint") return you;
+  return { kind: "hint", text: START_HINT };
 }
 
 /// `payload` as a `PanelView`, or null when it is not one.

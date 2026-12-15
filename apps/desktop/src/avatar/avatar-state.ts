@@ -47,8 +47,8 @@ export type Shape = "robot" | "tab";
 export interface Corner { side: "left" | "right"; edge: "top" | "bottom" }
 
 /// What the avatar knows: live mode's last view, the assistant's goal on the Mac, whether Hide tucked it away,
-/// whether the bar is up (it shows live mode itself then), whether it is docked at the top of the screen as live
-/// mode's pill (which shows what is said and the reply), and whether a card waits in the avatar.
+/// whether the bar is up (it shows the cards then), whether it is docked at the top of the screen as live mode's
+/// pill (which shows what is said and the reply, bar or no bar), and whether a card waits in the avatar.
 export interface Scene {
   view: View | null;
   goal: string | null;
@@ -68,6 +68,8 @@ export interface Face {
   cards: boolean;
   /// The caption and the toast by the robot show only while nothing else shows live mode's words.
   say: boolean;
+  /// Live mode's pill with the dialogue: whenever it is docked in live mode, whether the bar is up or not.
+  pill: boolean;
 }
 
 /// What the avatar draws for `scene`. Tucked away it stays a tab until something needs it.
@@ -79,6 +81,7 @@ export function face(scene: Scene): Face {
     shape: scene.tucked && !busy ? "tab" : "robot",
     cards: !scene.bar,
     say: !scene.bar && !scene.docked,
+    pill: scene.docked && scene.view !== null && scene.view.title === null,
   };
 }
 

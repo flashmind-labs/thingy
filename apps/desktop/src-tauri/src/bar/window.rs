@@ -26,8 +26,8 @@ pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the bar, which takes live mode over from the avatar. `view` asks the
-/// page to open a view, such as "link".
+/// Shows the bar. Live mode stays in the avatar's pill at the top of the
+/// screen. `view` asks the page to open a view, such as "link".
 pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     let Some(bar) = window(app) else { return };
 
@@ -36,8 +36,6 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     }
 
     avatar::bar_shown(app, true);
-    // The bar shows live mode itself: the avatar goes back to its spot.
-    avatar::undock(app);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
@@ -101,6 +99,31 @@ fn dismiss<R: Runtime>(app: &AppHandle<R>) {
         give_back_focus(app);
     }
 }
+
+/// Hides the bar as live mode starts: live mode shows in the avatar's pill,
+/// not in the bar. Focus goes back to the app the user was in, with
+/// Thingy's other windows, the avatar among them, left up.
+pub fn put_away<R: Runtime>(app: &AppHandle<R>) {
+    let focused = is_focused(app);
+    hide(app);
+
+    if focused && let Err(e) = app.run_on_main_thread(deactivate) {
+        log::warn!("handing focus back: {e}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn deactivate() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).deactivate();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn deactivate() {}
 
 #[cfg(target_os = "macos")]
 fn give_back_focus<R: Runtime>(app: &AppHandle<R>) {

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compact, compactLabel, panelLines, readPanelView, toastMs, type PanelView } from "../src/avatar/pill-state.ts";
+import { bubble, panelLines, readPanelView, toastMs, type PanelView } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
   phase: "listening", words: "", partial: "", line: null, step: null, speaking: false, hold_only: false, finishing: false, title: null, ...over,
 });
 
 test("before anything is said the user's line says what to do", () => {
-  assert.deepEqual(panelLines(view({}), ""), { mode: "listen", you: { kind: "hint", text: "Start talking…" }, thingy: { kind: "none" } });
+  assert.deepEqual(panelLines(view({}), ""), { mode: "listen", you: { kind: "hint", text: "Listening" }, thingy: { kind: "none" } });
   assert.deepEqual(panelLines(view({ hold_only: true }), "").you, { kind: "hint", text: "Hold Option to talk" });
   assert.equal(panelLines(view({ hold_only: true }), "").mode, "idle");
   assert.equal(panelLines(view({ phase: "holding", hold_only: true }), "").mode, "hold");
@@ -47,10 +47,10 @@ test("while Thingy acts its step shows as a status, and the reply's words take o
 });
 
 test("a long line keeps its newest words", () => {
-  const long = panelLines(view({ phase: "thinking", line: `${"word ".repeat(60)}end.` }), "").thingy;
-  assert.ok(long.kind === "reply" && long.text.length <= 140 && long.text.startsWith("…") && long.text.endsWith("end."));
-  const heard = panelLines(view({ phase: "holding", words: "word ".repeat(60), partial: " still" }), "").you;
-  assert.ok(heard.kind === "hearing" && heard.partial === " still" && heard.words.startsWith("…") && heard.words.length + heard.partial.length <= 140);
+  const long = panelLines(view({ phase: "thinking", line: `${"word ".repeat(100)}end.` }), "").thingy;
+  assert.ok(long.kind === "reply" && long.text.length <= 400 && long.text.startsWith("…") && long.text.endsWith("end."));
+  const heard = panelLines(view({ phase: "holding", words: "word ".repeat(100), partial: " still" }), "").you;
+  assert.ok(heard.kind === "hearing" && heard.partial === " still" && heard.words.startsWith("…") && heard.words.length + heard.partial.length <= 400);
 });
 
 test("a voice note has no user line", () => {
@@ -65,21 +65,34 @@ test("a view comes from the native event and anything else is dropped", () => {
   assert.equal(readPanelView(null), null);
 });
 
-test("the pill stays small until something is said, heard back or toasted", () => {
-  assert.equal(compact(panelLines(view({}), ""), null), true);
-  assert.equal(compact(panelLines(view({}), ""), "Not sent"), false);
-  assert.equal(compact(panelLines(view({ words: "open mail" }), ""), null), false);
-  assert.equal(compact(panelLines(view({ phase: "thinking" }), ""), null), false);
-  assert.equal(compact(panelLines(view({}), "open mail"), null), false);
-});
-
 test("a failure stays up long enough to read", () => {
   assert.ok(toastMs(true) >= 5000);
   assert.ok(toastMs(false) < toastMs(true));
 });
 
-test("the small pill says it listens, or how to talk", () => {
-  assert.equal(compactLabel(panelLines(view({}), "")), "Listening");
-  assert.equal(compactLabel(panelLines(view({ hold_only: true }), "")), "Hold Option to talk");
-  assert.equal(compactLabel(panelLines(view({ finishing: true }), "")), "Sending…");
+test("the pill's one line follows the dialogue: the user's words as they talk, then Thingy's reply in their place", () => {
+  const line = (over: Partial<PanelView>, said = "") => bubble(panelLines(view(over), said), null);
+  assert.deepEqual(line({}), { kind: "hint", text: "Listening" });
+  assert.deepEqual(line({ hold_only: true }), { kind: "hint", text: "Hold Option to talk" });
+  // Hands-free, the words still being heard show greyed after the settled ones.
+  assert.deepEqual(line({ words: "What's on", partial: " my calendar" }), { kind: "hearing", words: "What's on", partial: " my calendar" });
+  const sent = "What's on my calendar today?";
+  assert.deepEqual(line({ phase: "thinking" }, sent), { kind: "said", text: sent, working: true });
+  assert.deepEqual(line({ phase: "thinking", step: "Reading Calendar" }, sent), { kind: "step", text: "Reading Calendar" });
+  assert.deepEqual(line({ phase: "speaking", line: "Two meetings.", speaking: true }, sent), { kind: "reply", text: "Two meetings.", streaming: true });
+  // Done, the reply stays until the user talks again, and their words take its place.
+  assert.deepEqual(line({ line: "Two meetings." }, sent), { kind: "reply", text: "Two meetings.", streaming: false });
+  assert.deepEqual(line({ line: "Two meetings.", partial: "and tomorrow" }, sent), { kind: "hearing", words: "", partial: "and tomorrow" });
+  assert.deepEqual(line({ phase: "waiting" }, sent), { kind: "waiting" });
+});
+
+test("a toast stands in for Thingy's line, but not over the user talking", () => {
+  const failed = { text: "Out of model credits.", bad: true };
+  assert.deepEqual(bubble(panelLines(view({ line: "Two meetings." }), ""), failed), { kind: "toast", text: "Out of model credits.", bad: true });
+  assert.equal(bubble(panelLines(view({ words: "hello" }), ""), failed).kind, "hearing");
+});
+
+test("a long reply keeps its end, and long words keep the newest", () => {
+  const reply = bubble(panelLines(view({ phase: "speaking", line: `${"word ".repeat(120)}the end.` }), ""), null);
+  assert.ok(reply.kind === "reply" && reply.text.endsWith("the end.") && reply.text.startsWith("…"));
 });

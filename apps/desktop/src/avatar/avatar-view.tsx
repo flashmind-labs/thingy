@@ -4,13 +4,14 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
-import { panelLines, readPanelView, toastMs, type PanelView } from "./pill-state.ts";
-import { Pill, type PillToast } from "./pill-view.tsx";
+import { bubble, panelLines, readPanelView, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
+import { Pill } from "./pill-view.tsx";
 import { Robot } from "../ui/avatar.tsx";
 
 interface Waiting { session: string; approval: Approval; work: boolean }
 interface Notice { id: number; title: string; snippet: string }
-interface Loaded { tucked: boolean; bar: boolean; docked: boolean; corner: unknown; goal: string | null }
+/// What the page needs when it loads; `live` is live mode's view, which a page made after live mode started missed.
+interface Loaded { tucked: boolean; bar: boolean; docked: boolean; corner: unknown; goal: string | null; live: unknown }
 type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string; bad: boolean } | { kind: "soon"; ms: number | null } | { kind: "sent"; text: string } | { kind: "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
 type Decision = "allow" | "always" | "deny" | "session";
 type NoticeAction = "dismiss" | "play" | "open";
@@ -67,6 +68,11 @@ export function Avatar() {
   const soon = useCallback((ms: number | null) => {
     setRing(was => ms === null ? null : { ms: Math.max(1, ms), key: (was?.key ?? 0) + 1 });
   }, []);
+  const onView = useCallback((event: unknown) => {
+    const next = readView(event);
+    if (!next) return;
+    live.current = true; setView(next); setPillView(readPanelView(event)); if (next.phase !== "listening") soon(null);
+  }, [soon]);
   const ask = useCallback((w: Waiting) => {
     if (!asks.current.add(w)) return;
     if (asks.current.count === 1) setFailure("");
@@ -111,11 +117,7 @@ export function Avatar() {
     register(listen<boolean>("avatar-docked", ({ payload }) => setDocked(payload === true)));
     register(listen<unknown>("desktop-work", ({ payload }) => setGoal(was => readWork(payload, was))));
     register(listen<LiveEvent>("live", ({ payload: event }) => {
-      if (event.kind === "view") {
-        const next = readView(event);
-        if (!next) return;
-        live.current = true; setView(next); setPillView(readPanelView(event)); if (next.phase !== "listening") soon(null);
-      }
+      if (event.kind === "view") onView(event);
       else if (event.kind === "level") robot.current?.style.setProperty("--lvl", Math.min(1, event.level).toFixed(3));
       else if (event.kind === "approval") ask({ session: event.session, approval: event.approval, work: event.work });
       else if (event.kind === "answered" || event.kind === "withdrawn") {
@@ -136,11 +138,12 @@ export function Avatar() {
     void invoke<Loaded | null>("avatar_state").then(state => {
       if (closed || !state) return;
       setTucked(state.tucked); setBar(state.bar); setDocked(state.docked === true); setCorner(readCorner(state.corner)); setGoal(state.goal);
+      if (!live.current) onView(state.live);
     }).catch(ignore);
     void invoke<Waiting[]>("live_approval").then(items => { if (!closed) for (const item of items ?? []) ask(item); }).catch(ignore);
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
     return () => { closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current); };
-  }, [ask, soon]);
+  }, [ask, soon, onView]);
 
   // A finished reply hides after a while; one still being written stays.
   useEffect(() => {
@@ -183,7 +186,8 @@ export function Avatar() {
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
-  const pill = docked && live.current && pillView ? panelLines(pillView, sent) : null;
+  const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
+  const pill = lines ? { mode: lines.mode, line: bubble(lines, toast) } : null;
   const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
@@ -192,7 +196,7 @@ export function Avatar() {
     {live.current && !pill && <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>}
   </div>;
   return <div ref={root} className={pill ? "av docked" : `av ${corner.side} ${corner.edge}`}>
-    {pill && <Pill lines={pill} toast={toast} robot={cell} />}
+    {pill && <Pill mode={pill.mode} line={pill.line} robot={cell} />}
     {shown.cards && <div className="astack">
       <div className={`otoast${toast?.bad ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
       <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>

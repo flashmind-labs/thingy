@@ -1,6 +1,6 @@
 //! The avatar: Thingy on screen while the rest of it is out of sight. A
 //! small window that stays on top and never takes focus, with the robot of
-//! the app icon in it. It shows live mode and its approvals while the bar is
+//! the app icon in it. It shows live mode, its approvals while the bar is
 //! hidden, new notices, and what the assistant does on the Mac. "Show the
 //! assistant on screen" keeps it up the rest of the time; off, it only comes
 //! for those. The user drags it anywhere, which is remembered, or tucks it
@@ -10,11 +10,13 @@
 //! takes clicks. The robot sits in one corner of the window, the one facing
 //! the middle of the screen, and the chip and cards grow away from it.
 //!
-//! In live mode with the bar hidden it docks: it glides to the top centre of
-//! the screen, under the menu bar and the notch, and becomes a pill with
-//! what the user says and Thingy's reply beside the robot. When live mode
-//! ends it glides back to its spot, which docking never changes.
+//! In live mode it docks, however live mode started and whether or not the
+//! bar is up: it glides to the top centre of the screen, under the menu bar
+//! and the notch, and becomes a pill with one line beside the robot: what
+//! the user says as they say it, then Thingy's reply in its place. When live
+//! mode ends it glides back to its spot, which docking never changes.
 
+use super::event::LiveEvent;
 use crate::{
     center,
     thingy::{
@@ -217,6 +219,25 @@ pub fn spot_of(
     }
 }
 
+/// Where the avatar goes while live mode is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivePlace {
+    /// Docked at the top of the screen as the pill with the dialogue.
+    Dock,
+    /// At its spot, as the robot.
+    Spot,
+}
+
+/// Where the avatar goes for live mode: always the dock, whether the bar is
+/// up or not, except for a voice note, which only plays by the robot.
+pub fn live_place(note: bool) -> LivePlace {
+    if note {
+        LivePlace::Spot
+    } else {
+        LivePlace::Dock
+    }
+}
+
 /// Where the avatar is, between moves.
 #[derive(Default)]
 pub struct Avatar(Mutex<Place>);
@@ -252,17 +273,24 @@ impl Avatar {
 #[derive(Debug, Clone, Serialize)]
 pub struct AvatarState {
     pub tucked: bool,
-    /// The bar is up, and shows live mode and its cards itself.
+    /// The bar is up, and shows the approval and notice cards itself.
     pub bar: bool,
     /// Docked at the top of the screen as live mode's pill.
     pub docked: bool,
     pub corner: Corner,
     /// What the assistant is doing on the Mac, if it is at work.
     pub goal: Option<String>,
+    /// Live mode's view now: a page that loads after live mode started
+    /// missed it.
+    live: Option<LiveEvent>,
 }
 
 /// The page's state at load.
-pub fn state<R: Runtime>(app: &AppHandle<R>, goal: Option<String>) -> AvatarState {
+pub(super) fn state<R: Runtime>(
+    app: &AppHandle<R>,
+    goal: Option<String>,
+    live: Option<LiveEvent>,
+) -> AvatarState {
     AvatarState {
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
@@ -274,6 +302,7 @@ pub fn state<R: Runtime>(app: &AppHandle<R>, goal: Option<String>) -> AvatarStat
             .map(|a| a.place().corner)
             .unwrap_or_default(),
         goal,
+        live,
     }
 }
 
@@ -317,7 +346,7 @@ pub fn rest<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Live mode went on with the bar hidden: the avatar glides to the top
+/// Live mode went on: the avatar glides to the top
 /// centre of the screen under the mouse and becomes live mode's pill.
 pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let avatar = match app.get_webview_window(LABEL) {
@@ -347,7 +376,7 @@ pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     glide(app, &avatar, dock_frame(size, area).cast())
 }
 
-/// Live mode ended, or the bar took it over: the avatar glides back to its
+/// Live mode ended: the avatar glides back to its
 /// spot as the robot.
 pub fn undock<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<Avatar>() else {
@@ -567,8 +596,8 @@ pub fn tuck<R: Runtime>(app: &AppHandle<R>, tucked: bool) {
     }
 }
 
-/// The bar opened or hid: while it is up it shows live mode and its cards,
-/// and the avatar only the robot.
+/// The bar opened or hid: while it is up it shows the approval and notice
+/// cards; live mode stays in the avatar's pill.
 pub fn bar_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
     if app.get_webview_window(LABEL).is_some()
         && let Err(e) = app.emit_to(LABEL, BAR_EVENT, open)

@@ -7,12 +7,14 @@ test("voice updates keep dock controls and microphone level", async ({ page }) =
   const view = { kind: "view", phase: "listening", words: "First words", line: null, prev: null, step: null, speaking: false, pause_sends: false, session: null, title: null, hold_only: false, finishing: false, sheet: false };
   await page.evaluate(value => window.__navigation.emit("live", value), view);
   const orb = page.locator("#orb"), caption = page.locator("#ldock .cap");
-  await expect(caption).toContainText("First words");
+  await expect(orb).toBeVisible();
+  // The words show in the avatar's pill, not here as well.
+  await expect(caption).toHaveText("");
   await orb.focus();
   await orb.evaluate(el => Reflect.set(window, "savedOrb", el));
   await page.evaluate(() => window.__navigation.emit("live", { kind: "level", level: 0.5 }));
   await page.evaluate(value => window.__navigation.emit("live", value), { ...view, words: "More words" });
-  await expect(caption).toContainText("More words");
+  await expect(caption).toHaveText("");
   expect(await orb.evaluate(el => el === Reflect.get(window, "savedOrb") && document.activeElement === el && el.style.getPropertyValue("--lvl") === "0.500")).toBe(true);
   await page.evaluate(value => window.__navigation.emit("live", value), { ...view, words: "More words", sheet: true });
   const sheet = page.getByRole("dialog", { name: "What to say" });
@@ -39,24 +41,6 @@ test("holding Option lights the dock's orb before any words come", async ({ page
   await page.evaluate(value => window.__navigation.emit("live", value), { ...view, phase: "listening" });
   await expect(orb).not.toHaveClass(/\bhold\b/);
   await expect(page.locator("#ldock .word")).toHaveText("Push to talk");
-});
-
-test("words still being heard show muted after the settled ones while Option is held", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.goto("https://app.test/index.html");
-  const view = { kind: "view", phase: "holding", words: "", partial: "what is", line: null, prev: null, step: null, speaking: false, pause_sends: false, session: null, title: null, hold_only: true, finishing: false, sheet: false };
-  await page.evaluate(value => window.__navigation.emit("live", value), view);
-  const cap = page.locator("#ldock .cap");
-  await expect(cap.locator(".pt")).toHaveText("what is");
-  await expect(cap.locator(".ph")).toHaveCount(0);
-
-  await page.evaluate(value => window.__navigation.emit("live", value), { ...view, words: "What is", partial: " the weather" });
-  await expect(cap).toHaveText("What is the weather");
-  await expect(cap.locator(".pt")).toHaveText(" the weather");
-
-  await page.evaluate(value => window.__navigation.emit("live", value), { ...view, words: "What is the weather?", partial: "" });
-  await expect(cap).toHaveText("What is the weather?");
-  await expect(cap.locator(".pt")).toHaveCount(0);
 });
 
 test("a chat the server does not have opens under the dock as a new chat, not a turn that did not finish", async ({ page }) => {

@@ -167,8 +167,8 @@ impl Voice {
                         break SttEnd::Stale;
                     }
 
-                    // Only a hold shows them.
-                    if self.set_partial(id, text) && self.holding(id) {
+                    // They show while the user may be talking, greyed.
+                    if self.set_partial(id, text) && self.hearing(id) {
                         self.show(id);
                     }
                 }
@@ -313,12 +313,12 @@ impl Voice {
         });
     }
 
-    /// Whether session `id` is in a hold of Option.
-    fn holding(&self, id: u64) -> bool {
+    /// Whether session `id` listens or is in a hold of Option.
+    fn hearing(&self, id: u64) -> bool {
         self.state()
             .live
             .as_ref()
-            .is_some_and(|s| s.id == id && s.live.phase() == Phase::Holding)
+            .is_some_and(|s| s.id == id && super::control::hearing(s.live.phase()))
     }
 
     /// The words that may still change are now `text`. False when they

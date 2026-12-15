@@ -84,8 +84,8 @@ pub fn fit_avatar(
 
 /// What the avatar's page needs when it loads.
 #[tauri::command]
-pub fn avatar_state(app: AppHandle, screen: Screen<'_>) -> AvatarState {
-    avatar::state(&app, screen.goal())
+pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
+    voice.avatar_state(screen.goal())
 }
 
 /// A click on the avatar: starts live mode, or acts as a tap in it.

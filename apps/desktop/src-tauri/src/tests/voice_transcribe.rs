@@ -19,3 +19,13 @@ fn only_a_silent_microphone_with_no_words_heard_nothing() {
     // A microphone that gave nothing yet, such as while macOS asks for it.
     assert!(!silent("", false, 0));
 }
+
+#[test]
+fn words_still_being_heard_show_while_the_user_may_talk() {
+    // Hands-free listening streams them too, not only a hold of Option.
+    assert!(super::super::control::hearing(Phase::Listening));
+    assert!(super::super::control::hearing(Phase::Holding));
+    assert!(!super::super::control::hearing(Phase::Thinking));
+    assert!(!super::super::control::hearing(Phase::Speaking));
+    assert!(!super::super::control::hearing(Phase::Waiting));
+}

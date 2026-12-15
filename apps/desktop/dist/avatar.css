@@ -88,34 +88,34 @@
 :root[data-hidden] .osay, :root[data-hidden] .bot, :root[data-hidden] .bot * { animation-play-state: paused }
 
 /* Docked: live mode's pill at the top centre of the screen, under the menu
-   bar and the notch, dark like the notch itself. The robot is its left end;
-   it says Listening while nothing is said, and grows to what the user says
-   and Thingy's reply. The window is centred on it, so it grows both ways. */
+   bar and the notch, dark like the notch itself. The robot is its left end
+   and one line of dialogue sits beside it: the user's words as they say
+   them, then Thingy's reply in their place. Long text wraps to three lines
+   and keeps its newest words in sight, the start fading out above them.
+   The window is centred on it, so it grows both ways. */
 .av.docked { left: 0; top: 0; align-items: center; padding: 0 10px 12px }
 .av.docked .astack { padding: 8px 0 0 }
-.lpill { --pill: #0c0d0f; --pill-fg: #f3f4f6; --pill-dim: #9ba1a8; --pill-line: #24272c;
-  display: flex; align-items: center; gap: 10px; width: 460px; padding: 4px 8px 4px 4px; border-radius: 12px 12px 26px 26px;
+.lpill { --pill: #0c0d0f; --pill-fg: #f3f4f6; --pill-dim: #8b9198; --pill-line: #24272c;
+  display: flex; align-items: center; gap: 10px; width: max-content; min-width: 210px; max-width: 520px; box-sizing: border-box;
+  padding: 4px 8px 4px 4px; border-radius: 12px 12px 26px 26px;
   background: var(--pill); border: 1px solid var(--pill-line); border-top: 0; color: var(--pill-fg);
   box-shadow: 0 10px 26px rgba(0, 0, 0, .38); transform-origin: top center; animation: pill-in .32s var(--bot-ease) both }
-.lpill.small { width: auto; min-width: 210px; border-radius: 12px 12px 22px 22px }
-.lpill .acell { width: 44px; height: 44px }
+.lpill.small { border-radius: 12px 12px 22px 22px }
+.lpill .acell { width: 44px; height: 44px; align-self: flex-start }
 .lpill .bot { width: 38px; height: 38px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)) }
 .lpill .asoon { inset: 1px }
-.lpone { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--pill-fg); white-space: nowrap; animation: av-in .25s var(--bot-ease) both }
+.lpsay { flex: 1 1 auto; min-width: 0; max-width: 420px; max-height: 57px; margin: 6px 0; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end; animation: av-in .25s var(--bot-ease) both }
+.lpsay.long { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px) }
+.lptext { display: block; flex: none; font-size: 13.5px; line-height: 19px; color: var(--pill-fg); overflow-wrap: anywhere; text-wrap: pretty }
+.lptext .pt, .lptext.ph { color: var(--pill-dim) }
+.lptext.ph { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--pill-fg); white-space: nowrap }
+.lptext.said { color: var(--pill-dim) }
+.lptext.step { font-size: 12.5px; color: #c7cbd1 }
+.lptext.toast.bad { color: #ff9a8b }
 .lpdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pill-dim) }
 .lpill.listen .lpdot, .lpill.hold .lpdot { background: var(--bot-screen); animation: av-dot 1.6s ease-in-out infinite }
-.lprows { flex: 1; min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; align-items: baseline;
-  padding: 6px 0; animation: av-in .25s var(--bot-ease) both }
-.lprow { display: contents }
-.lpwho { font-size: 10px; line-height: 18px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--pill-dim) }
-.lptext { min-width: 0; font-size: 13.5px; line-height: 18px; color: var(--pill-fg);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
-.lptext .pt, .lptext.ph { color: var(--pill-dim) }
-.lptext.said { color: #c7cbd1 }
-.lptext.step, .lptext.toast { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #c7cbd1; white-space: nowrap }
-.lptext.toast.bad { white-space: normal; color: #ff9a8b }
-.lptext.step > span, .lptext.toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
-.lpspin { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #3a3f46; border-top-color: var(--bot-screen); animation: lp-spin .8s linear infinite }
+.lpspin { display: inline-block; vertical-align: -1px; margin-right: 7px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #3a3f46; border-top-color: var(--bot-screen); animation: lp-spin .8s linear infinite }
 .lpx { flex: none; align-self: center; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
   background: #1f2226; color: var(--pill-dim) }
 .lpx:hover { color: var(--pill-fg); background: #2b2f34 }

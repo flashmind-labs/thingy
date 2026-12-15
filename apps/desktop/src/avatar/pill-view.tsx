@@ -1,45 +1,38 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "../ui/tauri.ts";
-import { compact, compactLabel, type PanelLines, type ThingyLine, type YouLine } from "./pill-state.ts";
-
-/// A toast standing in for Thingy's line; `bad` when it says why something failed.
-export interface PillToast { text: string; bad: boolean }
+import type { Bubble, Mode } from "./pill-state.ts";
 
 const ignore = () => {};
 
-/// Live mode's pill at the top of the screen: the robot at its left end, then what the user says and Thingy's
-/// reply, and a way out. Small while it only listens. Nothing in it takes the keyboard, and only the robot and the
-/// leave button act, so a click on the lines leaves live mode running.
-export function Pill({ lines, toast, robot }: { lines: PanelLines; toast: PillToast | null; robot: ReactNode }) {
-  const small = compact(lines, toast?.text ?? null);
-  return <div className={`lpill ${lines.mode}${small ? " small" : ""}`} id="pill" role="region" aria-label="Live mode">
+/// Live mode's pill at the top of the screen: the robot, one line beside it and a way out. The line is what the user
+/// says as they say it, words still being heard greyed, then Thingy's reply in its place. Small while it only
+/// listens. Nothing in it takes the keyboard, and only the robot and the leave button act, so a click on the line
+/// leaves live mode running.
+export function Pill({ mode, line, robot }: { mode: Mode; line: Bubble; robot: ReactNode }) {
+  const small = line.kind === "hint";
+  const box = useRef<HTMLDivElement>(null);
+  // Past three lines the newest words stay in sight and the start fades out above them.
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const text = box.current?.firstElementChild;
+    if (box.current && text instanceof HTMLElement) setLong(text.offsetHeight > box.current.clientHeight);
+  });
+  return <div className={`lpill ${mode}${small ? " small" : ""}`} id="pill" role="region" aria-label="Live mode">
     {robot}
-    {small
-      ? <div className="lpone" id="listening" aria-live="polite"><span className="lpdot" aria-hidden="true" /><span>{compactLabel(lines)}</span></div>
-      : <div className="lprows">
-        {lines.you.kind !== "none" && <div className="lprow you" id="you" aria-live="polite"><span className="lpwho">You</span><You line={lines.you} /></div>}
-        <div className="lprow thingy" id="thingy" aria-live="polite"><span className="lpwho">Thingy</span>{toast ? <span className={`lptext toast${toast.bad ? " bad" : ""}`}><span>{toast.text}</span></span> : <Thingy line={lines.thingy} />}</div>
-      </div>}
+    <div ref={box} className={`lpsay ${line.kind}${long ? " long" : ""}`} id="line" aria-live="polite"><Line line={line} /></div>
     <button className="lpx" id="leave" aria-label="Leave live mode" title="Leave live mode" onClick={() => void invoke("leave_live_now").catch(ignore)}><CloseIcon /></button>
   </div>;
 }
 
-function You({ line }: { line: YouLine }) {
+function Line({ line }: { line: Bubble }) {
   switch (line.kind) {
-    case "hint": return <span className="lptext ph">{line.text}</span>;
+    case "hint": return <span className="lptext ph"><span className="lpdot" aria-hidden="true" />{line.text}</span>;
     case "hearing": return <span className="lptext">{line.words}{line.partial && <span className="pt">{line.partial}</span>}</span>;
-    case "said": return <span className="lptext said">{line.text}</span>;
-    case "none": return null;
-  }
-}
-
-function Thingy({ line }: { line: ThingyLine }) {
-  switch (line.kind) {
-    case "none": return <span className="lptext ph">…</span>;
-    case "thinking": return <span className="lptext step"><i className="lpspin" /><span>Thinking</span></span>;
-    case "step": return <span className="lptext step"><i className="lpspin" /><span>{line.text}</span></span>;
-    case "reply": return <span className={`lptext${line.streaming ? " live" : ""}`}>{line.text}</span>;
-    case "waiting": return <span className="lptext step"><span>Waiting for your OK</span></span>;
+    case "said": return <span className="lptext said">{line.working && <i className="lpspin" />}{line.text}</span>;
+    case "step": return <span className="lptext step"><i className="lpspin" />{line.text}</span>;
+    case "reply": return <span className={`lptext reply${line.streaming ? " live" : ""}`}>{line.text}</span>;
+    case "waiting": return <span className="lptext step">Waiting for your OK</span>;
+    case "toast": return <span className={`lptext toast${line.bad ? " bad" : ""}`}>{line.text}</span>;
   }
 }
 

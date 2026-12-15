@@ -124,13 +124,10 @@ impl Voice {
 
         match hotkey::on_three(two, LIVE_ENABLED && self.thingy.linked()) {
             hotkey::Three::StartLive => {
-                // Two taps hid a bar that was behind another app: live mode
-                // shows in it all the same.
-                if !bar::is_open(&self.app) {
-                    bar::show(&self.app, None);
-                }
-
-                let chat = self.open_chat();
+                // Live mode goes on in the chat the bar has, whether the two
+                // taps opened the bar or hid it; it shows in the avatar's
+                // pill and the bar goes.
+                let chat = self.bar_chat();
                 self.start(Start::Live, chat);
             }
             hotkey::Three::Leave => self.leave_live(),
