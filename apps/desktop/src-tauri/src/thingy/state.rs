@@ -2,7 +2,7 @@
 
 use crate::thingy::{address::AssistantAddress, sync};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::{fs, path::PathBuf};
 use thingy_proto::LiveEngine;
 use uuid::Uuid;
 
@@ -147,9 +147,6 @@ pub struct Saved {
     /// Chats live mode talked in, newest last.
     #[serde(default)]
     pub live_chats: Vec<Uuid>,
-    /// When live mode last talked in the newest of `live_chats`.
-    #[serde(default)]
-    pub live_at: Option<SystemTime>,
     /// Signed out of the Thingy server from Settings: the key and `link` stay,
     /// and this Mac makes no server calls until it signs in again.
     #[serde(default)]
@@ -224,7 +221,6 @@ impl Default for Saved {
             live_engine: default_engine(),
             speak_replies: false,
             live_chats: Vec::new(),
-            live_at: None,
             signed_out: false,
             zoom: Zoom::default(),
             assistant: None,

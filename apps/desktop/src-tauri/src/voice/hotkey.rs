@@ -276,7 +276,7 @@ pub enum Act {
 pub enum Two {
     /// Open the bar, or hide it when it is up behind another app.
     Toggle,
-    /// Start live mode in the chat the focused bar shows.
+    /// Start live mode in a new chat from the focused bar.
     StartLive,
     /// Bring the bar back over the orb, live mode still running.
     ShowBar,
@@ -288,7 +288,7 @@ pub enum Two {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Three {
     Nothing,
-    /// Start live mode, showing the bar if the two taps hid it.
+    /// Start live mode in a new chat.
     StartLive,
     /// Leave live mode.
     Leave,
@@ -356,8 +356,7 @@ pub fn on_held(voice: Voice, bar: Bar) -> Act {
 /// What a click on the avatar does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Click {
-    /// Start live mode, the avatar as its face, in the chat on screen or the
-    /// live chat used lately, else a new one.
+    /// Start live mode in a new chat, the avatar as its face.
     StartLive,
     /// As a tap of Option: interrupt Thingy, or leave while listening.
     Tap,

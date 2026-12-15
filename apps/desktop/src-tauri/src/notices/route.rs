@@ -13,7 +13,7 @@ use crate::{
     voice::Voice,
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use thingy_proto::Notice;
 use uuid::Uuid;
 
@@ -103,7 +103,7 @@ pub(super) fn chat_notice(
     notice: Notice,
     alert: bool,
 ) {
-    let showing = center::focused(app);
+    let showing = focused_center(app);
     if center::on_screen(
         &seen(app, thingy.session(), showing.session),
         &notice.session_id,
@@ -154,7 +154,7 @@ fn group_notice(app: &AppHandle, thingy: &Thingy, notice: Notice) {
         return;
     }
     // An approval still notifies: the bar may be on another chat by then.
-    let showing = center::focused(app);
+    let showing = focused_center(app);
 
     if center::on_screen(&seen(app, thingy.group(), showing.group), &id)
         && notice.approval.is_none()
@@ -163,6 +163,15 @@ fn group_notice(app: &AppHandle, thingy: &Thingy, notice: Notice) {
     }
 
     notify::notice(app, &notice);
+}
+
+/// What the command center window with focus shows; nothing while it has none.
+fn focused_center(app: &AppHandle) -> center::Showing {
+    app.webview_windows()
+        .into_iter()
+        .find(|(label, w)| center::is_center(label) && w.is_focused().unwrap_or(false))
+        .map(|(label, _)| app.state::<center::Shown>().get(&label))
+        .unwrap_or_default()
 }
 
 /// What is on screen: the bar's chat while the bar is open, and `window`,

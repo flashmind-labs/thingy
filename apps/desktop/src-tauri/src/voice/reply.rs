@@ -7,10 +7,10 @@ use super::{
     news::{self, Heard},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{Failure, LiveUse, RunNews, Sent};
+use crate::thingy::{Failure, RunNews, Sent};
 use std::{
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use tauri::ipc::Channel;
 use thingy_live::{Input, Phase, Reading};
@@ -76,25 +76,6 @@ pub(super) fn known_chat(
 ) -> Option<Uuid> {
     let known = |chat: Option<Uuid>| chat.filter(|c| Some(*c) != fresh);
     known(chat).or_else(|| known(before))
-}
-
-/// How long after live mode was last used starting it again goes on in
-/// the same chat.
-pub(super) const RESUME_WITHIN: Duration = Duration::from_secs(30 * 60);
-
-/// The chat live mode starts in: `viewed`, the one on screen, else the one
-/// live mode talked in last when that was within `RESUME_WITHIN`, else a
-/// new one.
-pub(super) fn start_chat(
-    viewed: Option<Uuid>,
-    last: Option<LiveUse>,
-    now: SystemTime,
-) -> Option<Uuid> {
-    let recent = |last: &LiveUse| {
-        now.duration_since(last.at)
-            .is_ok_and(|ago| ago <= RESUME_WITHIN)
-    };
-    viewed.or_else(|| last.filter(recent).map(|last| last.chat))
 }
 
 /// The sentences of `text`, as the reader says them.

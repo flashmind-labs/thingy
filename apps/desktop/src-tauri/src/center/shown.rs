@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
 };
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{Manager, Runtime, WebviewWindow};
 
 /// Which webview a chat command came from. Each keeps its own current chat:
 /// the bar's lives in `Thingy`, the window's in `Shown`.
@@ -151,15 +151,6 @@ fn remember_in(holder: Holder, bar: &impl Current, shown: &ShownIn<'_>, chat: Ch
             current.set_group(group);
         }
     }
-}
-
-/// What the command center window with focus shows; nothing while it has none.
-pub(crate) fn focused<R: Runtime>(app: &AppHandle<R>) -> Showing {
-    app.webview_windows()
-        .into_iter()
-        .find(|(label, w)| is_center(label) && w.is_focused().unwrap_or(false))
-        .map(|(label, _)| app.state::<Shown>().get(&label))
-        .unwrap_or_default()
 }
 
 /// The chat on screen in each place: the bar's only while the bar is open,

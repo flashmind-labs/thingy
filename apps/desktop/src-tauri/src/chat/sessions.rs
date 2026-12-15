@@ -155,7 +155,6 @@ pub async fn delete_session(
 
     if let Ok(chat) = Uuid::parse_str(&id) {
         thingy.chats().forget(chat);
-        thingy.forget_live_chat(chat);
     }
 
     if thingy.session().as_deref() == Some(id.as_str()) {

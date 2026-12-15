@@ -14,7 +14,7 @@ pub(crate) mod state;
 pub(crate) mod sync;
 
 pub use crate::chat::history::Turn;
-pub use client::{LiveUse, Notices, Thingy};
+pub use client::{Notices, Thingy};
 pub use link::{LinkView, qr_svg};
 pub use run::{
     Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, RunNews, Sent, chat_id,

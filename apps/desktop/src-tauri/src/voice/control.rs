@@ -2,12 +2,12 @@
 //! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
 use super::{
-    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, reply, session::Start,
+    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
 };
-use crate::{bar, center};
+use crate::bar;
 use std::{
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use tauri::async_runtime::JoinHandle;
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
@@ -108,10 +108,7 @@ impl Voice {
         let can_talk = LIVE_ENABLED && self.thingy.linked();
 
         match hotkey::on_click(self.voice(), can_talk) {
-            hotkey::Click::StartLive => {
-                let viewed = self.open_chat().or_else(|| self.window_chat());
-                self.start(Start::Live, self.resume_chat(viewed));
-            }
+            hotkey::Click::StartLive => self.start(Start::Live, None),
             hotkey::Click::Tap => self.input_now(Input::Tap),
             hotkey::Click::EndNote => self.leave_live(),
             hotkey::Click::OpenBar => bar::show(&self.app, None),
@@ -141,15 +138,14 @@ impl Voice {
     }
 
     /// The bar's Live button, like two taps of Option in the bar: starts
-    /// live mode in the chat on screen, or leaves it.
+    /// live mode in a new chat, or leaves it.
     pub fn toggle_live(self: &Arc<Self>) {
         if self.is_live() {
             return self.leave_live();
         }
 
         if LIVE_ENABLED && self.thingy.linked() {
-            let chat = self.open_chat();
-            self.start(Start::Live, chat);
+            self.start(Start::Live, None);
         }
     }
 
@@ -250,24 +246,6 @@ impl Voice {
             return None;
         }
 
-        self.bar_chat()
-    }
-
-    /// The chat the main window shows while it has focus.
-    pub(super) fn window_chat(&self) -> Option<Uuid> {
-        let session = center::focused(&self.app).session?;
-        Uuid::parse_str(&session).ok()
-    }
-
-    /// The chat live mode starts in from the avatar or three taps:
-    /// `viewed`, the one on screen, else the live chat used in the last 30
-    /// minutes, else a new one.
-    pub(super) fn resume_chat(&self, viewed: Option<Uuid>) -> Option<Uuid> {
-        reply::start_chat(viewed, self.thingy.last_live(), SystemTime::now())
-    }
-
-    /// The chat the bar has, up or not.
-    pub(super) fn bar_chat(&self) -> Option<Uuid> {
         self.thingy.session().and_then(|s| Uuid::parse_str(&s).ok())
     }
 

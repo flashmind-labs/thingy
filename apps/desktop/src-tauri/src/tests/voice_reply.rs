@@ -56,35 +56,3 @@ fn a_failed_reply_says_the_servers_reason() {
     assert_eq!(failure_words(Some(&Failure::Told(" ".into()))), NO_ANSWER);
     assert_eq!(failure_words(None), NO_ANSWER);
 }
-
-#[test]
-fn live_mode_goes_on_in_the_chat_on_screen_or_a_recent_live_one() {
-    let now = SystemTime::now();
-    let (viewed, last_chat) = (Uuid::new_v4(), Uuid::new_v4());
-    let used = |ago: Duration| {
-        Some(LiveUse {
-            chat: last_chat,
-            at: now - ago,
-        })
-    };
-    let minutes = |n: u64| Duration::from_secs(n * 60);
-
-    // The chat on screen wins over a recent live chat.
-    assert_eq!(
-        start_chat(Some(viewed), used(minutes(1)), now),
-        Some(viewed)
-    );
-    assert_eq!(start_chat(Some(viewed), None, now), Some(viewed));
-    // Nothing on screen: the live chat goes on for 30 minutes.
-    assert_eq!(start_chat(None, used(minutes(5)), now), Some(last_chat));
-    assert_eq!(start_chat(None, used(minutes(30)), now), Some(last_chat));
-    // After that, or never used, a new chat.
-    assert_eq!(start_chat(None, used(minutes(31)), now), None);
-    assert_eq!(start_chat(None, None, now), None);
-    // A clock set back counts as long ago.
-    let ahead = Some(LiveUse {
-        chat: last_chat,
-        at: now + minutes(5),
-    });
-    assert_eq!(start_chat(None, ahead, now), None);
-}

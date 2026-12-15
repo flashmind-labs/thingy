@@ -19,7 +19,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use thingy_proto::{
     ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
@@ -44,13 +44,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Chats remembered as live ones, for the mic in the chat list.
 const MAX_LIVE_CHATS: usize = 200;
-
-/// The chat live mode talked in last, and when.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LiveUse {
-    pub chat: Uuid,
-    pub at: SystemTime,
-}
 
 /// The variable that names the server: a URL, or `iroh:<endpoint id>` for
 /// one reached by its iroh endpoint (see `ServerAddress`).
@@ -458,46 +451,17 @@ impl Thingy {
         self.saved().live_chats.clone()
     }
 
-    /// Remembers that live mode talked in `session` just now.
+    /// Remembers that live mode talked in `session`.
     pub fn add_live_chat(&self, session: Uuid) {
-        let at = SystemTime::now();
-
-        self.update_saved(|s| {
-            s.live_at = Some(at);
-
-            if s.live_chats.last() == Some(&session) {
-                return;
-            }
-
-            s.live_chats.retain(|id| *id != session);
-            s.live_chats.push(session);
-            let over = s.live_chats.len().saturating_sub(MAX_LIVE_CHATS);
-            s.live_chats.drain(..over);
-        });
-    }
-
-    /// The chat live mode talked in last, and when.
-    pub fn last_live(&self) -> Option<LiveUse> {
-        let saved = self.saved();
-        Some(LiveUse {
-            chat: *saved.live_chats.last()?,
-            at: saved.live_at?,
-        })
-    }
-
-    /// Forgets `session`, deleted, as a chat live mode talked in.
-    pub fn forget_live_chat(&self, session: Uuid) {
-        if !self.saved().live_chats.contains(&session) {
+        if self.saved().live_chats.last() == Some(&session) {
             return;
         }
 
         self.update_saved(|s| {
-            // `live_at` was this chat's; the one before it has no time kept.
-            if s.live_chats.last() == Some(&session) {
-                s.live_at = None;
-            }
-
             s.live_chats.retain(|id| *id != session);
+            s.live_chats.push(session);
+            let over = s.live_chats.len().saturating_sub(MAX_LIVE_CHATS);
+            s.live_chats.drain(..over);
         });
     }
 

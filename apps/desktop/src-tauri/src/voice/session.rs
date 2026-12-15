@@ -215,9 +215,6 @@ pub(super) struct State {
     pub(super) card: Option<card::Pending>,
     /// What the last two taps of Option did, for a third that follows.
     pub(super) two: Option<hotkey::Two>,
-    /// The chat on screen at those two taps: the open bar's, or the main
-    /// window's while it had focus.
-    pub(super) viewed: Option<Uuid>,
 }
 
 impl Voice {
@@ -391,12 +388,6 @@ impl Voice {
         }
 
         self.unwatch_escape();
-        // Live mode used just now: starting it again soon goes on here.
-        if let Some(chat) = session.known_chat()
-            && self.thingy.live_chats().last() == Some(&chat)
-        {
-            self.thingy.add_live_chat(chat);
-        }
         // A chat the server does not have yet would open as "not found".
         let chat = session.known_chat().or_else(|| self.open_chat());
 
