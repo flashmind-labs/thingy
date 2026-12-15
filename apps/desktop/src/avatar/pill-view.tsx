@@ -1,7 +1,8 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { AppLogo, useAppName } from "../chat/applogo-view.tsx";
+import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
-import { replyHint, rowHeading, rowLine, rowTime, type Island, type Lead, type Mode, type Row, type Trail } from "./pill-state.ts";
+import { replyHint, rowHeading, rowLine, rowTime, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
 
 const ignore = () => {};
 
@@ -90,11 +91,14 @@ function Detail({ row }: { row: Row }) {
   </div>;
 }
 
-/// The app a row came from, its picture, or its first letter.
+/// The mark of a row with neither an app nor a picture, by what it is.
+const KIND_MARKS: Record<RowKind, IconName> = { event: "cal", mail: "mail", place: "place", product: "bag", other: "doc" };
+
+/// The logo of the app a row came from, its picture, or the mark of its kind.
 function RowIcon({ row }: { row: Row }) {
   if (row.app) return <span className="lpic"><AppLogo app={row.app} /></span>;
   if (row.image) return <span className="lpic pic"><img src={row.image} alt="" /></span>;
-  return <span className="lpic mark">{row.title[0]?.toUpperCase()}</span>;
+  return <span className="lpic mark"><Icon name={KIND_MARKS[row.kind]} size={11} /></span>;
 }
 
 function CloseIcon() { return <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>; }

@@ -62,7 +62,7 @@ test("an updated app logo retries after a previous image failed", async ({ page 
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   const row = settings.locator("[data-open=mail]");
-  await expect(row.locator("span.dalogo")).toHaveText("M");
+  await expect(row.locator("span.dalogo svg")).toHaveCount(1);
   const logo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E";
   await page.evaluate(value => { window.__navigation.respond("list_apps", [value]); window.__navigation.emit("mcp-signed-in", null); }, { ...app, logo_url: logo });
   await expect(row.locator("img.dalogo")).toHaveAttribute("src", logo);

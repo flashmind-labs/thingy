@@ -1,4 +1,5 @@
 import { Spinner } from "../ui/kit.tsx";
+import { Icon } from "../ui/icons.tsx";
 import type { McpServer, McpTools } from "./apps.ts";
 import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
@@ -11,7 +12,7 @@ type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
-  return <><div className="dhead"><span className="dalogo">{p.server.name.slice(0, 1).toUpperCase()}</span><span className="tt"><b>{p.server.name}</b><small className="dmono">{p.server.url}</small></span></div><div className="dlist dapps" id="tlist">
+  return <><div className="dhead"><span className="dalogo"><Icon name="plug" size={16} /></span><span className="tt"><b>{p.server.name}</b><small className="dmono">{p.server.url}</small></span></div><div className="dlist dapps" id="tlist">
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span className={count > tools.limit ? "over" : undefined}>{count} of {tools.limit} on</span></div>
       {p.perms ? <Grouped tools={tools} perms={p.perms} p={p} /> : tools.tools.map(tool => <Row key={tool.name} tool={tool} tools={tools} p={p} />)}

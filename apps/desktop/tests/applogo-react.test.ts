@@ -22,7 +22,8 @@ test("app logos ignore stale reads and fall back after an image error", async ()
   assert.equal(image?.getAttribute("src"), "https://example.test/second.png");
   assert.ok(image);
   await act(() => { image.dispatchEvent(new window.Event("error")); });
-  assert.equal(tile?.textContent, "S");
+  assert.equal(tile?.querySelector("img"), null);
+  assert.ok(tile?.querySelector("svg"));
   assert.equal(tile?.classList.contains("logo"), false);
   await act(() => root.unmount());
   host.remove();

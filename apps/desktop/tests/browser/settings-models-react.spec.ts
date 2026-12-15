@@ -33,6 +33,8 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   await expect(search).toBeFocused();
   await expect(sheet.getByRole("option")).toHaveCount(8);
   await expect(sheet.getByRole("option", { selected: true })).toHaveText(/Server default/);
+  await expect(sheet.getByRole("option", { name: /Claude Haiku/ }).locator(".dvendor[data-logo=claude] svg")).toHaveCount(1);
+  await expect(sheet.getByRole("option", { name: /GLM 5.3/ }).locator(".dvendor[data-logo=zai] svg")).toHaveCount(1);
   if (shots) await page.screenshot({ path: `${shots}/models-open.png` });
 
   await search.fill("astra");
@@ -46,6 +48,7 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   await chat.click();
   await sheet.getByRole("combobox").fill("vendor/new-model");
   await expect(sheet.getByRole("option")).toHaveText([/Use vendor\/new-model/]);
+  await expect(sheet.getByRole("option").locator(".dvendor:not([data-logo]) svg")).toHaveCount(1);
   if (shots) await page.screenshot({ path: `${shots}/models-typed.png` });
   await page.keyboard.press("Escape");
   await expect(sheet.getByRole("combobox")).toHaveCount(0);

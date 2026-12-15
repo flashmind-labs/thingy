@@ -195,6 +195,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dcard .dpager .back svg { transform: scaleX(-1) }
 .dapp { width: 26px; height: 26px; border-radius: var(--radius-sm); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; background: var(--surface); border: 1px solid var(--border) }
 /* An approval card's app tile holding the app's logo, as Apps shows it. */
+.dapp > svg { width: 58%; height: 58%; color: var(--muted) }
 .dapp.logo { background: var(--elev); overflow: hidden }
 .dapp.logo img { width: 100%; height: 100%; object-fit: contain; display: block }
 
@@ -335,8 +336,11 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dslot-now small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dslot-now code { font-family: var(--mono); font-size: 11.5px }
 .dslot-ok { color: var(--accent) }
-.dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; color: #fff; font-size: 11px; font-weight: 600; line-height: 1 }
-.dcombo-field .dvendor { width: 18px; height: 18px; font-size: 10px }
+.dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
+.dvendor svg { width: 18px; height: 18px; display: block }
+.dvendor:not([data-logo]) { color: var(--muted) }
+.dcombo-field .dvendor { width: 18px; height: 18px }
+.dcombo-field .dvendor svg { width: 16px; height: 16px }
 .dcombo-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em }
 .dcombo { position: relative; flex: none }
 .dcombo-field { display: inline-flex; align-items: center; gap: 8px; width: 280px; min-height: 30px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; text-align: left }

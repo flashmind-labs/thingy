@@ -190,12 +190,31 @@ export function vendorOf(id: string): string {
   return id.replace(/^~/, "").split("/")[0] ?? id;
 }
 
-/// The vendor's initial and a hue that stays the same for it.
-export function vendorBadge(id: string): { initial: string; hue: number } {
-  const vendor = vendorOf(id);
-  let hash = 0;
-  for (const char of vendor) hash = (hash * 31 + char.charCodeAt(0)) % 360;
-  return { initial: (vendor[0] ?? "?").toUpperCase(), hue: hash };
+/// A maker's logo, named for its file in `src/ui/brands/`.
+export type MakerLogo =
+  | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "gemini" | "gemma"
+  | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meta" | "microsoft" | "minimax" | "mistral"
+  | "morph" | "nousresearch" | "nova" | "nvidia" | "openai" | "openrouter" | "perplexity" | "qwen" | "reka" | "relace"
+  | "sakana" | "stepfun" | "upstage" | "xai" | "xiaomimimo" | "zai";
+
+/// The logo for each OpenRouter vendor prefix that has one.
+const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {
+  "ai21": "ai21", "aion-labs": "aionlabs", "allenai": "ai2", "amazon": "nova", "anthropic": "claude", "arcee-ai": "arcee",
+  "baidu": "baidu", "bytedance": "bytedance", "bytedance-seed": "bytedance", "cohere": "cohere", "deepseek": "deepseek",
+  "google": "gemini", "ibm-granite": "ibm", "inception": "inception", "inclusionai": "ling", "liquid": "liquid",
+  "meituan": "longcat", "meta": "meta", "meta-llama": "meta", "microsoft": "microsoft", "minimax": "minimax",
+  "mistralai": "mistral", "moonshotai": "kimi", "morph": "morph", "nousresearch": "nousresearch", "nvidia": "nvidia",
+  "openai": "openai", "openrouter": "openrouter", "perplexity": "perplexity", "qwen": "qwen", "rekaai": "reka",
+  "relace": "relace", "sakana": "sakana", "stepfun": "stepfun", "stepfun-ai": "stepfun", "tencent": "hunyuan",
+  "upstage": "upstage", "x-ai": "xai", "xiaomi": "xiaomimimo", "z-ai": "zai",
+};
+
+/// The logo of the maker of `id`, by its vendor prefix; Google's Gemma models have their own.
+/// Null for a vendor without one.
+export function makerLogo(id: string): MakerLogo | null {
+  const vendor = vendorOf(id).toLowerCase();
+  if (vendor === "google" && /\/gemma/i.test(id)) return "gemma";
+  return Object.hasOwn(MAKER_LOGOS, vendor) ? MAKER_LOGOS[vendor] : null;
 }
 
 /// Seconds, such as "0.35 s".

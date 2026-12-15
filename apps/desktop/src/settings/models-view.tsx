@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
-import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, testLine, vendorBadge, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
+import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
+import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
 export interface ModelNote {
@@ -68,10 +69,11 @@ function Current(p: { models: OwnerModels; use: ModelUse; choices: ListedModel[]
   </div>;
 }
 
-/// The maker's initial on a colour of its own.
+/// The maker's logo, or a plain model mark for a maker without one.
 function Badge(p: { id: string }) {
-  const { initial, hue } = vendorBadge(p.id);
-  return <span className="dvendor" aria-hidden="true" style={{ background: `hsl(${hue} 45% 32%)` }}>{initial}</span>;
+  const logo = makerLogo(p.id);
+  if (!logo) return <span className="dvendor" aria-hidden="true"><Icon name="paneModel" /></span>;
+  return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
 }
 
 /// A searchable dropdown: the current model, and on open a search box over the

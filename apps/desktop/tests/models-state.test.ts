@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, testLine, vendorBadge, modelDetails, optionModel, pickerOptions, pricePair, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
+import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, testLine, makerLogo, modelDetails, optionModel, pickerOptions, pricePair, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
 
 const models = (picked: string | null): OwnerModels => ({
   can_change: true,
@@ -72,9 +72,14 @@ test("the unsearched list heads the recommended models and then all the others",
   assert.equal(groupHeading(options, 1, "flash"), null);
 });
 
-test("a vendor badge is its initial on a hue of its own, and a test reads in a line", () => {
-  assert.deepEqual(vendorBadge("openai/gpt-6"), vendorBadge("openai/other"));
-  assert.equal(vendorBadge("~anthropic/claude").initial, "A");
+test("a model shows its maker's logo by vendor, none for an unknown one, and a test reads in a line", () => {
+  assert.equal(makerLogo("openai/gpt-6"), "openai");
+  assert.equal(makerLogo("~anthropic/claude"), "claude");
+  assert.equal(makerLogo("x-ai/grok-5"), "xai");
+  assert.equal(makerLogo("google/gemini-3-pro"), "gemini");
+  assert.equal(makerLogo("google/gemma-4-27b"), "gemma");
+  assert.equal(makerLogo("unknown-lab/model"), null);
+  assert.equal(makerLogo("constructor/model"), null);
   assert.equal(testLine({ ok: true, first_token_ms: 412, total_ms: 650, error: null }), "Works: answered in 0.65 s, first words after 0.41 s.");
   assert.equal(testLine({ ok: false, first_token_ms: null, total_ms: 90, error: "x does not work here." }), "x does not work here.");
 });

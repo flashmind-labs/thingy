@@ -1,4 +1,5 @@
 import { Spinner } from "../ui/kit.tsx";
+import { Icon } from "../ui/icons.tsx";
 import { appLogo } from "../chat/approvals.ts";
 import { useState, type ReactNode } from "react";
 import type { App, AppAccount, Level } from "./apps.ts";
@@ -36,7 +37,7 @@ function ToolGroups({ tools, p }: { tools: AppTools; p: ToolActions }) {
 }
 function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
-  return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo">{app.name.slice(0, 1).toUpperCase()}</span>;
+  return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name={app.slug === MAC ? "laptop" : "app"} size={16} /></span>;
 }
 export function AppPermissionsView(p: Props) {
   const { app, tools, accounts } = p, mac = app.slug === MAC;

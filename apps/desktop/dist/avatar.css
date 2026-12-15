@@ -148,6 +148,7 @@
 .lpic { flex: none; width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; overflow: hidden; background: #fff }
 .lpic .dapp { width: 14px; height: 14px; border: 0; background: none; color: #1a73e8; font-size: 8px }
 .lpic .dapp img { width: 14px; height: 14px }
+.lpic .dapp > svg { width: 12px; height: 12px; color: #5f6368 }
 .lpic.pic img { width: 100%; height: 100%; object-fit: cover }
 .lpic.mark { background: var(--bot); color: #fff; font-size: 9px; font-weight: 700 }
 .lpfoot { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 2px; font-size: 11px; color: #5a5a5a }

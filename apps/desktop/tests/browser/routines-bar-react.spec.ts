@@ -8,7 +8,7 @@ test("routine list and editor keep focus and scroll through updates", async ({ p
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_crons: routines, list_grants: [] });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
-  const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, write: false, platform: "browser", format: "iife" });
+  const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, loader: { ".svg": "text" }, write: false, platform: "browser", format: "iife" });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => Reflect.get(window, "openTestRoutines")());
   const list = page.getByRole("listbox", { name: "Routines" });
@@ -38,13 +38,13 @@ test("grant icon returns after cancelling revoke", async ({ page }) => {
   const grant = { id: "grant", routine_id: "routine", routine: "Morning", app: "Example", action: "Read", fields: [], per_run: 1, expires_at: 0, created_at: 0, last_used_at: null };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_crons: routines, list_grants: [grant], list_apps: [] });
   await page.goto("https://app.test/index.html");
-  const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, write: false, platform: "browser", format: "iife" });
+  const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, loader: { ".svg": "text" }, write: false, platform: "browser", format: "iife" });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => Reflect.get(window, "openTestRoutines")());
   await page.getByRole("button", { name: /Grants/ }).click();
   const icon = page.locator("#glist .dapp");
-  await expect(icon).toHaveText("E");
+  await expect(icon.locator("svg")).toHaveCount(1);
   await page.getByRole("button", { name: /Revoke/ }).click();
   await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(icon).toHaveText("E");
+  await expect(icon.locator("svg")).toHaveCount(1);
 });

@@ -35,6 +35,8 @@ const options = {
   // Modules a window needs only on use load in their own chunks.
   splitting: true,
   plugins: [noZodLocales],
+  // Logos imported from .svg files come in as their markup, drawn inline.
+  loader: { ".svg": "text" },
   logLevel: "warning",
   // Minified outside watch mode: less to load and parse when a window opens. Functions keep
   // their names, for stack traces in logs.

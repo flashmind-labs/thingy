@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,8 +8,8 @@ import { pageErrors } from "./harness.ts";
 interface Stub { emit(name: string, payload: unknown): void; calls: { command: string; args: Record<string, unknown> }[] }
 declare global { interface Window { __pill: Stub } }
 
-/// A plain calendar logo for the connected app the rows come from.
-const CALENDAR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="24" rx="5" fill="#fff" stroke="#d0d4da"/><rect x="3" y="5" width="26" height="7" rx="3" fill="#4f86f7"/><text x="16" y="25" font-family="Arial" font-size="11" font-weight="700" text-anchor="middle" fill="#4f86f7">31</text></svg>`;
+/// Google Calendar's logo as the server hands it to the app, the one Composio serves.
+const CALENDAR_SVG = readFileSync(new URL("./fixtures/googlecalendar.svg", import.meta.url), "utf8");
 
 /// The avatar's page on a stubbed native side, docked at the top of the screen in live mode.
 async function openDocked(page: Page, live: unknown = null, notch: unknown = null) {
@@ -104,6 +105,7 @@ test("docked, live mode is a black capsule around the notch: the robot and the b
   // A reply with results grows it downward.
   await emit(page, "live", view({ line: "3 events today", rows: ROWS }));
   await expect(page.locator("#card .lprowitem")).toHaveCount(3);
+  await expect(page.locator("#card .lprowitem .lpic .dapp.logo img")).toHaveCount(3);
   await expect(page.locator("#card .lpfoot")).toContainText("Talk to reply");
   await expect.poll(async () => Number((await lastFit(page))?.height)).toBeGreaterThan(Number(small?.height));
   expect(errors).toEqual([]);
