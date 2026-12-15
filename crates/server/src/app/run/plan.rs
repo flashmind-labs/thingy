@@ -97,7 +97,7 @@ impl App {
         let brain = Brain {
             provider: self.provider.as_ref(),
             model: model.clone(),
-            reasoning: self.thinking_for(TurnKind::Voice),
+            reasoning: self.voice.config().planner_thinking,
             user: user.id().to_owned(),
             routing: self.models.routing(&model).cloned(),
         };

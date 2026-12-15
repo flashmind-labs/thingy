@@ -113,6 +113,8 @@ struct Mac {
     asked: Mutex<Vec<Request>>,
     fails: Vec<Request>,
     stopped: bool,
+    /// Actions leave the screen as it was.
+    unchanged: bool,
     /// The link breaks for reading the screen.
     lost: bool,
     acted: Notify,
@@ -158,7 +160,7 @@ impl Hands for Mac {
                 Reply::Acted(Acted {
                     detail: "Pressed it.".into(),
                     screen: Some(after()),
-                    changed: true,
+                    changed: !self.unchanged,
                     timing: ActTiming::default(),
                 })
             }
@@ -385,10 +387,10 @@ async fn look_and_open_end_the_reply_and_show_the_screen() {
     ]);
     let mac = Mac::default();
     let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "open notes").await;
+    let outcome = run(&model, &mac, &screen, "open notes and save it").await;
 
     assert_eq!(outcome.end, End::Done);
-    // The click written after open waited for the model to see the screen.
+    // On a Mac that sends no screen with its steps, the click written after open waited for the model to see the screen.
     assert_eq!(
         mac.actions(),
         vec![Request::Open {
@@ -800,4 +802,127 @@ async fn a_broken_link_ends_the_turn_instead_of_claiming_a_result() {
     // The model was not asked again, so it claimed nothing.
     assert_eq!(model.asked().len(), 1);
     assert!(!outcome.said.contains("Closed"));
+}
+
+/// Chrome in front, on a Mac that keeps tables.
+fn chrome() -> Tree {
+    Tree {
+        app: "Chrome".into(),
+        ..tabled()
+    }
+}
+
+fn acted(request: Request, settle_ms: u32) -> Request {
+    Request::Act {
+        action: Box::new(request),
+        settle_ms,
+        max_elements: MAX_ELEMENTS,
+    }
+}
+
+#[tokio::test]
+async fn one_reply_opens_and_clicks_by_name_on_the_new_screen() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "open \"Notes\"\nclick \"Export PDF\"\ndone \"Exported.\"\n",
+    ])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &tabled(), "export my note").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.said, "Exported.");
+    assert_eq!(model.asked().len(), 1);
+    assert_eq!(
+        mac.asked(),
+        vec![
+            acted(
+                Request::Open {
+                    target: "Notes".into()
+                },
+                SETTLE_OPEN_MS
+            ),
+            acted(
+                Request::Click {
+                    target: Target::Ref {
+                        table: TableId(8),
+                        index: 1
+                    },
+                    button: MouseButton::Left,
+                    count: 1,
+                },
+                SETTLE_CLICK_MS
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_number_after_open_waits_for_the_model_to_see_the_screen() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["open \"Notes\"\nclick #1\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    run_on(&model, &mac, &screen, None, &tabled(), "export my note").await;
+
+    assert_eq!(mac.actions().len(), 1);
+    let results = model.asked()[1].last().unwrap().clone();
+    assert!(results.contains("numbers are not known yet"), "{results}");
+}
+
+#[tokio::test]
+async fn a_click_that_changes_nothing_asks_the_model_again() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click #4\npress return\ndone\n"]),
+        Script::Fixed(vec!["done \"It did not save.\"\n"]),
+    ]);
+    let mac = Mac {
+        unchanged: true,
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &tabled(), "save it").await;
+
+    assert_eq!(outcome.said, "It did not save.");
+    assert_eq!(mac.actions().len(), 1);
+    let results = model.asked()[1].last().unwrap().clone();
+    assert!(results.contains("the screen did not change"), "{results}");
+}
+
+#[tokio::test]
+async fn closes_the_tab_with_no_model() {
+    let model = Model::default();
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &chrome(), "Close this tab.").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.said, "Closed the tab.");
+    assert!(model.asked().is_empty());
+    assert_eq!(
+        mac.asked(),
+        vec![acted(
+            Request::Key {
+                press: "cmd+w".parse().unwrap()
+            },
+            SETTLE_KEY_MS
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_shortcut_that_changes_nothing_goes_to_the_model() {
+    let model = Model::with(vec![Script::Fixed(vec!["done \"No tab to close.\"\n"])]);
+    let mac = Mac {
+        unchanged: true,
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &chrome(), "close this tab").await;
+
+    assert_eq!(outcome.said, "No tab to close.");
+    let first = model.asked()[0].last().unwrap().clone();
+    assert!(first.contains("Already tried for this request"), "{first}");
+    assert!(first.contains("press cmd+w"), "{first}");
 }

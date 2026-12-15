@@ -27,6 +27,19 @@ fn opens_an_app_by_its_short_name() {
 }
 
 #[test]
+fn opens_a_site_by_its_address() {
+    assert_eq!(
+        take("Open github.com."),
+        Some(Action::Open("https://github.com".into()))
+    );
+    assert_eq!(
+        take("please go to news.ycombinator.com"),
+        Some(Action::Open("https://news.ycombinator.com".into()))
+    );
+    assert_eq!(take("open github.com and star it"), None);
+}
+
+#[test]
 fn scrolls_by_how_much_was_said() {
     assert_eq!(take("scroll down"), Some(Action::Scroll { dx: 0, dy: 5 }));
     assert_eq!(
@@ -59,7 +72,9 @@ fn knows_tabs_history_and_zoom() {
     assert_eq!(take("Previous tab."), press("ctrl+shift+tab"));
     assert_eq!(take("new tab"), press("cmd+t"));
     assert_eq!(take("open a new tab"), press("cmd+t"));
-    assert_eq!(take("close tab please"), press("cmd+w"));
+    // The server closes a tab only in a browser, and checks it closed.
+    assert_eq!(take("close tab please"), None);
+    assert_eq!(take("close this tab"), None);
     assert_eq!(take("go back"), press("cmd+["));
     assert_eq!(take("zoom in"), press("cmd+="));
     assert_eq!(take("zoom out"), press("cmd+-"));

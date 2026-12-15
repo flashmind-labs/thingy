@@ -29,7 +29,8 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # (eleven_flash_v2_5) and `elevenlabs_voice` (a voice id) in [voice].
 # Spoken turns (live mode and voice drive) run on [voice] `turn_model`
 # (openrouter:deepseek/deepseek-v4.1-flash-1214) with `turn_thinking` (low).
-# Live mode on a linked Mac drives it line by line on that model first;
+# Live mode on a linked Mac drives it line by line on that model first,
+# thinking as `planner_thinking` (off) says;
 # `planner = false` in [voice] sends every spoken request to the full turn.
 # elevenlabs_key = "YOUR-ELEVENLABS-KEY"
 # mistral_key = "YOUR-MISTRAL-KEY"

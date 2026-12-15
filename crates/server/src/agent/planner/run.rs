@@ -4,7 +4,9 @@
 
 use super::{
     guard::{self, Closing},
+    instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
+    table,
 };
 use crate::{
     agent::images::Describer,
@@ -165,6 +167,7 @@ pub(crate) async fn plan(
         latest: None,
         page: None,
         acted: false,
+        unseen: false,
         steps: Vec::new(),
         tabs: Tabs::Checked {
             closed: 0,
@@ -193,13 +196,40 @@ pub(crate) async fn plan(
         },
         reading.elapsed().as_millis()
     );
-    let screen = match first {
+    let mut screen = match first {
         None => return state.outcome(End::Cancelled),
         Some(Ok(Ok(()))) => state.tree_text(),
         Some(Ok(Err(MacError::Stopped))) => return state.outcome(End::MacStopped),
         Some(Ok(Err(MacError::Lost(reason)))) => format!("The screen could not be read: {reason}"),
         Some(Err(_)) => "The screen took too long to read; write look to try again.".to_owned(),
     };
+
+    // Common requests run with no model; one that does not work goes to it
+    // with what happened.
+    if !earlier_turn_open(ask)
+        && let Some(shortcut) = instant(ask.message, state.tree.as_ref())
+    {
+        let started = Instant::now();
+        let took = state.shortcut(shortcut).await;
+        log::info!(
+            "planner instant: {} in {} ms",
+            if matches!(took, Took::Finished(_)) {
+                "done"
+            } else {
+                "handed to the model"
+            },
+            started.elapsed().as_millis()
+        );
+
+        match took {
+            Took::Finished(end) => return state.outcome(end),
+            Took::Tried(results) => {
+                let now = state.seen_screen().unwrap_or_else(|| state.tree_text());
+                screen = format!("{results}\n\n{now}");
+            }
+        }
+    }
+
     let mut messages = vec![
         Message::system(PROMPT),
         Message::user(first_message(ask, &screen)),
@@ -232,6 +262,16 @@ pub(crate) async fn plan(
     }
 
     state.outcome(End::Failed("too many replies".to_owned()))
+}
+
+/// Whether the request may follow up the chat's last one, as in "again" or
+/// "the other one": shortcuts only take requests that stand alone, which
+/// they always do, so this only keeps them off when the last turn was
+/// stopped mid-way.
+fn earlier_turn_open(ask: &Ask<'_>) -> bool {
+    ask.earlier
+        .last()
+        .is_some_and(|line| line.starts_with("Note: the user stopped"))
 }
 
 fn first_message(ask: &Ask<'_>, screen: &str) -> String {
@@ -364,6 +404,9 @@ struct State<'a> {
     page: Option<Page>,
     /// Whether a step changed something on the Mac this turn.
     acted: bool,
+    /// Whether `tree` is a screen an open left that the model has not
+    /// seen, so its numbers mean nothing to it yet.
+    unseen: bool,
     steps: Vec<Step>,
     /// How `cmd+w` is checked against the user's words.
     tabs: Tabs,
@@ -378,6 +421,14 @@ enum Tabs {
     Unchecked,
 }
 
+/// What a shortcut came to.
+enum Took {
+    /// It did the request, or the turn ended while it ran.
+    Finished(End),
+    /// What it did, for the model to go on from.
+    Tried(String),
+}
+
 /// What a line did, for the results.
 enum Ran {
     /// A step that worked, with what it did.
@@ -386,6 +437,9 @@ enum Ran {
     Failed(String),
     /// It read the screen, which goes back to the model.
     Saw(String),
+    /// A click that left the screen as it was: the rest of the reply is
+    /// skipped, since it counted on a change.
+    Unchanged(String),
     End(End),
     /// Nothing to report.
     Quiet,
@@ -433,6 +487,7 @@ impl<'a> State<'a> {
         let cut = CancellationToken::new();
         let shown = self.shown;
         let asked = Instant::now();
+        let prompt_chars: usize = messages.iter().map(|m| m.content.len()).sum();
         let cancel = self.cancel.clone();
         let reading = async {
             let mut stream = brain.provider.complete(request);
@@ -463,7 +518,7 @@ impl<'a> State<'a> {
                         if first {
                             first = false;
                             log::info!(
-                                "planner model: first words after {} ms",
+                                "planner model: first words after {} ms, prompt {prompt_chars} chars",
                                 asked.elapsed().as_millis()
                             );
                         }
@@ -505,7 +560,8 @@ impl<'a> State<'a> {
                         break;
                     }
                 };
-                let ends_pass = line.ends_pass();
+                let ends_pass =
+                    line.ends_pass() && !(matches!(line, Line::Open(_)) && self.tables());
 
                 if cancel.is_cancelled() {
                     cut.cancel();
@@ -538,6 +594,17 @@ impl<'a> State<'a> {
                         ran += 1;
                         let _ = write!(feedback, "- {raw}:\n{screen}\n");
                     }
+                    // The plan expected a change it did not see: the model
+                    // looks again before going on.
+                    Ran::Unchanged(detail) => {
+                        ran += 1;
+                        cut.cancel();
+                        let _ = writeln!(
+                            feedback,
+                            "- {raw}: {detail}. The lines after it did not run."
+                        );
+                        break;
+                    }
                     Ran::End(found) => {
                         end = Some(found);
                         cut.cancel();
@@ -557,7 +624,7 @@ impl<'a> State<'a> {
 
             // The screen as the last action left it, so no reply is spent on look.
             if end.is_none()
-                && let Some(screen) = self.take_latest()
+                && let Some(screen) = self.seen_screen()
             {
                 let _ = write!(feedback, "\nThe screen now:\n{screen}\n");
             }
@@ -581,6 +648,60 @@ impl<'a> State<'a> {
         }
     }
 
+    /// Runs a request that needs no model.
+    async fn shortcut(&mut self, shortcut: Shortcut) -> Took {
+        let (lines, done) = match shortcut {
+            Shortcut::Run { lines, done } => (lines, done),
+            Shortcut::ReadPage => {
+                return match self.read_page().await {
+                    Ran::Saw(page) => Took::Tried(format!("Already read with page:\n{page}")),
+                    Ran::End(end) => Took::Finished(end),
+                    _ => Took::Tried(String::new()),
+                };
+            }
+        };
+        // A key press that changed nothing, such as cmd+w where no tab
+        // closed, did not do it.
+        let verify = lines.iter().any(|line| matches!(line, Line::Press(_)));
+        let mut results = String::new();
+
+        for line in lines {
+            let raw = line_text(&line);
+
+            match self.run(line).await {
+                Ran::Worked(detail) | Ran::Saw(detail) => {
+                    let _ = writeln!(results, "- {raw}: {}", first_line(&detail));
+                }
+                Ran::Quiet => {}
+                Ran::End(end) => return Took::Finished(end),
+                Ran::Unchanged(detail) | Ran::Failed(detail) => {
+                    let _ = writeln!(results, "- {raw}: {detail}");
+                    return Took::Tried(format!(
+                        "Already tried for this request, without the model:\n{results}"
+                    ));
+                }
+            }
+        }
+
+        // A shortcut that changed nothing on the screen did not do it.
+        if verify && self.unchanged_after_shortcut() {
+            return Took::Tried(format!(
+                "Already tried for this request, without the model, and the screen did not \
+                 change:\n{results}"
+            ));
+        }
+
+        self.shown.finish(Some(&done));
+        Took::Finished(End::Done)
+    }
+
+    /// Whether the last step reported that the screen stayed as it was.
+    fn unchanged_after_shortcut(&self) -> bool {
+        self.steps
+            .last()
+            .is_some_and(|step| step.output.ends_with("(the screen did not change)"))
+    }
+
     /// Runs one line.
     async fn run(&mut self, line: Line) -> Ran {
         match line {
@@ -601,6 +722,10 @@ impl<'a> State<'a> {
                 Ran::Quiet
             }
             Line::Look => self.look(MacTool::Look, json!({}), None).await,
+            Line::LookMore => match self.look(MacTool::Look, json!({ "all": true }), None).await {
+                Ran::Saw(_) => Ran::Saw(self.tree_text_all()),
+                ran => ran,
+            },
             Line::Find(words) => {
                 let args = json!({ "find": words });
                 self.look(MacTool::Look, args, Some(words)).await
@@ -778,13 +903,18 @@ impl<'a> State<'a> {
                     )
                     .await;
 
-                let Ran::Worked(detail) = ran else {
-                    return ran;
+                let detail = match ran {
+                    Ran::Worked(detail) | Ran::Unchanged(detail) => detail,
+                    ran => return ran,
                 };
 
-                // A Mac that waited for the screen sent it back with the step.
-                if let Some(screen) = self.take_latest() {
-                    return Ran::Saw(format!("{detail}\n{screen}"));
+                // A Mac that waited for the screen sent it back with the
+                // step: later lines name its elements, and the model sees
+                // it once the reply ran.
+                if let Some(screen) = self.latest.take() {
+                    self.tree = Some(screen);
+                    self.unseen = true;
+                    return Ran::Worked(detail);
                 }
 
                 tokio::time::sleep(OPEN_SETTLE).await;
@@ -850,7 +980,12 @@ impl<'a> State<'a> {
                     self.latest = Some(screen);
                 }
 
-                (Ran::Worked(detail.clone()), detail, true)
+                let ran = if !acted.changed && tool == MacTool::Click {
+                    Ran::Unchanged(detail.clone())
+                } else {
+                    Ran::Worked(detail.clone())
+                };
+                (ran, detail, true)
             }
             Ok(Reply::Done { detail }) => {
                 self.acted = true;
@@ -1015,10 +1150,16 @@ impl<'a> State<'a> {
         }
     }
 
-    /// The screen the last action left, as the list the model sees next.
-    fn take_latest(&mut self) -> Option<String> {
-        let screen = self.latest.take()?;
-        self.tree = Some(screen);
+    /// The screen the last action left, as the list the model sees next,
+    /// when it has not seen it.
+    fn seen_screen(&mut self) -> Option<String> {
+        match self.latest.take() {
+            Some(screen) => self.tree = Some(screen),
+            None if self.unseen => {}
+            None => return None,
+        }
+
+        self.unseen = false;
         Some(self.tree_text())
     }
 
@@ -1203,6 +1344,7 @@ impl<'a> State<'a> {
             Reply::Tree(tree) => {
                 self.tree = Some(tree);
                 self.latest = None;
+                self.unseen = false;
                 Ok(())
             }
             reply => Err(failure(reply)),
@@ -1218,7 +1360,18 @@ impl<'a> State<'a> {
         }
     }
 
+    /// The elements as the model reads them: the part that matters for
+    /// the request when the list is long.
     fn tree_text(&self) -> String {
+        self.tree_text_cut(true)
+    }
+
+    /// Every element, for `look more`.
+    fn tree_text_all(&self) -> String {
+        self.tree_text_cut(false)
+    }
+
+    fn tree_text_cut(&self, cut: bool) -> String {
         let Some(tree) = &self.tree else {
             return "The screen has not been read.".to_owned();
         };
@@ -1228,7 +1381,11 @@ impl<'a> State<'a> {
             let _ = write!(text, ", window \"{window}\"");
         }
 
-        let _ = write!(text, "\nElements:\n{}", tree.text.trim_end());
+        let elements = cut
+            .then(|| table::relevant(&tree.text, self.goal))
+            .flatten()
+            .unwrap_or_else(|| tree.text.trim_end().to_owned());
+        let _ = write!(text, "\nElements:\n{elements}");
 
         if tree.truncated {
             let _ = write!(text, "\n(More elements were left out; use find.)");
@@ -1254,9 +1411,9 @@ impl<'a> State<'a> {
 
         if found.is_empty() {
             return format!(
-                "No element in {} holds \"{words}\". Elements:\n{}",
+                "No element in {} holds \"{words}\". {}",
                 tree.app,
-                tree.text.trim_end()
+                self.tree_text()
             );
         }
 
@@ -1270,6 +1427,11 @@ impl<'a> State<'a> {
         };
 
         match at {
+            Spot::Element(_) if self.unseen => Err(
+                "the screen changed after open, so its numbers are not known yet; click by \
+                 quoted name or write look"
+                    .to_owned(),
+            ),
             Spot::Element(index) if *index >= 1 && *index <= tree.elements => Ok(*index),
             Spot::Element(index) => Err(format!("there is no element #{index} in the list")),
             Spot::Named(name) => named(&tree.text, name)
@@ -1320,6 +1482,7 @@ impl<'a> Driver<'a> {
                 latest: None,
                 page: None,
                 acted: false,
+                unseen: false,
                 steps: Vec::new(),
                 tabs: Tabs::Unchecked,
             },
@@ -1353,7 +1516,7 @@ impl<'a> Driver<'a> {
             let ends_pass = line.ends_pass();
 
             match self.state.run(line).await {
-                Ran::Worked(detail) => {
+                Ran::Worked(detail) | Ran::Unchanged(detail) => {
                     let _ = writeln!(out, "- {raw}: {detail}");
                 }
                 Ran::Failed(reason) => {
@@ -1382,7 +1545,7 @@ impl<'a> Driver<'a> {
 
         self.state.shown.finish(None);
 
-        if let Some(screen) = self.state.take_latest() {
+        if let Some(screen) = self.state.seen_screen() {
             let _ = writeln!(out, "The screen now:\n{screen}");
         }
 
@@ -1412,7 +1575,7 @@ impl<'a> Driver<'a> {
                 Some(End::Failed(reason)),
             ),
             Ran::End(end) => ("The user pressed Stop on their Mac.".to_owned(), Some(end)),
-            Ran::Worked(detail) => (detail, None),
+            Ran::Worked(detail) | Ran::Unchanged(detail) => (detail, None),
             Ran::Quiet => (String::new(), None),
         }
     }
@@ -1569,6 +1732,21 @@ pub(crate) fn fuzzy(text: &str, wanted: &str) -> Option<u32> {
     }
 
     best.map(|(_, _, number)| number)
+}
+
+/// A shortcut's line as the model would have written it.
+fn line_text(line: &Line) -> String {
+    match line {
+        Line::Open(target) => format!("open \"{target}\""),
+        Line::Press(press) => format!("press {press}"),
+        Line::Scroll { dy, .. } if *dy > 0 => format!("scroll down {dy}"),
+        Line::Scroll { dy, .. } => format!("scroll up {}", -dy),
+        other => format!("{other:?}"),
+    }
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
 }
 
 fn click_word(button: MouseButton, count: u8) -> &'static str {

@@ -89,6 +89,9 @@ pub struct VoiceConfig {
     pub turn_model: Model,
     /// How long spoken turns think.
     pub turn_thinking: ReasoningLevel,
+    /// How long live mode's planner thinks before each reply. Off by
+    /// default: thinking more than doubles the wait for its first line.
+    pub planner_thinking: ReasoningLevel,
     /// Whether live mode's requests from a linked Mac go to the planner,
     /// which drives the Mac line by line on `turn_model`, before the full
     /// assistant.
@@ -110,6 +113,7 @@ impl Default for VoiceConfig {
             elevenlabs_voice: "JBFqnCBsd6RMkjVDRZzb".to_owned(),
             turn_model: openrouter("deepseek/deepseek-v4.1-flash-1214"),
             turn_thinking: ReasoningLevel::Low,
+            planner_thinking: ReasoningLevel::Off,
             planner: true,
         }
     }

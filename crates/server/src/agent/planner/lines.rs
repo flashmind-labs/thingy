@@ -7,7 +7,7 @@
 //! click #12 | click "Save" [right|double]     double #12
 //! type "text" | type #12 "text"               press cmd+t
 //! scroll down [N] [#12]                       open "Safari" | open https://...
-//! look                                        find "Send"
+//! look | look more                           find "Send"
 //! page | page click #7 | page type #7 "t" [submit]   (the page in Chrome)
 //! screenshot ["what to look for"]             wait 500
 //! say "short line"                            done ["short line"]
@@ -63,6 +63,8 @@ pub(crate) enum Line {
     Open(String),
     /// The frontmost app's elements again, for the next pass.
     Look,
+    /// All of them, where `Look` shows those that match the request.
+    LookMore,
     /// The elements whose names hold these words, for the next pass.
     Find(String),
     /// The page in Chrome's front tab, its elements numbered, for the next pass.
@@ -89,10 +91,17 @@ pub(crate) enum Line {
 impl Line {
     /// Whether the next lines of the pass must wait for the model to see
     /// the screen again: reading it, or opening something that changes it.
+    /// On a Mac that sends the screen an action left, lines after an open
+    /// run on, naming elements of the new screen by name.
     pub(crate) fn ends_pass(&self) -> bool {
         matches!(
             self,
-            Self::Look | Self::Find(_) | Self::Page | Self::Screenshot(_) | Self::Open(_)
+            Self::Look
+                | Self::LookMore
+                | Self::Find(_)
+                | Self::Page
+                | Self::Screenshot(_)
+                | Self::Open(_)
         )
     }
 }
@@ -189,7 +198,13 @@ impl FromStr for Line {
 
                 Ok(Self::Open(target))
             }
-            "look" => Ok(Self::Look),
+            "look" => match text(rest).to_lowercase().as_str() {
+                "" => Ok(Self::Look),
+                "more" | "all" => Ok(Self::LookMore),
+                other => Err(format!(
+                    "look does not take {other:?}; write find \"words\""
+                )),
+            },
             "find" => {
                 let name = text(rest);
 
@@ -300,6 +315,14 @@ fn scroll(rest: &str) -> Result<Line, String> {
 /// A spot at the start of `text`, and what follows it.
 fn spot(text: &str) -> Result<Option<(Spot, &str)>, String> {
     let text = text.trim_start();
+
+    // Models sometimes write the list's own `[12]` for `#12`.
+    if let Some(number) = text.strip_prefix('[')
+        && let Some((number, tail)) = number.split_once(']')
+        && let Ok(index) = number.trim_start_matches('#').parse::<u32>()
+    {
+        return Ok(Some((Spot::Element(index), tail)));
+    }
 
     if let Some(number) = text.strip_prefix('#') {
         let end = number

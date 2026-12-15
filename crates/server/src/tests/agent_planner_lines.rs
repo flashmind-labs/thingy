@@ -363,3 +363,19 @@ fn reads_page_lines() {
     assert!("page type #3".parse::<Line>().is_err());
     assert!("page scroll".parse::<Line>().is_err());
 }
+
+#[test]
+fn reads_look_more_and_bracketed_numbers() {
+    assert_eq!(line("look more"), Line::LookMore);
+    assert_eq!(line("look all"), Line::LookMore);
+    assert!(line("look more").ends_pass());
+    assert!("look at the tweet".parse::<Line>().is_err());
+    assert_eq!(
+        line("click [55]"),
+        Line::Click {
+            at: Spot::Element(55),
+            button: MouseButton::Left,
+            count: 1
+        }
+    );
+}
