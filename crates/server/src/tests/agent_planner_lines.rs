@@ -224,3 +224,114 @@ fn a_bad_command_line_says_why() {
         other => panic!("expected one rejected line, got {other:?}"),
     }
 }
+
+/// Feeds `text` to a reader a few characters at a time.
+fn stream(text: &str, size: usize) -> Vec<Piece> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut reader = LineReader::default();
+    let mut pieces = Vec::new();
+
+    for chunk in chars.chunks(size) {
+        pieces.extend(reader.push(&chunk.iter().collect::<String>()));
+    }
+
+    pieces.extend(reader.finish());
+    pieces
+}
+
+fn no_markup(said: &str) {
+    for mark in ["<", ">", "｜", "|", "DSML"] {
+        assert!(!said.contains(mark), "{said:?} shows {mark:?}");
+    }
+}
+
+/// What the user saw in live mode, from the middle of its parameter tag on.
+const LEAKED: &str = "string=\"true\">notifications list, whether the \"Review requested\" filter is active or empty</｜DSML｜parameter> </｜DSML｜invoke> </｜DSML｜function_calls>";
+
+fn review_screenshot() -> Line {
+    Line::Screenshot(
+        "notifications list, whether the \"Review requested\" filter is active or empty".into(),
+    )
+}
+
+#[test]
+fn a_deepseek_call_block_becomes_its_command_and_is_never_shown() {
+    let text = format!(
+        "say \"Checking what's addressed to you first\"\n<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"screenshot\">\n<｜DSML｜parameter name=\"looking_for\" {LEAKED}\ndone \"Nothing urgent\"\n"
+    );
+
+    for size in [1, 2, 3, 7] {
+        let pieces = stream(&text, size);
+        let said = said(&pieces);
+        no_markup(&said);
+        assert_eq!(said, "Checking what's addressed to you first");
+        assert_eq!(
+            lines(&pieces),
+            vec![
+                review_screenshot(),
+                Line::Done(Some("Nothing urgent".into())),
+            ],
+            "chunks of {size}"
+        );
+    }
+}
+
+#[test]
+fn a_mangled_block_after_words_on_the_same_line_is_read_too() {
+    // As the chat saved it: the calls tag lost a word and the parameter tag.
+    let text = "Checking what's actually addressed to you first…<｜DSML｜ calls> <｜DSML｜ invoke name=\"screenshot\" string=\"true\">notifications list, whether the \"Review requested\" filter is active or empty</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>";
+
+    for size in [1, 2, 3] {
+        let pieces = stream(text, size);
+        let said = said(&pieces);
+        no_markup(&said);
+        assert_eq!(said, "Checking what's actually addressed to you first…");
+        assert_eq!(lines(&pieces), vec![review_screenshot()]);
+    }
+}
+
+#[test]
+fn ascii_bars_and_mac_tool_names_map_to_commands() {
+    let text = "<|DSML|function_calls>\n<|DSML|invoke name=\"mac_click\">\n<|DSML|parameter name=\"element\" string=\"false\">12</|DSML|parameter>\n<|DSML|parameter name=\"button\" string=\"true\">right</|DSML|parameter>\n</|DSML|invoke>\n<|DSML|invoke name=\"mac_type\">\n<|DSML|parameter name=\"text\" string=\"true\">say \"hi\"</|DSML|parameter>\n</|DSML|invoke>\n</|DSML|function_calls>\n";
+    let pieces = stream(text, 2);
+
+    assert_eq!(said(&pieces), "");
+    assert_eq!(
+        lines(&pieces),
+        vec![
+            Line::Click {
+                at: Spot::Element(12),
+                button: MouseButton::Right,
+                count: 1
+            },
+            Line::Type {
+                into: None,
+                text: "say \"hi\"".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_call_and_stray_tags_are_dropped() {
+    let text = "Looking<｜end▁of▁sentence｜> now\n<｜DSML｜function_calls><｜DSML｜invoke name=\"chrome_read\"><｜DSML｜parameter name=\"tab\">3</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>\nsay \"a < b\"\n";
+    let pieces = stream(text, 3);
+
+    assert_eq!(said(&pieces), "Looking now a < b");
+    assert!(lines(&pieces).is_empty());
+}
+
+#[test]
+fn the_history_keeps_command_lines_not_markup() {
+    let mut reader = LineReader::default();
+    reader.push("<｜DSML｜invoke name=\"look\"></｜DSML｜invoke>");
+    reader.finish();
+
+    assert_eq!(reader.written().trim(), "look");
+    assert_eq!(
+        plain(
+            "Done.<｜DSML｜function_calls><｜DSML｜invoke name=\"look\"></｜DSML｜invoke></｜DSML｜function_calls>"
+        ),
+        "Done.\n"
+    );
+}

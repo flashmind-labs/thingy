@@ -13,7 +13,10 @@
 //! ```
 //!
 //! The reader takes what models write: bullets, numbering, backticks, code
-//! fences, smart quotes and `click(#12)`.
+//! fences, smart quotes and `click(#12)`. DeepSeek sometimes writes its own
+//! function-call markup instead (`<｜DSML｜invoke name="click">...`): a call
+//! that names a command becomes that command line, and no markup reaches the
+//! user.
 
 use crate::protocol::desktop::{KeyPress, MouseButton};
 use std::{str::FromStr, time::Duration};
@@ -376,6 +379,9 @@ enum Kind {
 /// Reads the model's text as it streams.
 #[derive(Debug)]
 pub(crate) struct LineReader {
+    markup: Markup,
+    /// The text read so far, with markup calls written as command lines.
+    written: String,
     line: String,
     kind: Kind,
     /// Characters of the current line's words already sent.
@@ -387,6 +393,8 @@ pub(crate) struct LineReader {
 impl Default for LineReader {
     fn default() -> Self {
         Self {
+            markup: Markup::new(true),
+            written: String::new(),
             line: String::new(),
             kind: Kind::Unknown,
             sent: 0,
@@ -398,8 +406,33 @@ impl Default for LineReader {
 impl LineReader {
     /// Takes the next piece of the model's text.
     pub(crate) fn push(&mut self, delta: &str) -> Vec<Piece> {
+        let mut text = String::new();
+        self.markup.push(delta, &mut text);
+        self.read(&text)
+    }
+
+    /// The model is done: the last line counts even without its newline.
+    pub(crate) fn finish(&mut self) -> Vec<Piece> {
+        let mut text = String::new();
+        self.markup.finish(&mut text);
+        let mut out = self.read(&text);
+
+        if !self.line.trim().is_empty() {
+            self.line_done(&mut out);
+        }
+
+        out
+    }
+
+    /// What the model wrote, as command lines and words, for its history.
+    pub(crate) fn written(&self) -> &str {
+        &self.written
+    }
+
+    fn read(&mut self, text: &str) -> Vec<Piece> {
+        self.written.push_str(text);
         let mut out = Vec::new();
-        let mut rest = delta;
+        let mut rest = text;
 
         while let Some(end) = rest.find('\n') {
             self.line.push_str(&rest[..end]);
@@ -409,17 +442,6 @@ impl LineReader {
 
         self.line.push_str(rest);
         self.partial(&mut out);
-        out
-    }
-
-    /// The model is done: the last line counts even without its newline.
-    pub(crate) fn finish(&mut self) -> Vec<Piece> {
-        let mut out = Vec::new();
-
-        if !self.line.trim().is_empty() {
-            self.line_done(&mut out);
-        }
-
         out
     }
 
@@ -551,6 +573,419 @@ fn say_words(line: &str, whole: bool) -> String {
     }
 
     out
+}
+
+/// `text` without model markup: DeepSeek's call blocks and `<｜...｜>` tags.
+pub(crate) fn plain(text: &str) -> String {
+    let mut markup = Markup::new(false);
+    let mut out = String::new();
+    markup.push(text, &mut out);
+    markup.finish(&mut out);
+    out
+}
+
+/// The longest tag held back while waiting for its `>`.
+const MAX_TAG: usize = 300;
+
+/// Takes model markup out of the text as it streams: a DeepSeek call block
+/// (`<｜DSML｜function_calls>` .. `</｜DSML｜function_calls>`, with `|` or
+/// `｜` bars) and any other `<｜...｜>` tag. A call that names a command
+/// becomes that command on a line of its own when `translate` is set.
+#[derive(Debug)]
+struct Markup {
+    translate: bool,
+    /// Text that may be the start of a tag, until the rest comes.
+    held: String,
+    block: Option<Block>,
+}
+
+/// A call block being read.
+#[derive(Debug, Default)]
+struct Block {
+    /// Opened by a calls tag, so only its closing tag ends it.
+    outer: bool,
+    invoke: Option<Invoke>,
+}
+
+/// A call in a block: its name and its parameters, by name when given.
+#[derive(Debug, Default)]
+struct Invoke {
+    name: String,
+    params: Vec<(Option<String>, String)>,
+    /// The parameter being read.
+    param: Option<(Option<String>, String)>,
+    /// Text in the call outside any parameter tag.
+    loose: String,
+}
+
+impl Markup {
+    fn new(translate: bool) -> Self {
+        Self {
+            translate,
+            held: String::new(),
+            block: None,
+        }
+    }
+
+    fn push(&mut self, delta: &str, out: &mut String) {
+        let mut text = std::mem::take(&mut self.held);
+        text.push_str(delta);
+        let mut rest = text.as_str();
+
+        while let Some(start) = rest.find('<') {
+            self.text(&rest[..start], out);
+            rest = &rest[start..];
+
+            match opens_tag(rest) {
+                None => {
+                    self.held = rest.to_owned();
+                    return;
+                }
+                Some(false) => {
+                    self.text("<", out);
+                    rest = &rest[1..];
+                    continue;
+                }
+                Some(true) => {}
+            }
+
+            match rest.find('>') {
+                Some(end) => {
+                    self.tag(&rest[1..end], out);
+                    rest = &rest[end + 1..];
+                }
+                None if rest.len() < MAX_TAG => {
+                    self.held = rest.to_owned();
+                    return;
+                }
+                None => {
+                    self.text("<", out);
+                    rest = &rest[1..];
+                }
+            }
+        }
+
+        self.text(rest, out);
+    }
+
+    /// The model is done: a tag cut short and an unfinished call are dropped.
+    fn finish(&mut self, out: &mut String) {
+        let held = std::mem::take(&mut self.held);
+
+        if opens_tag(&held) != Some(true) {
+            self.text(&held, out);
+        }
+
+        self.block = None;
+    }
+
+    fn text(&mut self, text: &str, out: &mut String) {
+        match &mut self.block {
+            None => out.push_str(text),
+            Some(Block {
+                invoke: Some(invoke),
+                ..
+            }) => match &mut invoke.param {
+                Some((_, value)) => value.push_str(text),
+                None => invoke.loose.push_str(text),
+            },
+            // Space between a block's tags.
+            Some(_) => {}
+        }
+    }
+
+    /// Takes one tag, given without its `<` and `>`.
+    fn tag(&mut self, tag: &str, out: &mut String) {
+        let (closing, tag) = match tag.strip_prefix('/') {
+            Some(tag) => (true, tag),
+            None => (false, tag),
+        };
+        let tag = tag.replace(['｜', '|'], " ");
+        let mut words = tag.split_whitespace();
+        let keyword = loop {
+            match words.next() {
+                Some(word) if word.eq_ignore_ascii_case("dsml") => continue,
+                Some(word) => break word.to_lowercase().replace('\u{2581}', "_"),
+                None => return,
+            }
+        };
+        let attributes = words.collect::<Vec<_>>().join(" ");
+
+        if keyword.ends_with("calls") || keyword.starts_with("tool_calls") {
+            if closing || keyword.ends_with("_end") {
+                self.end_block(out);
+            } else {
+                self.start_block(true, out);
+            }
+
+            return;
+        }
+
+        match (keyword.as_str(), closing) {
+            ("invoke", false) => {
+                self.start_block(false, out);
+                let invoke = Invoke {
+                    name: attribute(&attributes, "name").unwrap_or_default(),
+                    ..Invoke::default()
+                };
+
+                if let Some(block) = &mut self.block {
+                    block.invoke = Some(invoke);
+                }
+            }
+            ("invoke", true) => {
+                let Some(block) = &mut self.block else {
+                    return;
+                };
+                let invoke = block.invoke.take();
+
+                if !block.outer {
+                    self.block = None;
+                }
+
+                if let Some(invoke) = invoke {
+                    self.call(invoke, out);
+                }
+            }
+            ("parameter", false) => {
+                self.start_block(false, out);
+
+                if let Some(Block {
+                    invoke: Some(invoke),
+                    ..
+                }) = &mut self.block
+                {
+                    invoke.param = Some((attribute(&attributes, "name"), String::new()));
+                }
+            }
+            ("parameter", true) => {
+                if let Some(Block {
+                    invoke: Some(invoke),
+                    ..
+                }) = &mut self.block
+                {
+                    let param = invoke
+                        .param
+                        .take()
+                        .unwrap_or_else(|| (None, std::mem::take(&mut invoke.loose)));
+                    invoke.params.push(param);
+                }
+            }
+            // Any other tag is dropped on its own.
+            _ => {}
+        }
+    }
+
+    fn start_block(&mut self, outer: bool, out: &mut String) {
+        match &mut self.block {
+            Some(block) => block.outer |= outer,
+            None => {
+                // The words before the block end their line.
+                out.push('\n');
+                self.block = Some(Block {
+                    outer,
+                    invoke: None,
+                });
+            }
+        }
+    }
+
+    fn end_block(&mut self, out: &mut String) {
+        let Some(block) = self.block.take() else {
+            return;
+        };
+
+        if let Some(invoke) = block.invoke {
+            self.call(invoke, out);
+        }
+    }
+
+    /// Writes a finished call as its command line.
+    fn call(&self, mut invoke: Invoke, out: &mut String) {
+        if let Some(param) = invoke.param.take() {
+            invoke.params.push(param);
+        }
+
+        if !invoke.loose.trim().is_empty() {
+            let loose = std::mem::take(&mut invoke.loose);
+            invoke.params.push((None, loose));
+        }
+
+        if !self.translate {
+            return;
+        }
+
+        match command(&invoke.name, &invoke.params) {
+            Some(line) => {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            None => log::debug!("planner: dropped a markup call to {:?}", invoke.name),
+        }
+    }
+}
+
+/// Whether `text`, which starts with `<`, opens a markup tag; `None` until
+/// enough of it came to tell.
+fn opens_tag(text: &str) -> Option<bool> {
+    let after = text.strip_prefix('<')?;
+    let after = after.strip_prefix('/').unwrap_or(after);
+    let first = after.chars().next()?;
+    Some(matches!(first, '｜' | '|'))
+}
+
+/// An attribute's value in a tag, such as `name` in `invoke name="click"`.
+fn attribute(attributes: &str, name: &str) -> Option<String> {
+    let mut rest = attributes;
+
+    while let Some(at) = rest.find(name) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + name.len()..].trim_start();
+        rest = &rest[at + name.len()..];
+
+        if before.is_some_and(|c| !c.is_whitespace()) {
+            continue;
+        }
+
+        if let Some(value) = after.strip_prefix('=')
+            && let Some((value, _)) = quoted(value.trim_start())
+        {
+            return Some(value);
+        }
+    }
+
+    None
+}
+
+/// The command line for a markup call, by the planner's verb or the Mac
+/// tool's name; `None` when it names neither.
+fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    let verb = name.strip_prefix("mac_").unwrap_or(&name);
+    // The value of the first of `keys` given, else of a parameter with no name.
+    let named = |keys: &[&str]| {
+        params
+            .iter()
+            .find(|(key, _)| key.as_deref().is_some_and(|key| keys.contains(&key)))
+            .or_else(|| params.iter().find(|(key, _)| key.is_none()))
+            .map(|(_, value)| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    let given = |key: &str| {
+        params
+            .iter()
+            .find(|(name, _)| name.as_deref() == Some(key))
+            .map(|(_, value)| value.trim().to_lowercase())
+    };
+    let spot = |keys: &[&str]| {
+        params
+            .iter()
+            .find(|(key, _)| key.as_deref().is_some_and(|key| keys.contains(&key)))
+            .map(|(_, value)| value.trim().trim_matches('"'))
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                let number = value.trim_start_matches('#');
+
+                if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
+                    format!("#{number}")
+                } else {
+                    quote(value)
+                }
+            })
+    };
+    const SPOTS: &[&str] = &["element", "index", "id", "target", "name", "label"];
+
+    let line = match verb {
+        "screenshot" => match named(&["looking_for", "what", "focus", "query", "description"]) {
+            Some(what) => format!("screenshot {}", quote(&what)),
+            None => "screenshot".to_owned(),
+        },
+        "look" => match given("find") {
+            Some(_) => format!("find {}", quote(&named(&["find"])?)),
+            None => "look".to_owned(),
+        },
+        "find" => format!(
+            "find {}",
+            quote(&named(&["find", "text", "name", "query"])?)
+        ),
+        "click" | "double" | "doubleclick" | "rightclick" => {
+            let mut line = format!(
+                "click {}",
+                spot(SPOTS).or_else(|| named(&[]).map(|v| quote(&v)))?
+            );
+
+            if verb == "rightclick" || given("button").as_deref() == Some("right") {
+                line.push_str(" right");
+            }
+
+            if verb.starts_with("double") || given("double").as_deref() == Some("true") {
+                line.push_str(" double");
+            }
+
+            line
+        }
+        "type" | "write" => {
+            let text = params
+                .iter()
+                .find(|(key, _)| {
+                    matches!(key.as_deref(), Some("text" | "value" | "content") | None)
+                })
+                .map(|(_, value)| value.as_str())?;
+
+            match spot(SPOTS) {
+                Some(at) => format!("type {at} {}", quote(text)),
+                None => format!("type {}", quote(text)),
+            }
+        }
+        "key" | "keys" | "press" | "hotkey" => {
+            format!("press {}", named(&["keys", "key", "combo", "shortcut"])?)
+        }
+        "scroll" => {
+            let mut line = format!("scroll {}", named(&["direction"])?);
+
+            if let Some(lines) = given("lines").or_else(|| given("amount")) {
+                line.push(' ');
+                line.push_str(&lines);
+            }
+
+            if let Some(at) = spot(SPOTS) {
+                line.push(' ');
+                line.push_str(&at);
+            }
+
+            line
+        }
+        "open" | "open_url" => {
+            format!("open {}", quote(&named(&["target", "app", "url", "name"])?))
+        }
+        "wait" | "sleep" => format!(
+            "wait {}",
+            named(&["ms", "milliseconds", "duration", "time"])?
+        ),
+        "say" => format!(
+            "say {}",
+            quote(&named(&["text", "line", "message", "words"])?)
+        ),
+        "done" | "finish" => match named(&["text", "line", "message", "words", "summary"]) {
+            Some(said) => format!("done {}", quote(&said)),
+            None => "done".to_owned(),
+        },
+        "task" => format!(
+            "task {}",
+            quote(&named(&["job", "task", "goal", "request", "text"])?)
+        ),
+        _ => return None,
+    };
+    Some(line)
+}
+
+/// `text` in double quotes, escaped for the reader, on one line.
+fn quote(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    format!("\"{escaped}\"")
 }
 
 #[cfg(test)]

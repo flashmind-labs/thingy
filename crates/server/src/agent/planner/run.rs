@@ -328,7 +328,6 @@ impl<'a> State<'a> {
         let reading = async {
             let mut stream = brain.provider.complete(request);
             let mut reader = LineReader::default();
-            let mut written = String::new();
             let mut failure = None;
             let handle = |pieces: Vec<Piece>| {
                 for piece in pieces {
@@ -350,7 +349,6 @@ impl<'a> State<'a> {
 
                 match event {
                     Ok(Some(Ok(StreamEvent::ContentDelta(delta)))) => {
-                        written.push_str(&delta);
                         handle(reader.push(&delta));
                     }
                     Ok(Some(Ok(StreamEvent::Finished(_)))) | Ok(None) => {
@@ -371,7 +369,8 @@ impl<'a> State<'a> {
             }
 
             drop(lines);
-            (written, failure)
+            // Its history holds the lines as read, without any markup it wrote.
+            (reader.written().to_owned(), failure)
         };
         let running = async {
             let mut ran = 0;

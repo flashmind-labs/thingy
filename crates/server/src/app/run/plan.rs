@@ -310,20 +310,22 @@ fn earlier(conversation: &Conversation) -> Vec<String> {
         .iter()
         .rev()
         .filter(|entry| entry.is_user() || entry.is_assistant())
-        .filter(|entry| !entry.content().trim().is_empty())
-        .take(EARLIER_LINES)
-        .map(|entry| {
+        .filter_map(|entry| {
+            // Markup a model left in a reply would teach the planner to write it.
+            let text = planner::lines::plain(entry.content());
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+            if text.is_empty() {
+                return None;
+            }
+
             let who = if entry.is_user() { "User" } else { "Thingy" };
-            let text = entry
-                .content()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!(
+            Some(format!(
                 "{who}: {}",
                 crate::apps::permissions::shorten(&text, EARLIER_CHARS)
-            )
+            ))
         })
+        .take(EARLIER_LINES)
         .collect();
     lines.reverse();
     lines

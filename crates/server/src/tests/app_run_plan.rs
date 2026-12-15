@@ -57,6 +57,19 @@ fn reads_the_last_chat_lines_oldest_first() {
     assert!(lines[2].ends_with("...") && lines[2].len() < 320);
 }
 
+#[test]
+fn earlier_lines_leave_out_call_markup() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::assistant(
+        "Checking first…<｜DSML｜ calls> <｜DSML｜ invoke name=\"screenshot\" string=\"true\">the list</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>",
+    ));
+    conversation.add(ConversationEntry::assistant(
+        "<｜DSML｜function_calls><｜DSML｜invoke name=\"look\"></｜DSML｜invoke></｜DSML｜function_calls>",
+    ));
+
+    assert_eq!(earlier(&conversation), vec!["Thingy: Checking first…"]);
+}
+
 mod linked {
     use crate::{
         account::user::User,
