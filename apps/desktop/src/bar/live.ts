@@ -16,7 +16,7 @@ import { ICON } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import type { Turn } from "../chat/transcript.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
-import { panelLines, readPanelView, type PanelLines } from "../live-panel/panel-state.ts";
+import { panelLines, readPanelView, toastMs, type PanelLines } from "../avatar/pill-state.ts";
 
 // ---------- Live voice ----------
 
@@ -55,7 +55,7 @@ export interface LiveView {
 type LiveEvent =
   | LiveView
   | { kind: "level"; level: number }
-  | { kind: "toast"; text: string }
+  | { kind: "toast"; text: string; bad: boolean }
   | { kind: "soon"; ms: number | null }
   | { kind: "sent"; session: string; text: string; run: string }
   | { kind: "left"; draft: string | null; session: string | null; quiet: boolean; failure: string | null }
@@ -295,7 +295,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
     case "toast":
       LV.toast = v.text;
       clearTimeout(LV.toastTimer);
-      LV.toastTimer = setTimeout(() => { LV.toast = ""; redrawLive(); }, 1600);
+      LV.toastTimer = setTimeout(() => { LV.toast = ""; redrawLive(); }, toastMs(v.bad === true));
       return redrawLive();
     case "soon":
       LV.soon = v.ms == null ? null : { until: Date.now() + v.ms, total: Math.max(1, v.ms) };

@@ -17,8 +17,8 @@ pub use crate::chat::history::Turn;
 pub use client::{Notices, Thingy};
 pub use link::{LinkView, qr_svg};
 pub use run::{
-    Asking, BarEvent, DataImage, Decision, Field, FileUpload, RunNews, Sent, chat_id, image_uris,
-    session_uuid,
+    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, RunNews, Sent, chat_id,
+    image_uris, session_uuid,
 };
 
 use std::{sync::Arc, time::SystemTime};

@@ -2,7 +2,7 @@
 //! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
 use super::{
-    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, panel, session::Start,
+    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
 };
 use crate::bar;
 use std::{
@@ -63,29 +63,22 @@ impl Voice {
             None => return,
         };
 
-        if let Err(e) = avatar::show(&self.app) {
+        // The avatar docks at the top of the screen with what is said and
+        // the reply; a voice note only plays, by the avatar at its spot.
+        let shown = if note {
+            avatar::show(&self.app)
+        } else {
+            avatar::dock(&self.app)
+        };
+
+        if let Err(e) = shown {
             log::warn!("showing the avatar: {e}");
-        }
-        // What is said and the reply show at the top of the screen; a voice
-        // note only plays, by the avatar.
-        if !note && let Err(e) = panel::show(&self.app) {
-            log::warn!("showing the live panel: {e}");
         }
         // A new avatar has seen nothing yet.
         self.show(id);
 
         for waiting in self.waiting() {
             self.emit(LiveEvent::Approval(waiting));
-        }
-    }
-
-    /// Sends the live view again, for a window that opened after live mode
-    /// started.
-    pub fn redraw(&self) {
-        let id = self.state().live.as_ref().map(|s| s.id);
-
-        if let Some(id) = id {
-            self.show(id);
         }
     }
 

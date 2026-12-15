@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { panelLines, readPanelView, type PanelView } from "../src/live-panel/panel-state.ts";
+import { compact, compactLabel, panelLines, readPanelView, toastMs, type PanelView } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
   phase: "listening", words: "", partial: "", line: null, step: null, speaking: false, hold_only: false, finishing: false, title: null, ...over,
@@ -63,4 +63,23 @@ test("a view comes from the native event and anything else is dropped", () => {
   assert.equal(readPanelView({ phase: "listening", words: "" })?.partial, "");
   assert.equal(readPanelView({ phase: "dancing", words: "" }), null);
   assert.equal(readPanelView(null), null);
+});
+
+test("the pill stays small until something is said, heard back or toasted", () => {
+  assert.equal(compact(panelLines(view({}), ""), null), true);
+  assert.equal(compact(panelLines(view({}), ""), "Not sent"), false);
+  assert.equal(compact(panelLines(view({ words: "open mail" }), ""), null), false);
+  assert.equal(compact(panelLines(view({ phase: "thinking" }), ""), null), false);
+  assert.equal(compact(panelLines(view({}), "open mail"), null), false);
+});
+
+test("a failure stays up long enough to read", () => {
+  assert.ok(toastMs(true) >= 5000);
+  assert.ok(toastMs(false) < toastMs(true));
+});
+
+test("the small pill says it listens, or how to talk", () => {
+  assert.equal(compactLabel(panelLines(view({}), "")), "Listening");
+  assert.equal(compactLabel(panelLines(view({ hold_only: true }), "")), "Hold Option to talk");
+  assert.equal(compactLabel(panelLines(view({ finishing: true }), "")), "Sending…");
 });

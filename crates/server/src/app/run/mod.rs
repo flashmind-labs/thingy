@@ -120,8 +120,21 @@ fn gave_up(status: RunStatus) -> Option<&'static str> {
     }
 }
 
-/// What the user is told about a failed model request, by its cause.
+/// What the user is told about a failed model request, by its cause. The
+/// provider's own refusals come first: they say what the owner has to fix.
 fn failure_message(error: &str) -> &'static str {
+    let openrouter = error.to_ascii_lowercase().contains("openrouter");
+
+    match provider_status(error) {
+        Some(402) if openrouter => return "Out of model credits. Add credits at OpenRouter.",
+        Some(402) => return "Out of model credits. Add credits with the model provider.",
+        Some(401 | 403) => {
+            return "The model provider turned down the server's API key. Check the key on the server.";
+        }
+        Some(429) => return "The model provider is rate limiting requests. Try again in a minute.",
+        _ => {}
+    }
+
     match LlmError::classify(error).kind {
         LlmErrorKind::Configuration => {
             "The model request failed. Check server provider configuration."
@@ -138,6 +151,25 @@ fn failure_message(error: &str) -> &'static str {
         LlmErrorKind::ContentFiltered => "The model refused to answer this.",
         _ => "The model request failed.",
     }
+}
+
+/// The HTTP status in a provider error, which providers write as
+/// `API error 402: ...` or `stream error (429)`.
+fn provider_status(error: &str) -> Option<u16> {
+    error.match_indices("error").find_map(|(at, word)| {
+        let rest = error[at + word.len()..].trim_start_matches([' ', '(']);
+        let digits = rest.get(..3)?;
+        let more = rest[3..].starts_with(|c: char| c.is_ascii_digit());
+
+        if more || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+
+        digits
+            .parse()
+            .ok()
+            .filter(|status| (400..600).contains(status))
+    })
 }
 
 fn languages_line(languages: &str) -> String {

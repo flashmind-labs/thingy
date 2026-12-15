@@ -34,7 +34,6 @@ fn allowed(url: &Url) -> bool {
                 | "/index.html"
                 | "/center.html"
                 | "/avatar.html"
-                | "/live-panel.html"
                 | "/overlay.html"
                 | "/diagrams/index.html"
         )

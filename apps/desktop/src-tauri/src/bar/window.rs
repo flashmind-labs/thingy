@@ -1,11 +1,7 @@
 //! The bar's window: showing it on the screen under the mouse, sizing it to
 //! the page, and handing focus back when it hides.
 
-use crate::{
-    error::Result,
-    thingy::Service,
-    voice::{avatar, panel},
-};
+use crate::{error::Result, thingy::Service, voice::avatar};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -40,8 +36,8 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     }
 
     avatar::bar_shown(app, true);
-    // The bar shows live mode itself.
-    panel::hide(app);
+    // The bar shows live mode itself: the avatar goes back to its spot.
+    avatar::undock(app);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
@@ -97,10 +93,10 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
 fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     let focused = window(app).is_some_and(|bar| bar.is_focused().unwrap_or(false));
     hide(app);
-    let others = app.webview_windows().into_values().any(|w| {
-        ![LABEL, avatar::LABEL, panel::LABEL].contains(&w.label())
-            && w.is_visible().unwrap_or(false)
-    });
+    let others = app
+        .webview_windows()
+        .into_values()
+        .any(|w| ![LABEL, avatar::LABEL].contains(&w.label()) && w.is_visible().unwrap_or(false));
     if focused && !others {
         give_back_focus(app);
     }
@@ -122,7 +118,7 @@ fn place<R: Runtime>(app: &AppHandle<R>, bar: &WebviewWindow<R>) -> tauri::Resul
 
 /// Puts `window`, `width` logical pixels wide, where the bar opens: centred
 /// on the screen under the mouse, near its top.
-pub(crate) fn place_at_top<R: Runtime>(
+fn place_at_top<R: Runtime>(
     app: &AppHandle<R>,
     window: &WebviewWindow<R>,
     width: f64,

@@ -1,4 +1,4 @@
-//! Commands for live mode, the avatar and the live panel: taps, leaving,
+//! Commands for live mode and the avatar: taps, leaving,
 //! the sheet, the avatar's approval and notice cards, and the windows
 //! themselves.
 
@@ -10,7 +10,7 @@ use crate::{
     voice::{
         NoticeCard, Voice, Waiting,
         avatar::{self, AvatarState, Corner},
-        hotkey, panel,
+        hotkey,
     },
 };
 use std::sync::Arc;
@@ -81,19 +81,6 @@ pub fn fit_avatar(
     Ok(avatar::fit(&app, width * zoom, height * zoom, tab)?)
 }
 
-/// Fits the live panel's window to `height` of its page, zoomed.
-#[tauri::command]
-pub fn fit_live_panel(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()> {
-    let zoom = thingy.zoom().factor();
-    Ok(panel::fit(&app, height * zoom, zoom)?)
-}
-
-/// The live panel's page loaded: it is sent the live view again.
-#[tauri::command]
-pub fn live_panel_ready(voice: Live<'_>) {
-    voice.redraw();
-}
-
 /// What the avatar's page needs when it loads.
 #[tauri::command]
 pub fn avatar_state(app: AppHandle, screen: Screen<'_>) -> AvatarState {
@@ -149,10 +136,10 @@ pub fn leave_live(voice: Live<'_>) {
     voice.leave_live();
 }
 
-/// The live panel's leave button. A click, unlike a key, is never one
-/// Thingy typed, so it always leaves.
+/// The leave button on the avatar's pill. A click, unlike a key, is never
+/// one Thingy typed, so it always leaves.
 #[tauri::command]
-pub fn leave_live_panel(voice: Live<'_>) {
+pub fn leave_live_now(voice: Live<'_>) {
     voice.leave_live();
 }
 

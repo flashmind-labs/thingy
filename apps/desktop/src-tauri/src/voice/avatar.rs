@@ -9,6 +9,11 @@
 //! The window is only as big as what it shows, so the desktop around it
 //! takes clicks. The robot sits in one corner of the window, the one facing
 //! the middle of the screen, and the chip and cards grow away from it.
+//!
+//! In live mode with the bar hidden it docks: it glides to the top centre of
+//! the screen, under the menu bar and the notch, and becomes a pill with
+//! what the user says and Thingy's reply beside the robot. When live mode
+//! ends it glides back to its spot, which docking never changes.
 
 use crate::{
     center,
@@ -45,8 +50,12 @@ const CORNER_EVENT: &str = "avatar-corner";
 const TUCKED_EVENT: &str = "avatar-tucked";
 /// What the page hears when the bar opens or hides.
 const BAR_EVENT: &str = "avatar-bar";
-/// What the page hears when the live panel opens or hides.
-const PANEL_EVENT: &str = "avatar-panel";
+/// What the page hears when it docks at the top of the screen or leaves it.
+const DOCKED_EVENT: &str = "avatar-docked";
+/// How long a glide to the top of the screen and back takes, in frames of
+/// `FRAME`.
+const GLIDE_FRAMES: u32 = 14;
+const FRAME: Duration = Duration::from_millis(16);
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
@@ -164,6 +173,29 @@ pub fn frame(
     )
 }
 
+/// The window's top left corner for a window `size` big docked in `area`:
+/// centred, right under its top edge, which on a Mac is the menu bar and
+/// the notch.
+pub fn dock_frame(size: PhysicalSize<f64>, area: Area) -> PhysicalPosition<f64> {
+    let x = area.x + ((area.width - size.width) / 2.0).max(0.0);
+    PhysicalPosition::new(x.round(), area.y.round())
+}
+
+/// Where a glide from `from` to `to` is after `t` of it, from 0 to 1, eased
+/// out so it settles softly.
+pub fn glide_step(
+    from: PhysicalPosition<f64>,
+    to: PhysicalPosition<f64>,
+    t: f64,
+) -> PhysicalPosition<f64> {
+    let t = t.clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    PhysicalPosition::new(
+        (from.x + (to.x - from.x) * eased).round(),
+        (from.y + (to.y - from.y) * eased).round(),
+    )
+}
+
 /// The robot's centre for a window at `at`, `size` big, with the robot in
 /// `corner`: the inverse of `frame` for a robot that is not tucked.
 pub fn spot_of(
@@ -201,6 +233,13 @@ struct Place {
     corner: Corner,
     /// Counts the user's moves, so only the last one of a drag is saved.
     moves: u64,
+    /// The screen it is docked at the top of, in live mode.
+    docked: Option<Area>,
+    /// The glide under way: its number, and where it lands, which a new
+    /// size moves while it goes.
+    glide: Option<(u64, PhysicalPosition<i32>)>,
+    /// Counts glides, so a newer one stops the one before.
+    glides: u64,
 }
 
 impl Avatar {
@@ -215,8 +254,8 @@ pub struct AvatarState {
     pub tucked: bool,
     /// The bar is up, and shows live mode and its cards itself.
     pub bar: bool,
-    /// The live panel is up, and shows what is said and the reply.
-    pub panel: bool,
+    /// Docked at the top of the screen as live mode's pill.
+    pub docked: bool,
     pub corner: Corner,
     /// What the assistant is doing on the Mac, if it is at work.
     pub goal: Option<String>,
@@ -227,7 +266,9 @@ pub fn state<R: Runtime>(app: &AppHandle<R>, goal: Option<String>) -> AvatarStat
     AvatarState {
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
-        panel: super::panel::is_open(app),
+        docked: app
+            .try_state::<Avatar>()
+            .is_some_and(|a| a.place().docked.is_some()),
         corner: app
             .try_state::<Avatar>()
             .map(|a| a.place().corner)
@@ -265,11 +306,154 @@ pub fn rest<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
 
+    if let Some(state) = app.try_state::<Avatar>() {
+        state.place().glide = None;
+    }
+
     if let Some(avatar) = app.get_webview_window(LABEL)
         && let Err(e) = avatar.hide()
     {
         log::warn!("hiding the avatar: {e}");
     }
+}
+
+/// Live mode went on with the bar hidden: the avatar glides to the top
+/// centre of the screen under the mouse and becomes live mode's pill.
+pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let avatar = match app.get_webview_window(LABEL) {
+        Some(avatar) => avatar,
+        None => build(app)?,
+    };
+    let Some(area) = area_under_mouse(app)? else {
+        return show(app);
+    };
+    let Some(state) = app.try_state::<Avatar>() else {
+        return show(app);
+    };
+    let shown = avatar.is_visible().unwrap_or(false);
+    let was = state.place().docked.replace(area);
+
+    if was.is_none() {
+        tell_docked(app, true);
+    }
+
+    if !shown {
+        // Nothing on screen to glide from: it starts at the top.
+        show(app)?;
+        return Ok(());
+    }
+
+    let size = avatar.inner_size()?.cast();
+    glide(app, &avatar, dock_frame(size, area).cast())
+}
+
+/// Live mode ended, or the bar took it over: the avatar glides back to its
+/// spot as the robot.
+pub fn undock<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<Avatar>() else {
+        return;
+    };
+
+    if state.place().docked.take().is_none() {
+        return;
+    }
+
+    tell_docked(app, false);
+    let Some(avatar) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let back = avatar.inner_size().and_then(|size| {
+        let tab = state.place().tab;
+        target(app, size.cast(), tab)
+    });
+
+    match back {
+        Ok(Some(to)) if avatar.is_visible().unwrap_or(false) => {
+            if let Err(e) = glide(app, &avatar, to) {
+                log::warn!("taking the avatar back to its spot: {e}");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("taking the avatar back to its spot: {e}"),
+    }
+}
+
+fn tell_docked<R: Runtime>(app: &AppHandle<R>, docked: bool) {
+    if app.get_webview_window(LABEL).is_some()
+        && let Err(e) = app.emit_to(LABEL, DOCKED_EVENT, docked)
+    {
+        log::debug!("telling the avatar it docked: {e}");
+    }
+}
+
+/// Moves the window to `to` over a few frames, or at once when the user
+/// asked for less motion. A `put` while it goes changes where it lands.
+fn glide<R: Runtime>(
+    app: &AppHandle<R>,
+    avatar: &WebviewWindow<R>,
+    to: PhysicalPosition<i32>,
+) -> tauri::Result<()> {
+    let Some(state) = app.try_state::<Avatar>() else {
+        return avatar.set_position(to);
+    };
+    let from = avatar.outer_position()?;
+
+    if from == to || reduce_motion() {
+        let mut place = state.place();
+        place.glide = None;
+        place.placed = Some(to);
+        drop(place);
+        return avatar.set_position(to);
+    }
+
+    let number = {
+        let mut place = state.place();
+        place.glides += 1;
+        place.glide = Some((place.glides, to));
+        place.glides
+    };
+    let app = app.clone();
+    let avatar = avatar.clone();
+    tauri::async_runtime::spawn(async move {
+        for frame in 1..=GLIDE_FRAMES {
+            tokio::time::sleep(FRAME).await;
+            let Some(state) = app.try_state::<Avatar>() else {
+                return;
+            };
+            let at = {
+                let mut place = state.place();
+                let Some((_, to)) = place.glide.filter(|(n, _)| *n == number) else {
+                    return;
+                };
+                let t = f64::from(frame) / f64::from(GLIDE_FRAMES);
+                let at = glide_step(from.cast(), to.cast(), t).cast::<i32>();
+                place.placed = Some(at);
+
+                if frame == GLIDE_FRAMES {
+                    place.glide = None;
+                }
+
+                at
+            };
+
+            if let Err(e) = avatar.set_position(at) {
+                log::debug!("gliding the avatar: {e}");
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Whether the user asked the system for less motion.
+#[cfg(target_os = "macos")]
+fn reduce_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reduce_motion() -> bool {
+    false
 }
 
 /// Sizes the window to `width` by `height` of its page, in logical
@@ -322,7 +506,8 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             f64::from((p.x - at.x).abs()) <= SLOP && f64::from((p.y - at.y).abs()) <= SLOP
         });
 
-        if own || place.tab {
+        // Docked or gliding, every move is Thingy's.
+        if own || place.tab || place.docked.is_some() || place.glide.is_some() {
             return;
         }
 
@@ -389,16 +574,6 @@ pub fn bar_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
         && let Err(e) = app.emit_to(LABEL, BAR_EVENT, open)
     {
         log::debug!("telling the avatar about the bar: {e}");
-    }
-}
-
-/// The live panel opened or hid: while it is up it shows what is said and
-/// the reply, and the avatar only the robot and its cards.
-pub fn panel_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
-    if app.get_webview_window(LABEL).is_some()
-        && let Err(e) = app.emit_to(LABEL, PANEL_EVENT, open)
-    {
-        log::debug!("telling the avatar about the live panel: {e}");
     }
 }
 
@@ -489,7 +664,7 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     Ok(avatar)
 }
 
-/// Lets the avatar, or the live panel, show on every Space and over
+/// Lets the avatar show on every Space and over
 /// full-screen apps, above ordinary floating windows.
 #[cfg(target_os = "macos")]
 pub(super) fn over_full_screen<R: Runtime>(avatar: &WebviewWindow<R>) {
@@ -529,20 +704,65 @@ fn put<R: Runtime>(
     size: PhysicalSize<f64>,
     tab: bool,
 ) -> tauri::Result<()> {
-    let Some((at, area, scale)) = spot_on_screen(app)? else {
+    let Some(to) = target(app, size, tab)? else {
         return Ok(());
     };
-    let to = frame(at, size, scale, area, tab).cast::<i32>();
 
     if let Some(state) = app.try_state::<Avatar>() {
         let mut place = state.place();
+
+        // A glide under way lands there instead.
+        if let Some((number, _)) = place.glide {
+            place.glide = Some((number, to));
+            return Ok(());
+        }
+
         place.placed = Some(to);
+    }
+
+    avatar.set_position(to)
+}
+
+/// Where the window goes, `size` big: docked at the top of its screen, or
+/// with the robot at its spot. Docking leaves the spot alone.
+fn target<R: Runtime>(
+    app: &AppHandle<R>,
+    size: PhysicalSize<f64>,
+    tab: bool,
+) -> tauri::Result<Option<PhysicalPosition<i32>>> {
+    let docked = app.try_state::<Avatar>().and_then(|a| a.place().docked);
+
+    if let Some(area) = docked {
+        return Ok(Some(dock_frame(size, area).cast()));
+    }
+
+    let Some((at, area, scale)) = spot_on_screen(app)? else {
+        return Ok(None);
+    };
+
+    if let Some(state) = app.try_state::<Avatar>() {
+        let mut place = state.place();
         place.spot = Some(at);
         place.tab = tab;
         place.corner = corner_at(at, area);
     }
 
-    avatar.set_position(to)
+    Ok(Some(frame(at, size, scale, area, tab).cast()))
+}
+
+/// The work area of the screen under the mouse, or of the main screen.
+fn area_under_mouse<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Area>> {
+    let cursor = app.cursor_position()?;
+    let at = AvatarPoint {
+        x: cursor.x,
+        y: cursor.y,
+    };
+
+    if let Some(screen) = screen_at(at, screens(app)?) {
+        return Ok(Some(screen.area));
+    }
+
+    Ok(app.primary_monitor()?.map(|monitor| work_area(&monitor)))
 }
 
 /// The robot's spot, the work area of the screen it is on and that screen's

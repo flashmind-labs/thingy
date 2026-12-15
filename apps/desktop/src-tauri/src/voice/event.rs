@@ -37,6 +37,8 @@ pub(super) enum LiveEvent {
     },
     Toast {
         text: String,
+        /// It says why something failed, and stays up longer.
+        bad: bool,
     },
     /// A pause sends after `ms`, or no longer will.
     Soon {

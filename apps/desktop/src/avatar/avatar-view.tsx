@@ -4,11 +4,13 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type Mood, type View } from "./avatar-state.ts";
+import { panelLines, readPanelView, toastMs, type PanelView } from "./pill-state.ts";
+import { Pill, type PillToast } from "./pill-view.tsx";
 
 interface Waiting { session: string; approval: Approval; work: boolean }
 interface Notice { id: number; title: string; snippet: string }
-interface Loaded { tucked: boolean; bar: boolean; panel: boolean; corner: unknown; goal: string | null }
-type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string } | { kind: "soon"; ms: number | null } | { kind: "sent" | "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
+interface Loaded { tucked: boolean; bar: boolean; docked: boolean; corner: unknown; goal: string | null }
+type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string; bad: boolean } | { kind: "soon"; ms: number | null } | { kind: "sent"; text: string } | { kind: "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
 type Decision = "allow" | "always" | "deny" | "session";
 type NoticeAction = "dismiss" | "play" | "open";
 /// Where a press on the robot went down, until it moves far enough to be a drag.
@@ -22,12 +24,16 @@ const DRAG_FROM = 4;
 export function Avatar() {
   const [view, setView] = useState<View | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<PillToast | null>(null);
   const [failure, setFailure] = useState("");
   const [goal, setGoal] = useState<string | null>(null);
   const [tucked, setTucked] = useState(false);
   const [bar, setBar] = useState(false);
-  const [panel, setPanel] = useState(false);
+  /// Docked at the top of the screen as live mode's pill.
+  const [docked, setDocked] = useState(false);
+  /// Live mode's view as the pill reads it, and the last message it sent.
+  const [pillView, setPillView] = useState<PanelView | null>(null);
+  const [sent, setSent] = useState("");
   const [corner, setCorner] = useState<Corner>({ side: "right", edge: "bottom" });
   const [life, resetLife] = useReducer((n: number) => n + 1, 0);
   const [, redrawAsks] = useReducer((n: number) => n + 1, 0);
@@ -41,8 +47,8 @@ export function Avatar() {
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
-  const shown = face({ view: live.current ? view : null, goal, tucked, bar, panel, asking: !!waiting || !!notice });
-  const noteText = toast ?? (live.current && view?.finishing ? "Sending…" : live.current && view?.phase === "holding" ? "Let go to send" : "");
+  const shown = face({ view: live.current ? view : null, goal, tucked, bar, docked, asking: !!waiting || !!notice });
+  const noteText = toast?.text ?? (live.current && view?.finishing ? "Sending…" : live.current && view?.phase === "holding" ? "Let go to send" : "");
   /// The finished reply hidden by its timer or a click.
   const [dismissed, setDismissed] = useState<string | null>(null);
   // The chip already says the step.
@@ -101,13 +107,13 @@ export function Avatar() {
     register(listen<unknown>("avatar-corner", ({ payload }) => setCorner(readCorner(payload))));
     register(listen<boolean>("avatar-tucked", ({ payload }) => setTucked(payload === true)));
     register(listen<boolean>("avatar-bar", ({ payload }) => setBar(payload === true)));
-    register(listen<boolean>("avatar-panel", ({ payload }) => setPanel(payload === true)));
+    register(listen<boolean>("avatar-docked", ({ payload }) => setDocked(payload === true)));
     register(listen<unknown>("desktop-work", ({ payload }) => setGoal(was => readWork(payload, was))));
     register(listen<LiveEvent>("live", ({ payload: event }) => {
       if (event.kind === "view") {
         const next = readView(event);
         if (!next) return;
-        live.current = true; setView(next); if (next.phase !== "listening") soon(null);
+        live.current = true; setView(next); setPillView(readPanelView(event)); if (next.phase !== "listening") soon(null);
       }
       else if (event.kind === "level") robot.current?.style.setProperty("--lvl", Math.min(1, event.level).toFixed(3));
       else if (event.kind === "approval") ask({ session: event.session, approval: event.approval, work: event.work });
@@ -115,19 +121,20 @@ export function Avatar() {
         const first = asks.current.shown?.approval.query_id === event.query_id;
         if (asks.current.remove(event.query_id)) { if (first) setFailure(""); redrawAsks(); }
       } else if (event.kind === "toast") {
-        setToast(event.text); if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setToast(null), 1600);
+        const bad = event.bad === true;
+        setToast({ text: event.text, bad }); if (timer.current !== null) clearTimeout(timer.current);
+        timer.current = setTimeout(() => setToast(null), toastMs(bad));
       } else if (event.kind === "soon") soon(event.ms);
-      else if (event.kind === "sent") soon(null);
+      else if (event.kind === "sent") { soon(null); setSent(typeof event.text === "string" ? event.text : ""); }
       else if (event.kind === "left") {
-        asks.current.clear(); redrawAsks(); setFailure(""); live.current = false; setView(null);
+        asks.current.clear(); redrawAsks(); setFailure(""); live.current = false; setView(null); setPillView(null); setSent("");
         if (timer.current !== null) clearTimeout(timer.current);
         setToast(null); soon(null);
       }
     }));
     void invoke<Loaded | null>("avatar_state").then(state => {
       if (closed || !state) return;
-      setTucked(state.tucked); setBar(state.bar); setPanel(state.panel === true); setCorner(readCorner(state.corner)); setGoal(state.goal);
+      setTucked(state.tucked); setBar(state.bar); setDocked(state.docked === true); setCorner(readCorner(state.corner)); setGoal(state.goal);
     }).catch(ignore);
     void invoke<Waiting[]>("live_approval").then(items => { if (!closed) for (const item of items ?? []) ask(item); }).catch(ignore);
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
@@ -146,6 +153,8 @@ export function Avatar() {
   const down = (e: ReactPointerEvent) => { if (e.button === 0) press.current = { x: e.screenX, y: e.screenY }; };
   const move = (e: ReactPointerEvent) => {
     const from = press.current;
+    // Docked at the top of the screen it stays put.
+    if (docked) return;
     if (!from || !(e.buttons & 1) || Math.hypot(e.screenX - from.x, e.screenY - from.y) < DRAG_FROM) return;
     press.current = null;
     void invoke("plugin:window|start_dragging", { label: "avatar" }).catch(ignore);
@@ -168,9 +177,18 @@ export function Avatar() {
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
-  return <div ref={root} className={`av ${corner.side} ${corner.edge}`}>
+  const pill = docked && live.current && pillView ? panelLines(pillView, sent) : null;
+  const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
+    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
+    onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
+    <Robot mood={shown.mood} />
+    {ring && <span key={ring.key} className="asoon" id="ring" aria-hidden="true" style={ringStyle(ring.ms)} />}
+    {live.current && !pill && <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>}
+  </div>;
+  return <div ref={root} className={pill ? "av docked" : `av ${corner.side} ${corner.edge}`}>
+    {pill && <Pill lines={pill} toast={toast} robot={cell} />}
     {shown.cards && <div className="astack">
-      <div className={`otoast${toast !== null && /could not|not available|busy|failed/i.test(toast) ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
+      <div className={`otoast${toast?.bad ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
       <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>
         {line && <span className="otext">{line.text}</span>}
       </div>
@@ -184,16 +202,10 @@ export function Avatar() {
         {notice && <><div className="head"><div className="tt"><b title={notice.title}>{notice.title}</b><small>New message</small></div><button className="nx" aria-label="Dismiss" onClick={e => { e.stopPropagation(); noticeAction("dismiss"); }}><CloseIcon/></button></div>{notice.snippet && <div className="snip">{notice.snippet}</div>}<div className="acts"><button className="dbtn pri" onClick={e => { e.stopPropagation(); noticeAction("play"); }}><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Play</button><button className="dbtn" onClick={e => { e.stopPropagation(); noticeAction("open"); }}>Open<kbd>⌥ ⌥</kbd></button></div><div className="life"><i key={life}/></div></>}
       </div>
     </div>}
-    <div className="arow">
+    {!pill && <div className="arow">
       {shown.chip && <div className="achip" id="chip" role="status"><i />{shown.chip}</div>}
-      <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
-        onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
-        <Robot mood={shown.mood} />
-        {ring && <span key={ring.key} className="asoon" id="ring" aria-hidden="true" style={ringStyle(ring.ms)} />}
-        {live.current && <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>}
-      </div>
-    </div>
+      {cell}
+    </div>}
   </div>;
 }
 

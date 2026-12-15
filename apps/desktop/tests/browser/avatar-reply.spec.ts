@@ -50,11 +50,12 @@ test("a finished reply hides on its own", async ({ page }) => {
   await expect(say).toBeHidden();
 });
 
-test("with the live panel up the reply shows there, not by the avatar", async ({ page }) => {
+test("docked at the top the reply shows in the pill, not in a bubble by the avatar", async ({ page }) => {
   await openAvatar(page);
-  await page.evaluate(() => (window as unknown as { __avatarEvent: (name: string, payload: unknown) => void }).__avatarEvent("avatar-panel", true));
+  await page.evaluate(() => (window as unknown as { __avatarEvent: (name: string, payload: unknown) => void }).__avatarEvent("avatar-docked", true));
   await view(page, "thinking", "GitHub is open.");
   await expect(page.locator("#robot")).toHaveAttribute("data-mood", "working");
+  await expect(page.locator("#pill #thingy .lptext")).toHaveText("GitHub is open.");
   await expect(page.locator("#say")).toBeHidden();
   await expect(page.locator("#chip")).toHaveCount(0);
 });

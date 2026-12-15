@@ -178,11 +178,21 @@ pub enum RunNews {
     Tool(String),
     /// The run waits for the user to allow an action.
     Approval(Asking),
-    /// The run, or the stream of it, failed with this message.
-    Failed(String),
+    /// The run, or the stream of it, failed.
+    Failed(Failure),
     /// The run finished with this status, such as `completed`, `waiting`
     /// for an approval, or `cancelled`.
     Finished(String),
+}
+
+/// Why a run failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The server said why, in words for the user, such as running out of
+    /// model credits.
+    Told(String),
+    /// The request or its stream broke; the message is for the log.
+    Lost(String),
 }
 
 /// The user's answer to an approval card.
@@ -518,7 +528,7 @@ impl Thingy {
                         }
                         Err(e) => {
                             let message = e.to_string();
-                            tell(RunNews::Failed(message.clone()));
+                            tell(RunNews::Failed(Failure::Lost(message.clone())));
                             // The bar may have closed; the run ends either way.
                             let _ = channel.send(BarEvent::Error { message });
                             break;
@@ -633,7 +643,7 @@ impl Thingy {
                     }
                 },
                 RunEvent::Error { message } => {
-                    tell(RunNews::Failed(message.clone()));
+                    tell(RunNews::Failed(Failure::Told(message.clone())));
                     BarEvent::Error { message }
                 }
                 RunEvent::RunFinished { status, .. } => {

@@ -113,3 +113,25 @@ fn a_dragged_robot_keeps_its_spot_as_the_window_grows() {
         assert_eq!(spot_of(window, size, 2.0, corner), at);
     }
 }
+
+#[test]
+fn docked_it_hugs_the_top_centre_under_the_menu_bar() {
+    let at = dock_frame(PhysicalSize::new(460.0, 52.0), SCREEN);
+    assert_eq!(at, PhysicalPosition::new(490.0, 25.0));
+
+    // Wider than the screen it starts at its left edge.
+    let wide = dock_frame(PhysicalSize::new(2000.0, 52.0), SCREEN);
+    assert_eq!(wide, PhysicalPosition::new(0.0, 25.0));
+}
+
+#[test]
+fn a_glide_starts_where_it_was_and_lands_where_it_goes() {
+    let from = PhysicalPosition::new(1300.0, 800.0);
+    let to = PhysicalPosition::new(490.0, 25.0);
+    assert_eq!(glide_step(from, to, 0.0), from);
+    assert_eq!(glide_step(from, to, 1.0), to);
+
+    // Eased out: past halfway by the middle of it.
+    let mid = glide_step(from, to, 0.5);
+    assert!(mid.x < (from.x + to.x) / 2.0 && mid.y < (from.y + to.y) / 2.0);
+}

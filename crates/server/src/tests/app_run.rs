@@ -501,3 +501,37 @@ async fn a_stopped_turn_keeps_what_it_said() {
         "the next turn reads the stopped one"
     );
 }
+
+#[test]
+fn a_provider_refusal_says_what_to_fix() {
+    let cases = [
+        (
+            "OpenRouter error: API error 402: {\"error\":{\"message\":\"Insufficient credits\"}}",
+            "Out of model credits. Add credits at OpenRouter.",
+        ),
+        (
+            "anthropic error: Anthropic API error 402: no credit",
+            "Out of model credits. Add credits with the model provider.",
+        ),
+        (
+            "OpenRouter error: API error 401: {\"error\":{\"message\":\"No auth credentials found\"}}",
+            "The model provider turned down the server's API key. Check the key on the server.",
+        ),
+        (
+            "API error 429 Too Many Requests",
+            "The model provider is rate limiting requests. Try again in a minute.",
+        ),
+        (
+            "LLM provider stream error (503): unavailable",
+            "The model provider is busy or unreachable. Try again in a moment.",
+        ),
+        (
+            "OpenRouter error: API error 404: no such model",
+            "The model request failed. Check server provider configuration.",
+        ),
+    ];
+
+    for (error, said) in cases {
+        assert_eq!(super::failure_message(error), said, "{error}");
+    }
+}

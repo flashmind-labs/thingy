@@ -47,7 +47,7 @@ test("the Mac asks to be used for the goal, other apps ask their action", () => 
   assert.equal(mail.fields.length, 1);
 });
 
-const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, tucked: false, bar: false, panel: false, asking: false, ...over });
+const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, tucked: false, bar: false, docked: false, asking: false, ...over });
 
 test("at rest the robot idles with nothing beside it", () => {
   assert.deepEqual(face(scene({})), { mood: "idle", chip: null, shape: "robot", cards: true, say: true });
@@ -89,9 +89,9 @@ test("with the bar up the robot keeps its face but the bar shows the chip and ca
   assert.deepEqual(face(scene({ bar: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: false, say: false });
 });
 
-test("with the live panel up the robot keeps its face and cards, and the panel shows the words and the step", () => {
-  assert.deepEqual(face(scene({ panel: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: true, say: false });
-  assert.equal(face(scene({ panel: true, view: view({ phase: "speaking", line: "Done.", speaking: true }) })).mood, "speaking");
+test("docked as the pill the robot keeps its face and cards, and the pill shows the words and the step", () => {
+  assert.deepEqual(face(scene({ docked: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: true, say: false });
+  assert.equal(face(scene({ docked: true, view: view({ phase: "speaking", line: "Done.", speaking: true }) })).mood, "speaking");
 });
 
 test("the corner and the work goal come from native events", () => {

@@ -12,7 +12,6 @@ fn bundled_pages_can_load_reload_and_use_fragments() {
         "/index.html",
         "/center.html?project=example#chat",
         "/avatar.html",
-        "/live-panel.html",
         "/overlay.html?part=strip",
         "/diagrams/index.html",
     ] {

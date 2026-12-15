@@ -7,7 +7,7 @@ use super::{
     news::{self, Heard},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{RunNews, Sent};
+use crate::thingy::{Failure, RunNews, Sent};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use thingy_live::{Input, Phase, Reading};
@@ -20,7 +20,7 @@ const NO_ANSWER: &str = "Thingy could not answer";
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
     pub(super) started: bool,
-    pub(super) failed: Option<String>,
+    pub(super) failed: Option<Failure>,
     pub(super) status: Option<String>,
     pub(super) asked: bool,
 }
@@ -37,6 +37,19 @@ impl Outcome {
     fn ok(&self) -> bool {
         self.failed.is_none()
             && (self.waits() || matches!(self.status.as_deref(), Some("completed" | "cancelled")))
+    }
+}
+
+/// What the user is told about a failed reply: the server's reason when it
+/// gave one, otherwise that Thingy could not answer.
+pub(super) fn failure_words(failure: Option<&Failure>) -> &str {
+    match failure {
+        Some(Failure::Told(why)) if !why.trim().is_empty() => why,
+        Some(Failure::Told(_)) | None => NO_ANSWER,
+        Some(Failure::Lost(why)) => {
+            log::warn!("a spoken reply failed: {why}");
+            NO_ANSWER
+        }
     }
 }
 
@@ -121,7 +134,7 @@ impl Voice {
             let answer = thingy.post_heard(chat, sent, quiet, Some(&teller)).await;
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");
-                teller.tell(RunNews::Failed(e.to_string()));
+                teller.tell(RunNews::Failed(Failure::Lost(e.to_string())));
             }
 
             me.run_over(id, reply);
@@ -207,14 +220,10 @@ impl Voice {
                 Input::SpeakDone
             }
         } else if outcome.started {
-            if let Some(why) = &outcome.failed {
-                log::warn!("a spoken reply failed: {why}");
-            }
-
-            self.toast(NO_ANSWER);
+            self.toast_failure(failure_words(outcome.failed.as_ref()));
             Input::ReplyFailed
         } else {
-            self.toast(NOT_SENT);
+            self.toast_failure(NOT_SENT);
             Input::NotSent
         };
         // An early turn ended while the key is still held: what it

@@ -1,4 +1,4 @@
-//! Live voice: live mode in the bar, the orb and the live panel, push to
+//! Live voice: live mode in the bar and the orb, push to
 //! talk, voice notes and the notice card. `thingy_live::Live` decides; `control` runs its
 //! effects, with sound from `audio` and words from the server.
 
@@ -14,7 +14,6 @@ pub(crate) mod hotkey;
 mod keys;
 pub(crate) mod news;
 mod note;
-pub(crate) mod panel;
 pub(crate) mod presence;
 mod reader;
 mod reply;
@@ -59,9 +58,9 @@ impl Voice {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells the bar, the orb and the live panel about live mode.
+    /// Tells the bar and the orb about live mode.
     fn emit(&self, event: LiveEvent) {
-        for label in [bar::LABEL, avatar::LABEL, panel::LABEL] {
+        for label in [bar::LABEL, avatar::LABEL] {
             if let Err(e) = self.app.emit_to(label, "live", &event) {
                 log::debug!("telling the {label} about live mode: {e}");
             }
@@ -69,6 +68,17 @@ impl Voice {
     }
 
     fn toast(&self, text: &str) {
-        self.emit(LiveEvent::Toast { text: text.into() });
+        self.emit(LiveEvent::Toast {
+            text: text.into(),
+            bad: false,
+        });
+    }
+
+    /// Says why something failed, long enough to read.
+    fn toast_failure(&self, text: &str) {
+        self.emit(LiveEvent::Toast {
+            text: text.into(),
+            bad: true,
+        });
     }
 }
