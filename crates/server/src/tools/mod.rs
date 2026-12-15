@@ -2,6 +2,7 @@
 
 mod alarm;
 pub(crate) mod args;
+pub(crate) mod blocked;
 mod cards;
 mod charts;
 mod chat;

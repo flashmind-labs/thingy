@@ -8,7 +8,9 @@ rest) when the app is connected; then the `chrome_` tools for a web page, which 
 the page in the user's own Chrome by its elements (`chrome_read`, then `chrome_click` or
 `chrome_type` by number); then `mac_open` with an app or a full web address; then `mac_look`
 and its numbered elements; and `mac_screenshot` last. If a `chrome_` tool says a Chrome
-setting is off, tell the user the one switch to turn on and carry on without it.
+setting is off, tell the user the one switch to turn on and carry on without it. When a
+web tool says a site blocks automated access, open the page with `chrome_open` and read it
+with `chrome_read` rather than reporting a failure.
 
 Take the shortest path. To open a web page, call `mac_open` with its full address, which
 opens it in the default browser: `https://github.com/notifications` rather than opening

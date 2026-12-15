@@ -196,7 +196,7 @@ impl App {
         }
 
         if let Some(key) = &self.tools.firecrawl_key {
-            register_web_tools(&mut registry, key.expose_secret());
+            register_web_tools(&mut registry, key.expose_secret(), desktop.is_some());
         }
 
         if let Some(decision) = &self.tools.decision {

@@ -124,7 +124,10 @@ pub(super) async fn register(
     members: Vec<Member>,
     firecrawl_key: Option<&str>,
 ) {
-    for tool in firecrawl_key.map(web_tools).unwrap_or_default() {
+    for tool in firecrawl_key
+        .map(|key| web_tools(key, false))
+        .unwrap_or_default()
+    {
         registry.register(Arc::new(Screened {
             tool,
             run: run.clone(),

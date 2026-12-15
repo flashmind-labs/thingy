@@ -5,6 +5,7 @@ mod turn;
 
 use crate::apps::permissions;
 use crate::store::RunStatus;
+use crate::tools::blocked;
 use flashmind::{
     core::{Conversation, ConversationEntry},
     tools::{
@@ -93,22 +94,28 @@ const RESTARTED_CALL: &str = "Cut off by a server restart before it finished; it
 const RESTARTED: &str = "_Cut off by a server restart_";
 
 /// Firecrawl's page tools, with a per-run cache so `web_search_read` only reaches this run's pages.
-pub(super) fn register_web_tools(registry: &mut ToolRegistry, key: &str) {
-    for tool in web_tools(key) {
+/// `chrome` says whether the user's Chrome can read a site that blocks them.
+pub(super) fn register_web_tools(registry: &mut ToolRegistry, key: &str, chrome: bool) {
+    for tool in web_tools(key, chrome) {
         registry.register(tool);
     }
 }
 
-/// Firecrawl's page tools, sharing one cache.
-pub(super) fn web_tools(key: &str) -> Vec<Arc<dyn Tool>> {
+/// Firecrawl's page tools, sharing one cache. Those that reach a site say plainly when it
+/// blocks automated reading.
+pub(super) fn web_tools(key: &str, chrome: bool) -> Vec<Arc<dyn Tool>> {
     let cache: SearchCacheRef = Arc::new(RwLock::new(SearchResultCache::new()));
-    vec![
+    let reaching: [Arc<dyn Tool>; 4] = [
         Arc::new(WebScrapeTool::new(key.to_owned())),
         Arc::new(WebMapTool::new(key.to_owned())),
         Arc::new(WebCrawlTool::new(key.to_owned(), cache.clone())),
         Arc::new(WebExtractTool::new(key.to_owned())),
-        Arc::new(WebSearchReadTool::new(cache)),
-    ]
+    ];
+    reaching
+        .into_iter()
+        .map(|tool| blocked::guard(tool, chrome))
+        .chain([Arc::new(WebSearchReadTool::new(cache)) as Arc<dyn Tool>])
+        .collect()
 }
 
 /// What the user is told when the server gave up on a turn itself.

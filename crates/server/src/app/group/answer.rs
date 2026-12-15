@@ -285,7 +285,7 @@ impl App {
             }
             None => {
                 if let Some(key) = &self.tools.firecrawl_key {
-                    register_web_tools(&mut registry, key.expose_secret());
+                    register_web_tools(&mut registry, key.expose_secret(), false);
                 }
 
                 let (composio, mcp) = tokio::join!(actor.app_tools(), actor.mcp_tools());
