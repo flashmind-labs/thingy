@@ -329,6 +329,42 @@ async fn end(mut send: SendStream, mut recv: RecvStream, in_flight: bool) {
     }
 }
 
+/// Sends `request` on a stream of its own, outside any session, so the Mac
+/// shows no overlay, and waits up to `wait` for the one reply. A Mac whose
+/// app is too old to read `request` drops the stream, which reads as `Lost`.
+pub(crate) async fn ask_once(
+    connection: &Connection,
+    request: &Request,
+    wait: Duration,
+) -> Result<Reply, MacError> {
+    let lost = |e: &dyn std::fmt::Display| MacError::Lost(format!("could not reach the Mac: {e}"));
+    let (mut send, mut recv) = match timeout(REPLY_WAIT, connection.open_bi()).await {
+        Ok(Ok(io)) => io,
+        Ok(Err(e)) => return Err(lost(&e)),
+        Err(_) => return Err(lost(&"it did not answer in time")),
+    };
+    let exchange = async {
+        write_frame(&mut send, request).await?;
+        read_frame::<Reply>(&mut recv)
+            .await?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "the Mac ended the stream"))
+    };
+    let reply = match timeout(wait, exchange).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(e)) => return Err(lost(&e)),
+        Err(_) => return Err(MacError::Lost("the Mac did not answer in time".to_owned())),
+    };
+
+    if let Err(e) = send.finish() {
+        log::debug!("finishing a one-off Mac request: {e}");
+    }
+
+    match reply {
+        Reply::Stopped {} => Err(MacError::Stopped),
+        reply => Ok(reply),
+    }
+}
+
 /// What a turn works on, as the Mac shows it: the user's last message, on one
 /// line and cut short.
 pub(crate) fn goal(message: &str, conversation: &Conversation) -> String {

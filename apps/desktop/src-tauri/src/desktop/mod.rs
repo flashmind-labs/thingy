@@ -25,7 +25,7 @@ pub(crate) use link::DesktopLink;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::make_windows;
 pub(crate) use overlay::{ACCESS_EVENT, ScreenOverlay};
-pub(crate) use session::Desktop;
+pub(crate) use session::{Connector, Desktop};
 
 #[cfg(test)]
 #[path = "../tests/desktop_session.rs"]

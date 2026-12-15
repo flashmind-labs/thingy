@@ -88,3 +88,30 @@ async fn browser_requests_and_their_replies_go_both_ways() {
         })
     ));
 }
+
+#[tokio::test]
+async fn connect_app_goes_through_and_add_defaults_to_false() {
+    let (mut a, mut b) = tokio::io::duplex(1024);
+    let sent = Request::ConnectApp {
+        slug: "fastmail".into(),
+        add: true,
+    };
+    write_frame(&mut a, &sent).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+
+    #[derive(Serialize)]
+    enum Bare {
+        ConnectApp { slug: String },
+    }
+    let bare = Bare::ConnectApp {
+        slug: "fastmail".into(),
+    };
+    write_frame(&mut a, &bare).await.unwrap();
+    assert_eq!(
+        read_frame::<Request>(&mut b).await.unwrap(),
+        Some(Request::ConnectApp {
+            slug: "fastmail".into(),
+            add: false,
+        })
+    );
+}

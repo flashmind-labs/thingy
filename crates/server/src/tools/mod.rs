@@ -5,6 +5,7 @@ pub(crate) mod args;
 mod cards;
 mod charts;
 mod chat;
+mod connect;
 mod contacts;
 pub mod fetch;
 pub(crate) mod file;
@@ -27,6 +28,7 @@ pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
 
+pub(crate) use connect::ConnectAppTool;
 pub(crate) use file::SendFileTool;
 pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
 pub(crate) use memory::{NAME as MEMORY, recall_tool};

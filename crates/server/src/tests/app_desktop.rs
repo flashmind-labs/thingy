@@ -722,3 +722,28 @@ async fn an_action_the_user_lets_run_never_asks() {
         .await
         .expect("the fake Mac ran");
 }
+
+#[tokio::test]
+async fn a_mac_too_old_for_a_request_reads_as_lost() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    // An older app fails to read the request and drops the stream.
+    let old = tokio::spawn(async move {
+        let (send, mut recv) = mac_connection.accept_bi().await.expect("a stream");
+        let mut bytes = [0; 4];
+        let _ = tokio::io::AsyncReadExt::read_exact(&mut recv, &mut bytes).await;
+        drop((send, recv));
+        mac_connection
+    });
+    let request = Request::ConnectApp {
+        slug: "fastmail".to_owned(),
+        add: false,
+    };
+
+    let asked = within("the answer", ask_once(&connection, &request, WAIT)).await;
+    assert!(matches!(asked, Err(MacError::Lost(_))), "{asked:?}");
+    drop(old);
+}

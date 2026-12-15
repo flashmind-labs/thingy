@@ -311,6 +311,15 @@ impl App {
             }
         }
 
+        // Connecting an app only opens a sign-in the user completes, so it
+        // runs without asking; a turn with nobody watching never gets it.
+        if !background && !untrusted {
+            registry.register(Arc::new(tools::ConnectAppTool {
+                user: user.clone(),
+                desktop: desktop.clone(),
+            }));
+        }
+
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
         let mac = match desktop {

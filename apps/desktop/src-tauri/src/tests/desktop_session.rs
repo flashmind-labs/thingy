@@ -4,7 +4,7 @@
 use super::{
     hands::{Elsewhere, Handled, Hands, Spot},
     link,
-    session::{Desktop, Overlay, SessionId},
+    session::{Connector, Desktop, Overlay, SessionId},
 };
 use iroh::{
     Endpoint, SecretKey,
@@ -157,8 +157,62 @@ impl Session {
     }
 }
 
+/// Signs in to Fastmail and nothing else.
+fn fastmail_only() -> Connector {
+    Box::new(|slug, add| {
+        Box::pin(async move {
+            match (slug.as_str(), add) {
+                ("fastmail", false) => Ok(()),
+                _ => Err(format!("no sign-in for {slug}")),
+            }
+        })
+    })
+}
+
 fn clicker(overlay: Arc<Recorded>) -> Arc<Desktop> {
-    Desktop::with_hands(overlay, || Box::new(Clicker))
+    Desktop::with_hands(overlay, fastmail_only(), || Box::new(Clicker))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_app_signs_in_without_the_overlay() {
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+
+    let mut session = link.session().await;
+    let connected = session
+        .ask(Request::ConnectApp {
+            slug: "fastmail".into(),
+            add: false,
+        })
+        .await;
+    assert!(matches!(connected, Reply::Done { .. }), "{connected:?}");
+    session.finish().await;
+
+    let mut session = link.session().await;
+    let refused = session
+        .ask(Request::ConnectApp {
+            slug: "fastmail".into(),
+            add: true,
+        })
+        .await;
+    assert_eq!(
+        refused,
+        Reply::Failed {
+            reason: "no sign-in for fastmail".into(),
+            missing: None,
+        }
+    );
+    session.finish().await;
+
+    // Only the ends of streams that never began.
+    assert!(
+        overlay
+            .seen()
+            .iter()
+            .all(|seen| matches!(seen, Seen::End(_))),
+        "{:?}",
+        overlay.seen()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -395,7 +395,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(voice.clone());
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());
-    let desk = desktop::Desktop::new(screen);
+    let desk = desktop::Desktop::new(screen, settings::apps::connector(handle.clone()));
     app.manage(desk.clone());
     // Only a Mac lets the assistant use it, so only a Mac dials the link,
     // and only while "Let Thingy use this Mac" is on.

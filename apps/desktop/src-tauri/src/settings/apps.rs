@@ -12,6 +12,7 @@
 use crate::{
     bar,
     bar::app::open_url,
+    desktop,
     error::{DesktopError, Result},
     thingy::{Service, Thingy},
 };
@@ -207,11 +208,38 @@ pub async fn connect_app(
         return open_url(url);
     }
 
-    let task = tokio::spawn(sign_in_here(
-        thingy.inner().clone(),
-        slug,
-        add.unwrap_or(false),
-    ));
+    sign_in_tracked(thingy.inner().clone(), &sign_in, slug, add.unwrap_or(false)).await
+}
+
+/// Signs in to `slug` through this Mac when the assistant asks, with the
+/// Apps page's listener, which Cancel there also stops. Apps hears
+/// `app-connected` once it is done.
+pub(crate) fn connector(app: AppHandle) -> desktop::Connector {
+    Box::new(move |slug, add| {
+        let app = app.clone();
+        Box::pin(async move {
+            let thingy = app.state::<Arc<Thingy>>().inner().clone();
+            let signed_in = sign_in_tracked(thingy, &app.state::<SignIn>(), slug.clone(), add)
+                .await
+                .map_err(|e| e.to_string());
+
+            if signed_in.is_ok() {
+                let _ = app.emit_to("bar", "app-connected", slug);
+            }
+
+            signed_in
+        })
+    })
+}
+
+/// Runs `sign_in_here` as the one sign-in under way, so Cancel stops it.
+async fn sign_in_tracked(
+    thingy: Arc<Thingy>,
+    sign_in: &SignIn,
+    slug: String,
+    add: bool,
+) -> Result<()> {
+    let task = tokio::spawn(sign_in_here(thingy, slug, add));
     sign_in.replace(Some(task.abort_handle()));
 
     match task.await {

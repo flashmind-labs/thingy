@@ -19,6 +19,7 @@ export const TOOL_LABELS: Record<string, string> = {
   query_contacts: "Looking up contacts",
   suggest_replies: "Suggesting replies",
   send_file: "Sending a file",
+  connect_app: "Connecting an app",
   attach: "Looking at a file",
   show_products: "Showing products",
   show_cards: "Showing recommendations",
@@ -92,7 +93,7 @@ export const TOOL_LABELS: Record<string, string> = {
 // lease.pdf" or which action of a folded tool runs.
 export const DESCRIBED = new Set([
   "memory", "skill", "habit", "background", "reminder", "node",
-  "desktop", "send_file", "exec", "attach",
+  "desktop", "send_file", "exec", "attach", "connect_app",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.
@@ -108,6 +109,7 @@ export const PAST: Record<string, string> = {
   following: "Followed", unfollowing: "Unfollowed", taking: "Took", answering: "Answered",
   clicking: "Clicked", typing: "Typed", pressing: "Pressed", scrolling: "Scrolled", writing: "Wrote",
   linking: "Linked", copying: "Copied", typesetting: "Typeset", making: "Made",
+  connecting: "Connected", adding: "Added",
 };
 export function doneLabel(label: string) {
   const text = label.replace(/[.\u2026\s]+$/, "");

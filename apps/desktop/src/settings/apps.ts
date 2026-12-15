@@ -317,6 +317,11 @@ async function serverAction(kind: "connect" | "remove", id: string) {
   loadApps();
 }
 
+// An app the assistant connected through this Mac.
+listen<string>("app-connected", () => {
+  if (viewIs("apps")) loadApps();
+});
+
 // The link back from a server's sign-in, which Rust already handed on.
 listen<string | null>("mcp-signed-in", e => {
   A.waiting = null;

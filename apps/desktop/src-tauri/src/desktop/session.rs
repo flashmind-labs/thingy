@@ -1,12 +1,17 @@
 //! One session per stream the server opens: a request, then its reply, in
 //! turn until the server finishes the stream. `Begin` shows the overlay and
 //! `End` hides it, as does the stream ending or failing. Stop in the overlay
-//! ends the session: its next request is answered `Stopped`.
+//! ends the session: its next request is answered `Stopped`. `ConnectApp`
+//! needs no `Begin`: it runs the Apps page's sign-in and shows no overlay.
 
 use super::hands::{self, Handled, Hands, Spot};
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use thingy_proto::desktop::{Permission, Reply, Request, read_frame, write_frame};
 use tokio::{
@@ -32,11 +37,19 @@ pub(crate) trait Overlay: Send + Sync + 'static {
     fn stopped(&self);
 }
 
+/// Signs in to app `slug` through this computer, as the Apps page does, for
+/// `Request::ConnectApp`; `add` signs in another account. It finishes once
+/// the app is connected, or with why it is not.
+pub(crate) type Connector = Box<
+    dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
+>;
+
 /// The app's side of the desktop link: the overlay, Stop, and the hands
 /// each session gets.
 pub(crate) struct Desktop {
     overlay: Arc<dyn Overlay>,
     hands: Box<dyn Fn() -> Box<dyn Hands> + Send + Sync>,
+    connector: Connector,
     /// How many times Stop was pressed. A session started before the
     /// latest press is over.
     stops: watch::Sender<u64>,
@@ -46,18 +59,21 @@ pub(crate) struct Desktop {
 }
 
 impl Desktop {
-    /// This computer's desktop, shown through `overlay`.
-    pub(crate) fn new(overlay: Arc<dyn Overlay>) -> Arc<Self> {
-        Self::with_hands(overlay, hands::new)
+    /// This computer's desktop, shown through `overlay`, signing in to apps
+    /// with `connector`.
+    pub(crate) fn new(overlay: Arc<dyn Overlay>, connector: Connector) -> Arc<Self> {
+        Self::with_hands(overlay, connector, hands::new)
     }
 
     pub(crate) fn with_hands(
         overlay: Arc<dyn Overlay>,
+        connector: Connector,
         hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
             overlay,
             hands: Box::new(hands),
+            connector,
             stops: watch::Sender::new(0),
             sessions: AtomicU64::new(0),
             asked: AtomicBool::new(false),
@@ -132,6 +148,15 @@ impl Desktop {
                         detail: "Done with the Mac.".into(),
                     }
                 }
+                Request::ConnectApp { slug, add } => match (self.connector)(slug, add).await {
+                    Ok(()) => Reply::Done {
+                        detail: "Connected.".into(),
+                    },
+                    Err(reason) => Reply::Failed {
+                        reason,
+                        missing: None,
+                    },
+                },
                 request => self.handle(&hands, request).await,
             };
 

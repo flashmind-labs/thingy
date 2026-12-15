@@ -147,6 +147,17 @@ pub enum Request {
         #[serde(default)]
         submit: bool,
     },
+    /// Signs in to `slug`, an app that redirects to this computer such as
+    /// Fastmail, the way the Apps page does: the app opens the sign-in in
+    /// the browser, catches the redirect and finishes with the server. `add`
+    /// signs in another account of an app that holds several. It needs no
+    /// `Begin`, and is answered `Done` once connected, else `Failed`. Apps
+    /// released before it cannot read it and drop the stream.
+    ConnectApp {
+        slug: String,
+        #[serde(default)]
+        add: bool,
+    },
 }
 
 /// A Chrome tab, by the id Chrome gives it for as long as Chrome runs.
