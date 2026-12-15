@@ -9,7 +9,7 @@ import { AppearanceView } from "./local-view.tsx";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
-import { A, type App, appsIn, appsOut, type AppsView, loadApps, renderAppPermissions, renderApps, renderMcpServer } from "./apps.ts";
+import { A, type App, appsIn, appsOut, type AppsView, loadApps, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
@@ -268,7 +268,7 @@ let appsWaiting = false;
 const appsRead = latest();
 async function openApps(sub: SettingsSub | null) {
   if (!sub) return renderApps();
-  const app = () => A.apps?.find(a => a.slug === sub.id && a.connected);
+  const app = () => sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id && a.connected);
   const server = () => A.servers?.find(s => s.id === sub.id && s.connected);
 
   if (!(sub.kind === "app" ? app() : server())) {
@@ -305,14 +305,14 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
 
 /// What a subpage is called in the breadcrumb and the left pane.
 function subLabel(sub: SettingsSub) {
-  if (sub.kind === "app") return A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
+  if (sub.kind === "app") return sub.id === THIS_MAC?.slug ? THIS_MAC.name : A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
   return A.servers?.find(s => s.id === sub.id)?.name ?? "MCP server";
 }
 
 /// Whether a remembered subpage still has something to show. Lists not
 /// read yet say yes; the page itself checks once they come.
 function subExists(sub: SettingsSub) {
-  if (sub.kind === "app") return !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
+  if (sub.kind === "app") return sub.id === THIS_MAC?.slug || !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
   return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
 }
 

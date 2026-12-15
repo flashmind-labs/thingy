@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { openBarPage } from "../bar/bar-app.tsx";
 import { AppsListView } from "./apps-list-view.tsx";
 import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
-import { allowedTools, chooseTool, fromPermissions, needsConfirm, type AppTools } from "./tool-permissions-state.ts";
+import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
 import type { SettingsContentOwner } from "./settings.ts";
@@ -412,7 +412,7 @@ export function drawMcpTools() {
   };
   const pick = (name: string, state: "allow" | "ask") => {
     const perms = A.serverPerms, tool = perms?.tools.find(item => item.tool === name);
-    if (!perms || !tool || mcpBusy) return;
+    if (!perms || !tool || mcpBusy || stateOf(perms, tool) === state) return;
     if (needsConfirm(perms, tool, state)) { A.confirmTool = name; drawMcpTools(); return; }
     void saveServerTools(server, chooseTool(perms, name, state));
   };
@@ -537,7 +537,7 @@ function drawPerms() {
     confirming: A.confirmTool,
     choose: (name: string, state: "allow" | "ask") => {
       const tools = A.perms, tool = tools?.tools.find(item => item.tool === name);
-      if (!tools || !tool) return;
+      if (!tools || !tool || stateOf(tools, tool) === state) return;
       if (needsConfirm(tools, tool, state)) { A.confirmTool = name; drawPerms(); return; }
       void savePermissions(app, owner, chooseTool(tools, name, state));
     },

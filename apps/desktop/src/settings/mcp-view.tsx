@@ -20,19 +20,18 @@ export function McpView(p: Props) {
   </div></>;
 }
 
-/// The server's tools grouped by what it says each does; one Thingy cannot use goes with those that ask.
+/// The server's tools grouped by what it says each does, then those Thingy cannot use.
 function Grouped({ tools, perms, p }: { tools: McpTools; perms: AppTools; p: Props }) {
   const known = new Set(perms.tools.map(tool => tool.name)), unusable = tools.tools.filter(tool => !known.has(tool.name));
-  const groups = groupTools(perms);
-  if (unusable.length && !groups.some(group => group.kind === "acts")) groups.push({ kind: "acts", title: "Asks first", tools: [] });
-  return <>{groups.map(group => <div key={group.kind}><div className="dsec">{group.title}</div>
+  return <>{groupTools(perms).map(group => <div key={group.kind}><div className="dsec">{group.title}</div>
     {group.tools.map(permission => {
       const tool = tools.tools.find(item => item.name === permission.name);
       if (!tool) return null;
       if (!tool.enabled || p.asking === tool.name) return <Row key={tool.name} tool={tool} tools={tools} p={p} />;
       return <ToolRow key={tool.name} tools={perms} tool={permission} label={label(tool.name)} p={p.actions} extra={<Switch tool={tool} p={p} />} />;
     })}
-    {group.kind === "acts" && unusable.map(tool => <Row key={tool.name} tool={tool} tools={tools} p={p} />)}</div>)}</>;
+    </div>)}
+    {unusable.length > 0 && <><div className="dsec">Not usable</div>{unusable.map(tool => <Row key={tool.name} tool={tool} tools={tools} p={p} />)}</>}</>;
 }
 
 function Row({ tool, tools, p }: { tool: ListedTool; tools: McpTools; p: Props }) {

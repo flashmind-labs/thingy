@@ -120,6 +120,9 @@ test("asking for one tool of an app that allows everything keeps the rest allowe
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-open=fastmail]").click();
+  await choice(settings, "Send mail", "Allow").click();
+  await expect(settings.getByRole("radio", { name: /Always allow/ })).toHaveAttribute("aria-checked", "true");
+  expect(await page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_app_permissions"))).toBe(false);
   await choice(settings, "Send mail", "Ask").click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "set_app_permissions")?.args ?? null)).toMatchObject({ level: "ask", allowed: ["delete"] });
 });
@@ -134,6 +137,7 @@ test("this Mac runs without asking and opens from Apps like an app", async ({ pa
   if (test.info().project.name === "Windows") return void await expect(settings.locator("[data-open=mac]")).toHaveCount(0);
   await settings.locator("[data-open=mac]").click();
   await expect(settings.locator("#plist").getByText("This Mac", { exact: true })).toBeVisible();
+  await expect(settings.locator(".dset-crumbs b")).toHaveText("This Mac");
   await expect(choice(settings, "Click", "Allow")).toHaveAttribute("aria-checked", "true");
   await expect(settings.locator("#disconnect")).toHaveCount(0);
   expect(await page.evaluate(() => window.__navigation.calls().find(call => call.command === "app_tools")?.args.slug)).toBe("mac");
