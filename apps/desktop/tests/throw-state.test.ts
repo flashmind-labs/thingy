@@ -44,7 +44,7 @@ test("friction slows a throw smoothly until it stops", () => {
   assert.ok(flight && flight.phase === "flying");
   const { flight: end, path } = land(flight);
   assert.equal(end.phase, "done");
-  const speeds = path.filter(f => f.phase === "flying").map(f => f.v.x);
+  const speeds = path.map(f => f.v.x);
   for (let i = 1; i < speeds.length; i++) assert.ok(speeds[i] < speeds[i - 1]);
   // It went on to the right and stopped well short of the edge.
   assert.ok(end.at.x > 440 + 100 && end.at.x < 1440 - 36);
@@ -86,7 +86,7 @@ test("a robot that stops near an edge sticks to it, and one in the middle stays 
 });
 
 test("settling eases into its last spot and ends there exactly", () => {
-  const flight: Flight = { at: { x: 70, y: 400 }, v: { x: 0, y: 0 }, phase: "settling", to: { x: 48, y: 400 }, screens: [MAIN], cell: CELL, margin: MARGIN };
+  const flight = flick(70, 0);
   const { flight: end, path } = land(flight);
   assert.equal(end.phase, "done");
   assert.deepEqual(end.at, { x: 48, y: 400 });
@@ -99,4 +99,110 @@ test("the native payload is read, and anything else is dropped", () => {
   assert.equal(readThrown({ samples: [], screens: [], cell: "72", margin: 12 }), null);
   assert.equal(readThrown(null), null);
   assert.equal(launch(thrown([])), null);
+});
+
+test("the fit resists endpoint jitter and a burst of closely spaced events", () => {
+  const moves = Array.from({ length: 11 }, (_, i) => {
+    const ms = i * 8 - 80;
+    const jitter = i === 0 ? -3 : i === 10 ? 3 : 0;
+    return { ms, x: 400 + ms + jitter, y: 200 - ms / 2 - jitter };
+  });
+  const burst = Array.from({ length: 50 }, (_, i) => ({ ms: -15 + i / 50, x: 388, y: 207 }));
+  const v = velocity([...moves, ...burst]);
+
+  assert.ok(Math.abs(v.x - 1000) < 40);
+  assert.ok(Math.abs(v.y + 500) < 40);
+});
+
+test("a pause before release, repeated coordinates or only a tiny time span give no momentum", () => {
+  const start = { ms: -110, x: 200, y: 200 };
+  const last = { ms: -61, x: 400, y: 200 };
+  const still = { x: 0, y: 0 };
+  assert.deepEqual(velocity([start, last]), still);
+  assert.deepEqual(velocity([start, last, { ms: 0, x: 401, y: 200 }]), still);
+  assert.deepEqual(velocity([{ ...start, ms: -1 }, { ...last, ms: 0 }]), still);
+  assert.deepEqual(velocity([{ ...start, ms: 0 }, { ...last, ms: 0 }]), still);
+  assert.ok(velocity([start, { ...last, ms: -60 }]).x > 0);
+});
+
+test("the speed cap preserves direction and scales with the display", () => {
+  for (const scale of [1, 2]) {
+    const start = launch(thrown([{ ms: -10, x: 100, y: 200 }, { ms: 0, x: 400, y: 600 }], [{ ...MAIN, scale }]));
+    assert.ok(start);
+    assert.equal(Math.hypot(start.v.x, start.v.y), 4600 * scale);
+    assert.equal(start.v.x / start.v.y, 0.75);
+  }
+});
+
+function flick(x: number, vx: number, y = 400, vy = 0): Flight {
+  const start = launch(thrown([{ ms: -50, x: x - vx / 20, y: y - vy / 20 }, { ms: 0, x, y }]));
+  assert.ok(start);
+  return start;
+}
+
+function close(actual: number, expected: number) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} should be near ${expected}`);
+}
+
+test("a strong flick crosses most of a screen and a gentle one drifts a short distance", () => {
+  close(land(flick(200, 3600)).flight.at.x, 1325);
+  close(land(flick(200, 200)).flight.at.x, 262.5);
+});
+
+test("the glide, bounce and spring agree at 60 and 120 Hz and after a missed frame", () => {
+  for (const start of [flick(200, 2400), flick(1300, 2600, 800, 900), flick(160, -256)]) {
+    let slow = start, fast = start;
+    for (let frame = 1; frame <= 150; frame++) {
+      slow = advance(slow, 1 / 60);
+      fast = advance(advance(fast, 1 / 120), 1 / 120);
+      const delayed = advance(start, frame / 60);
+
+      for (const other of [fast, delayed]) {
+        assert.equal(other.phase, slow.phase);
+        close(other.at.x, slow.at.x);
+        close(other.at.y, slow.at.y);
+        close(other.v.x, slow.v.x);
+        close(other.v.y, slow.v.y);
+      }
+    }
+    assert.equal(slow.phase, "done");
+  }
+});
+
+test("only the normal velocity loses energy on impact, including travel after contact", () => {
+  const start = flick(1390, 2400, 400, 600);
+  const free = fly({ ...start, screens: [MAIN, SIDE] }, 1 / 60);
+  const hit = fly(start, 1 / 60);
+  close(hit.v.x, -0.4 * free.v.x);
+  close(hit.at.x, 1404 - 0.4 * (free.at.x - 1404));
+  close(hit.v.y, free.v.y);
+  close(hit.at.y, free.at.y);
+});
+
+test("projection picks an edge before entering snap range and leaves a near miss alone", () => {
+  const { path, flight } = land(flick(160, -256));
+  const spring = path.find(step => step.phase === "settling");
+  assert.ok(spring && spring.at.x > 88 && spring.v.x < 0);
+  assert.deepEqual(spring.to, { x: 48, y: 400 });
+  assert.deepEqual(flight.at, spring.to);
+  assert.deepEqual(flight.v, { x: 0, y: 0 });
+  assert.equal(advance(flight, 1), flight);
+  close(land(flick(170, -256)).flight.at.x, 90);
+});
+
+test("a low speed bounce settles exactly once without jitter at a corner", () => {
+  const { path, flight } = land(flick(45, -160, 70, -160));
+  assert.deepEqual(flight.at, { x: 48, y: 73 });
+  assert.equal(flight.phase, "done");
+  assert.ok(path.every(step => step.at.x >= 36 && step.at.y >= 61));
+  assert.equal(path.filter((step, i) => i > 0 && step.v.x * path[i - 1].v.x < 0).length, 1);
+});
+
+test("a delayed frame crosses a shared edge into a differently scaled display", () => {
+  const start = flick(1350, 1600);
+  const side = { ...SIDE, scale: 2 };
+  const end = advance({ ...start, screens: [MAIN, side] }, 3);
+  assert.equal(end.phase, "done");
+  assert.equal(screenFor(end.at, end.screens), side);
+  close(end.at.x, 1850);
 });

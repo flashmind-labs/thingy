@@ -6,7 +6,7 @@ import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
 import { bubble, hears, panelLines, readPanelView, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Pill } from "./pill-view.tsx";
-import { advance, launch, readThrown, type Flight } from "./throw-state.ts";
+import { animateThrow, type ThrowAnimation } from "./throw-animation.ts";
 import { Robot } from "../ui/avatar.tsx";
 
 interface Waiting { session: string; approval: Approval; work: boolean }
@@ -48,8 +48,7 @@ export function Avatar() {
   const robot = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<Press>(null);
-  /// A throw under way, and the frame that moves it next.
-  const flight = useRef<{ flight: Flight; at: number; frame: number } | null>(null);
+  const flight = useRef<ThrowAnimation | null>(null);
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
@@ -69,31 +68,11 @@ export function Avatar() {
       .then(next => setCorner(was => { const read = readCorner(next); return read.side === was.side && read.edge === was.edge ? was : read; }))
       .catch(ignore);
   }, [shown.shape]);
-  /// Stops a throw where it is, keeping that spot.
-  const catchThrow = useCallback(() => {
-    const was = flight.current;
-    if (!was) return;
-    flight.current = null;
-    cancelAnimationFrame(was.frame);
-    void invoke("throw_avatar", { x: was.flight.at.x, y: was.flight.at.y, last: true }).catch(ignore);
-  }, []);
-  /// A drag let go: the robot flies on from it, one window move a frame, until it settles.
   const onThrown = useCallback((payload: unknown) => {
-    const thrown = readThrown(payload);
-    const start = thrown ? launch(thrown) : null;
-    if (!start) return;
-    if (flight.current) cancelAnimationFrame(flight.current.frame);
-    const tick = (now: number) => {
-      const was = flight.current;
-      if (!was) return;
-      const next = advance(was.flight, (now - was.at) / 1000);
-      const last = next.phase === "done";
-      flight.current = last ? null : { flight: next, at: now, frame: requestAnimationFrame(tick) };
-      void invoke<boolean>("throw_avatar", { x: next.at.x, y: next.at.y, last })
-        .then(going => { if (!going && flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; } })
-        .catch(() => { if (flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; } });
-    };
-    flight.current = { flight: start, at: performance.now(), frame: requestAnimationFrame(tick) };
+    if (!robot.current) return;
+
+    flight.current?.cancel();
+    flight.current = animateThrow(payload, robot.current, () => { flight.current = null; });
   }, []);
   const soon = useCallback((ms: number | null) => {
     setRing(was => ms === null ? null : { ms: Math.max(1, ms), key: (was?.key ?? 0) + 1 });
@@ -145,7 +124,7 @@ export function Avatar() {
     register(listen<boolean>("avatar-tucked", ({ payload }) => setTucked(payload === true)));
     register(listen<boolean>("avatar-bar", ({ payload }) => setBar(payload === true)));
     register(listen<boolean>("avatar-docked", ({ payload }) => {
-      if (payload === true && flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; }
+      if (payload === true) flight.current?.cancel();
       setDocked(payload === true);
     }));
     register(listen<unknown>("avatar-thrown", ({ payload }) => onThrown(payload)));
@@ -178,7 +157,7 @@ export function Avatar() {
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
     return () => {
       closed = true; stops.forEach(stop => stop()); if (timer.current !== null) clearTimeout(timer.current);
-      if (flight.current) { cancelAnimationFrame(flight.current.frame); flight.current = null; }
+      flight.current?.cancel();
     };
   }, [ask, soon, onView, onThrown]);
 
@@ -196,7 +175,7 @@ export function Avatar() {
     if (e.button !== 0) return;
     // A press catches a robot in flight.
     const talk = !flight.current;
-    catchThrow();
+    flight.current?.catch();
     press.current = { x: e.screenX, y: e.screenY, talk };
     if (talk && !live.current) void invoke("avatar_warm").catch(ignore);
   };

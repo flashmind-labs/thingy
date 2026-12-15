@@ -19,38 +19,28 @@ export interface Screen { area: Area; scale: number }
 /// gap to the screen's edge, in logical pixels.
 export interface Thrown { samples: Sample[]; screens: Screen[]; cell: number; margin: number }
 
-/// A throw under way: flying while it is fast, then settling into its last spot, then done.
-export interface Flight {
+type Landing = { phase: "settling" | "done"; to: Point; rate: number };
+
+/// A throw glides until it slows enough to choose a landing spot.
+export type Flight = {
   at: Point;
   /// Speed in physical pixels a second.
   v: Point;
-  phase: "flying" | "settling" | "done";
-  /// Where it settles, once it is settling.
-  to: Point | null;
   screens: Screen[];
   cell: number;
   margin: number;
-}
+} & ({ phase: "flying"; to: null } | Landing);
 
-/// Only the moves this long before the last one count for the speed.
 export const VELOCITY_MS = 80;
-/// A drag held still this long before it is let go is not thrown.
-const STALE_MS = 70;
-/// How fast the speed fades: it keeps exp(-FRICTION * seconds) of itself.
-const FRICTION = 4.5;
-/// How much of its speed a bounce keeps.
-const BOUNCE = 0.45;
-/// Slower than this, in logical pixels a second, a let go is not a throw, and a throw stops flying.
-const MIN_THROW = 200;
-const STOP = 30;
-/// The fastest throw, in logical pixels a second.
-const MAX_SPEED = 5000;
-/// How near an edge, in logical pixels past its usual gap, a robot that stops sticks to it.
+const STALE_MS = 60;
+// Speeds are in logical pixels per second. A 3600 px/s flick coasts 1125 px.
+const MIN_THROW = 150;
+const MAX_SPEED = 4600;
+const FRICTION = 3.2;
+const BOUNCE = 0.4;
+const STOP = 36;
 export const SNAP = 40;
-/// How fast it eases into its last spot: it closes 1 - exp(-SETTLE * seconds) of the way.
-const SETTLE = 14;
-/// Closer than this, in physical pixels, it is there.
-const THERE = 0.5;
+const SNAP_RATE = 16;
 
 /// A throw from the drag's last moves, or null for no samples.
 export function launch(thrown: Thrown): Flight | null {
@@ -58,7 +48,7 @@ export function launch(thrown: Thrown): Flight | null {
   if (!last || thrown.screens.length === 0) return null;
   const at = { x: last.x, y: last.y };
   const scale = screenFor(at, thrown.screens).scale;
-  let v = velocity(thrown.samples);
+  let v = velocity(thrown.samples, scale);
   const speed = Math.hypot(v.x, v.y);
 
   if (speed < MIN_THROW * scale) v = { x: 0, y: 0 };
@@ -68,45 +58,80 @@ export function launch(thrown: Thrown): Flight | null {
   return v.x === 0 && v.y === 0 ? settling(flight) : flight;
 }
 
-/// The drag's speed when it was let go, in physical pixels a second, from its moves over the last `VELOCITY_MS`.
-/// Zero when it was held still before being let go.
-export function velocity(samples: readonly Sample[]): Point {
-  const last = newest(samples);
-  if (!last || last.ms < -STALE_MS) return { x: 0, y: 0 };
-  const recent = samples.filter(s => s.ms >= last.ms - VELOCITY_MS && s.ms < last.ms);
-  // One move in the window: the one before it still says where it came from.
-  const before = samples.filter(s => s.ms < last.ms);
-  const first = recent.length > 0 ? recent.reduce((a, b) => a.ms <= b.ms ? a : b) : newest(before);
-  if (!first) return { x: 0, y: 0 };
-  const seconds = (last.ms - first.ms) / 1000;
-  if (seconds <= 0) return { x: 0, y: 0 };
-  return { x: (last.x - first.x) / seconds, y: (last.y - first.y) / seconds };
-}
+/// Fit a line to each coordinate. Weight each observation by the time it
+/// represents so a burst of closely spaced events cannot dominate the fit.
+export function velocity(samples: readonly Sample[], scale = 1): Point {
+  const still = { x: 0, y: 0 };
+  const moves = [...samples].sort((a, b) => a.ms - b.ms);
+  const last = moves.at(-1);
 
-/// The flight `seconds` later.
-export function advance(flight: Flight, seconds: number): Flight {
-  const dt = Math.min(Math.max(seconds, 0), 0.05);
+  if (!last || last.ms < -STALE_MS) return still;
 
-  switch (flight.phase) {
-    case "done": return flight;
-    case "settling": return ease(flight, dt);
-    case "flying": {
-      const next = fly(flight, dt);
-      const scale = screenFor(next.at, next.screens).scale;
-      return Math.hypot(next.v.x, next.v.y) < STOP * scale ? settling(next) : next;
-    }
+  // A stationary pointer can still report a pixel or two of jitter.
+  for (let i = moves.length - 2; i >= 0; i--) {
+    const move = moves[i];
+
+    if (Math.hypot(last.x - move.x, last.y - move.y) > 2 * scale) break;
+    if (move.ms < -STALE_MS) return still;
   }
+
+  const recent = moves.filter(move => move.ms >= last.ms - VELOCITY_MS);
+
+  // Sparse native events may leave just the final move in the window.
+  if (recent.length === 1 && moves.length > 1) recent.unshift(moves[moves.length - 2]);
+
+  const span = last.ms - recent[0].ms;
+  if (span < 5) return still;
+
+  // With trapezoidal weights the mean time is the midpoint of the interval.
+  const middle = last.ms - span / 2;
+  let tx = 0, ty = 0, tt = 0;
+
+  for (const [i, move] of recent.entries()) {
+    const weight = (recent[i + 1] ?? move).ms - (recent[i - 1] ?? move).ms;
+    const t = move.ms - middle;
+    tx += weight * t * (move.x - last.x);
+    ty += weight * t * (move.y - last.y);
+    tt += weight * t * t;
+  }
+
+  return { x: 1000 * tx / tt, y: 1000 * ty / tt };
 }
 
-/// One step of flying: friction, then a move, bouncing off an edge with no screen past it.
+/// Keep screen crossings and impacts local even after a delayed frame.
+export function advance(flight: Flight, seconds: number): Flight {
+  let next = flight;
+  let remaining = seconds;
+
+  while (remaining > 0 && next.phase === "flying") {
+    const speed = Math.hypot(next.v.x, next.v.y);
+    const stop = STOP * screenFor(next.at, next.screens).scale;
+    const untilStop = Math.log(speed / stop) / FRICTION;
+
+    if (untilStop <= 0) return spring(settling(next), remaining);
+
+    const dt = Math.min(remaining, 1 / 120, untilStop);
+    next = fly(next, dt);
+    remaining -= dt;
+
+    if (dt === untilStop) next = settling(next);
+  }
+
+  return next.phase === "settling" && remaining > 0 ? spring(next, remaining) : next;
+}
+
+/// Integrate exponential drag over the frame. Reflect the unused distance
+/// after contact by the same factor as the normal velocity.
 export function fly(flight: Flight, dt: number): Flight {
   const keep = Math.exp(-FRICTION * dt);
+  const travel = -Math.expm1(-FRICTION * dt) / FRICTION;
   const v = { x: flight.v.x * keep, y: flight.v.y * keep };
-  const at = { x: flight.at.x + v.x * dt, y: flight.at.y + v.y * dt };
+  const at = { x: flight.at.x + flight.v.x * travel, y: flight.at.y + flight.v.y * travel };
   const { area, scale } = screenFor(flight.at, flight.screens);
   const half = flight.cell / 2 * scale;
   const x = bounce(at.x, v.x, area.x + half, area.x + area.width - half, beyond => onScreen({ x: beyond ? area.x + area.width : area.x - 1, y: at.y }, flight.screens));
   const y = bounce(at.y, v.y, area.y + half, area.y + area.height - half, beyond => onScreen({ x: at.x, y: beyond ? area.y + area.height : area.y - 1 }, flight.screens));
+
   return { ...flight, at: { x: x.at, y: y.at }, v: { x: x.v, y: y.v } };
 }
 
@@ -136,16 +161,43 @@ export function screenFor(at: Point, screens: readonly Screen[]): Screen {
   return screens.reduce((a, b) => away(a) <= away(b) ? a : b);
 }
 
-function settling(flight: Flight): Flight {
-  return { ...flight, v: { x: 0, y: 0 }, phase: "settling", to: rest(flight.at, flight.screens, flight.cell, flight.margin) };
+function settling(flight: Flight): Flight & Landing {
+  const { at, v, screens, cell, margin } = flight;
+  // The remaining integral of the glide is v / friction. Pick the snap
+  // target once, so crossing the threshold cannot change it mid-spring.
+  const projected = { x: at.x + v.x / FRICTION, y: at.y + v.y / FRICTION };
+  const to = rest(projected, screens, cell, margin);
+
+  // At twice the friction rate the free glide keeps slowing down. Only a
+  // snap should pull the robot faster. Limit its approach to avoid overshoot.
+  const rate = to.x === projected.x && to.y === projected.y ? 2 * FRICTION : SNAP_RATE;
+  const approach = (speed: number, distance: number) => {
+    if (speed * distance <= 0) return 0;
+    return Math.sign(speed) * Math.min(Math.abs(speed), rate * Math.abs(distance));
+  };
+  const entry = { x: approach(v.x, to.x - at.x), y: approach(v.y, to.y - at.y) };
+
+  return { ...flight, v: entry, phase: "settling", to, rate };
 }
 
-function ease(flight: Flight, dt: number): Flight {
-  const to = flight.to ?? rest(flight.at, flight.screens, flight.cell, flight.margin);
-  const k = 1 - Math.exp(-SETTLE * dt);
-  const at = { x: flight.at.x + (to.x - flight.at.x) * k, y: flight.at.y + (to.y - flight.at.y) * k };
-  if (Math.hypot(to.x - at.x, to.y - at.y) < THERE) return { ...flight, at: to, to, phase: "done" };
-  return { ...flight, at, to };
+/// Exact critically damped motion, carrying the glide's velocity into the spring.
+function spring(flight: Flight & Landing, dt: number): Flight {
+  const { at, v, to, rate } = flight;
+
+  const decay = Math.exp(-rate * dt);
+  const axis = (from: number, speed: number, target: number) => {
+    const offset = from - target;
+    const drift = (speed + rate * offset) * dt;
+    return { at: target + (offset + drift) * decay, v: (speed - rate * drift) * decay };
+  };
+  const x = axis(at.x, v.x, to.x);
+  const y = axis(at.y, v.y, to.y);
+
+  if (Math.hypot(x.at - to.x, y.at - to.y) < 0.5 && Math.hypot(x.v, y.v) < 5) {
+    return { ...flight, at: to, v: { x: 0, y: 0 }, phase: "done" };
+  }
+
+  return { ...flight, at: { x: x.at, y: y.at }, v: { x: x.v, y: y.v } };
 }
 
 /// `at` on one axis between `lo` and `hi`, its speed turned round and softened where it went past one. Past an
