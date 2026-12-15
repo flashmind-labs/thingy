@@ -1648,19 +1648,22 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 
 /* The chat page in the window: the transcript above and the prompt as a card at the bottom,
-   in one centred column. The page's parts sit in wrappers that take no box, so these rules
-   reach through them. Sizes sit on a 4px grid; movement is transform and opacity only. */
-.dbar[data-mode="window"][data-view="chat"] { --col: max(20px, calc((100% - 720px) / 2)); --glide: cubic-bezier(.22, 1, .36, 1) }
-.dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 24px calc(var(--col) + 4px) 16px }
-.dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 calc(var(--col) + 4px) 8px }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col) 24px; padding: 6px 6px 6px 8px; border: 1px solid var(--border);
+   in one column up to 880px wide that starts where the title does, so a wide window leaves its
+   spare room on the right instead of on both sides. The page's parts sit in wrappers that take
+   no box, so these rules reach through them. Sizes sit on a 4px grid; movement is transform and
+   opacity only. */
+.dbar[data-mode="window"][data-view="chat"] { --col-l: 24px; --col-r: max(24px, calc(100% - 24px - 880px)); --glide: cubic-bezier(.22, 1, .36, 1) }
+.dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 24px var(--col-r) 16px var(--col-l) }
+.dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 var(--col-r) 8px var(--col-l) }
+.dbar[data-mode="window"][data-view="chat"] .dlatest { left: calc(var(--col-l) + (100% - var(--col-l) - var(--col-r)) / 2) }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col-r) 24px var(--col-l); padding: 6px 6px 6px 8px; border: 1px solid var(--border);
   border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card);
   transition: border-color .3s var(--glide), box-shadow .3s var(--glide) }
 .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
 .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
 .dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 28px; height: 28px; margin-bottom: 2px }
 .dbar[data-mode="window"][data-view="chat"] .dinput #stopRun { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }
-.dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col) 12px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
+.dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col-r) 12px var(--col-l); padding: 0; border-top: 0; background: transparent; color: var(--dim) }
 .dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer;
   transition: transform .3s var(--glide, ease-out), opacity .3s var(--glide, ease-out), filter .3s var(--glide, ease-out) }
 .dsend svg { width: 16px; height: 16px }
@@ -1731,15 +1734,21 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
 :root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .drerunof, .dcoderturn) { display: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { gap: 24px; font-size: 14px; line-height: 20px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 24px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { max-width: 70%; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; line-height: 20px; background: var(--elev) }
+/* The parts of one turn stack close together, the reply just under the message it answers. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 8px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { max-width: 70%; margin-bottom: 4px; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; line-height: 20px; background: var(--elev) }
+/* A turn's steps box with only its hidden heading in it takes no gap. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > .tools:not(:has(> :not(.dcoderturn))) { display: none }
 /* A reply is plain text beside Thingy's face; what follows it in the turn lines up with the text. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent { position: relative; min-height: 28px; padding: 4px 0 0 40px; font-size: 14px; line-height: 20px }
+/* The face shows once, by a reply's first text; the texts after it read on as paragraphs. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent:not(:has(> .dreplyface)) { min-height: 0; padding-top: 0 }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > :not(.dcoderen) { margin-left: 40px }
 .dreplyface { display: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface { display: block; position: absolute; left: 0; top: 0; width: 28px; height: 28px; max-width: none; border-radius: 50%;
   pointer-events: none; user-select: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcard .acts kbd { display: none }
-/* A reply's tools stay out of the way until the turn is pointed at. */
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { margin-top: -16px; opacity: 0; transition: opacity .3s var(--glide) }
+/* A reply's tools stay out of the way until the turn is pointed at, in the gap before the next turn. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { height: 0; margin-top: -10px; opacity: 0; transition: opacity .3s var(--glide) }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts .dcopy { align-self: flex-start; padding: 2px 6px }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts { opacity: 1 }
