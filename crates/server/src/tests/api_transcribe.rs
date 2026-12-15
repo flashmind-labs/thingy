@@ -28,7 +28,14 @@ impl Words for Said {
 async fn too_much_audio_is_refused() {
     let session = fake::Words.open().await.expect("the fake opens");
     let big = ByteBuf::from(vec![0u8; MAX_TRANSCRIBE_BYTES + 1]);
-    let refused = relay(session, &mut List(vec![big]), &Said::default(), IDLE).await;
+    let refused = relay(
+        session,
+        &Languages::default(),
+        &mut List(vec![big]),
+        &Said::default(),
+        IDLE,
+    )
+    .await;
     assert!(matches!(refused, Err(ApiError::BadRequest { .. })));
 }
 
@@ -44,7 +51,14 @@ impl Chunks for Stalled {
 #[tokio::test]
 async fn a_client_that_goes_quiet_is_cut_off() {
     let session = fake::Words.open().await.expect("the fake opens");
-    let refused = relay(session, &mut Stalled, &Said::default(), Duration::ZERO).await;
+    let refused = relay(
+        session,
+        &Languages::default(),
+        &mut Stalled,
+        &Said::default(),
+        Duration::ZERO,
+    )
+    .await;
     assert!(matches!(refused, Err(ApiError::BadRequest { .. })));
 }
 
@@ -60,4 +74,100 @@ fn a_click_in_silence_is_not_loud_but_speech_is() {
         .collect();
     assert!(rms(&samples(&speech)) >= LOUD_RMS);
     assert_eq!(rms(&[]), 0.0);
+}
+
+/// A session that hears each chunk as the next of `lines`, as settled words.
+fn hearing(lines: &'static [&'static str]) -> Session {
+    use crate::voice::stt::{AUDIO_QUEUE, HEARD_QUEUE};
+    let (audio, mut chunks) = tokio::sync::mpsc::channel::<Vec<u8>>(AUDIO_QUEUE);
+    let (said, heard) = tokio::sync::mpsc::channel(HEARD_QUEUE);
+    tokio::spawn(async move {
+        let mut lines = lines.iter();
+        let mut all = String::new();
+
+        while chunks.recv().await.is_some() {
+            if let Some(line) = lines.next() {
+                all.push_str(line);
+                let _ = said.send(Ok(Heard::Delta((*line).to_owned()))).await;
+            }
+        }
+        let _ = said.send(Ok(Heard::Done(all))).await;
+    });
+    Session { audio, heard }
+}
+
+/// A chunk of `samples` at `value`, alternating sign.
+fn tone(value: i16, samples: usize) -> ByteBuf {
+    ByteBuf::from(
+        (0..samples)
+            .flat_map(|i| if i % 2 == 0 { value } else { -value }.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn heard(said: &Said) -> Vec<Heard> {
+    said.0.lock().expect("not poisoned in tests").clone()
+}
+
+#[tokio::test]
+async fn words_from_a_quiet_room_are_dropped() {
+    let said = Said::default();
+    let quiet = vec![tone(40, 2730), tone(40, 2730)];
+    let session = hearing(&["سلام", " و احوالپرسی"]);
+    relay(
+        session,
+        &Languages::default(),
+        &mut List(quiet),
+        &said,
+        IDLE,
+    )
+    .await
+    .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [
+            Heard::Partial(String::new()),
+            Heard::Partial(String::new()),
+            Heard::Done(String::new())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn words_in_a_script_the_user_never_writes_are_dropped() {
+    let said = Said::default();
+    let speech = vec![tone(3000, 8000), tone(3000, 8000), tone(3000, 8000)];
+    let session = hearing(&["سلام", " Hello", " there"]);
+    let speaks = Languages::named_in("Speaks Spanish and English");
+    relay(session, &speaks, &mut List(speech), &said, IDLE)
+        .await
+        .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [
+            Heard::Partial(String::new()),
+            Heard::Delta("Hello".into()),
+            Heard::Delta(" there".into()),
+            Heard::Done("Hello there".into())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn speech_comes_through_as_the_provider_heard_it() {
+    let said = Said::default();
+    let speech = vec![tone(3000, 8000), tone(3000, 8000)];
+    let session = hearing(&["Hola", " qué tal"]);
+    let speaks = Languages::named_in("Speaks Spanish and English");
+    relay(session, &speaks, &mut List(speech), &said, IDLE)
+        .await
+        .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [
+            Heard::Delta("Hola".into()),
+            Heard::Delta(" qué tal".into()),
+            Heard::Done("Hola qué tal".into())
+        ]
+    );
 }

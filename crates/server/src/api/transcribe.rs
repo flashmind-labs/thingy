@@ -9,7 +9,7 @@ use crate::{
         ApiError, Dictate, Dictation, MAX_TRANSCRIBE_BYTES, TRANSCRIBE_RATE, Transcribe,
         Transcription,
     },
-    voice::stt::{Heard, Session, SttError},
+    voice::stt::{Heard, Languages, Session, SttError},
 };
 use serde_bytes::ByteBuf;
 use std::time::Duration;
@@ -24,6 +24,10 @@ const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
 /// The RMS level of a chunk that holds sound, such as speech, rather than
 /// a quiet room: about -30 dBFS.
 const LOUD_RMS: f64 = 1000.0;
+/// How much loud audio a transcription needs before its words count, a
+/// fifth of a second: less is a quiet room, where a provider can hear words
+/// that nobody said.
+const MIN_LOUD_BYTES: usize = TRANSCRIBE_RATE as usize * 2 / 5;
 
 pub(super) async fn transcribe(
     cx: Cx,
@@ -63,7 +67,18 @@ async fn open(
         )));
     }
 
-    match cx.app.transcribe_live(cx.user.id(), pause).await {
+    let languages = match cx.user.spoken_languages().await {
+        Ok(memory) => memory
+            .as_deref()
+            .map(Languages::named_in)
+            .unwrap_or_default(),
+        Err(error) => {
+            log::warn!("unable to read the user's languages: {error}");
+            Languages::default()
+        }
+    };
+
+    match cx.app.transcribe_live(cx.user.id(), pause, languages).await {
         Ok(live) => Ok(Some(live)),
         Err(SttError::Unavailable) => Ok(None),
         // A conflict, so the app can wait for a slot quietly.
@@ -79,7 +94,9 @@ async fn run(
     uplink: &mut Uplink<ByteBuf>,
     words: &impl Words,
 ) -> Reply<()> {
-    match timeout(MAX_LENGTH, relay(live.session, uplink, words, IDLE)).await {
+    let relayed = relay(live.session, &live.languages, uplink, words, IDLE);
+
+    match timeout(MAX_LENGTH, relayed).await {
         Ok(relayed) => relayed,
         Err(_) => Err(ApiError::bad_request("the transcription ran too long")),
     }
@@ -124,8 +141,11 @@ impl Words for Sink<Dictation> {
 }
 
 /// Feeds the client's audio to `session` and its words back; a client quiet for `idle` is cut off.
+/// Words heard before there was enough loud audio, or in a script none of `languages` is written
+/// in, are dropped: a provider guessing at a quiet room makes them up.
 pub(super) async fn relay(
     session: Session,
+    languages: &Languages,
     chunks: &mut impl Chunks,
     words: &impl Words,
     idle: Duration,
@@ -137,6 +157,9 @@ pub(super) async fn relay(
     // or a lone click from speech nobody understood.
     let mut peak = 0u16;
     let mut loud = 0usize;
+    // The settled words passed on, and how many characters were dropped.
+    let mut kept = String::new();
+    let mut dropped = 0usize;
 
     loop {
         let event = match audio.as_ref() {
@@ -183,16 +206,42 @@ pub(super) async fn relay(
             },
         };
 
+        let believable =
+            |text: &str| text.is_empty() || (loud >= MIN_LOUD_BYTES && languages.could_write(text));
+
         match event {
             Some(Ok(Heard::Done(text))) => {
                 log::info!(
-                    "live transcription done: {total} bytes of audio, {loud} of them loud, peak {peak}, {} chars heard",
-                    text.chars().count()
+                    "live transcription done: {total} bytes of audio, {loud} of them loud, peak {peak}, {} chars heard, {} kept, {dropped} dropped",
+                    text.chars().count(),
+                    kept.chars().count(),
                 );
+                // The provider's own text, unless some of it was dropped.
+                let text = if dropped == 0 { text } else { kept };
                 words.say(Heard::Done(text)).await?;
                 return Ok(());
             }
-            Some(Ok(heard)) => words.say(heard).await?,
+            Some(Ok(Heard::Delta(text))) => {
+                if believable(&text) {
+                    // Words kept after dropped ones have nothing before them to follow.
+                    let text = if kept.is_empty() && dropped > 0 {
+                        text.trim_start().to_owned()
+                    } else {
+                        text
+                    };
+                    kept.push_str(&text);
+                    words.say(Heard::Delta(text)).await?;
+                } else {
+                    dropped += text.chars().count();
+                    // Clears words that may still change, shown before.
+                    words.say(Heard::Partial(String::new())).await?;
+                }
+            }
+            Some(Ok(Heard::Partial(text))) => {
+                if believable(&text) {
+                    words.say(Heard::Partial(text)).await?;
+                }
+            }
             Some(Err(e)) => {
                 log::warn!("live transcription failed: {e}");
                 return Err(ApiError::Internal {});

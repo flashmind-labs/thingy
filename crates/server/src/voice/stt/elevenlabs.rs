@@ -7,7 +7,7 @@
 //! `committed_transcript` (a settled stretch, cut where the speaker paused)
 //! come back. When the audio ends a last chunk commits the rest.
 
-use super::{AUDIO_QUEUE, HEARD_QUEUE, Heard, RealtimeStt, Session, SttError};
+use super::{AUDIO_QUEUE, HEARD_QUEUE, Heard, Languages, RealtimeStt, Session, SttError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::{SinkExt, StreamExt, future::BoxFuture};
 use secrecy::{ExposeSecret, SecretString};
@@ -81,8 +81,8 @@ impl ElevenLabsStt {
         }
     }
 
-    fn request(&self, silence: f64) -> Result<Request<()>, SttError> {
-        let url = realtime_url(&self.base, &self.model, silence);
+    fn request(&self, silence: f64, languages: &Languages) -> Result<Request<()>, SttError> {
+        let url = realtime_url(&self.base, &self.model, silence, languages);
         let mut request = url.as_str().into_client_request().map_err(|error| {
             log::warn!("live transcription has a bad ElevenLabs URL: {error}");
             SttError::Provider
@@ -108,28 +108,24 @@ fn silence_for(pause: Duration) -> f64 {
 
 impl RealtimeStt for ElevenLabsStt {
     fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
-        self.open_for_pause(None)
+        self.open_for(None, Languages::default())
     }
 
-    fn open_for_pause(&self, pause: Option<Duration>) -> BoxFuture<'_, Result<Session, SttError>> {
+    fn open_for(
+        &self,
+        pause: Option<Duration>,
+        languages: Languages,
+    ) -> BoxFuture<'_, Result<Session, SttError>> {
         let silence = pause.map_or(self.silence, silence_for);
         Box::pin(async move {
-            let request = self.request(silence)?;
-            let opened = timeout(OPEN_TIMEOUT, async {
-                let (mut socket, _) = connect_async(request).await.map_err(|error| {
-                    log::warn!("live transcription did not open: {error}");
-                    SttError::Provider
-                })?;
-                started(&mut socket).await?;
-                Ok::<_, SttError>(socket)
-            })
-            .await;
-            let socket = match opened {
-                Ok(opened) => opened?,
-                Err(_) => {
-                    log::warn!("live transcription took too long to open");
-                    return Err(SttError::Provider);
+            // A language ElevenLabs does not take fails the session, so it
+            // opens again without one.
+            let socket = match self.connect(silence, &languages).await {
+                Err(_) if !languages.is_empty() => {
+                    log::warn!("live transcription opens again without the user's languages");
+                    self.connect(silence, &Languages::default()).await?
                 }
+                connected => connected?,
             };
             let (audio, chunks) = mpsc::channel(AUDIO_QUEUE);
             let (said, heard) = mpsc::channel(HEARD_QUEUE);
@@ -141,17 +137,57 @@ impl RealtimeStt for ElevenLabsStt {
     }
 }
 
+impl ElevenLabsStt {
+    /// A socket with its session started.
+    async fn connect(&self, silence: f64, languages: &Languages) -> Result<Socket, SttError> {
+        let request = self.request(silence, languages)?;
+        let opened = timeout(OPEN_TIMEOUT, async {
+            let (mut socket, _) = connect_async(request).await.map_err(|error| {
+                log::warn!("live transcription did not open: {error}");
+                SttError::Provider
+            })?;
+            started(&mut socket).await?;
+            Ok::<_, SttError>(socket)
+        })
+        .await;
+
+        match opened {
+            Ok(opened) => opened,
+            Err(_) => {
+                log::warn!("live transcription took too long to open");
+                Err(SttError::Provider)
+            }
+        }
+    }
+}
+
 /// The realtime address on `base` for `model`, taking 16 kHz PCM and
-/// settling words where the speaker pauses for `silence` seconds.
-fn realtime_url(base: &Url, model: &str, silence: f64) -> Url {
+/// settling words where the speaker pauses for `silence` seconds. The
+/// user's first language is the one expected, and on Scribe v3 the others
+/// are allowed too; without them ElevenLabs guesses, and can hear a quiet
+/// room as some language the user never speaks.
+fn realtime_url(base: &Url, model: &str, silence: f64, languages: &Languages) -> Url {
     let mut url = base.clone();
     url.set_path("/v1/speech-to-text/realtime");
-    url.query_pairs_mut()
+    let mut query = url.query_pairs_mut();
+    query
         .clear()
         .append_pair("model_id", model)
         .append_pair("audio_format", &format!("pcm_{TRANSCRIBE_RATE}"))
         .append_pair("commit_strategy", "vad")
         .append_pair("vad_silence_threshold_secs", &format!("{silence:.1}"));
+
+    if let Some(first) = languages.first() {
+        query.append_pair("language_code", first.code());
+
+        if model.starts_with("scribe_v3") {
+            for other in languages.others() {
+                query.append_pair("secondary_languages", other.code());
+            }
+        }
+    }
+
+    drop(query);
     url
 }
 

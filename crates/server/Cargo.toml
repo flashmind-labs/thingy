@@ -55,6 +55,7 @@ html2text = "0.17"
 imagesize = "0.15"
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
+whatlang = "0.18.0"
 
 [dev-dependencies]
 async-stream = "0.3"

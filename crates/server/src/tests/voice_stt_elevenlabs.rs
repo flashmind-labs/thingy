@@ -320,6 +320,67 @@ async fn a_refused_key_fails_to_open() {
 }
 
 #[test]
+fn the_users_languages_go_in_the_query() {
+    let base = Url::parse("wss://example.test").expect("a valid URL");
+    let speaks = Languages::named_in("Speaks Spanish and English");
+    let v3 = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &speaks);
+    let query = v3.query().expect("has a query");
+    assert!(
+        query.ends_with("&language_code=spa&secondary_languages=eng"),
+        "{query}"
+    );
+    // Only Scribe v3 takes more languages than one.
+    let v2 = realtime_url(&base, "scribe_v2_realtime", SILENCE_SECS, &speaks);
+    let query = v2.query().expect("has a query");
+    assert!(query.ends_with("&language_code=spa"), "{query}");
+    let unknown = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &Languages::default());
+    assert!(!unknown.as_str().contains("language"));
+}
+
+#[tokio::test]
+async fn a_language_elevenlabs_refuses_opens_again_without_it() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let base = Url::parse(&format!(
+        "ws://{}",
+        listener.local_addr().expect("has an address")
+    ))
+    .expect("a valid URL");
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let record = queries.clone();
+    tokio::spawn(async move {
+        for attempt in 0..2 {
+            let (stream, _) = listener.accept().await.expect("accepts");
+            let upgrade = record.clone();
+            #[allow(clippy::result_large_err)]
+            let mut socket = accept_hdr_async(stream, move |req: &Upgrade, res: Response| {
+                let query = req.uri().query().unwrap_or_default().to_owned();
+                upgrade.lock().expect("not poisoned in tests").push(query);
+                Ok(res)
+            })
+            .await
+            .expect("upgrades");
+            let reply = if attempt == 0 {
+                json!({"message_type": "invalid_request", "error": "unknown language"})
+            } else {
+                json!({"message_type": "session_started", "session_id": "s1", "config": {}})
+            };
+            let _ = socket.send(Message::text(reply.to_string())).await;
+
+            if attempt == 1 {
+                while let Some(Ok(_)) = socket.next().await {}
+            }
+        }
+    });
+    let speaks = Languages::named_in("Speaks Persian");
+    let session = stt(base).open_for(None, speaks).await.expect("opens");
+    drop(session);
+    let queries = queries.lock().expect("not poisoned in tests").clone();
+    assert_eq!(queries.len(), 2);
+    assert!(queries[0].contains("language_code=pes"));
+    assert!(!queries[1].contains("language_code"));
+}
+
+#[test]
 fn words_follow_with_a_space() {
     let mut heard = Transcript::default();
     assert_eq!(heard.partial("  "), None);
@@ -371,6 +432,7 @@ fn settles_words_before_the_app_sends() {
             &base,
             "scribe_v3_live",
             silence_for(Duration::from_millis(pause_ms)),
+            &Languages::default(),
         )
         .query()
         .unwrap_or_default()

@@ -4,6 +4,7 @@ use futures::future::BoxFuture;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc::{Receiver, Sender};
+use whatlang::{Lang, Script};
 
 mod elevenlabs;
 mod mistral;
@@ -40,6 +41,70 @@ pub enum SttError {
     Provider,
 }
 
+/// The languages the user speaks, in the order their memory names them.
+/// Empty when it does not say, which leaves the provider to tell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Languages(Vec<Lang>);
+
+impl Languages {
+    /// The languages `memory` names, such as "Speaks Spanish and English".
+    pub fn named_in(memory: &str) -> Self {
+        let memory = memory.to_lowercase();
+        let mut named: Vec<(usize, Lang)> = Lang::all()
+            .iter()
+            .filter_map(|&lang| {
+                let name = lang.eng_name().to_lowercase();
+                memory
+                    .match_indices(&name)
+                    .find(|(at, _)| whole_word(&memory, *at, name.len()))
+                    .map(|(at, _)| (at, lang))
+            })
+            .collect();
+        named.sort_unstable_by_key(|(at, _)| *at);
+        Self(named.into_iter().map(|(_, lang)| lang).collect())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The language named first.
+    pub fn first(&self) -> Option<Lang> {
+        self.0.first().copied()
+    }
+
+    /// The languages after the first.
+    pub fn others(&self) -> &[Lang] {
+        self.0.get(1..).unwrap_or_default()
+    }
+
+    /// Whether `text` is in a script one of these languages is written in.
+    /// True when the languages or the script are unknown.
+    pub fn could_write(&self, text: &str) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+
+        let Some(script) = whatlang::detect_script(text) else {
+            return true;
+        };
+        let speaks = |langs: &[Lang]| langs.iter().any(|lang| self.0.contains(lang));
+
+        // Kanji alone reads as Mandarin, and Japanese is written with it too.
+        match script {
+            Script::Mandarin => speaks(&[Lang::Cmn, Lang::Jpn]),
+            script => speaks(script.langs()),
+        }
+    }
+}
+
+/// Whether the `len` bytes at `at` in `text` stand as a word of their own.
+fn whole_word(text: &str, at: usize, len: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at + len..].chars().next();
+    !before.is_some_and(char::is_alphabetic) && !after.is_some_and(char::is_alphabetic)
+}
+
 /// One live transcription: send 16 kHz mono 16-bit LE PCM into `audio`, drop it to end.
 pub struct Session {
     pub audio: Sender<Vec<u8>>,
@@ -51,9 +116,15 @@ pub trait RealtimeStt: Send + Sync {
     fn open(&self) -> BoxFuture<'_, Result<Session, SttError>>;
 
     /// `open` for an app that sends what was said after `pause` of quiet,
-    /// so words should settle before then. Most providers cannot tell.
-    fn open_for_pause(&self, pause: Option<Duration>) -> BoxFuture<'_, Result<Session, SttError>> {
-        let _ = pause;
+    /// so words should settle before then, and for someone who speaks
+    /// `languages`, which a provider may take as a hint. Most providers
+    /// cannot tell.
+    fn open_for(
+        &self,
+        pause: Option<Duration>,
+        languages: Languages,
+    ) -> BoxFuture<'_, Result<Session, SttError>> {
+        let _ = (pause, languages);
         self.open()
     }
 
@@ -114,3 +185,7 @@ pub mod fake {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/voice_stt.rs"]
+mod tests;

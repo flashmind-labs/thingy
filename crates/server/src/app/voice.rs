@@ -5,7 +5,7 @@ use crate::{
     account::user::User,
     agent::decision::Criteria,
     protocol::{ApiError, Upload, UtteranceCheck, VoiceNote},
-    voice::stt::{Session, SttError},
+    voice::stt::{Languages, Session, SttError},
     voice::{self, VoiceError},
 };
 use std::{
@@ -190,21 +190,26 @@ impl Drop for LiveSlot {
 /// A live transcription, and the slot it holds until dropped.
 pub struct LiveTranscription {
     pub session: Session,
+    /// The languages the user speaks, to tell their words from noise.
+    pub languages: Languages,
     _slot: LiveSlot,
 }
 
 impl App {
     /// Starts a live transcription for `user` when the server has one and a slot is free.
-    /// `pause` is how long the app waits before it sends what was said, when it says.
+    /// `pause` is how long the app waits before it sends what was said, when it says, and
+    /// `languages` the ones the user speaks.
     pub async fn transcribe_live(
         &self,
         user: &str,
         pause: Option<Duration>,
+        languages: Languages,
     ) -> Result<LiveTranscription, SttError> {
         let slot = self.live_transcriptions.take(user).ok_or(SttError::Busy)?;
-        let session = self.realtime.open_for_pause(pause).await?;
+        let session = self.realtime.open_for(pause, languages.clone()).await?;
         Ok(LiveTranscription {
             session,
+            languages,
             _slot: slot,
         })
     }
