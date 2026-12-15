@@ -47,6 +47,10 @@ test("formatAgo says each style's exact words", () => {
   for (const [style, ago, words] of TABLE) assert.equal(formatAgo(NOW - ago, style, NOW), words, `${style} ${ago} ms ago`);
 });
 
+test("an unknown time reads as nothing, not 1 January 1970", () => {
+  for (const style of ["short", "since", "long", "rough", "chat", "day"] as const) assert.equal(formatAgo(0, style, NOW), "", style);
+});
+
 test("a time in the future reads as now", () => {
   assert.equal(formatAgo(NOW + MIN, "short", NOW), "now");
   assert.equal(formatAgo(NOW + MIN, "long", NOW), "just now");

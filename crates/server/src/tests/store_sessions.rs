@@ -197,6 +197,78 @@ async fn a_prompt_shows_while_its_run_goes_and_gives_way_to_the_turn() {
 }
 
 #[tokio::test]
+async fn a_first_run_that_saved_nothing_leaves_no_titled_chat_behind() {
+    use crate::protocol::Update;
+    use crate::store::{CreateRun, RunStatus, SessionRef, TestDb, test_chat, test_turn};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let start = |chat, request: &'static str| {
+        let store = store.clone();
+        let alice = alice.clone();
+        async move {
+            let CreateRun::Created(run) =
+                store.create_run(&alice, chat, request, "hi").await.unwrap()
+            else {
+                panic!("the run was not created");
+            };
+            store.save_prompt(&alice, &run, "hi").await.unwrap();
+            // Named from its first message while the run went on.
+            let session = SessionRef {
+                user: alice.as_ref().to_owned(),
+                id: chat,
+            };
+            assert!(
+                store
+                    .set_generated_title(&session, "Greeting")
+                    .await
+                    .unwrap()
+            );
+            run
+        }
+    };
+
+    // Stopped before it saved a turn, as live mode stops a stray word: the
+    // chat goes, and the apps' copies are told, rather than keep a title with
+    // no message to date it by.
+    let stopped = test_chat("stopped");
+    let run = start(stopped, "req-1").await;
+    store
+        .finish(&alice, &run, None, RunStatus::Cancelled)
+        .await
+        .unwrap();
+    assert!(!store.in_chat(&alice, stopped).await.unwrap());
+    let page = store.updates_page(&alice, 0).await.unwrap();
+    assert!(
+        page.updates
+            .iter()
+            .any(|u| matches!(u, Update::ChatDeleted { chat_id, .. } if *chat_id == stopped))
+    );
+
+    // A failed run in a chat that already has turns keeps it.
+    let used = test_chat("used");
+    test_turn(&store, &alice, used, "lunch", 1000)
+        .await
+        .unwrap();
+    let run = start(used, "req-2").await;
+    store
+        .finish(&alice, &run, None, RunStatus::Failed)
+        .await
+        .unwrap();
+    assert!(store.in_chat(&alice, used).await.unwrap());
+
+    // So does a completed run that showed nothing, like a quiet routine's.
+    let quiet = test_chat("quiet");
+    let run = start(quiet, "req-3").await;
+    store
+        .finish(&alice, &run, None, RunStatus::Completed)
+        .await
+        .unwrap();
+    assert!(store.in_chat(&alice, quiet).await.unwrap());
+}
+
+#[tokio::test]
 async fn titles_count_characters_not_bytes() {
     use crate::store::{TestDb, test_chat, test_turn};
 

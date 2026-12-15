@@ -17,8 +17,15 @@ const MAX_TITLE_CHARS: usize = 60;
 const MAX_CHAT_CHARS: usize = 6_000;
 const MAX_MESSAGE_CHARS: usize = 600;
 
+/// Fewer of the user's words than this keep the chat titled by what they said.
+const MIN_TITLE_WORDS: usize = 3;
+
 const SYSTEM: &str = "You name chats in Thingy, a personal assistant app, for the user's chat list. \
-Reply with only a title of 2 to 6 words that says what the chat is about, in the language the user wrote in. \
+Reply with only a title of 2 to 6 words that says what the chat is about. \
+Write it in the language and script of the user's own messages, never Thingy's replies: \
+do not translate or transliterate it into another language or alphabet. \
+When the user only greeted or said a few words, give a short neutral title such as a greeting \
+in their language, and do not invent a topic. \
 Sentence case, no quotes, no trailing punctuation, no emoji, and never words like \"chat\" or \"conversation\".";
 
 /// Checks for sessions to retitle every 30 seconds.
@@ -40,6 +47,12 @@ pub async fn name_first(
     session: &SessionRef,
     message: &str,
 ) -> bool {
+    // A greeting says nothing to name: the list shows it as said, in the
+    // user's own words, until the chat is retitled as a whole.
+    if words(message) < MIN_TITLE_WORDS {
+        return false;
+    }
+
     let prompt = format!("First message:\n{}", clip(message, MAX_MESSAGE_CHARS));
 
     match ask(&generator, prompt).await {
@@ -93,11 +106,19 @@ pub async fn retitle_idle(
 /// Returns whether the session got the new title.
 async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) -> Result<bool> {
     let chat = store.chat_messages(session.id).await?;
-    let text = render(&chat);
+    let said: usize = chat
+        .iter()
+        .map(|message| match &message.body {
+            StoredBody::User { content, .. } => words(content),
+            _ => 0,
+        })
+        .sum();
 
-    if text.is_empty() {
+    if said < MIN_TITLE_WORDS {
         return Ok(false);
     }
+
+    let text = render(&chat);
 
     let title = ask(&generator, format!("Chat:\n{text}")).await?;
     store.set_generated_title(session, &title).await
@@ -145,6 +166,47 @@ fn clean(answer: &str) -> Option<String> {
     let line = line.trim_matches(decoration).trim_end_matches(['.', '!']);
     let title = clip(line, MAX_TITLE_CHARS);
     (!title.is_empty()).then_some(title)
+}
+
+/// How many words `text` holds, leaving out sound tags a transcript marks
+/// such as "(music)" or "[silence]". Text without spaces between words, as
+/// in Chinese or Japanese, counts a word for every two characters.
+pub(crate) fn words(text: &str) -> usize {
+    let mut spoken = String::with_capacity(text.len());
+    let mut depth = 0usize;
+
+    for c in text.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            c if depth == 0 => spoken.push(c),
+            _ => {}
+        }
+    }
+
+    spoken
+        .split_whitespace()
+        .map(|token| {
+            let unspaced = token.chars().filter(|c| unspaced_script(*c)).count();
+
+            if unspaced > 0 {
+                unspaced.div_ceil(2)
+            } else {
+                usize::from(token.chars().any(char::is_alphanumeric))
+            }
+        })
+        .sum()
+}
+
+/// Whether `c` is of a script written without spaces between words.
+fn unspaced_script(c: char) -> bool {
+    matches!(c,
+        '\u{3040}'..='\u{30ff}' // Hiragana and Katakana
+        | '\u{3400}'..='\u{4dbf}' // CJK Extension A
+        | '\u{4e00}'..='\u{9fff}' // CJK Unified Ideographs
+        | '\u{f900}'..='\u{faff}' // CJK Compatibility Ideographs
+        | '\u{0e00}'..='\u{0e7f}' // Thai
+    )
 }
 
 fn clip(text: &str, chars: usize) -> String {

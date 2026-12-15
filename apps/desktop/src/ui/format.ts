@@ -25,9 +25,14 @@ export function linkified(s: string) {
 /// - `rough`: "under 2 min", "12 min", "3 h", "4 days"
 /// - `chat`: "now", "12 min ago", "3 h ago" the same day, "Yesterday", then the date
 /// - `day`: "09:41" today, "Yesterday", "Thu" this week, then the date
+///
+/// A time of 0 or before is one nobody knows, such as a chat with no messages
+/// left: it reads as nothing rather than a date in 1970.
 export type AgoStyle = "short" | "since" | "long" | "rough" | "chat" | "day";
 
 export function formatAgo(ms: number, style: AgoStyle, now = Date.now()): string {
+  if (ms <= 0) return "";
+
   const s = Math.max(0, Math.round((now - ms) / 1000));
 
   switch (style) {

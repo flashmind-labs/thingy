@@ -3,7 +3,7 @@
 use super::{
     Store,
     alerts::clear_alert,
-    chats::{SessionChat, ensure_session, touch},
+    chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
     messages::{
         Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps, latest_turn,
         patch_turn,
@@ -382,8 +382,26 @@ impl Store {
             .bind(user.as_ref())
             .execute(&mut *tx)
             .await?;
+        // A first run that failed or was stopped takes its chat along. A
+        // completed one that showed nothing, like a quiet routine's, is left
+        // to its caller, and one a restart cut off is sent again.
+        let mut files = Vec::new();
+
+        if saved.is_none()
+            && matches!(status, RunStatus::Failed | RunStatus::Cancelled)
+            && let Some(gone) = drop_unsaved_session(&mut tx, chat).await?
+        {
+            bumped.extend(gone.bumped);
+            files = gone.files;
+        }
+
         tx.commit().await?;
         self.announce(&bumped);
+
+        if !files.is_empty() {
+            self.blobs.delete(&files).await?;
+        }
+
         Ok(saved)
     }
 }

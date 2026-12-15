@@ -101,3 +101,61 @@ async fn deletes_sessions_in_bulk() {
         .collect();
     assert_eq!(left, vec![test_chat("b").to_string()]);
 }
+
+#[test]
+fn counts_words_in_any_script_and_leaves_out_sound_tags() {
+    assert_eq!(words("hi"), 1);
+    assert_eq!(words("سلام"), 1);
+    assert_eq!(words("Привет!"), 1);
+    assert_eq!(words("Hello there"), 2);
+    assert_eq!(words("Book a table for two tonight"), 6);
+    assert_eq!(words("Забронируй столик на вечер"), 4);
+    assert_eq!(words("(music) [silence] ..."), 0);
+    assert_eq!(words("你好"), 1);
+    assert_eq!(words("帮我订明天的机票"), 4);
+}
+
+/// Fails the test if the titles ask a model.
+struct NoModel;
+
+#[async_trait::async_trait]
+impl flashmind::types::LlmProvider for NoModel {
+    fn name(&self) -> &str {
+        "none"
+    }
+    fn provider(&self) -> flashmind::types::Provider {
+        flashmind::types::Provider::OpenAi
+    }
+    fn complete(
+        &self,
+        _request: flashmind::types::CompletionRequest,
+    ) -> flashmind::types::CompletionStream {
+        unreachable!("a greeting is titled without a model")
+    }
+}
+
+#[tokio::test]
+async fn a_greeting_keeps_the_users_words_as_its_title() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let llm = AgentLlmConfig::new("openai:test".parse().expect("a model name"));
+    let generator = Generator {
+        provider: &NoModel,
+        llm: &llm,
+        user: "alice",
+        reasoning: ReasoningLevel::Low,
+    };
+    // `chat` holds only "hi", so the idle retitle leaves it too.
+    let greeted = chat(&store, "greeted").await;
+
+    assert!(!name_first(&store, generator, &greeted, "Привет!").await);
+    assert!(!retitle(&store, generator, &greeted).await.unwrap());
+    let titles: Vec<(String, String)> = User::for_test(store.clone(), "alice")
+        .sessions()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.id, s.title))
+        .collect();
+    assert_eq!(titles, vec![(greeted.id.to_string(), "hi".into())]);
+}

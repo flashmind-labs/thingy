@@ -102,6 +102,32 @@ pub(super) async fn delete_chat(tx: &mut PgConnection, chat: Uuid) -> Result<Del
     Ok(DeletedChat { files, bumped })
 }
 
+/// Deletes session `chat` when nothing of it was ever kept: no messages, no
+/// saved turn and no run going. A first run that failed or was stopped, such
+/// as live mode cutting off a stray word, leaves no chat behind; otherwise
+/// its title alone would list it with no time. `None` when the chat stays.
+pub(super) async fn drop_unsaved_session(
+    tx: &mut PgConnection,
+    chat: Uuid,
+) -> Result<Option<DeletedChat>> {
+    // Locking the chat holds off a run or message that would keep it.
+    let unsaved: Option<bool> = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT 1 FROM messages WHERE chat_id = c.id)
+             AND NOT EXISTS(SELECT 1 FROM sessions WHERE chat_id = c.id)
+             AND NOT EXISTS(SELECT 1 FROM runs WHERE chat_id = c.id AND status = 'running')
+         FROM chats c WHERE c.id = $1 AND c.kind = 'session' FOR UPDATE OF c",
+    )
+    .bind(chat)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if unsaved != Some(true) {
+        return Ok(None);
+    }
+
+    Ok(Some(delete_chat(tx, chat).await?))
+}
+
 /// One row of a user's log.
 struct Logged {
     update_id: i64,
