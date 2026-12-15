@@ -1022,6 +1022,8 @@ impl<'a> State<'a> {
         let Ran::Worked(mut detail) = ran else {
             return (ran, output, success);
         };
+        // What follows joins it with semicolons.
+        detail.truncate(detail.trim_end_matches('.').len());
 
         let mut waited = screens
             .after(Some(&before), action.wait(Some(&before.update)))

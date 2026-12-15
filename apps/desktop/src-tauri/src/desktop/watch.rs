@@ -40,7 +40,14 @@ pub(crate) async fn push(connection: &Connection, mut live: watch::Receiver<bool
         }
 
         match push_while_live(connection, &mut live).await {
-            Ok(updates) => log::info!("live screen stream ended after {updates} updates"),
+            Ok(updates) => {
+                log::info!("live screen stream ended after {updates} updates");
+
+                // The watcher stopped while live mode is still on: not at once again.
+                if *live.borrow() {
+                    tokio::time::sleep(RETRY_PAUSE).await;
+                }
+            }
             Err(e) => {
                 log::info!("the live screen stream failed: {e}");
                 tokio::time::sleep(RETRY_PAUSE).await;

@@ -12,7 +12,8 @@ use super::{
 };
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::{
-    CFRetained, CFRunLoop, CFRunLoopSource, CFString, CFURL, kCFRunLoopDefaultMode,
+    CFRetained, CFRunLoop, CFRunLoopRunResult, CFRunLoopSource, CFString, CFURL,
+    kCFRunLoopDefaultMode,
 };
 use std::{
     cell::RefCell,
@@ -90,7 +91,14 @@ pub(super) fn watch(
 
         // SAFETY: the default mode is a constant the framework exports.
         let mode = unsafe { kCFRunLoopDefaultMode };
-        CFRunLoop::run_in_mode(mode, wait.max(MIN_WAIT).as_secs_f64(), true);
+        let wait = wait.max(MIN_WAIT);
+
+        // With no observer, as without Accessibility, the run loop has no
+        // source and returns at once: wait the time out instead.
+        if CFRunLoop::run_in_mode(mode, wait.as_secs_f64(), true) == CFRunLoopRunResult::Finished {
+            std::thread::sleep(wait);
+        }
+
         NOTICED.with_borrow_mut(|noticed| {
             for each in noticed.drain(..) {
                 throttle.note(each);
