@@ -57,11 +57,19 @@ export interface AppPermissions {
   actions: { tool: string; label: string; allowed: boolean }[];
 }
 
+/// A Connect that failed, by app slug.
+export interface ConnectError {
+  slug: string;
+  message: string;
+}
+
 interface AppsState {
   apps: App[] | null;
   error: string;
   /// The app whose sign-in is open, and the timer that looks for it.
   connecting: string | null;
+  /// Why the last Connect failed, shown on that app's row until the next try.
+  connectError: ConnectError | null;
   poll: ReturnType<typeof setInterval> | null;
   /// The app whose permissions are open, and them once read.
   open: App | null;
@@ -93,7 +101,7 @@ interface AppsState {
 
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
-export const A: AppsState = { apps: null, error: "", connecting: null, poll: null, open: null, perms: null,
+export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null,
   servers: null, adding: false, serverName: "", serverUrl: "", addError: "", waiting: null, busy: null,
   server: null, tools: null, asking: null, unadd: false,
   accounts: {}, removing: null, accountsError: "" };
@@ -225,7 +233,7 @@ export function drawApps() {
   const current = appsRoot;
   if (!current || !viewIs("apps")) return;
   current.render(createElement(AppsListView, {
-    apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, servers: A.servers,
+    apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
     waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, serverName: A.serverName, serverUrl: A.serverUrl,
     fields: addFields, changeName: (value: string) => { A.serverName = value; }, changeUrl: (value: string) => { A.serverUrl = value; },
     add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.serverUrl = ""; A.addError = ""; drawApps(); },
@@ -295,22 +303,29 @@ listen<string | null>("mcp-signed-in", e => {
 });
 
 /// Signs in to `app` through the browser, with `add` to add an account to
-/// it. The error, unless the user cancelled, is kept on the view.
+/// it. The error, unless the user cancelled, is kept on the app's row, where
+/// reloading the list does not clear it.
 let appConnectionVersion = 0;
 async function signIn(app: App, add: boolean, version: number) {
   try {
     await invoke("connect_app", { slug: app.slug, kind: app.kind, add });
     return true;
   } catch (e) {
-    if (version === appConnectionVersion && A.connecting === app.slug && String(e) !== "cancelled") A.error = String(e);
+    if (version === appConnectionVersion && A.connecting === app.slug && String(e) !== "cancelled") A.connectError = { slug: app.slug, message: connectFailure(app, e) };
     return false;
   }
+}
+
+/// What the row says when `app` did not connect.
+export function connectFailure(app: App, error: unknown): string {
+  return `${app.name} did not connect (${String(error)}). Try again in a moment.`;
 }
 
 async function connectApp(app: App | undefined) {
   if (!app || A.connecting) return;
   const version = ++appConnectionVersion;
   A.connecting = app.slug;
+  A.connectError = null;
   A.error = "";
   drawApps();
   const signedIn = await signIn(app, false, version);

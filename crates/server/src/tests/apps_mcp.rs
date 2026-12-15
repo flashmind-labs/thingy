@@ -78,3 +78,59 @@ async fn provider_keeps_credentials_out_of_config() {
     assert!(provider.list_configs().await.unwrap().is_empty());
     assert!(provider.load_credentials(FASTMAIL).await.unwrap().is_none());
 }
+
+/// An authorization server that, like Fastmail, refuses to register a client
+/// asking for `offline_access`, and reports each registration it takes.
+async fn fastmail_like_server() -> (String, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    use axum::{
+        Json, Router,
+        http::StatusCode,
+        routing::{get, post},
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (registered, registrations) = tokio::sync::mpsc::unbounded_channel();
+    let metadata = json!({
+        "issuer": base,
+        "registration_endpoint": format!("{base}/oauth/register"),
+        "scopes_supported": ["https://www.fastmail.com/dev/mcp", "offline_access"],
+    });
+    let router = Router::new()
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(move || async move { Json(metadata) }),
+        )
+        .route(
+            "/oauth/register",
+            post(move |Json(body): Json<Value>| async move {
+                let scope = body["scope"].as_str().unwrap_or_default().to_owned();
+                let _ = registered.send(body);
+
+                if scope.split(' ').any(|s| s == "offline_access") {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": "invalid_request"})),
+                    );
+                }
+
+                (StatusCode::CREATED, Json(json!({"client_id": "client-1"})))
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    (format!("{base}/mcp"), registrations)
+}
+
+#[tokio::test]
+async fn the_client_registers_without_offline_access() {
+    let (url, mut registrations) = fastmail_like_server().await;
+    let redirect = "http://localhost:51234/callback";
+
+    let client_id = register_client(&url, redirect).await.unwrap();
+
+    assert_eq!(client_id, "client-1");
+    let body = registrations.recv().await.unwrap();
+    assert_eq!(body["scope"], FASTMAIL_SCOPE);
+    assert_eq!(body["redirect_uris"], json!([redirect]));
+    assert_eq!(body["token_endpoint_auth_method"], "none");
+}

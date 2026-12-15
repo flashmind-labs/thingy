@@ -49,3 +49,18 @@ test("late tool results do not replace a reopened server", async ({ page }) => {
   await page.evaluate(() => window.__navigation.release("set_mcp_tool"));
   await expect(search).toHaveAttribute("aria-checked", "true");
 });
+
+test("a Connect that fails says so on the app's row", async ({ page }) => {
+  const fastmail = { slug: "fastmail", name: "Fastmail", description: "Mail, calendar and contacts", logo_url: null, connected: false, configured: true, kind: "fastmail" };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [fastmail], list_mcp_servers: [] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await page.evaluate(() => window.__navigation.rejectOnce("connect_app"));
+  await settings.getByRole("button", { name: "Connect", exact: true }).click();
+  // The list reloads after the failure, and the message stays.
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "list_apps").length)).toBeGreaterThan(1);
+  await expect(settings.getByRole("alert")).toContainText("Fastmail did not connect");
+  await settings.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(settings.getByRole("alert")).toHaveCount(0);
+});

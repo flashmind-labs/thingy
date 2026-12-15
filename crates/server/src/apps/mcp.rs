@@ -12,6 +12,7 @@ use flashmind::{
     types::tool::{Tool, ToolContext, ToolResult},
 };
 use reqwest::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -240,6 +241,74 @@ pub fn check_redirect(redirect_uri: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The scope Fastmail's MCP server asks for.
+const FASTMAIL_SCOPE: &str = "https://www.fastmail.com/dev/mcp";
+
+/// The name Fastmail shows on its sign-in page.
+const CLIENT_NAME: &str = "Thingy";
+
+/// Registers a sign-in client with the authorization server of the MCP
+/// server at `url` and returns its id.
+///
+/// rmcp registers one itself, but adds `offline_access` to the scope it
+/// registers, and Fastmail refuses that registration. The sign-in itself
+/// may still ask for `offline_access`.
+pub(crate) async fn register_client(url: &str, redirect_uri: &str) -> Result<String> {
+    let metadata_url = Url::parse(url)?.join("/.well-known/oauth-authorization-server")?;
+    let http = reqwest::Client::builder().timeout(CALL_TIMEOUT).build()?;
+    let metadata: ServerMetadata = http
+        .get(metadata_url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let request = Registration {
+        client_name: CLIENT_NAME,
+        redirect_uris: [redirect_uri],
+        grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none",
+        response_types: ["code"],
+        scope: FASTMAIL_SCOPE,
+    };
+    let response = http
+        .post(metadata.registration_endpoint)
+        .json(&request)
+        .send()
+        .await?;
+    let status = response.status();
+
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        bail!("client registration failed: {status}: {body}");
+    }
+
+    let registered: Registered = response.json().await?;
+    Ok(registered.client_id)
+}
+
+/// The part of RFC 8414 authorization server metadata `register_client` reads.
+#[derive(Deserialize)]
+struct ServerMetadata {
+    registration_endpoint: Url,
+}
+
+/// An RFC 7591 registration request for a public client.
+#[derive(Serialize)]
+struct Registration<'a> {
+    client_name: &'a str,
+    redirect_uris: [&'a str; 1],
+    grant_types: [&'a str; 2],
+    token_endpoint_auth_method: &'a str,
+    response_types: [&'a str; 1],
+    scope: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Registered {
+    client_id: String,
 }
 
 /// Reads and writes one user's `mcp_servers` rows. Weak, since the user owns the registry.

@@ -6,12 +6,12 @@ use crate::{
         internal,
         mcp::{
             FASTMAIL, FastmailAccount, MAX_FASTMAIL_ACCOUNTS, check_redirect, fastmail_name,
-            identity_address, is_fastmail, pick_account, preset,
+            identity_address, is_fastmail, pick_account, preset, register_client,
         },
     },
     protocol::ApiError,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -133,9 +133,11 @@ impl User {
         } else {
             accounts[0].name.clone()
         };
-        let config = preset(&name).ok_or(ApiError::Internal {})?;
+        let mut config = preset(&name).ok_or(ApiError::Internal {})?;
         let registry = self.mcp_registry().await;
         let started = async {
+            let url = config.url.as_deref().context("the preset has no URL")?;
+            config.client_id = Some(register_client(url, redirect_uri).await?);
             registry.add(config).await?;
             registry.start_auth(&name, redirect_uri).await
         };

@@ -4,10 +4,10 @@ import type { ReactNode } from "react";
 import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
-import { hostOf, type App, type AppAccount, type McpServer } from "./apps.ts";
+import { hostOf, type App, type AppAccount, type ConnectError, type McpServer } from "./apps.ts";
 
 interface Props {
-  apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null;
+  apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null; connectError: ConnectError | null;
   servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
   connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
@@ -21,9 +21,9 @@ function Waiting({ cancel }: { cancel: () => void }) { return <><span className=
 function openOnKey(event: KeyboardEvent<HTMLElement>, action: () => void) { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); action(); } }
 function AppRow({ app, p }: { app: App; p: Props }) {
   const accounts = p.accounts[app.slug], accountLine = accounts?.length ? accounts.map(a => a.address ?? `${app.name} account`).join(", ") : null;
-  const open = () => p.openApp(app.slug);
+  const open = () => p.openApp(app.slug), failed = p.connecting !== app.slug && p.connectError?.slug === app.slug ? p.connectError.message : null;
   return <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
-    <Logo app={app} /><span className="tt"><b>{app.name}</b><small>{app.connected && accountLine || app.description}</small></span>
+    <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
     {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <><span className="dtag">Connected</span><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
   </div>;
 }
