@@ -56,6 +56,10 @@ impl App {
             );
         }
 
+        if let Some(handed) = &message.handed {
+            let _ = writeln!(ctx, "{handed}");
+        }
+
         for line in voice_lines(message.voice.is_some(), message.spoken, mac) {
             let _ = writeln!(ctx, "{line}");
         }

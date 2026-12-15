@@ -108,6 +108,9 @@ pub struct Message {
     pub platform: Option<Platform>,
     /// What the app draws under a reply, so the run gets those tools.
     pub draws: Draws,
+    /// What live mode's planner already did on the Mac before it handed
+    /// the message to the full assistant.
+    pub handed: Option<String>,
 }
 
 impl Message {

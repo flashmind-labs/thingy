@@ -1,0 +1,226 @@
+use super::*;
+
+fn line(text: &str) -> Line {
+    text.parse()
+        .unwrap_or_else(|e| panic!("{text:?} should parse: {e}"))
+}
+
+fn said(pieces: &[Piece]) -> String {
+    pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Said(words) => Some(words.as_str()),
+            Piece::Line { .. } => None,
+        })
+        .collect()
+}
+
+fn lines(pieces: &[Piece]) -> Vec<Line> {
+    pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Line { line: Ok(line), .. } => Some(line.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn clicks_by_number_or_name() {
+    assert_eq!(
+        line("click #12"),
+        Line::Click {
+            at: Spot::Element(12),
+            button: MouseButton::Left,
+            count: 1
+        }
+    );
+    assert_eq!(
+        line("click \"Save\" right"),
+        Line::Click {
+            at: Spot::Named("Save".into()),
+            button: MouseButton::Right,
+            count: 1
+        }
+    );
+    assert_eq!(
+        line("double #3"),
+        Line::Click {
+            at: Spot::Element(3),
+            button: MouseButton::Left,
+            count: 2
+        }
+    );
+    assert!("click".parse::<Line>().is_err());
+    assert!("click #4 sideways".parse::<Line>().is_err());
+}
+
+#[test]
+fn reads_what_models_write_around_commands() {
+    let twelve = Line::Click {
+        at: Spot::Element(12),
+        button: MouseButton::Left,
+        count: 1,
+    };
+    assert_eq!(line("- click #12"), twelve);
+    assert_eq!(line("2. click #12"), twelve);
+    assert_eq!(line("`click #12`"), twelve);
+    assert_eq!(line("click(#12)"), twelve);
+    assert_eq!(
+        line("type \u{201c}hello\u{201d}"),
+        Line::Type {
+            into: None,
+            text: "hello".into()
+        }
+    );
+}
+
+#[test]
+fn types_presses_scrolls_and_opens() {
+    assert_eq!(
+        line(r#"type #4 "Lunch at \"Luigi's\"\nTomorrow""#),
+        Line::Type {
+            into: Some(Spot::Element(4)),
+            text: "Lunch at \"Luigi's\"\nTomorrow".into()
+        }
+    );
+    assert_eq!(
+        line("press cmd+shift+t"),
+        Line::Press("cmd+shift+t".parse().unwrap())
+    );
+    assert_eq!(line("press cmd t"), Line::Press("cmd+t".parse().unwrap()));
+    assert!("press hyper+t".parse::<Line>().is_err());
+    assert_eq!(
+        line("scroll down"),
+        Line::Scroll {
+            at: None,
+            dx: 0,
+            dy: 5
+        }
+    );
+    assert_eq!(
+        line("scroll up 3 #7"),
+        Line::Scroll {
+            at: Some(Spot::Element(7)),
+            dx: 0,
+            dy: -3
+        }
+    );
+    assert_eq!(
+        line("scroll down 900"),
+        Line::Scroll {
+            at: None,
+            dx: 0,
+            dy: 50
+        }
+    );
+    assert!("scroll sideways".parse::<Line>().is_err());
+    assert_eq!(line("open \"Safari\""), Line::Open("Safari".into()));
+    assert_eq!(
+        line("open https://example.com/a?b=c"),
+        Line::Open("https://example.com/a?b=c".into())
+    );
+}
+
+#[test]
+fn reads_seeing_talking_and_ending() {
+    assert_eq!(line("look"), Line::Look);
+    assert_eq!(line("find \"Send\""), Line::Find("Send".into()));
+    assert_eq!(line("screenshot"), Line::Screenshot(String::new()));
+    assert_eq!(line("wait 300"), Line::Wait(Duration::from_millis(300)));
+    assert_eq!(line("wait 99999"), Line::Wait(MAX_WAIT));
+    assert_eq!(line("done"), Line::Done(None));
+    assert_eq!(
+        line("done \"Opened it\""),
+        Line::Done(Some("Opened it".into()))
+    );
+    assert_eq!(
+        line("task \"reply to Anna\""),
+        Line::Task("reply to Anna".into())
+    );
+    assert!("dance".parse::<Line>().is_err());
+}
+
+#[test]
+fn seeing_and_opening_end_a_pass() {
+    assert!(line("open Notes").ends_pass());
+    assert!(line("find \"x\"").ends_pass());
+    assert!(!line("click #1").ends_pass());
+}
+
+#[test]
+fn runs_each_line_once_its_newline_arrives() {
+    let mut reader = LineReader::default();
+
+    assert!(lines(&reader.push("click #1")).is_empty());
+    let pieces = reader.push("2\npress ret");
+    assert_eq!(
+        lines(&pieces),
+        vec![Line::Click {
+            at: Spot::Element(12),
+            button: MouseButton::Left,
+            count: 1
+        }]
+    );
+    assert_eq!(
+        lines(&reader.push("urn\n")),
+        vec![Line::Press("return".parse().unwrap())]
+    );
+    // The last line counts without its newline.
+    reader.push("done");
+    assert_eq!(lines(&reader.finish()), vec![Line::Done(None)]);
+}
+
+#[test]
+fn streams_the_words_of_a_say_line_as_they_come() {
+    let mut reader = LineReader::default();
+
+    assert_eq!(said(&reader.push("sa")), "");
+    assert_eq!(said(&reader.push("y \"Open")), "Open");
+    assert_eq!(said(&reader.push("ing Saf")), "ing Saf");
+    // Half an escape waits for the rest.
+    assert_eq!(said(&reader.push("ari \\")), "ari ");
+    assert_eq!(said(&reader.push("\"now\\\"\"\n")), "\"now\"");
+    // A second line of words starts with a space, and is no command.
+    let pieces = reader.push("say \"Done.\"\n");
+    assert_eq!(said(&pieces), " Done.");
+    assert!(lines(&pieces).is_empty());
+}
+
+#[test]
+fn streams_prose_and_skips_fences() {
+    let mut reader = LineReader::default();
+    let mut all = Vec::new();
+
+    for delta in [
+        "```\n",
+        "Sure",
+        ", it is ",
+        "3 pm.\n",
+        "```\n",
+        "click #2\n",
+    ] {
+        all.extend(reader.push(delta));
+    }
+
+    assert_eq!(said(&all), "Sure, it is 3 pm.");
+    assert_eq!(
+        lines(&all),
+        vec![Line::Click {
+            at: Spot::Element(2),
+            button: MouseButton::Left,
+            count: 1
+        }]
+    );
+}
+
+#[test]
+fn a_bad_command_line_says_why() {
+    let mut reader = LineReader::default();
+    let pieces = reader.push("click nowhere\n");
+
+    match pieces.as_slice() {
+        [Piece::Line { raw, line: Err(_) }] => assert_eq!(raw, "click nowhere"),
+        other => panic!("expected one rejected line, got {other:?}"),
+    }
+}

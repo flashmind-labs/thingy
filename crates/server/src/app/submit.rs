@@ -82,7 +82,7 @@ impl App {
                     log::warn!("unable to save the prompt: {error:#}; run_id={}", run.id);
                 }
 
-                let turn = app.execute(&user, &run, &message, &live);
+                let turn = app.respond(&user, &run, message, &live);
 
                 if let Err(error) = turn.await {
                     log::error!("run failed: {error}; run_id={}", run.id);

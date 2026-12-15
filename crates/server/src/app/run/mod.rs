@@ -1,5 +1,6 @@
 //! Runs one turn of the agent and saves it.
 
+mod plan;
 mod turn;
 
 use crate::apps::permissions;

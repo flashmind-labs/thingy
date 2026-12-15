@@ -1,0 +1,331 @@
+//! Live mode's fast path: a spoken request from the Mac goes to the planner
+//! (`agent::planner`), which drives the Mac line by line. A request that is
+//! not about the screen, or a job too big for it, goes on to the full
+//! assistant turn in `turn`.
+
+use super::{
+    super::{
+        App, Message, TurnKind,
+        desktop::{self, MacSession},
+    },
+    STOPPED, languages_line,
+};
+use crate::{
+    account::user::User,
+    agent::live::LiveRun,
+    agent::planner::{self, Ask, Brain, End, Show, Started, Step},
+    agent::steps::{self, TurnsByTime},
+    protocol::{DeviceKind, Run, RunEvent},
+    store::{FinishedTurn, PicturesOf, RunStatus, TurnRecord},
+};
+use anyhow::Result;
+use chrono::Utc;
+use flashmind::{
+    core::{Conversation, ConversationEntry},
+    types::ToolCall,
+};
+use iroh::endpoint::Connection;
+use std::{collections::HashSet, sync::Arc, time::SystemTime};
+use uuid::Uuid;
+
+/// Chat lines the planner reads before the request.
+const EARLIER_LINES: usize = 6;
+/// How much of each it reads.
+const EARLIER_CHARS: usize = 300;
+
+impl App {
+    /// Runs a turn: through the planner when it takes it, else the full assistant.
+    pub(in crate::app) async fn respond(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        run: &Run,
+        mut message: Message,
+        live: &LiveRun,
+    ) -> Result<()> {
+        if let Some(connection) = self.planner_mac(user, &message) {
+            match self
+                .plan_turn(user, run, &message, live, connection)
+                .await?
+            {
+                Planned::Saved => return Ok(()),
+                Planned::Handed(note) => message.handed = note,
+            }
+        }
+
+        self.execute(user, run, &message, live).await
+    }
+
+    /// The Mac a turn's planner drives, when it takes this message: said
+    /// aloud on a linked Mac, with nothing attached, and not an answer.
+    fn planner_mac(&self, user: &User, message: &Message) -> Option<Connection> {
+        let takes = self.voice.config().planner
+            && message.is_spoken()
+            && message.voice.is_none()
+            && message.origin == (DeviceKind::Desktop {})
+            && message.images.is_empty()
+            && message.files.is_empty();
+        takes.then(|| self.desktop_of(user.id())).flatten()
+    }
+
+    async fn plan_turn(
+        &self,
+        user: &Arc<User>,
+        run: &Run,
+        message: &Message,
+        live: &LiveRun,
+        connection: Connection,
+    ) -> Result<Planned> {
+        let chat = Uuid::parse_str(&run.session_id)?;
+        let mut conversation = user
+            .context(chat)
+            .await?
+            .map_or_else(Conversation::new, |context| context.conversation);
+        let earlier = earlier(&conversation);
+        let languages = match user.spoken_languages().await {
+            Ok(languages) => languages.map(|languages| languages_line(&languages)),
+            Err(error) => {
+                log::warn!("unable to read the user's languages: {error}; user={user}");
+                None
+            }
+        };
+        let model = self.model_for(TurnKind::Voice);
+        let brain = Brain {
+            provider: self.provider.as_ref(),
+            model: model.clone(),
+            reasoning: self.thinking_for(TurnKind::Voice),
+            user: user.id().to_owned(),
+            routing: self.models.routing(&model).cloned(),
+        };
+        let sees_images = self.provider.capabilities(&model).await.images;
+        let describer = self.describer(user, &model, sees_images);
+        // Using the Mac asks no one: the user is right there, talking to it.
+        let session = MacSession::new(connection, desktop::goal(&message.message, &conversation));
+        session.allow();
+        let ask = Ask {
+            message: &message.message,
+            earlier: &earlier,
+            languages: languages.as_deref(),
+        };
+        let turn_started = Utc::now();
+        let outcome = planner::plan(
+            &brain,
+            &session,
+            describer.as_ref(),
+            &LiveShow(live),
+            &ask,
+            &live.cancel,
+        )
+        .await;
+        session.end().await;
+        log::info!(
+            "planner turn: {:?}, {} steps; run_id={}",
+            outcome.end,
+            outcome.steps.len(),
+            run.id
+        );
+
+        let nothing_done = outcome.steps.is_empty() && outcome.said.trim().is_empty();
+        let (status, closing) = match &outcome.end {
+            End::Task(_) => return Ok(Planned::Handed(handed_note(&outcome.steps))),
+            // The model or the screen failed before anything happened: the full turn tries.
+            End::Failed(_) if nothing_done => return Ok(Planned::Handed(None)),
+            End::Done => (RunStatus::Completed, None),
+            End::MacStopped => (
+                RunStatus::Completed,
+                Some("You pressed Stop on the Mac, so Thingy stopped.".to_owned()),
+            ),
+            End::Cancelled => (self.stopped(), Some(STOPPED.to_owned())),
+            End::Failed(_) => (
+                RunStatus::Failed,
+                Some("Thingy could not finish this.".to_owned()),
+            ),
+        };
+
+        if let Some(closing) = &closing {
+            let delta = if outcome.said.is_empty() {
+                closing.clone()
+            } else {
+                format!(" {closing}")
+            };
+            live.push(RunEvent::TextDelta { delta });
+        }
+
+        conversation.add(ConversationEntry::user(message.message.clone()));
+        let failed = add_steps(&mut conversation, &outcome.steps);
+        let reply = match closing {
+            Some(closing) if outcome.said.trim().is_empty() => closing,
+            Some(closing) => format!("{}\n\n{closing}", outcome.said.trim()),
+            None if outcome.said.trim().is_empty() => "Done.".to_owned(),
+            None => outcome.said.trim().to_owned(),
+        };
+        conversation.add(ConversationEntry::assistant(reply));
+
+        let calls = steps::CallNotes {
+            failed,
+            descriptions: live.tool_descriptions(),
+        };
+        let mut turns = TurnsByTime::new();
+
+        if let Some(asked) = conversation
+            .entries()
+            .iter()
+            .find(|entry| entry.timestamp >= turn_started && entry.is_user())
+        {
+            turns.insert(
+                asked.timestamp.timestamp_millis(),
+                TurnRecord {
+                    model: model.to_string(),
+                    ..TurnRecord::default()
+                },
+            );
+        }
+
+        let saved = steps::steps(conversation.entries(), Some(turn_started), &calls, &turns);
+        let turn = FinishedTurn {
+            context: &conversation,
+            prompt_tokens: None,
+            steps: &saved.steps,
+            stands_alone: false,
+            carried: TurnRecord::default(),
+            thoughts: &saved.thoughts,
+        };
+        let finished = user.finish(run, Some(turn), status).await?;
+
+        if let Some(opened) = finished.and_then(|saved| saved.opened) {
+            let of = PicturesOf {
+                chat,
+                message: opened,
+            };
+
+            match user.mark_spoken(of).await {
+                Ok(()) => user.changed(&run.session_id),
+                Err(error) => log::warn!(
+                    "unable to mark the turn spoken: {error:#}; run_id={}",
+                    run.id
+                ),
+            }
+        }
+
+        live.push(RunEvent::RunFinished {
+            status: status.as_ref().to_owned(),
+            updated_at: finished.map(|saved| SystemTime::from(saved.updated_at)),
+        });
+        Ok(Planned::Saved)
+    }
+}
+
+/// What became of a message the planner took.
+enum Planned {
+    /// Its turn is saved and finished.
+    Saved,
+    /// It goes on to the full assistant, with what was already done on the Mac.
+    Handed(Option<String>),
+}
+
+/// Shows the planner's work on the run's feed, as an assistant turn would.
+struct LiveShow<'a>(&'a LiveRun);
+
+impl Show for LiveShow<'_> {
+    fn said(&self, words: &str) {
+        self.0.push(RunEvent::TextDelta {
+            delta: words.to_owned(),
+        });
+    }
+
+    fn started(&self, step: &Started) {
+        self.0.push(RunEvent::ToolStarted {
+            name: Into::<&'static str>::into(step.tool).to_owned(),
+            call_id: step.id.clone(),
+            description: format!("On the Mac: {}", step.description),
+        });
+    }
+
+    fn ended(&self, step: &Step) {
+        self.0.push(RunEvent::ToolResult {
+            name: Into::<&'static str>::into(step.tool).to_owned(),
+            call_id: step.id.clone(),
+            output: step.output.clone(),
+            success: step.success,
+        });
+    }
+}
+
+/// Adds the steps as the Mac tools' calls and results, so the chat shows
+/// them and later turns read them. Returns the calls that failed.
+fn add_steps(conversation: &mut Conversation, steps: &[Step]) -> HashSet<String> {
+    if steps.is_empty() {
+        return HashSet::new();
+    }
+
+    let calls = steps
+        .iter()
+        .map(|step| ToolCall {
+            id: step.id.clone(),
+            name: Into::<&'static str>::into(step.tool).to_owned(),
+            arguments: step.args.clone(),
+        })
+        .collect();
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "", calls, None,
+    ));
+
+    for step in steps {
+        conversation.add(ConversationEntry::tool(&step.id, &step.output));
+    }
+
+    steps
+        .iter()
+        .filter(|step| !step.success)
+        .map(|step| step.id.clone())
+        .collect()
+}
+
+/// What the full assistant is told the planner already did.
+fn handed_note(steps: &[Step]) -> Option<String> {
+    if steps.is_empty() {
+        return None;
+    }
+
+    let done: Vec<String> = steps
+        .iter()
+        .map(|step| {
+            let tool: &'static str = step.tool.into();
+            let outcome = if step.success { "done" } else { "failed" };
+            format!("{tool} {} ({outcome})", step.args)
+        })
+        .collect();
+    Some(format!(
+        "Live mode already did this on the user's Mac for this request: {}.",
+        done.join("; ")
+    ))
+}
+
+/// The chat's last few lines, oldest first, cut short.
+fn earlier(conversation: &Conversation) -> Vec<String> {
+    let mut lines: Vec<String> = conversation
+        .entries()
+        .iter()
+        .rev()
+        .filter(|entry| entry.is_user() || entry.is_assistant())
+        .filter(|entry| !entry.content().trim().is_empty())
+        .take(EARLIER_LINES)
+        .map(|entry| {
+            let who = if entry.is_user() { "User" } else { "Thingy" };
+            let text = entry
+                .content()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "{who}: {}",
+                crate::apps::permissions::shorten(&text, EARLIER_CHARS)
+            )
+        })
+        .collect();
+    lines.reverse();
+    lines
+}
+
+#[cfg(test)]
+#[path = "../../tests/app_run_plan.rs"]
+mod tests;

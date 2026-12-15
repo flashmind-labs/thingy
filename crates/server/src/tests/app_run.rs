@@ -116,6 +116,7 @@ fn message(session_id: Uuid) -> Message {
             sources: true,
             ..Draws::default()
         },
+        handed: None,
     }
 }
 

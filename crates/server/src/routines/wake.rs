@@ -292,6 +292,7 @@ pub async fn wake_with(
         origin: DeviceKind::Phone {},
         platform: None,
         draws: Draws::default(),
+        handed: None,
         voice: None,
         spoken: false,
     };
