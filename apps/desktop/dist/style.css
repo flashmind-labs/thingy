@@ -570,6 +570,9 @@ button.dachip:hover { border-color: var(--border-hi) }
 .ddock .cap .prev { display: block; font-size: 12.5px; line-height: 18px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .ddock .cap .ph { color: var(--dim) }
 .ddock .cap .pt { color: var(--dim) }
+.ddock .cap .lyou, .ddock .cap .lthingy { display: block }
+.ddock .cap .said { color: var(--muted) }
+.ddock .cap .lthingy .step { margin-top: 2px }
 .ddock .stepw { display: flex; margin-top: 2px }
 .ddock .step { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted) }
 .ddock .dleave { flex: none; align-self: flex-start; width: 28px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); color: var(--muted); display: grid; place-items: center; padding: 0 }

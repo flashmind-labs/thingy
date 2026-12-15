@@ -45,6 +45,8 @@ const CORNER_EVENT: &str = "avatar-corner";
 const TUCKED_EVENT: &str = "avatar-tucked";
 /// What the page hears when the bar opens or hides.
 const BAR_EVENT: &str = "avatar-bar";
+/// What the page hears when the live panel opens or hides.
+const PANEL_EVENT: &str = "avatar-panel";
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
@@ -213,6 +215,8 @@ pub struct AvatarState {
     pub tucked: bool,
     /// The bar is up, and shows live mode and its cards itself.
     pub bar: bool,
+    /// The live panel is up, and shows what is said and the reply.
+    pub panel: bool,
     pub corner: Corner,
     /// What the assistant is doing on the Mac, if it is at work.
     pub goal: Option<String>,
@@ -223,6 +227,7 @@ pub fn state<R: Runtime>(app: &AppHandle<R>, goal: Option<String>) -> AvatarStat
     AvatarState {
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
+        panel: super::panel::is_open(app),
         corner: app
             .try_state::<Avatar>()
             .map(|a| a.place().corner)
@@ -387,6 +392,16 @@ pub fn bar_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
     }
 }
 
+/// The live panel opened or hid: while it is up it shows what is said and
+/// the reply, and the avatar only the robot and its cards.
+pub fn panel_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
+    if app.get_webview_window(LABEL).is_some()
+        && let Err(e) = app.emit_to(LABEL, PANEL_EVENT, open)
+    {
+        log::debug!("telling the avatar about the live panel: {e}");
+    }
+}
+
 /// Show the assistant on screen was turned on or off. Off, the avatar
 /// stays while it is needed: live mode or a notice card is in it.
 pub fn set_shown<R: Runtime>(app: &AppHandle<R>, shown: bool, needed: bool) {
@@ -474,10 +489,10 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     Ok(avatar)
 }
 
-/// Lets the avatar show on every Space and over full-screen apps, above
-/// ordinary floating windows.
+/// Lets the avatar, or the live panel, show on every Space and over
+/// full-screen apps, above ordinary floating windows.
 #[cfg(target_os = "macos")]
-fn over_full_screen<R: Runtime>(avatar: &WebviewWindow<R>) {
+pub(super) fn over_full_screen<R: Runtime>(avatar: &WebviewWindow<R>) {
     use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
 
     let window = avatar.clone();
@@ -504,7 +519,7 @@ fn over_full_screen<R: Runtime>(avatar: &WebviewWindow<R>) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn over_full_screen<R: Runtime>(_: &WebviewWindow<R>) {}
+pub(super) fn over_full_screen<R: Runtime>(_: &WebviewWindow<R>) {}
 
 /// Puts the window, `size` big, with the robot at its spot: the one the user
 /// left it at, or the bottom right corner of the main screen.

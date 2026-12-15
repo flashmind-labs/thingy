@@ -1,7 +1,11 @@
 //! The bar's window: showing it on the screen under the mouse, sizing it to
 //! the page, and handing focus back when it hides.
 
-use crate::{error::Result, thingy::Service, voice::avatar};
+use crate::{
+    error::Result,
+    thingy::Service,
+    voice::{avatar, panel},
+};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -36,6 +40,8 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
     }
 
     avatar::bar_shown(app, true);
+    // The bar shows live mode itself.
+    panel::hide(app);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
@@ -91,10 +97,10 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
 fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     let focused = window(app).is_some_and(|bar| bar.is_focused().unwrap_or(false));
     hide(app);
-    let others = app
-        .webview_windows()
-        .into_values()
-        .any(|w| ![LABEL, avatar::LABEL].contains(&w.label()) && w.is_visible().unwrap_or(false));
+    let others = app.webview_windows().into_values().any(|w| {
+        ![LABEL, avatar::LABEL, panel::LABEL].contains(&w.label())
+            && w.is_visible().unwrap_or(false)
+    });
     if focused && !others {
         give_back_focus(app);
     }
@@ -111,20 +117,30 @@ fn give_back_focus<R: Runtime>(app: &AppHandle<R>) {
 fn give_back_focus<R: Runtime>(_: &AppHandle<R>) {}
 
 fn place<R: Runtime>(app: &AppHandle<R>, bar: &WebviewWindow<R>) -> tauri::Result<()> {
+    place_at_top(app, bar, WIDTH)
+}
+
+/// Puts `window`, `width` logical pixels wide, where the bar opens: centred
+/// on the screen under the mouse, near its top.
+pub(crate) fn place_at_top<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &WebviewWindow<R>,
+    width: f64,
+) -> tauri::Result<()> {
     let cursor = app.cursor_position()?;
     let monitor = match app.monitor_from_point(cursor.x, cursor.y)? {
         Some(monitor) => monitor,
-        None => match bar.primary_monitor()? {
+        None => match window.primary_monitor()? {
             Some(monitor) => monitor,
             None => return Ok(()),
         },
     };
     let area = monitor.work_area();
     let scale = monitor.scale_factor();
-    let width = WIDTH * scale;
+    let width = width * scale;
     let x = f64::from(area.position.x) + (f64::from(area.size.width) - width) / 2.0;
     let y = f64::from(area.position.y) + f64::from(area.size.height) * TOP;
-    bar.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+    window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
 }
 
 /// Sets the bar's height to fit the page, within the screen.

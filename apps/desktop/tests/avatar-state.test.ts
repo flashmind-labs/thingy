@@ -47,10 +47,10 @@ test("the Mac asks to be used for the goal, other apps ask their action", () => 
   assert.equal(mail.fields.length, 1);
 });
 
-const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, tucked: false, bar: false, asking: false, ...over });
+const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, tucked: false, bar: false, panel: false, asking: false, ...over });
 
 test("at rest the robot idles with nothing beside it", () => {
-  assert.deepEqual(face(scene({})), { mood: "idle", chip: null, shape: "robot", cards: true });
+  assert.deepEqual(face(scene({})), { mood: "idle", chip: null, shape: "robot", cards: true, say: true });
 });
 
 test("the robot listens while the user talks, and waits between holds of push to talk", () => {
@@ -60,9 +60,9 @@ test("the robot listens while the user talks, and waits between holds of push to
 });
 
 test("working, its chip says the step, or that it thinks or waits", () => {
-  assert.deepEqual(face(scene({ view: view({ phase: "thinking", step: "Filing 3 emails in Mail" }) })), { mood: "working", chip: "Filing 3 emails in Mail", shape: "robot", cards: true });
+  assert.deepEqual(face(scene({ view: view({ phase: "thinking", step: "Filing 3 emails in Mail" }) })), { mood: "working", chip: "Filing 3 emails in Mail", shape: "robot", cards: true, say: true });
   assert.equal(face(scene({ view: view({ phase: "thinking" }) })).chip, "Thinking");
-  assert.deepEqual(face(scene({ view: view({ phase: "waiting" }) })), { mood: "working", chip: "Waiting for you", shape: "robot", cards: true });
+  assert.deepEqual(face(scene({ view: view({ phase: "waiting" }) })), { mood: "working", chip: "Waiting for you", shape: "robot", cards: true, say: true });
   // An early turn at work while the user still talks.
   assert.equal(face(scene({ view: view({ phase: "listening", step: "Looking at the Mac" }) })).chip, "Looking at the Mac");
   const long = face(scene({ view: view({ phase: "thinking", step: "step ".repeat(30) }) })).chip;
@@ -70,11 +70,11 @@ test("working, its chip says the step, or that it thinks or waits", () => {
 });
 
 test("using the Mac outside live mode, the chip says the goal", () => {
-  assert.deepEqual(face(scene({ goal: "Move the downloads to Archive" })), { mood: "working", chip: "Move the downloads to Archive", shape: "robot", cards: true });
+  assert.deepEqual(face(scene({ goal: "Move the downloads to Archive" })), { mood: "working", chip: "Move the downloads to Archive", shape: "robot", cards: true, say: true });
 });
 
 test("speaking, the mouth follows Thingy's voice and the reply shows in the caption, not the chip", () => {
-  assert.deepEqual(face(scene({ view: view({ phase: "speaking", line: "Done.", speaking: true }) })), { mood: "speaking", chip: null, shape: "robot", cards: true });
+  assert.deepEqual(face(scene({ view: view({ phase: "speaking", line: "Done.", speaking: true }) })), { mood: "speaking", chip: null, shape: "robot", cards: true, say: true });
   assert.equal(face(scene({ view: view({ phase: "thinking", speaking: true }) })).mood, "speaking");
 });
 
@@ -86,7 +86,12 @@ test("tucked away it is a tab until live mode, work or a card needs it", () => {
 });
 
 test("with the bar up the robot keeps its face but the bar shows the chip and cards", () => {
-  assert.deepEqual(face(scene({ bar: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: false });
+  assert.deepEqual(face(scene({ bar: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: false, say: false });
+});
+
+test("with the live panel up the robot keeps its face and cards, and the panel shows the words and the step", () => {
+  assert.deepEqual(face(scene({ panel: true, view: view({ phase: "thinking", step: "Reading mail" }) })), { mood: "working", chip: null, shape: "robot", cards: true, say: false });
+  assert.equal(face(scene({ panel: true, view: view({ phase: "speaking", line: "Done.", speaking: true }) })).mood, "speaking");
 });
 
 test("the corner and the work goal come from native events", () => {

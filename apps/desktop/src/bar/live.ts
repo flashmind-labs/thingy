@@ -16,6 +16,7 @@ import { ICON } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import type { Turn } from "../chat/transcript.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
+import { panelLines, readPanelView, type PanelLines } from "../live-panel/panel-state.ts";
 
 // ---------- Live voice ----------
 
@@ -107,15 +108,9 @@ export function liveParts(v: LiveView) {
     : { listen: [v.hold_only && !holding ? "Push to talk" : "Listening", "on"], think: ["Thinking", ""], speak: ["Speaking", "sp"] }[mode];
   // Holding Option lights the orb at once, before any words come.
   const orb = waiting ? "idle" : holding ? "hold" : mode === "listen" ? (v.words ? "" : "idle") : mode;
-  const step = v.step ? `<span class="stepw"><span class="step"><span class="dspin"></span>${esc(v.step)}</span></span>` : "";
-  const prev = (t: string | null | undefined) => t ? `<span class="prev">${esc(t)}</span>` : "";
-  const idle = v.hold_only && !holding && !v.finishing ? "Hold Option to reply" : "Start talking…";
-  // Words still being heard show muted after the settled ones, until they settle.
-  const said = v.words || v.partial ? `${esc(v.words)}${v.partial ? `<span class="pt">${esc(v.partial)}</span>` : ""}` : `<span class="ph">${idle}</span>`;
-  const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>'
-    : mode === "listen" ? `${prev(v.line)}${said}`
-    : mode === "think" ? (v.step ? `${prev(LV.sent)}${step}` : prev(LV.sent))
-    : `${prev(v.prev ?? (v.phase === "thinking" ? LV.sent : ""))}${esc(v.line ?? "")}${v.phase === "thinking" ? step : ""}`;
+  // What the user says and Thingy's reply, both at once, as the panel at the top of the screen shows them.
+  const shown = readPanelView(v);
+  const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>' : shown ? dockLines(panelLines(shown, LV.sent)) : "";
   const hint = note ? "Tap Option to stop"
     : waiting ? "Thingy goes on once you answer"
     : v.finishing ? "Sending…"
@@ -138,6 +133,19 @@ export function liveParts(v: LiveView) {
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
   const label = mode === "speak" ? "Stop Thingy speaking" : mode === "think" ? "Skip the spoken answer" : "Leave live mode";
   return { mode, word, orb, cap, hint, keys, replying, label, title: v.title ? esc(v.title) : "" };
+}
+/// The dock's two lines as markup: the user's, then Thingy's.
+function dockLines({ you, thingy }: PanelLines) {
+  const user = you.kind === "hint" ? `<span class="ph">${esc(you.text)}</span>`
+    : you.kind === "hearing" ? `${esc(you.words)}${you.partial ? `<span class="pt">${esc(you.partial)}</span>` : ""}`
+    : you.kind === "said" ? `<span class="said">${esc(you.text)}</span>`
+    : "";
+  const step = (text: string) => `<span class="step"><span class="dspin"></span>${esc(text)}</span>`;
+  const reply = thingy.kind === "reply" ? esc(thingy.text)
+    : thingy.kind === "step" ? step(thingy.text)
+    : thingy.kind === "thinking" ? step("Thinking")
+    : "";
+  return `${user ? `<span class="lyou">${user}</span>` : ""}${reply ? `<span class="lthingy">${reply}</span>` : ""}`;
 }
 /// Draws live mode: the live chat with the dock, built once, then only the
 /// dock changes as Rust sends views.
@@ -309,6 +317,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
       LV.view = null;
       LV.soon = null;
       LV.toast = "";
+      LV.sent = "";
       // The bar, if Rust shows it next, opens on the chat live mode was in.
       if (v.session && !GONE.has(v.session)) S.session = v.session;
       // The chat takes the draft the next time it opens. A second draft for

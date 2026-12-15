@@ -26,6 +26,7 @@ const options = {
     app: "src/bar/app.ts",
     center: "src/center/center.ts",
     avatar: "src/avatar/avatar.ts",
+    "live-panel": "src/live-panel/panel.ts",
     overlay: "src/overlay/overlay.ts",
   },
   outdir: "dist",

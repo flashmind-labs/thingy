@@ -7,7 +7,7 @@ import { asked as askedCard, caption, face, readCorner, readView, readWork, repl
 
 interface Waiting { session: string; approval: Approval; work: boolean }
 interface Notice { id: number; title: string; snippet: string }
-interface Loaded { tucked: boolean; bar: boolean; corner: unknown; goal: string | null }
+interface Loaded { tucked: boolean; bar: boolean; panel: boolean; corner: unknown; goal: string | null }
 type LiveEvent = { kind: "view" } | { kind: "level"; level: number } | { kind: "toast"; text: string } | { kind: "soon"; ms: number | null } | { kind: "sent" | "left" } | ({ kind: "approval" } & Waiting) | { kind: "answered" | "withdrawn"; query_id: string };
 type Decision = "allow" | "always" | "deny" | "session";
 type NoticeAction = "dismiss" | "play" | "open";
@@ -27,6 +27,7 @@ export function Avatar() {
   const [goal, setGoal] = useState<string | null>(null);
   const [tucked, setTucked] = useState(false);
   const [bar, setBar] = useState(false);
+  const [panel, setPanel] = useState(false);
   const [corner, setCorner] = useState<Corner>({ side: "right", edge: "bottom" });
   const [life, resetLife] = useReducer((n: number) => n + 1, 0);
   const [, redrawAsks] = useReducer((n: number) => n + 1, 0);
@@ -40,12 +41,12 @@ export function Avatar() {
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
-  const shown = face({ view: live.current ? view : null, goal, tucked, bar, asking: !!waiting || !!notice });
+  const shown = face({ view: live.current ? view : null, goal, tucked, bar, panel, asking: !!waiting || !!notice });
   const noteText = toast ?? (live.current && view?.finishing ? "Sending…" : live.current && view?.phase === "holding" ? "Let go to send" : "");
   /// The finished reply hidden by its timer or a click.
   const [dismissed, setDismissed] = useState<string | null>(null);
   // The chip already says the step.
-  const said = live.current && view ? caption(view) : null;
+  const said = live.current && view && shown.say ? caption(view) : null;
   const line = said?.kind === "step" || (said?.kind === "reply" && said.text === dismissed) ? null : said;
   const finished = line?.kind === "reply" && !!view && replyDone(view) ? line.text : null;
 
@@ -100,6 +101,7 @@ export function Avatar() {
     register(listen<unknown>("avatar-corner", ({ payload }) => setCorner(readCorner(payload))));
     register(listen<boolean>("avatar-tucked", ({ payload }) => setTucked(payload === true)));
     register(listen<boolean>("avatar-bar", ({ payload }) => setBar(payload === true)));
+    register(listen<boolean>("avatar-panel", ({ payload }) => setPanel(payload === true)));
     register(listen<unknown>("desktop-work", ({ payload }) => setGoal(was => readWork(payload, was))));
     register(listen<LiveEvent>("live", ({ payload: event }) => {
       if (event.kind === "view") {
@@ -125,7 +127,7 @@ export function Avatar() {
     }));
     void invoke<Loaded | null>("avatar_state").then(state => {
       if (closed || !state) return;
-      setTucked(state.tucked); setBar(state.bar); setCorner(readCorner(state.corner)); setGoal(state.goal);
+      setTucked(state.tucked); setBar(state.bar); setPanel(state.panel === true); setCorner(readCorner(state.corner)); setGoal(state.goal);
     }).catch(ignore);
     void invoke<Waiting[]>("live_approval").then(items => { if (!closed) for (const item of items ?? []) ask(item); }).catch(ignore);
     void invoke<Notice | null>("notice_card").then(item => { if (!closed && item && !currentNotice.current) { currentNotice.current = item; setNotice(item); } }).catch(ignore);
@@ -168,7 +170,7 @@ export function Avatar() {
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
   return <div ref={root} className={`av ${corner.side} ${corner.edge}`}>
     {shown.cards && <div className="astack">
-      <div className={`otoast${toast !== null && /could not|not available|busy|failed/i.test(toast) ? " bad" : ""}`} id="toast" role="status" hidden={!noteText}>{noteText}</div>
+      <div className={`otoast${toast !== null && /could not|not available|busy|failed/i.test(toast) ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
       <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>
         {line && <span className="otext">{line.text}</span>}
       </div>

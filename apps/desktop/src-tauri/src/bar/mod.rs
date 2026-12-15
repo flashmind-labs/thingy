@@ -8,4 +8,4 @@ pub(crate) mod window;
 pub(crate) mod zoom;
 
 pub(crate) use window::toggle;
-pub(crate) use window::{LABEL, hide, is_focused, is_open, show};
+pub(crate) use window::{LABEL, hide, is_focused, is_open, place_at_top, show};

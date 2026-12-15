@@ -1,5 +1,6 @@
-//! Commands for live mode and the avatar: taps, leaving, the sheet, the
-//! avatar's approval and notice cards, and the avatar itself.
+//! Commands for live mode, the avatar and the live panel: taps, leaving,
+//! the sheet, the avatar's approval and notice cards, and the windows
+//! themselves.
 
 use crate::{
     bar,
@@ -9,7 +10,7 @@ use crate::{
     voice::{
         NoticeCard, Voice, Waiting,
         avatar::{self, AvatarState, Corner},
-        hotkey,
+        hotkey, panel,
     },
 };
 use std::sync::Arc;
@@ -78,6 +79,19 @@ pub fn fit_avatar(
 ) -> Result<Corner> {
     let zoom = thingy.zoom().factor();
     Ok(avatar::fit(&app, width * zoom, height * zoom, tab)?)
+}
+
+/// Fits the live panel's window to `height` of its page, zoomed.
+#[tauri::command]
+pub fn fit_live_panel(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()> {
+    let zoom = thingy.zoom().factor();
+    Ok(panel::fit(&app, height * zoom, zoom)?)
+}
+
+/// The live panel's page loaded: it is sent the live view again.
+#[tauri::command]
+pub fn live_panel_ready(voice: Live<'_>) {
+    voice.redraw();
 }
 
 /// What the avatar's page needs when it loads.
