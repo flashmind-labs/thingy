@@ -38,7 +38,7 @@ fn tools_are_classified_by_app() {
     );
     assert!(call_acts("MCP_MY-NOTES_SEARCH_PAGES", &Value::Null).is_none());
     assert!(lookup("MCP_").is_none());
-    // GitHub's notifications only read; using the Mac's Chrome never asks.
+    // GitHub's notifications only read; using the Mac never asks.
     let (app, acts) = lookup("GITHUB_LIST_NOTIFICATIONS").unwrap();
     assert_eq!((app.as_ref(), acts), ("github", Acts::Never));
     assert_eq!(
@@ -46,7 +46,7 @@ fn tools_are_classified_by_app() {
         Acts::Always
     );
     assert_eq!(lookup("chrome_click").unwrap().1, Acts::Never);
-    assert_eq!(lookup("mac_click").unwrap().1, Acts::Always);
+    assert_eq!(lookup("mac_click").unwrap().1, Acts::Never);
 }
 
 #[test]
@@ -1311,7 +1311,7 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
 fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
     assert!(matches!(
         lookup("mac_click"),
-        Some((ToolApp::Mac, Acts::Always))
+        Some((ToolApp::Mac, Acts::Never))
     ));
     assert!(matches!(
         lookup("MAC_LOOK"),

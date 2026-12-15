@@ -311,7 +311,7 @@ impl App {
             }
         }
 
-        // One session per turn; the first action asks once, unless the rules allow the Mac.
+        // One session per turn; its actions never ask, and read only leaves just the reading ones.
         let mac = match desktop {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);

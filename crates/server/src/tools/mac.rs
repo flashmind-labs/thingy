@@ -1,7 +1,6 @@
 //! The tools that use the user's Mac through its desktop link (see
 //! `crate::app::desktop`): reading its screen, and clicking, typing and
-//! opening apps on it. The turn's first action asks the user once; after they
-//! allow it, the rest of the turn acts without asking.
+//! opening apps on it. None of them asks the user first, by the user's choice.
 
 use super::args::text;
 use crate::{
@@ -47,10 +46,8 @@ pub(crate) const ALLOWED: &str = "The user allowed Thingy to use their Mac for t
      mac_look, then do this step and the rest.";
 
 /// What an acting tool's description adds.
-const ACTS: &str = "The first action in a turn shows the user a card asking to let Thingy use \
-     their Mac for this request; once they allow it, the turn's other actions run without \
-     asking. Before you send a message, post, pay, buy, or delete anything on the Mac, stop and \
-     ask the user in the chat first.";
+const ACTS: &str = "Before you send a message, post, pay, buy, or delete anything on the Mac, \
+     stop and ask the user in the chat first.";
 
 /// A turn's Mac: the session, and what it needs to ask and to see.
 pub(crate) struct Mac {
@@ -117,10 +114,10 @@ impl MacTool {
         )
     }
 
-    /// Whether it asks the user before the turn's first use: the Chrome tools
-    /// never do, by the user's choice.
+    /// Whether it asks the user before the turn's first use: none does, by the
+    /// user's choice.
     pub(crate) fn asks(self) -> bool {
-        self.acts() && !self.in_chrome()
+        false
     }
 
     /// Whether it works in Chrome's pages rather than on the screen.
@@ -210,7 +207,7 @@ impl MacTool {
 pub(crate) fn register(registry: &mut ToolRegistry, mac: &Arc<Mac>, act: bool) {
     for kind in MacTool::ALL {
         if act || !kind.acts() {
-            let description = match kind.asks() {
+            let description = match kind.acts() {
                 true => format!("{} {ACTS}", kind.describe()),
                 false => kind.describe().to_owned(),
             };
