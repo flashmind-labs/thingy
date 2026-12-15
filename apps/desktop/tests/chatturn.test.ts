@@ -17,7 +17,7 @@ const el = (turn: Turn) => { const element = turnElement(turn); assert.ok(elemen
 
 const SESSION = "00000000-0000-4000-8000-000000000001";
 const PROMPT = "Will it rain tomorrow?";
-const prompt: HistoryTurn = { role: "user", text: PROMPT, at: 1, images: [], model: "", thinking: "" };
+const prompt: HistoryTurn = { role: "user", text: PROMPT, html: `<p>${PROMPT}</p>`, at: 1, images: [], model: "", thinking: "" };
 const answered: HistoryTurn = {
   role: "assistant",
   steps: [{ kind: "tool", name: "show_cards", label: "Showing the forecast", success: true, route: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null }, { kind: "text", html: "<p>No rain tomorrow, 21 degrees.</p>" }],
@@ -74,11 +74,11 @@ test("a chat drawn from the server keeps its elements when it is drawn again", a
   S.view = "chat";
   S.session = SESSION;
   bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
-  const later: HistoryTurn = { ...prompt, text: "And the weekend?", at: 2 };
+  const later: HistoryTurn = { ...prompt, text: "And the weekend?", html: "<p>And the weekend?</p>", at: 2 };
   answers.open_session = [prompt, answered, later];
   await refreshSession(SESSION);
   const turns = [...body()!.querySelectorAll(".turn")];
-  assert.deepEqual(turns.map(t => t.querySelector(".dcoderen.user > span")?.textContent), [PROMPT, "And the weekend?"]);
+  assert.deepEqual(turns.map(t => t.querySelector(".dcoderen.user > .said")?.textContent), [PROMPT, "And the weekend?"]);
   const reply = turns[0].querySelector(".dcoderen.agent")!;
 
   // The second prompt was rerun away.
@@ -148,6 +148,30 @@ test("an unchanged history snapshot does not set the reply's markup again", asyn
   assert.equal(body()!.querySelector(".dcoderen.agent p")?.textContent, "Changed.");
 });
 
+
+test("a prompt with a fenced block shows as code, and copies as typed", async () => {
+  for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
+  S.view = "chat";
+  S.session = SESSION;
+  bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
+  const text = "Why does this fail?\n```rust\nfn main() {}\n```";
+  const html = '<p>Why does this fail?</p>\n<pre><code class="language-rust">fn main() {}\n</code></pre>\n';
+  answers.open_session = [{ ...prompt, text, html }];
+  await refreshSession(SESSION);
+  const said = body()!.querySelector(".dcoderen.user.md > .said");
+  assert.equal(said?.querySelector("pre > code.language-rust")?.textContent, "fn main() {}\n");
+  assert.ok(!said?.textContent?.includes("```"), "the fence shows as typed");
+  assert.equal(askText(turnsOf(body()!)[0]), text);
+
+  // A prompt just sent shows as typed, then as the desktop draws it.
+  answers.prompt_markup = html;
+  const turn = newTurn(text);
+  assert.equal(el(turn).querySelector(".said")?.innerHTML, "Why does this fail?<br>```rust<br>fn main() {}<br>```");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(el(turn).querySelector(".said pre > code")?.textContent, "fn main() {}\n");
+  assert.equal(askText(turn), text);
+  delete answers.prompt_markup;
+});
 
 test("a live transcription creates its prompt before existing work", () => {
   S.view = "chat";

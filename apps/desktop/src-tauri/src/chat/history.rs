@@ -49,6 +49,8 @@ const SHOW_CARDS: &str = "show_cards";
 pub enum Turn {
     User {
         text: String,
+        /// `text` as cleaned HTML, drawn as Markdown.
+        html: String,
         /// When it was sent, in milliseconds: the `message` that
         /// `session_files` lists its files by.
         at: i64,
@@ -336,6 +338,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             timestamp,
             auto,
         } => Turn::User {
+            html: markdown::prompt_html(&content),
             text: content,
             at: timestamp,
             images: pictures.take(timestamp),

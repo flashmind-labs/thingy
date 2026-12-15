@@ -31,7 +31,7 @@ export interface ToolStep extends ToolOutput {
 
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
-  | { role: "user"; text: string; at: number; images: ImageRef[]; model: string; thinking: string }
+  | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string }
   | { role: "assistant"; steps: ReplyStep[]; replies: string[]; model: string }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
@@ -216,7 +216,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turn = drawTurn(t.text, t.images);
       turnState(turn).user = true;
       turnState(turn).messageAt = t.at;
-      setView(turn, { at: t.at });
+      setView(turn, t.text && t.html ? { at: t.at, prompt: t.html } : { at: t.at });
     } else if (t.role === "scheduled") {
       // The server started this turn: a small line, not a message the user sent.
       turn = drawTurn("");

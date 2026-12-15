@@ -474,6 +474,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 open.start(message.turn_id, turn);
                 out.push(Turn::User {
                     text: content.clone(),
+                    html: markdown::prompt_html(content),
                     at: message.timestamp,
                     images: images.clone(),
                     model: turn.model.clone(),

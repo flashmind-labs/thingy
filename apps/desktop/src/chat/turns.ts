@@ -16,6 +16,7 @@ import { refreshStatus } from "../bar/views.ts";
 import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send } from "./runs.ts";
+import { invoke } from "../ui/tauri.ts";
 
 /// What a tool sent with its result, shown under the reply.
 export interface ToolOutput {
@@ -29,19 +30,21 @@ export interface ToolOutput {
   chart: Chart | null;
 }
 
-/// A turn for `question` at the end of the open chat.
+/// A turn for `question` at the end of the open chat. Its prompt shows as
+/// typed until the desktop draws its Markdown, as it draws a reply's.
 export function newTurn(question: string, images?: PicRef[], files?: AskFile[]) {
   const owner = body();
   if (!owner) throw new Error("Cannot create a chat turn without a body");
   const turn = makeTurn(owner, question, images, files);
   appendTurn(turn);
+  if (question) void drawPrompt(turn, question);
   return turn;
 }
 
 /// A turn of `owner` for `question`, not yet in its chat.
 export function makeTurn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
   const turn = createTurn(owner, {
-    prompt: question ? linkified(question) : null,
+    prompt: question ? typedHtml(question) : null,
     pictures: images?.length ? images : null,
     files: files?.length ? files : null,
   });
@@ -57,6 +60,15 @@ export function setPrompt(turn: Turn, text: string, html: string) {
 
 /// What the prompt of `turn` says.
 export const askText = (turn: Turn) => turnState(turn).question ?? "";
+
+/// `text` as HTML before its Markdown is drawn: its links and line breaks.
+const typedHtml = (text: string) => linkified(text).replaceAll("\n", "<br>");
+
+/// Shows the prompt of `turn` as Markdown, unless it says something else by then.
+async function drawPrompt(turn: Turn, text: string) {
+  const html: unknown = await invoke("prompt_markup", { text }).catch(() => null);
+  if (typeof html === "string" && html && askText(turn) === text) setView(turn, { prompt: html });
+}
 
 /// The log's kind of call for a Thingy tool, for its row's icon.
 function stepKind(name: string): ToolKind {

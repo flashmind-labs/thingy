@@ -202,3 +202,28 @@ fn bad_latex_shows_as_code() {
     let html = to_html(r"see $\frac{1$ here");
     assert!(!html.contains("<math"), "{html}");
 }
+
+#[test]
+fn a_prompt_keeps_its_line_breaks_and_draws_fences_as_code() {
+    let html =
+        prompt_html("first line\nsecond line\n\n```rust\nfn main() {}\n```\n\nuse `x` and **y**");
+    assert!(html.contains("first line<br>\nsecond line"), "{html}");
+    assert!(
+        html.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre>"),
+        "{html}"
+    );
+    assert!(html.contains("<code>x</code>"), "{html}");
+    assert!(html.contains("<strong>y</strong>"), "{html}");
+    assert!(!html.contains("```"), "{html}");
+}
+
+#[test]
+fn a_prompt_leaves_reply_fences_as_code_and_drops_scripts() {
+    let html = prompt_html(
+        "```product\n{\"title\":\"x\"}\n```\n\n```openui\nroot = Stack([])\n\n<script>alert(1)</script>",
+    );
+    assert!(html.contains("class=\"language-product\""), "{html}");
+    assert!(html.contains("class=\"language-openui\""), "{html}");
+    assert!(!html.contains("openui-streaming"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}

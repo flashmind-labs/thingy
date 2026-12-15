@@ -32,3 +32,16 @@ for (const width of [1280, 390]) {
     }
   });
 }
+
+test("a fenced block in a prompt is monospace, fills the bubble and scrolls sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 900 });
+  const code = `const line = "${"a long line of code ".repeat(20)}";`;
+  await page.setContent(`<div class="dbody"><div class="dcoderlog"><div class="dcoderen user md"><b>You</b><div class="said"><p>Why?<br>Look:</p><pre><code class="language-js">${code}</code></pre><p>Uses <code>line</code></p></div></div></div></div>`);
+  for (const sheet of ["skins.css", "style.css"]) await page.addStyleTag({ content: await readFile(new URL(`../../dist/${sheet}`, import.meta.url), "utf8") });
+  const shape = await page.locator(".said pre").evaluate(pre => {
+    const said = pre.parentElement!, bubble = said.parentElement!, style = getComputedStyle(pre.querySelector("code")!);
+    return { font: style.fontFamily, scrolls: pre.scrollWidth > pre.clientWidth, fills: Math.abs(pre.getBoundingClientRect().width - said.getBoundingClientRect().width) <= 1, fits: bubble.scrollWidth <= bubble.clientWidth + 1, shaded: getComputedStyle(pre).backgroundColor !== getComputedStyle(bubble).backgroundColor };
+  });
+  expect(shape).toEqual({ font: expect.stringMatching(/mono/i), scrolls: true, fills: true, fits: true, shaded: true });
+  expect(await page.locator(".said p").first().evaluate(p => p.querySelectorAll("br").length)).toBe(1);
+});

@@ -172,6 +172,7 @@ pub fn run() {
             chat::files::reveal_file,
             chat::files::save_file,
             chat::files::save_picture,
+            chat::markdown::prompt_markup,
             chat::groups::answer_group_approval,
             desktop::commands::desktop_access,
             desktop::commands::desktop_allow_microphone,

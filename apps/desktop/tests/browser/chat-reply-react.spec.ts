@@ -95,7 +95,7 @@ test("transcript updates keep the React-owned user prompt through later events",
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "promptEvents"))).toBe("function");
   const prompt = page.locator(".dcoderen.user");
   await expect(prompt).toContainText("Original question");
-  await prompt.evaluate(el => { const range = document.createRange(); range.selectNodeContents(el.querySelector("span")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
+  await prompt.evaluate(el => { const range = document.createRange(); range.selectNodeContents(el.querySelector(".said")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
   await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "transcript", text: "Transcribed question" }));
   await expect(prompt).toContainText("Original question");
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Original question");
@@ -113,7 +113,7 @@ test("history refresh keeps a selected user prompt while answers update", async 
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const prompt = page.locator(".dcoderen.user");
   await expect(prompt).toContainText("A selected prompt");
-  await prompt.evaluate(el => { Reflect.set(window, "keptPrompt", el); const range = document.createRange(); range.selectNodeContents(el.querySelector("span")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
+  await prompt.evaluate(el => { Reflect.set(window, "keptPrompt", el); const range = document.createRange(); range.selectNodeContents(el.querySelector(".said")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
   await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>Updated answer</p>" } : step) }]);
   await expect(page.locator(".dcoderen.agent")).toContainText("Updated answer");
   expect(await prompt.evaluate(el => el === Reflect.get(window, "keptPrompt") && window.getSelection()?.toString() === "A selected prompt")).toBe(true);

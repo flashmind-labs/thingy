@@ -72,7 +72,35 @@ const MATH_ATTRIBUTES: &[&str] = &[
 // The only properties pulldown-latex puts in a style attribute.
 const STYLE_PROPERTIES: &[&str] = &["color", "border-color", "margin-left", "height"];
 
+/// What wrote the Markdown, which decides how it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Author {
+    /// A reply: product, OpenUI and Mermaid fences become cards and
+    /// diagrams, and a single newline joins lines as Markdown says.
+    Thingy,
+    /// What the user typed: every fence stays code, and a single newline
+    /// stays a line break, as it was typed.
+    User,
+}
+
+/// A reply as cleaned HTML.
 pub fn to_html(markdown: &str) -> String {
+    render(markdown, Author::Thingy)
+}
+
+/// What the user sent as cleaned HTML, drawn as a reply is but keeping its
+/// line breaks.
+pub fn prompt_html(markdown: &str) -> String {
+    render(markdown, Author::User)
+}
+
+/// The Tauri command for [`prompt_html`], for a prompt the bar has just sent.
+#[tauri::command]
+pub fn prompt_markup(text: String) -> String {
+    prompt_html(&text)
+}
+
+fn render(markdown: &str, author: Author) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -84,6 +112,7 @@ pub fn to_html(markdown: &str) -> String {
         .into_offset_iter()
         .map(|(event, range)| {
             let event = match event {
+                _ if author == Author::User => event,
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
                     if lang.trim() == "mermaid" && !closed(&source[range.clone()]) =>
                 {
@@ -104,10 +133,17 @@ pub fn to_html(markdown: &str) -> String {
             };
             (event, range)
         });
-    let events = product_rows(&source, parsed, &mut rows);
+    let events = match author {
+        Author::Thingy => product_rows(&source, parsed, &mut rows),
+        Author::User => parsed.map(|(event, _)| event).collect(),
+    };
     let events = autolink(TextMergeStream::new(events.into_iter()))
         .into_iter()
         .map(|event| {
+            if author == Author::User && matches!(event, Event::SoftBreak) {
+                return Event::HardBreak;
+            }
+
             let (latex, display, delim) = match &event {
                 Event::InlineMath(latex) => (latex, DisplayMode::Inline, "$"),
                 Event::DisplayMath(latex) => (latex, DisplayMode::Block, "$$"),

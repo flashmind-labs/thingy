@@ -81,7 +81,7 @@ function selecting(node: HTMLElement | null) {
 
 function Prompt({ html }: { html: string }) {
   const box = useRef<HTMLDivElement>(null), shown = useHeld(html, box);
-  return <div className="dcoderen user" ref={box}><b>You</b><span dangerouslySetInnerHTML={{ __html: shown }} /></div>;
+  return <div className="dcoderen user md" ref={box}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} /></div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
