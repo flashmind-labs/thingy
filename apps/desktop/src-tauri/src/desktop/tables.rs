@@ -9,7 +9,7 @@ use std::{collections::VecDeque, fmt};
 use thingy_proto::desktop::TableId;
 
 /// Tables kept, the newest last.
-const KEPT: usize = 32;
+const KEPT: usize = 64;
 /// How far an element's edge may move, in points, and still be the same.
 const MOVE_TOLERANCE: f64 = 1.0;
 

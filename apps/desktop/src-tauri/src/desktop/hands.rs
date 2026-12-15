@@ -2,7 +2,8 @@
 //! screen, keyboard and mouse, or on another system a stand-in that says
 //! it cannot.
 
-use thingy_proto::desktop::{Permission, Permissions, Reply, Request, Tree};
+use std::sync::atomic::AtomicBool;
+use thingy_proto::desktop::{Permission, Permissions, Reply, Request, ScreenUpdate, Tree};
 
 /// A place on screen in global points, from the main display's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -113,6 +114,20 @@ pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
         let _ = max_elements;
         None
     }
+}
+
+/// Watches the screen until `stop` is set or `push` returns false, handing
+/// `push` each screen that differs from the last. Off a Mac it returns at
+/// once. Blocks.
+pub(crate) fn watch(
+    max_elements: u32,
+    stop: &AtomicBool,
+    push: &mut dyn FnMut(ScreenUpdate) -> bool,
+) {
+    #[cfg(target_os = "macos")]
+    super::sight::watch(max_elements, stop, push);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (max_elements, stop, push);
 }
 
 /// Which permissions desktop control needs are granted.

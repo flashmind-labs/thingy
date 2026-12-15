@@ -18,11 +18,15 @@ mod session;
 mod tables;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tree;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) mod watch;
 
 #[cfg(target_os = "macos")]
 mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod sight;
 
 pub(crate) use hands::{pointer, run_here, screen};
 pub(crate) use link::DesktopLink;

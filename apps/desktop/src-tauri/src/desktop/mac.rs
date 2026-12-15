@@ -28,11 +28,12 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
 };
 use objc2_core_graphics::{
-    CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
-    CGEventTapLocation, CGEventType, CGGetDisplaysWithPoint, CGImage, CGMainDisplayID,
-    CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
-    CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
-    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID,
+    CGDataProvider, CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField,
+    CGEventFlags, CGEventTapLocation, CGEventType, CGGetDisplaysWithPoint, CGImage,
+    CGMainDisplayID, CGMouseButton, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
+    CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName,
+    kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber};
 use objc2_screen_capture_kit::{
@@ -562,7 +563,7 @@ fn pixels(points: f64) -> usize {
 }
 
 /// The display the frontmost app's window is on, else the main display.
-fn front_display() -> CGDirectDisplayID {
+pub(super) fn front_display() -> CGDirectDisplayID {
     let main = CGMainDisplayID();
     let Some(center) = front_window_center() else {
         return main;
@@ -593,7 +594,49 @@ fn front_window_center() -> Option<CGPoint> {
 
 /// Display `display_id` as a JPEG of `width` by `height` pixels.
 fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result<Vec<u8>, String> {
-    let (tx, rx) = sync_channel::<Result<Vec<u8>, String>>(1);
+    capture_with(display_id, width, height, is_overlay, jpeg)
+}
+
+/// The front display sampled small, as a luma grid for telling frames apart.
+pub(super) fn frame_grid() -> Result<Vec<u8>, String> {
+    if !CGPreflightScreenCaptureAccess() {
+        return Err("Screen Recording is not allowed.".to_owned());
+    }
+
+    // Thingy's own windows, such as live mode's animated capsule, are not
+    // the screen changing.
+    let (width, height) = super::watch::GRID;
+    capture_with(front_display(), width, height, is_own_window, luma_grid)
+}
+
+fn luma_grid(image: &CGImage) -> Result<Vec<u8>, String> {
+    let image = Some(image);
+
+    if CGImage::bits_per_pixel(image) != 32 {
+        return Err("The frame is not 32 bits a pixel.".to_owned());
+    }
+
+    let data = CGImage::data_provider(image)
+        .and_then(|provider| CGDataProvider::data(Some(&provider)))
+        .ok_or("The frame has no pixels.")?;
+    Ok(super::watch::luma(
+        &data.to_vec(),
+        CGImage::width(image),
+        CGImage::height(image),
+        CGImage::bytes_per_row(image),
+    ))
+}
+
+/// Display `display_id` at `width` by `height` pixels without the windows
+/// `exclude` picks, made into a `T` by `make`.
+fn capture_with<T: Send + 'static>(
+    display_id: CGDirectDisplayID,
+    width: usize,
+    height: usize,
+    exclude: fn(&SCWindow) -> bool,
+    make: fn(&CGImage) -> Result<T, String>,
+) -> Result<T, String> {
+    let (tx, rx) = sync_channel::<Result<T, String>>(1);
     let on_content = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
             let started = (|| {
@@ -614,7 +657,7 @@ fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result
                 // SAFETY: a plain getter on the live content.
                 let overlay = unsafe { content.windows() }
                     .iter()
-                    .filter(|window| is_overlay(window))
+                    .filter(|window| exclude(window))
                     .collect::<Vec<_>>();
                 let overlay = NSArray::from_retained_slice(&overlay);
                 let (filter, config) = unsafe {
@@ -634,7 +677,7 @@ fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result
                     // SAFETY: the image is live, or null with an error, for
                     // the length of the call.
                     let result = match unsafe { image.as_ref() } {
-                        Some(image) => jpeg(image),
+                        Some(image) => make(image),
                         None => Err(error_text(error)),
                     };
                     // The waiter may have given up already; then nobody
@@ -664,6 +707,13 @@ fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&on_content) };
     rx.recv_timeout(CAPTURE_TIMEOUT)
         .map_err(|_| "The screenshot took too long.".to_owned())?
+}
+
+/// Whether `window` is one of Thingy's own.
+fn is_own_window(window: &SCWindow) -> bool {
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    // SAFETY: plain getters on a live window and its live application.
+    unsafe { window.owningApplication() }.is_some_and(|app| unsafe { app.processID() } == own)
 }
 
 /// Whether `window` is one of Thingy's overlay windows.
@@ -700,7 +750,7 @@ fn jpeg(image: &CGImage) -> Result<Vec<u8>, String> {
 }
 
 /// The value of `name` on `element`, when it has one.
-fn attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
+pub(super) fn attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
     // Thingy's own elements are never read here; see `own_pid`.
     if is_own(element) {
         return None;
@@ -721,11 +771,11 @@ fn attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
     Some(unsafe { CFRetained::from_raw(value) })
 }
 
-fn as_element(value: CFRetained<CFType>) -> Option<CFRetained<AXUIElement>> {
+pub(super) fn as_element(value: CFRetained<CFType>) -> Option<CFRetained<AXUIElement>> {
     value.downcast::<AXUIElement>().ok()
 }
 
-fn string_attr(element: &AXUIElement, name: &str) -> Option<String> {
+pub(super) fn string_attr(element: &AXUIElement, name: &str) -> Option<String> {
     let value = attr(element, name)?;
 
     if let Some(text) = value.downcast_ref::<CFString>() {
@@ -739,13 +789,13 @@ fn string_attr(element: &AXUIElement, name: &str) -> Option<String> {
     None
 }
 
-fn bool_attr(element: &AXUIElement, name: &str) -> Option<bool> {
+pub(super) fn bool_attr(element: &AXUIElement, name: &str) -> Option<bool> {
     attr(element, name)?
         .downcast_ref::<CFBoolean>()
         .map(CFBoolean::as_bool)
 }
 
-fn children(element: &AXUIElement, name: &str) -> Vec<CFRetained<AXUIElement>> {
+pub(super) fn children(element: &AXUIElement, name: &str) -> Vec<CFRetained<AXUIElement>> {
     let Some(value) = attr(element, name) else {
         return Vec::new();
     };
@@ -874,7 +924,7 @@ fn seen_now(ax: &AXUIElement) -> Option<Seen> {
 /// The app the assistant works on: the frontmost one, or when that is
 /// Thingy itself, the one whose window is frontmost behind it. Never
 /// Thingy, whose own tree must not be read here.
-fn front_app() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
+pub(super) fn front_app() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
     let front = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| {
@@ -898,6 +948,15 @@ fn front_app() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
 
 /// Reads the app the assistant works on as a new table.
 fn read_screen(max_elements: u32) -> Result<Tree, Box<Reply>> {
+    read_screen_unless(max_elements, None)
+}
+
+/// Reads the app the assistant works on as a new table, unless it lists
+/// the same as `last`, which then comes back as it was, on its table.
+pub(super) fn read_screen_unless(
+    max_elements: u32,
+    last: Option<&Tree>,
+) -> Result<Tree, Box<Reply>> {
     if let Some(no) = trusted() {
         return Err(Box::new(no));
     }
@@ -934,11 +993,22 @@ fn read_screen(max_elements: u32) -> Result<Tree, Box<Reply>> {
     let mut budget = MAX_READ;
     let node = read(root, 0, &mut budget);
     let compact = tree::compact(node, usize::try_from(max_elements).unwrap_or(usize::MAX));
+    let window = title.filter(|t| !t.is_empty());
+
+    if let Some(last) = last
+        && last.table.is_some()
+        && last.app == app_name
+        && last.window == window
+        && last.text == compact.text
+    {
+        return Ok(last.clone());
+    }
+
     let elements = u32::try_from(compact.handles.len()).unwrap_or(u32::MAX);
     let table = lock(&TABLES).add(compact.handles);
     Ok(Tree {
         app: app_name,
-        window: title.filter(|t| !t.is_empty()),
+        window,
         text: compact.text,
         elements,
         truncated: compact.truncated || budget == 0,
@@ -1068,7 +1138,7 @@ fn is_own(element: &AXUIElement) -> bool {
 }
 
 /// The process `element` belongs to.
-fn element_pid(element: &AXUIElement) -> Option<i32> {
+pub(super) fn element_pid(element: &AXUIElement) -> Option<i32> {
     let mut pid: i32 = 0;
     // SAFETY: `pid` is a valid out pointer.
     let error = unsafe { element.pid(NonNull::from(&mut pid)) };
@@ -1096,7 +1166,9 @@ fn type_through_accessibility(text: &str) -> bool {
         return false;
     };
 
-    if is_own(&focused) {
+    // A browser's address bar takes text set this way without treating
+    // it as typed, so Return then opens nothing: it gets real keys.
+    if is_own(&focused) || address_bar(&focused) {
         return false;
     }
 
@@ -1108,6 +1180,21 @@ fn type_through_accessibility(text: &str) -> bool {
     let value = CFString::from_str(text);
     // SAFETY: the element, the name and the value are live CF objects.
     unsafe { focused.set_attribute_value(&name, &value) == AXError::Success }
+}
+
+/// Whether `element` is a browser's address bar.
+fn address_bar(element: &AXUIElement) -> bool {
+    if string_attr(element, "AXRole").as_deref() != Some("AXTextField") {
+        return false;
+    }
+
+    ["AXDescription", "AXTitle", "AXIdentifier"]
+        .into_iter()
+        .filter_map(|name| string_attr(element, name))
+        .any(|text| {
+            let text = text.to_lowercase();
+            text.contains("address") || text.contains("smart search")
+        })
 }
 
 /// Where the pointer is, in points from the main display's top left.

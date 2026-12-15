@@ -59,6 +59,8 @@ pub(crate) struct Desktop {
     sessions: AtomicU64,
     /// Whether `ask_access` asked already in this launch.
     asked: AtomicBool,
+    /// Whether live mode is on, so the screen is pushed as it changes.
+    live: watch::Sender<bool>,
 }
 
 impl Desktop {
@@ -80,7 +82,21 @@ impl Desktop {
             stops: watch::Sender::new(0),
             sessions: AtomicU64::new(0),
             asked: AtomicBool::new(false),
+            live: watch::Sender::new(false),
         })
+    }
+
+    /// Live mode started or ended: while it is on, a linked app pushes the
+    /// screen to its server as it changes.
+    pub(crate) fn set_live(&self, on: bool) {
+        self.live
+            .send_if_modified(|live| std::mem::replace(live, on) != on);
+    }
+
+    /// Follows whether live mode is on.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn live(&self) -> watch::Receiver<bool> {
+        self.live.subscribe()
     }
 
     /// Stop: every session running now ends at its next request.

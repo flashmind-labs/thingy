@@ -234,3 +234,26 @@ fn without_a_page_the_list_keeps_tree_order() {
     let compact = compact(node("AXWindow", Some("w"), 99, buttons), 3);
     assert_eq!(compact.handles, [0, 1, 2]);
 }
+
+#[test]
+fn the_focused_element_reads_as_a_line_with_what_a_field_holds() {
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        focused(
+            "AXTextField",
+            [&None, &some("Address and search bar"), &some("github.com")]
+        ),
+        "text field \"Address and search bar\" = \"github.com\""
+    );
+    assert_eq!(
+        focused(
+            "AXSecureTextField",
+            [&some("Password"), &None, &some("hunter2")]
+        ),
+        "secure text field \"Password\""
+    );
+    assert_eq!(
+        focused("AXButton", [&some("Save"), &None, &None]),
+        "button \"Save\""
+    );
+}

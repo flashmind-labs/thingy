@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use tauri::async_runtime::JoinHandle;
+use tauri::{Manager, async_runtime::JoinHandle};
 use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
@@ -325,6 +325,8 @@ impl Voice {
         }
 
         self.watch_escape();
+        // A voice note only plays; live mode watches the screen for the Mac's turns.
+        self.watch_screen(note.is_none());
 
         if let Some((note, _, notice)) = note {
             if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
@@ -380,6 +382,14 @@ impl Voice {
         self.input(id, Input::End(Leaving::Failed));
     }
 
+    /// While `on`, a linked Mac pushes its screen to the server as it
+    /// changes, so live mode's turns see what each step did.
+    fn watch_screen(&self, on: bool) {
+        if let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() {
+            desktop.set_live(on);
+        }
+    }
+
     pub(super) fn leave(&self, id: u64, draft: Option<String>, why: Leaving) {
         let Some(mut session) = self.state().live.take_if(|s| s.id == id) else {
             return;
@@ -391,6 +401,7 @@ impl Voice {
         }
 
         self.unwatch_escape();
+        self.watch_screen(false);
         // A chat the server does not have yet would open as "not found".
         let chat = session.known_chat().or_else(|| self.open_chat());
 

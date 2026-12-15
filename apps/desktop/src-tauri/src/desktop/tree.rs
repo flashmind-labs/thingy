@@ -304,6 +304,28 @@ pub fn name(role: &str, [title, description, value]: [&Option<String>; 3]) -> Op
         .map(clip)
 }
 
+/// The focused element as a line names it, with the text a field holds,
+/// such as `text field "Address and search bar" = "github.com"`. A
+/// password field's text is never shown.
+pub fn focused(role: &str, [title, description, value]: [&Option<String>; 3]) -> String {
+    let mut line = role_name(role);
+
+    if let Some(name) = name(role, [title, description, value]) {
+        let _ = write!(line, " {name:?}");
+    }
+
+    let holds_text = matches!(
+        role,
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+    );
+
+    if holds_text && let Some(value) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+        let _ = write!(line, " = {:?}", clip(value));
+    }
+
+    line
+}
+
 fn clip(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
 
