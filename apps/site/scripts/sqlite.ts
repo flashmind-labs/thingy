@@ -1,12 +1,19 @@
 // The website's database on SQLite, for the tests and for `npm run dev`.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Db, Statement } from "../src/store.ts";
 
 export function open(path = ":memory:"): Db {
   const database = new DatabaseSync(path);
-  const made = database.prepare("SELECT name FROM sqlite_master WHERE name = 'assistants'").get();
-  if (!made) database.exec(readFileSync(new URL("../migrations/0001_assistants.sql", import.meta.url), "utf8"));
+  database.exec("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)");
+  const folder = new URL("../migrations/", import.meta.url);
+
+  for (const name of readdirSync(folder).filter(file => file.endsWith(".sql")).sort()) {
+    if (database.prepare("SELECT name FROM migrations WHERE name = ?").get(name)) continue;
+
+    database.exec(readFileSync(new URL(name, folder), "utf8"));
+    database.prepare("INSERT INTO migrations (name) VALUES (?)").run(name);
+  }
 
   const statement = (sql: string, values: (string | number | null)[]): Statement => ({
     bind: (...bound) => statement(sql, bound),

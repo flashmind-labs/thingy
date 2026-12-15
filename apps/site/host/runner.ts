@@ -1,7 +1,8 @@
 // The host's runner: asks the website which assistants to start or erase,
 // does it with Docker, and reports back. Each assistant is a Compose project
-// of its own, a thingy-server and a Postgres, with a config that names its
-// owner's app key. The runner only calls out, so the host needs no open port.
+// of its own, a thingy-server and a Postgres; the first app that connects
+// with its address owns it. The runner only calls out, so the host needs no
+// open port.
 //
 //   THINGY_SITE=https://thingy.example.com THINGY_RUNNER_HOME=/srv/thingy \
 //   THINGY_SERVER_IMAGE=thingy-server:1 node host/runner.ts
@@ -19,7 +20,6 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 const ID = /^[0-9a-f]{16}$/;
-const KEY = /^[0-9a-f]{64}$/;
 const POLL_MS = 5_000;
 /// How long a started server has to stay up before it counts as running.
 const SETTLE_MS = 10_000;
@@ -28,7 +28,6 @@ const OWN_KEYS = /^\s*(secret_key|database_url)\s*=|^\s*\[(instance|login)\]/m;
 
 export interface Start {
   id: string;
-  owner: string;
 }
 
 /// What the website hands out, checked before any of it reaches a path or a command.
@@ -38,9 +37,7 @@ export function work(body: unknown): { start: Start[]; remove: string[] } {
   const start: Start[] = [], remove: string[] = [];
 
   for (const item of list(record.start)) {
-    if (typeof item === "object" && item !== null && "id" in item && "owner" in item && typeof item.id === "string" && typeof item.owner === "string" && ID.test(item.id) && KEY.test(item.owner)) {
-      start.push({ id: item.id, owner: item.owner });
-    }
+    if (typeof item === "object" && item !== null && "id" in item && typeof item.id === "string" && ID.test(item.id)) start.push({ id: item.id });
   }
 
   for (const item of list(record.remove)) {
@@ -50,11 +47,12 @@ export function work(body: unknown): { start: Start[]; remove: string[] } {
   return { start, remove };
 }
 
-/// An assistant's config: the template, the key file in its volume, and its owner.
-export function config(template: string, owner: string): string {
+/// An assistant's config: the template, the key file in its volume, and a
+/// single owner, the first app that connects.
+export function config(template: string): string {
   if (OWN_KEYS.test(template)) throw new Error("server.toml must not set secret_key, database_url, [instance] or [login]");
 
-  return `secret_key = "/data/iroh-key"\n${template.trimEnd()}\n\n[instance]\nowner = "${owner}"\n`;
+  return `secret_key = "/data/iroh-key"\n${template.trimEnd()}\n\n[instance]\n`;
 }
 
 /// The server's endpoint id, from what `thingy-server link` prints.
@@ -86,7 +84,7 @@ async function start(host: Host, wanted: Start): Promise<string> {
   const template = await readFile(join(host.home, "server.toml"), "utf8");
   // The server inside runs as another user and has to read its config; the
   // folder around it is this user's alone.
-  await writeFile(join(folder, "config.toml"), config(template, wanted.owner), { mode: 0o644 });
+  await writeFile(join(folder, "config.toml"), config(template), { mode: 0o644 });
   await chmod(join(folder, "config.toml"), 0o644);
   await copyFile(fileURLToPath(new URL("compose.yaml", import.meta.url)), join(folder, "compose.yaml"));
   await writeFile(join(folder, ".env"), `POSTGRES_PASSWORD=${randomBytes(24).toString("hex")}\n`, { mode: 0o600, flag: "wx" }).catch((e: NodeJS.ErrnoException) => {

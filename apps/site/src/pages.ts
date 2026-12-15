@@ -41,11 +41,9 @@ function page(title: string, body: string, waiting = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${meta}<title>${esc(title)}</title><style>${STYLE}</style></head><body><main><div class="mark" aria-hidden="true">T</div>${body}</main></body></html>`;
 }
 
-/// Nobody has an assistant yet: asks for the app's key, filled in when the app opened the page.
-export function start(email: string, key: string, problem: string | null): string {
-  const note = problem ? `<p role="alert"><b>${esc(problem)}</b></p>` : "";
-
-  return page("Create your assistant", `<h1>Create your assistant</h1><p>You are <b>${esc(email)}</b>. Your assistant runs on a server of its own and answers only to your app.</p>${note}<form method="post" action="/create"><label for="key">Your app's key. Thingy shows it on its first screen.</label><textarea id="key" name="key" required spellcheck="false" autocomplete="off">${esc(key)}</textarea><button class="btn" type="submit">Create my assistant</button></form>`);
+/// Nobody has an assistant yet.
+export function start(email: string): string {
+  return page("Create your assistant", `<h1>Create your assistant</h1><p>You are <b>${esc(email)}</b>. Your assistant runs on a server of its own. Once it is ready, you connect Thingy to it with its address.</p><form method="post" action="/create"><button class="btn" type="submit">Create my assistant</button></form>`);
 }
 
 export function starting(): string {
@@ -53,7 +51,7 @@ export function starting(): string {
 }
 
 export function ready(address: string, link: string): string {
-  return page("Your assistant is ready", `<h1>Your assistant is ready</h1><p>Open Thingy and it connects.</p><a class="btn" href="${esc(link)}">Open Thingy</a><details><summary>The app did not open</summary>Copy this address and paste it into Thingy.<textarea readonly aria-label="Your assistant's address">${esc(address)}</textarea></details><a class="quiet" href="/delete">Delete my assistant</a>`);
+  return page("Your assistant is ready", `<h1>Your assistant is ready</h1><p>Copy its address and paste it into Thingy, or open Thingy with the button. The first app that connects becomes its owner, so keep the address to yourself.</p><label for="address">Your assistant's address</label><textarea id="address" readonly spellcheck="false">${esc(address)}</textarea><a class="btn" href="${esc(link)}">Open Thingy</a><a class="quiet" href="/delete">Delete my assistant</a>`);
 }
 
 export function failed(error: string): string {

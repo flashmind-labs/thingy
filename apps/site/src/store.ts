@@ -16,23 +16,16 @@ export interface Statement {
 /// `pending`: asked for, the host has not started it. `ready`: running at
 /// `address`. `failed`: the host could not start it. `removing`: its owner
 /// deleted it and the host has not cleaned up yet.
-export type Assistant = { id: string; email: string; ownerKey: string } & (
+export type Assistant = { id: string; email: string } & (
   | { state: "pending" }
   | { state: "ready"; address: string }
   | { state: "failed"; error: string }
   | { state: "removing" }
 );
 
-/// An iroh public key, as the app shows it: 32 bytes of hex.
-const KEY = /^[0-9a-f]{64}$/;
 const ID = /^[0-9a-f]{16}$/;
 const ADDRESS = /^iroh:[0-9a-f]{64}$/;
 const MAX_ERROR = 300;
-
-export function appKey(text: unknown): string | null {
-  const key = typeof text === "string" ? text.trim().toLowerCase() : "";
-  return KEY.test(key) ? key : null;
-}
 
 export function assistantId(text: unknown): string | null {
   return typeof text === "string" && ID.test(text) ? text : null;
@@ -43,10 +36,10 @@ export function address(text: unknown): string | null {
 }
 
 function assistant(row: Record<string, unknown>): Assistant | null {
-  const { id, email, owner_key: ownerKey, state } = row;
-  if (typeof id !== "string" || typeof email !== "string" || typeof ownerKey !== "string") return null;
+  const { id, email, state } = row;
+  if (typeof id !== "string" || typeof email !== "string") return null;
 
-  const base = { id, email, ownerKey };
+  const base = { id, email };
   if (state === "pending" || state === "removing") return { ...base, state };
 
   if (state === "ready") {
@@ -66,11 +59,11 @@ export async function find(db: Db, email: string): Promise<Assistant | null> {
 
 /// Asks for an assistant for `email`. False when the email has one already
 /// or the server is full.
-export async function create(db: Db, email: string, ownerKey: string, limit: number, now: number): Promise<boolean> {
+export async function create(db: Db, email: string, limit: number, now: number): Promise<boolean> {
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map(byte => byte.toString(16).padStart(2, "0")).join("");
   await db
-    .prepare("INSERT INTO assistants (id, email, owner_key, state, created, updated) SELECT ?, ?, ?, 'pending', ?, ? WHERE (SELECT COUNT(*) FROM assistants) < ? ON CONFLICT (email) DO NOTHING")
-    .bind(id, email, ownerKey, now, now, limit)
+    .prepare("INSERT INTO assistants (id, email, state, created, updated) SELECT ?, ?, 'pending', ?, ? WHERE (SELECT COUNT(*) FROM assistants) < ? ON CONFLICT (email) DO NOTHING")
+    .bind(id, email, now, now, limit)
     .run();
 
   return (await find(db, email))?.id === id;
@@ -88,7 +81,7 @@ export async function remove(db: Db, email: string, now: number): Promise<void> 
 
 /// What the host has to do: assistants to start and assistants to erase.
 export interface Work {
-  start: { id: string; owner: string }[];
+  start: { id: string }[];
   remove: { id: string }[];
 }
 
@@ -97,7 +90,7 @@ export async function work(db: Db): Promise<Work> {
   const found = results.map(assistant).filter(row => row !== null);
 
   return {
-    start: found.filter(row => row.state === "pending").map(row => ({ id: row.id, owner: row.ownerKey })),
+    start: found.filter(row => row.state === "pending").map(row => ({ id: row.id })),
     remove: found.filter(row => row.state === "removing").map(row => ({ id: row.id })),
   };
 }

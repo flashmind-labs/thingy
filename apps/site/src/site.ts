@@ -3,7 +3,7 @@
 // host's runner by its service token.
 import { allowed, type Caller } from "./access.ts";
 import { confirmDelete, failed, ready, refused, removing, start, starting } from "./pages.ts";
-import { appKey, create, find, record, remove, report, retry, work, type Db } from "./store.ts";
+import { create, find, record, remove, report, retry, work, type Db } from "./store.ts";
 
 export interface Settings {
   /// Email domains that may have an assistant, separated by commas.
@@ -61,7 +61,7 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
   const mine = await find(db, email);
 
   if (request.method === "GET" && url.pathname === "/") {
-    if (!mine) return html(start(email, appKey(url.searchParams.get("key")) ?? "", null));
+    if (!mine) return html(start(email));
 
     if (mine.state === "ready") return html(ready(mine.address, `${settings.appScheme}://assistant?address=${encodeURIComponent(mine.address)}`));
 
@@ -80,11 +80,7 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
   const now = Math.floor(Date.now() / 1000);
 
   if (url.pathname === "/create") {
-    const typed = (await request.formData()).get("key");
-    const key = appKey(typed);
-    if (!key) return html(start(email, typeof typed === "string" ? typed : "", "That is not an app key. Copy it from Thingy's first screen."), 400);
-
-    if (!mine && !(await create(db, email, key, settings.limit, now)) && !(await find(db, email))) {
+    if (!mine && !(await create(db, email, settings.limit, now)) && !(await find(db, email))) {
       return html(refused("No room right now", "The server is carrying as many assistants as it can. Ask whoever runs it."), 503);
     }
 

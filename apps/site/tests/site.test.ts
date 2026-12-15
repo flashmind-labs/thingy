@@ -73,16 +73,13 @@ function site(db = open()) {
 test("an assistant goes from asked for to ready, then is deleted", async () => {
   const { ask, post, said, todo } = site();
 
-  const first = await (await ask(ana, `/?key=${KEY}`)).text();
-  assert.match(first, /Create your assistant/);
-  assert.ok(first.includes(KEY), "the key the app brought is filled in");
+  assert.match(await (await ask(ana, "/")).text(), /Create your assistant/);
 
-  assert.equal((await post(ana, "/create", { key: ` ${KEY.toUpperCase()} ` })).status, 303);
+  assert.equal((await post(ana, "/create")).status, 303);
   assert.match(await (await ask(ana, "/")).text(), /Starting your assistant/);
 
   const { start } = await todo();
   assert.equal(start.length, 1);
-  assert.equal(start[0]?.owner, KEY);
   const id = start[0]?.id ?? "";
 
   assert.equal((await said({ id, result: "ready", address: ADDRESS })).status, 200);
@@ -106,7 +103,7 @@ test("an assistant goes from asked for to ready, then is deleted", async () => {
 
 test("a failed start shows why and can be tried again", async () => {
   const { ask, post, said, todo } = site();
-  await post(ana, "/create", { key: KEY });
+  await post(ana, "/create");
   const id = (await todo()).start[0]?.id ?? "";
 
   await said({ id, result: "failed", error: "<b>no disk</b>" });
@@ -122,20 +119,19 @@ test("one assistant per email, and no more than the host carries", async () => {
   const { post, todo } = site();
   const as = (email: string): Caller => ({ kind: "person", email });
 
-  await post(ana, "/create", { key: KEY });
-  await post(ana, "/create", { key: "ef".repeat(32) });
-  assert.deepEqual((await todo()).start.map(wanted => wanted.owner), [KEY]);
+  await post(ana, "/create");
+  await post(ana, "/create");
+  assert.equal((await todo()).start.length, 1);
 
-  assert.equal((await post(as("bo@example.com"), "/create", { key: KEY })).status, 303);
-  assert.equal((await post(as("cy@example.com"), "/create", { key: KEY })).status, 503);
+  assert.equal((await post(as("bo@example.com"), "/create")).status, 303);
+  assert.equal((await post(as("cy@example.com"), "/create")).status, 503);
   assert.equal((await todo()).start.length, 2);
 });
 
-test("what is not a key, not from this site or not signed in is refused", async () => {
-  const { ask, post, todo } = site();
+test("what is not from this site or not signed in is refused", async () => {
+  const { ask, todo } = site();
 
-  assert.equal((await post(ana, "/create", { key: "iroh:nonsense" })).status, 400);
-  assert.equal((await ask(ana, "/create", { method: "POST", headers: { origin: "https://evil.example" }, body: new URLSearchParams({ key: KEY }) })).status, 403);
+  assert.equal((await ask(ana, "/create", { method: "POST", headers: { origin: "https://evil.example" } })).status, 403);
   assert.equal((await ask(null, "/")).status, 401);
   assert.equal((await ask({ kind: "person", email: "eve@other.example" }, "/")).status, 403);
   assert.deepEqual(await todo(), { start: [], remove: [] });
@@ -153,16 +149,16 @@ test("only the runner's own service token reaches the runner's requests", async 
 
 test("the runner takes only well-formed work", () => {
   const id = "ab".repeat(8);
-  assert.deepEqual(work({ start: [{ id, owner: KEY }, { id: "../x", owner: KEY }, { id, owner: 'x"\n[login]' }], remove: [{ id }, { id: "a b" }, 7] }), { start: [{ id, owner: KEY }], remove: [id] });
+  assert.deepEqual(work({ start: [{ id }, { id: "../x" }, { id: 'x"\n[login]' }], remove: [{ id }, { id: "a b" }, 7] }), { start: [{ id }], remove: [id] });
   assert.deepEqual(work(null), { start: [], remove: [] });
 });
 
-test("an assistant's config names its owner and keeps its key in its volume", () => {
-  const made = config('model = "example:model"\n\n[watchers]\nquiet_minutes = 30\n', KEY);
-  assert.equal(made, `secret_key = "/data/iroh-key"\nmodel = "example:model"\n\n[watchers]\nquiet_minutes = 30\n\n[instance]\nowner = "${KEY}"\n`);
+test("an assistant's config has one owner and keeps its key in its volume", () => {
+  const made = config('model = "example:model"\n\n[watchers]\nquiet_minutes = 30\n');
+  assert.equal(made, `secret_key = "/data/iroh-key"\nmodel = "example:model"\n\n[watchers]\nquiet_minutes = 30\n\n[instance]\n`);
 
-  assert.throws(() => config('secret_key = "elsewhere"\n', KEY));
-  assert.throws(() => config("model = 1\n[instance]\n", KEY));
+  assert.throws(() => config('secret_key = "elsewhere"\n'));
+  assert.throws(() => config("model = 1\n[instance]\n"));
 });
 
 test("the server's address is read from its link code", () => {
