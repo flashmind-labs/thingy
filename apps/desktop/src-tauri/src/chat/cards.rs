@@ -3,6 +3,7 @@
 //! reply. Every card has the same base; a place, media or event adds its own
 //! part. Clicking a card opens its page, or a place in Maps.
 
+use crate::voice::rows::{Row, RowKind};
 use serde::Deserialize;
 use url::Url;
 
@@ -83,6 +84,47 @@ pub fn shown(output: &str) -> Option<String> {
         .map(|c| c.html())
         .collect();
     (!cards.is_empty()).then(|| format!(r#"<div class="drecs">{}</div>"#, cards.concat()))
+}
+
+/// The cards a `show_cards` result lists, as live mode's rows, or None when
+/// it has none.
+pub fn rows(output: &str) -> Option<Vec<Row>> {
+    let shown: Shown = serde_json::from_str(output).ok()?;
+    let rows: Vec<Row> = shown
+        .cards
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<Card>(entry).ok())
+        .filter(|c| !c.title.trim().is_empty() && web_link(&c.url))
+        .map(Row::from)
+        .collect();
+    (!rows.is_empty()).then_some(rows)
+}
+
+impl From<Card> for Row {
+    fn from(card: Card) -> Self {
+        let kind = match card.kind.as_str() {
+            "event" => RowKind::Event,
+            "place" => RowKind::Place,
+            _ => RowKind::Other,
+        };
+        let mut row = Row::new(kind, card.title.clone());
+        row.subtitle = card
+            .subtitle
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| card.fallback_subtitle());
+        row.start = card.event.as_ref().map(|e| e.start.clone());
+        row.url = Some(card.link());
+        row.image = card.image.clone().filter(|url| web_link(url));
+        row.facts = card
+            .facts
+            .iter()
+            .chain(card.note.iter())
+            .filter(|f| !f.trim().is_empty())
+            .cloned()
+            .collect();
+        row
+    }
 }
 
 impl Card {

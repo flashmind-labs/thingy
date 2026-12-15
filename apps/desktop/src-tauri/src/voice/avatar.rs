@@ -11,10 +11,13 @@
 //! the middle of the screen, and the chip and cards grow away from it.
 //!
 //! In live mode it docks, however live mode started and whether or not the
-//! bar is up: it glides to the top centre of the screen, under the menu bar
-//! and the notch, and becomes a pill with one line beside the robot: what
-//! the user says as they say it, then Thingy's reply in its place. When live
-//! mode ends it glides back to its spot, which docking never changes.
+//! bar is up: it glides to the very top centre of the screen and becomes a
+//! black capsule around the notch, as if the notch grew, with the robot on
+//! its left and the voice's level on its right. Thingy's reply shows on a
+//! card under it. The page hears the notch's size (`NOTCH_EVENT`) to fit
+//! around it; a screen with none gets a capsule hanging from its top edge.
+//! When live mode ends it glides back to its spot, which docking never
+//! changes.
 //!
 //! A drag let go with speed throws it: the drag stays native, so it follows
 //! the pointer smoothly, and its moves are kept. When the mouse button comes
@@ -62,6 +65,8 @@ const TUCKED_EVENT: &str = "avatar-tucked";
 const BAR_EVENT: &str = "avatar-bar";
 /// What the page hears when it docks at the top of the screen or leaves it.
 const DOCKED_EVENT: &str = "avatar-docked";
+/// What the page hears of the notch of the screen it docks on, or null.
+const NOTCH_EVENT: &str = "avatar-notch";
 /// How long a glide to the top of the screen and back takes, in frames of
 /// `FRAME`.
 const GLIDE_FRAMES: u32 = 14;
@@ -124,6 +129,13 @@ impl Area {
         (self.x..self.x + self.width).contains(&at.x)
             && (self.y..self.y + self.height).contains(&at.y)
     }
+}
+
+/// The notch at the top of a screen, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Notch {
+    pub width: f64,
+    pub height: f64,
 }
 
 /// A screen: its work area and its scale.
@@ -195,8 +207,7 @@ pub fn frame(
 }
 
 /// The window's top left corner for a window `size` big docked in `area`:
-/// centred, right under its top edge, which on a Mac is the menu bar and
-/// the notch.
+/// centred, at its top edge, around the notch.
 pub fn dock_frame(size: PhysicalSize<f64>, area: Area) -> PhysicalPosition<f64> {
     let x = area.x + ((area.width - size.width) / 2.0).max(0.0);
     PhysicalPosition::new(x.round(), area.y.round())
@@ -338,8 +349,11 @@ struct Place {
     corner: Corner,
     /// Counts the user's moves, so only the last one of a drag is saved.
     moves: u64,
-    /// The screen it is docked at the top of, in live mode.
+    /// The screen it is docked at the top of, in live mode: all of it, the
+    /// menu bar too.
     docked: Option<Area>,
+    /// That screen's notch.
+    notch: Option<Notch>,
     /// The glide under way: its number, and where it lands, which a new
     /// size moves while it goes.
     glide: Option<(u64, PhysicalPosition<i32>)>,
@@ -370,8 +384,10 @@ pub struct AvatarState {
     pub tucked: bool,
     /// The bar is up, and shows the approval and notice cards itself.
     pub bar: bool,
-    /// Docked at the top of the screen as live mode's pill.
+    /// Docked at the top of the screen as live mode's capsule.
     pub docked: bool,
+    /// The notch of the screen it is docked on.
+    pub notch: Option<Notch>,
     pub corner: Corner,
     /// What the assistant is doing on the Mac, if it is at work.
     pub goal: Option<String>,
@@ -390,6 +406,7 @@ pub(super) fn state<R: Runtime>(
         tucked: spot(app).tucked,
         bar: crate::bar::is_open(app),
         docked: is_docked(app),
+        notch: app.try_state::<Avatar>().and_then(|a| a.place().notch),
         corner: app
             .try_state::<Avatar>()
             .map(|a| a.place().corner)
@@ -440,15 +457,16 @@ pub fn rest<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Live mode went on: the avatar glides to the top
-/// centre of the screen under the mouse and becomes live mode's pill.
+/// centre of the screen under the mouse and becomes live mode's capsule.
 pub fn dock<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let avatar = match app.get_webview_window(LABEL) {
         Some(avatar) => avatar,
         None => build(app)?,
     };
-    let Some(area) = area_under_mouse(app)? else {
+    let Some(area) = screen_under_mouse(app)? else {
         return show(app);
     };
+    find_notch(app);
     let Some(state) = app.try_state::<Avatar>() else {
         return show(app);
     };
@@ -1078,19 +1096,83 @@ fn target<R: Runtime>(
     Ok(Some(frame(at, size, scale, area, tab).cast()))
 }
 
-/// The work area of the screen under the mouse, or of the main screen.
-fn area_under_mouse<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Area>> {
+/// The whole of the screen under the mouse, menu bar and all, or of the
+/// main screen.
+fn screen_under_mouse<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Area>> {
     let cursor = app.cursor_position()?;
+    let full = |monitor: &tauri::Monitor| Area {
+        x: f64::from(monitor.position().x),
+        y: f64::from(monitor.position().y),
+        width: f64::from(monitor.size().width),
+        height: f64::from(monitor.size().height),
+    };
     let at = AvatarPoint {
         x: cursor.x,
         y: cursor.y,
     };
 
-    if let Some(screen) = screen_at(at, screens(app)?) {
-        return Ok(Some(screen.area));
+    if let Some(monitor) = app
+        .available_monitors()?
+        .iter()
+        .find(|monitor| full(monitor).contains(at))
+    {
+        return Ok(Some(full(monitor)));
     }
 
-    Ok(app.primary_monitor()?.map(|monitor| work_area(&monitor)))
+    Ok(app.primary_monitor()?.map(|monitor| full(&monitor)))
+}
+
+/// Tells the page the notch of the screen under the mouse, from the main
+/// thread, where AppKit lists the screens.
+fn find_notch<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let done = app.run_on_main_thread(move || {
+        let notch = notch_under_mouse();
+
+        if let Some(state) = handle.try_state::<Avatar>() {
+            state.place().notch = notch;
+        }
+
+        if let Err(e) = handle.emit_to(LABEL, NOTCH_EVENT, notch) {
+            log::debug!("telling the avatar the notch: {e}");
+        }
+    });
+
+    if let Err(e) = done {
+        log::debug!("finding the notch: {e}");
+    }
+}
+
+/// The notch of the screen under the mouse: the strip between the menu
+/// bar's two sides, as tall as the screen's unsafe top.
+#[cfg(target_os = "macos")]
+fn notch_under_mouse() -> Option<Notch> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen};
+
+    let mtm = MainThreadMarker::new()?;
+    let at = NSEvent::mouseLocation();
+    let screens = NSScreen::screens(mtm);
+    let screen = screens.iter().find(|screen| {
+        let frame = screen.frame();
+        (frame.origin.x..=frame.origin.x + frame.size.width).contains(&at.x)
+            && (frame.origin.y..=frame.origin.y + frame.size.height).contains(&at.y)
+    })?;
+    let height = screen.safeAreaInsets().top;
+
+    if height <= 0.0 {
+        return None;
+    }
+
+    let sides =
+        screen.auxiliaryTopLeftArea().size.width + screen.auxiliaryTopRightArea().size.width;
+    let width = screen.frame().size.width - sides;
+    (width > 0.0).then_some(Notch { width, height })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn notch_under_mouse() -> Option<Notch> {
+    None
 }
 
 /// The robot's spot, the work area of the screen it is on and that screen's

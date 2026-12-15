@@ -1,6 +1,6 @@
 //! The `live` event: what the bar and the orb hear about live mode.
 
-use super::Waiting;
+use super::{Waiting, rows::Row};
 use crate::thingy::Decision;
 use serde::Serialize;
 
@@ -19,6 +19,12 @@ pub(super) enum LiveEvent {
         prev: Option<String>,
         /// The tool step running.
         step: Option<String>,
+        /// The connected app that step uses, such as `googlecalendar`.
+        step_app: Option<String>,
+        /// The reply's whole text so far, when it comes as a message.
+        reply: String,
+        /// What the reply's tool steps found.
+        rows: Vec<Row>,
         /// Whether Thingy's voice is playing, filler or answer.
         speaking: bool,
         pause_sends: bool,

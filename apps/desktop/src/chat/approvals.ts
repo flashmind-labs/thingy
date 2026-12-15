@@ -91,9 +91,14 @@ export function appLogo(app: Pick<AppLogo, "slug" | "logo_url">): string | null 
 /// The logo of the app an approval names, by name or slug, ignoring case.
 /// Null when the app has none.
 export function logoFor(apps: AppLogo[], app: string): string | null {
+  const found = appFor(apps, app);
+  return found ? appLogo(found) || null : null;
+}
+
+/// The app `app` names, by name or slug, ignoring case and spacing, or null.
+export function appFor(apps: AppLogo[], app: string): AppLogo | null {
   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
   const key = norm(app);
   if (!key) return null;
-  const found = apps.find(a => norm(a.name) === key) ?? apps.find(a => norm(a.slug) === key);
-  return found ? appLogo(found) || null : null;
+  return apps.find(a => norm(a.name) === key) ?? apps.find(a => norm(a.slug) === key) ?? null;
 }

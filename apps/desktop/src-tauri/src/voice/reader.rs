@@ -1,7 +1,7 @@
 //! Reading lines aloud: each line's audio fetched while the one before
 //! plays, fillers in quiet stretches, and captions for lines without voice.
 
-use super::{Voice, audio::Audio, news::Heard, reply::Outcome, session::Playing};
+use super::{Voice, audio::Audio, news::Heard, reply::Outcome, rows::Row, session::Playing};
 use crate::thingy::RunNews;
 use anyhow::Context;
 use std::{
@@ -189,8 +189,9 @@ impl Voice {
                 }
                 RunNews::Tool(step) => {
                     shown.tool();
-                    self.set_step(id, Some(step));
+                    self.set_step(id, Some(step.label), step.app);
                 }
+                RunNews::Rows(rows) => self.add_rows(id, rows),
                 RunNews::Approval(approval) => {
                     outcome.asked = true;
                     self.asking(id, approval);
@@ -208,6 +209,15 @@ impl Voice {
         }
 
         outcome
+    }
+
+    /// Adds what a tool step found to the card under the reply.
+    fn add_rows(&self, id: u64, rows: Vec<Row>) {
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.rows.extend(rows);
+        }
+
+        self.show(id);
     }
 
     /// Shows `text` as Thingy's line, in place of the step it was on.
@@ -281,9 +291,10 @@ impl Voice {
                         }
                     }
                     Some(RunNews::Tool(step)) => {
-                        lock(voiced).fillers.tool(&step);
-                        self.set_step(id, Some(step));
+                        lock(voiced).fillers.tool(&step.label);
+                        self.set_step(id, Some(step.label), step.app);
                     }
+                    Some(RunNews::Rows(rows)) => self.add_rows(id, rows),
                     Some(RunNews::Approval(approval)) => {
                         outcome.asked = true;
                         self.asking(id, approval);

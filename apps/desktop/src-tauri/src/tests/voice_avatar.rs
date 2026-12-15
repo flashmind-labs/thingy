@@ -148,6 +148,10 @@ fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
         tucked: false,
         bar: true,
         docked: true,
+        notch: Some(Notch {
+            width: 185.0,
+            height: 32.0,
+        }),
         corner: Corner::default(),
         goal: None,
         live: Some(LiveEvent::View {
@@ -157,6 +161,9 @@ fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
             line: None,
             prev: None,
             step: None,
+            step_app: None,
+            reply: String::new(),
+            rows: Vec::new(),
             speaking: false,
             pause_sends: true,
             session: None,
@@ -168,6 +175,7 @@ fn a_page_that_loads_in_live_mode_gets_the_view_it_missed() {
     };
     let json = serde_json::to_value(&state).expect("the avatar's state serializes");
     assert_eq!(json["docked"], true);
+    assert_eq!(json["notch"]["width"], 185.0);
     assert_eq!(json["live"]["kind"], "view");
     assert_eq!(json["live"]["partial"], " my calendar");
 }

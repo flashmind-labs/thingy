@@ -18,6 +18,7 @@ mod note;
 pub(crate) mod presence;
 mod reader;
 mod reply;
+pub(crate) mod rows;
 mod session;
 mod talk;
 mod transcribe;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { type AppLogo as Logo, logoFor } from "./approvals.ts";
+import { type AppLogo as Logo, appFor, logoFor } from "./approvals.ts";
 import { invoke } from "../ui/tauri.ts";
 
 export function AppLogo({ app, style, onReady }: { app: string; style?: CSSProperties; onReady?: () => void }) {
@@ -16,9 +16,23 @@ export function AppLogo({ app, style, onReady }: { app: string; style?: CSSPrope
   return <span className={`dapp${logo ? " logo" : ""}`} data-app={app} style={style}>{logo ? <img src={logo} alt="" onError={() => setResult(current => current?.app === app ? { app, logo, failed: true } : current)} /> : shown ? (app || "?")[0].toUpperCase() : null}</span>;
 }
 
+/// The name of the app `app` names, such as "Google Calendar" for `googlecalendar`, once the list of apps is in;
+/// `app` itself until then, or when no app has it.
+export function useAppName(app: string): string {
+  const [name, setName] = useState<{ app: string; name: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void listApps().then(list => { if (active) setName({ app, name: appFor(list, app)?.name ?? app }); });
+    return () => { active = false; };
+  }, [app]);
+  return name?.app === app ? name.name : app;
+}
+
 // A failed list is retried when another logo mounts.
 let apps: Promise<Logo[]> | null = null;
+function listApps(): Promise<Logo[]> {
+  return apps ??= invoke<Logo[]>("list_apps").catch(() => { apps = null; return []; });
+}
 async function loadAppLogo(app: string) {
-  const list = await (apps ??= invoke<Logo[]>("list_apps").catch(() => { apps = null; return []; }));
-  return logoFor(list, app);
+  return logoFor(await listApps(), app);
 }

@@ -10,7 +10,10 @@ use crate::{
     },
     error::{DesktopError, Result},
     thingy::Thingy,
-    voice::news::Teller,
+    voice::{
+        news::Teller,
+        rows::{self, Row},
+    },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -176,8 +179,10 @@ pub enum RunNews {
     Started(String),
     /// More of the reply's text, as the model writes it.
     Text(String),
-    /// A tool step started, with its label.
-    Tool(String),
+    /// A tool step started.
+    Tool(ToolNews),
+    /// What a tool step found, for live mode's card.
+    Rows(Vec<Row>),
     /// The run waits for the user to allow an action.
     Approval(Asking),
     /// The run, or the stream of it, failed.
@@ -185,6 +190,13 @@ pub enum RunNews {
     /// The run finished with this status, such as `completed`, `waiting`
     /// for an approval, or `cancelled`.
     Finished(String),
+}
+
+/// A tool step that started: its label, and the connected app it uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolNews {
+    pub label: String,
+    pub app: Option<String>,
 }
 
 /// Why a run failed.
@@ -579,7 +591,10 @@ impl Thingy {
                     description,
                 } => {
                     broken |= !piece.is_empty();
-                    tell(RunNews::Tool(description.clone()));
+                    tell(RunNews::Tool(ToolNews {
+                        label: description.clone(),
+                        app: rows::app_of(&name),
+                    }));
                     BarEvent::ToolStarted {
                         call_id,
                         name,
@@ -599,6 +614,16 @@ impl Thingy {
                     output,
                 } => {
                     let step = tool_step(&name, &call_id, &output, success);
+                    let found = if success {
+                        rows::of(&name, &output)
+                    } else {
+                        Vec::new()
+                    };
+
+                    if !found.is_empty() {
+                        tell(RunNews::Rows(found));
+                    }
+
                     BarEvent::ToolResult {
                         code_agent: step.code_agent,
                         file: step.file,

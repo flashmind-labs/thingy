@@ -87,7 +87,7 @@ impl Voice {
                     self.show_line(id, &reply);
                 }
                 LiveTalkEvent::Step { description, .. } => {
-                    self.set_step(id, Some(description));
+                    self.set_step(id, Some(description), None);
                 }
                 LiveTalkEvent::StepDone { .. } => {}
                 LiveTalkEvent::Interrupted {} => {

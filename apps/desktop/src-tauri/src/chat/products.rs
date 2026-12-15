@@ -4,6 +4,7 @@
 //! The `show_products` tool sends the same cards with typed fields, which the
 //! page draws itself.
 
+use crate::voice::rows::{Row, RowKind};
 use serde::{Deserialize, Serialize};
 
 const COPY_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></svg>"#;
@@ -90,6 +91,20 @@ pub struct ProductCard {
     pub meta: Option<String>,
     /// What the card says to a screen reader.
     pub label: String,
+}
+
+impl From<ProductCard> for Row {
+    fn from(card: ProductCard) -> Self {
+        let mut row = Row::new(RowKind::Product, card.title);
+        row.subtitle = Some(match card.price {
+            Some(price) => format!("{} · {price}", card.store),
+            None => card.store,
+        });
+        row.url = Some(card.url);
+        row.image = card.image;
+        row.facts = card.meta.into_iter().collect();
+        row
+    }
 }
 
 /// The cards a `show_products` result lists, or None when it has none. An

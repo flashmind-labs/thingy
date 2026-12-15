@@ -10,6 +10,7 @@ use super::{
     hotkey,
     news::Heard,
     reader::Reader,
+    rows::Row,
 };
 use crate::bar;
 use std::{
@@ -160,6 +161,10 @@ pub(super) struct Session {
     pub(super) line: Option<String>,
     pub(super) prev: Option<String>,
     pub(super) step: Option<String>,
+    /// The connected app the step uses, for its logo.
+    pub(super) step_app: Option<String>,
+    /// What the reply's tool steps found, for the card under it.
+    pub(super) rows: Vec<Row>,
     /// The approvals waiting, for an orb opened after they came and for
     /// their notifications if live mode ends first.
     pub(super) asks: Asks,
@@ -302,6 +307,8 @@ impl Voice {
                 line: None,
                 prev: None,
                 step: None,
+                step_app: None,
+                rows: Vec::new(),
                 asks: Asks::default(),
                 sheet: false,
                 early: None,

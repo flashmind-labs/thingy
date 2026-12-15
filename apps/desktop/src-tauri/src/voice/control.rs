@@ -399,6 +399,9 @@ impl Voice {
             line: s.line.clone(),
             prev: s.prev.clone(),
             step: s.step.clone(),
+            step_app: s.step_app.clone(),
+            reply: s.reply_text.clone(),
+            rows: s.rows.clone(),
             speaking: s.playing.is_some(),
             pause_sends,
             session: s.known_chat().map(|c| c.to_string()),
@@ -460,13 +463,15 @@ impl Voice {
         }
     }
 
-    /// The reply is on `step`. A step taken means words said over the turn
-    /// from now on are a new request, not the rest of the last one.
-    pub(super) fn set_step(self: &Arc<Self>, id: u64, step: Option<String>) {
+    /// The reply is on `step`, with `app`, the connected app it uses. A step
+    /// taken means words said over the turn from now on are a new request,
+    /// not the rest of the last one.
+    pub(super) fn set_step(self: &Arc<Self>, id: u64, step: Option<String>, app: Option<String>) {
         let acted = step.is_some();
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
             s.step = step;
+            s.step_app = app;
         }
 
         if acted {

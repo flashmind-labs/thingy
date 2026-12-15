@@ -81,7 +81,7 @@ block2 = "0.6"
 # notification plugin shows them through the same crate but drops actions.
 mac-notification-sys = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-graphics"] }
 # The assistant using this Mac: the accessibility tree and its permission.
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "libc", "AXUIElement", "AXValue", "AXError"] }
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types"] }

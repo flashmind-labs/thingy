@@ -1,5 +1,10 @@
 use super::*;
 
+/// News that is not text, between two texts.
+fn searching() -> RunNews {
+    RunNews::Started("run-1".into())
+}
+
 #[tokio::test]
 async fn a_long_reply_is_heard_whole_while_the_reader_is_behind() {
     let (teller, mut heard) = channel();
@@ -11,11 +16,11 @@ async fn a_long_reply_is_heard_whole_while_the_reader_is_behind() {
         teller.tell(RunNews::Text(delta));
     }
 
-    teller.tell(RunNews::Tool("Searching".into()));
+    teller.tell(searching());
     teller.tell(RunNews::Text("after.".into()));
     drop(teller);
     assert_eq!(heard.recv().await, Some(RunNews::Text(said)));
-    assert_eq!(heard.recv().await, Some(RunNews::Tool("Searching".into())));
+    assert_eq!(heard.recv().await, Some(searching()));
     assert_eq!(heard.recv().await, Some(RunNews::Text("after.".into())));
     assert_eq!(heard.recv().await, None);
 }

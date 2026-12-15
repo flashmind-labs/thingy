@@ -87,39 +87,113 @@
 @keyframes osay-fade { 0%, 80% { opacity: 1 } 100% { opacity: .55 } }
 :root[data-hidden] .osay, :root[data-hidden] .bot, :root[data-hidden] .bot * { animation-play-state: paused }
 
-/* Docked: live mode's pill at the top centre of the screen, under the menu
-   bar and the notch, dark like the notch itself. The robot is its left end
-   and one line of dialogue sits beside it: the user's words as they say
-   them, then Thingy's reply in their place. Long text wraps to three lines
-   and keeps its newest words in sight, the start fading out above them.
-   The window is centred on it, so it grows both ways. */
-.av.docked { left: 0; top: 0; align-items: center; padding: 0 10px 12px }
-.av.docked .astack { padding: 8px 0 0 }
-.lpill { --pill: #0c0d0f; --pill-fg: #f3f4f6; --pill-dim: #b0b6bd; --pill-line: #24272c;
-  display: flex; align-items: center; gap: 10px; width: max-content; min-width: 210px; max-width: 520px; box-sizing: border-box;
-  padding: 4px 8px 4px 4px; border-radius: 12px 12px 26px 26px;
-  background: var(--pill); border: 1px solid var(--pill-line); border-top: 0; color: var(--pill-fg);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .38); transform-origin: top center; animation: pill-in .32s var(--bot-ease) both }
-.lpill.small { border-radius: 12px 12px 22px 22px }
-.lpill .acell { width: 44px; height: 44px; align-self: flex-start }
-.lpill .bot { width: 38px; height: 38px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)) }
-.lpill .asoon { inset: 1px }
-.lpsay { flex: 1 1 auto; min-width: 0; max-width: 440px; max-height: 80px; margin: 6px 0; overflow: hidden;
-  display: flex; flex-direction: column; justify-content: flex-end; animation: av-in .25s var(--bot-ease) both }
-.lptext { display: block; flex: none; font-size: 14px; line-height: 20px; color: var(--pill-fg); overflow-wrap: anywhere; text-wrap: pretty }
-.lptext .pt, .lptext.ph { color: var(--pill-dim) }
-.lptext.ph { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--pill-fg); white-space: nowrap }
-.lptext.said { color: var(--pill-dim) }
-.lptext.step { font-size: 13px; color: #d5d9de }
-.lptext.toast.bad { color: #ff9a8b }
-.lpear { flex: none; align-self: center; width: 7px; height: 7px; margin-right: -2px; border-radius: 50%; background: var(--pill-line) }
-.lpear.on { background: var(--bot-screen); animation: av-dot 1.6s ease-in-out infinite }
-.lpspin { display: inline-block; vertical-align: -1px; margin-right: 7px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #3a3f46; border-top-color: var(--bot-screen); animation: lp-spin .8s linear infinite }
-.lpx { flex: none; align-self: center; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
-  background: #1f2226; color: var(--pill-dim) }
-.lpx:hover { color: var(--pill-fg); background: #2b2f34 }
-@keyframes pill-in { from { opacity: 0; transform: scale(.94) translateY(-6px) } to { opacity: 1; transform: none } }
-@keyframes lp-spin { to { transform: rotate(360deg) } }
+/* Docked: live mode at the very top centre of the screen. A black capsule
+   grows out of the notch, square on top, the robot on the left of it and
+   the voice's level on the right; while Thingy works a status line drops
+   under them. A screen with no notch gets the same capsule hanging from its
+   top edge. Under it, apart, a dark card holds what the user says and
+   Thingy's reply, with rows for what its steps found. The window is centred
+   on them, so they grow both ways. */
+.av.docked { left: 0; top: 0; align-items: center; padding: 0 22px 26px }
+.av.docked .astack { padding: 10px 0 0 }
+.lpill { --pill: #000; --pill-fg: #f3f4f6; --pill-dim: #9aa0a8; --side: 58px;
+  position: relative; display: flex; flex-direction: column; align-items: stretch; box-sizing: border-box;
+  min-width: calc(var(--notch-w) + 2 * var(--side)); max-width: 460px; padding: 0 16px;
+  border-radius: 0 0 18px 18px; background: var(--pill); color: var(--pill-fg);
+  transform-origin: top center; animation: pill-in .36s var(--bot-ease) both }
+/* The capsule's top corners curve out into the screen's edge, as the notch's do. */
+.lpill::before, .lpill::after { content: ""; position: absolute; top: 0; width: 10px; height: 10px; pointer-events: none }
+.lpill::before { left: -10px; background: radial-gradient(circle at 0 100%, transparent 9.5px, var(--pill) 10px) }
+.lpill::after { right: -10px; background: radial-gradient(circle at 100% 100%, transparent 9.5px, var(--pill) 10px) }
+.lprow { display: flex; align-items: center; height: var(--notch-h); min-height: 30px }
+.lpnotch { flex: 1 0 var(--notch-w) }
+.lpill:not(.notched) .lpnotch { flex-basis: 96px }
+.lpside { flex: none; display: flex; align-items: center; gap: 8px; height: 100% }
+.lpright { justify-content: flex-end; position: relative; min-width: 34px }
+.lprobot { display: contents }
+.lprobot.away .acell { display: none }
+.lpill .acell { width: 24px; height: 24px }
+.lpill .bot { width: 22px; height: 22px; filter: none }
+.lpill .asoon { inset: -3px; border-width: 2px }
+.lpill .dapp { width: 20px; height: 20px; border-radius: 5px; font-size: 10px }
+/* The voice's level: six bars that follow --lvl, each by its own share. */
+.lpwave { display: flex; align-items: center; gap: 2px; height: 16px }
+.lpwave i { width: 2.5px; border-radius: 2px; background: #fff; height: calc(3px + var(--lvl, 0) * var(--k) * 13px); opacity: .95;
+  transition: height 90ms linear }
+.lpwave i:nth-child(1) { --k: .55 } .lpwave i:nth-child(2) { --k: .9 } .lpwave i:nth-child(3) { --k: 1.15 }
+.lpwave i:nth-child(4) { --k: .75 } .lpwave i:nth-child(5) { --k: 1 } .lpwave i:nth-child(6) { --k: .6 }
+.lpwave:not(.on) i { height: 3px; opacity: .4 }
+.lpwave.on i { animation: lp-breathe 1.4s ease-in-out infinite }
+.lpwave.on i:nth-child(2n) { animation-delay: -.5s } .lpwave.on i:nth-child(3n) { animation-delay: -.9s }
+@keyframes lp-breathe { 50% { transform: scaleY(1.25) } }
+/* At work: a two by three grid of dots that pulse in turn. */
+.lpdots { display: grid; grid-template-columns: repeat(2, 4px); gap: 3px }
+.lpdots i { width: 4px; height: 4px; border-radius: 50%; background: #d8dbe0; opacity: .35; animation: lp-dot 1.2s ease-in-out infinite }
+.lpdots i:nth-child(1) { animation-delay: 0s } .lpdots i:nth-child(2) { animation-delay: .2s } .lpdots i:nth-child(4) { animation-delay: .4s }
+.lpdots i:nth-child(6) { animation-delay: .6s } .lpdots i:nth-child(5) { animation-delay: .8s } .lpdots i:nth-child(3) { animation-delay: 1s }
+@keyframes lp-dot { 0%, 60%, 100% { opacity: .3 } 30% { opacity: 1 } }
+.lpstatus { padding: 2px 4px 10px; text-align: center; font-size: 12.5px; font-weight: 600; line-height: 17px; color: #d5d9de;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; animation: av-in .25s var(--bot-ease) both }
+.lpstatus.bad { color: #ff9a8b }
+.lpx { position: absolute; right: -4px; top: 50%; width: 22px; height: 22px; margin-top: -11px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: #2a2d31; color: var(--pill-fg); opacity: 0; transition: opacity .15s }
+.lpill:hover .lpx, .lpx:focus-visible { opacity: 1 }
+@keyframes pill-in { from { opacity: 0; transform: scaleX(.6) scaleY(.4) } to { opacity: 1; transform: none } }
+
+/* The card: dark and see-through, with big round corners and a soft shadow. */
+.lcard { --card-fg: #f4f6f8; --card-dim: rgba(235, 238, 243, .62); --card-row: rgba(255, 255, 255, .07);
+  box-sizing: border-box; width: 380px; margin-top: 12px; padding: 18px 18px 10px; border-radius: 26px;
+  background: linear-gradient(180deg, rgba(58, 66, 80, .86), rgba(36, 42, 54, .9));
+  -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6);
+  border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 18px 40px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .06);
+  color: var(--card-fg); font-family: var(--body); cursor: default; animation: lc-in .3s var(--bot-ease) both }
+.lcard.out { animation: lc-out .22s ease-in forwards; pointer-events: none }
+@keyframes lc-in { from { opacity: 0; transform: translateY(-10px) scale(.97) } to { opacity: 1; transform: none } }
+@keyframes lc-out { to { opacity: 0; transform: translateY(-12px) scale(.97) } }
+.lctext { margin: 0 2px 12px; font-size: 16px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; text-wrap: pretty;
+  max-height: 176px; overflow-y: auto; scrollbar-width: none }
+.lctext .pt, .lctext.said { color: var(--card-dim) }
+.lcrows { display: grid; gap: 8px; margin-bottom: 10px; max-height: 260px; overflow-y: auto; scrollbar-width: none }
+.lcrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 16px; background: var(--card-row);
+  color: inherit; text-align: left; font: inherit; cursor: pointer; transition: background .15s }
+.lcrow:hover { background: rgba(255, 255, 255, .12) }
+.lcrowtext { display: grid; min-width: 0; line-height: 19px }
+.lcrowtext b, .lcrowtext small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lcrowtext b { font-size: 14.5px; font-weight: 600 }
+.lcrowtext small { font-size: 12.5px; color: var(--card-dim) }
+.lcicon { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; overflow: hidden; background: #fff }
+.lcicon .dapp { width: 26px; height: 26px; border: 0; background: none; color: #333; font-size: 13px }
+.lcicon .dapp img { width: 26px; height: 26px }
+.lcicon.pic img { width: 100%; height: 100%; object-fit: cover }
+.lcicon.mark { background: var(--bot); color: #fff; font-weight: 700; font-size: 15px }
+.lcicon.mark.event { background: var(--bot-screen) }
+.lcfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; font-size: 11.5px; color: var(--card-dim) }
+.lchint { flex: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .8 }
+.lcback { padding: 2px 4px; border: 0; background: none; color: var(--card-dim); font: inherit; font-weight: 600; cursor: pointer }
+.lcback:hover, .lcx:hover { color: var(--card-fg) }
+.lcfoot > span:first-child { width: 34px }
+.lcx { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--card-dim); cursor: pointer }
+/* A row's details. */
+.lcdetail { display: grid; gap: 4px; padding: 0 2px 8px }
+.lchead { display: flex; align-items: center; gap: 12px; margin-bottom: 10px }
+.lchead .lcicon { width: 44px; height: 44px; border-radius: 11px }
+.lchead .lcicon .dapp, .lchead .lcicon .dapp img { width: 32px; height: 32px }
+.lchead > span { display: grid; line-height: 21px }
+.lchead b { font-size: 17px; font-weight: 700 }
+.lchead small { font-size: 12.5px; color: var(--card-dim) }
+.lctitle { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 22px }
+.lctime { display: grid; margin: 2px 0 0; line-height: 20px }
+.lctime b { font-size: 16px; font-weight: 600 }
+.lctime small, .lcfrom { font-size: 12.5px; color: var(--card-dim); margin: 0 }
+.lcpeople { display: grid; gap: 6px; margin-top: 10px; font-size: 13px }
+.lcpeople > small { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--card-dim) }
+.lcpeople span { display: flex; align-items: center; gap: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lcpeople i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .12);
+  font-style: normal; font-size: 10.5px; font-weight: 700 }
+.lcfact { margin: 6px 0 0; font-size: 13px; line-height: 18px; color: var(--card-dim); overflow-wrap: anywhere }
+.lcopen { justify-self: end; display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 16px; border: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, .12); color: var(--card-fg); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer }
+.lcopen:hover { background: rgba(255, 255, 255, .18) }
 
 @media (prefers-reduced-motion: reduce) {
   /* The voice meter stays: it says Thingy hears. Everything else holds still. */

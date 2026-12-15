@@ -137,6 +137,7 @@ impl Voice {
             s.prev = None;
             s.line = None;
             s.step = None;
+            s.rows.clear();
             // A new message leaves the question unanswered on the server.
             let dropped = s
                 .chat_before
