@@ -11,7 +11,7 @@ const ignore = () => {};
 export function Pill({ mode, line, robot }: { mode: Mode; line: Bubble; robot: ReactNode }) {
   const small = line.kind === "hint";
   const box = useRef<HTMLDivElement>(null);
-  // Past three lines the newest words stay in sight and the start fades out above them.
+  // Past four lines the newest words stay in sight and the start is cut off above them.
   const [long, setLong] = useState(false);
   useLayoutEffect(() => {
     const text = box.current?.firstElementChild;
