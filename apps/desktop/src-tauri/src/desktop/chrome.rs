@@ -71,11 +71,16 @@ pub(crate) fn handle(request: Request, run: Run<'_>) -> Reply {
 
 /// Whether Thingy can read pages in the front window's tab now.
 pub(crate) fn readiness(run: Run<'_>) -> Readiness {
-    match script(run, "js", None, &serde_json::json!({ "op": "probe" })) {
+    match script(
+        run,
+        "js",
+        Some(Probe::AnyWebsite),
+        &serde_json::json!({ "op": "probe" }),
+    ) {
         Ok(_) => Readiness::Ready,
         Err(Failure::Missing(Permission::Automation)) => Readiness::Automation,
         Err(Failure::Missing(_)) => Readiness::ChromeJavaScript,
-        Err(Failure::NotRunning | Failure::NoWindow) => Readiness::NotRunning,
+        Err(Failure::NotRunning | Failure::NoWindow | Failure::NoWebPage) => Readiness::NotRunning,
         Err(Failure::NoTab | Failure::Other(_)) => Readiness::Failed,
     }
 }
@@ -140,7 +145,7 @@ fn open(run: Run<'_>, url: &str, tab: Option<TabId>) -> Reply {
 
 /// A read or a find: the page with its numbered elements.
 fn page(run: Run<'_>, tab: Option<TabId>, request: &serde_json::Value) -> Reply {
-    match script(run, "js", tab, request) {
+    match script(run, "js", tab.map(Probe::Tab), request) {
         Ok((tab, page)) => Reply::Page(Page {
             tab,
             title: page.title,
@@ -154,7 +159,7 @@ fn page(run: Run<'_>, tab: Option<TabId>, request: &serde_json::Value) -> Reply 
 
 /// A click or typing: what it did.
 fn act(run: Run<'_>, tab: Option<TabId>, request: &serde_json::Value) -> Reply {
-    match script(run, "js", tab, request) {
+    match script(run, "js", tab.map(Probe::Tab), request) {
         Ok((_, page)) => Reply::Done {
             detail: page.detail,
         },
@@ -166,15 +171,16 @@ fn act(run: Run<'_>, tab: Option<TabId>, request: &serde_json::Value) -> Reply {
 fn script(
     run: Run<'_>,
     op: &str,
-    tab: Option<TabId>,
+    tab: Option<Probe>,
     request: &serde_json::Value,
 ) -> Result<(TabId, PageAnswer), Failure> {
     let code = format!("{PAGE}({request})");
-    let args = vec![
-        op.to_owned(),
-        tab.map(|tab| tab.to_string()).unwrap_or_default(),
-        code,
-    ];
+    let tab = match tab {
+        Some(Probe::Tab(tab)) => tab.to_string(),
+        Some(Probe::AnyWebsite) => "web".to_owned(),
+        None => String::new(),
+    };
+    let args = vec![op.to_owned(), tab, code];
     let printed = run(&args).map_err(|e| classify(&e, 0))?;
     let answer: Answer = serde_json::from_str(&printed)
         .map_err(|e| Failure::Other(format!("Chrome answered something unexpected: {e}")))?;
@@ -197,6 +203,13 @@ fn script(
     }
 }
 
+/// Which tab a script runs in, when not the front window's active tab.
+enum Probe {
+    Tab(TabId),
+    /// Any tab showing a website, for checking that pages can be read.
+    AnyWebsite,
+}
+
 /// Why a browser request failed.
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
@@ -204,6 +217,8 @@ enum Failure {
     NotRunning,
     NoWindow,
     NoTab,
+    /// The tab shows one of Chrome's own pages, such as a new tab.
+    NoWebPage,
     Other(String),
 }
 
@@ -228,6 +243,7 @@ fn classify(error: &str, number: i64) -> Failure {
         "not_running" => Failure::NotRunning,
         "no_window" => Failure::NoWindow,
         "no_tab" => Failure::NoTab,
+        "no_web_page" => Failure::NoWebPage,
         _ => Failure::Other(error.trim().to_owned()),
     }
 }
@@ -247,6 +263,10 @@ fn reply_for(failure: Failure) -> Reply {
         }
         Failure::NoWindow => failed("Chrome has no window open. chrome_open opens one."),
         Failure::NoTab => failed("Chrome has no such tab. List them with chrome_tabs."),
+        Failure::NoWebPage => failed(
+            "That tab shows one of Chrome's own pages, not a website. Open an address with \
+             chrome_open, or name a tab from chrome_tabs.",
+        ),
         Failure::Other(reason) => failed(reason),
     }
 }

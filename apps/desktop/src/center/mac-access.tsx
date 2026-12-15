@@ -146,7 +146,7 @@ const CHROME_HINT: Record<ChromeState, string> = {
   Ready: "The assistant can read and use pages in Chrome.",
   Automation: "Allow Thingy to control Google Chrome: turn on Google Chrome under Thingy in System Settings, Automation.",
   ChromeJavaScript: "In Chrome's menu bar, choose View > Developer > Allow JavaScript from Apple Events. Turn on tries it for you.",
-  NotRunning: "Open Chrome with a window, then check again.",
+  NotRunning: "Open a website in Chrome, then check again.",
   Failed: "Chrome did not answer. Is Google Chrome installed?",
 };
 

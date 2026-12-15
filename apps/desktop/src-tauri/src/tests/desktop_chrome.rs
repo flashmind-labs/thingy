@@ -130,6 +130,10 @@ fn missing_permissions_are_named() {
             ..
         }
     ));
+    let (reply, _) = handled(read(), r#"{"ok":false,"error":"no_web_page"}"#);
+    assert!(
+        matches!(reply, Reply::Failed { missing: None, ref reason } if reason.contains("not a website"))
+    );
     let (reply, _) = handled(
         Request::BrowserTabs {},
         r#"{"ok":false,"error":"not_running"}"#,
@@ -154,6 +158,17 @@ fn readiness_follows_the_probe() {
         ready(r#"{"ok":false,"error":"no_window"}"#),
         Readiness::NotRunning
     );
+    assert_eq!(
+        ready(r#"{"ok":false,"error":"no_web_page"}"#),
+        Readiness::NotRunning
+    );
+    // The check looks for any website, not only the front tab, which may be a new tab.
+    let (calls, _) = fake("");
+    readiness(&|args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(r#"{"ok":true,"tab":1,"result":"{}"}"#.to_owned())
+    });
+    assert_eq!(calls.into_inner()[0][1], "web");
     assert_eq!(
         readiness(&|_: &[String]| {
             Err("osascript: execution error: Not authorized to send Apple events to Google Chrome. (-1743)".to_owned())

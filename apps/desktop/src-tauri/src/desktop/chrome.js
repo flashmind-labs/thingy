@@ -42,6 +42,13 @@ function run(argv) {
   }
 
   function find(chrome, id) {
+    // Any website, the front window's active tab first: for checking that pages can be read.
+    if (id === "web") {
+      const windows = chrome.windows();
+      const active = windows.map(window => window.activeTab());
+      const all = windows.flatMap(window => window.tabs());
+      return active.concat(all).find(tab => /^https?:/.test(tab.url())) || null;
+    }
     if (!id) {
       const windows = chrome.windows();
       if (!windows.length) return null;
@@ -72,7 +79,9 @@ function run(argv) {
 
   function js(chrome, id, code) {
     const tab = find(chrome, id);
-    if (!tab) return { ok: false, error: id ? "no_tab" : "no_window" };
+    if (!tab) return { ok: false, error: id === "web" ? "no_web_page" : id ? "no_tab" : "no_window" };
+    // Chrome's own pages, such as a new tab, run no scripts from Apple Events.
+    if (!/^https?:/.test(tab.url())) return { ok: false, error: "no_web_page" };
     for (let waited = 0; tab.loading() && waited < LOAD_WAIT; waited += 0.2) delay(0.2);
     const result = tab.execute({ javascript: code });
     return { ok: true, tab: tab.id(), result: result === undefined ? null : result };
