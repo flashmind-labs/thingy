@@ -220,9 +220,11 @@ fn a_prompt_keeps_its_line_breaks_and_draws_fences_as_code() {
 #[test]
 fn a_prompt_leaves_reply_fences_as_code_and_drops_scripts() {
     let html = prompt_html(
-        "```product\n{\"title\":\"x\"}\n```\n\n```openui\nroot = Stack([])\n\n<script>alert(1)</script>",
+        "```product\n{\"title\":\"x\"}\n```\n\n```mermaid\nflowchart LR\n```\n\n```openui\nroot = Stack([])\n\n<script>alert(1)</script>",
     );
     assert!(html.contains("class=\"language-product\""), "{html}");
+    assert!(html.contains("class=\"language-mermaid-source\""), "{html}");
+    assert!(!html.contains("language-mermaid\""), "{html}");
     assert!(html.contains("class=\"language-openui\""), "{html}");
     assert!(!html.contains("openui-streaming"), "{html}");
     assert!(!html.contains("<script"), "{html}");

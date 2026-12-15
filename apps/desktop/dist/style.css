@@ -294,6 +294,9 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dpics { display: flex; flex-wrap: wrap; gap: 8px }
 .dg .dpics { margin-top: 4px }
 .dg.me .dpics { justify-content: flex-end }
+/* The user's pictures sit under their bubble, on its side. */
+.turn > .dpics { align-self: flex-end; justify-content: flex-end; max-width: 78% }
+.turn > .dcoderen.user + .dpics { margin-top: -6px }
 .dpic { width: 96px; height: 120px; border-radius: var(--radius); display: block; flex: none; object-fit: cover }
 .dpic.wait { background: var(--elev) }
 .dpic.gone { border: 1px dashed currentColor; opacity: .5; display: grid; place-items: center; font-size: 11px; text-align: center; padding: 6px }

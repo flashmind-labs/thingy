@@ -112,6 +112,15 @@ fn render(markdown: &str, author: Author) -> String {
         .into_offset_iter()
         .map(|(event, range)| {
             let event = match event {
+                // A pasted diagram stays its source: the page draws every
+                // `language-mermaid` block it finds.
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
+                    if author == Author::User && lang.trim() == "mermaid" =>
+                {
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
+                        "mermaid-source".into(),
+                    )))
+                }
                 _ if author == Author::User => event,
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
                     if lang.trim() == "mermaid" && !closed(&source[range.clone()]) =>
