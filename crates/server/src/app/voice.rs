@@ -1,9 +1,9 @@
 //! Voice notes for a user: notices read out and spoken replies transcribed.
 
-use super::App;
+use super::{App, TurnKind};
 use crate::{
     account::user::User,
-    agent::decision::Criteria,
+    agent::planner::decide::Decider,
     protocol::{ApiError, Upload, UtteranceCheck, VoiceNote},
     voice::stt::{Languages, Session, SttError},
     voice::{self, VoiceError},
@@ -26,53 +26,60 @@ const NOTE_TYPE: &str = "audio/mpeg";
 
 const ADDRESSED: &str = "addressed";
 const ADDRESSED_QUESTION: &str = "Are these words, said so far, meant for the assistant rather than \
-someone else in the room or the user thinking aloud?";
-const ADDRESSED_CRITERIA: Criteria = Criteria {
-    yes: "A request, question or instruction for the assistant, such as opening an app, finding, \
-clicking, typing or asking about something",
-    no: "Talk to another person, a phone call, reading text aloud, filler words or thinking aloud",
-};
+someone else in the room or the user thinking aloud? Yes: a request, question or instruction for the \
+assistant, such as opening an app, finding, clicking, typing or asking about something. No: talk to \
+another person, a phone call, reading text aloud, filler words or thinking aloud.";
 const COMPLETE: &str = "complete";
 const COMPLETE_QUESTION: &str = "Are these words, said so far while the user is still talking, \
 already a whole request the assistant could start on now, so that what may follow would only add \
-detail?";
-const COMPLETE_CRITERIA: Criteria = Criteria {
-    yes: "A whole request: \"open Safari\", \"what is on my calendar today\", \"click the blue \
-button\", \"reply to Anna that I am late\"",
-    no: "Cut off mid-sentence or missing what it is about: \"open the\", \"send an email to\", \
-\"can you\", \"I want to\", or a request whose next words would likely change it",
-};
+detail? Yes: \"open Safari\", \"what is on my calendar today\", \"click the blue button\", \"reply \
+to Anna that I am late\". No: cut off mid-sentence or missing what it is about, such as \"open the\", \
+\"send an email to\", \"can you\", \"I want to\", or a request whose next words would likely change it.";
 
 impl App {
     /// How likely the words said so far are addressed to Thingy and a whole
-    /// request already. Both 0 without Jev or when it fails.
-    pub async fn check_utterance(&self, text: &str) -> UtteranceCheck {
+    /// request already, as the live model judges them. Both 0 when it fails.
+    pub async fn check_utterance(&self, user: &User, text: &str) -> UtteranceCheck {
         let unsure = UtteranceCheck {
             addressed: 0.0,
             complete: 0.0,
-        };
-        let Some(decision) = self.decision() else {
-            return unsure;
         };
 
         if text.trim().is_empty() {
             return unsure;
         }
 
+        let model = self.model_for(TurnKind::Voice);
+        let decider = Decider {
+            provider: self.provider.as_ref(),
+            routing: self.routing_for(&model),
+            model,
+            user: user.id().to_owned(),
+            sees_images: false,
+        };
         let state = format!(
             "The user is talking to Thingy, their voice assistant that can use their Mac, and \
              has not finished. Words heard so far: {text}"
         );
         let questions = [
-            (ADDRESSED, ADDRESSED_QUESTION, &ADDRESSED_CRITERIA),
-            (COMPLETE, COMPLETE_QUESTION, &COMPLETE_CRITERIA),
+            (ADDRESSED, ADDRESSED_QUESTION),
+            (COMPLETE, COMPLETE_QUESTION),
         ];
+        let started = std::time::Instant::now();
 
-        match decision.probabilities(&state, &questions).await {
-            Ok(answers) => UtteranceCheck {
-                addressed: answers.get(ADDRESSED).copied().unwrap_or(0.0),
-                complete: answers.get(COMPLETE).copied().unwrap_or(0.0),
-            },
+        match decider.judge(&state, &questions, None).await {
+            Ok(judged) => {
+                log::info!(
+                    "utterance check: addressed {:.2}, complete {:.2} in {} ms",
+                    judged.chance(ADDRESSED),
+                    judged.chance(COMPLETE),
+                    started.elapsed().as_millis()
+                );
+                UtteranceCheck {
+                    addressed: judged.chance(ADDRESSED),
+                    complete: judged.chance(COMPLETE),
+                }
+            }
             Err(error) => {
                 log::warn!("checking an utterance failed: {error:#}");
                 unsure

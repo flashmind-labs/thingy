@@ -3,6 +3,7 @@
 //! only when it asked to see the screen or a line failed.
 
 use super::{
+    decide::Decider,
     guard::{self, Closing},
     instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
@@ -192,6 +193,16 @@ pub(crate) async fn plan(
         latest: None,
         page: None,
         acted: false,
+        actions: 0,
+        checked: 0,
+        decider: Some(Decider {
+            provider: brain.provider,
+            model: brain.model.clone(),
+            routing: brain.routing.clone(),
+            user: brain.user.clone(),
+            sees_images: brain.sees_images,
+        }),
+        done: None,
         unseen: false,
         pushed: 0,
         steps: Vec::new(),
@@ -274,7 +285,24 @@ pub(crate) async fn plan(
         }
 
         if let Some(end) = pass.end {
-            return state.outcome(end);
+            let not_done = match end {
+                End::Done => state.not_done().await,
+                _ => None,
+            };
+            let Some(why) = not_done else {
+                return state.outcome(end);
+            };
+
+            // The screen says otherwise: the model hears why and goes on.
+            state.done = None;
+            messages.push(Message::assistant(pass.written));
+            strip_pictures(&mut messages);
+            let told = format!(
+                "A check of the screen says the request is not done yet: {why}. Carry on, or \
+                 write done again if it is."
+            );
+            messages.push(state.with_screen(told));
+            continue;
         }
 
         // Only words and no step: the model answered.
@@ -289,14 +317,17 @@ pub(crate) async fn plan(
             pass.feedback
         };
 
-        // A picture is sent once: the model saw it, and the screen moves on.
-        for message in &mut messages {
-            if message.parts.is_some() {
-                *message = message.strip_binary_data();
-            }
-        }
-
+        strip_pictures(&mut messages);
         messages.push(state.with_screen(results));
+    }
+}
+
+/// A picture is sent once: the model saw it, and the screen moves on.
+fn strip_pictures(messages: &mut [Message]) {
+    for message in messages {
+        if message.parts.is_some() {
+            *message = message.strip_binary_data();
+        }
     }
 }
 
@@ -464,6 +495,15 @@ struct State<'a> {
     page: Option<Page>,
     /// Whether a step changed something on the Mac this turn.
     acted: bool,
+    /// How many steps changed something on the Mac this turn, and how many
+    /// had when done was last checked.
+    actions: usize,
+    checked: usize,
+    /// Asks the live model whether the turn is done and whether a line
+    /// still fits the screen; `None` where nothing judges.
+    decider: Option<Decider<'a>>,
+    /// The words of the done line, shown once the turn ends done.
+    done: Option<String>,
     /// Whether `tree` is a screen an open left that the model has not
     /// seen, so its numbers mean nothing to it yet.
     unseen: bool,
@@ -508,11 +548,18 @@ enum Ran {
 }
 
 impl<'a> State<'a> {
+    fn mark_acted(&mut self) {
+        self.acted = true;
+        self.actions += 1;
+    }
+
     fn outcome(self, end: End) -> Outcome {
         // A turn that ends without done still shows its last line; one
         // handed on leaves the reply to the full assistant.
-        if !matches!(end, End::Task(_)) {
-            self.shown.finish(None);
+        match end {
+            End::Task(_) => {}
+            End::Done => self.shown.finish(self.done.as_deref()),
+            _ => self.shown.finish(None),
         }
 
         let said = self
@@ -629,6 +676,20 @@ impl<'a> State<'a> {
 
                 if cancel.is_cancelled() {
                     cut.cancel();
+                    break;
+                }
+
+                // A screen that moved on since the line was written may
+                // not be the one it was meant for: the model looks again.
+                if acts(&line)
+                    && let Some(why) = self.stale(&raw).await
+                {
+                    cut.cancel();
+                    let _ = writeln!(
+                        feedback,
+                        "- {raw}: not run, the screen changed since it was written ({why}). \
+                         The lines after it did not run."
+                    );
                     break;
                 }
 
@@ -782,7 +843,7 @@ impl<'a> State<'a> {
                 Ran::Quiet
             }
             Line::Done(words) => {
-                self.shown.finish(words.as_deref());
+                self.done = words;
                 Ran::End(End::Done)
             }
             Line::Task(goal) => Ran::End(End::Task(goal)),
@@ -1169,7 +1230,7 @@ impl<'a> State<'a> {
     fn answered(&mut self, tool: MacTool, reply: Result<Reply, MacError>) -> (Ran, String, bool) {
         match reply {
             Ok(Reply::Acted(acted)) => {
-                self.acted = true;
+                self.mark_acted();
                 log::info!(
                     "planner act: {} ms acting, {} ms until the screen {}, {} ms reading it",
                     acted.timing.act_ms,
@@ -1208,7 +1269,7 @@ impl<'a> State<'a> {
                 (ran, detail, true)
             }
             Ok(Reply::Done { detail }) => {
-                self.acted = true;
+                self.mark_acted();
                 let detail = if detail.trim().is_empty() {
                     "done".to_owned()
                 } else {
@@ -1384,6 +1445,128 @@ impl<'a> State<'a> {
         };
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
+    }
+
+    /// Why the turn is not done though the model wrote done, when the live
+    /// model judges so from the screen. Only asked again once more steps
+    /// changed something since it was last asked, and never for a turn
+    /// that only answered.
+    async fn not_done(&mut self) -> Option<String> {
+        let decider = self.decider.as_ref()?;
+
+        if self.actions == self.checked {
+            return None;
+        }
+
+        self.checked = self.actions;
+        let newest = self.hands.screens().and_then(Screens::newest);
+        let screen = match &newest {
+            Some(seen) => listed(&seen.update.tree),
+            None => self
+                .latest
+                .as_ref()
+                .or(self.tree.as_ref())
+                .map_or_else(String::new, listed),
+        };
+        let mut state = format!("The user asked: {}\nWhat Thingy did:\n", self.goal);
+
+        for step in &self.steps {
+            let _ = writeln!(
+                state,
+                "- {}: {}",
+                Into::<&'static str>::into(step.tool),
+                first_line(&step.output)
+            );
+        }
+
+        let _ = write!(state, "The screen now:\n{screen}");
+
+        if let Some(words) = &self.done {
+            let _ = write!(state, "\nThingy is about to tell the user: {words}");
+        }
+
+        let started = Instant::now();
+        let judged = decider
+            .judge(
+                &state,
+                &[(
+                    "done",
+                    "Is what the user asked for done, as the steps and the screen now show?",
+                )],
+                newest.as_ref().and_then(|seen| seen.frame.as_deref()),
+            )
+            .await;
+        log::info!(
+            "planner done check: {} in {} ms",
+            match &judged {
+                Ok(judged) => format!("{:.2}", judged.chance("done")),
+                Err(error) => format!("failed, {error}"),
+            },
+            started.elapsed().as_millis()
+        );
+        let judged = judged.ok()?;
+        (judged.chance("done") < 0.5).then(|| {
+            Some(judged.why)
+                .filter(|why| !why.is_empty())
+                .unwrap_or_else(|| "it does not look done".to_owned())
+        })
+    }
+
+    /// Why `raw`, an acting line, no longer fits the screen, when the Mac
+    /// pushed one that shows another app or window than the model saw and
+    /// the live model judges the line written for what was there before.
+    async fn stale(&mut self, raw: &str) -> Option<String> {
+        let decider = self.decider.as_ref()?;
+        let newest = self.hands.screens()?.newest()?;
+        let known = self.latest.as_ref().or(self.tree.as_ref())?;
+
+        if newest.version <= self.pushed
+            || (newest.update.tree.app == known.app && newest.update.tree.window == known.window)
+        {
+            return None;
+        }
+
+        let state = format!(
+            "The user asked: {}\nThingy wrote this line for the screen it saw then:\n{raw}\n\
+             The screen then: {}\nThe screen now:\n{}",
+            self.goal,
+            place_of(known),
+            listed(&newest.update.tree)
+        );
+        let started = Instant::now();
+        let judged = decider
+            .judge(
+                &state,
+                &[(
+                    "stale",
+                    "Has the screen moved on so that running the line now would act on \
+                     something other than what it was written for?",
+                )],
+                newest.frame.as_deref(),
+            )
+            .await;
+        log::info!(
+            "planner stale check: {} in {} ms",
+            match &judged {
+                Ok(judged) => format!("{:.2}", judged.chance("stale")),
+                Err(error) => format!("failed, {error}"),
+            },
+            started.elapsed().as_millis()
+        );
+        let judged = judged.ok()?;
+
+        if judged.chance("stale") < 0.5 {
+            return None;
+        }
+
+        // The model sees the screen it moved on to.
+        self.pushed = newest.version;
+        self.latest = Some(newest.update.tree);
+        Some(
+            Some(judged.why)
+                .filter(|why| !why.is_empty())
+                .unwrap_or_else(|| "another app or window is in front".to_owned()),
+        )
     }
 
     /// The newest picture the Mac pushed, when the model reads pictures.
@@ -1616,7 +1799,7 @@ impl<'a> State<'a> {
             cwd: None,
             timeout_secs: COMMAND_SECS,
         };
-        self.acted = true;
+        self.mark_acted();
 
         match self.hands.ask(&request).await {
             Ok(Reply::Ran(run)) => Ran::Saw(crate::tools::shell::report(&run)),
@@ -1841,6 +2024,11 @@ impl<'a> Driver<'a> {
                 latest: None,
                 page: None,
                 acted: false,
+                actions: 0,
+                checked: 0,
+                // A live engine's model judges its own turn.
+                decider: None,
+                done: None,
                 unseen: false,
                 pushed: 0,
                 steps: Vec::new(),
@@ -1903,7 +2091,8 @@ impl<'a> Driver<'a> {
             }
         }
 
-        self.state.shown.finish(None);
+        let done = self.state.done.take();
+        self.state.shown.finish(done.as_deref());
 
         if let Some(screen) = self.state.seen_screen() {
             let _ = writeln!(out, "The screen now:\n{screen}");
@@ -2134,6 +2323,34 @@ fn line_text(line: &Line) -> String {
         Line::Scroll { dy, .. } => format!("scroll up {}", -dy),
         other => format!("{other:?}"),
     }
+}
+
+/// Whether `line` changes something on the Mac.
+fn acts(line: &Line) -> bool {
+    matches!(
+        line,
+        Line::Click { .. }
+            | Line::Type { .. }
+            | Line::Press(_)
+            | Line::Scroll { .. }
+            | Line::Open(_)
+            | Line::PageClick(_)
+            | Line::PageType { .. }
+            | Line::Run(_)
+    )
+}
+
+/// The app and window `tree` shows.
+fn place_of(tree: &Tree) -> String {
+    match tree.window.as_deref().filter(|window| !window.is_empty()) {
+        Some(window) => format!("{}, window \"{window}\"", tree.app),
+        None => tree.app.clone(),
+    }
+}
+
+/// `tree` as a judgment reads it: where, then its elements.
+fn listed(tree: &Tree) -> String {
+    format!("{}\n{}", place_of(tree), tree.text.trim_end())
 }
 
 /// What the model is told of a picture of the screen: how its pixels map

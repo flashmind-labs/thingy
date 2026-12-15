@@ -59,7 +59,7 @@ pub(super) async fn check_utterance(
         return Err(ApiError::bad_request("too long"));
     }
 
-    Ok(cx.app.check_utterance(&text).await)
+    Ok(cx.app.check_utterance(&cx.user, &text).await)
 }
 
 pub(super) async fn list_live_engines(cx: Cx, _: ListLiveEngines) -> Reply<Vec<LiveEngineInfo>> {

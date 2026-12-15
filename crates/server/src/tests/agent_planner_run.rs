@@ -56,6 +56,10 @@ struct Model {
     pictures: Mutex<Vec<Vec<bool>>>,
     /// Per call, the picture its last message held.
     images: Mutex<Vec<Option<String>>>,
+    /// What the judgments say, in turn, then that it is done and nothing
+    /// is stale; and what each was asked.
+    judgments: Mutex<VecDeque<&'static str>>,
+    judged: Mutex<Vec<String>>,
 }
 
 impl Model {
@@ -65,7 +69,18 @@ impl Model {
             asked: Mutex::default(),
             pictures: Mutex::default(),
             images: Mutex::default(),
+            judgments: Mutex::default(),
+            judged: Mutex::default(),
         }
+    }
+
+    fn judging(self, judgments: Vec<&'static str>) -> Self {
+        *self.judgments.lock().unwrap() = judgments.into();
+        self
+    }
+
+    fn judged(&self) -> Vec<String> {
+        self.judged.lock().unwrap().clone()
     }
 
     fn asked(&self) -> Vec<Vec<String>> {
@@ -88,6 +103,24 @@ impl LlmProvider for Model {
     }
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        // A judgment is answered apart from the planner's replies.
+        if request.messages[0].content.starts_with("You judge") {
+            self.judged
+                .lock()
+                .unwrap()
+                .push(request.messages[1].content.clone());
+            let answer = self
+                .judgments
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or("{\"done\": 1, \"stale\": 0}");
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(answer.to_owned()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
         self.images.lock().unwrap().push(
             request
                 .messages
@@ -1514,4 +1547,99 @@ fn a_heard_name_matches_names_that_sound_like_it() {
     assert!(!sounds_like("More", "marla"));
     assert!(!sounds_like("Lena Park", "marla"));
     assert!(!sounds_like("Marlowe", "a"));
+}
+
+#[tokio::test]
+async fn done_that_the_screen_does_not_bear_out_goes_on() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click #4\n", "done \"Saved.\"\n"]),
+        Script::Fixed(vec!["click #4\n", "done \"Saved now.\"\n"]),
+        // Done with nothing new done is not checked again.
+        Script::Fixed(vec!["done \"Saved now.\"\n"]),
+    ])
+    .judging(vec![
+        "{\"done\": 0.1, \"why\": \"the note is still unsaved\"}",
+        "{\"done\": 0.2}",
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "save the note").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(model.judged().len(), 2);
+    assert!(model.judged()[0].contains("The user asked: save the note"));
+    let told = model.asked()[1].last().unwrap().clone();
+    assert!(
+        told.contains("not done yet: the note is still unsaved"),
+        "{told}"
+    );
+    assert!(
+        model.asked()[2]
+            .last()
+            .unwrap()
+            .contains("it does not look done")
+    );
+    // Only the last done's words reach the user.
+    assert_eq!(outcome.said, "Saved now.");
+}
+
+#[tokio::test]
+async fn an_answer_with_no_step_is_not_checked() {
+    let model = Model::with(vec![Script::Fixed(vec!["done \"Two posts.\"\n"])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "what is on screen").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(model.judged().is_empty());
+    assert_eq!(outcome.said, "Two posts.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_written_for_a_screen_that_moved_on_waits_for_the_model() {
+    let (write, written) = tokio::sync::mpsc::unbounded_channel();
+    let model = Model::with(vec![Script::Live(written), Script::Fixed(vec!["done\n"])])
+        .judging(vec!["{\"stale\": 0.9, \"why\": \"Mail is in front now\"}"]);
+    let pushing = Pushing::default();
+    pushing
+        .screens
+        .push(chrome_update("GitHub", "https://github.com/", None, 20));
+    let screen = Screen::default();
+    let brain = brain(&model);
+    let ask = Ask {
+        message: "I am done with GitHub for today",
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: false,
+    };
+    // The user brings Mail to the front once the turn read the screen.
+    let cancel = CancellationToken::new();
+    let planning = plan(&brain, &pushing, None, &screen, &ask, &cancel);
+    let switching = async {
+        tokio::task::yield_now().await;
+        pushing.screens.push(ScreenUpdate {
+            tree: Tree {
+                app: "Mail".into(),
+                window: Some("Inbox".into()),
+                text: "[1] button \"Reply\" @10,10".into(),
+                elements: 1,
+                truncated: false,
+                table: Some(TableId(30)),
+            },
+            ..chrome_update("GitHub", "https://github.com/", None, 30)
+        });
+        write.send("press cmd+w\n".to_owned()).unwrap();
+        drop(write);
+    };
+    let (outcome, ()) = tokio::join!(planning, switching);
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(pushing.mac.asked().is_empty(), "{:?}", pushing.mac.asked());
+    let told = model.asked()[1].last().unwrap().clone();
+    assert!(
+        told.contains("not run, the screen changed since it was written (Mail is in front now)"),
+        "{told}"
+    );
+    assert!(told.contains("Frontmost app: Mail"), "{told}");
 }
