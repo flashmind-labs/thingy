@@ -69,6 +69,13 @@ export function panelLines(view: PanelView, said: string): PanelLines {
   return { mode: modeOf(view), you: you(view, said), thingy: thingy(view) };
 }
 
+/// Whether live mode hears the user now: all the time it is on, while Thingy works and speaks too, so they can talk
+/// over it. Push to talk hears only while Option is held, and a voice note never.
+export function hears(view: PanelView): boolean {
+  if (view.title !== null) return false;
+  return !view.hold_only || view.phase === "holding";
+}
+
 function modeOf(view: PanelView): Mode {
   switch (view.phase) {
     case "holding": return "hold";

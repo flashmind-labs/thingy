@@ -11,13 +11,18 @@ use std::{
 };
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
-use tokio::{sync::mpsc, time::interval};
+use tauri::async_runtime::JoinHandle;
+use tokio::{
+    sync::mpsc,
+    time::{interval, sleep},
+};
 use uuid::Uuid;
 
-/// Whether the user may be talking in `phase`, so words still being heard
-/// show.
+/// Whether words still being heard show in `phase`: always, as live mode
+/// listens throughout, but while Thingy speaks, when they would mostly be
+/// its own voice coming back.
 pub(super) fn hearing(phase: Phase) -> bool {
-    matches!(phase, Phase::Listening | Phase::Holding)
+    phase != Phase::Speaking
 }
 
 /// How often live mode checks pauses and moves the orb.
@@ -25,6 +30,10 @@ const TICK: Duration = Duration::from_millis(50);
 /// Loudness above which the microphone counts as hearing someone.
 const SOUND_LEVEL: f32 = 0.12;
 const NOTHING_TO_REPEAT: &str = "Nothing to repeat";
+/// How long a reply to cancel that has not started yet is looked for,
+/// checking every `FIND_RUN_EVERY`.
+const FIND_RUN_WAIT: Duration = Duration::from_secs(2);
+const FIND_RUN_EVERY: Duration = Duration::from_millis(150);
 
 impl Voice {
     pub(super) fn end_mode(&self) -> EndMode {
@@ -194,24 +203,34 @@ impl Voice {
     }
 
     /// Cancels run `run` on the server, or the run going on in `chat` when
-    /// it had not started yet as far as live mode heard.
-    fn cancel_run(&self, chat: Option<Uuid>, run: Option<String>) {
+    /// it had not started yet as far as live mode heard. The next message
+    /// waits for it, as the chat takes no new one before.
+    fn cancel_run(&self, chat: Option<Uuid>, run: Option<String>) -> JoinHandle<()> {
         let thingy = self.thingy.clone();
         tauri::async_runtime::spawn(async move {
             let run = match (run, chat) {
                 (Some(run), _) => run,
-                (None, Some(chat)) => match thingy.active_run(&chat.to_string()).await {
-                    Ok(Some(run)) => run,
-                    Ok(None) => return,
-                    Err(e) => return log::warn!("finding the reply to cancel: {e}"),
-                },
+                (None, Some(chat)) => {
+                    // The message may still be on its way to the server.
+                    let started = Instant::now();
+                    loop {
+                        match thingy.active_run(&chat.to_string()).await {
+                            Ok(Some(run)) => break run,
+                            Ok(None) if started.elapsed() < FIND_RUN_WAIT => {
+                                sleep(FIND_RUN_EVERY).await;
+                            }
+                            Ok(None) => return,
+                            Err(e) => return log::warn!("finding the reply to cancel: {e}"),
+                        }
+                    }
+                }
                 (None, None) => return,
             };
 
             if let Err(e) = thingy.call(CancelRun { id: run }).await {
                 log::warn!("cancelling a spoken reply: {e}");
             }
-        });
+        })
     }
 
     /// The pause settings changed.
@@ -301,6 +320,9 @@ impl Voice {
             match effect {
                 // A voice note is only read out: nothing listens.
                 Effect::Transcribe if self.is_note(id) => {}
+                // One transcription runs for the whole of live mode: it only
+                // opens when none does, such as after a hold let go.
+                Effect::Transcribe if self.transcribing(id) => {}
                 Effect::Transcribe => self.transcribe(id),
                 Effect::EndTranscription => self.end_transcription(id),
                 Effect::Send { text, new_chat } => self.send_or_finish(id, text, new_chat),
@@ -325,7 +347,10 @@ impl Voice {
                             (s.chat, s.run.take())
                         });
                     if let Some((chat, run)) = cancel {
-                        self.cancel_run(chat, run);
+                        let stopping = self.cancel_run(chat, run);
+                        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+                            s.stopping = Some(stopping);
+                        }
                     }
                 }
                 Effect::Leave { draft, why } => {

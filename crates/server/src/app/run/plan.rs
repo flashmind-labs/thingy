@@ -83,7 +83,9 @@ impl App {
             .map_or_else(Conversation::new, |context| context.conversation);
         // As in a full turn: the last reply's suggestions are not kept.
         drop_follow_ups(&mut conversation);
-        let earlier = earlier(&conversation);
+        let mut earlier = earlier(&conversation);
+        let stopped = stopped_note(&conversation, Utc::now());
+        earlier.extend(stopped.clone());
         let languages = match user.spoken_languages().await {
             Ok(languages) => languages.map(|languages| languages_line(&languages)),
             Err(error) => {
@@ -131,9 +133,12 @@ impl App {
 
         let nothing_done = outcome.steps.is_empty() && outcome.said.trim().is_empty();
         let (status, closing) = match &outcome.end {
-            End::Task(_) => return Ok(Planned::Handed(handed_note(&outcome.steps))),
+            End::Task(_) => {
+                let notes = [stopped, handed_note(&outcome.steps)];
+                return Ok(Planned::Handed(join_notes(notes)));
+            }
             // The model or the screen failed before anything happened: the full turn tries.
-            End::Failed(_) if nothing_done => return Ok(Planned::Handed(None)),
+            End::Failed(_) if nothing_done => return Ok(Planned::Handed(stopped)),
             End::Done => (RunStatus::Completed, None),
             End::MacStopped => (
                 RunStatus::Completed,
@@ -303,6 +308,33 @@ fn handed_note(steps: &[Step]) -> Option<String> {
         "Live mode already did this on the user's Mac for this request: {}.",
         done.join("; ")
     ))
+}
+
+/// How recent a stopped turn is for the next request to be read as
+/// following it up.
+const STOPPED_RECENT: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
+
+/// A note that the turn before was stopped by the user, just now, usually by
+/// talking over it in live mode: the new words often correct it ("no, the
+/// other one"), add to it ("also open Slack") or replace it.
+fn stopped_note(conversation: &Conversation, now: chrono::DateTime<Utc>) -> Option<String> {
+    let last = conversation
+        .entries()
+        .iter()
+        .rev()
+        .find(|entry| entry.is_user() || entry.is_assistant())?;
+    let stopped = last.is_assistant()
+        && last.content().trim_end().ends_with(STOPPED)
+        && now - last.timestamp < STOPPED_RECENT;
+    stopped.then(|| {
+        "Note: the user stopped the request above before it finished, to say this. What it          did on the Mac is above. Read their words as correcting it, adding to it or          replacing it, and do not redo what is done."
+            .to_owned()
+    })
+}
+
+fn join_notes(notes: [Option<String>; 2]) -> Option<String> {
+    let notes: Vec<String> = notes.into_iter().flatten().collect();
+    (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
 /// The chat's last few lines, oldest first, cut short.

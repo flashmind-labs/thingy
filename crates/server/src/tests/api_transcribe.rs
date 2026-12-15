@@ -25,27 +25,27 @@ impl Words for Said {
 }
 
 #[tokio::test]
-async fn too_much_audio_is_refused() {
-    let session = fake::Words.open().await.expect("the fake opens");
-    let big = ByteBuf::from(vec![0u8; MAX_TRANSCRIBE_BYTES + 1]);
-    let refused = relay(
+async fn too_much_audio_ends_with_the_words_heard() {
+    let said = Said::default();
+    let speech = tone(3000, 8000);
+    let big = ByteBuf::from(vec![0u8; MAX_TRANSCRIBE_BYTES]);
+    let session = hearing(&["Hola", " qué tal"]);
+    // The chunk past the limit never reaches the provider, and nothing
+    // after it is read.
+    let chunks = vec![speech, big, tone(3000, 8000)];
+    relay(
         session,
         &Languages::default(),
-        &mut List(vec![big]),
-        &Said::default(),
+        &mut List(chunks),
+        &said,
         IDLE,
     )
-    .await;
-    assert!(matches!(refused, Err(ApiError::BadRequest { .. })));
-}
-
-/// A client that never sends again.
-struct Stalled;
-
-impl Chunks for Stalled {
-    async fn next_chunk(&mut self) -> Result<Option<ByteBuf>, ApiError> {
-        std::future::pending().await
-    }
+    .await
+    .expect("ends as asked");
+    assert_eq!(
+        heard(&said),
+        [Heard::Delta("Hola".into()), Heard::Done("Hola".into())]
+    );
 }
 
 #[tokio::test]

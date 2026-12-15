@@ -14,6 +14,7 @@ use std::{
 use thingy_live::{Input, Phase};
 use thingy_proto::{CancelRun, CheckUtterance, UtteranceCheck};
 use tokio::time::sleep;
+use uuid::Uuid;
 
 /// How likely the words must be meant for Thingy, and a whole request, for
 /// the turn to start before the key is let go.
@@ -201,6 +202,18 @@ impl Voice {
         }
     }
 
+    /// Waits a little for a stopped turn to let go of `chat`.
+    pub(super) async fn wait_free(&self, chat: Uuid) {
+        let started = Instant::now();
+
+        while started.elapsed() < FREE_WAIT {
+            match self.thingy.active_run(&chat.to_string()).await {
+                Ok(Some(_)) => sleep(FREE_EVERY).await,
+                _ => break,
+            }
+        }
+    }
+
     /// Stops the early turn and sends `correction` in the same chat once
     /// the chat is free.
     fn correct(self: &Arc<Self>, id: u64, correction: String) {
@@ -226,14 +239,7 @@ impl Voice {
             }
 
             if let Some(chat) = chat {
-                let started = Instant::now();
-
-                while started.elapsed() < FREE_WAIT {
-                    match me.thingy.active_run(&chat.to_string()).await {
-                        Ok(Some(_)) => sleep(FREE_EVERY).await,
-                        _ => break,
-                    }
-                }
+                me.wait_free(chat).await;
             }
 
             me.send(id, correction, false);

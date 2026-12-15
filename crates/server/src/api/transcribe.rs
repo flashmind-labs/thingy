@@ -13,13 +13,14 @@ use crate::{
 };
 use serde_bytes::ByteBuf;
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// How long the provider gets to finish once the audio ended.
 const FINISH_WAIT: Duration = Duration::from_secs(10);
 /// How long the client may send nothing before the transcription ends.
 const IDLE: Duration = Duration::from_secs(30);
-/// The longest a live transcription runs.
+/// How long a live transcription takes audio. Then it ends with its words,
+/// as at `MAX_TRANSCRIBE_BYTES`, and live mode opens the next one at once.
 const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
 /// The RMS level of a chunk that holds sound, such as speech, rather than
 /// a quiet room: about -30 dBFS.
@@ -96,7 +97,8 @@ async fn run(
 ) -> Reply<()> {
     let relayed = relay(live.session, &live.languages, uplink, words, IDLE);
 
-    match timeout(MAX_LENGTH, relayed).await {
+    // The provider gets its time to finish after the audio ends.
+    match timeout(MAX_LENGTH + FINISH_WAIT, relayed).await {
         Ok(relayed) => relayed,
         Err(_) => Err(ApiError::bad_request("the transcription ran too long")),
     }
@@ -141,8 +143,10 @@ impl Words for Sink<Dictation> {
 }
 
 /// Feeds the client's audio to `session` and its words back; a client quiet for `idle` is cut off.
-/// Words heard before there was enough loud audio, or in a script none of `languages` is written
-/// in, are dropped: a provider guessing at a quiet room makes them up.
+/// Past `MAX_LENGTH` or `MAX_TRANSCRIBE_BYTES` the audio ends and the words heard come back, so
+/// live mode, which listens all along, opens another. Words heard before there was enough loud
+/// audio, or in a script none of `languages` is written in, are dropped: a
+/// provider guessing at a quiet room makes them up.
 pub(super) async fn relay(
     session: Session,
     languages: &Languages,
@@ -152,6 +156,7 @@ pub(super) async fn relay(
 ) -> Reply<()> {
     let Session { audio, mut heard } = session;
     let mut audio = Some(audio);
+    let ends = Instant::now() + MAX_LENGTH;
     let mut total = 0usize;
     // The loudest sample, and how much audio held sound, to tell silence
     // or a lone click from speech nobody understood.
@@ -182,7 +187,9 @@ pub(super) async fn relay(
                                 loud += chunk.len();
                             }
                             if total > MAX_TRANSCRIBE_BYTES {
-                                return Err(ApiError::bad_request("too much audio"));
+                                // Dropping the sender ends it with what it heard.
+                                audio = None;
+                                continue;
                             }
 
                             if to.send(chunk.into_vec()).await.is_err() {
@@ -196,6 +203,10 @@ pub(super) async fn relay(
                     continue;
                 }
                 event = heard.recv() => event,
+                () = sleep_until(ends) => {
+                    audio = None;
+                    continue;
+                }
             },
             None => match timeout(FINISH_WAIT, heard.recv()).await {
                 Ok(event) => event,
@@ -236,6 +247,7 @@ pub(super) async fn relay(
                     // Clears words that may still change, shown before.
                     words.say(Heard::Partial(String::new())).await?;
                 }
+
             }
             Some(Ok(Heard::Partial(text))) => {
                 if believable(&text) {

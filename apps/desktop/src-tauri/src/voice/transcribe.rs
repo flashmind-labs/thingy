@@ -85,6 +85,15 @@ impl Voice {
         tauri::async_runtime::spawn(async move { me.run_transcription(id, run, sound).await });
     }
 
+    /// Whether session `id` has a transcription running, not one ending
+    /// for a hold let go.
+    pub(super) fn transcribing(&self, id: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.stt.is_some() && s.finishing.is_none())
+    }
+
     pub(super) fn end_transcription(&self, id: u64) {
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
             // Dropping the sender ends the audio; the run's last words no

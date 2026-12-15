@@ -108,11 +108,12 @@ fn sentences(text: &str) -> Vec<String> {
 impl Voice {
     /// Sends what was said, and reads the reply out as it streams.
     pub(super) fn send(self: &Arc<Self>, id: u64, text: String, new_chat: bool) {
-        let (chat, reply, dropped) = {
+        let (chat, reply, dropped, stopping) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
             };
+            let stopping = s.stopping.take();
             let made = new_chat || s.chat.is_none();
             let chat = match s.chat {
                 Some(chat) if !made => chat,
@@ -141,7 +142,7 @@ impl Voice {
                 .chat_before
                 .map(|c| s.asks.drop_turns_of(&c.to_string()))
                 .unwrap_or_default();
-            (chat, s.reply, dropped)
+            (chat, s.reply, dropped, stopping)
         };
 
         for query_id in dropped {
@@ -165,6 +166,16 @@ impl Voice {
             };
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = Channel::new(|_| Ok(()));
+
+            // Talked over: the turn it stopped lets go of the chat first.
+            if let Some(stopping) = stopping {
+                if let Err(e) = stopping.await {
+                    log::debug!("stopping the last reply: {e}");
+                }
+
+                me.wait_free(chat).await;
+            }
+
             let answer = thingy.post_heard(chat, sent, quiet, Some(&teller)).await;
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");

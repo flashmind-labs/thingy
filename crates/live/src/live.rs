@@ -3,7 +3,7 @@
 //! server and plays the audio for each `Effect`.
 
 use crate::{
-    command::Command,
+    command::{Command, stops_turn},
     turn::{Closed, Turn},
 };
 use std::time::{Duration, Instant};
@@ -356,13 +356,11 @@ impl Live {
             // The reply ended: with nothing to say aloud, all of it said,
             // or failed.
             (Phase::Thinking | Phase::Speaking, Input::ReplyFailed | Input::SpeakDone) => {
-                self.listen(now);
-                vec![self.resume()]
+                self.back_to_listening(now)
             }
             (Phase::Thinking | Phase::Speaking, Input::Approval) => {
                 self.approval = true;
-                self.listen(now);
-                vec![self.resume()]
+                self.back_to_listening(now)
             }
             (Phase::Waiting, Input::Answered) => {
                 self.approval = false;
@@ -478,14 +476,8 @@ impl Live {
     fn listening_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
-        // A short pause setting must not send a lone "stop" as a message.
-        let phrase_pause = match self.mode {
-            EndMode::Pause => PHRASE_PAUSE.min(self.pause),
-            EndMode::Word => PHRASE_PAUSE,
-        };
-
         if self.turn.is_open()
-            && quiet >= phrase_pause
+            && quiet >= self.phrase_pause()
             && let Closed::Command(command) = self.turn.close()
         {
             return self.command(command);
@@ -511,15 +503,16 @@ impl Live {
         Vec::new()
     }
 
-    /// Checks what was said while Thingy thinks or speaks. A whole phrase
-    /// that is a command acts. While Thingy speaks, a phrase of its own
-    /// words is its voice coming back and does nothing; other words talk
-    /// over it: it stops, and they start the next message. Push to talk
-    /// only listens while held, so there only the command counts.
+    /// Checks what was said while Thingy thinks or speaks, once the phrase
+    /// closed after the same pause that closes one while listening. A stop
+    /// phrase stops the turn. Other words, unless they are Thingy's own voice
+    /// coming back, stop it too and start the next message, which a pause
+    /// then sends as it would any. Push to talk only listens while held, so
+    /// there only the stop counts.
     fn barge_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
-        if !self.barge.is_open() || quiet < PHRASE_PAUSE {
+        if !self.barge.is_open() || quiet < self.phrase_pause() {
             return Vec::new();
         }
 
@@ -527,24 +520,53 @@ impl Live {
         let heard = self.barge.text();
         self.barge.clear();
 
-        match closed {
-            Closed::Command(Command::Stop) => {
+        match barge(closed, &heard, self.hold_only || !self.talks_over(&heard)) {
+            Barge::Stop => {
                 let mut out = self.interrupt(now);
                 out.push(self.resume());
                 out.push(Effect::Toast(Toast::Stopped));
                 out
             }
-            Closed::Kept
-                if self.phase == Phase::Speaking && !self.hold_only && self.talks_over(&heard) =>
-            {
+            Barge::Redirect => {
+                let last_word = self.active_at;
                 let mut out = self.interrupt(now);
                 self.turn.restore(&heard);
                 self.armed = true;
-                out.extend([self.resume(), Effect::Show]);
+                // The pause that sends them counts from their last word.
+                self.active_at = last_word;
+                out.extend([self.resume(), Effect::Toast(Toast::Stopped), Effect::Show]);
                 out
             }
-            _ => Vec::new(),
+            Barge::Nothing => Vec::new(),
         }
+    }
+
+    /// Quiet after a phrase before it closes. A short pause setting must
+    /// not send a lone "stop" as a message, nor wait longer to hear it.
+    fn phrase_pause(&self) -> Duration {
+        match self.mode {
+            EndMode::Pause => PHRASE_PAUSE.min(self.pause),
+            EndMode::Word => PHRASE_PAUSE,
+        }
+    }
+
+    /// The reply ended. The words of a phrase still open that talk over
+    /// it are the start of the next message, not lost.
+    fn back_to_listening(&mut self, now: Instant) -> Vec<Effect> {
+        let heard = self.barge.text();
+        let carried = !self.hold_only && self.talks_over(&heard) && !stops_turn(&heard);
+
+        if carried {
+            self.turn.restore(&heard);
+            self.armed = true;
+        }
+
+        self.listen(now);
+        let mut out = vec![self.resume()];
+        if carried {
+            out.push(Effect::Show);
+        }
+        out
     }
 
     /// Whether `heard`, said while Thingy speaks, is the user talking over
@@ -609,6 +631,30 @@ impl Live {
         }
         out.push(Effect::Leave { draft, why });
         out
+    }
+}
+
+/// What a phrase said while Thingy works on a turn does to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Barge {
+    /// "stop", "cancel", "para": the turn stops and nothing is sent.
+    Stop,
+    /// Other words: the turn stops and they start the next message.
+    Redirect,
+    /// Thingy's own voice coming back, a stray word, or words while only
+    /// a hold of Option listens.
+    Nothing,
+}
+
+/// What the phrase that closed as `closed`, with `heard` its words kept,
+/// does to the turn running. `ignored` says the words do not talk over it:
+/// too few, Thingy's own voice, or push to talk between holds.
+fn barge(closed: Closed, heard: &str, ignored: bool) -> Barge {
+    match closed {
+        Closed::Command(Command::Stop) => Barge::Stop,
+        Closed::Kept if stops_turn(heard) => Barge::Stop,
+        Closed::Kept if !ignored => Barge::Redirect,
+        _ => Barge::Nothing,
     }
 }
 

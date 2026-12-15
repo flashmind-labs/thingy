@@ -4,7 +4,7 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
-import { bubble, panelLines, readPanelView, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
+import { bubble, hears, panelLines, readPanelView, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Pill } from "./pill-view.tsx";
 import { advance, launch, readThrown, type Flight } from "./throw-state.ts";
 import { Robot } from "../ui/avatar.tsx";
@@ -228,7 +228,7 @@ export function Avatar() {
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
   const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
-  const pill = lines ? { mode: lines.mode, line: bubble(lines, toast, goal) } : null;
+  const pill = lines && pillView ? { mode: lines.mode, hears: hears(pillView), line: bubble(lines, toast, goal) } : null;
   const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
@@ -237,7 +237,7 @@ export function Avatar() {
     {live.current && !pill && <button className="ox" id="x" aria-label={view?.title ? "Stop the voice note" : replying ? "Cancel the reply" : "Leave live mode"} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void invoke("cancel_live").catch(ignore); }}><CloseIcon/></button>}
   </div>;
   return <div ref={root} className={pill ? "av docked" : `av ${corner.side} ${corner.edge}`}>
-    {pill && <Pill mode={pill.mode} line={pill.line} robot={cell} />}
+    {pill && <Pill mode={pill.mode} hears={pill.hears} line={pill.line} robot={cell} />}
     {shown.cards && <div className="astack">
       <div className={`otoast${toast?.bad ? " bad" : ""}`} id="toast" role="status" hidden={!noteText || !shown.say}>{noteText}</div>
       <div className={`osay ${line?.kind ?? ""}`} id="say" role="status" aria-live="polite" hidden={!line} onClick={() => { if (line?.kind === "reply") setDismissed(line.text); }}>

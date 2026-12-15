@@ -112,8 +112,8 @@
 .lptext.said { color: var(--pill-dim) }
 .lptext.step { font-size: 13px; color: #d5d9de }
 .lptext.toast.bad { color: #ff9a8b }
-.lpdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pill-dim) }
-.lpill.listen .lpdot, .lpill.hold .lpdot { background: var(--bot-screen); animation: av-dot 1.6s ease-in-out infinite }
+.lpear { flex: none; align-self: center; width: 7px; height: 7px; margin-right: -2px; border-radius: 50%; background: var(--pill-line) }
+.lpear.on { background: var(--bot-screen); animation: av-dot 1.6s ease-in-out infinite }
 .lpspin { display: inline-block; vertical-align: -1px; margin-right: 7px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #3a3f46; border-top-color: var(--bot-screen); animation: lp-spin .8s linear infinite }
 .lpx { flex: none; align-self: center; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
   background: #1f2226; color: var(--pill-dim) }

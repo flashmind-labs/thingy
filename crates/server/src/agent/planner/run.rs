@@ -152,6 +152,7 @@ pub(crate) async fn plan(
     let shown = Shown::new(show);
     let mut state = State {
         hands,
+        cancel: cancel.clone(),
         describer,
         shown: &shown,
         goal: ask.message,
@@ -196,12 +197,13 @@ pub(crate) async fn plan(
     ];
 
     for _ in 0..MAX_PASSES {
-        let Some(pass) = cancel
-            .run_until_cancelled(state.pass(brain, &messages))
-            .await
-        else {
+        // A cancel stops the turn between steps, never inside one, so what
+        // it did is kept whole.
+        let pass = state.pass(brain, &messages).await;
+
+        if cancel.is_cancelled() {
             return state.outcome(End::Cancelled);
-        };
+        }
 
         if let Some(end) = pass.end {
             return state.outcome(end);
@@ -339,6 +341,8 @@ struct Pass {
 /// The turn so far.
 struct State<'a> {
     hands: &'a dyn Hands,
+    /// Stops the turn at the next line.
+    cancel: CancellationToken,
     describer: Option<&'a Describer>,
     shown: &'a Shown<'a>,
     goal: &'a str,
@@ -409,6 +413,7 @@ impl<'a> State<'a> {
         let cut = CancellationToken::new();
         let shown = self.shown;
         let asked = Instant::now();
+        let cancel = self.cancel.clone();
         let reading = async {
             let mut stream = brain.provider.complete(request);
             let mut first = true;
@@ -429,6 +434,7 @@ impl<'a> State<'a> {
                 let event = tokio::select! {
                     biased;
                     _ = cut.cancelled() => break,
+                    _ = cancel.cancelled() => break,
                     event = timeout(MODEL_IDLE, stream.next()) => event,
                 };
 
@@ -480,6 +486,12 @@ impl<'a> State<'a> {
                     }
                 };
                 let ends_pass = line.ends_pass();
+
+                if cancel.is_cancelled() {
+                    cut.cancel();
+                    break;
+                }
+
                 let written_at = asked.elapsed().as_millis();
                 let running = Instant::now();
                 let result = self.run(line).await;
@@ -562,7 +574,10 @@ impl<'a> State<'a> {
             }
             Line::Task(goal) => Ran::End(End::Task(goal)),
             Line::Wait(wait) => {
-                tokio::time::sleep(wait.min(MAX_WAIT)).await;
+                let _ = self
+                    .cancel
+                    .run_until_cancelled(tokio::time::sleep(wait.min(MAX_WAIT)))
+                    .await;
                 Ran::Quiet
             }
             Line::Look => self.look(MacTool::Look, json!({}), None).await,
@@ -1226,6 +1241,8 @@ impl<'a> Driver<'a> {
         Self {
             state: State {
                 hands,
+                // A live engine's calls run whole; the engine stops itself.
+                cancel: CancellationToken::new(),
                 describer,
                 shown,
                 goal,

@@ -44,6 +44,36 @@ fn tells_the_assistant_what_was_already_done() {
 }
 
 #[test]
+fn notes_a_turn_the_user_just_stopped() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("open my mail"));
+    assert_eq!(stopped_note(&conversation, Utc::now()), None);
+
+    conversation.add(ConversationEntry::assistant(format!(
+        "Opening Mail.\n\n{STOPPED}"
+    )));
+    let note = stopped_note(&conversation, Utc::now()).expect("just stopped");
+    assert!(note.contains("stopped the request above"), "{note}");
+    // Long ago, it is only history.
+    let later = Utc::now() + STOPPED_RECENT + chrono::TimeDelta::seconds(1);
+    assert_eq!(stopped_note(&conversation, later), None);
+
+    conversation.add(ConversationEntry::user("thanks"));
+    conversation.add(ConversationEntry::assistant("You're welcome."));
+    assert_eq!(stopped_note(&conversation, Utc::now()), None);
+}
+
+#[test]
+fn joins_the_notes_there_are() {
+    assert_eq!(join_notes([None, None]), None);
+    assert_eq!(join_notes([Some("a".into()), None]), Some("a".into()));
+    assert_eq!(
+        join_notes([Some("a".into()), Some("b".into())]),
+        Some("a\nb".into())
+    );
+}
+
+#[test]
 fn reads_the_last_chat_lines_oldest_first() {
     let mut conversation = Conversation::new();
     conversation.add(ConversationEntry::user("open notes"));

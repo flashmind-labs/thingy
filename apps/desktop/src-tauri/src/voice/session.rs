@@ -18,6 +18,7 @@ use std::{
 };
 use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
+use tauri::async_runtime::JoinHandle;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::AbortHandle,
@@ -139,6 +140,9 @@ pub(super) struct Session {
     pub(super) run: Option<String>,
     /// That run is over: there is nothing left to cancel.
     pub(super) run_done: bool,
+    /// Cancelling a run the user talked over or stopped, which the next
+    /// message waits for.
+    pub(super) stopping: Option<JoinHandle<()>>,
     /// The reply's text so far, for "repeat that".
     pub(super) reply_text: String,
     /// An answer given while the reply was still read out, to follow once
@@ -287,6 +291,7 @@ impl Voice {
                 reply: 0,
                 run: None,
                 run_done: true,
+                stopping: None,
                 reply_text: String::new(),
                 resume: None,
                 reader: Reader::default(),

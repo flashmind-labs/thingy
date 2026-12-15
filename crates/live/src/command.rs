@@ -47,6 +47,30 @@ const PHRASES: &[(Command, &[&str])] = &[
     ),
 ];
 
+/// Phrases that stop a turn Thingy is working on, beyond `Command::Stop`'s.
+/// Only heard while a turn runs: while the user talks they are words, so
+/// "cancel" can still be a message of its own.
+const STOP_TURN: &[&str] = &[
+    "cancel",
+    "cancel it",
+    "cancel that",
+    "stop it",
+    "stop that",
+    "never mind",
+    "nevermind",
+    "cancela",
+    "cancelar",
+    "cancélalo",
+    "cancelalo",
+    "para ya",
+    "páralo",
+    "paralo",
+    "déjalo",
+    "dejalo",
+    "olvídalo",
+    "olvidalo",
+];
+
 /// The words that may end a phrase to send it. "sent" is left out: "the
 /// email was sent" ends a question, not a message.
 const SEND_WORDS: &[&str] = &["send", "envía", "envia", "envoie", "senden", "invia"];
@@ -86,6 +110,11 @@ pub fn phrase_command(phrase: &str) -> Option<Command> {
         .iter()
         .find(|(_, words)| words.contains(&phrase.as_str()))
         .map(|(command, _)| *command)
+}
+
+/// Whether `phrase`, said whole while Thingy works on a turn, stops it.
+pub fn stops_turn(phrase: &str) -> bool {
+    phrase_command(phrase) == Some(Command::Stop) || STOP_TURN.contains(&normalize(phrase).as_str())
 }
 
 /// Where a send word that ends `text` starts, when one does.

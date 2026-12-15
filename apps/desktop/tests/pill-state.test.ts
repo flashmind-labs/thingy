@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bubble, panelLines, readPanelView, toastMs, type PanelView } from "../src/avatar/pill-state.ts";
+import { bubble, hears, panelLines, readPanelView, toastMs, type PanelView } from "../src/avatar/pill-state.ts";
 
 const view = (over: Partial<PanelView>): PanelView => ({
   phase: "listening", words: "", partial: "", line: null, step: null, speaking: false, hold_only: false, finishing: false, title: null, ...over,
@@ -97,4 +97,13 @@ test("a toast stands in for Thingy's line, but not over the user talking", () =>
 test("a long reply keeps its end, and long words keep the newest", () => {
   const reply = bubble(panelLines(view({ phase: "speaking", line: `${"word ".repeat(120)}the end.` }), ""), null);
   assert.ok(reply.kind === "reply" && reply.text.endsWith("the end.") && reply.text.startsWith("…"));
+});
+
+test("live mode hears all the time it is on, while Thingy works and speaks too", () => {
+  assert.equal(hears(view({})), true);
+  assert.equal(hears(view({ phase: "thinking", step: "Opening Safari" })), true);
+  assert.equal(hears(view({ phase: "speaking", speaking: true })), true);
+  assert.equal(hears(view({ hold_only: true })), false);
+  assert.equal(hears(view({ phase: "holding", hold_only: true })), true);
+  assert.equal(hears(view({ phase: "speaking", title: "A note" })), false);
 });
