@@ -287,6 +287,7 @@ impl Voice {
                 hold_only: s.live.hold_only(),
                 finishing: s.finishing.is_some(),
                 sheet: s.sheet,
+                drive: s.drive,
             }
         };
         self.emit(view);
