@@ -356,7 +356,8 @@ pub fn on_held(voice: Voice, bar: Bar) -> Act {
 /// What a click on the avatar does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Click {
-    /// Start live mode in a new chat, the avatar as its face.
+    /// Start live mode, the avatar as its face, in the chat on screen or the
+    /// live chat used lately, else a new one.
     StartLive,
     /// As a tap of Option: interrupt Thingy, or leave while listening.
     Tap,

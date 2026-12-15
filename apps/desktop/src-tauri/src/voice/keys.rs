@@ -83,7 +83,13 @@ impl Voice {
     /// a notice card up they open its chat.
     fn on_two_taps(self: &Arc<Self>) {
         let two = hotkey::on_two(self.voice(), self.bar());
-        self.state().two = Some(two);
+        // Before the bar takes focus, for a third tap.
+        let viewed = self.window_chat();
+        {
+            let mut state = self.state();
+            state.two = Some(two);
+            state.viewed = viewed;
+        }
 
         match two {
             // A notice card up: two taps open its chat, as Open does.
@@ -118,16 +124,20 @@ impl Voice {
     /// or leave it after two taps brought the bar back over the orb. Two
     /// taps that started or left live mode already did what three ask.
     fn on_three_taps(self: &Arc<Self>) {
-        let Some(two) = self.state().two.take() else {
+        let (two, viewed) = {
+            let mut state = self.state();
+            (state.two.take(), state.viewed.take())
+        };
+        let Some(two) = two else {
             return;
         };
 
         match hotkey::on_three(two, LIVE_ENABLED && self.thingy.linked()) {
             hotkey::Three::StartLive => {
-                // Live mode goes on in the chat the bar has, whether the two
-                // taps opened the bar or hid it; it shows in the avatar's
-                // pill and the bar goes.
-                let chat = self.bar_chat();
+                // Live mode goes on in the chat the main window showed, or
+                // the live chat used lately; it shows in the avatar's pill
+                // and the bar goes.
+                let chat = self.resume_chat(viewed);
                 self.start(Start::Live, chat);
             }
             hotkey::Three::Leave => self.leave_live(),
