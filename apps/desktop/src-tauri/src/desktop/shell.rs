@@ -1,7 +1,9 @@
-//! A shell command on this computer, for `Request::RunCommand`. It runs with
-//! the user's login shell, so `PATH` holds what their profile adds, such as
-//! Homebrew, with no input and in a process group of its own, so a timeout
-//! kills everything it started. Only the end of each stream is kept.
+//! A shell command on this computer, for `Request::RunCommand`. It runs in
+//! an interactive login zsh, so `PATH` and aliases hold what `.zprofile` and
+//! `.zshrc` add, such as Homebrew, with no input or terminal and in a process
+//! group of its own, so a timeout kills everything it started. Whatever the
+//! profile prints before the command is dropped, and only the end of each
+//! stream is kept.
 
 use super::brew::tail;
 use std::{
@@ -17,8 +19,15 @@ use tokio::{
     time::timeout,
 };
 
-/// The login shell and how it takes a command.
-const LOGIN_SHELL: [&str; 2] = ["/bin/zsh", "-lc"];
+/// The shell: interactive (`-i`) to read `.zshrc`, login (`-l`) to read
+/// `.zprofile`. With `-c` it prints no prompt.
+const LOGIN_SHELL: [&str; 2] = ["/bin/zsh", "-ilc"];
+/// What the shell runs: a mark on each stream, so what the profile printed
+/// before it can be dropped, then the command from the environment.
+const SCRIPT: &str =
+    r#"printf '%s' "$THINGY_MARK"; printf '%s' "$THINGY_MARK" >&2; eval "$THINGY_COMMAND""#;
+/// Where the command's own output starts.
+const MARK: &str = "\u{1}thingy-command-output\u{1}";
 /// The most of each stream a reply carries, from its end.
 const MAX_OUTPUT: usize = 6000;
 /// How long the output may stay open after the command ended, held by
@@ -30,7 +39,7 @@ pub(crate) async fn run(command: &str, cwd: Option<&Path>, timeout_secs: u64) ->
     run_with(&LOGIN_SHELL, command, cwd, timeout_secs).await
 }
 
-/// Runs `command` as the last argument of `shell`.
+/// Runs `command` with `shell`, which takes `SCRIPT` as its last argument.
 async fn run_with(shell: &[&str], command: &str, cwd: Option<&Path>, timeout_secs: u64) -> Reply {
     let Some((program, args)) = shell.split_first() else {
         return failed("No shell to run the command with.".to_owned());
@@ -45,8 +54,12 @@ async fn run_with(shell: &[&str], command: &str, cwd: Option<&Path>, timeout_sec
     let mut shell = Command::new(program);
     shell
         .args(args)
-        .arg(command)
+        .arg(SCRIPT)
         .current_dir(&dir)
+        .env("THINGY_MARK", MARK)
+        .env("THINGY_COMMAND", command)
+        // Profiles skip prompts, themes and colours on a dumb terminal.
+        .env("TERM", "dumb")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -123,7 +136,7 @@ fn kill_group(child: &mut Child) {
 /// Reads `stream` to its end in the background, keeping its last bytes.
 fn keep_tail(mut stream: impl AsyncRead + Unpin + Send + 'static) -> JoinHandle<Tail> {
     tokio::spawn(async move {
-        let mut kept = Tail::default();
+        let mut kept = Tail::marked(MARK.as_bytes());
         let mut chunk = [0; 8192];
 
         while let Ok(read @ 1..) = stream.read(&mut chunk).await {
@@ -153,16 +166,33 @@ async fn collect(reader: Option<JoinHandle<Tail>>) -> String {
     }
 }
 
-/// The last bytes of a stream, and whether earlier ones were dropped.
-#[derive(Default)]
+/// The last bytes of a stream after its mark, and whether earlier ones were
+/// dropped. Until the mark shows up everything is kept, in case it never does.
 struct Tail {
     bytes: Vec<u8>,
     cut: bool,
+    mark: Option<&'static [u8]>,
 }
 
 impl Tail {
+    fn marked(mark: &'static [u8]) -> Self {
+        Self {
+            bytes: Vec::new(),
+            cut: false,
+            mark: Some(mark),
+        }
+    }
+
     fn push(&mut self, chunk: &[u8]) {
         self.bytes.extend_from_slice(chunk);
+
+        if let Some(mark) = self.mark
+            && let Some(at) = self.bytes.windows(mark.len()).position(|seen| seen == mark)
+        {
+            self.bytes.drain(..at + mark.len());
+            self.cut = false;
+            self.mark = None;
+        }
 
         if self.bytes.len() > 2 * MAX_OUTPUT {
             let drop = self.bytes.len() - MAX_OUTPUT;

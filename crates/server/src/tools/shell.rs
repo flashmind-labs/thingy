@@ -30,7 +30,7 @@ pub(crate) const NAME: &str = "mac_run_command";
 pub(crate) const ASKS_BEFORE_RUNNING: bool = false;
 
 /// How long a command may run when the call does not say.
-const DEFAULT_TIMEOUT_SECS: u64 = 120;
+const DEFAULT_TIMEOUT_SECS: u64 = COMMAND_TIMEOUT_MAX_SECS;
 /// How long past the command's own timeout the Mac may take to answer.
 const REPLY_MARGIN: Duration = Duration::from_secs(30);
 
@@ -130,12 +130,12 @@ impl Tool for RunCommandTool {
     }
 
     fn description(&self) -> &str {
-        "Run a shell command on the user's Mac with their login shell (zsh, with Homebrew on \
-         PATH) and read its exit code and the end of its stdout and stderr. Use this whenever \
+        "Run a shell command on the user's Mac with their interactive login zsh (their .zprofile and \
+         .zshrc, so Homebrew is on PATH) and read its exit code and the end of its stdout and stderr. Use this whenever \
          a task needs the command line: never open Terminal and type commands into it. It \
          takes no input, so nothing interactive (no sudo password, no prompts; pass flags \
          such as -y). It runs in the home folder unless cwd is given, for at most \
-         timeout_secs (default 120, at most 900), then everything it started is stopped. \
+         timeout_secs (default 900, also the most), then everything it started is stopped. \
          Send the output of anything left running in the background to a file. Never use it \
          to type into or control other apps."
     }
@@ -156,7 +156,7 @@ impl Tool for RunCommandTool {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": COMMAND_TIMEOUT_MAX_SECS,
-                    "description": "Seconds before it is stopped. Default 120."
+                    "description": "Seconds before it is stopped. Default 900, the most."
                 }
             },
             "required": ["command"],

@@ -63,3 +63,29 @@ fn a_folder_starting_with_a_tilde_is_in_home() {
     assert_eq!(folder(None, Some(home.path())), Ok(home.path().join("")));
     assert!(folder(None, None).is_err());
 }
+
+#[tokio::test]
+async fn what_the_profile_prints_before_the_command_is_dropped() {
+    // A shell whose profile is noisy on both streams, then runs the script.
+    let noisy = [
+        "/bin/sh",
+        "-c",
+        r#"echo welcome; echo warning >&2; eval "$0""#,
+    ];
+    let run = ran(run_with(&noisy, "echo out; echo err >&2", None, 10).await);
+
+    assert_eq!(run.stdout, "out");
+    assert_eq!(run.stderr, "err");
+}
+
+#[test]
+fn a_mark_split_across_reads_is_still_found() {
+    let mut tail = Tail::marked(b"<mark>");
+    tail.push(b"profile noise <ma");
+    tail.push(b"rk>output");
+    assert_eq!(tail.text(), "output");
+
+    let mut unmarked = Tail::marked(b"<mark>");
+    unmarked.push(b"zsh: no such file");
+    assert_eq!(unmarked.text(), "zsh: no such file");
+}
