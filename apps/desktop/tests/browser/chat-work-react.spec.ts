@@ -3,7 +3,7 @@ import { openDesktop, pageErrors } from "./harness.ts";
 
 test("chat work keeps its heading and fold state on history refresh", async ({ page }) => {
   const id = 'chat-example';
-  const history = [{ role: 'user', text: 'Explain this', at: 1, images: [], model: '', thinking: '' }, { role: 'assistant', html: '<p>Done.</p>', tools: [{ name: 'web_search', label: 'Search example', success: true, route: null, file: null, images: [], products: null, cards: null, chart: null }], replies: [], model: '' }];
+  const history = [{ role: 'user', text: 'Explain this', at: 1, images: [], model: '', thinking: '' }, { role: 'assistant', steps: [{ kind: 'tool', name: 'web_search', label: 'Search example', success: true, route: null, file: null, images: [], products: null, cards: null, chart: null }, { kind: 'text', html: '<p>Done.</p>' }], replies: [], model: '' }];
   await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(session => window.__navigation.open({ chat: { session } }), id);
   const heading = page.locator('#body .tools .hd[data-turn]');
@@ -50,7 +50,7 @@ test("prompt pictures load and stay mounted through history updates", async ({ p
 });
 
 test("reply files stay mounted during refresh and open on request", async ({ page }) => {
-  const history = [{ role: "user", text: "Make a file", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Done.</p>", tools: [{ name: "send_file", label: "Send file", success: true, route: null, file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 }, images: [], products: null, cards: null, chart: null }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Make a file", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_file", label: "Send file", success: true, route: null, file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 }, images: [], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dfile");
@@ -66,7 +66,7 @@ test("reply files stay mounted during refresh and open on request", async ({ pag
 
 test("reply pictures keep their viewer actions after a history refresh", async ({ page }) => {
   const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
-  const history = [{ role: "user", text: "Show an image", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ url: image, caption: "Example" }, { url: image, caption: "Second" }], products: null, cards: null, chart: null }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show an image", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ url: image, caption: "Example" }, { url: image, caption: "Second" }], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const picture = page.locator(".drpics button.pic").first();
@@ -89,7 +89,7 @@ test("reply pictures keep their viewer actions after a history refresh", async (
 });
 
 test("reply product links keep delegated actions after refresh", async ({ page }) => {
-  const history = [{ role: "user", text: "Find a product", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Found one.</p>", tools: [{ name: "show_products", label: "Show products", success: true, route: null, file: null, images: [], products: [{ title: "Example", url: "https://example.com/item", store: "example.com", image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", price: "$19", was: null, meta: null, label: "Example, $19, opens example.com" }], cards: null, chart: null }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Find a product", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "show_products", label: "Show products", success: true, route: null, file: null, images: [], products: [{ title: "Example", url: "https://example.com/item", store: "example.com", image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", price: "$19", was: null, meta: null, label: "Example, $19, opens example.com" }], cards: null, chart: null }, { kind: "text", html: "<p>Found one.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const link = page.locator(".dprod-card");
@@ -131,7 +131,7 @@ test("live chat notices show errors and retain the retry action", async ({ page 
 });
 
 test("scheduled turn labels stay mounted during history refresh", async ({ page }) => {
-  const history = [{ role: "scheduled", label: "Daily check", at: 1 }, { role: "assistant", html: "<p>Done.</p>", tools: [], replies: [], model: "" }];
+  const history = [{ role: "scheduled", label: "Daily check", at: 1 }, { role: "assistant", steps: [{ kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const label = page.locator(".turn .dsystem");
@@ -167,7 +167,7 @@ test("live approval shows its answer after the card is removed", async ({ page }
 
 test("chart controls keep selection and focus during history refresh", async ({ page }) => {
   const chart = { title: "Example chart", kind: "line", x: "category", categories: ["One", "Two"], unit: "%", series: [{ name: "First", points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }, { name: "Second", points: [{ x: 0, y: 2 }, { x: 1, y: 3 }] }], stock: null, source: "Example" };
-  const history = [{ role: "user", text: "Show a chart", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show a chart", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const plot = page.locator(".dchart .plot");
@@ -197,7 +197,7 @@ test("chart controls keep selection and focus during history refresh", async ({ 
 test("stock chart changes range without replacing controls", async ({ page }) => {
   const stock = { symbol: "TEST", name: "Example", exchange: "EX", currency: "USD", range: "1d", last: 2, previous: 1 };
   const chart = { title: "Example chart", kind: "line", x: "category", categories: ["One", "Two"], unit: "USD", series: [{ name: "First", points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }], stock, source: "Example" };
-  const history = [{ role: "user", text: "Show a chart", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show a chart", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, stock_chart: { ...chart, stock: { ...stock, range: "5d" } }, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.locator(".dchart [data-range='5d']");
@@ -209,7 +209,7 @@ test("stock chart changes range without replacing controls", async ({ page }) =>
 
 test("picture save notice remains after closing the viewer", async ({ page }) => {
   const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
-  const history = [{ role: "user", text: "Show a picture", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ file: { id: "image-1", name: "example.png", mime: "image/png", size: 10 }, caption: "Example" }], products: null, cards: null, chart: null }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show a picture", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ file: { id: "image-1", name: "example.png", mime: "image/png", size: 10 }, caption: "Example" }], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, picture, save_file: "/path/to/example.png", session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await page.locator(".drpics button.pic").click();
@@ -224,7 +224,7 @@ test("picture save notice remains after closing the viewer", async ({ page }) =>
 test("history removes obsolete turns without disturbing kept turns", async ({ page }) => {
   const first = { role: "user", text: "First", at: 1, images: [], model: "", thinking: "" };
   const second = { role: "user", text: "Second", at: 2, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [first, answer, second, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const kept = page.locator('.turn[data-at="2"]');
@@ -290,7 +290,7 @@ test("streamed thought updates keep the thought body mounted", async ({ page }) 
 test("history can add prompt pictures to an existing React turn", async ({ page }) => {
   const errors = pageErrors(page);
   const user = { role: "user", text: "See this", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Done.</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" };
   const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], picture, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
@@ -300,7 +300,7 @@ test("history can add prompt pictures to an existing React turn", async ({ page 
   await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, updated);
   await expect(turn.locator(".dpics img")).toHaveAttribute("src", picture);
   expect(await turn.evaluate(el => el === Reflect.get(window, "keptTurnWithPicture"))).toBe(true);
-  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [updated[0], { ...answer, html: "<p>Updated.</p>" }]);
+  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [updated[0], { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>Updated.</p>" } : step) }]);
   await expect(turn.locator(".dcoderen.agent")).toContainText("Updated.");
   await expect(turn.locator(".dpics img")).toHaveCount(1);
   expect(errors).toEqual([]);
@@ -310,7 +310,7 @@ test("route selection and stop expansion survive history updates", async ({ page
   const leg = { mode: "bus", line: "1", name: "Bus", color: "", text_color: "", headsign: "", from: "Start", to: "End", from_track: "", to_track: "", departs: "10:00", arrives: "10:10", minutes: 10, stops: 1, meters: 0, points: [], between: [{ name: "Middle", code: "M", time: "10:05", at: { latitude: 0, longitude: 0 } }] };
   const route = { routes: [{ departs: "10:00", arrives: "10:10", minutes: 10, transfers: 0, live: true, legs: [leg] }, { departs: "10:15", arrives: "10:30", minutes: 15, transfers: 0, live: false, legs: [leg] }] };
   const user = { role: "user", text: "Find a route", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "get_route", label: "Find route", success: true, route: "route-1", file: null, images: [], products: null, cards: null, chart: null }], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "tool", name: "get_route", label: "Find route", success: true, route: "route-1", file: null, images: [], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], route_card: route, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".droute");
@@ -320,7 +320,7 @@ test("route selection and stop expansion survive history updates", async ({ page
   await expect(stops).toHaveAttribute("aria-expanded", "true");
   await expect(card).toContainText("Middle");
   await stops.evaluate(el => Reflect.set(window, "routeStops", el));
-  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, html: "<p>Updated.</p>" }]);
+  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>Updated.</p>" } : step) }]);
   await expect(page.locator(".dcoderen.agent")).toContainText("Updated.");
   expect(await stops.evaluate(el => el === Reflect.get(window, "routeStops") && document.activeElement === el)).toBe(true);
   await expect(stops).toHaveAttribute("aria-expanded", "true");
@@ -329,7 +329,7 @@ test("route selection and stop expansion survive history updates", async ({ page
 
 test("bar chart hover tracks values and legend changes without replacing the plot", async ({ page }) => {
   const chart = { title: "Example bars", kind: "bar", x: "category", categories: ["One", "Two"], unit: "%", series: [{ name: "First", points: [{ x: 0, y: -1 }, { x: 1, y: 2 }] }, { name: "Second", points: [{ x: 0, y: 2 }, { x: 1, y: 3 }] }], stock: null, source: "" };
-  const history = [{ role: "user", text: "Show bars", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [{ name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show bars", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const plot = page.locator(".dchart .plot");
@@ -346,7 +346,7 @@ test("bar chart hover tracks values and legend changes without replacing the plo
 test("area charts keep separate gradients and resize without replacing plot controls", async ({ page }) => {
   const makeChart = (title: string) => ({ title, kind: "area", x: "category", categories: ["One", "Two"], unit: "%", series: [{ name: "First", points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }], stock: null, source: "" });
   const tool = (chart: ReturnType<typeof makeChart>) => ({ name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart });
-  const history = [{ role: "user", text: "Show charts", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Here.</p>", tools: [tool(makeChart("One")), tool(makeChart("Two"))], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Show charts", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", ...tool(makeChart("One")) }, { kind: "tool", ...tool(makeChart("Two")) }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const plots = page.locator(".dchart .plot");

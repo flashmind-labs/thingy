@@ -16,7 +16,8 @@ import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
-import { drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatReply, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
+import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
+import { endTool, startTool, stopTools } from "./turn-steps-state.ts";
 import { approvalCard, type Asking } from "./approval-cards.ts";
 import { enqueue, sendQueued } from "./queue.ts";
 import { cancelDictation } from "./dictation.ts";
@@ -24,8 +25,9 @@ import { cancelDictation } from "./dictation.ts";
 /// What a run streams into the bar (`BarEvent`).
 export type BarEvent =
   | { kind: "started"; run_id: string; session_id: string }
-  /// The reply so far, as sanitized HTML.
-  | { kind: "text"; html: string }
+  /// The text of `segment` so far, as sanitized HTML. A new segment is a
+  /// new piece of text, after the steps before it.
+  | { kind: "text"; segment: number; html: string }
   | { kind: "reasoning"; delta: string }
   | { kind: "tool_started"; call_id: string; name: string; description: string }
   | ({ kind: "tool_result"; call_id: string; name: string; success: boolean } & ToolOutput)
@@ -42,7 +44,7 @@ export function finish(id: string | null, turn: Turn) {
   turnState(turn).done = true;
   turnState(turn).ended = Date.now();
   endThought(turn);
-  for (const s of turnState(turn).steps) if (s.state === "run") s.state = "stop";
+  stopTools(turnState(turn).steps);
   turnState(turn).folded = true;
   drawWork(turn);
   replyActs(turn);
@@ -78,13 +80,13 @@ const followed = (turn: Turn) => turn.body.isConnected && turn.body === body() &
 /// chat's body while the bar shows another chat.
 export function follow(id: string | null, turn: Turn) {
   const channel = new Channel<BarEvent>();
-  // Text and thoughts arrive many times a frame: the newest answer and the
-  // work box are drawn once per frame, and before any other event.
-  let html: string | null = null, work = false, frame = 0;
+  // Text and thoughts arrive many times a frame: the newest text and the
+  // work are drawn once per frame, and before any other event.
+  let text: { segment: number; html: string } | null = null, work = false, frame = 0;
   const flush = () => {
     cancelAnimationFrame(frame);
     frame = 0;
-    if (html != null) { setChatReply(turn, answerHtml(html)); html = null; }
+    if (text) { setChatText(turn, text.segment, answerHtml(text.html)); text = null; work = true; }
     if (work) { work = false; drawWork(turn); }
     if (followed(turn)) keepDown();
   };
@@ -92,37 +94,29 @@ export function follow(id: string | null, turn: Turn) {
   channel.onmessage = ev => {
     // A stopped turn only needs its run's id, to stop it.
     if (turnState(turn).stopped) return ev.kind === "started" && turnState(turn).started?.(ev.run_id);
-    if (ev.kind !== "text" && ev.kind !== "reasoning" && frame) flush();
+    if (frame && (ev.kind === "text" ? text !== null && text.segment !== ev.segment : ev.kind !== "reasoning")) flush();
 
     switch (ev.kind) {
       case "started":
         entry(id).run = { id: ev.run_id, turn };
         if (id === S.session) refreshHints();
         break;
-      case "text": {
-        if (html == null && viewOf(turn).reply === null) work = true;
-        endThought(turn);
-        html = ev.html;
+      case "text":
+        text = { segment: ev.segment, html: ev.html };
         later();
         return;
-      }
-      case "reasoning": {
-        const data = turnState(turn);
-        if (!data.thought || data.thought.ms != null) data.thought = { text: data.thought?.text ?? "", start: Date.now() };
-        data.thought.text += ev.delta;
+      case "reasoning":
+        addThought(turn, ev.delta);
         work = true;
         later();
         return;
-      }
       case "tool_started":
         if (QUIET_TOOLS.has(ev.name)) break;
-        endThought(turn);
-        turnState(turn).steps.push({ id: ev.call_id, name: ev.name, label: (DESCRIBED.has(ev.name) && ev.description) || toolLabel(ev.name) || ev.description || "Using a tool", state: "run" });
+        startTool(turnState(turn).steps, { id: ev.call_id, name: ev.name, label: (DESCRIBED.has(ev.name) && ev.description) || toolLabel(ev.name) || ev.description || "Using a tool", state: "run" }, Date.now());
         drawWork(turn);
         break;
       case "tool_result": {
-        const step = turnState(turn).steps.find(s => s.id === ev.call_id);
-        if (step) step.state = ev.success ? "ok" : "bad";
+        endTool(turnState(turn).steps, ev.call_id, ev.success);
         drawWork(turn);
         toolOutput(turn, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
         break;

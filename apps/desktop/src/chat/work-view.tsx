@@ -12,7 +12,7 @@ import { liveText } from "./karaoke.ts";
 import { thoughtLabel } from "./turn-format.ts";
 import { KIND_ICONS } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
-import { AgentTurnHeading, Since, StepMarkView, tickClocks } from "./turn-heading-view.tsx";
+import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
@@ -22,7 +22,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeReplyElement, placeTurnElement, type Turn, type ApprovalView, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, type ApprovalView, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -41,9 +41,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.prompt !== null && <Prompt html={view.prompt} />}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
-    {view.work && <WorkBox value={view.work} />}
-
-    {view.reply !== null && <Reply turn={turn} html={view.reply} />}
+    {view.work && <WorkFlow value={view.work} />}
     {view.sent && <SentBox sent={view.sent} />}
     {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} /></div>}
     {view.approval && <div className="dcard"><Approval value={view.approval} /></div>}
@@ -86,24 +84,32 @@ function Prompt({ html }: { html: string }) {
   return <div className="dcoderen user" ref={box}><b>You</b><span dangerouslySetInnerHTML={{ __html: shown }} /></div>;
 }
 
-/// The answer's sanitized markup. It is set only when it changes, so
-/// pictures filled in it stay; a streaming answer is written in by
-/// `streamReply` without drawing the turn again.
-function Reply({ turn, html }: { turn: Turn; html: string }) {
+/// What the turn did and wrote, in order: boxes of thoughts and tool calls
+/// between its texts. The heading heads the first box, the live line ends
+/// the last.
+function WorkFlow({ value }: { value: WorkView }) {
+  const lastWork = value.blocks.findLastIndex(block => block.kind === "work");
+  return <>{value.blocks.map((block, index) => block.kind === "text"
+    ? <Reply key={block.key} html={block.html} face={block.face} />
+    : <WorkBox key={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} live={index === lastWork ? value.live : null} />)}</>;
+}
+
+/// A text the turn wrote, as sanitized markup. It is set only when it
+/// changes, so pictures filled in it stay, and waits while the user selects
+/// in it. Thingy's face sits beside the turn's first text.
+const Reply = memo(function Reply({ html, face }: { html: string; face: boolean }) {
   const box = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
-    if (!box.current) return;
-    showHtml(box.current, html);
-    placeReplyElement(turn, box.current);
-  }, [turn, html]);
+    if (box.current) showHtml(box.current, html);
+  }, [html]);
   useLayoutEffect(() => {
     const element = box.current;
     return () => { if (element) dropOpenUi(element); };
   }, []);
 
-  return <div className="dcoderen agent md"><ReplyFace /><span style={{ display: "contents" }} ref={box} /></div>;
-}
+  return <div className="dcoderen agent md">{face && <ReplyFace />}<span style={{ display: "contents" }} ref={box} /></div>;
+});
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
 function ReplyFace() {
@@ -144,13 +150,24 @@ function answerFromBlock(text: string) {
   if (draft) setAsk(draft);
 }
 
-function WorkBox({ value }: { value: WorkView }) {
-  const box = useRef<HTMLDivElement>(null), shown = useHeld(value, box);
+interface WorkBoxValue { rows: readonly WorkRow[]; heading: TurnHeading | null; live: WorkLive | null }
+
+/// A box of the turn's thoughts and tool calls, held while the user selects in it.
+function WorkBox({ work, ...value }: WorkBoxValue & { work: WorkView }) {
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useHeld(value, box, (a, b) => a.rows === b.rows && a.heading === b.heading && a.live === b.live);
   useLayoutEffect(() => {
-    if (box.current) attachLive(box.current, shown.touched);
+    if (box.current) attachLive(box.current, work.touched);
     tickClocks();
   }, [shown]);
-  return <div className="tools dcoderlog" data-key={shown.key} ref={box}><Work value={shown} /></div>;
+  if (!shown.heading && !shown.rows.length && !shown.live) return null;
+  return <div className="tools dcoderlog" data-key={work.key} ref={box}>
+    {shown.heading && <AgentTurnHeading value={shown.heading} onToggle={work.toggleSteps} />}
+    {shown.rows.map(row => row.kind === "thinking"
+      ? <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />
+      : <WorkStepRow key={row.step.key} step={row.step} />)}
+    {shown.live && <LiveLine value={shown.live} />}
+  </div>;
 }
 
 function SentBox({ sent }: { sent: Sent }) {
@@ -275,7 +292,8 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
   const copyReply = async (button: HTMLButtonElement) => {
     const mine = ++generation.current;
     if (timer.current) clearTimeout(timer.current);
-    const text = button.closest(".turn")?.querySelector<HTMLElement>(":scope > .dcoderen.agent")?.innerText.trim() ?? "";
+    const texts = button.closest(".turn")?.querySelectorAll<HTMLElement>(":scope > .dcoderen.agent") ?? [];
+    const text = Array.from(texts, el => el.innerText.trim()).filter(Boolean).join("\n\n");
     try { await writeClipboard(text); if (generation.current === mine) setCopyState("copied"); }
     catch { if (generation.current === mine) setCopyState("failed"); }
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);
@@ -307,12 +325,9 @@ function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boole
   }, [value.folding]);
   const open = value.open && !(value.folding && folded);
   const text = value.live || value.folding ? liveText(value.text) : value.text;
-  return <div ref={box} className={`dthink${value.live ? " live" : ""}${open ? " open" : ""}`} data-folding={value.folding ? "" : undefined}><button data-thought={value.key} aria-expanded={open} onClick={() => onToggle(!open)}><span className="lb">{thoughtLabel(value.ms)}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button><div className="bd"><div>{value.live || value.folding ? <div className="tx"><div ref={ended} className={`kk${value.folding ? " ended" : ""}`} data-kk={value.live ? value.key : undefined}>{text}</div></div> : <div className="tx md">{text.split("\n").map((line, index) => <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)}</div>}</div></div></div>;
+  return <div ref={box} className={`dthink dstep${value.live ? " live" : ""}${open ? " open" : ""}`} data-folding={value.folding ? "" : undefined}><button data-thought={value.key} aria-expanded={open} onClick={() => onToggle(!open)}><span className="lb">{thoughtLabel(value.ms)}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button><div className="bd"><div>{value.live || value.folding ? <div className="tx"><div ref={ended} className={`kk${value.folding ? " ended" : ""}`} data-kk={value.live ? value.key : undefined}>{text}</div></div> : <div className="tx md">{text.split("\n").map((line, index) => <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)}</div>}</div></div></div>;
 }
 function LiveLine({ value }: { value: WorkLive }) {
   const lead = value.thinking ? "Thinking" : "Working";
   return <div className="dthink dlive live"><span className="lb" title={lead}>{lead}</span>{value.start !== null && <Since className="since" start={value.start} />}</div>;
 }
-const Work = memo(function Work({ value }: { value: WorkView }) {
-  return <>{value.heading && <AgentTurnHeading value={value.heading} onToggle={value.toggleSteps} />}{value.thought && <Thought value={value.thought} onToggle={value.toggleThought} />}{value.steps.map(step => <WorkStepRow key={step.key} step={step} />)}{value.live && <LiveLine value={value.live} />}</>;
-});

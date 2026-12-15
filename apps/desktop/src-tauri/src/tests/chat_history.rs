@@ -3,20 +3,41 @@ use super::*;
 #[test]
 fn with_labels_prefers_the_live_description() {
     let turns = vec![Turn::Assistant {
-        html: String::new(),
-        tools: vec![
-            tool_step("memory", "c1", r#"{"stored":true}"#, true),
-            tool_step("memory", "c2", r#"{"stored":true}"#, true),
+        steps: vec![
+            ReplyStep::Tool(Box::new(tool_step(
+                "memory",
+                "c1",
+                r#"{"stored":true}"#,
+                true,
+            ))),
+            ReplyStep::Text {
+                html: "<p>Saved.</p>".into(),
+            },
+            ReplyStep::Tool(Box::new(tool_step(
+                "memory",
+                "c2",
+                r#"{"stored":true}"#,
+                true,
+            ))),
         ],
         replies: Vec::new(),
         model: String::new(),
     }];
     let labels = HashMap::from([("c1".to_owned(), "Remembering your flight".to_owned())]);
-    let Turn::Assistant { tools, .. } = &with_labels(turns, labels)[0] else {
+    let Turn::Assistant { steps, .. } = &with_labels(turns, labels)[0] else {
         panic!("an assistant turn stays one");
     };
-    assert_eq!(tools[0].label.as_deref(), Some("Remembering your flight"));
-    assert_eq!(tools[1].label.as_deref(), Some("Remembering"));
+    let labels: Vec<Option<&str>> = steps
+        .iter()
+        .filter_map(|step| match step {
+            ReplyStep::Tool(tool) => Some(tool.label.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [Some("Remembering your flight"), Some("Remembering")]
+    );
 }
 
 #[test]

@@ -1,0 +1,140 @@
+// A turn's steps in the order they happened: thinking, the text written
+// after it, tool calls, more thinking and more text. What the turn shows of
+// them depends on whether it runs and whether its steps are open.
+import type { Step, TurnThought } from "../ui/turn.ts";
+
+/// One step of a turn. A text step from a live run carries its `segment`,
+/// the number the run gave that piece of text; one read back has none.
+export type TurnStep =
+  | { kind: "thinking"; thought: TurnThought }
+  | { kind: "text"; segment: number | null; html: string }
+  | { kind: "tool"; step: Step };
+
+/// A step of a saved turn, as `open_session` lists it (`ReplyStep`), with
+/// its tool calls as `T`.
+export type SavedStep<T> =
+  | { kind: "thinking"; text: string }
+  | { kind: "text"; html: string }
+  | ({ kind: "tool" } & T);
+
+/// The model thought `delta`: it goes on the thought it is writing, or
+/// starts the next one.
+export function think(steps: TurnStep[], delta: string, now: number) {
+  const last = steps.at(-1);
+  if (last?.kind === "thinking" && last.thought.ms === null) { last.thought.text += delta; return; }
+  endThinking(steps, now);
+  steps.push({ kind: "thinking", thought: newThought(delta, now) });
+}
+
+const newThought = (text: string, start: number): TurnThought => ({ text, start, ms: null, touched: false, open: false, ended: false });
+
+/// Something other than a thought came: the one being written ends.
+export function endThinking(steps: TurnStep[], now: number) {
+  for (const step of steps) if (step.kind === "thinking" && step.thought.ms === null) step.thought.ms = now - step.thought.start;
+}
+
+/// The text of `segment` so far is `html`: it replaces the text of that
+/// segment, or starts a new text step after the steps before it.
+export function write(steps: TurnStep[], segment: number, html: string, now: number) {
+  endThinking(steps, now);
+  const last = steps.findLast(step => step.kind === "text");
+  if (last?.kind === "text" && last.segment === segment) { last.html = html; return; }
+  steps.push({ kind: "text", segment, html });
+}
+
+/// A tool call started.
+export function startTool(steps: TurnStep[], step: Step, now: number) {
+  endThinking(steps, now);
+  steps.push({ kind: "tool", step });
+}
+
+/// Tool call `id` ended.
+export function endTool(steps: TurnStep[], id: string, ok: boolean) {
+  for (const step of steps) if (step.kind === "tool" && step.step.id === id) step.step.state = ok ? "ok" : "bad";
+}
+
+/// The turn ended: calls still running did not finish.
+export function stopTools(steps: TurnStep[]) {
+  for (const step of steps) if (step.kind === "tool" && step.step.state === "run") step.step.state = "stop";
+}
+
+export const toolSteps = (steps: readonly TurnStep[]) => steps.flatMap(step => step.kind === "tool" ? [step.step] : []);
+
+/// The whole answer's markup, every text step in order.
+export const replyHtml = (steps: readonly TurnStep[]) => steps.flatMap(step => step.kind === "text" ? [step.html] : []).join("");
+
+/// A saved turn's steps; `tool` makes a call's row, or `null` for one the
+/// chat leaves out. Thinking split only by steps left out shows as one.
+export function savedSteps<T>(saved: readonly SavedStep<T>[], tool: (step: T) => Step | null): TurnStep[] {
+  const steps: TurnStep[] = [];
+
+  for (const step of saved) {
+    const last = steps.at(-1);
+
+    if (step.kind === "thinking") {
+      if (!step.text.trim()) continue;
+      if (last?.kind === "thinking") last.thought.text += `\n\n${step.text}`;
+      else steps.push({ kind: "thinking", thought: newThought(step.text, 0) });
+    } else if (step.kind === "text") {
+      if (step.html) steps.push({ kind: "text", segment: null, html: step.html });
+    } else {
+      const row = tool(step);
+      if (row) steps.push({ kind: "tool", step: row });
+    }
+  }
+
+  return steps;
+}
+
+/// `fresh`, the server's copy of a turn's steps, keeping what the reader
+/// did to the thoughts already shown: a thought in the same place keeps
+/// its state and how long it took, and takes the server's text.
+export function mergeSteps(shown: readonly TurnStep[], fresh: readonly TurnStep[]): TurnStep[] {
+  return fresh.map((step, index) => {
+    const was = shown[index];
+    if (step.kind !== "thinking" || was?.kind !== "thinking") return step;
+    return { kind: "thinking", thought: { ...was.thought, text: step.thought.text, ms: was.thought.ms ?? step.thought.ms } };
+  });
+}
+
+/// A row of a work box: a thought or a tool call, by its place in the steps.
+export type WorkRowAt =
+  | { kind: "thinking"; index: number; thought: TurnThought }
+  | { kind: "tool"; index: number; step: Step };
+
+/// What a turn shows, in order: boxes of work rows between its texts. A box
+/// is named by the text before it, or `start`, so opening the steps keeps
+/// it. The first block is always the `start` box, which holds the heading.
+export type TurnBlock =
+  | { kind: "work"; key: string; rows: WorkRowAt[] }
+  | { kind: "text"; key: string; index: number; html: string };
+
+/// The blocks of a turn. Open, it shows every step. Running and folded, it
+/// shows its thoughts and its newest tool call, while no text came after
+/// that call. Done and folded, it shows its texts, and its thoughts when it
+/// called no tool.
+export function layout(steps: readonly TurnStep[], running: boolean, opened: boolean): TurnBlock[] {
+  const lastTool = steps.findLastIndex(step => step.kind === "tool");
+  const textAfter = steps.findLastIndex(step => step.kind === "text") > lastTool;
+  const tools = lastTool >= 0;
+  const blocks: TurnBlock[] = [{ kind: "work", key: "start", rows: [] }];
+
+  steps.forEach((step, index) => {
+    const box = blocks.at(-1);
+
+    if (step.kind === "text") {
+      blocks.push({ kind: "text", key: `text:${index}`, index, html: step.html });
+      return;
+    }
+
+    const shown = step.kind === "thinking"
+      ? opened || running || !tools
+      : opened || (running && index === lastTool && !textAfter);
+    if (!shown) return;
+    const row: WorkRowAt = step.kind === "thinking" ? { kind: "thinking", index, thought: step.thought } : { kind: "tool", index, step: step.step };
+    if (box?.kind === "work") box.rows.push(row);
+    else blocks.push({ kind: "work", key: `after:${box?.key ?? "start"}`, rows: [row] });
+  });
+
+  return blocks;
+}

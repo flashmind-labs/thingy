@@ -10,16 +10,17 @@ export interface Step {
   state: "run" | "ok" | "bad" | "stop";
 }
 
-/// The model's thought in a turn: its text so far, when it started and, once
-/// something else came, how long it took. `touched` and `open` keep the
+/// A thought of the model in a turn: its text so far, when it started and,
+/// once something else came, how long it took (`null` while it goes on, or
+/// when a saved turn did not keep it). `touched` and `open` keep the
 /// reader's choice of folding it; `ended` that it folded once already.
 export interface TurnThought {
   text: string;
   start: number;
-  ms?: number;
-  touched?: boolean;
-  open?: boolean;
-  ended?: boolean;
+  ms: number | null;
+  touched: boolean;
+  open: boolean;
+  ended: boolean;
 }
 
 /// A chat's scrolling body, which knows whether it follows the newest turn.

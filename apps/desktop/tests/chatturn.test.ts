@@ -20,8 +20,7 @@ const PROMPT = "Will it rain tomorrow?";
 const prompt: HistoryTurn = { role: "user", text: PROMPT, at: 1, images: [], model: "", thinking: "" };
 const answered: HistoryTurn = {
   role: "assistant",
-  html: "<p>No rain tomorrow, 21 degrees.</p>",
-  tools: [{ name: "show_cards", label: "Showing the forecast", success: true, route: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null }],
+  steps: [{ kind: "tool", name: "show_cards", label: "Showing the forecast", success: true, route: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null }, { kind: "text", html: "<p>No rain tomorrow, 21 degrees.</p>" }],
   replies: ["And the weekend?", "What about Paris?"],
   model: "",
 };
@@ -41,10 +40,10 @@ test("a reply stays the same element from its stream through the chat's redraws"
   send({ kind: "started", run_id: "run-1", session_id: SESSION });
   // Until words come it thinks, as a coding agent's turn does.
   assert.ok(el(turn).querySelector(".tools .dthink.live"), "no Thinking row while it waits");
-  send({ kind: "text", html: "<p>No rain</p>" });
+  send({ kind: "text", segment: 0, html: "<p>No rain</p>" });
   runFrames();
   assert.equal(el(turn).querySelector(".tools .dthink.live"), null, "Thinking stayed once the answer came");
-  send({ kind: "text", html: "<p>No rain tomorrow.</p>" });
+  send({ kind: "text", segment: 0, html: "<p>No rain tomorrow.</p>" });
   runFrames();
   const reply = el(turn).querySelector(".dcoderen.agent")!;
   send({ kind: "finished", status: "completed" });
@@ -97,13 +96,13 @@ test("a stream's text is drawn once a frame, and all of it when the run ends", (
   const turn = newTurn(PROMPT);
   startRun(SESSION, turn, null);
   const events = follow(SESSION, turn);
-  events.onmessage({ kind: "text", html: "<p>No</p>" });
-  events.onmessage({ kind: "text", html: "<p>No rain</p>" });
+  events.onmessage({ kind: "text", segment: 0, html: "<p>No</p>" });
+  events.onmessage({ kind: "text", segment: 0, html: "<p>No rain</p>" });
   assert.equal(el(turn).querySelector(".dcoderen.agent"), null, "drawn before the frame");
   runFrames();
   assert.equal(el(turn).querySelector(".dcoderen.agent p")?.outerHTML, "<p>No rain</p>");
   // The run ends between frames: nothing waits for the next one.
-  events.onmessage({ kind: "text", html: "<p>No rain tomorrow.</p>" });
+  events.onmessage({ kind: "text", segment: 0, html: "<p>No rain tomorrow.</p>" });
   events.onmessage({ kind: "finished", status: "completed" });
   assert.equal(el(turn).querySelector(".dcoderen.agent p")?.outerHTML, "<p>No rain tomorrow.</p>");
 });
@@ -119,13 +118,13 @@ test("an unchanged history snapshot does not set the reply's markup again", asyn
   const kept = body()!.querySelector(".dcoderen.agent p");
   await refreshSession(SESSION);
   assert.equal(body()!.querySelector(".dcoderen.agent p"), kept, "the reply's markup was set again");
-  answers.open_session = [prompt, { ...answered, html: "<p>Changed.</p>" }];
+  answers.open_session = [prompt, { ...answered, steps: [{ kind: "text", html: "<p>Changed.</p>" }] }];
   await refreshSession(SESSION);
   assert.equal(body()!.querySelector(".dcoderen.agent p")?.textContent, "Changed.");
   const turn = turnsOf(body()!)[0];
   startRun(SESSION, turn, null);
   const events = follow(SESSION, turn);
-  events.onmessage({ kind: "text", html: "<p>Local change</p>" });
+  events.onmessage({ kind: "text", segment: 0, html: "<p>Local change</p>" });
   events.onmessage({ kind: "finished", status: "completed" });
   await refreshSession(SESSION);
   assert.equal(body()!.querySelector(".dcoderen.agent p")?.textContent, "Changed.");

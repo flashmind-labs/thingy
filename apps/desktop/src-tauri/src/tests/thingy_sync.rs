@@ -1,5 +1,5 @@
 use super::*;
-use thingy_proto::{GroupMember, TurnInfo};
+use thingy_proto::{GroupMember, TurnInfo, TurnThought};
 
 fn message(id: i64, body: MessageBody) -> ChatMessage {
     ChatMessage {
@@ -23,6 +23,7 @@ fn user(id: i64, content: &str) -> ChatMessage {
                     auto: None,
                     reasoning: String::new(),
                     memory_score: None,
+                    thoughts: Vec::new(),
                 },
             },
         ),
@@ -58,6 +59,21 @@ fn reply(id: i64, content: &str) -> ChatMessage {
     )
 }
 
+/// What each step of an assistant turn is, in order, with its words.
+fn steps_of(turn: &Turn) -> Vec<String> {
+    let Turn::Assistant { steps, .. } = turn else {
+        panic!("not an assistant turn: {turn:?}");
+    };
+    steps
+        .iter()
+        .map(|step| match step {
+            ReplyStep::Thinking { text } => format!("thinking {text}"),
+            ReplyStep::Text { html } => format!("text {html}").trim().to_owned(),
+            ReplyStep::Tool(tool) => format!("tool {}", tool.name),
+        })
+        .collect()
+}
+
 fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
     ChatInfo {
         id,
@@ -85,7 +101,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn tools_and_replies_sit_on_the_turns_last_reply() {
+fn a_turns_steps_keep_their_order_with_its_replies() {
     let messages = [
         user(1, "Where is lunch?"),
         in_turn(1, tool(2, "open_maps", "{}")),
@@ -100,20 +116,81 @@ fn tools_and_replies_sit_on_the_turns_last_reply() {
     let turns = turns(&messages);
     let [
         Turn::User { .. },
-        Turn::Assistant { tools, replies, .. },
+        first @ Turn::Assistant { replies, .. },
         Turn::User { .. },
-        Turn::Assistant {
-            html, tools: last, ..
-        },
+        last,
     ] = turns.as_slice()
     else {
         panic!("unexpected turns: {turns:?}");
     };
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0].name, "open_maps");
+    assert_eq!(
+        steps_of(first),
+        ["tool open_maps", "text <p>Here it is.</p>"]
+    );
     assert_eq!(replies, &["Thanks"]);
-    assert!(html.is_empty());
-    assert_eq!(last[0].name, "cron_create");
+    assert_eq!(steps_of(last), ["tool cron_create"]);
+}
+
+#[test]
+fn thinking_sits_where_the_turn_placed_it() {
+    let thought = |before: i64, text: &str| TurnThought {
+        before,
+        text: text.into(),
+    };
+    let mut opener = user(1, "Tidy my inbox");
+    let MessageBody::User { turn, .. } = &mut opener.body else {
+        unreachable!();
+    };
+    turn.reasoning = "First look.\n\nCheck again.\n\nWrap up.".into();
+    turn.thoughts = vec![
+        thought(2, "First look."),
+        thought(4, "Check again."),
+        thought(0, "Wrap up."),
+    ];
+    let messages = [
+        opener,
+        in_turn(1, reply(2, "Progress so far.")),
+        in_turn(1, tool(3, "search_mail", "{}")),
+        in_turn(1, reply(4, "Second pass done.")),
+    ];
+    let turns = turns(&messages);
+    let [Turn::User { .. }, reply] = turns.as_slice() else {
+        panic!("unexpected turns: {turns:?}");
+    };
+    assert_eq!(
+        steps_of(reply),
+        [
+            "thinking First look.",
+            "text <p>Progress so far.</p>",
+            "tool search_mail",
+            "thinking Check again.",
+            "text <p>Second pass done.</p>",
+            "thinking Wrap up.",
+        ]
+    );
+}
+
+#[test]
+fn a_turn_saved_before_placed_thinking_shows_it_first() {
+    let mut opener = user(1, "Where is lunch?");
+    let MessageBody::User { turn, .. } = &mut opener.body else {
+        unreachable!();
+    };
+    turn.reasoning = "Look it up.".into();
+    let messages = [
+        opener,
+        in_turn(1, tool(2, "open_maps", "{}")),
+        in_turn(1, reply(3, "Here it is.")),
+    ];
+    let turns = turns(&messages);
+    assert_eq!(
+        steps_of(&turns[1]),
+        [
+            "thinking Look it up.",
+            "tool open_maps",
+            "text <p>Here it is.</p>"
+        ]
+    );
 }
 
 #[test]
@@ -170,19 +247,14 @@ fn a_step_outside_the_turn_leaves_its_tools_alone() {
         reply(4, "Your routine ran."),
     ];
     let turns = turns(&messages);
-    let [
-        Turn::User { .. },
-        Turn::Assistant { tools, .. },
-        Turn::Assistant {
-            html, tools: none, ..
-        },
-    ] = turns.as_slice()
-    else {
+    let [Turn::User { .. }, turn, notice] = turns.as_slice() else {
         panic!("unexpected turns: {turns:?}");
     };
-    assert_eq!(tools[0].name, "open_maps");
-    assert!(html.contains("routine ran"));
-    assert!(none.is_empty());
+    assert_eq!(
+        steps_of(turn),
+        ["tool open_maps", "text <p>Here it is.</p>"]
+    );
+    assert_eq!(steps_of(notice), ["text <p>Your routine ran.</p>"]);
 }
 
 #[test]

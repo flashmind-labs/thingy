@@ -1,12 +1,12 @@
-import type { Step, TurnThought } from "../ui/turn.ts";
+import type { TurnStep } from "./turn-steps-state.ts";
 import type { Turn } from "./transcript.ts";
 
 // Runtime state follows the conversation turn rather than the mounted view.
 export interface TurnState {
   messageAt: number | null;
   question: string | null;
-  reply: string;
-  steps: Step[];
+  /// What the turn did, in order.
+  steps: TurnStep[];
   folded: boolean;
   done: boolean;
   user: boolean | null;
@@ -17,14 +17,13 @@ export interface TurnState {
   status: string | null;
   begun: number | null;
   ended: number | null;
-  thought: TurnThought | null;
 }
 
 const states = new WeakMap<Turn, TurnState>();
 export function turnState(turn: Turn): TurnState {
   let current = states.get(turn);
   if (!current) {
-    current = { messageAt: null, question: null, reply: "", steps: [], folded: true, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, thought: null };
+    current = { messageAt: null, question: null, steps: [], folded: true, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null };
     states.set(turn, current);
   }
   return current;

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("background questions preserve existing controls and reader scroll", async ({ page }) => {
-  const history = [{ role: "user", text: "Question", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: `<p>${"Long answer ".repeat(200)}</p>`, tools: [], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Question", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: `<p>${"Long answer ".repeat(200)}</p>` }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body")).toContainText("Long answer");

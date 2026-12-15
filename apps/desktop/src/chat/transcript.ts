@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createStore, type StoreApi } from "zustand";
 import { createDocumentView, type DocumentView } from "../ui/document-root.tsx";
-import { showHtml, TranscriptView } from "./work-view.tsx";
+import { TranscriptView } from "./work-view.tsx";
 
 import type { ApprovalField, Decision } from "./approval-cards.ts";
 import type { AskFile } from "./attach.ts";
@@ -24,10 +24,16 @@ export interface Turn {
 }
 
 export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop" }
-export interface WorkThought { key: string; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
+/// A thought of the turn; `index` is its place in the turn's steps.
+export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export interface WorkLive { thinking: boolean; start: number | null }
-/// What the turn did before its answer, with its toggles. `key` names the box.
-export interface WorkView { key: string; heading: TurnHeading | null; thought: WorkThought | null; steps: WorkStep[]; live: WorkLive | null; toggleThought(open: boolean): void; toggleSteps(): void; touched(): void }
+export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "tool"; step: WorkStep };
+/// A box of thoughts and tool calls, or a text the turn wrote between them.
+/// `face` marks the turn's first text, which Thingy's face sits beside.
+export type WorkBlock = { kind: "work"; key: string; rows: WorkRow[] } | { kind: "text"; key: string; html: string; face: boolean };
+/// What the turn did, in order, with its toggles. `key` names the turn; the
+/// heading heads the first box and the live line ends the last.
+export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; toggleThought(index: number, open: boolean): void; toggleSteps(): void; touched(key: string): void }
 export type Source = WebSource & { site: string };
 export interface ReplyActions { copy: boolean; rerun: (() => void) | null; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; grant: boolean; answer: (decision: Decision) => void }
@@ -54,10 +60,8 @@ export interface TurnView {
   prompt: string | null;
   pictures: readonly PicRef[] | null;
   files: readonly AskFile[] | null;
+  /// What the turn did and wrote, in order.
   work: WorkView | null;
-
-  /// The answer, as sanitized HTML.
-  reply: string | null;
   sent: Sent | null;
   sources: readonly Source[];
   approval: ApprovalView | null;
@@ -81,7 +85,6 @@ interface Transcript { store: StoreApi<TranscriptState>; view: DocumentView; rev
 const transcripts = new WeakMap<ChatBody, Transcript>();
 const views = new WeakMap<Turn, TurnView>();
 const elements = new WeakMap<Turn, HTMLDivElement>();
-const replyElements = new WeakMap<Turn, HTMLElement>();
 let nextKey = 0;
 
 /// A chat's scrolling body, which draws its transcript.
@@ -125,7 +128,7 @@ export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">>
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
     turn, at: null, system: null, prompt: null, pictures: null, files: null, work: null,
-    reply: null, sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, replies: null, ...view,
+    sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
 }
@@ -157,16 +160,6 @@ export function setView(turn: Turn, change: Partial<Omit<TurnView, "turn">>) {
   const turns = list.slice();
   turns[index] = next;
   flushSync(() => current.store.setState({ turns }));
-}
-
-/// Streams `html` in as the reply of `turn`. Once its reply shows, the
-/// markup goes straight into the reply's element and the turn does not draw
-/// again; the turn's view takes it for its next draw.
-export function streamReply(turn: Turn, html: string) {
-  const el = replyElements.get(turn), was = viewOf(turn);
-  if (!el?.isConnected || was.reply === null) return setView(turn, { reply: html });
-  views.set(turn, { ...was, reply: html });
-  showHtml(el, html);
 }
 
 /// Transcripts whose turns changed while `batchViews` runs.
@@ -227,7 +220,6 @@ export function setBackground(body: ChatBody, background: BackgroundQuestions | 
 
 /// The element a turn on screen draws into, for scrolling to it.
 export const turnElement = (turn: Turn) => elements.get(turn) ?? null;
-export function placeReplyElement(turn: Turn, element: HTMLElement) { replyElements.set(turn, element); }
 export function placeTurnElement(turn: Turn, element: HTMLDivElement | null) {
   if (element) elements.set(turn, element);
   else if (!shownTurn(turn)) elements.delete(turn);

@@ -5,7 +5,7 @@
 
 use crate::{
     chat::groups::{Author, GroupChatView, GroupView, MessageView},
-    chat::history::{self, Turn},
+    chat::history::{self, ReplyStep, Turn},
     chat::markdown,
     error::Result,
     notices::alerts,
@@ -24,8 +24,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use thingy_proto::{
-    ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, Update,
-    UpdatePage, search::match_snippet,
+    ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, TurnInfo,
+    TurnThought, Update, UpdatePage, search::match_snippet,
 };
 use uuid::Uuid;
 
@@ -446,11 +446,11 @@ pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A session's messages as the bar draws them: each turn's tool steps and
-/// suggested replies sit on its last reply, or on an empty one when it has
-/// none, and a waiting approval follows its turn. A step from another turn
-/// than the open one, such as a routine's notice with no turn, closes it, so
-/// the turn before keeps its own reply and tools.
+/// A session's messages as the bar draws them: each turn's text, tool steps
+/// and thinking go in order on one reply, with its suggested replies, and a
+/// waiting approval follows its turn. A step from another turn than the open
+/// one, such as a routine's notice with no turn, closes it, so the turn
+/// before keeps its own steps.
 fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
     let mut out = Vec::new();
     let mut open = OpenTurn::default();
@@ -471,8 +471,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 turn,
             } => {
                 open.finish(&mut out);
-                open.id = message.turn_id;
-                open.model = turn.model.clone();
+                open.start(message.turn_id, turn);
                 out.push(Turn::User {
                     text: content.clone(),
                     at: message.timestamp,
@@ -487,22 +486,19 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
             }
             MessageBody::Scheduled { label, turn } => {
                 open.finish(&mut out);
-                open.id = message.turn_id;
-                open.model = turn.model.clone();
+                open.start(message.turn_id, turn);
                 out.push(Turn::Scheduled {
                     label: label.clone(),
                 });
             }
             MessageBody::Assistant { content } => {
-                open.reply = Some(out.len());
-                out.push(Turn::Assistant {
+                open.think_before(message.id);
+                open.steps.push(ReplyStep::Text {
                     html: markdown::to_html(content),
-                    tools: Vec::new(),
-                    replies: Vec::new(),
-                    model: String::new(),
                 });
             }
             MessageBody::Tool { name, output, .. } if name == history::SUGGEST_REPLIES => {
+                open.think_before(message.id);
                 if let Some(replies) = history::suggested_replies(output) {
                     open.replies = replies;
                 }
@@ -512,9 +508,12 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 name,
                 output,
                 success,
-            } => open
-                .tools
-                .push(history::tool_step(name, call_id, output, *success)),
+            } => {
+                open.think_before(message.id);
+                open.steps.push(ReplyStep::Tool(Box::new(history::tool_step(
+                    name, call_id, output, *success,
+                ))));
+            }
             MessageBody::Approval { query_id, approval } => {
                 open.approvals.push(Turn::Approval {
                     query_id: query_id.clone(),
@@ -535,9 +534,9 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
 struct OpenTurn {
     /// The message that opened the turn, `None` for steps outside any turn.
     id: Option<i64>,
-    /// Where the turn's latest reply is in the output.
-    reply: Option<usize>,
-    tools: Vec<history::ToolStep>,
+    steps: Vec<ReplyStep>,
+    /// The turn's thinking not placed yet, each before the message it names.
+    thoughts: Vec<TurnThought>,
     replies: Vec<String>,
     approvals: Vec<Turn>,
     /// The model that answered, from the message that opened the turn.
@@ -545,27 +544,50 @@ struct OpenTurn {
 }
 
 impl OpenTurn {
+    /// Opens the turn of message `id`. A turn saved before the server placed
+    /// its thinking shows it all first.
+    fn start(&mut self, id: Option<i64>, turn: &TurnInfo) {
+        self.id = id;
+        self.model = turn.model.clone();
+        self.thoughts = turn.thoughts.clone();
+
+        if turn.thoughts.is_empty() && !turn.reasoning.trim().is_empty() {
+            self.steps.push(ReplyStep::Thinking {
+                text: turn.reasoning.clone(),
+            });
+        }
+    }
+
+    /// Places the thinking that came right before message `id`.
+    fn think_before(&mut self, id: i64) {
+        let (now, later) = mem::take(&mut self.thoughts)
+            .into_iter()
+            .partition(|thought| thought.before == id);
+        self.thoughts = later;
+        self.think(now);
+    }
+
+    fn think(&mut self, thoughts: Vec<TurnThought>) {
+        self.steps.extend(
+            thoughts
+                .into_iter()
+                .filter(|thought| !thought.text.trim().is_empty())
+                .map(|thought| ReplyStep::Thinking { text: thought.text }),
+        );
+    }
+
     fn finish(&mut self, out: &mut Vec<Turn>) {
+        // What came after every message, or before one gone since.
+        let rest = mem::take(&mut self.thoughts);
+        self.think(rest);
         let turn = mem::take(self);
 
-        match turn.reply.and_then(|at| out.get_mut(at)) {
-            Some(Turn::Assistant {
-                tools,
-                replies,
-                model,
-                ..
-            }) => {
-                *tools = turn.tools;
-                *replies = turn.replies;
-                *model = turn.model;
-            }
-            _ if turn.tools.is_empty() && turn.replies.is_empty() => {}
-            _ => out.push(Turn::Assistant {
-                html: String::new(),
-                tools: turn.tools,
+        if !turn.steps.is_empty() || !turn.replies.is_empty() {
+            out.push(Turn::Assistant {
+                steps: turn.steps,
                 replies: turn.replies,
                 model: turn.model,
-            }),
+            });
         }
 
         out.extend(turn.approvals);

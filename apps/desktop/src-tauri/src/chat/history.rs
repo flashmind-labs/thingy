@@ -59,9 +59,9 @@ pub enum Turn {
         /// The thinking level, known only when Auto picked it.
         thinking: String,
     },
+    /// What Thingy did in one turn, step by step in order.
     Assistant {
-        html: String,
-        tools: Vec<ToolStep>,
+        steps: Vec<ReplyStep>,
         replies: Vec<String>,
         /// The model that wrote it, empty when the server did not say.
         model: String,
@@ -75,6 +75,20 @@ pub enum Turn {
         action: String,
         fields: Vec<Field>,
     },
+}
+
+/// One step of a turn: a piece of thinking, text it wrote, or a tool call.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReplyStep {
+    Thinking {
+        text: String,
+    },
+    Text {
+        html: String,
+    },
+    /// Boxed, as a tool step is much larger than the others.
+    Tool(Box<ToolStep>),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -299,12 +313,14 @@ fn with_labels(mut turns: Vec<Turn>, labels: HashMap<String, String>) -> Vec<Tur
     }
 
     for turn in &mut turns {
-        let Turn::Assistant { tools, .. } = turn else {
+        let Turn::Assistant { steps, .. } = turn else {
             continue;
         };
 
-        for step in tools {
-            if let Some(label) = labels.get(&step.call_id) {
+        for step in steps {
+            if let ReplyStep::Tool(step) = step
+                && let Some(label) = labels.get(&step.call_id)
+            {
                 step.label = Some(label.clone());
             }
         }
@@ -335,15 +351,27 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             content,
             tools,
             model,
+            reasoning,
             ..
         } => {
             let (suggest, tools): (Vec<_>, Vec<_>) =
                 tools.into_iter().partition(|t| t.name == SUGGEST_REPLIES);
-            Turn::Assistant {
+            // This history keeps no order: the thinking, then the tools,
+            // then the text.
+            let thinking =
+                (!reasoning.trim().is_empty()).then_some(ReplyStep::Thinking { text: reasoning });
+            let text = (!content.trim().is_empty()).then(|| ReplyStep::Text {
                 html: markdown::to_html(&content),
-                tools: tools
-                    .iter()
-                    .map(|t| tool_step(&t.name, &t.call_id, &t.output, t.success))
+            });
+            Turn::Assistant {
+                steps: thinking
+                    .into_iter()
+                    .chain(tools.iter().map(|t| {
+                        ReplyStep::Tool(Box::new(tool_step(
+                            &t.name, &t.call_id, &t.output, t.success,
+                        )))
+                    }))
+                    .chain(text)
                     .collect(),
                 replies: suggest
                     .iter()

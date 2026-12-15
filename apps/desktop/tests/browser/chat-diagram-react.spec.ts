@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 test("diagram dialog keeps its sandboxed frame and restores focus", async ({ page }) => {
   const source = "graph TD; A-->B";
-  const history = [{ role: "user", text: "Draw", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: `<pre><code class="language-mermaid">${source}</code></pre>`, tools: [], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Draw", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: `<pre><code class="language-mermaid">${source}</code></pre>` }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const worker = page.locator('iframe[title="Diagram renderer"]');
@@ -29,7 +29,7 @@ test("diagram dialog keeps its sandboxed frame and restores focus", async ({ pag
 test("a Mermaid block renders with Reduce motion on", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const source = "graph TD; A-->B";
-  const history = [{ role: "user", text: "Draw", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: `<pre><code class="language-mermaid">${source}</code></pre>`, tools: [], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Draw", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: `<pre><code class="language-mermaid">${source}</code></pre>` }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator('iframe[title="Diagram renderer"]')).toHaveCount(1);

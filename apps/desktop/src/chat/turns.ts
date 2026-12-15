@@ -1,7 +1,8 @@
 // A chat's turns: the prompt, the work before the answer, the answer and
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
-import { appendTurn, createTurn, setView, streamReply, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { endThinking, layout, think, toolSteps, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 
@@ -12,7 +13,7 @@ import { turnHeading } from "./turn-heading-view.tsx";
 import { linkified, plural } from "../ui/format.ts";
 import type { ToolKind } from "./turn-format.ts";
 import { refreshStatus } from "../bar/views.ts";
-import type { ChatBody, Step } from "../ui/turn.ts";
+import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send } from "./runs.ts";
 
@@ -72,63 +73,73 @@ function stepRow(step: Step, index: number): WorkStep {
   return { key: step.id || `step:${index}`, kind: stepKind(step.name), verb, target, label, state: step.state };
 }
 
-/// Turns drawn so far, so each thought has its own key.
+/// Turns drawn so far, so each turn's thoughts have their own keys.
 let turnCount = 0;
 
-/// Draws what the turn did before its answer, as a coding agent's turn shows
-/// it: the heading with how long it worked, the thought, and the steps. A
-/// running turn shows its newest step; a finished one folds them into the
-/// heading until it is opened.
+/// Draws what the turn did, step by step in order, as a coding agent's turn
+/// shows it: the heading with how long it worked, then its thoughts, tool
+/// calls and texts where they happened. A finished turn folds its calls
+/// into the heading until it is opened (`layout` says what shows).
 export function drawWork(turn: Turn) {
   const data = turnState(turn), view = viewOf(turn);
   const key = view.work?.key ?? String(++turnCount);
-  const running = !data.done, steps = data.steps, th = data.thought, opened = !data.folded;
-  const shown = opened ? steps : running ? steps.slice(-1) : [];
-  let thought: WorkThought | null = null;
+  const running = !data.done, opened = !data.folded, steps = data.steps, tools = toolSteps(steps);
+  const firstText = steps.findIndex(step => step.kind === "text");
+  const blocks = layout(steps, running, opened).map((block): WorkBlock => block.kind === "text"
+    ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
+    : { kind: "work", key: block.key, rows: block.rows.map((row): WorkRow => row.kind === "tool"
+      ? { kind: "tool", step: stepRow(row.step, row.index) }
+      : { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) }) });
 
-  if (th && (running || opened || !steps.length)) {
-    const live = running && th.ms == null, folding = !live && !th.touched && !th.ended;
-    if (!live) th.ended = true;
-    const thoughtKey = `chat:${key}`;
-    if (live) trackLive(thoughtKey); else if (folding) endLive(thoughtKey);
-    thought = { key: thoughtKey, text: th.text, ms: th.ms ?? null, live, folding, open: live ? !th.touched || !!th.open : !!th.open || folding };
-  }
-
-  // Once the answer streams it says the turn is alive.
-  const live = running && view.reply === null;
-  const thinking = (th != null && th.ms == null) || !steps.some(t => t.state === "run");
+  // Text written last says the turn is alive.
+  const last = steps.at(-1);
+  const live = running && last?.kind !== "text";
+  const thinking = (last?.kind === "thinking" && last.thought.ms === null) || !tools.some(t => t.state === "run");
   const ms = data.begun == null ? null : (data.ended ?? Date.now()) - data.begun;
-  const stats = steps.length ? plural(steps.length, "tool call", "tool calls") : "";
+  const stats = tools.length ? plural(tools.length, "tool call", "tool calls") : "";
+  const thoughtAt = (index: number) => {
+    const step = data.steps[index];
+    return step?.kind === "thinking" ? step.thought : null;
+  };
   const work: WorkView = {
     key,
-    heading: turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: steps.length ? key : null, opened }),
-    thought, steps: shown.map(stepRow),
+    heading: turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length ? key : null, opened }),
+    blocks,
     live: live ? { thinking, start: data.begun } : null,
-    toggleThought: open => {
-      if (!data.thought) return;
-      data.thought.touched = true;
-      data.thought.open = open;
+    toggleThought: (index, open) => {
+      const thought = thoughtAt(index);
+      if (!thought) return;
+      thought.touched = true;
+      thought.open = open;
       drawWork(turn);
     },
     toggleSteps: () => { data.folded = !data.folded; drawWork(turn); },
-    touched: () => { if (data.thought) data.thought.touched = true; },
+    touched: thoughtKey => {
+      const index = Number(thoughtKey.split(":").at(-1));
+      const thought = Number.isInteger(index) ? thoughtAt(index) : null;
+      if (thought) thought.touched = true;
+    },
   };
   setView(turn, { work });
 }
 
-/// The thought streaming into `turn` ended: something else came.
-export function endThought(turn: Turn) {
-  const data = turnState(turn);
-  if (data.thought && data.thought.ms == null) data.thought.ms = Date.now() - data.thought.start;
+/// A thought as its row draws it: the live one open and following its
+/// newest line, one that just ended laid out open once so it folds.
+function thoughtRow(th: TurnThought, key: string, index: number, running: boolean): WorkThought {
+  const live = running && th.ms === null, folding = !live && !th.touched && !th.ended;
+  if (!live) th.ended = true;
+  if (live) trackLive(key); else if (folding) endLive(key);
+  return { key, index, text: th.text, ms: th.ms, live, folding, open: live ? !th.touched || th.open : th.open || folding };
 }
 
-/// Sets the reply's HTML; a reply the user is selecting in waits.
-export function setChatReply(turn: Turn, html: string) {
-  turnState(turn).reply = html;
-  streamReply(turn, html);
-}
-export function appendChatReply(turn: Turn, html: string) { setChatReply(turn, turnState(turn).reply + html); }
-export function chatReplyHtml(turn: Turn) { return turnState(turn).reply; }
+/// The thought streaming into `turn` ended: something else came.
+export function endThought(turn: Turn) { endThinking(turnState(turn).steps, Date.now()); }
+
+/// The model thought `delta` in `turn`.
+export function addThought(turn: Turn, delta: string) { think(turnState(turn).steps, delta, Date.now()); }
+
+/// The text of `segment` of the reply so far is `html`, sanitized.
+export function setChatText(turn: Turn, segment: number, html: string) { write(turnState(turn).steps, segment, html, Date.now()); }
 
 /// What a tool sent, under the reply. `route` is a `get_route` call's id,
 /// whose transit card is fetched.

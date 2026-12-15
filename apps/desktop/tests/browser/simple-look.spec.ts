@@ -17,7 +17,7 @@ test("a new chat greets with starters, and a starter or the send button sends a 
 test("the simple look hides shortcuts and run details until Settings shows everything", async ({ page }) => {
   const history = [
     { role: "user", text: "Plan my trip", at: 1, images: [], model: "example-model", thinking: "low" },
-    { role: "assistant", html: "<p>Here is the plan.</p>", tools: [], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: "<p>Here is the plan.</p>" }], replies: [], model: "" },
   ];
   await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));

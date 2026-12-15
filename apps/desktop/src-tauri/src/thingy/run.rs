@@ -14,7 +14,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{mem, time::Duration};
 use tauri::ipc::Channel;
 use thingy_proto::{
     ActiveRun, AnswerApproval, ApprovalDecision, ApprovalField, Chart, Chat, DeleteTurnsFrom,
@@ -69,8 +69,11 @@ pub enum BarEvent {
         run_id: String,
         session_id: String,
     },
-    /// The reply so far, as sanitized HTML.
+    /// The text the reply writes now, as sanitized HTML: what came since
+    /// it last thought or called a tool. `segment` counts those pieces of
+    /// text from 0, so a new one starts after the steps before it.
     Text {
+        segment: u32,
         html: String,
     },
     Reasoning {
@@ -470,6 +473,11 @@ impl Thingy {
             }
         };
         let mut text = String::new();
+        // The piece of text being written, its number, and whether a
+        // thought or a tool call came since, which ends it.
+        let mut piece = String::new();
+        let mut segment = 0;
+        let mut broken = false;
         let mut run_id = match &from {
             RunSource::Run(id) => id.clone(),
             RunSource::Chat(_) => String::new(),
@@ -533,18 +541,30 @@ impl Thingy {
                 }
                 RunEvent::TextDelta { delta } => {
                     text.push_str(&delta);
+
+                    if mem::take(&mut broken) {
+                        segment += 1;
+                        piece.clear();
+                    }
+
+                    piece.push_str(&delta);
                     tell(RunNews::Text(delta));
                     BarEvent::Text {
-                        html: markdown::to_html(&text),
+                        segment,
+                        html: markdown::to_html(&piece),
                     }
                 }
-                RunEvent::ReasoningDelta { delta } => BarEvent::Reasoning { delta },
+                RunEvent::ReasoningDelta { delta } => {
+                    broken |= !piece.is_empty();
+                    BarEvent::Reasoning { delta }
+                }
                 RunEvent::ToolStarted { name, .. } if name == SUGGEST_REPLIES => continue,
                 RunEvent::ToolStarted {
                     name,
                     call_id,
                     description,
                 } => {
+                    broken |= !piece.is_empty();
                     tell(RunNews::Tool(description.clone()));
                     BarEvent::ToolStarted {
                         call_id,

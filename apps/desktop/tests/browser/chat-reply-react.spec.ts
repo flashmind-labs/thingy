@@ -41,7 +41,7 @@ test("streamed replies retain selection and host identity until selection clears
 test("history refresh preserves selected reply and applies its update later", async ({ page }) => {
   const id = 'chat-example';
   const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
-  const answer = { role: 'assistant', html: '<p>First answer</p>', tools: [], replies: [], model: '' };
+  const answer = { role: 'assistant', steps: [{ kind: 'text', html: '<p>First answer</p>' }], replies: [], model: '' };
   await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(session => window.__navigation.open({ chat: { session } }), id);
   const reply = page.locator('.dcoderen.agent');
@@ -54,7 +54,7 @@ test("history refresh preserves selected reply and applies its update later", as
     window.getSelection()?.addRange(range);
   });
   await page.evaluate(({ id, user, answer }) => {
-    window.__navigation.respond('open_session', [user, { ...answer, html: '<p>Updated answer</p>' }]);
+    window.__navigation.respond('open_session', [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: '<p>Updated answer</p>' } : step) }]);
     window.__navigation.emit('sessions-changed', id);
   }, { id, user, answer });
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === 'open_session').length)).toBeGreaterThan(1);
@@ -64,13 +64,13 @@ test("history refresh preserves selected reply and applies its update later", as
   await expect(reply).toHaveAttribute('data-identity', 'kept');
 });
 
-test("history combines assistant fragments and keeps code copy controls", async ({ page }) => {
+test("history keeps a turn's texts apart and keeps code copy controls", async ({ page }) => {
   const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
-  const assistant = { role: 'assistant', tools: [], replies: [], model: '' };
-  const history = [user, { ...assistant, html: '<p>First fragment</p>' }, { ...assistant, html: '<pre><code>example</code></pre>' }];
+  const history = [user, { role: 'assistant', steps: [{ kind: 'text', html: '<p>First fragment</p>' }, { kind: 'text', html: '<pre><code>example</code></pre>' }], replies: [], model: '' }];
   await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: 'chat-example' } }));
   const reply = page.locator('.dcoderen.agent');
+  await expect(reply).toHaveCount(2);
   await expect(reply.locator('p')).toHaveText('First fragment');
   await expect(reply.locator('pre code')).toHaveText('example');
   await expect(reply.locator('pre button[data-copy]')).toBeVisible();
@@ -108,20 +108,20 @@ test("transcript updates keep the React-owned user prompt through later events",
 
 test("history refresh keeps a selected user prompt while answers update", async ({ page }) => {
   const user = { role: "user", text: "A selected prompt", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>First answer</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>First answer</p>" }], replies: [], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const prompt = page.locator(".dcoderen.user");
   await expect(prompt).toContainText("A selected prompt");
   await prompt.evaluate(el => { Reflect.set(window, "keptPrompt", el); const range = document.createRange(); range.selectNodeContents(el.querySelector("span")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
-  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, html: "<p>Updated answer</p>" }]);
+  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>Updated answer</p>" } : step) }]);
   await expect(page.locator(".dcoderen.agent")).toContainText("Updated answer");
   expect(await prompt.evaluate(el => el === Reflect.get(window, "keptPrompt") && window.getSelection()?.toString() === "A selected prompt")).toBe(true);
 });
 
 test("follow-up suggestions retain focus through an unchanged history refresh", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Tell me more", "Show an example"], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Tell me more", "Show an example"], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.getByRole("button", { name: "Tell me more" });
@@ -135,7 +135,7 @@ test("follow-up suggestions retain focus through an unchanged history refresh", 
 
 test("changed follow-ups replace old actions and send the new choice", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Old suggestion"], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Old suggestion"], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.getByRole("button", { name: "Old suggestion" })).toBeVisible();
@@ -184,7 +184,7 @@ test("an approval answered elsewhere releases its card", async ({ page }) => {
 
 test("reply actions retain focus during history refresh", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const copy = page.locator('.dreplyacts [data-act="copyReply"]');
@@ -199,7 +199,7 @@ test("reply actions retain focus during history refresh", async ({ page }) => {
 
 test("rerunning a turn releases its detached React content", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: ["Follow up"], model: "one" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Follow up"], model: "one" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources: [{ url: "https://example.test/source", title: "Source" }] }] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const source = page.locator(".dsources");
@@ -215,7 +215,7 @@ test("rerunning a turn releases its detached React content", async ({ page }) =>
 
 test("source chips keep expansion and focus as source lists update", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
   const sources = Array.from({ length: 4 }, (_, i) => ({ url: `https://site${i}.example.test/article`, title: `Source ${i}` }));
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources }] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
@@ -233,7 +233,7 @@ test("source chips keep expansion and focus as source lists update", async ({ pa
 
 test("Rerun sends the prompt again and leaves the model to the server", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "one" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "one" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const rerun = page.locator('[data-act="rerun"]');
@@ -245,7 +245,7 @@ test("Rerun sends the prompt again and leaves the model to the server", async ({
 });
 
 test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {
-  const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", html: "<p>Answer</p>", tools: [], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.locator('.dreplyacts [data-act="copyReply"]');

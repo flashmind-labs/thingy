@@ -1,5 +1,6 @@
 import { turnState } from "./turn-state.ts";
-import { dropFrom, setView, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { replyHtml } from "./turn-steps-state.ts";
+import { dropFrom, setView, turnsOf, type Turn } from "./transcript.ts";
 import { askText, newTurn } from "./turns.ts";
 import { scrollDown } from "./chat.ts";
 import { follow, runTurn, startRun } from "./runs.ts";
@@ -19,7 +20,7 @@ export function stoppedRow(turn: Turn, said = "Stopped") {
 /// Copy and Rerun under a finished reply, then the agent that answered it
 /// when there was one.
 export function replyActs(turn: Turn) {
-  const copy = !!replyText(viewOf(turn).reply);
+  const copy = !!replyText(replyHtml(turnState(turn).steps));
   const rerunnable = !!turnState(turn).user, agent = turnState(turn).agent ?? null;
   setView(turn, { actions: copy || rerunnable || agent ? { copy, rerun: rerunnable ? () => void rerun(turn) : null, agent } : null });
 }

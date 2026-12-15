@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 test("search keeps its field and draft while results and regex mode change", async ({ page }, info) => {
   const user = { role: "user", text: "Find the answer", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>First answer and second answer.</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>First answer and second answer.</p>" }], replies: [], model: "" };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body")).toContainText("second answer");

@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 test("chat navigation keeps prompt ticks while following reader scroll", async ({ page }) => {
   const history = Array.from({ length: 5 }, (_, index) => [
     { role: "user", text: `Question ${index}`, at: index + 1, images: [], model: "", thinking: "" },
-    { role: "assistant", html: `<p>${"Answer ".repeat(50)}</p>`, tools: [], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: `<p>${"Answer ".repeat(50)}</p>` }], replies: [], model: "" },
   ]).flat();
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));

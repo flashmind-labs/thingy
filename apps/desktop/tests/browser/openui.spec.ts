@@ -20,7 +20,7 @@ const code = (source: string, streaming = false) => `<pre><code class="language-
 test("openui blocks in a chat reply draw natively, follow the skin, and send button and form answers as prompts", async ({ page }) => {
   const history = [
     { role: "user", text: "Plan my trip", at: 1, images: [], model: "", thinking: "" },
-    { role: "assistant", html: `<p>Here is the plan:</p>${code(block)}`, tools: [], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: `<p>Here is the plan:</p>${code(block)}` }], replies: [], model: "" },
   ];
   await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
@@ -119,7 +119,7 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
 test("a finished openui block that draws nothing shows as code", async ({ page }) => {
   const history = [
     { role: "user", text: "Hi", at: 1, images: [], model: "", thinking: "" },
-    { role: "assistant", html: `<p>Oops</p>${code("this is not openui")}`, tools: [], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: `<p>Oops</p>${code("this is not openui")}` }], replies: [], model: "" },
   ];
   await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
@@ -132,7 +132,7 @@ const prompts = (page: Page) => page.evaluate(() => window.__navigation.calls().
 async function openReply(page: Page, source: string) {
   const history = [
     { role: "user", text: "Show me", at: 1, images: [], model: "", thinking: "" },
-    { role: "assistant", html: `<p>Here:</p>${code(source)}`, tools: [], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: `<p>Here:</p>${code(source)}` }], replies: [], model: "" },
   ];
   await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));

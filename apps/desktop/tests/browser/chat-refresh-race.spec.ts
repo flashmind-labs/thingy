@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 test("chat refresh coalesces updates and preserves the latest reader position", async ({ page }) => {
   const user = { role: "user", text: "Question", at: 1, images: [], model: "", thinking: "" };
-  const answer = (text: string) => ({ role: "assistant", html: `<p>${text} ${"Long answer ".repeat(200)}</p>`, tools: [], replies: [], model: "" });
+  const answer = (text: string) => ({ role: "assistant", steps: [{ kind: "text", html: `<p>${text} ${"Long answer ".repeat(200)}</p>` }], replies: [], model: "" });
   const initial = [user, answer("Initial")], older = [user, answer("Older snapshot")], latest = [user, answer("Latest snapshot")];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: initial, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
@@ -35,9 +35,9 @@ test("chat refresh coalesces updates and preserves the latest reader position", 
 
 test("a history read started before a completed run cannot replace the new turn", async ({ page }) => {
   const user = { role: "user", text: "Original question", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", html: "<p>Original answer</p>", tools: [], replies: [], model: "" };
+  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Original answer</p>" }], replies: [], model: "" };
   const nextUser = { ...user, text: "New question", at: 2 };
-  const nextAnswer = { ...answer, html: "<p>New answer</p>" };
+  const nextAnswer = { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>New answer</p>" } : step) };
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body")).toContainText("Original answer");

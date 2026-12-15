@@ -1,6 +1,7 @@
 import { turnState } from "./turn-state.ts";
 import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnsOf, viewOf, type Turn } from "./transcript.ts";
-import { appendChatReply, askText, chatReplyHtml, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
+import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
+import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
@@ -31,9 +32,12 @@ export interface ToolStep extends ToolOutput {
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
   | { role: "user"; text: string; at: number; images: ImageRef[]; model: string; thinking: string }
-  | { role: "assistant"; html: string; tools: ToolStep[]; replies: string[]; model: string }
+  | { role: "assistant"; steps: ReplyStep[]; replies: string[]; model: string }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
+
+/// A step of a saved turn, in the order it happened (`ReplyStep`).
+export type ReplyStep = SavedStep<ToolStep>;
 
 /// A web page a reply used (`WebSource`).
 export interface WebSource {
@@ -204,9 +208,9 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turnState(turn).user = false;
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
-      turnState(turn).steps.push(...t.tools.filter(x => !QUIET_TOOLS.has(x.name)).map((x): Step => ({ id: "", name: x.name, label: x.label || toolLabel(x.name) || "Using a tool", state: x.success ? "ok" : "bad" })));
-      if (t.html) appendChatReply(turn, answerHtml(t.html));
-      for (const x of t.tools) toolOutput(turn, x, x.route);
+      const steps = t.steps.map((x): ReplyStep => x.kind === "text" ? { kind: "text", html: answerHtml(x.html) } : x);
+      turnState(turn).steps.push(...savedSteps(steps, (x): Step | null => QUIET_TOOLS.has(x.name) ? null : { id: "", name: x.name, label: x.label || toolLabel(x.name) || "Using a tool", state: x.success ? "ok" : "bad" }));
+      for (const x of t.steps) if (x.kind === "tool") toolOutput(turn, x, x.route);
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
 
@@ -282,7 +286,6 @@ function mergeTurn(old: Turn, fresh: Turn) {
   const was = viewOf(old), next = viewOf(fresh);
   // The server's copy may not have the reply yet: what shows stays.
   if (!turnState(fresh).done && !next.approval) return;
-  if (next.reply !== null) turnState(old).reply = chatReplyHtml(fresh);
 
   setView(old, {
     system: next.system === null ? was.system : changedPart(was.system, next.system),
@@ -290,7 +293,6 @@ function mergeTurn(old: Turn, fresh: Turn) {
     pictures: was.pictures ?? next.pictures,
     files: was.files ?? next.files,
 
-    reply: next.reply ?? was.reply,
     sent: next.sent ? changedPart(was.sent, next.sent) : was.sent,
     approval: next.approval,
     answered: next.answered ?? was.answered,
@@ -302,7 +304,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
   if (turnState(fresh).user !== null) turnState(old).user = turnState(fresh).user;
   if (!turnState(fresh).done) return;
   turnState(old).done = true;
-  turnState(old).steps = turnState(fresh).steps;
+  turnState(old).steps = mergeSteps(turnState(old).steps, turnState(fresh).steps);
   drawWork(old);
   replyActs(old);
 }
