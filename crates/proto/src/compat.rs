@@ -155,6 +155,19 @@ impl<T: Sample> Sample for Box<T> {
     }
 }
 
+impl Sample for desktop::Tree {
+    fn samples() -> Vec<Self> {
+        vec![desktop::Tree {
+            app: "Notes".to_owned(),
+            window: Some("Notes".to_owned()),
+            text: "[1] button \"New Note\" @40,12".to_owned(),
+            elements: 1,
+            truncated: false,
+            table: Some(desktop::TableId(3)),
+        }]
+    }
+}
+
 impl Sample for SecretText {
     fn samples() -> Vec<Self> {
         vec![SecretText::new("secret-1234")]

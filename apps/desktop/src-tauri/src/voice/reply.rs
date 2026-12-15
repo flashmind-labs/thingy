@@ -128,6 +128,7 @@ impl Voice {
                 files: Vec::new(),
                 voice: None,
                 spoken: true,
+                screen: None,
             };
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = Channel::new(|_| Ok(()));

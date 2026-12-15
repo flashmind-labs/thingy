@@ -256,6 +256,7 @@ impl Server {
             research: false,
             voice: None,
             spoken: false,
+            screen: None,
         };
         let mut replies = client.stream(&chat).await.expect("the chat starts");
         let mut events = Vec::new();

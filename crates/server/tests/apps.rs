@@ -347,6 +347,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut replies = c.stream(&chat).await.unwrap();
     let run_id = started(&mut replies).await;
@@ -454,6 +455,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut slow_events = c.stream(&slow).await.unwrap();
     let slow_run = started(&mut slow_events).await;
@@ -470,6 +472,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut busy = c.stream(&busy).await.unwrap();
     assert!(matches!(
@@ -489,6 +492,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut empty = c.stream(&empty).await.unwrap();
     assert!(matches!(
@@ -772,6 +776,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
             research: false,
             voice: None,
             spoken: false,
+            screen: None,
         })
         .await
         .unwrap();
@@ -851,6 +856,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
             research: false,
             voice: None,
             spoken: false,
+            screen: None,
         })
         .await
         .unwrap();
@@ -988,6 +994,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
             research: false,
             voice: None,
             spoken: false,
+            screen: None,
         })
         .await
         .unwrap();
@@ -1335,6 +1342,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut replies = desk.stream(&chat).await.unwrap();
     drain(&mut replies).await;
@@ -1372,6 +1380,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
             research: false,
             voice: None,
             spoken: false,
+            screen: None,
         })
         .await
         .unwrap();
@@ -1462,6 +1471,7 @@ async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
         research: false,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let mut asked = desk.stream(&ask).await.unwrap();
     let run_id = started(&mut asked).await;
@@ -1543,6 +1553,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
             data: vec![1, 2, 3, 4],
         }),
         spoken: false,
+        screen: None,
     };
     let mut replies = c.stream(&chat).await.unwrap();
     started(&mut replies).await;

@@ -164,6 +164,8 @@ pub struct Sent {
     pub voice: Option<Upload>,
     /// Said aloud in live mode.
     pub spoken: bool,
+    /// What the Mac showed when it was said, for live mode to act on.
+    pub screen: Option<thingy_proto::desktop::Tree>,
 }
 
 /// What live mode hears of a run it sent, to read the reply out as it
@@ -337,6 +339,7 @@ impl Thingy {
             research: false,
             voice: sent.voice,
             spoken: sent.spoken,
+            screen: sent.screen,
         };
         let from = RunSource::Chat(Box::new(chat));
         let replies = self.reopen(&from, 0, Instant::now() + RECONNECT).await?;
@@ -412,6 +415,7 @@ impl Thingy {
             files: Vec::new(),
             voice: None,
             spoken: false,
+            screen: None,
         };
         self.post(chat_id(Some(&session)), sent, channel).await?;
         Ok(())

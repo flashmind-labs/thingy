@@ -685,7 +685,7 @@ fn target(args: &Value) -> Result<Option<Target>, String> {
 /// One action in a few words, as the card and the chat show it.
 fn step(request: &Request) -> String {
     let at = |target: &Target| match target {
-        Target::Element { index } => format!("element {index}"),
+        Target::Element { index } | Target::Ref { index, .. } => format!("element {index}"),
         Target::Point { x, y } => format!("({x:.0}, {y:.0})"),
     };
 

@@ -13,6 +13,7 @@ fn tree() -> Tree {
         text: TREE.into(),
         elements: 4,
         truncated: false,
+        table: None,
     }
 }
 

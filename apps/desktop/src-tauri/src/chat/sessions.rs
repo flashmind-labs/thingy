@@ -30,6 +30,7 @@ pub async fn send_prompt(
         files,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let session_id = chat_id(session.as_deref());
     // Made current before the run, so its own notices stay quiet.

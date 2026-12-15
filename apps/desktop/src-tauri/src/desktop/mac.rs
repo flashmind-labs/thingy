@@ -241,6 +241,7 @@ impl Session {
             text: compact.text,
             elements,
             truncated: compact.truncated || budget == 0,
+            table: None,
         })
     }
 
@@ -377,6 +378,7 @@ impl Session {
     fn point(&self, target: Target) -> Option<CGPoint> {
         match target {
             Target::Element { index } => self.element(index)?.center,
+            Target::Ref { .. } => None,
             // Screenshot pixels to global points: scaled by the points per pixel, from the
             // corner of the display it showed.
             Target::Point { x, y } => Some(CGPoint::new(

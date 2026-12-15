@@ -5,7 +5,9 @@
 //! each a frame (`write_frame`, `read_frame`). The session remembers its last
 //! screenshot, so a point is in that screenshot's pixels (screen points
 //! before the first one), and its last tree, so a click can name an element
-//! by its index.
+//! by its index. An app that keeps its trees as tables says so with
+//! `Tree::table`: then a click may name an element of any recent table with
+//! `Target::Ref`, and `Act` runs an action and waits for the screen to change.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fmt, io, str::FromStr};
@@ -172,6 +174,29 @@ pub enum Request {
         #[serde(default)]
         cask: bool,
     },
+    /// Runs `action` (a click, typing, a key, a scroll or an open), then
+    /// waits up to `settle_ms` for the screen to change and reads it again,
+    /// with at most `max_elements` elements. Answered with `Reply::Acted`, or
+    /// `Failed` when the action failed. Only sent to an app whose trees carry
+    /// a `table`; older apps cannot read it.
+    Act {
+        action: Box<Request>,
+        settle_ms: u32,
+        max_elements: u32,
+    },
+}
+
+/// A table of elements on the Mac: each tree an app reads, numbered from its
+/// start. The app keeps its last few tables, so an element of one stays
+/// usable after a newer one was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TableId(pub u64);
+
+impl fmt::Display for TableId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// A Homebrew formula or cask name, or a word to search for: lowercase
@@ -263,6 +288,10 @@ pub enum Target {
     Element { index: u32 },
     /// A point in the last screenshot's pixels.
     Point { x: f64, y: f64 },
+    /// Element `index` of table `table`. The app reads the element again
+    /// before acting and refuses it as stale when its role, its name or its
+    /// place changed since. Only sent to an app whose trees carry a `table`.
+    Ref { table: TableId, index: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -395,6 +424,37 @@ pub enum Reply {
     },
     /// A page, for `BrowserRead` and `BrowserFind`.
     Page(Page),
+    /// An action ran, for `Act`.
+    Acted(Acted),
+}
+
+/// What `Act` did: the action's detail, the screen after it and how long
+/// each part took.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Acted {
+    /// What the action did, such as "pressed Save".
+    pub detail: String,
+    /// The screen once it changed, or when the wait ran out; `None` when it
+    /// could not be read.
+    #[serde(default)]
+    pub screen: Option<Tree>,
+    /// Whether the screen changed within the wait.
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default)]
+    pub timing: ActTiming,
+}
+
+/// Milliseconds spent on each part of an `Act`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActTiming {
+    /// Running the action.
+    pub act_ms: u32,
+    /// Waiting for the screen to change.
+    pub settle_ms: u32,
+    /// Reading the screen after.
+    pub read_ms: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -462,6 +522,11 @@ pub struct Tree {
     pub elements: u32,
     /// Elements past `max_elements` were left out.
     pub truncated: bool,
+    /// The table it is on the Mac, from apps that keep tables: their lines
+    /// carry each element's centre, as in `[12] button "Save" @734,144`, and
+    /// `Target::Ref` names their elements. `None` from older apps.
+    #[serde(default)]
+    pub table: Option<TableId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

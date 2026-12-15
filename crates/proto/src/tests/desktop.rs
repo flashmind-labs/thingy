@@ -155,3 +155,60 @@ async fn a_brew_request_with_a_bad_name_does_not_decode() {
     .unwrap();
     assert!(read_frame::<Request>(&mut b).await.is_err());
 }
+
+#[test]
+fn a_tree_from_an_app_without_tables_reads_with_no_table() {
+    #[derive(serde::Serialize)]
+    struct OldTree {
+        app: &'static str,
+        window: Option<&'static str>,
+        text: &'static str,
+        elements: u32,
+        truncated: bool,
+    }
+    let old = OldTree {
+        app: "Notes",
+        window: None,
+        text: "[1] button \"Save\"",
+        elements: 1,
+        truncated: false,
+    };
+    let bytes = rmp_serde::to_vec_named(&old).unwrap();
+    let tree: Tree = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(tree.table, None);
+    assert_eq!(tree.elements, 1);
+}
+
+#[tokio::test]
+async fn an_act_and_its_reply_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let sent = Request::Act {
+        action: Box::new(Request::Click {
+            target: Target::Ref {
+                table: TableId(7),
+                index: 3,
+            },
+            button: MouseButton::Left,
+            count: 1,
+        }),
+        settle_ms: 1500,
+        max_elements: 150,
+    };
+    let reply = Reply::Acted(Acted {
+        detail: "Pressed [3] \"Save\".".into(),
+        screen: None,
+        changed: true,
+        timing: ActTiming {
+            act_ms: 4,
+            settle_ms: 120,
+            read_ms: 60,
+        },
+    });
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &reply).await.unwrap();
+    drop(a);
+
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
+}

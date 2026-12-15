@@ -87,6 +87,7 @@ async fn serve(connection: Connection) -> Vec<Request> {
                     text: "[1] button \"New Note\"\n[2] text field \"Body\"".into(),
                     elements: 2,
                     truncated: false,
+                    table: None,
                 }),
                 _ => Reply::Done {
                     detail: "pressed it".into(),

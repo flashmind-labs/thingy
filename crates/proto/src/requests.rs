@@ -47,7 +47,10 @@ requests! {
     /// runs it as the message, and keeps the recording with the turn like
     /// `files`. `message` may then be empty. `spoken` marks a message said
     /// in live mode, so the apps can show those turns as a transcript (see
-    /// `SpokenTurns`); a `voice` message is spoken either way.
+    /// `SpokenTurns`); a `voice` message is spoken either way. `screen` is
+    /// what the Mac showed when a spoken message was sent, read by an app
+    /// that keeps tables (`desktop::Tree::table`), so live mode acts on it
+    /// without reading it first.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -65,6 +68,8 @@ requests! {
         voice: Option<Upload>,
         #[serde(default)]
         spoken: bool,
+        #[serde(default)]
+        screen: Option<desktop::Tree>,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>

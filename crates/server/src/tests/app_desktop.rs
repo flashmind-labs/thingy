@@ -130,6 +130,7 @@ fn willing(request: &Request) -> Reply {
             text: "[0] button \"New Note\"\n  [1] text field \"Body\"".to_owned(),
             elements: 2,
             truncated: false,
+            table: None,
         }),
         Request::Windows {} => Reply::Windows {
             windows: vec![Window {
