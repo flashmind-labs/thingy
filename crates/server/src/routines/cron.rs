@@ -251,6 +251,7 @@ pub(crate) async fn submit(
         handed: None,
         voice: None,
         spoken: false,
+        screen: None,
     };
 
     let mut result = app.submit(user, msg()).await;

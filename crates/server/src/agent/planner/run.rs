@@ -39,8 +39,16 @@ const MODEL_IDLE: Duration = Duration::from_secs(30);
 const MAX_ELEMENTS: u32 = 150;
 /// How long reading the screen may take before the turn starts without it.
 const TREE_WAIT: Duration = Duration::from_secs(3);
-/// How long an app or page gets to open before its elements are read.
+/// How long an app or page gets to open before its elements are read, on
+/// a Mac that cannot wait for the screen to change itself.
 const OPEN_SETTLE: Duration = Duration::from_millis(800);
+/// The longest an action waits for the screen to change, by kind, on a Mac
+/// that keeps element tables: it answers as soon as the screen changed.
+const SETTLE_OPEN_MS: u32 = 2500;
+const SETTLE_CLICK_MS: u32 = 1000;
+const SETTLE_KEY_MS: u32 = 800;
+const SETTLE_TYPE_MS: u32 = 200;
+const SETTLE_SCROLL_MS: u32 = 300;
 /// The longer side of a screenshot, in pixels.
 const SCREENSHOT_SIDE: u32 = 1280;
 /// Most matches `find` lists.
@@ -128,6 +136,8 @@ pub(crate) struct Ask<'a> {
     pub earlier: &'a [String],
     /// The user's languages line, when known.
     pub languages: Option<&'a str>,
+    /// What the Mac showed when the message was sent, when it came with it.
+    pub screen: Option<&'a Tree>,
 }
 
 /// Runs one planner turn.
@@ -146,13 +156,33 @@ pub(crate) async fn plan(
         shown: &shown,
         goal: ask.message,
         tree: None,
+        latest: None,
         page: None,
         acted: false,
         steps: Vec::new(),
     };
-    let first = cancel
-        .run_until_cancelled(timeout(TREE_WAIT, state.read_tree()))
-        .await;
+    let reading = Instant::now();
+    // The screen sent with the message saves reading it before the first reply.
+    let first = match ask.screen {
+        Some(screen) => {
+            state.tree = Some(screen.clone());
+            Some(Ok(Ok(())))
+        }
+        None => {
+            cancel
+                .run_until_cancelled(timeout(TREE_WAIT, state.read_tree()))
+                .await
+        }
+    };
+    log::info!(
+        "planner screen: {} in {} ms",
+        if ask.screen.is_some() {
+            "sent with the message"
+        } else {
+            "read"
+        },
+        reading.elapsed().as_millis()
+    );
     let screen = match first {
         None => return state.outcome(End::Cancelled),
         Some(Ok(Ok(()))) => state.tree_text(),
@@ -312,8 +342,11 @@ struct State<'a> {
     describer: Option<&'a Describer>,
     shown: &'a Shown<'a>,
     goal: &'a str,
-    /// The element list the model saw last.
+    /// The element list the model saw last, which its numbers name.
     tree: Option<Tree>,
+    /// The screen after the last action, which the model sees once the
+    /// reply's lines ran.
+    latest: Option<Tree>,
     /// The Chrome page the model read last, whose numbers `page` lines use.
     page: Option<Page>,
     /// Whether a step changed something on the Mac this turn.
@@ -375,8 +408,10 @@ impl<'a> State<'a> {
         // Cut once a line ends the reply, so the model stops writing.
         let cut = CancellationToken::new();
         let shown = self.shown;
+        let asked = Instant::now();
         let reading = async {
             let mut stream = brain.provider.complete(request);
+            let mut first = true;
             let mut reader = LineReader::default();
             let mut failure = None;
             let handle = |pieces: Vec<Piece>| {
@@ -399,6 +434,14 @@ impl<'a> State<'a> {
 
                 match event {
                     Ok(Some(Ok(StreamEvent::ContentDelta(delta)))) => {
+                        if first {
+                            first = false;
+                            log::info!(
+                                "planner model: first words after {} ms",
+                                asked.elapsed().as_millis()
+                            );
+                        }
+
                         handle(reader.push(&delta));
                     }
                     Ok(Some(Ok(StreamEvent::Finished(_)))) | Ok(None) => {
@@ -437,8 +480,15 @@ impl<'a> State<'a> {
                     }
                 };
                 let ends_pass = line.ends_pass();
+                let written_at = asked.elapsed().as_millis();
+                let running = Instant::now();
+                let result = self.run(line).await;
+                log::info!(
+                    "planner line: written at {written_at} ms, ran in {} ms",
+                    running.elapsed().as_millis()
+                );
 
-                match self.run(line).await {
+                match result {
                     Ran::Worked(detail) => {
                         ran += 1;
                         let _ = writeln!(feedback, "- {raw}: {detail}");
@@ -472,9 +522,18 @@ impl<'a> State<'a> {
 
             // Lines written after the reply was cut never run.
             queue.close();
+
+            // The screen as the last action left it, so no reply is spent on look.
+            if end.is_none()
+                && let Some(screen) = self.take_latest()
+            {
+                let _ = write!(feedback, "\nThe screen now:\n{screen}\n");
+            }
+
             (ran, feedback, end)
         };
         let ((written, failure), (ran, feedback, end)) = tokio::join!(reading, running);
+        log::info!("planner pass: {} ms", asked.elapsed().as_millis());
         let end = end.or_else(|| failure.map(End::Failed));
         // Only results the model needs go back; plain successes stay short.
         let feedback = if feedback.is_empty() {
@@ -524,7 +583,7 @@ impl<'a> State<'a> {
                 let request = Request::BrowserClick { tab: None, element };
                 let description = format!("click {} on the page", self.page_name_of(element));
                 let args = json!({ "element": element.0 });
-                self.act(MacTool::ChromeClick, args, description, &request)
+                self.act(MacTool::ChromeClick, args, description, request, None)
                     .await
             }
             Line::PageType { at, text, submit } => {
@@ -543,13 +602,20 @@ impl<'a> State<'a> {
                     text,
                     submit,
                 };
-                self.act(MacTool::ChromeType, args, description, &request)
+                self.act(MacTool::ChromeType, args, description, request, None)
                     .await
             }
             Line::Click { at, button, count } => {
                 let index = match self.resolve(&at) {
                     Ok(index) => index,
-                    Err(reason) => return Ran::Failed(reason),
+                    Err(reason) => {
+                        return match at {
+                            Spot::Named(name) => {
+                                self.grounded_click(&name, button, count, reason).await
+                            }
+                            Spot::Element(_) => Ran::Failed(reason),
+                        };
+                    }
                 };
                 let args = json!({
                     "element": index,
@@ -557,17 +623,19 @@ impl<'a> State<'a> {
                     "double": count == 2,
                 });
                 let request = Request::Click {
-                    target: Target::Element { index },
+                    target: self.target(index),
                     button,
                     count,
                 };
-                let what = match (button, count) {
-                    (MouseButton::Right, _) => "right-click",
-                    (_, 2) => "double-click",
-                    _ => "click",
-                };
-                let description = format!("{what} {}", self.name_of(index));
-                self.act(MacTool::Click, args, description, &request).await
+                let description = format!("{} {}", click_word(button, count), self.name_of(index));
+                self.act(
+                    MacTool::Click,
+                    args,
+                    description,
+                    request,
+                    Some(SETTLE_CLICK_MS),
+                )
+                .await
             }
             Line::Type { into, text } => {
                 if let Some(at) = into {
@@ -576,15 +644,17 @@ impl<'a> State<'a> {
                         Err(reason) => return Ran::Failed(reason),
                     };
                     let request = Request::Click {
-                        target: Target::Element { index },
+                        target: self.target(index),
                         button: MouseButton::Left,
                         count: 1,
                     };
                     let description = format!("click {}", self.name_of(index));
                     let args = json!({ "element": index });
 
-                    if let ran @ (Ran::Failed(_) | Ran::End(_)) =
-                        self.act(MacTool::Click, args, description, &request).await
+                    // Typing follows at once: nothing to wait for.
+                    if let ran @ (Ran::Failed(_) | Ran::End(_)) = self
+                        .act(MacTool::Click, args, description, request, None)
+                        .await
                     {
                         return ran;
                     }
@@ -593,14 +663,28 @@ impl<'a> State<'a> {
                 let description =
                     format!("type \"{}\"", crate::apps::permissions::shorten(&text, 40));
                 let args = json!({ "text": text });
-                self.act(MacTool::Type, args, description, &Request::Type { text })
-                    .await
+                let request = Request::Type { text };
+                self.act(
+                    MacTool::Type,
+                    args,
+                    description,
+                    request,
+                    Some(SETTLE_TYPE_MS),
+                )
+                .await
             }
             Line::Press(press) => {
                 let args = json!({ "keys": press.to_string() });
                 let description = format!("press {press}");
-                self.act(MacTool::Key, args, description, &Request::Key { press })
-                    .await
+                let request = Request::Key { press };
+                self.act(
+                    MacTool::Key,
+                    args,
+                    description,
+                    request,
+                    Some(SETTLE_KEY_MS),
+                )
+                .await
             }
             Line::Scroll { at, dx, dy } => {
                 let index = match at.as_ref().map(|at| self.resolve(at)).transpose() {
@@ -615,23 +699,42 @@ impl<'a> State<'a> {
                 };
                 let args = json!({ "direction": direction, "lines": lines, "element": index });
                 let request = Request::Scroll {
-                    at: index.map(|index| Target::Element { index }),
+                    at: index.map(|index| self.target(index)),
                     dx,
                     dy,
                 };
                 let description = format!("scroll {direction}");
-                self.act(MacTool::Scroll, args, description, &request).await
+                self.act(
+                    MacTool::Scroll,
+                    args,
+                    description,
+                    request,
+                    Some(SETTLE_SCROLL_MS),
+                )
+                .await
             }
             Line::Open(target) => {
                 let args = json!({ "target": target });
                 let description = format!("open {target}");
+                let request = Request::Open { target };
                 let ran = self
-                    .act(MacTool::Open, args, description, &Request::Open { target })
+                    .act(
+                        MacTool::Open,
+                        args,
+                        description,
+                        request,
+                        Some(SETTLE_OPEN_MS),
+                    )
                     .await;
 
                 let Ran::Worked(detail) = ran else {
                     return ran;
                 };
+
+                // A Mac that waited for the screen sent it back with the step.
+                if let Some(screen) = self.take_latest() {
+                    return Ran::Saw(format!("{detail}\n{screen}"));
+                }
 
                 tokio::time::sleep(OPEN_SETTLE).await;
                 Ran::Saw(format!("{detail}\n{}", self.fresh_tree().await))
@@ -639,13 +742,16 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Runs an acting request as a step.
+    /// Runs an acting request as a step. On a Mac that keeps element
+    /// tables it runs as an `Act` that waits up to `settle_ms` for the
+    /// screen to change and sends it back; `None` sends it plain.
     async fn act(
         &mut self,
         tool: MacTool,
         args: Value,
         description: String,
-        request: &Request,
+        request: Request,
+        settle_ms: Option<u32>,
     ) -> Ran {
         let id = step_id();
         self.shown.show.started(&Started {
@@ -654,14 +760,47 @@ impl<'a> State<'a> {
             args: args.clone(),
             description,
         });
+        let request = match settle_ms {
+            Some(settle_ms) if self.tables() => Request::Act {
+                action: Box::new(request),
+                settle_ms,
+                max_elements: MAX_ELEMENTS,
+            },
+            _ => request,
+        };
         let started = Instant::now();
-        let reply = self.hands.ask(request).await;
+        let reply = self.hands.ask(&request).await;
         log::info!(
             "planner step: {} in {} ms",
             Into::<&'static str>::into(tool),
             started.elapsed().as_millis()
         );
         let (ran, output, success) = match reply {
+            Ok(Reply::Acted(acted)) => {
+                self.acted = true;
+                log::info!(
+                    "planner act: {} ms acting, {} ms until the screen {}, {} ms reading it",
+                    acted.timing.act_ms,
+                    acted.timing.settle_ms,
+                    if acted.changed { "changed" } else { "stayed" },
+                    acted.timing.read_ms
+                );
+                let mut detail = if acted.detail.trim().is_empty() {
+                    "done".to_owned()
+                } else {
+                    acted.detail
+                };
+
+                if !acted.changed {
+                    detail.push_str(" (the screen did not change)");
+                }
+
+                if let Some(screen) = acted.screen {
+                    self.latest = Some(screen);
+                }
+
+                (Ran::Worked(detail.clone()), detail, true)
+            }
             Ok(Reply::Done { detail }) => {
                 self.acted = true;
                 let detail = if detail.trim().is_empty() {
@@ -783,6 +922,91 @@ impl<'a> State<'a> {
         ran
     }
 
+    /// Whether the Mac keeps element tables, so actions name elements by
+    /// `Target::Ref` and can wait for the screen with `Act`.
+    fn tables(&self) -> bool {
+        self.tree.as_ref().is_some_and(|tree| tree.table.is_some())
+    }
+
+    /// Element `index` of the list the model saw: by its table when the Mac
+    /// keeps them, so the Mac refuses it once it went stale.
+    fn target(&self, index: u32) -> Target {
+        match self.tree.as_ref().and_then(|tree| tree.table) {
+            Some(table) => Target::Ref { table, index },
+            None => Target::Element { index },
+        }
+    }
+
+    /// The screen the last action left, as the list the model sees next.
+    fn take_latest(&mut self) -> Option<String> {
+        let screen = self.latest.take()?;
+        self.tree = Some(screen);
+        Some(self.tree_text())
+    }
+
+    /// Clicks what `name` describes when no listed element holds it: a
+    /// vision model finds it on a screenshot, and the click lands on that
+    /// point. `missing` is why the list did not do.
+    async fn grounded_click(
+        &mut self,
+        name: &str,
+        button: MouseButton,
+        count: u8,
+        missing: String,
+    ) -> Ran {
+        let Some(describer) = self.describer else {
+            return Ran::Failed(missing);
+        };
+        let looking = Instant::now();
+        let shot = match self
+            .hands
+            .ask(&Request::Screenshot {
+                max_side: SCREENSHOT_SIDE,
+            })
+            .await
+        {
+            Ok(Reply::Screenshot(shot)) => shot,
+            Ok(reply) => return Ran::Failed(format!("{missing}, and {}", failure(reply))),
+            Err(MacError::Stopped) => return Ran::End(End::MacStopped),
+            Err(MacError::Lost(reason)) => return Ran::Failed(reason),
+        };
+        let found = describer
+            .locate(&shot.jpeg, (shot.width, shot.height), name)
+            .await;
+        log::info!(
+            "planner grounding: {} in {} ms",
+            if matches!(found, Ok(Some(_))) {
+                "found"
+            } else {
+                "not found"
+            },
+            looking.elapsed().as_millis()
+        );
+        let Ok(Some((x, y))) = found else {
+            return Ran::Failed(format!("{missing}, nor is it on the screen"));
+        };
+        let args = json!({
+            "x": x,
+            "y": y,
+            "button": if button == MouseButton::Right { "right" } else { "left" },
+            "double": count == 2,
+        });
+        let request = Request::Click {
+            target: Target::Point { x, y },
+            button,
+            count,
+        };
+        let description = format!("{} \"{name}\"", click_word(button, count));
+        self.act(
+            MacTool::Click,
+            args,
+            description,
+            request,
+            Some(SETTLE_CLICK_MS),
+        )
+        .await
+    }
+
     /// Why a screenshot may not run yet: one is never a first or routine
     /// step. It waits until something was done and the list still lacks
     /// the target, unless the list holds nothing at all.
@@ -893,6 +1117,7 @@ impl<'a> State<'a> {
         {
             Reply::Tree(tree) => {
                 self.tree = Some(tree);
+                self.latest = None;
                 Ok(())
             }
             reply => Err(MacError::Lost(failure(reply))),
@@ -963,6 +1188,7 @@ impl<'a> State<'a> {
             Spot::Element(index) if *index >= 1 && *index <= tree.elements => Ok(*index),
             Spot::Element(index) => Err(format!("there is no element #{index} in the list")),
             Spot::Named(name) => named(&tree.text, name)
+                .or_else(|| fuzzy(&tree.text, name))
                 .ok_or_else(|| format!("no element named \"{name}\" is in the list")),
         }
     }
@@ -1004,6 +1230,7 @@ impl<'a> Driver<'a> {
                 shown,
                 goal,
                 tree: None,
+                latest: None,
                 page: None,
                 acted: false,
                 steps: Vec::new(),
@@ -1066,6 +1293,10 @@ impl<'a> Driver<'a> {
         }
 
         self.state.shown.finish(None);
+
+        if let Some(screen) = self.state.take_latest() {
+            let _ = writeln!(out, "The screen now:\n{screen}");
+        }
 
         if out.is_empty() {
             out.push_str("Done.");
@@ -1177,6 +1408,83 @@ fn best_named(elements: impl Iterator<Item = (u32, String, String)>, name: &str)
     best(&|name| name == wanted)
         .or_else(|| best(&|name| name.starts_with(&wanted)))
         .or_else(|| best(&|name| name.contains(&wanted)))
+}
+
+/// Words that say what kind of element is meant, not its name.
+const ROLE_WORDS: &[&str] = &[
+    "button", "link", "field", "box", "menu", "item", "tab", "icon", "checkbox", "text", "image",
+    "row", "cell",
+];
+/// Words a description carries that name nothing.
+const FILLER: &[&str] = &[
+    "the", "a", "an", "on", "in", "of", "to", "for", "with", "and",
+];
+
+/// The element a loose description such as `the blue send button` picks:
+/// the share of its words that start a word of the element's name, role
+/// words counting toward a matching role. At least half must match.
+pub(crate) fn fuzzy(text: &str, wanted: &str) -> Option<u32> {
+    let words: Vec<String> = wanted
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !FILLER.contains(word))
+        .map(str::to_owned)
+        .collect();
+    let (roles, names): (Vec<&String>, Vec<&String>) = words
+        .iter()
+        .partition(|word| ROLE_WORDS.contains(&word.as_str()));
+
+    if names.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<(f64, usize, u32)> = None;
+
+    for (number, role, name) in text.lines().filter_map(element) {
+        let name = name.to_lowercase();
+        let name_words: Vec<&str> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+
+        if name_words.is_empty() {
+            continue;
+        }
+
+        let hits = names
+            .iter()
+            .filter(|word| {
+                name_words
+                    .iter()
+                    .any(|have| have.starts_with(word.as_str()))
+            })
+            .count();
+        let mut score = hits as f64 / names.len() as f64;
+        let role = role.to_lowercase();
+
+        if roles.iter().any(|word| role.contains(word.as_str())) {
+            score += 0.3;
+        }
+
+        let better = match best {
+            None => true,
+            Some((top, length, _)) => score > top || (score == top && name.len() < length),
+        };
+
+        if score >= 0.5 && hits > 0 && better {
+            best = Some((score, name.len(), number));
+        }
+    }
+
+    best.map(|(_, _, number)| number)
+}
+
+fn click_word(button: MouseButton, count: u8) -> &'static str {
+    match (button, count) {
+        (MouseButton::Right, _) => "right-click",
+        (_, 2) => "double-click",
+        _ => "click",
+    }
 }
 
 /// Why a reply was not what the request wanted.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::desktop::{KeyPress, TabId};
+use crate::protocol::desktop::{ActTiming, Acted, KeyPress, Screenshot, TabId, TableId};
 use flashmind::types::{CompletionStream, FinishReason, Provider};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
@@ -17,6 +17,26 @@ fn tree() -> Tree {
         elements: 4,
         truncated: false,
         table: None,
+    }
+}
+
+/// The screen a Mac that keeps tables sends with a spoken message.
+fn tabled() -> Tree {
+    Tree {
+        table: Some(TableId(7)),
+        ..tree()
+    }
+}
+
+/// The screen after an action, on table 8.
+fn after() -> Tree {
+    Tree {
+        app: "Notes".into(),
+        window: Some("Export".into()),
+        text: "[1] button \"Export PDF\" @40,12\n[2] button \"Cancel\" @90,12".into(),
+        elements: 2,
+        truncated: false,
+        table: Some(TableId(8)),
     }
 }
 
@@ -127,6 +147,22 @@ impl Hands for Mac {
 
         Ok(match request {
             Request::Tree { .. } => Reply::Tree(tree()),
+            Request::Act { .. } => {
+                self.acted.notify_one();
+                Reply::Acted(Acted {
+                    detail: "Pressed it.".into(),
+                    screen: Some(after()),
+                    changed: true,
+                    timing: ActTiming::default(),
+                })
+            }
+            Request::Screenshot { .. } => Reply::Screenshot(Screenshot {
+                jpeg: vec![1, 2, 3],
+                width: 1280,
+                height: 800,
+                screen_width: 1440,
+                screen_height: 900,
+            }),
             Request::BrowserRead { .. } => Reply::Page(Page {
                 tab: TabId(4),
                 title: "Search".into(),
@@ -183,6 +219,7 @@ async fn run(model: &Model, mac: &Mac, screen: &Screen, said: &str) -> Outcome {
         message: said,
         earlier: &[],
         languages: None,
+        screen: None,
     };
     plan(
         &brain(model),
@@ -383,6 +420,7 @@ async fn a_cancelled_turn_stops_at_once() {
         message: "go",
         earlier: &[],
         languages: None,
+        screen: None,
     };
     let brain = brain(&model);
     let planning = plan(&brain, &mac, None, &screen, &ask, &cancel);
@@ -505,4 +543,147 @@ async fn a_turn_without_done_shows_its_last_line() {
     let outcome = run(&model, &mac, &screen, "save it").await;
 
     assert_eq!(outcome.said, "The Save button is greyed out.");
+}
+
+async fn run_on(
+    model: &Model,
+    mac: &Mac,
+    screen: &Screen,
+    describer: Option<&Describer>,
+    sent: &Tree,
+    said: &str,
+) -> Outcome {
+    let ask = Ask {
+        message: said,
+        earlier: &[],
+        languages: None,
+        screen: Some(sent),
+    };
+    plan(
+        &brain(model),
+        mac,
+        describer,
+        screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_screen_sent_with_the_message_is_not_read_again() {
+    let model = Model::with(vec![Script::Fixed(vec!["done \"Nothing to do.\"\n"])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &tabled(), "hi").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(mac.asked().is_empty());
+    assert!(model.asked()[0][1].contains("[4] button \"Save\""));
+}
+
+#[tokio::test]
+async fn acts_by_table_ref_and_sees_the_screen_it_left() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click \"Save as PDF\"\npress return\n"]),
+        Script::Fixed(vec!["click \"Export PDF\"\ndone\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, None, &tabled(), "export").await;
+
+    assert_eq!(outcome.end, End::Done);
+    let act = |target, settle_ms| Request::Act {
+        action: Box::new(Request::Click {
+            target,
+            button: MouseButton::Left,
+            count: 1,
+        }),
+        settle_ms,
+        max_elements: MAX_ELEMENTS,
+    };
+    let actions = mac.asked();
+    // Lines written against table 7 keep naming table 7, even once the screen changed.
+    assert_eq!(
+        actions[0],
+        act(
+            Target::Ref {
+                table: TableId(7),
+                index: 3
+            },
+            SETTLE_CLICK_MS
+        )
+    );
+    assert!(
+        matches!(&actions[1], Request::Act { action, .. } if matches!(**action, Request::Key { .. }))
+    );
+    // The next reply was given the new screen, and acted on table 8 without a look.
+    assert_eq!(
+        actions[2],
+        act(
+            Target::Ref {
+                table: TableId(8),
+                index: 1
+            },
+            SETTLE_CLICK_MS
+        )
+    );
+    assert_eq!(actions.len(), 3);
+    assert!(model.asked()[1].last().unwrap().contains("The screen now:"));
+    assert!(model.asked()[1].last().unwrap().contains("Export PDF"));
+}
+
+#[tokio::test]
+async fn an_unlisted_name_is_clicked_where_the_vision_model_finds_it() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "click \"the blue paper plane\"\ndone\n",
+    ])]);
+    let eyes = Arc::new(Model::with(vec![Script::Fixed(vec!["412 88"])]));
+    let describer = Describer {
+        provider: eyes.clone(),
+        model: "openai:test".parse().unwrap(),
+        user: "alice".into(),
+    };
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_on(&model, &mac, &screen, Some(&describer), &tabled(), "send").await;
+
+    assert_eq!(outcome.end, End::Done);
+    let asked = mac.asked();
+    assert!(matches!(asked[0], Request::Screenshot { .. }));
+    assert_eq!(
+        asked[1],
+        Request::Act {
+            action: Box::new(Request::Click {
+                target: Target::Point { x: 412.0, y: 88.0 },
+                button: MouseButton::Left,
+                count: 1,
+            }),
+            settle_ms: SETTLE_CLICK_MS,
+            max_elements: MAX_ELEMENTS,
+        }
+    );
+    assert_eq!(
+        *screen.started.lock().unwrap(),
+        vec!["click \"the blue paper plane\""]
+    );
+}
+
+#[test]
+fn a_loose_description_picks_the_element_it_means() {
+    assert_eq!(fuzzy(TREE, "the save as pdf button"), Some(3));
+    assert_eq!(fuzzy(TREE, "new note"), Some(1));
+    assert_eq!(fuzzy(TREE, "search field"), Some(2));
+    assert_eq!(fuzzy(TREE, "the button"), None);
+    assert_eq!(fuzzy(TREE, "trash"), None);
+}
+
+#[test]
+fn reads_a_point_from_the_vision_model() {
+    use crate::agent::images::point_in;
+
+    assert_eq!(point_in("412 88", (1280, 800)), Some((412.0, 88.0)));
+    assert_eq!(point_in("(412, 88).", (1280, 800)), Some((412.0, 88.0)));
+    assert_eq!(point_in("none", (1280, 800)), None);
+    assert_eq!(point_in("2000 88", (1280, 800)), None);
 }

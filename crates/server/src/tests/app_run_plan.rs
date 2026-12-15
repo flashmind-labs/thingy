@@ -107,6 +107,7 @@ mod linked {
             files: Vec::new(),
             voice: None,
             spoken: true,
+            screen: None,
             answer: None,
             model: None,
             thinking: None,

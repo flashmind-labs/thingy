@@ -80,6 +80,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         handed: None,
         voice: req.voice,
         spoken: req.spoken,
+        screen: req.screen,
     };
 
     match cx.app.submit(&cx.user, message).await? {
@@ -280,6 +281,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         handed: None,
         voice: None,
         spoken: false,
+        screen: None,
     };
     let conversation = cx.user.context(session_id).await?;
     let open = conversation.map(|context| permissions::open_calls(&context.conversation));

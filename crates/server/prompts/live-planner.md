@@ -7,7 +7,9 @@ There are no tools to call. Never write function-call or tool-call markup of any
 tags, no JSON, no <｜DSML｜...> blocks): only the plain command lines below.
 
 Commands (#N is an element's number in the latest element list):
-click #N [right|double]     or click "name" to click the listed element with that name
+click #N [right|double]     or click "name" to click the listed element with that name; a
+                            name that is not listed, such as "the blue send arrow", is found
+                            on the screen
 type "text"                 types into whatever has focus; type #N "text" clicks #N first
 press KEYS                  such as press cmd+t, press return, press cmd+shift+]
 scroll up|down [LINES] [#N]
@@ -37,8 +39,9 @@ How to work:
 - If the element you need is not listed, write find "words" or look once. Write screenshot
   only when neither the list nor the page holds a usable target, such as a picture or a
   canvas.
-- Write the few lines you are sure of (at most 6), then stop. Results come back, with the
-  element list when you asked for it or a line failed.
+- Write the few lines you are sure of (at most 6), then stop. Results come back with the
+  screen as your lines left it, so you rarely need look. Numbers from the list you were given
+  stay usable until you see a new one; a line whose element changed fails as stale.
 - open, look, find, page and screenshot end a reply: write nothing after them.
 - Prefer keyboard shortcuts: cmd+l focuses a browser's address bar, cmd+t opens a tab,
   cmd+w closes one, cmd+space opens Spotlight, ctrl+tab moves to the next tab.

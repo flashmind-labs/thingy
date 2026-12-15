@@ -295,6 +295,7 @@ pub async fn wake_with(
         handed: None,
         voice: None,
         spoken: false,
+        screen: None,
     };
 
     match app.submit(user, message).await? {

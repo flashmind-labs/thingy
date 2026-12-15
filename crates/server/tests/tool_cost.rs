@@ -68,6 +68,7 @@ fn message(cron_id: Option<String>) -> Message {
         files: Vec::new(),
         voice: None,
         spoken: false,
+        screen: None,
         answer: None,
         model: None,
         thinking: None,

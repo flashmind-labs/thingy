@@ -221,6 +221,7 @@ impl Talk<'_> {
             files: Vec::new(),
             voice: None,
             spoken: false,
+            screen: None,
             answer: None,
             model: None,
             thinking: None,

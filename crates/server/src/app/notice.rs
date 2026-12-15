@@ -111,6 +111,9 @@ pub struct Message {
     /// What live mode's planner already did on the Mac before it handed
     /// the message to the full assistant.
     pub handed: Option<String>,
+    /// What the Mac showed when a spoken message was sent, from an app that
+    /// keeps element tables: live mode acts on it without reading it first.
+    pub screen: Option<crate::protocol::desktop::Tree>,
 }
 
 impl Message {

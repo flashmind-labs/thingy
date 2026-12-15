@@ -108,6 +108,7 @@ impl App {
             message: &message.message,
             earlier: &earlier,
             languages: languages.as_deref(),
+            screen: message.screen.as_ref(),
         };
         let turn_started = Utc::now();
         let outcome = planner::plan(
@@ -121,9 +122,10 @@ impl App {
         .await;
         session.end().await;
         log::info!(
-            "planner turn: {:?}, {} steps; run_id={}",
+            "planner turn: {:?}, {} steps in {} ms; run_id={}",
             outcome.end,
             outcome.steps.len(),
+            (Utc::now() - turn_started).num_milliseconds(),
             run.id
         );
 

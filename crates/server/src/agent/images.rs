@@ -101,6 +101,23 @@ pub fn described(descriptions: &[Option<String>]) -> Vec<ContentPart> {
         .collect()
 }
 
+/// The longest answer locating something on a screenshot may be.
+const LOCATE_TOKENS: u32 = 60;
+
+/// The first two numbers in `text` as a point inside `size`, else `None`.
+pub(crate) fn point_in(text: &str, size: (u32, u32)) -> Option<(f64, f64)> {
+    let numbers: Vec<f64> = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|word| word.trim_matches('.').parse::<f64>().ok())
+        .take(2)
+        .collect();
+    let [x, y] = numbers[..] else {
+        return None;
+    };
+    let inside = x >= 0.0 && y >= 0.0 && x < f64::from(size.0) && y < f64::from(size.1);
+    inside.then_some((x, y))
+}
+
 /// Describes images with a vision model.
 #[derive(Clone)]
 pub struct Describer {
@@ -156,7 +173,36 @@ impl Describer {
         self.describe(&image, prompt).await
     }
 
+    /// Where `what` is on a screenshot of the user's Mac, `width` by
+    /// `height` pixels, as the pixel at its centre; `None` when it is not
+    /// on it.
+    pub async fn locate(
+        &self,
+        jpeg: &[u8],
+        size: (u32, u32),
+        what: &str,
+    ) -> Result<Option<(f64, f64)>> {
+        let (width, height) = size;
+        let image = ContentPart::Image {
+            media_type: "image/jpeg".to_owned(),
+            data: STANDARD.encode(jpeg),
+        };
+        let prompt = format!(
+            "This is a screenshot of the user's Mac, {width} by {height} pixels. Find this on \
+             it: {what}\n\
+             Reply with only the pixel position of its centre as two numbers, x from the left \
+             edge and y from the top, such as 412 88. Reply none when it is not on the \
+             screenshot."
+        );
+        let text = self.ask(&image, prompt, LOCATE_TOKENS).await?;
+        Ok(point_in(&text, size))
+    }
+
     async fn describe(&self, image: &ContentPart, prompt: String) -> Result<String> {
+        self.ask(image, prompt, 1500).await
+    }
+
+    async fn ask(&self, image: &ContentPart, prompt: String, max_tokens: u32) -> Result<String> {
         let request = CompletionRequest {
             model: self.model.clone(),
             messages: vec![
@@ -164,7 +210,7 @@ impl Describer {
                 Message::user_with_parts(prompt, vec![image.clone()]),
             ],
             tools: Vec::new(),
-            max_tokens: Some(1500),
+            max_tokens: Some(max_tokens),
             reasoning: ReasoningLevel::Off,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
