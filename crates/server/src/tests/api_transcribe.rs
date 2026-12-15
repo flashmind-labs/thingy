@@ -48,6 +48,15 @@ async fn too_much_audio_ends_with_the_words_heard() {
     );
 }
 
+/// A client that never sends again.
+struct Stalled;
+
+impl Chunks for Stalled {
+    async fn next_chunk(&mut self) -> Result<Option<ByteBuf>, ApiError> {
+        std::future::pending().await
+    }
+}
+
 #[tokio::test]
 async fn a_client_that_goes_quiet_is_cut_off() {
     let session = fake::Words.open().await.expect("the fake opens");

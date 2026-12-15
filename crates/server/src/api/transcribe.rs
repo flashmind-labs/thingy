@@ -247,7 +247,6 @@ pub(super) async fn relay(
                     // Clears words that may still change, shown before.
                     words.say(Heard::Partial(String::new())).await?;
                 }
-
             }
             Some(Ok(Heard::Partial(text))) => {
                 if believable(&text) {

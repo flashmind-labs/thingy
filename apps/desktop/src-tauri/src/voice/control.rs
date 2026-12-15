@@ -9,9 +9,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
+use tauri::async_runtime::JoinHandle;
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
-use tauri::async_runtime::JoinHandle;
 use tokio::{
     sync::mpsc,
     time::{interval, sleep},

@@ -16,9 +16,9 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
+use tauri::async_runtime::JoinHandle;
 use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
-use tauri::async_runtime::JoinHandle;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::AbortHandle,

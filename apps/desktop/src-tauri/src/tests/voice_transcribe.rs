@@ -22,10 +22,11 @@ fn only_a_silent_microphone_with_no_words_heard_nothing() {
 
 #[test]
 fn words_still_being_heard_show_while_the_user_may_talk() {
-    // Hands-free listening streams them too, not only a hold of Option.
+    // Live mode listens while Thingy works too, so they show then.
     assert!(super::super::control::hearing(Phase::Listening));
     assert!(super::super::control::hearing(Phase::Holding));
-    assert!(!super::super::control::hearing(Phase::Thinking));
+    assert!(super::super::control::hearing(Phase::Thinking));
+    assert!(super::super::control::hearing(Phase::Waiting));
+    // While it speaks they would mostly be its own voice.
     assert!(!super::super::control::hearing(Phase::Speaking));
-    assert!(!super::super::control::hearing(Phase::Waiting));
 }
