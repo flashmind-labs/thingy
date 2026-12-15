@@ -1623,14 +1623,14 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* The chat page in the window: the transcript above and the prompt as a card at the bottom,
    in one centred column. The page's parts sit in wrappers that take no box, so these rules
    reach through them. Sizes sit on a 4px grid; movement is transform and opacity only. */
-.dbar[data-mode="window"][data-view="chat"] { --col: max(24px, calc((100% - 760px) / 2)); --glide: cubic-bezier(.22, 1, .36, 1) }
+.dbar[data-mode="window"][data-view="chat"] { --col: max(20px, calc((100% - 720px) / 2)); --glide: cubic-bezier(.22, 1, .36, 1) }
 .dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 24px calc(var(--col) + 4px) 16px }
 .dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 calc(var(--col) + 4px) 8px }
 .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col) 18px; padding: 6px 6px 6px 8px; border: 1px solid var(--border);
-  border-radius: 22px; background: var(--elev); font-size: 15px; line-height: 22px; box-shadow: 0 8px 32px color-mix(in srgb, var(--shade) 28%, transparent);
+  border-radius: var(--radius-lg); background: var(--elev); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card);
   transition: border-color .3s var(--glide), box-shadow .3s var(--glide) }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), 0 8px 32px color-mix(in srgb, var(--shade) 28%, transparent) }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 22px; padding: 0 4px }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
 .dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 32px; height: 32px }
 .dbar[data-mode="window"][data-view="chat"] .dinput #stopRun { align-self: flex-end; min-height: 32px; padding: 0 14px; border-radius: 999px }
 .dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col) 12px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
@@ -1662,13 +1662,13 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dbar:not([data-mode="window"]) :is(.dmic, .dmicerr) { display: none }
 /* A new chat's greeting fills the page until the first message. The quick bar has no room for it. */
 .dwelcome { order: 0; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center }
-.dwelcome .davatar { width: 96px; height: 96px; margin-bottom: 24px; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent), 0 0 0 16px color-mix(in srgb, var(--accent) 6%, transparent) }
-.dwelcome h1 { margin: 0 0 8px; font: 700 30px/36px var(--display); letter-spacing: -.02em; text-wrap: balance }
-.dwelcome p { margin: 0 0 32px; font-size: 16px; line-height: 24px; color: var(--muted); text-wrap: pretty }
-.dstarters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 560px }
-.dstarters .dbtn { justify-content: flex-start; min-height: 56px; padding: 12px 16px; border-radius: 16px; background: var(--surface); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left;
+.dwelcome .davatar { width: 72px; height: 72px; margin-bottom: 20px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent) }
+.dwelcome h1 { margin: 0 0 6px; font: 700 24px/30px var(--display); letter-spacing: -.02em; text-wrap: balance }
+.dwelcome p { margin: 0 0 24px; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
+.dstarters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 520px }
+.dstarters .dbtn { justify-content: flex-start; min-height: 44px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); font-size: 13px; line-height: 18px; font-weight: 400; text-align: left;
   white-space: normal; cursor: pointer; transition: transform .3s var(--glide), background-color .3s var(--glide), border-color .3s var(--glide) }
-.dstarters .dbtn:hover { transform: translateY(-2px); background: var(--elev); border-color: var(--border-hi) }
+.dstarters .dbtn:hover { transform: translateY(-1px); background: var(--elev); border-color: var(--border-hi) }
 .dstarters .dbtn:active { transform: scale(.98) }
 .dstarters .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dbar:has(.dwelcome) .dbody, .dbar:has(.dwelcome) .dinput .davatar { display: none }
@@ -1683,32 +1683,32 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 
 /* The connect screen: over the whole window until the app has its assistant. */
 .dconnect { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: 32px 24px; background: var(--ink); color: var(--fg) }
-.dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 16px; width: 100%; max-width: 440px; text-align: center; animation: drise .5s var(--glide) both }
-.dconnect .davatar { width: 96px; height: 96px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent), 0 0 0 16px color-mix(in srgb, var(--accent) 6%, transparent) }
-.dconnect h1 { margin: 0; font: 700 30px/36px var(--display); letter-spacing: -.02em; text-wrap: balance }
-.dconnect p { margin: 0; font-size: 16px; line-height: 24px; color: var(--muted); text-wrap: pretty }
+.dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 400px; text-align: center; animation: drise .5s var(--glide) both }
+.dconnect .davatar { width: 72px; height: 72px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent) }
+.dconnect h1 { margin: 0; font: 700 24px/30px var(--display); letter-spacing: -.02em; text-wrap: balance }
+.dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
 .dconnect p.dconnect-note { font-size: 14px; line-height: 20px; color: var(--fg) }
-.dconnect-create { justify-content: center; width: 100%; min-height: 56px; margin-top: 8px; border-radius: 16px; font-size: 18px; cursor: pointer; transition: transform .3s var(--glide) }
-.dconnect-create:hover { transform: translateY(-2px) } .dconnect-create:active { transform: scale(.98) }
+.dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius); font-size: 14px; cursor: pointer; box-shadow: var(--shadow-card); transition: transform .3s var(--glide) }
+.dconnect-create:hover { transform: translateY(-1px) } .dconnect-create:active { transform: scale(.98) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dconnect-paste { display: flex; gap: 8px; align-items: flex-end; width: 100%; margin-top: 16px; text-align: left }
-.dconnect-paste .dfield { flex: 1; min-width: 0; font-size: 14px; gap: 8px }
-.dconnect-paste .dfield input { min-height: 44px; font-family: var(--mono); font-size: 13px }
-.dconnect-paste .dbtn { min-height: 44px; padding: 0 16px; font-size: 14px }
+.dconnect-paste { display: flex; gap: 8px; align-items: flex-end; width: 100%; margin-top: 12px; text-align: left }
+.dconnect-paste .dfield { flex: 1; min-width: 0; font-size: 12.5px; gap: 6px }
+.dconnect-paste .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12.5px }
+.dconnect-paste .dbtn { min-height: 36px; padding: 0 14px; font-size: 13px }
 .dconnect .derr { min-height: 18px; font-size: 14px; line-height: 20px; text-wrap: pretty }
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }
 @media (prefers-reduced-motion: reduce) { .dconnect-in { animation: none } .dconnect-create { transition: none } }
 
-/* Simple, the way the app starts: only what a chat needs, set large and calm. Settings, Appearance shows everything again. */
+/* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
 :root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .drerunof, .dcoderturn) { display: none }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { gap: 16px; font-size: 16px; line-height: 24px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 16px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn + .turn { padding-top: 16px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { padding: 12px 16px; border-radius: 20px 20px 4px 20px; font-size: 16px; line-height: 24px;
-  background: color-mix(in srgb, var(--accent) 30%, var(--surface)) }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent { font-size: 16px; line-height: 24px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { gap: 12px; font-size: 14.5px; line-height: 22px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 12px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn + .turn { padding-top: 12px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { padding: 8px 14px; border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg); font-size: 14.5px; line-height: 22px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface)) }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent { font-size: 14.5px; line-height: 22px }
 /* A reply's tools stay out of the way until the turn is pointed at. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { opacity: 0; transition: opacity .3s var(--glide) }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts { opacity: 1 }

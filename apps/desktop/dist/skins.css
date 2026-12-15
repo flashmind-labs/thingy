@@ -12,6 +12,12 @@
   --deep: color-mix(in srgb, var(--ink) 80%, #000);
   --border-hi: color-mix(in srgb, var(--border) 75%, var(--fg));
   --radius-sm: calc(var(--radius) * .75);
+  --radius-lg: calc(var(--radius) * 1.5);
+  /* Shadows: a resting card, and a sheet or popover above the page. */
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--shade) 12%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 14%, transparent);
+  --shadow-pop: 0 2px 6px color-mix(in srgb, var(--shade) 16%, transparent), 0 16px 40px color-mix(in srgb, var(--shade) 32%, transparent);
+  /* The focus ring a field shows around itself. */
+  --halo: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
   --display: var(--body);
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   --shade: #000;
@@ -25,14 +31,15 @@
   --body: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --radius: 8px;
 }
-/* Thingy's own look and the default: green and coral, rounded, Rubik and Bricolage. */
+/* Thingy's own look and the default: green and coral, rounded, Rubik and Bricolage.
+   Compact: 13 to 15px text on a 4px grid, corners 8/12/18, quiet borders, soft shadows. */
 :root[data-skin="classic"] {
   --ink: #0A0E0C; --surface: #121916; --elev: #1A231E; --border: #243028;
   --fg: #E4EEE8; --muted: #92A59A; --dim: #5E6F66; --accent: #3B9B7A; --on-accent: #0A0E0C; --hot: #F07A6A;
-  --ok: #6FCF97; --err: #E8685A; --warn: #E9B949; --link: #9DC3F0; --deep: #0B100E; --border-hi: #3A4A41;
+  --ok: #6FCF97; --err: #E8685A; --warn: #E9B949; --link: #9DC3F0; --deep: #0B100E; --border-hi: #3A4A41; --dim: #7A8C81;
   --body: "Rubik", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --display: "Bricolage Grotesque", ui-rounded, -apple-system, sans-serif;
-  --radius: 14px; --radius-sm: 10px; --label-case: uppercase; --label-track: .07em; --label-size: 10.5px;
+  --radius: 12px; --radius-sm: 8px; --radius-lg: 18px; --label-case: none; --label-track: 0; --label-size: 11.5px;
 }
 :root[data-skin="quiet"] {
   --ink: #121614; --surface: #161b18; --elev: #1f2622; --border: #232a26;
