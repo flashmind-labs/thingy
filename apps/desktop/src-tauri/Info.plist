@@ -5,7 +5,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Thingy listens in live mode, after you tap Option three times or while you hold it, so you can talk to it.</string>
+	<string>Thingy listens in live mode, while you hold Option in the bar or after you tap it twice, so you can talk to it.</string>
 	<key>SUFeedURL</key>
 	<string>https://releases.flashmind.com/thingy/macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>

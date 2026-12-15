@@ -44,10 +44,12 @@ enum SttEnd {
     },
 }
 
-/// Whether a hold that heard `words` from a microphone whose loudest sample
-/// was `loudest` got nothing but silence.
-fn silent(words: &str, loudest: u16) -> bool {
-    words.trim().is_empty() && loudest == 0
+/// Whether a hold that heard `words` got nothing but silence from a
+/// microphone that gave sound (`heard_any`) whose loudest sample was
+/// `loudest`. A microphone that gave nothing yet, such as while macOS asks
+/// for it, is not silent.
+fn silent(words: &str, heard_any: bool, loudest: u16) -> bool {
+    words.trim().is_empty() && heard_any && loudest == 0
 }
 
 /// Whether the server turned a transcription away for want of a slot.
@@ -68,6 +70,7 @@ impl Voice {
             s.finishing = None;
             s.partial.clear();
             s.loudest = 0;
+            s.heard_any = false;
             s.stt_run
         };
         let me = self.clone();
@@ -156,7 +159,8 @@ impl Voice {
                         break SttEnd::Stale;
                     }
 
-                    if self.set_partial(id, text) {
+                    // Only a hold shows them.
+                    if self.set_partial(id, text) && self.holding(id) {
                         self.show(id);
                     }
                 }
@@ -301,6 +305,14 @@ impl Voice {
         });
     }
 
+    /// Whether session `id` is in a hold of Option.
+    fn holding(&self, id: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.live.phase() == Phase::Holding)
+    }
+
     /// The words that may still change are now `text`. False when they
     /// were already, so nothing needs drawing.
     fn set_partial(&self, id: u64, text: String) -> bool {
@@ -329,7 +341,7 @@ impl Voice {
             .map(|s| {
                 s.finishing = None;
                 s.partial.clear();
-                silent(&s.live.text(), s.loudest)
+                silent(&s.live.text(), s.heard_any, s.loudest)
             });
 
         match finishing {

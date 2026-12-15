@@ -303,6 +303,7 @@ impl Voice {
                 };
                 s.mic_level = chunk.level;
                 s.loudest = s.loudest.max(super::audio::peak(&chunk.pcm));
+                s.heard_any = true;
 
                 if let Some(stt) = s.stt.as_ref() {
                     // A full queue drops a stretch rather than falling behind.

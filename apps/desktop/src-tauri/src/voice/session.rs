@@ -131,6 +131,8 @@ pub(super) struct Session {
     /// The loudest sample the microphone gave since the transcription
     /// opened, to tell a silent microphone from someone saying nothing.
     pub(super) loudest: u16,
+    /// Whether the microphone gave any sound since then, silent or not.
+    pub(super) heard_any: bool,
     pub(super) failure: Option<String>,
     /// Counts messages sent, so a reply that ended late changes nothing.
     pub(super) reply: u64,
@@ -273,6 +275,7 @@ impl Voice {
                 finishing: None,
                 partial: String::new(),
                 loudest: 0,
+                heard_any: false,
                 failure: None,
                 reply: 0,
                 run: None,
