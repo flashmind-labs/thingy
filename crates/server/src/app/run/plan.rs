@@ -104,7 +104,8 @@ impl App {
         let sees_images = self.provider.capabilities(&model).await.images;
         let describer = self.describer(user, &model, sees_images);
         // Using the Mac asks no one: the user is right there, talking to it.
-        let session = MacSession::new(connection, desktop::goal(&message.message, &conversation));
+        let session = MacSession::new(connection, desktop::goal(&message.message, &conversation))
+            .with_screens(self.screens_of(user.id()));
         session.allow();
         let ask = Ask {
             message: &message.message,

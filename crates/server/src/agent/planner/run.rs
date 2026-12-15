@@ -6,6 +6,7 @@ use super::{
     guard::{self, Closing},
     instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
+    screen::{self, Action, How, Retry, Screens, Seen},
     table,
 };
 use crate::{
@@ -63,12 +64,21 @@ const MAX_FOUND: usize = 12;
 #[async_trait]
 pub(crate) trait Hands: Send + Sync {
     async fn ask(&self, request: &Request) -> Result<Reply, MacError>;
+
+    /// What the Mac pushes of its screen as it changes, when it does.
+    fn screens(&self) -> Option<&Screens> {
+        None
+    }
 }
 
 #[async_trait]
 impl Hands for MacSession {
     async fn ask(&self, request: &Request) -> Result<Reply, MacError> {
         MacSession::ask(self, request).await
+    }
+
+    fn screens(&self) -> Option<&Screens> {
+        MacSession::screens(self)
     }
 }
 
@@ -168,6 +178,7 @@ pub(crate) async fn plan(
         page: None,
         acted: false,
         unseen: false,
+        pushed: 0,
         steps: Vec::new(),
         tabs: Tabs::Checked {
             closed: 0,
@@ -175,25 +186,28 @@ pub(crate) async fn plan(
         },
     };
     let reading = Instant::now();
-    // The screen sent with the message saves reading it before the first reply.
-    let first = match ask.screen {
-        Some(screen) => {
-            state.tree = Some(screen.clone());
-            Some(Ok(Ok(())))
+    // The screen the Mac pushed last is the freshest; the one sent with the
+    // message saves reading it before the first reply.
+    let pushed = hands.screens().and_then(Screens::newest);
+    let (first, source) = match (pushed, ask.screen) {
+        (Some(seen), _) => {
+            state.pushed = seen.version;
+            state.tree = Some(seen.update.tree);
+            (Some(Ok(Ok(()))), "pushed by the Mac")
         }
-        None => {
-            cancel
+        (None, Some(screen)) => {
+            state.tree = Some(screen.clone());
+            (Some(Ok(Ok(()))), "sent with the message")
+        }
+        (None, None) => {
+            let read = cancel
                 .run_until_cancelled(timeout(TREE_WAIT, state.read_tree()))
-                .await
+                .await;
+            (read, "read")
         }
     };
     log::info!(
-        "planner screen: {} in {} ms",
-        if ask.screen.is_some() {
-            "sent with the message"
-        } else {
-            "read"
-        },
+        "planner screen: {source} in {} ms",
         reading.elapsed().as_millis()
     );
     let mut screen = match first {
@@ -407,6 +421,8 @@ struct State<'a> {
     /// Whether `tree` is a screen an open left that the model has not
     /// seen, so its numbers mean nothing to it yet.
     unseen: bool,
+    /// The newest pushed screen the model was shown, by its version.
+    pushed: u64,
     steps: Vec<Step>,
     /// How `cmd+w` is checked against the user's words.
     tabs: Tabs,
@@ -923,9 +939,11 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Runs an acting request as a step. On a Mac that keeps element
-    /// tables it runs as an `Act` that waits up to `settle_ms` for the
-    /// screen to change and sends it back; `None` sends it plain.
+    /// Runs an acting request as a step. On a Mac that pushes its screen,
+    /// it runs plain and then waits for the push that shows what it did. On
+    /// one that keeps element tables it runs as an `Act` that waits up to
+    /// `settle_ms` for the screen to change and sends it back; `None` sends
+    /// it plain and waits for nothing.
     async fn act(
         &mut self,
         tool: MacTool,
@@ -941,6 +959,24 @@ impl<'a> State<'a> {
             args: args.clone(),
             description,
         });
+        let hands = self.hands;
+        let watched = settle_ms
+            .and(hands.screens())
+            .and_then(|screens| Some((screens, screens.newest()?)));
+        let (ran, output, success) = match watched {
+            Some((screens, before)) => self.act_watched(tool, request, screens, before).await,
+            None => self.act_asked(tool, request, settle_ms).await,
+        };
+        self.record(id, tool, args, output, success);
+        ran
+    }
+
+    async fn act_asked(
+        &mut self,
+        tool: MacTool,
+        request: Request,
+        settle_ms: Option<u32>,
+    ) -> (Ran, String, bool) {
         let request = match settle_ms {
             Some(settle_ms) if self.tables() => Request::Act {
                 action: Box::new(request),
@@ -956,7 +992,120 @@ impl<'a> State<'a> {
             Into::<&'static str>::into(tool),
             started.elapsed().as_millis()
         );
-        let (ran, output, success) = match reply {
+        self.answered(tool, reply)
+    }
+
+    /// Runs `request` plain, then waits for the screen the Mac pushes after
+    /// it, from `before`, and says what changed. Return in a browser's
+    /// address bar that opened nothing is pressed again, then the address
+    /// is opened.
+    async fn act_watched(
+        &mut self,
+        tool: MacTool,
+        request: Request,
+        screens: &Screens,
+        before: Seen,
+    ) -> (Ran, String, bool) {
+        let action = match &request {
+            Request::Click { .. } => Action::Click,
+            Request::Type { .. } => Action::Type,
+            Request::Key { press } => Action::key(press),
+            Request::Scroll { .. } => Action::Scroll,
+            Request::Open { .. } => Action::Open,
+            _ => return self.act_asked(tool, request, None).await,
+        };
+        let started = Instant::now();
+        let reply = self.hands.ask(&request).await;
+        let acting = started.elapsed();
+        let (ran, output, success) = self.answered(tool, reply);
+
+        let Ran::Worked(mut detail) = ran else {
+            return (ran, output, success);
+        };
+
+        let mut waited = screens
+            .after(Some(&before), action.wait(Some(&before.update)))
+            .await;
+        let mut tries = 0;
+
+        while action == Action::Return
+            && let Some(retry) = screen::retry(Some(&before), &waited, tries)
+        {
+            tries += 1;
+            let (request, again, note) = match retry {
+                Retry::Return => (
+                    Request::Key {
+                        press: KeyPress {
+                            key: "return".to_owned(),
+                            modifiers: Vec::new(),
+                        },
+                    },
+                    Action::Return,
+                    "no page opened, so pressed Return again".to_owned(),
+                ),
+                Retry::Open(url) => (
+                    Request::Open {
+                        target: url.clone(),
+                    },
+                    Action::Open,
+                    format!("still no page, so opened {url}"),
+                ),
+            };
+            let mark = screens.newest();
+
+            match self.hands.ask(&request).await {
+                Ok(Reply::Done { .. } | Reply::Acted(_)) => {}
+                Err(MacError::Stopped) => {
+                    return (
+                        Ran::End(End::MacStopped),
+                        "The user pressed Stop on their Mac.".to_owned(),
+                        false,
+                    );
+                }
+                Ok(_) | Err(MacError::Lost(_)) => break,
+            }
+
+            let _ = write!(detail, "; {note}");
+            waited = screens
+                .after(mark.as_ref(), again.wait(Some(&before.update)))
+                .await;
+        }
+
+        let feedback = screen::feedback(action, Some(&before), &waited);
+        log::info!(
+            "planner screen: {} acted in {} ms, {} after {} ms{}: {feedback}",
+            Into::<&'static str>::into(tool),
+            acting.as_millis(),
+            waited.how,
+            waited.took.as_millis(),
+            if tries > 0 {
+                format!(" ({tries} retries)")
+            } else {
+                String::new()
+            }
+        );
+
+        if let Some(seen) = waited.after {
+            self.pushed = seen.version;
+            self.latest = Some(seen.update.tree);
+        }
+
+        let _ = write!(detail, "; {feedback}");
+        // A click or Return that changed nothing skips the lines that
+        // counted on it.
+        let unchanged =
+            waited.how == How::Nothing && matches!(action, Action::Click | Action::Return);
+        let ran = if unchanged {
+            Ran::Unchanged(detail.clone())
+        } else {
+            Ran::Worked(detail.clone())
+        };
+        (ran, detail, true)
+    }
+
+    /// What an acting request's reply means for the turn.
+    fn answered(&mut self, tool: MacTool, reply: Result<Reply, MacError>) -> (Ran, String, bool) {
+        match reply {
             Ok(Reply::Acted(acted)) => {
                 self.acted = true;
                 log::info!(
@@ -1019,9 +1168,7 @@ impl<'a> State<'a> {
                 format!("Could not use the user's Mac: {reason}"),
                 false,
             ),
-        };
-        self.record(id, tool, args, output, success);
-        ran
+        }
     }
 
     fn record(&mut self, id: String, tool: MacTool, args: Value, output: String, success: bool) {
@@ -1160,10 +1307,20 @@ impl<'a> State<'a> {
     }
 
     /// The screen the last action left, as the list the model sees next,
-    /// when it has not seen it.
+    /// when it has not seen it: a newer one the Mac pushed since, when it
+    /// pushes.
     fn seen_screen(&mut self) -> Option<String> {
         match self.latest.take() {
-            Some(screen) => self.tree = Some(screen),
+            Some(mut screen) => {
+                if let Some(seen) = self.hands.screens().and_then(Screens::newest)
+                    && seen.version > self.pushed
+                {
+                    self.pushed = seen.version;
+                    screen = seen.update.tree;
+                }
+
+                self.tree = Some(screen);
+            }
             None if self.unseen => {}
             None => return None,
         }
@@ -1492,6 +1649,7 @@ impl<'a> Driver<'a> {
                 page: None,
                 acted: false,
                 unseen: false,
+                pushed: 0,
                 steps: Vec::new(),
                 tabs: Tabs::Unchecked,
             },

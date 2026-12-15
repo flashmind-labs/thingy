@@ -5,6 +5,7 @@ mod guard;
 mod instant;
 pub(crate) mod lines;
 mod run;
+pub(crate) mod screen;
 mod table;
 
 pub(crate) use guard::closes_tab;

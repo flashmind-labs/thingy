@@ -5,7 +5,8 @@ use crate::{
     api::peer,
     app::ServerTools,
     protocol::desktop::{
-        DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, Target, Tree, Window,
+        DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, TableId, Target, Tree,
+        Window,
     },
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool, STOPPED},
@@ -747,4 +748,68 @@ async fn a_mac_too_old_for_a_request_reads_as_lost() {
     let asked = within("the answer", ask_once(&connection, &request, WAIT)).await;
     assert!(matches!(asked, Err(MacError::Lost(_))), "{asked:?}");
     drop(old);
+}
+
+#[tokio::test]
+async fn a_mac_in_live_mode_pushes_its_screen_until_it_finishes_the_stream() {
+    let linked = Linked::new().await;
+    let key = SecretKey::generate();
+    let user = linked.user(&key).await;
+    let (_mac, connection) = dial(linked.router.endpoint().addr(), key).await;
+    let screens = within("the Mac to link", async {
+        loop {
+            if let Some(screens) = linked.app.screens_of(user.id()) {
+                return screens;
+            }
+
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(screens.newest().is_none());
+
+    let mut send = connection.open_uni().await.expect("a push stream");
+    let update = |seq: u64, window: &str| {
+        Push::Screen(crate::protocol::desktop::ScreenUpdate {
+            seq,
+            tree: Tree {
+                app: "Notes".into(),
+                window: Some(window.into()),
+                text: String::new(),
+                elements: 0,
+                truncated: false,
+                table: Some(TableId(seq)),
+            },
+            focused: None,
+            url: None,
+            loading: false,
+            noticed: Vec::new(),
+        })
+    };
+
+    for (seq, window) in [(1, "One"), (2, "Two")] {
+        write_frame(&mut send, &update(seq, window))
+            .await
+            .expect("a push");
+    }
+
+    within("the newest push", async {
+        while screens.newest().map(|seen| seen.update.seq) != Some(2) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        screens.newest().unwrap().update.tree.window.as_deref(),
+        Some("Two")
+    );
+
+    // Live mode ended: what it pushed is dropped.
+    send.finish().expect("the stream finishes");
+    within("the pushes to be dropped", async {
+        while screens.newest().is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
 }

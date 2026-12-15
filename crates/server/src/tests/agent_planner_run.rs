@@ -1,5 +1,7 @@
 use super::*;
-use crate::protocol::desktop::{ActTiming, Acted, KeyPress, Screenshot, TabId, TableId};
+use crate::protocol::desktop::{
+    ActTiming, Acted, KeyPress, ScreenUpdate, Screenshot, TabId, TableId,
+};
 use flashmind::types::{CompletionStream, FinishReason, Provider};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
@@ -945,4 +947,144 @@ async fn a_shortcut_that_changes_nothing_goes_to_the_model() {
     let first = model.asked()[0].last().unwrap().clone();
     assert!(first.contains("Already tried for this request"), "{first}");
     assert!(first.contains("press cmd+w"), "{first}");
+}
+
+/// A Mac that pushes its screen: Chrome on a new tab with "github.com"
+/// typed in the address bar, where Return opens nothing and opening the
+/// address shows GitHub.
+#[derive(Default)]
+struct Pushing {
+    mac: Mac,
+    screens: super::screen::Screens,
+}
+
+fn chrome_update(window: &str, url: &str, focused: Option<&str>, table: u64) -> ScreenUpdate {
+    ScreenUpdate {
+        seq: table,
+        tree: Tree {
+            app: "Google Chrome".into(),
+            window: Some(window.into()),
+            text: "[1] text field \"Address and search bar\" @300,40".into(),
+            elements: 1,
+            truncated: false,
+            table: Some(TableId(table)),
+        },
+        focused: focused.map(Into::into),
+        url: Some(url.into()),
+        loading: false,
+        noticed: Vec::new(),
+    }
+}
+
+#[async_trait]
+impl Hands for Pushing {
+    async fn ask(&self, request: &Request) -> Result<Reply, MacError> {
+        let reply = self.mac.ask(request).await;
+
+        if let Request::Open { target } = request {
+            self.screens
+                .push(chrome_update("GitHub", &format!("{target}/"), None, 21));
+        }
+
+        reply
+    }
+
+    fn screens(&self) -> Option<&super::screen::Screens> {
+        Some(&self.screens)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn return_that_opens_no_page_is_retried_and_the_model_hears_what_happened() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["press return\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let pushing = Pushing::default();
+    pushing.screens.push(chrome_update(
+        "New Tab",
+        "chrome://newtab/",
+        Some("text field \"Address and search bar\" = \"github.com\""),
+        20,
+    ));
+    let screen = Screen::default();
+    let ask = Ask {
+        message: "show me what is new",
+        earlier: &[],
+        languages: None,
+        screen: Some(&tabled()),
+        closed_before: false,
+    };
+    let outcome = plan(
+        &brain(&model),
+        &pushing,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    // The pushed screen, not the one sent with the message, went first.
+    assert!(model.asked()[0][1].contains("Google Chrome"));
+    let return_key = Request::Key {
+        press: "return".parse().unwrap(),
+    };
+    // Plain requests: the server waits on the pushes, not the Mac.
+    assert_eq!(
+        pushing.mac.asked(),
+        vec![
+            return_key.clone(),
+            return_key,
+            Request::Open {
+                target: "https://github.com".into()
+            },
+        ]
+    );
+    let output = &outcome.steps[0].output;
+    assert!(output.contains("pressed Return again"), "{output}");
+    assert!(output.contains("opened https://github.com"), "{output}");
+    assert!(
+        output.contains("the window is \"GitHub\"; the page is https://github.com/"),
+        "{output}"
+    );
+    let told = model.asked()[1].last().unwrap().clone();
+    assert!(told.contains("The screen now:"), "{told}");
+    assert!(told.contains("window \"GitHub\""), "{told}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_that_changes_nothing_says_so() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click \"Address and search bar\"\n"]),
+        Script::Fixed(vec!["done\n"]),
+    ]);
+    let pushing = Pushing::default();
+    pushing
+        .screens
+        .push(chrome_update("GitHub", "https://github.com/", None, 20));
+    let screen = Screen::default();
+    let outcome = plan(
+        &brain(&model),
+        &pushing,
+        None,
+        &screen,
+        &Ask {
+            message: "click the bar",
+            earlier: &[],
+            languages: None,
+            screen: None,
+            closed_before: false,
+        },
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    let output = &outcome.steps[0].output;
+    assert!(
+        output.contains("nothing on the screen changed within 1500 ms; the click may have missed"),
+        "{output}"
+    );
 }

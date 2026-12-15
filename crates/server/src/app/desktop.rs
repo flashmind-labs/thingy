@@ -7,7 +7,8 @@
 use super::App;
 use crate::{
     AsyncMutex,
-    protocol::desktop::{Reply, Request, read_frame, write_frame},
+    agent::planner::screen::Screens,
+    protocol::desktop::{Push, Reply, Request, read_frame, write_frame},
     store::SignIn,
 };
 use anyhow::Result;
@@ -20,7 +21,7 @@ use std::{
     collections::HashMap,
     io, mem,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -50,15 +51,20 @@ struct Link {
     user: String,
     connection: Connection,
     order: u64,
+    /// What the Mac pushes of its screen in live mode.
+    screens: Arc<Screens>,
 }
 
 impl Desktops {
-    /// Adds `connection` for `user`, replacing and closing an older one from the same key.
-    pub(crate) fn add(&self, user: &str, connection: Connection) {
+    /// Adds `connection` for `user`, replacing and closing an older one
+    /// from the same key. Returns where its pushed screens go.
+    pub(crate) fn add(&self, user: &str, connection: Connection) -> Arc<Screens> {
+        let screens = Arc::new(Screens::default());
         let link = Link {
             user: user.to_owned(),
             order: self.linked.fetch_add(1, Ordering::Relaxed),
             connection: connection.clone(),
+            screens: screens.clone(),
         };
         let old = self.lock().insert(connection.remote_id(), link);
 
@@ -68,6 +74,8 @@ impl Desktops {
             old.connection
                 .close(VarInt::from_u32(REPLACED.0), REPLACED.1);
         }
+
+        screens
     }
 
     /// Removes `connection`, unless a newer one from its key replaced it.
@@ -85,11 +93,20 @@ impl Desktops {
 
     /// The connection of `user`'s Mac that linked last and is still open.
     pub(crate) fn of_user(&self, user: &str) -> Option<Connection> {
+        self.newest(user, |link| link.connection.clone())
+    }
+
+    /// What that Mac pushes of its screen.
+    pub(crate) fn screens_of(&self, user: &str) -> Option<Arc<Screens>> {
+        self.newest(user, |link| link.screens.clone())
+    }
+
+    fn newest<T>(&self, user: &str, take: impl Fn(&Link) -> T) -> Option<T> {
         self.lock()
             .values()
             .filter(|link| link.user == user && link.connection.close_reason().is_none())
             .max_by_key(|link| link.order)
-            .map(|link| link.connection.clone())
+            .map(take)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<EndpointId, Link>> {
@@ -110,8 +127,11 @@ impl App {
         };
 
         log::info!("desktop linked; user={user} key={endpoint}");
-        self.desktops.add(&user, connection.clone());
-        let closed = connection.closed().await;
+        let screens = self.desktops.add(&user, connection.clone());
+        let closed = tokio::select! {
+            closed = connection.closed() => closed,
+            () = take_pushes(&connection, &screens) => connection.closed().await,
+        };
         self.desktops.remove(&connection);
         log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
         Ok(())
@@ -137,6 +157,38 @@ impl App {
     pub(crate) fn desktop_of(&self, user: &str) -> Option<Connection> {
         self.desktops.of_user(user)
     }
+
+    /// What `user`'s Mac pushes of its screen, when one is linked now.
+    pub(crate) fn screens_of(&self, user: &str) -> Option<Arc<Screens>> {
+        self.desktops.screens_of(user)
+    }
+}
+
+/// Takes each stream the Mac opens to push its screen, one after another,
+/// until the connection closes. The newest update is kept; a stream that
+/// ends leaves none, as live mode ended.
+async fn take_pushes(connection: &Connection, screens: &Screens) {
+    while let Ok(mut recv) = connection.accept_uni().await {
+        let mut updates = 0u64;
+
+        loop {
+            match read_frame::<Push>(&mut recv).await {
+                Ok(Some(Push::Screen(update))) => {
+                    updates += 1;
+                    screens.push(update);
+                }
+                Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
+                Ok(None) => break,
+                Err(e) => {
+                    log::debug!("the Mac's screen stream broke: {e}");
+                    break;
+                }
+            }
+        }
+
+        log::info!("the Mac stopped pushing its screen after {updates} updates");
+        screens.clear();
+    }
 }
 
 /// Why a request on the Mac got no answer.
@@ -157,6 +209,8 @@ pub(crate) struct MacSession {
     state: AsyncMutex<State>,
     /// Set once the user allowed this turn to act on the Mac.
     allowed: AtomicBool,
+    /// What the Mac pushes of its screen, when it is linked with them.
+    screens: Option<Arc<Screens>>,
 }
 
 enum State {
@@ -173,7 +227,19 @@ impl MacSession {
             goal,
             state: AsyncMutex::new(State::Closed),
             allowed: AtomicBool::new(false),
+            screens: None,
         }
+    }
+
+    /// The session, reading the screen from what the Mac pushes.
+    pub(crate) fn with_screens(mut self, screens: Option<Arc<Screens>>) -> Self {
+        self.screens = screens;
+        self
+    }
+
+    /// What the Mac pushes of its screen, while it pushes.
+    pub(crate) fn screens(&self) -> Option<&Screens> {
+        self.screens.as_deref()
     }
 
     /// What the assistant is doing, as the Mac shows it.

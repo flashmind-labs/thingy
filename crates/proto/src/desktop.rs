@@ -549,6 +549,78 @@ pub struct ActTiming {
     pub read_ms: u32,
 }
 
+/// What the app pushes to its server unasked, each a frame on a
+/// unidirectional stream it opens on the desktop link. While live mode is on
+/// and the assistant may use the Mac, the app opens one stream and pushes
+/// the screen each time it changes, at most a few times a second; it
+/// finishes the stream when live mode ends. A server released before it
+/// never accepts the stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Push {
+    Screen(ScreenUpdate),
+}
+
+/// The screen as it is now: the element list of the app in front, with
+/// what a browser shows and what has focus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenUpdate {
+    /// Counts the stream's updates from 1.
+    pub seq: u64,
+    /// The elements, on a table the app keeps, so `Target::Ref` names them.
+    pub tree: Tree,
+    /// The focused element as a list line names it, such as
+    /// `text field "Address and search bar" = "github.com"`.
+    #[serde(default)]
+    pub focused: Option<String>,
+    /// The page's address, when a browser is in front.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The page in front is still loading.
+    #[serde(default)]
+    pub loading: bool,
+    /// What made the app look again, for the logs.
+    #[serde(default)]
+    pub noticed: Vec<Noticed>,
+}
+
+/// What told the app the screen may have changed.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    strum::AsRefStr,
+    strum::Display,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum Noticed {
+    /// The stream started.
+    Start,
+    /// Another app came to the front.
+    App,
+    /// Another window got focus.
+    Window,
+    /// Focus moved to another element.
+    Focus,
+    Title,
+    Value,
+    Layout,
+    /// A page finished loading.
+    Loaded,
+    /// The pixels changed where accessibility said nothing.
+    Pixels,
+    /// Something a later app notices that this one does not know.
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
     pub id: TabId,

@@ -270,3 +270,62 @@ fn only_words_that_name_the_scope_allow_it() {
     assert!(!Closes::Windows.asked_in("close the window"));
     assert!(!Closes::App.asked_in("close the window"));
 }
+
+#[tokio::test]
+async fn a_pushed_screen_goes_through_and_an_unknown_cause_reads_as_other() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let pushed = Push::Screen(ScreenUpdate {
+        seq: 4,
+        tree: Tree {
+            app: "Google Chrome".into(),
+            window: Some("GitHub".into()),
+            text: "[1] text field \"Address and search bar\" @300,40".into(),
+            elements: 1,
+            truncated: false,
+            table: Some(TableId(9)),
+        },
+        focused: Some("text field \"Address and search bar\" = \"github.com\"".into()),
+        url: Some("https://github.com/".into()),
+        loading: true,
+        noticed: vec![Noticed::Title, Noticed::Pixels],
+    });
+
+    write_frame(&mut a, &pushed).await.unwrap();
+    drop(a);
+    assert_eq!(read_frame::<Push>(&mut b).await.unwrap(), Some(pushed));
+
+    #[derive(serde::Serialize)]
+    enum Later {
+        Scrolled,
+    }
+    let bytes = rmp_serde::to_vec_named(&vec![Later::Scrolled]).unwrap();
+    let noticed: Vec<Noticed> = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(noticed, vec![Noticed::Other]);
+}
+
+#[test]
+fn a_screen_update_from_an_app_that_sends_only_the_tree_reads() {
+    #[derive(serde::Serialize)]
+    struct Bare {
+        seq: u64,
+        tree: Tree,
+    }
+    let tree = Tree {
+        app: "Notes".into(),
+        window: None,
+        text: String::new(),
+        elements: 0,
+        truncated: false,
+        table: None,
+    };
+    let bytes = rmp_serde::to_vec_named(&Bare {
+        seq: 1,
+        tree: tree.clone(),
+    })
+    .unwrap();
+    let update: ScreenUpdate = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(update.tree, tree);
+    assert_eq!(update.focused, None);
+    assert!(!update.loading);
+    assert!(update.noticed.is_empty());
+}
