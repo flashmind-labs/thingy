@@ -60,6 +60,77 @@ pub fn level(samples: &[f32]) -> f32 {
     (rms * 4.0).min(1.0)
 }
 
+/// The channel of `channels` that carries the most sound.
+/// With voice processing on, macOS hands the microphone over as several
+/// channels (three for one Bluetooth headset microphone) and does not say
+/// which one holds the voice, while the others can be near silent.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn loudest(channels: &[Vec<f32>]) -> Option<usize> {
+    channels
+        .iter()
+        .map(|samples| level_of(samples))
+        .enumerate()
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        .map(|(i, _)| i)
+}
+
+/// Mean square of `samples`, unscaled, to compare channels.
+fn level_of(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+
+    samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32
+}
+
+/// The loudest sample of each microphone channel over about a second, and
+/// which channel was sent, for the log: what macOS gave tells a muted
+/// microphone from a quiet room or the wrong channel.
+#[derive(Debug, Default)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Meter {
+    peaks: Vec<f32>,
+    sent: Vec<u32>,
+    frames: usize,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Meter {
+    /// Counts `channels`, of which `sent` went on. Once `rate` frames came
+    /// in, returns the line to log and starts over.
+    pub fn add(&mut self, channels: &[Vec<f32>], sent: usize, rate: u32) -> Option<String> {
+        self.peaks.resize(channels.len().max(self.peaks.len()), 0.0);
+        self.sent.resize(self.peaks.len(), 0);
+
+        for (peak, samples) in self.peaks.iter_mut().zip(channels) {
+            *peak = samples.iter().fold(*peak, |max, s| max.max(s.abs()));
+        }
+
+        if let Some(count) = self.sent.get_mut(sent) {
+            *count += 1;
+        }
+
+        self.frames += channels.first().map_or(0, Vec::len);
+
+        if self.frames < rate as usize {
+            return None;
+        }
+
+        let peaks = self
+            .peaks
+            .iter()
+            .map(|p| format!("{p:.4}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!(
+            "microphone peaks by channel: {peaks}; buffers sent by channel: {:?}",
+            self.sent
+        );
+        *self = Self::default();
+        Some(line)
+    }
+}
+
 /// The loudest sample of 16-bit little-endian `pcm`. Zero for silence that
 /// is exact, which is what macOS hands an app it does not let listen.
 pub fn peak(pcm: &[u8]) -> u16 {
@@ -113,7 +184,9 @@ pub fn envelope(samples: &[f32], rate: f64) -> Vec<f32> {
 
 #[cfg(target_os = "macos")]
 mod engine {
-    use super::{MicChunk, MicDenied, Played, RATE, envelope, level, pcm16, resample};
+    use super::{
+        Meter, MicChunk, MicDenied, Played, RATE, envelope, level, loudest, pcm16, resample,
+    };
     use anyhow::{Context, anyhow};
     use block2::RcBlock;
     use objc2::{
@@ -380,11 +453,17 @@ mod engine {
             let format = input.outputFormatForBus(0);
             let rate = format.sampleRate();
             log::info!(
-                "microphone at {rate} Hz, {} channel(s), voice processing {}",
+                "microphone at {rate} Hz, {} channel(s){}, voice processing {}",
                 format.channelCount(),
+                if format.isInterleaved() {
+                    " interleaved"
+                } else {
+                    ""
+                },
                 if voice_processing { "on" } else { "off" }
             );
             let heard = AtomicBool::new(false);
+            let meter = Mutex::new(Meter::default());
             let tap = RcBlock::new(
                 move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                     if !heard.swap(true, Ordering::Relaxed) {
@@ -393,9 +472,21 @@ mod engine {
                     // SAFETY: AVFoundation passes a live buffer for the length
                     // of the call.
                     let buffer = buffer.as_ref();
-                    let Some(samples) = channel_zero(buffer) else {
+                    let mut all = channels(buffer);
+                    let Some(sent) = loudest(&all) else {
                         return;
                     };
+                    let line = meter.lock().unwrap_or_else(PoisonError::into_inner).add(
+                        &all,
+                        sent,
+                        rate as u32,
+                    );
+
+                    if let Some(line) = line {
+                        log::info!("{line}");
+                    }
+
+                    let samples = all.swap_remove(sent);
                     let level = level(&samples);
                     let speech = resample(&samples, rate as u32, RATE);
                     // A full queue drops a stretch; the next one goes through.
@@ -492,25 +583,38 @@ mod engine {
         }
     }
 
-    /// The first channel of `buffer`, as floats.
+    /// Each channel of `buffer`, as floats.
     ///
     /// # Safety
     ///
     /// `buffer` must hold float samples, as the engine's taps and files
     /// opened for reading do.
-    unsafe fn channel_zero(buffer: &AVAudioPCMBuffer) -> Option<Vec<f32>> {
-        // SAFETY: per the caller, the data is float, `frameLength` frames
-        // long, and the first channel pointer is valid while `buffer` is.
+    unsafe fn channels(buffer: &AVAudioPCMBuffer) -> Vec<Vec<f32>> {
+        // SAFETY: per the caller, the data is float and `frameLength` frames
+        // long. Deinterleaved, each of the format's channels has a pointer
+        // of its own; interleaved, the first holds them all, `stride` apart.
         unsafe {
-            let channels = buffer.floatChannelData();
+            let pointers = buffer.floatChannelData();
 
-            if channels.is_null() {
-                return None;
+            if pointers.is_null() {
+                return Vec::new();
             }
 
-            let first = *channels;
+            let count = buffer.format().channelCount() as usize;
+            let stride = buffer.stride().max(1);
+            let interleaved = stride > 1;
             let frames = buffer.frameLength() as usize;
-            Some(std::slice::from_raw_parts(first.as_ptr(), frames).to_vec())
+            (0..count)
+                .map(|channel| {
+                    if interleaved {
+                        let first = (*pointers).as_ptr().add(channel);
+                        (0..frames).map(|i| *first.add(i * stride)).collect()
+                    } else {
+                        let first = *pointers.add(channel);
+                        std::slice::from_raw_parts(first.as_ptr(), frames).to_vec()
+                    }
+                })
+                .collect()
         }
     }
 
@@ -537,7 +641,7 @@ mod engine {
             file.readIntoBuffer_error(&buffer)
                 .map_err(|e| anyhow!("reading the answer: {}", e.localizedDescription()))?;
             let rate = format.sampleRate();
-            let samples = channel_zero(&buffer).unwrap_or_default();
+            let samples = channels(&buffer).into_iter().next().unwrap_or_default();
             player.stop();
             engine.connect_to_format(player, &engine.mainMixerNode(), Some(&format));
             let done = Mutex::new(Some(done));
