@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chosen, choiceLabel, choiceValue, DEFAULT_CHOICE, formatContext, formatPrice, modelChoices, modelDetails, searchModels, sortModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
+import { chosen, choiceLabel, choiceValue, DEFAULT_CHOICE, formatContext, formatPrice, modelChoices, modelDetails, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
 
 const models = (picked: string | null): OwnerModels => ({
   can_change: true,
@@ -33,11 +33,6 @@ test("a typed id is an OpenRouter vendor/model id", () => {
 
 const listed = (id: string, name: string, extra: Partial<ListedModel> = {}): ListedModel => ({
   id, name, context_length: 128_000, input_price: 0.25, output_price: 1, images: false, audio: false, suggested: false, ...extra,
-});
-
-test("the suggested models come first, fastest first, then the rest by name", () => {
-  const models = [listed("z/alpha", "Zed: Alpha"), listed("google/fast", "Google: Fast"), listed("a/beta", "Aye: Beta"), listed("deepseek/flash", "DeepSeek: Flash")];
-  assert.deepEqual(sortModels(models, ["deepseek/flash", "google/fast"]).map(model => model.id), ["deepseek/flash", "google/fast", "a/beta", "z/alpha"]);
 });
 
 test("searching finds a model by any part of its id or name", () => {

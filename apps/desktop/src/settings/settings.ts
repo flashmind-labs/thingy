@@ -7,7 +7,7 @@ import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote } from "./models-view.tsx";
-import { sortModels, type ListedModel, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
+import { type ListedModel, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -163,7 +163,8 @@ function loadServerParts(alive: () => boolean) {
       redrawSettings();
     });
   invoke<OwnerModelChoices | null>("owner_model_choices").then(c => {
-    SET.modelChoices = c && sortModels(c.models, SET.models?.suggested ?? []);
+    // The server sends them sorted: the suggested ones first, then by name.
+    SET.modelChoices = c && c.models;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })

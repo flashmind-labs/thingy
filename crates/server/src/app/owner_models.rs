@@ -99,13 +99,16 @@ impl Catalog {
     }
 }
 
-/// The models the picker lists: those that write text and call tools, the suggested
-/// ones first, fastest first, then the rest by name.
+/// The models the picker lists: those that write text and call tools, but not the
+/// `:batch` variants, which answer late. The suggested ones first, fastest first, then
+/// the rest by name.
 pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
     let mut choices: Vec<ModelChoiceInfo> = listed
         .iter()
         .filter(|info| {
-            info.categories.contains(&ModelCategory::Chat) && info.capabilities.tool_calling
+            info.categories.contains(&ModelCategory::Chat)
+                && info.capabilities.tool_calling
+                && !info.id.ends_with(":batch")
         })
         .map(|info| ModelChoiceInfo {
             id: info.id.clone(),

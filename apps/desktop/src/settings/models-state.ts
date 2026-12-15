@@ -88,15 +88,6 @@ export interface OwnerModelChoices {
   models: ListedModel[];
 }
 
-/// The suggested models first, in `suggested`'s order (fastest first), then the rest by name.
-export function sortModels(models: readonly ListedModel[], suggested: readonly string[]): ListedModel[] {
-  const rank = (model: ListedModel) => {
-    const at = suggested.indexOf(model.id);
-    return at < 0 ? suggested.length : at;
-  };
-  return [...models].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id));
-}
-
 /// The models whose id or name holds every word of `query`, in their order.
 export function searchModels(models: readonly ListedModel[], query: string): ListedModel[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

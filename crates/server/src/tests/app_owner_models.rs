@@ -62,6 +62,7 @@ impl LlmProvider for Lists {
             listed("vendor/private", "Vendor: Private", true, true),
             listed("vendor/painter", "Vendor: Painter", false, true),
             listed("vendor/quiet", "Vendor: Quiet", true, false),
+            listed("vendor/fast:batch", "Vendor: Zeta Fast (batch)", true, true),
             listed(SUGGESTED[1], "Suggested: Second", true, true),
             listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra", true, true),
         ])
@@ -209,7 +210,8 @@ fn the_picker_lists_models_that_write_text_and_call_tools() {
     let choices = model_choices(&listed);
     let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
 
-    // The suggested one first, then the rest by name; no image model, none without tools.
+    // The suggested one first, then the rest by name; no image model, none without tools
+    // and no batch variant.
     assert_eq!(
         ids,
         [

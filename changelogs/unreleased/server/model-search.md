@@ -11,6 +11,6 @@
 
 ### Security
 
-- Server: every model request keeps to zero data retention and no data
-  collection, including voice turns and image descriptions on models the
-  config does not route.
+- Server: voice turns, image descriptions and other requests on models the
+  config does not route now keep to zero data retention and no data
+  collection, as chat turns already did.
