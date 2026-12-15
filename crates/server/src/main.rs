@@ -69,7 +69,12 @@ async fn main() -> Result<()> {
     let provider = Arc::new(
         Metered::new(
             Arc::new(SharedCacheSessions::new(
-                Arc::new(OpenRouterProvider::new(key.to_owned())),
+                // Requests that send no routing of their own, such as a voice turn on a
+                // model the config does not route, keep to the server's.
+                Arc::new(
+                    OpenRouterProvider::new(key.to_owned())
+                        .with_provider_preferences(config.routing.clone()),
+                ),
                 &secret_key.public(),
             )),
             store.clone(),

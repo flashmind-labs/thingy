@@ -53,6 +53,14 @@ pub(super) async fn get_owner_models(cx: Cx, _: GetOwnerModels) -> Reply<OwnerMo
     Ok(cx.app.owner_models(&cx.user).await?)
 }
 
+/// The OpenRouter models the owner may pick.
+pub(super) async fn list_owner_model_choices(
+    cx: Cx,
+    _: ListOwnerModelChoices,
+) -> Reply<OwnerModelChoices> {
+    Ok(cx.app.owner_model_choices().await)
+}
+
 /// The owner picks the model for a kind of turn.
 pub(super) async fn set_owner_model(
     cx: Cx,

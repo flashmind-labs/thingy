@@ -321,6 +321,20 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtoggle span { flex: 1; display: grid; line-height: 19px }
 .dtoggle span.dtag { flex: none; display: inline-block; line-height: 15px }
 .dgroup { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px }
+.dmodel { display: grid; gap: 8px; margin-bottom: 22px }
+.dmodel .dmuted code { font-family: var(--mono); font-size: 12px }
+.dmodel-search { min-height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; outline: 0 }
+.dmodel-search:focus { border-color: var(--accent) }
+.dmodel-list { display: grid; max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm) }
+.dmodel-list > .dmuted { padding: 8px 12px }
+.dmodel-row { display: grid; gap: 1px; text-align: left; padding: 7px 12px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--fg); font: inherit; cursor: pointer }
+.dmodel-row:first-child { border-top: 0 }
+.dmodel-row:hover:not(:disabled) { background: var(--elev) }
+.dmodel-row[aria-selected="true"] { background: var(--elev); box-shadow: inset 3px 0 0 var(--accent); cursor: default }
+.dmodel-row:disabled { opacity: .6; cursor: default }
+.dmodel-row b { font-weight: 500; font-size: 13.5px; display: flex; gap: 6px; align-items: center }
+.dmodel-row code { font-family: var(--mono); font-size: 11.5px; color: var(--muted) }
+.dmodel-row small { font-size: 12px; color: var(--muted) }
 .ddevices .dtoggle { padding: 10px 12px; margin: 0 }
 .ddevices .dtoggle + .dtoggle { border-top: 1px solid var(--border); margin: 0 }
 .dtoggle b { font-weight: 500; font-size: 13.5px }

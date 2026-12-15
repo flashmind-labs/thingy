@@ -152,7 +152,7 @@ fn failure_on(error: &str, picked: Option<&Model>) -> String {
 
 /// What the user is told about a failed model request, by its cause. The
 /// provider's own refusals come first: they say what the owner has to fix.
-fn failure_message(error: &str) -> &'static str {
+pub(super) fn failure_message(error: &str) -> &'static str {
     let openrouter = error.to_ascii_lowercase().contains("openrouter");
 
     match provider_status(error) {
@@ -185,7 +185,7 @@ fn failure_message(error: &str) -> &'static str {
 
 /// The HTTP status in a provider error, which providers write as
 /// `API error 402: ...` or `stream error (429)`.
-fn provider_status(error: &str) -> Option<u16> {
+pub(super) fn provider_status(error: &str) -> Option<u16> {
     error.match_indices("error").find_map(|(at, word)| {
         let rest = error[at + word.len()..].trim_start_matches([' ', '(']);
         let digits = rest.get(..3)?;

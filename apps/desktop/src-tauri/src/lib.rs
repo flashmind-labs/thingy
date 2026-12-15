@@ -261,6 +261,7 @@ pub fn run() {
             settings::skills::undo_skill,
             settings::skills::update_skill,
             settings::models::owner_models,
+            settings::models::owner_model_choices,
             settings::models::set_owner_model,
         ]))
         .build(context)

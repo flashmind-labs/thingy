@@ -7,13 +7,46 @@ use crate::{
 };
 use async_trait::async_trait;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, ModelInfo, Provider,
+    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, ModelCapabilities, ModelInfo,
+    ModelPricing, Provider, ProviderPreferences, StreamEvent,
 };
 use iroh::SecretKey;
-use std::sync::Arc;
+use rust_decimal::Decimal;
+use std::sync::{Arc, Mutex};
 
-/// A provider that lists one model, `vendor/fast`.
-struct Lists;
+/// A provider that lists a few models. `vendor/private` has no endpoint that keeps to
+/// the privacy settings; the rest answer.
+#[derive(Default)]
+struct Lists {
+    /// The routing each completion sent.
+    routed: Mutex<Vec<Option<ProviderPreferences>>>,
+}
+
+fn listed(id: &str, name: &str, chat: bool, tools: bool) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        name: Some(name.into()),
+        context_length: Some(128_000),
+        max_completion_tokens: None,
+        capabilities: ModelCapabilities {
+            tool_calling: tools,
+            images: id == "vendor/fast",
+            ..Default::default()
+        },
+        categories: if chat {
+            vec![ModelCategory::Chat]
+        } else {
+            vec![ModelCategory::ImageGeneration]
+        },
+        created_at: None,
+        pricing: ModelPricing {
+            prompt: Some(Decimal::new(25, 8)),
+            completion: Some(Decimal::new(1, 6)),
+            ..Default::default()
+        },
+        image: Default::default(),
+    }
+}
 
 #[async_trait]
 impl LlmProvider for Lists {
@@ -24,31 +57,53 @@ impl LlmProvider for Lists {
         Provider::OpenRouter
     }
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
-        Some(vec![ModelInfo {
-            id: "vendor/fast".into(),
-            name: None,
-            context_length: None,
-            max_completion_tokens: None,
-            capabilities: Default::default(),
-            categories: Vec::new(),
-            created_at: None,
-            pricing: Default::default(),
-            image: Default::default(),
-        }])
+        Some(vec![
+            listed("vendor/fast", "Vendor: Zeta Fast", true, true),
+            listed("vendor/private", "Vendor: Private", true, true),
+            listed("vendor/painter", "Vendor: Painter", false, true),
+            listed("vendor/quiet", "Vendor: Quiet", true, false),
+            listed(SUGGESTED[1], "Suggested: Second", true, true),
+            listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra", true, true),
+        ])
     }
-    fn complete(&self, _: CompletionRequest) -> CompletionStream {
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        self.routed
+            .lock()
+            .expect("the routing lock")
+            .push(request.provider_preferences.clone());
+        let private = request.model.name() == "vendor/private";
         Box::pin(async_stream::stream! {
-            yield Err(anyhow::anyhow!("not used"));
+            if private {
+                yield Err(anyhow::anyhow!(
+                    "openrouter error: API error 404 Not Found: {{\"error\":{{\"message\":\"No endpoints found matching your data policy (Zero data retention).\",\"code\":404}}}}"
+                ));
+            } else {
+                yield Ok(StreamEvent::ContentDelta("Hi".into()));
+            }
         })
     }
 }
 
+fn zdr() -> ProviderPreferences {
+    ProviderPreferences {
+        zdr: Some(true),
+        data_collection: Some("deny".into()),
+        ..Default::default()
+    }
+}
+
 fn app(store: Store, instance: Option<InstanceConfig>) -> Arc<App> {
+    with_provider(store, instance, Arc::new(Lists::default()))
+}
+
+fn with_provider(store: Store, instance: Option<InstanceConfig>, provider: Arc<Lists>) -> Arc<App> {
     let default = "openrouter:vendor/default".parse().expect("a model name");
+    let mut llm = AgentLlmConfig::new("openrouter:vendor/default".parse().expect("a model name"));
+    llm.provider_preferences = Some(zdr());
     App::new(
         store,
-        Arc::new(Lists),
-        AgentLlmConfig::new("openrouter:vendor/default".parse().expect("a model name")),
+        provider,
+        llm,
         ServerTools {
             instance,
             ..ServerTools::default()
@@ -145,4 +200,100 @@ async fn a_server_for_many_has_no_owner_to_pick() {
         .set_owner_model(&someone, ModelUse::Chat, Some("vendor/fast"))
         .await;
     assert!(matches!(picked, Err(ApiError::Unauthorized {})));
+}
+
+#[test]
+fn the_picker_lists_models_that_write_text_and_call_tools() {
+    let listed = Lists::default();
+    let listed = futures::executor::block_on(listed.list_models()).expect("a list");
+    let choices = model_choices(&listed);
+    let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
+
+    // The suggested one first, then the rest by name; no image model, none without tools.
+    assert_eq!(
+        ids,
+        [
+            SUGGESTED[1],
+            "openai/gpt-6.3-astra",
+            "vendor/private",
+            "vendor/fast"
+        ]
+    );
+    assert!(choices[0].suggested && !choices[1].suggested);
+
+    let fast = &choices[3];
+    assert_eq!(fast.name, "Vendor: Zeta Fast");
+    assert_eq!(fast.context_length, Some(128_000));
+    assert_eq!(fast.input_price, Some(0.25));
+    assert_eq!(fast.output_price, Some(1.0));
+    assert!(fast.images && !fast.audio);
+}
+
+#[test]
+fn a_failed_check_says_why_in_plain_words() {
+    let model: Model = "openrouter:vendor/x".parse().expect("a model name");
+    let said = |error: &str| probe_failure(&model, error);
+
+    assert_eq!(
+        said(
+            r#"openrouter error: API error 404 Not Found: {"error":{"message":"No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy","code":404}}"#
+        ),
+        "vendor/x does not work here: no endpoint matches the privacy settings: it needs a \
+         provider that keeps no data and does not train on it."
+    );
+    assert!(
+        said(r#"API error 404 Not Found: {"error":{"message":"No endpoints found for the request with quantization: fp8","code":404}}"#)
+            .contains("fp8 precision or better")
+    );
+    assert!(
+        said(r#"API error 400 Bad Request: {"error":{"message":"Model is busy.","code":400}}"#)
+            .ends_with("OpenRouter said \"Model is busy\".")
+    );
+    assert!(said("openrouter error: API error 402 Payment Required: {}").contains("credits"));
+}
+
+#[tokio::test]
+async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
+    let db = TestDb::new().await.expect("a test database");
+    let provider = Arc::new(Lists::default());
+    let app = with_provider(
+        db.store().await.expect("a store"),
+        Some(InstanceConfig::default()),
+        provider.clone(),
+    );
+    let owner = user(&app).await;
+
+    let choices = app.owner_model_choices().await;
+    assert!(
+        choices
+            .models
+            .iter()
+            .any(|choice| choice.id == "openai/gpt-6.3-astra")
+    );
+
+    let refused = app
+        .set_owner_model(&owner, ModelUse::Chat, Some("vendor/private"))
+        .await;
+    let Err(ApiError::BadRequest { message }) = refused else {
+        panic!("a model with no private endpoint was picked: {refused:?}");
+    };
+    assert!(message.contains("privacy settings"), "{message}");
+    assert!(app.owner_pick(TurnKind::Chat).is_none());
+
+    app.set_owner_model(&owner, ModelUse::Voice, Some("openai/gpt-6.3-astra"))
+        .await
+        .expect("a model that answers");
+    assert_eq!(
+        app.model_for(TurnKind::Voice).name(),
+        "openai/gpt-6.3-astra"
+    );
+
+    // The checks go out with the server's private routing.
+    let routed = provider.routed.lock().expect("the routing lock");
+    assert_eq!(routed.len(), 2);
+    assert!(
+        routed
+            .iter()
+            .all(|routing| routing.as_ref().and_then(|routing| routing.zdr) == Some(true))
+    );
 }

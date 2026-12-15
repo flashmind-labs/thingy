@@ -98,6 +98,32 @@ ffi_structs! {
         /// The owner picked `model`.
         pub picked: bool,
     }
+
+    /// The OpenRouter models the owner may pick: those that write text and call tools.
+    pub struct OwnerModelChoices {
+        /// The suggested ones first, fastest first, then the rest by name.
+        pub models: Vec<ModelChoiceInfo>,
+    }
+
+    /// One OpenRouter model, as the picker lists it.
+    pub struct ModelChoiceInfo {
+        /// The OpenRouter id, such as `vendor/model`.
+        pub id: String,
+        /// The listed name, such as `Vendor: Model`.
+        pub name: String,
+        /// The context window, in tokens.
+        pub context_length: Option<u32>,
+        /// USD per million input tokens.
+        pub input_price: Option<f64>,
+        /// USD per million output tokens.
+        pub output_price: Option<f64>,
+        /// It reads images.
+        pub images: bool,
+        /// It hears audio.
+        pub audio: bool,
+        /// Among the suggested fast ones.
+        pub suggested: bool,
+    }
 }
 
 ffi_enum! {

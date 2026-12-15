@@ -210,7 +210,7 @@ fn short_name(name: &str) -> String {
 }
 
 /// A per-token price as USD per million tokens.
-fn per_million(price: Option<Decimal>) -> Option<f64> {
+pub(crate) fn per_million(price: Option<Decimal>) -> Option<f64> {
     (price? * Decimal::from(1_000_000)).to_f64()
 }
 

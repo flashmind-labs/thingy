@@ -1347,6 +1347,10 @@ requests! {
     /// was refused, such as OpenRouter not listing it; `Unauthorized` for
     /// anyone but the owner.
     432 SetOwnerModel { kind: ModelUse, model: Option<String> } => Call<OwnerModels>
+    /// The OpenRouter models the owner may pick, those that write text and
+    /// call tools. Servers from before it do not answer it, and the app
+    /// offers only the suggested ones.
+    433 ListOwnerModelChoices {} => Call<OwnerModelChoices>
 }
 
 #[cfg(test)]

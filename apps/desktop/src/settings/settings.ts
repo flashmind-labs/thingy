@@ -6,8 +6,8 @@ import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
-import { ModelsView } from "./models-view.tsx";
-import type { ModelUse, OwnerModels } from "./models-state.ts";
+import { ModelsView, type ModelNote } from "./models-view.tsx";
+import { sortModels, type ListedModel, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -100,7 +100,9 @@ export const SET: {
   engines: LiveEngineInfo[] | null;
   /// The assistant's models; null until the server answered, or when it does not say.
   models: OwnerModels | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null };
+  /// OpenRouter's models the owner may pick, sorted; null until listed, or when the server does not list them.
+  modelChoices: ListedModel[] | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -160,6 +162,10 @@ function loadServerParts(alive: () => boolean) {
       if (SET.root) return drawSheet();
       redrawSettings();
     });
+  invoke<OwnerModelChoices | null>("owner_model_choices").then(c => {
+    SET.modelChoices = c && sortModels(c.models, SET.models?.suggested ?? []);
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
@@ -423,7 +429,7 @@ function localView(kind: LocalView): ReactNode {
       change: connectChange(),
     }) : null;
     case "models": return SET.models ? createElement(ModelsView, {
-      models: SET.models, busy: modelsBusy, error: modelsError,
+      models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError,
       pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
@@ -445,16 +451,18 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
 }
 
 // A pick makes a list of models read before or during it stale.
-let modelsBusy = false, modelsError = "";
+// The pick the server is checking (none when going back to the server's own), and why it refused one.
+let modelsPicking = false, modelsBusy: ModelNote | null = null, modelsError: ModelNote | null = null;
 const modelsRead = latest();
 async function pickModel(use: ModelUse, model: string | null) {
-  if (modelsBusy) return;
-  modelsBusy = true; modelsError = ""; modelsRead.cancel();
+  if (modelsPicking) return;
+  modelsPicking = true;
+  modelsBusy = model === null ? null : { use, text: model }; modelsError = null; modelsRead.cancel();
   redrawSettings();
   try {
     SET.models = await invoke<OwnerModels>("set_owner_model", { kind: use, model });
-  } catch (error) { modelsError = String(error); }
-  finally { modelsBusy = false; redrawSettings(); }
+  } catch (error) { modelsError = { use, text: String(error) }; }
+  finally { modelsPicking = false; modelsBusy = null; redrawSettings(); }
 }
 
 // The data attributes that name a Settings control when it has no id.

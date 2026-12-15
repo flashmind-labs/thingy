@@ -56,7 +56,7 @@ use crate::{
     voice::{Voice, VoiceConfig},
 };
 use anyhow::Result;
-use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ReasoningLevel};
+use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ProviderPreferences, ReasoningLevel};
 use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
@@ -86,6 +86,8 @@ pub struct App {
     pub models: ModelChoices,
     /// The models the owner picked, over the config's.
     picked: RwLock<owner_models::Picked>,
+    /// OpenRouter's models, kept a while for the picker.
+    catalog: owner_models::Catalog,
     /// What a new `User` is built from.
     shared: Shared,
     /// Every user signed in since the server started, by id.
@@ -241,6 +243,7 @@ impl App {
             vision_model,
             models,
             picked: RwLock::default(),
+            catalog: owner_models::Catalog::default(),
             tools: RunTools {
                 search,
                 firecrawl_key,
@@ -344,6 +347,15 @@ impl App {
     pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
         self.owner_pick(kind)
             .unwrap_or_else(|| self.config_model(kind))
+    }
+
+    /// The provider routing a turn on `model` sends: its own from the config, else the
+    /// server's, which keeps to zero data retention.
+    pub(crate) fn routing_for(&self, model: &Model) -> Option<ProviderPreferences> {
+        self.models
+            .routing(model)
+            .or(self.llm.provider_preferences.as_ref())
+            .cloned()
     }
 
     /// How long the model reasons on a turn of `kind`: the config's level, or the
