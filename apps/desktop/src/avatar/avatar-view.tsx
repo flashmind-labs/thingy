@@ -49,6 +49,8 @@ export function Avatar() {
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<Press>(null);
   const flight = useRef<ThrowAnimation | null>(null);
+  /// The native side hearing of the last press, which its release waits for.
+  const pressed = useRef<Promise<unknown>>(Promise.resolve());
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
@@ -177,7 +179,8 @@ export function Avatar() {
     const talk = !flight.current;
     flight.current?.catch();
     press.current = { x: e.screenX, y: e.screenY, talk };
-    if (talk && !live.current) void invoke("avatar_warm").catch(ignore);
+    // The native side tells a click from a drag, a throw or a catch when it is let go.
+    pressed.current = invoke("avatar_warm", { warm: talk && !live.current }).catch(ignore);
   };
   const move = (e: ReactPointerEvent) => {
     const from = press.current;
@@ -191,7 +194,7 @@ export function Avatar() {
     if (!press.current) return;
     const { talk } = press.current;
     press.current = null;
-    if (talk) void invoke("avatar_talk").catch(ignore);
+    if (talk) void pressed.current.then(() => invoke("avatar_talk")).catch(ignore);
   };
 
   if (shown.shape === "tab") {

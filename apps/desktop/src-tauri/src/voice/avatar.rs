@@ -70,6 +70,13 @@ const FRAME: Duration = Duration::from_millis(16);
 const THROWN_EVENT: &str = "avatar-thrown";
 /// How far back a drag's moves are kept for the speed it is let go with.
 const KEPT_MOVES: Duration = Duration::from_millis(200);
+/// The longest press that is still a click.
+const CLICK_FOR: Duration = Duration::from_millis(300);
+/// How far, in logical pixels, the window may move under a press that is
+/// still a click.
+const CLICK_SLOP: f64 = 4.0;
+/// A press this soon after a frame of a throw caught the robot in flight.
+const CATCH: Duration = Duration::from_millis(150);
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
@@ -263,6 +270,39 @@ fn samples(moves: &VecDeque<(Instant, AvatarPoint)>, now: Instant) -> Vec<Sample
         .collect()
 }
 
+/// The robot pressed: when, where its window was, and how many of the
+/// user's moves it had had.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Press {
+    pub at: Instant,
+    pub window: PhysicalPosition<i32>,
+    pub moves: u64,
+}
+
+/// The press let go: when, where the window is, how many of the user's
+/// moves it has had, and the last frame of a throw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Release {
+    pub at: Instant,
+    pub window: PhysicalPosition<i32>,
+    pub moves: u64,
+    pub thrown: Option<Instant>,
+}
+
+/// Whether a press let go is a click, which talks: short, with the window
+/// left where it was, no drag in between and no throw it caught. `scale`
+/// turns `CLICK_SLOP` into physical pixels.
+pub fn is_click(press: Press, release: Release, scale: f64) -> bool {
+    let short = release.at.saturating_duration_since(press.at) <= CLICK_FOR;
+    let slop = CLICK_SLOP * scale;
+    let still = f64::from(release.window.x - press.window.x).abs() <= slop
+        && f64::from(release.window.y - press.window.y).abs() <= slop;
+    let caught = release
+        .thrown
+        .is_some_and(|frame| frame + CATCH >= press.at);
+    short && still && release.moves == press.moves && !caught
+}
+
 /// Where the avatar goes while live mode is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LivePlace {
@@ -312,6 +352,10 @@ struct Place {
     /// The page is throwing it: a late move of the window from a frame
     /// before is not the user's.
     thrown: bool,
+    /// When the page last moved it in a throw.
+    thrown_at: Option<Instant>,
+    /// The press on the robot not let go yet.
+    press: Option<Press>,
 }
 
 impl Avatar {
@@ -771,6 +815,7 @@ pub fn throw_to<R: Runtime>(
         // The drag's own save would put it back where it was let go.
         place.moves += 1;
         place.thrown = !last;
+        place.thrown_at = Some(Instant::now());
         (to, turned)
     };
     avatar.set_position(to)?;
@@ -786,6 +831,44 @@ pub fn throw_to<R: Runtime>(
     }
 
     Ok(true)
+}
+
+/// The robot was pressed: a click may follow.
+pub fn pressed<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
+    else {
+        return Ok(());
+    };
+    let window = avatar.outer_position()?;
+    let mut place = state.place();
+    place.press = Some(Press {
+        at: Instant::now(),
+        window,
+        moves: place.moves,
+    });
+    Ok(())
+}
+
+/// The press on the robot was let go: whether it was a click, not a drag,
+/// a throw or a catch.
+pub fn released<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
+    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
+    else {
+        return Ok(false);
+    };
+    let window = avatar.outer_position()?;
+    let scale = avatar.scale_factor()?;
+    let mut place = state.place();
+    let Some(press) = place.press.take() else {
+        return Ok(false);
+    };
+    let release = Release {
+        at: Instant::now(),
+        window,
+        moves: place.moves,
+        thrown: place.thrown_at,
+    };
+    Ok(is_click(press, release, scale))
 }
 
 /// Writes `at` down as the robot's spot.

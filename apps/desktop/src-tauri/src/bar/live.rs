@@ -91,17 +91,28 @@ pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
     voice.avatar_state(screen.goal())
 }
 
-/// A click on the avatar: starts live mode, or acts as a tap in it.
+/// A press on the avatar let go: when it was a click, not a drag, a throw
+/// or a catch, it starts live mode, or acts as a tap in it.
 #[tauri::command]
-pub fn avatar_talk(voice: Live<'_>) {
-    voice.talk();
+pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<()> {
+    if avatar::released(&app)? {
+        voice.talk();
+    }
+
+    Ok(())
 }
 
-/// The avatar is pressed: the microphone opens, so the live mode its
-/// click starts hears from the first word.
+/// The avatar is pressed, which may be a click: the microphone opens, so
+/// the live mode its click starts hears from the first word.
 #[tauri::command]
-pub fn avatar_warm(voice: Live<'_>) {
-    voice.warm_for_click();
+pub fn avatar_warm(app: AppHandle, voice: Live<'_>, warm: bool) -> Result<()> {
+    avatar::pressed(&app)?;
+
+    if warm {
+        voice.warm_for_click();
+    }
+
+    Ok(())
 }
 
 /// A frame of a throw: the robot's centre goes to `x`, `y`, in physical

@@ -189,3 +189,92 @@ fn a_throw_gets_the_last_moves_of_the_drag() {
     assert!((kept[0].ms + 40.0).abs() < 0.001);
     assert_eq!((kept[1].ms, kept[1].x, kept[1].y), (0.0, 140.0, 60.0));
 }
+
+fn press(at: Instant) -> Press {
+    Press {
+        at,
+        window: PhysicalPosition::new(100, 100),
+        moves: 3,
+    }
+}
+
+fn release(at: Instant) -> Release {
+    Release {
+        at,
+        window: PhysicalPosition::new(100, 100),
+        moves: 3,
+        thrown: None,
+    }
+}
+
+#[test]
+fn a_short_still_press_is_a_click() {
+    let now = Instant::now();
+    let pressed = press(now);
+
+    assert!(is_click(
+        pressed,
+        release(now + Duration::from_millis(120)),
+        2.0
+    ));
+    // A wobble of a few pixels is still a click.
+    let wobble = Release {
+        window: PhysicalPosition::new(107, 99),
+        ..release(now + Duration::from_millis(120))
+    };
+    assert!(is_click(pressed, wobble, 2.0));
+    assert!(!is_click(pressed, wobble, 1.0));
+}
+
+#[test]
+fn a_drag_a_throw_or_a_long_press_is_no_click() {
+    let now = Instant::now();
+    let pressed = press(now);
+    let later = now + Duration::from_millis(120);
+
+    // The window was dragged and came back to where it was.
+    let dragged = Release {
+        moves: 9,
+        ..release(later)
+    };
+    assert!(!is_click(pressed, dragged, 1.0));
+
+    let moved = Release {
+        window: PhysicalPosition::new(180, 140),
+        ..release(later)
+    };
+    assert!(!is_click(pressed, moved, 1.0));
+
+    // A throw flew it after the press.
+    let threw = Release {
+        thrown: Some(now + Duration::from_millis(60)),
+        ..release(later)
+    };
+    assert!(!is_click(pressed, threw, 1.0));
+
+    assert!(!is_click(
+        pressed,
+        release(now + Duration::from_millis(600)),
+        1.0
+    ));
+}
+
+#[test]
+fn a_press_that_catches_a_flying_robot_is_no_click() {
+    let now = Instant::now();
+    let pressed = press(now + Duration::from_millis(200));
+
+    // The throw's last frame came just before the press.
+    let caught = Release {
+        thrown: Some(now + Duration::from_millis(150)),
+        ..release(now + Duration::from_millis(260))
+    };
+    assert!(!is_click(pressed, caught, 1.0));
+
+    // A throw long before is not this press's.
+    let old = Release {
+        thrown: Some(now),
+        ..release(now + Duration::from_millis(260))
+    };
+    assert!(is_click(pressed, old, 1.0));
+}
