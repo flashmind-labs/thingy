@@ -121,6 +121,7 @@ pub fn run() {
             bar::live::fit_live_panel,
             bar::live::hold_notice,
             bar::live::leave_live,
+            bar::live::leave_live_panel,
             bar::live::live_approval,
             bar::live::live_chats,
             bar::live::live_panel_ready,

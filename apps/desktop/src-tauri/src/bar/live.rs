@@ -149,6 +149,13 @@ pub fn leave_live(voice: Live<'_>) {
     voice.leave_live();
 }
 
+/// The live panel's leave button. A click, unlike a key, is never one
+/// Thingy typed, so it always leaves.
+#[tauri::command]
+pub fn leave_live_panel(voice: Live<'_>) {
+    voice.leave_live();
+}
+
 /// Esc or Cancel in live mode: cancels a reply being written or read out,
 /// or leaves, keeping what was said.
 #[tauri::command]

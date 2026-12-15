@@ -19,6 +19,11 @@ test("words still being heard show after the settled ones, apart", () => {
   assert.deepEqual(panelLines(view({ words: "What is the  weather?" }), "").you, { kind: "hearing", words: "What is the weather?", partial: "" });
 });
 
+test("once Option comes up with nothing heard yet, the user's line says it is sending", () => {
+  assert.deepEqual(panelLines(view({ phase: "holding", finishing: true }), "earlier").you, { kind: "hint", text: "Sending…" });
+  assert.deepEqual(panelLines(view({ phase: "holding", words: "open notes", finishing: true }), "").you, { kind: "hearing", words: "open notes", partial: "" });
+});
+
 test("once sent, the last thing said stays until the user talks again", () => {
   const sent = "What is on my calendar today?";
   assert.deepEqual(panelLines(view({ phase: "thinking" }), sent), { mode: "think", you: { kind: "said", text: sent }, thingy: { kind: "thinking" } });

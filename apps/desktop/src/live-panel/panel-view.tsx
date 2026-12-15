@@ -60,7 +60,7 @@ export function Panel({ lines, toast }: { lines: PanelLines; toast: string | nul
       {lines.you.kind !== "none" && <div className="lprow you" id="you" aria-live="polite"><span className="lpwho">You</span><You line={lines.you} /></div>}
       <div className="lprow thingy" id="thingy" aria-live="polite"><span className="lpwho">Thingy</span>{toast ? <span className="lptext toast"><span>{toast}</span></span> : <Thingy line={lines.thingy} />}</div>
     </div>
-    <button className="lpx" id="leave" aria-label="Leave live mode" title="Leave live mode" onClick={() => void invoke("leave_live").catch(ignore)}><CloseIcon /></button>
+    <button className="lpx" id="leave" aria-label="Leave live mode" title="Leave live mode" onClick={() => void invoke("leave_live_panel").catch(ignore)}><CloseIcon /></button>
   </div>;
 }
 

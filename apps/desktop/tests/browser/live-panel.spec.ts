@@ -79,9 +79,9 @@ test("a click on the panel leaves live mode running; its button leaves", async (
   await emit(page, view({ words: "open safari" }));
   await page.locator("#you").click();
   await page.locator("#thingy").click();
-  expect(await page.evaluate(() => window.__panel.calls.map(c => c.command).filter(c => c === "leave_live" || c === "cancel_live" || c === "live_tap"))).toEqual([]);
+  expect(await page.evaluate(() => window.__panel.calls.map(c => c.command).filter(c => c === "leave_live_panel" || c === "cancel_live" || c === "live_tap"))).toEqual([]);
   await page.locator("#leave").click();
-  await expect.poll(() => page.evaluate(() => window.__panel.calls.some(c => c.command === "leave_live"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__panel.calls.some(c => c.command === "leave_live_panel"))).toBe(true);
 
   await emit(page, { kind: "left", draft: null, session: null, quiet: false, failure: null });
   await expect(page.locator("#panel")).toHaveCount(0);

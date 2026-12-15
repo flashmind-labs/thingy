@@ -89,6 +89,7 @@ function you(view: PanelView, said: string): YouLine {
     return { kind: "hearing", words: both.slice(0, cut), partial: both.slice(cut) };
   }
 
+  if (view.finishing) return { kind: "hint", text: "Sending…" };
   if (flat(said)) return { kind: "said", text: tail(flat(said)) };
   return { kind: "hint", text: view.hold_only && view.phase !== "holding" ? "Hold Option to talk" : "Start talking…" };
 }
