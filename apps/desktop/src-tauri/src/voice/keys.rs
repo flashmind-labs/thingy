@@ -1,5 +1,5 @@
-//! The Option key: two taps open the bar or start live mode, a hold in the
-//! bar talks, a single tap acts in live mode, and the microphone opens
+//! The Option key: two taps open the bar or start live mode, a third
+//! starts or leaves live mode from anywhere, a hold in the bar talks, a single tap acts in live mode, and the microphone opens
 //! early as Option goes down in the bar.
 
 use super::{
@@ -34,8 +34,10 @@ impl Voice {
             (taps, hold)
         };
 
-        if taps == TapStep::Two {
-            self.on_two_taps();
+        match taps {
+            TapStep::Two => self.on_two_taps(),
+            TapStep::Three => self.on_three_taps(),
+            TapStep::Nothing => {}
         }
         // Two taps always open the bar. Holding Option says nothing unless live mode is on and
         // there is a server: talking needs it.
@@ -77,7 +79,10 @@ impl Voice {
     /// the bar up they leave live mode, and the bar opens on the chat. With
     /// a notice card up they open its chat.
     fn on_two_taps(self: &Arc<Self>) {
-        match hotkey::on_two(self.voice(), self.bar()) {
+        let two = hotkey::on_two(self.voice(), self.bar());
+        self.state().two = Some(two);
+
+        match two {
             // A notice card up: two taps open its chat, as Open does.
             hotkey::Two::Toggle if !bar::is_open(&self.app) && self.open_any_card() => {
                 self.cool(None);
@@ -103,6 +108,30 @@ impl Voice {
                     bar::show(&self.app, None);
                 }
             }
+        }
+    }
+
+    /// A third tap: start live mode after two taps opened or hid the bar,
+    /// or leave it after two taps brought the bar back over the orb. Two
+    /// taps that started or left live mode already did what three ask.
+    fn on_three_taps(self: &Arc<Self>) {
+        let Some(two) = self.state().two.take() else {
+            return;
+        };
+
+        match hotkey::on_three(two, LIVE_ENABLED && self.thingy.linked()) {
+            hotkey::Three::StartLive => {
+                // Two taps hid a bar that was behind another app: live mode
+                // shows in it all the same.
+                if !bar::is_open(&self.app) {
+                    bar::show(&self.app, None);
+                }
+
+                let chat = self.open_chat();
+                self.start(Start::Live, chat);
+            }
+            hotkey::Three::Leave => self.leave_live(),
+            hotkey::Three::Nothing => {}
         }
     }
 

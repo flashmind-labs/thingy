@@ -1,16 +1,17 @@
-//! Tapping Option twice opens the bar. In the focused bar, holding Option
-//! talks until it is let go and two more taps start live mode. An AppKit monitor for modifier changes sees
+//! Tapping Option twice opens the bar, and a third tap starts live mode
+//! from anywhere, or leaves it. In the focused bar, holding Option talks
+//! until it is let go and two taps start live mode. An AppKit monitor for modifier changes sees
 //! Option go down and up in any app, and macOS hands those out without the
 //! Input Monitoring permission that watching every key would need. Keys and
 //! clicks never reach that monitor, so when Option comes up we ask the event
 //! source how long ago the last one was: Option used to type a character or
 //! jump a word is not a tap.
 //!
-//! Only two taps open Thingy. A single tap outside live mode does nothing;
+//! Only two or three taps open Thingy. A single tap outside live mode does nothing;
 //! in live mode it interrupts Thingy or leaves. Outside the focused bar
 //! Option alone does nothing, since it is held for menus, Option-drag and
 //! Option-click. The same monitor drives both, through `Hold`, and
-//! `on_two`, `on_single` and `on_held` decide.
+//! `on_two`, `on_three`, `on_single` and `on_held` decide.
 
 use std::{
     sync::{
@@ -45,6 +46,8 @@ pub enum TapStep {
     Nothing,
     /// Two taps: open or hide the bar.
     Two,
+    /// A third tap right after two: what the two did, taken on to live mode.
+    Three,
 }
 
 /// Counts quick Option taps in a row. Anything else between them, or a
@@ -84,9 +87,14 @@ impl Taps {
                     self.last_tap = Some(now);
                     return TapStep::Nothing;
                 }
-                // A third tap starts a run of its own, so four taps open the
-                // bar and start live mode.
-                self.forget();
+                if self.count >= 2 {
+                    // A fourth tap starts a run of its own.
+                    self.forget();
+                    return TapStep::Three;
+                }
+
+                self.count = 2;
+                self.last_tap = Some(now);
                 TapStep::Two
             }
             Input::Other => {
@@ -276,6 +284,16 @@ pub enum Two {
     Leave,
 }
 
+/// What a third tap does, after the two before it already acted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Three {
+    Nothing,
+    /// Start live mode, showing the bar if the two taps hid it.
+    StartLive,
+    /// Leave live mode.
+    Leave,
+}
+
 /// Where the bar is, as Option sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bar {
@@ -301,6 +319,17 @@ pub fn on_two(voice: Voice, bar: Bar) -> Two {
         Voice::Off => Two::Toggle,
         Voice::Live if !bar_open => Two::ShowBar,
         Voice::Live | Voice::Note => Two::Leave,
+    }
+}
+
+/// A third tap, given what the two before it did, `after`, so it never
+/// undoes them: two taps that started or left live mode leave nothing to
+/// do. `can_talk` says whether live mode can start.
+pub fn on_three(after: Two, can_talk: bool) -> Three {
+    match after {
+        Two::Toggle if can_talk => Three::StartLive,
+        Two::ShowBar => Three::Leave,
+        Two::Toggle | Two::StartLive | Two::Leave => Three::Nothing,
     }
 }
 

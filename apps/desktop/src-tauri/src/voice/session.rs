@@ -203,6 +203,8 @@ pub(super) struct State {
     pub(super) warm: Option<(u64, Opening)>,
     /// The new notice the orb's card offers to read aloud.
     pub(super) card: Option<card::Pending>,
+    /// What the last two taps of Option did, for a third that follows.
+    pub(super) two: Option<hotkey::Two>,
 }
 
 impl Voice {

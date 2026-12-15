@@ -31,6 +31,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌥ ⌥", does: "Open Thingy" },
     { keys: "hold ⌥", does: "Talk while held, in the bar", needs: "live" },
     { keys: "⌥ ⌥", does: "Start or leave live mode, in the bar", needs: "live" },
+    { keys: "⌥⌥⌥", does: "Start or leave live mode", needs: "live" },
   ] },
   { title: "General", rows: [
     { keys: "⌘= ⌘-", does: "Zoom in, out" },

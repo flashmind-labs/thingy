@@ -37,17 +37,129 @@ fn two_quick_taps_open_the_bar_at_once() {
 }
 
 #[test]
-fn a_third_tap_starts_over() {
+fn a_third_quick_tap_is_three_and_a_fourth_starts_over() {
     let t = Instant::now();
     let mut tap = Taps::default();
     assert_eq!(
-        taps(&mut tap, t, &[0, 200, 400, 600]),
+        taps(&mut tap, t, &[0, 200, 400, 600, 800, 1000]),
         vec![
             TapStep::Nothing,
             TapStep::Two,
+            TapStep::Three,
             TapStep::Nothing,
-            TapStep::Two
+            TapStep::Two,
+            TapStep::Three,
         ]
+    );
+}
+
+#[test]
+fn a_third_tap_at_the_edge_of_the_gap_still_counts() {
+    let t = Instant::now();
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    // The second tap came up at 260.
+    let down = ms(t, 260) + WINDOW;
+    tap.on_event(Input::OptionDown, down);
+    assert_eq!(tap.on_event(UP, down + TAP), TapStep::Three);
+}
+
+#[test]
+fn a_late_third_tap_starts_a_run_of_its_own() {
+    let t = Instant::now();
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    let down = ms(t, 261) + WINDOW;
+    tap.on_event(Input::OptionDown, down);
+    assert_eq!(tap.on_event(UP, down + TAP), TapStep::Nothing);
+    // It counts as the first of a new run.
+    assert_eq!(taps(&mut tap, t, &[900]), vec![TapStep::Two]);
+}
+
+#[test]
+fn a_long_third_press_is_not_a_third_tap() {
+    let t = Instant::now();
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    tap.on_event(Input::OptionDown, ms(t, 400));
+    assert_eq!(
+        tap.on_event(UP, ms(t, 400) + TAP + Duration::from_millis(1)),
+        TapStep::Nothing
+    );
+    // The run is gone: the next tap is a first one.
+    assert_eq!(taps(&mut tap, t, &[800]), vec![TapStep::Nothing]);
+}
+
+#[test]
+fn a_key_or_modifier_before_the_third_tap_resets() {
+    let t = Instant::now();
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    // Command went down after the double tap.
+    tap.on_event(Input::Other, ms(t, 300));
+    assert_eq!(taps(&mut tap, t, &[400]), vec![TapStep::Nothing]);
+
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    tap.on_event(Input::OptionDown, ms(t, 400));
+    // Option-e typed a character during the third press.
+    assert_eq!(
+        tap.on_event(up_after_press(20), ms(t, 460)),
+        TapStep::Nothing
+    );
+
+    let mut tap = Taps::default();
+    taps(&mut tap, t, &[0, 200]);
+    tap.on_event(Input::OptionDown, ms(t, 400));
+    // A key went down at 330, between the second and third taps.
+    assert_eq!(
+        tap.on_event(up_after_press(130), ms(t, 460)),
+        TapStep::Nothing
+    );
+}
+
+#[test]
+fn three_taps_start_live_mode_after_two_opened_the_bar() {
+    assert_eq!(
+        on_three(on_two(Voice::Off, Bar::Hidden), true),
+        Three::StartLive
+    );
+    // Two taps hid a bar behind another app; the third starts live mode anyway.
+    assert_eq!(
+        on_three(on_two(Voice::Off, Bar::Open), true),
+        Three::StartLive
+    );
+    // Two taps in the focused bar already started it.
+    assert_eq!(
+        on_three(on_two(Voice::Off, Bar::Focused), true),
+        Three::Nothing
+    );
+    // Without a server live mode cannot start.
+    assert_eq!(
+        on_three(on_two(Voice::Off, Bar::Hidden), false),
+        Three::Nothing
+    );
+}
+
+#[test]
+fn three_taps_leave_live_mode() {
+    // Over the orb two taps bring the bar back and the third leaves.
+    assert_eq!(
+        on_three(on_two(Voice::Live, Bar::Hidden), true),
+        Three::Leave
+    );
+    // In the bar two taps already left; the third must not start it again.
+    assert_eq!(
+        on_three(on_two(Voice::Live, Bar::Open), true),
+        Three::Nothing
+    );
+    assert_eq!(
+        on_three(on_two(Voice::Live, Bar::Focused), true),
+        Three::Nothing
+    );
+    assert_eq!(
+        on_three(on_two(Voice::Note, Bar::Hidden), true),
+        Three::Nothing
     );
 }
 
@@ -247,16 +359,22 @@ fn a_double_tap_is_not_single() {
 }
 
 #[test]
-fn a_tap_after_a_double_tap_is_single() {
+fn a_slow_tap_after_a_double_tap_is_single() {
     let t = ms(Instant::now(), 1000);
     let mut hold = Hold::default();
-    tap(&mut hold, t);
-    tap(&mut hold, ms(t, 200));
-    let HoldStep::Tap(third) = tap(&mut hold, ms(t, 400)) else {
-        panic!("a third tap should be a tap of its own");
+    let mut taps = Taps::default();
+    for at in [0, 200] {
+        taps.on_event(Input::OptionDown, ms(t, at));
+        taps.on_event(UP, ms(t, at + 80));
+        tap(&mut hold, ms(t, at));
+    }
+    taps.on_event(Input::OptionDown, ms(t, 800));
+    assert_eq!(taps.on_event(UP, ms(t, 880)), TapStep::Nothing);
+    let HoldStep::Tap(third) = tap(&mut hold, ms(t, 800)) else {
+        panic!("a slow third tap should be a tap of its own");
     };
     assert_eq!(
-        hold.on_tap_timer(third, Duration::MAX, ms(t, 800)),
+        hold.on_tap_timer(third, Duration::MAX, ms(t, 1200)),
         HoldStep::Single
     );
 }
@@ -464,4 +582,26 @@ fn a_hold_is_sent_when_only_thingy_pressed_during_it() {
         hold.on_event(Input::OptionUp { since_press: since }, ms(t, 4000)),
         HoldStep::Send
     );
+}
+
+#[test]
+fn holding_option_after_two_taps_talks_rather_than_counting_three() {
+    let t = ms(Instant::now(), 1000);
+    let mut taps = Taps::default();
+    let mut hold = Hold::default();
+    for at in [0, 200] {
+        taps.on_event(Input::OptionDown, ms(t, at));
+        taps.on_event(UP, ms(t, at + 60));
+        tap(&mut hold, ms(t, at));
+    }
+    taps.on_event(Input::OptionDown, ms(t, 400));
+    let HoldStep::Wait(press) = hold.on_event(Input::OptionDown, ms(t, 400)) else {
+        panic!("a press should wait for the timer");
+    };
+    assert_eq!(
+        hold.on_timer(press, Duration::MAX, ms(t, 400) + HOLD),
+        HoldStep::Start
+    );
+    assert_eq!(taps.on_event(UP, ms(t, 1500)), TapStep::Nothing);
+    assert_eq!(hold.on_event(UP, ms(t, 1500)), HoldStep::Send);
 }

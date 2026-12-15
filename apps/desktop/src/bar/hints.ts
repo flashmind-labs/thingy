@@ -59,7 +59,7 @@ export function chatHints() {
   if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
   if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
-  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["hold ⌥", "talk"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  return make([newHint(), ["⌘K", "chats"], ...(S.live ? [["hold ⌥", "talk"], ["⌥⌥⌥", "live"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";
@@ -95,4 +95,4 @@ export function currentChatHints(): HintViewModel {
 /// What can be said in live mode, and its keys, in the
 /// sheet ⌘/ opens over live mode.
 export const LIVE_SAY: Hint[] = [["“send”", "Send now"], ["“stop”", "Send now, or stop Thingy speaking"]];
-export const LIVE_TALK: Hint[] = [["tap ⌥", "Leave, or stop Thingy"], ["hold ⌥", "Talk, or interrupt Thingy"], ["esc", "Cancel the reply, or leave"], ["any key", "Leave and type instead"], ["⌥ ⌥", "Over the orb: bring Thingy back. In Thingy: leave"]];
+export const LIVE_TALK: Hint[] = [["tap ⌥", "Leave, or stop Thingy"], ["hold ⌥", "Talk, or interrupt Thingy"], ["esc", "Cancel the reply, or leave"], ["any key", "Leave and type instead"], ["⌥ ⌥", "Over the orb: bring Thingy back. In Thingy: leave"], ["⌥⌥⌥", "Leave, from anywhere"]];
