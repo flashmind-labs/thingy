@@ -69,6 +69,9 @@ impl ServerProcess {
     /// by an app that did not quit cleanly is stopped first.
     pub async fn spawn(bundle: &Bundle, files: &LocalFiles, config: &Path) -> Result<Self> {
         stop_left(&files.server_pid()).await;
+        // Named from its folder: the server puts its admin socket beside it,
+        // and a socket's full path in the data folder is too long for macOS.
+        let config = config.file_name().context("the config has no file name")?;
         let mut command = Command::new(&bundle.server);
         command
             .arg(config)
