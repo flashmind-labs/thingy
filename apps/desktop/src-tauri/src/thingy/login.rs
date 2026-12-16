@@ -8,7 +8,8 @@ use crate::{
     tray,
 };
 use std::{sync::Arc, time::SystemTime};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use thingy_desktop_core::events::{CoreEvent, Events};
 use thingy_proto::{
     ApiError, CompleteLogin, ListDevices, SecretText, StartLogin, link::LinkOffer, login_token,
 };
@@ -50,7 +51,8 @@ pub fn open_link(app: &AppHandle, url: &str) {
         bar::show(&app, Some("link"));
 
         if let Some(failed) = failed {
-            let _ = app.emit_to("bar", "login-failed", failed.to_string());
+            app.state::<Events>()
+                .send(CoreEvent::LoginFailed(failed.to_string()));
         }
     });
 }

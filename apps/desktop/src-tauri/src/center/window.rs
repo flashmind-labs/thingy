@@ -3,7 +3,7 @@
 
 use crate::{
     bar,
-    error::Result,
+    error::{CommandError, Result},
     thingy::{Thingy, state::WindowFrame},
 };
 use std::{
@@ -64,7 +64,7 @@ pub(crate) fn frame<R: Runtime>(
     Some((LogicalPosition::new(x, y), LogicalSize::new(width, height)))
 }
 
-fn bring_up<R: Runtime>(window: &WebviewWindow<R>) -> Result<()> {
+fn bring_up<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), CommandError> {
     if window.is_minimized()? {
         window.unminimize()?;
     }
@@ -85,7 +85,7 @@ pub(crate) fn join_dock<R: Runtime>(app: &AppHandle<R>) {
 pub(crate) fn join_dock<R: Runtime>(_: &AppHandle<R>) {}
 
 /// Builds the command center window. While it is open Thingy sits in the Dock.
-fn build<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
     join_dock(app);
     let mut builder = crate::navigation::guard(WebviewWindowBuilder::new(
         app,
@@ -249,7 +249,7 @@ fn save_frame_later<R: Runtime>(window: &Window<R>) {
 
 /// Shows the window, opening it if needed. A window that was closed is
 /// only hidden, so it comes back with what it showed.
-pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
     bar::hide(app);
     let Some(window) = app.get_webview_window(LABEL) else {
         return build(app);
@@ -292,12 +292,12 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &Window<R>) -> bool {
 /// Cmd-W: closes the window it came from, which for the main window hides
 /// it (`hide_on_close`).
 #[tauri::command]
-pub fn center_close_window(window: Window) -> Result<()> {
+pub fn center_close_window(window: Window) -> Result<(), CommandError> {
     Ok(window.close()?)
 }
 
 #[tauri::command]
-pub fn open_center(app: AppHandle) -> Result<()> {
+pub fn open_center(app: AppHandle) -> Result<(), CommandError> {
     open(&app)
 }
 
@@ -470,7 +470,7 @@ thread_local! {
 /// Tells the page when its window is minimized, covered, on another Space
 /// or back, which macOS reports only as occlusion. Main thread only.
 #[cfg(target_os = "macos")]
-fn watch_occlusion<R: Runtime>(window: &WebviewWindow<R>) -> Result<()> {
+fn watch_occlusion<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), CommandError> {
     use block2::RcBlock;
     use objc2_app_kit::{NSWindow, NSWindowDidChangeOcclusionStateNotification};
     use objc2_foundation::{NSNotification, NSNotificationCenter};
@@ -503,7 +503,7 @@ fn watch_occlusion<R: Runtime>(window: &WebviewWindow<R>) -> Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn watch_occlusion<R: Runtime>(_: &WebviewWindow<R>) -> Result<()> {
+fn watch_occlusion<R: Runtime>(_: &WebviewWindow<R>) -> Result<(), CommandError> {
     Ok(())
 }
 

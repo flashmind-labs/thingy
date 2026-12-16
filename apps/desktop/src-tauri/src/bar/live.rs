@@ -5,7 +5,7 @@
 use crate::{
     bar,
     desktop::commands::Screen,
-    error::{DesktopError, Result},
+    error::{CommandError, DesktopError, Result},
     thingy::{
         Service,
         state::{AvatarPoint, PauseLength},
@@ -80,7 +80,7 @@ pub fn fit_avatar(
     width: f64,
     height: f64,
     tab: bool,
-) -> Result<Corner> {
+) -> Result<Corner, CommandError> {
     let zoom = thingy.zoom().factor();
     Ok(avatar::fit(&app, width * zoom, height * zoom, tab)?)
 }
@@ -95,7 +95,7 @@ pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
 /// or a catch, it opens the bar, or starts live mode when it was a double
 /// click, or acts as a tap in it.
 #[tauri::command]
-pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<()> {
+pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<(), CommandError> {
     if let Some(clicked) = avatar::released(&app)? {
         // A click Thingy posted while using the Mac can land on the robot.
         if voice.is_live() && hotkey::posted_just_now() {
@@ -113,7 +113,7 @@ pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<()> {
 /// second of a double click the microphone opens, so the live mode it
 /// starts hears from the first word.
 #[tauri::command]
-pub fn avatar_warm(app: AppHandle, voice: Live<'_>, warm: bool) -> Result<()> {
+pub fn avatar_warm(app: AppHandle, voice: Live<'_>, warm: bool) -> Result<(), CommandError> {
     let second = avatar::pressed(&app)?;
 
     if warm && second {
@@ -127,13 +127,13 @@ pub fn avatar_warm(app: AppHandle, voice: Live<'_>, warm: bool) -> Result<()> {
 /// pixels; `last` when it has settled there, which keeps the spot. False
 /// once it cannot be thrown any more.
 #[tauri::command]
-pub fn throw_avatar(app: AppHandle, x: f64, y: f64, last: bool) -> Result<bool> {
+pub fn throw_avatar(app: AppHandle, x: f64, y: f64, last: bool) -> Result<bool, CommandError> {
     Ok(avatar::throw_to(&app, AvatarPoint { x, y }, last)?)
 }
 
 /// A right click on the avatar opens its menu.
 #[tauri::command]
-pub fn avatar_menu(app: AppHandle) -> Result<()> {
+pub fn avatar_menu(app: AppHandle) -> Result<(), CommandError> {
     Ok(avatar::menu(&app)?)
 }
 

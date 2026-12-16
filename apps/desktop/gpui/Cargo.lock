@@ -8440,6 +8440,7 @@ dependencies = [
  "serde_json",
  "thingy-proto",
  "thiserror 2.0.21",
+ "tokio",
  "url",
  "uuid",
 ]

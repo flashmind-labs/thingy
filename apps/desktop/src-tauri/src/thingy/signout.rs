@@ -10,7 +10,8 @@ use crate::{
     voice::Voice,
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use thingy_desktop_core::events::{CoreEvent, Events};
 use thingy_proto::ListDevices;
 
 /// Stops using the server: the assistant and voice go off.
@@ -24,9 +25,9 @@ pub async fn sign_out(app: AppHandle, thingy: Service<'_>) -> Result<()> {
     }
 
     app.state::<PaletteCache>().link_changed();
-    // Only the open webviews listen; there is nothing to do if none does.
-    let _ = app.emit("signed-out", true);
-    let _ = app.emit("link-state", thingy.link_state());
+    let events = app.state::<Events>();
+    events.send(CoreEvent::SignedOut(true));
+    events.send(CoreEvent::LinkState(thingy.link_state()));
     tray::refresh(&app);
     Ok(())
 }
@@ -50,7 +51,8 @@ pub(super) async fn resume(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     if let Err(e) = thingy.call(ListDevices {}).await {
         // A key the server dropped is not signed out, it is removed.
         if thingy.link_state() == LinkState::Revoked {
-            let _ = app.emit("link-state", LinkState::Revoked);
+            app.state::<Events>()
+                .send(CoreEvent::LinkState(LinkState::Revoked));
         } else {
             thingy.set_signed_out(true);
         }
@@ -58,7 +60,7 @@ pub(super) async fn resume(app: &AppHandle, thingy: &Thingy) -> Result<()> {
         return Err(e);
     }
 
-    let _ = app.emit("signed-out", false);
+    app.state::<Events>().send(CoreEvent::SignedOut(false));
     app.state::<PaletteCache>().link_changed();
     tray::became_linked(app);
     Ok(())

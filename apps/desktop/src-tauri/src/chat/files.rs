@@ -4,7 +4,7 @@
 use super::clipboard::ImageClipboard;
 use crate::{
     bar::app::open,
-    error::{DesktopError, Result},
+    error::{CommandError, DesktopError, Result},
     thingy::{Service, Thingy},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -38,9 +38,14 @@ async fn cached(thingy: &Thingy, id: &str, path: &Path) -> Result<()> {
 }
 
 /// File `id` in the cache, downloaded the first time it is asked for.
-async fn cached_file(app: &AppHandle, thingy: &Thingy, id: &str, name: &str) -> Result<PathBuf> {
+async fn cached_file(
+    app: &AppHandle,
+    thingy: &Thingy,
+    id: &str,
+    name: &str,
+) -> Result<PathBuf, CommandError> {
     if !file_id(id) {
-        return Err(DesktopError::BadRequest("bad file".into()));
+        return Err(DesktopError::BadRequest("bad file".into()).into());
     }
 
     let dir = app.path().app_cache_dir()?.join("files").join(id);
@@ -57,8 +62,8 @@ pub async fn open_file(
     thingy: Service<'_>,
     id: String,
     name: String,
-) -> Result<()> {
-    open(cached_file(&app, &thingy, &id, &name).await?)
+) -> Result<(), CommandError> {
+    Ok(open(cached_file(&app, &thingy, &id, &name).await?)?)
 }
 
 /// Saves a file Thingy sent to Downloads, under a name not taken there yet,
@@ -69,7 +74,7 @@ pub async fn save_file(
     thingy: Service<'_>,
     id: String,
     name: String,
-) -> Result<PathBuf> {
+) -> Result<PathBuf, CommandError> {
     let from = cached_file(&app, &thingy, &id, &name).await?;
     let to = free_name(&app.path().download_dir()?, &file_name(&name));
     fs::copy(&from, &to).map_err(anyhow::Error::from)?;
@@ -78,11 +83,11 @@ pub async fn save_file(
 
 /// Shows a file `save_file` put in Downloads in Finder.
 #[tauri::command]
-pub fn reveal_file(app: AppHandle, path: PathBuf) -> Result<()> {
+pub fn reveal_file(app: AppHandle, path: PathBuf) -> Result<(), CommandError> {
     let downloads = app.path().download_dir()?;
 
     if path.parent() != Some(downloads.as_path()) || !path.is_file() {
-        return Err(DesktopError::BadRequest("not a saved file".into()));
+        return Err(DesktopError::BadRequest("not a saved file".into()).into());
     }
 
     crate::platform::reveal(&path)?;
@@ -116,9 +121,9 @@ pub async fn picture(
     thingy: Service<'_>,
     id: String,
     mime: String,
-) -> Result<String> {
+) -> Result<String, CommandError> {
     if !file_id(&id) || !image_mime(&mime) {
-        return Err(DesktopError::BadRequest("bad picture".into()));
+        return Err(DesktopError::BadRequest("bad picture".into()).into());
     }
 
     let dir = app.path().app_cache_dir()?.join("pictures");
@@ -132,7 +137,7 @@ pub async fn picture(
 /// Saves a picture the bar holds as a data URL to Downloads, as `name`
 /// with the extension its type gives, and returns where it went.
 #[tauri::command]
-pub fn save_picture(app: AppHandle, name: String, url: String) -> Result<PathBuf> {
+pub fn save_picture(app: AppHandle, name: String, url: String) -> Result<PathBuf, CommandError> {
     let (mime, data) = url
         .strip_prefix("data:")
         .and_then(|rest| rest.split_once(";base64,"))

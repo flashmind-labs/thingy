@@ -3,7 +3,7 @@
 //! Sending signs with the device key and needs no server link.
 
 use crate::{
-    error::{DesktopError, Result},
+    error::{CommandError, DesktopError, Result},
     platform::logfile,
     thingy::Service,
 };
@@ -37,7 +37,7 @@ pub(crate) struct Sent {
 /// This Mac's share of the report for `period`, redacted, with no text yet:
 /// the text is added at send time.
 #[tauri::command]
-pub async fn report_collect(thingy: Service<'_>, period: Period) -> Result<Draft> {
+pub async fn report_collect(thingy: Service<'_>, period: Period) -> Result<Draft, CommandError> {
     let since = period.since_now();
     let id = thingy.id();
     let status = format!("link: {:?}", thingy.link_state());
@@ -72,7 +72,11 @@ pub async fn report_collect(thingy: Service<'_>, period: Period) -> Result<Draft
 /// Sends `draft` with `text`, signed by this Mac's key, straight to the
 /// report endpoint.
 #[tauri::command]
-pub async fn report_send(thingy: Service<'_>, draft: Draft, text: String) -> Result<Sent> {
+pub async fn report_send(
+    thingy: Service<'_>,
+    draft: Draft,
+    text: String,
+) -> Result<Sent, CommandError> {
     // Redacting every file again and deflating them is CPU work: off the async workers.
     let body = spawn_blocking(move || -> Result<Vec<u8>, BundleError> {
         let mut draft = draft;

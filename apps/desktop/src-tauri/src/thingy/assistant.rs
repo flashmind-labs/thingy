@@ -14,7 +14,8 @@ use crate::{
 };
 use serde::Serialize;
 use std::{env, sync::Arc};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use thingy_desktop_core::events::{CoreEvent, Events};
 use url::Url;
 
 /// The website that makes a person's assistant and shows its address.
@@ -89,7 +90,8 @@ pub fn open_link(app: &AppHandle, url: &str) {
         }
 
         if let Some(failed) = failed {
-            let _ = app.emit("assistant-failed", failed.to_string());
+            app.state::<Events>()
+                .send(CoreEvent::AssistantFailed(failed.to_string()));
         }
     });
 }
@@ -106,9 +108,9 @@ async fn connect(app: &AppHandle, thingy: &Thingy, address: &str) -> Result<()> 
     }
 
     app.state::<PaletteCache>().link_changed();
-    // Only the open webviews listen; there is nothing to do if none does.
-    let _ = app.emit("signed-out", false);
-    let _ = app.emit("assistant-connected", moved);
+    let events = app.state::<Events>();
+    events.send(CoreEvent::SignedOut(false));
+    events.send(CoreEvent::AssistantConnected(moved));
     tray::became_linked(app);
     Ok(())
 }

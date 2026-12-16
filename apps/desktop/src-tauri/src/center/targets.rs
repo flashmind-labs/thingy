@@ -2,7 +2,7 @@
 //! notice or another window asks it to open. Entry point: `open_on`.
 
 use super::window::{LABEL, open};
-use crate::error::Result;
+use crate::error::{CommandError, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -58,7 +58,7 @@ pub(crate) fn open_on<R: Runtime>(
     app: &AppHandle<R>,
     pending: &Pending,
     target: CenterTarget,
-) -> Result<()> {
+) -> Result<(), CommandError> {
     pending.put(target.clone());
     open(app)?;
     // A window still loading reads `Pending` instead, so a lost event only
@@ -75,7 +75,7 @@ pub fn center_open(
     app: AppHandle,
     pending: State<'_, Pending>,
     target: CenterTarget,
-) -> Result<()> {
+) -> Result<(), CommandError> {
     open_on(&app, &pending, target)
 }
 

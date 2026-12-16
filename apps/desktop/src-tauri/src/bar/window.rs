@@ -1,7 +1,11 @@
 //! The bar's window: showing it on the screen under the mouse, sizing it to
 //! the page, and handing focus back when it hides.
 
-use crate::{error::Result, thingy::Service, voice::avatar};
+use crate::{
+    error::{CommandError, Result},
+    thingy::Service,
+    voice::avatar,
+};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
@@ -232,7 +236,7 @@ fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
 
 /// `height` is the page's, so the window takes it zoomed.
 #[tauri::command]
-pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()> {
+pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<(), CommandError> {
     Ok(resize(&app, height * thingy.zoom().factor())?)
 }
 

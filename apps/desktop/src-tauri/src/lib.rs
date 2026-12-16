@@ -5,6 +5,7 @@ mod center;
 mod chat;
 mod desktop;
 mod error;
+mod events;
 mod navigation;
 mod notices;
 mod palette;
@@ -22,6 +23,7 @@ use tauri::{App, AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use thingy::{Thingy, state::StateFile};
+use thingy_desktop_core::events::Events;
 use voice::Voice;
 
 /// Passed to Thingy when it starts as a login item, so it stays in the tray.
@@ -394,6 +396,10 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         Err(e) => log::warn!("metrics unavailable: {e:#}"),
     }
 
+    // Subscribed before anything can send, so the windows miss nothing.
+    let events = Events::new();
+    tauri::async_runtime::spawn(events::bridge(handle.clone(), events.subscribe()));
+    app.manage(events);
     let (thingy, notices) = Thingy::start(identity, thingy::SERVER_ENABLED, file, chats);
     app.manage(thingy.clone());
     bar::zoom::apply_saved(&handle, &thingy);
