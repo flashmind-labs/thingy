@@ -1,6 +1,6 @@
 use super::{
     frame::{Area, restore},
-    keys::{ZoomStep, next_zoom},
+    keys::{ZoomStep, bindings, next_zoom},
     route::{History, Page, Route},
     sidebar::{SIDE_DEFAULT, clamp_width, rows},
 };
@@ -132,4 +132,9 @@ fn a_saved_frame_opens_again_only_on_a_screen() {
     assert_eq!(restore(Some(frame(1400., 900.)), &[screen]), None);
     assert_eq!(restore(Some(frame(f64::NAN, 900.)), &[screen]), None);
     assert_eq!(restore(None, &[screen]), None);
+}
+
+#[test]
+fn every_key_binding_parses() {
+    assert!(bindings().len() > 15);
 }

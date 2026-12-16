@@ -53,33 +53,48 @@ actions!(
 /// other windows.
 pub const CONTEXT: &str = "Thingy";
 
-/// Binds the window's keys. `secondary` is ⌘ on macOS and Ctrl
-/// elsewhere, as `commandKey` has it.
+/// `key` with ⌘ on macOS and Ctrl elsewhere, as `commandKey` has it.
+macro_rules! cmd {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+/// Binds the window's keys.
 pub fn bind(cx: &mut App) {
+    cx.bind_keys(bindings());
+}
+
+/// The window's keys, and the app's.
+pub fn bindings() -> Vec<KeyBinding> {
     let window = Some(CONTEXT);
 
-    cx.bind_keys([
-        KeyBinding::new("secondary-[", Back, window),
-        KeyBinding::new("secondary-]", Forward, window),
-        KeyBinding::new("secondary-w", CloseWindow, window),
-        KeyBinding::new("secondary-k", OpenPalette, window),
-        KeyBinding::new("secondary-,", OpenSettings, window),
-        KeyBinding::new("secondary-/", ToggleShortcuts, window),
-        KeyBinding::new("secondary-b", ToggleNotices, window),
-        KeyBinding::new("secondary-m", ShowMemories, window),
-        KeyBinding::new("secondary-j", ShowRoutines, window),
-        KeyBinding::new("secondary-l", ShowSkills, window),
+    vec![
+        KeyBinding::new(cmd!("["), Back, window),
+        KeyBinding::new(cmd!("]"), Forward, window),
+        KeyBinding::new(cmd!("w"), CloseWindow, window),
+        KeyBinding::new(cmd!("k"), OpenPalette, window),
+        KeyBinding::new(cmd!(","), OpenSettings, window),
+        KeyBinding::new(cmd!("/"), ToggleShortcuts, window),
+        KeyBinding::new(cmd!("b"), ToggleNotices, window),
+        KeyBinding::new(cmd!("m"), ShowMemories, window),
+        KeyBinding::new(cmd!("j"), ShowRoutines, window),
+        KeyBinding::new(cmd!("l"), ShowSkills, window),
         KeyBinding::new("escape", Dismiss, window),
-        KeyBinding::new("secondary-=", ZoomIn, None),
-        KeyBinding::new("secondary-+", ZoomIn, None),
-        KeyBinding::new("secondary-shift-=", ZoomIn, None),
-        KeyBinding::new("secondary--", ZoomOut, None),
-        KeyBinding::new("secondary-0", ZoomReset, None),
+        KeyBinding::new(cmd!("="), ZoomIn, None),
+        KeyBinding::new(cmd!("+"), ZoomIn, None),
+        KeyBinding::new(cmd!("shift-="), ZoomIn, None),
+        KeyBinding::new(cmd!("-"), ZoomOut, None),
+        KeyBinding::new(cmd!("0"), ZoomReset, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("secondary-q", Quit, None),
-    ]);
+        KeyBinding::new(cmd!("q"), Quit, None),
+    ]
 }
 
 /// The menu bar: Tauri's default menus, with Back, Forward and the zoom in
