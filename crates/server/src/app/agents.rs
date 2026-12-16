@@ -14,6 +14,7 @@ use crate::{
         steps::MAX_TOOL_OUTPUT,
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
+    apps::bound,
     apps::permissions::{self, Asker, Rules, ServerHints, ToolSlug},
     config::RoleModel,
     lock,
@@ -125,8 +126,9 @@ impl App {
 
 /// What a turn's agents may use, besides the web tools each gets fresh.
 pub(super) struct Toolkit {
-    /// The turn's app tools before its rules were put on them, with `send_file`.
+    /// The turn's app tools before its rules and its bound on calls at once were put on them.
     pub(super) app_tools: Vec<Arc<dyn Tool>>,
+    pub(super) send_file: Arc<dyn Tool>,
     pub(super) rules: Rules,
     pub(super) hinted: HashSet<ToolSlug>,
     pub(super) said: ServerHints,
@@ -217,8 +219,10 @@ impl Turn {
             turn: self.clone(),
             agent: agent.to_owned(),
         });
+        let mut app_tools = bound::wrap(toolkit.app_tools.clone());
+        app_tools.push(toolkit.send_file.clone());
         let mut tools = permissions::guard_asking(
-            toolkit.app_tools.clone(),
+            app_tools,
             toolkit.rules.clone(),
             &toolkit.hinted,
             &toolkit.said,

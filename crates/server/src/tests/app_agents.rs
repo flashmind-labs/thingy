@@ -172,6 +172,11 @@ async fn setup(meeting: usize) -> Setup {
             output: "sent",
             ran: sent.clone(),
         })],
+        send_file: Arc::new(Fixed {
+            name: "send_file",
+            output: "{}",
+            ran: Arc::new(AtomicUsize::new(0)),
+        }),
         rules: Rules::default(),
         hinted: HashSet::new(),
         said: ServerHints::default(),

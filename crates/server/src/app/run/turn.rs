@@ -410,8 +410,11 @@ impl App {
         } else {
             app_tools
         };
-        let mut tools = bound::wrap(markdown::wrap(app_tools));
-        tools.push(send_file);
+        let app_tools = markdown::wrap(app_tools);
+        // Each agent keeps to its own few app calls at a time, as a turn does.
+        let agent_app_tools = app_tools.clone();
+        let mut tools = bound::wrap(app_tools);
+        tools.push(send_file.clone());
         // Agents the turn spawns get its app tools under the same rules, and what reads.
         // A turn nobody watches, or one on untrusted text, spawns none.
         let toolkit = (!background && !untrusted).then(|| {
@@ -434,7 +437,8 @@ impl App {
             }
 
             agents::Toolkit {
-                app_tools: tools.clone(),
+                app_tools: agent_app_tools,
+                send_file,
                 rules: rules.clone(),
                 hinted: composio.hinted.clone(),
                 said: said.clone(),

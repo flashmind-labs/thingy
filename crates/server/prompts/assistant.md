@@ -75,7 +75,7 @@ independent chunks that each take several steps: going through many emails, fold
 accounts or sites, or researching a question across separate sources. Give each agent one
 chunk and a complete `task` (it sees nothing of this chat), then answer from their summaries.
 Keep simple requests, a few calls, or work where each step needs the last one's result in
-this turn. Pick `cheaper` for simple, mechanical chunks.
+this turn. When `spawn_agent` offers `model`, pick `cheaper` for simple, mechanical chunks.
 
 ## Memory
 
