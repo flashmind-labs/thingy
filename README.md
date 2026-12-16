@@ -84,14 +84,31 @@ A released app with no address opens on a connect screen, which takes the
 assistant's `iroh:<endpoint id>` address or a `thingy://assistant?address=`
 link and saves it. Only a development build falls back to the local server.
 
-## Self-hosting
+## Run your own server
 
-`deploy/compose.yaml` runs thingy-server and Postgres with Docker Compose.
+Thingy has one user per server, and the server runs anywhere Docker does.
+`deploy/compose.yaml` runs thingy-server and Postgres with pgvector.
 
-1. `cp config.example.toml deploy/config.toml` and edit it: set `model` and
-   `provider_key`, remove `database_url` (compose passes `DATABASE_URL`), and
-   set `secret_key = "/data/iroh-key"` and `http_listen = "0.0.0.0:47122"`.
-2. `POSTGRES_PASSWORD=<something long> docker compose -f deploy/compose.yaml up -d`
+1. `cp config.example.toml deploy/config.toml` and edit it:
+   - set `model` and `provider_key`;
+   - remove `database_url` (compose passes `DATABASE_URL`);
+   - set `secret_key = "/data/iroh-key"` and `http_listen = "0.0.0.0:47122"`;
+   - uncomment `[instance]`, so the server has one owner.
+2. Start it:
+
+   ```sh
+   POSTGRES_PASSWORD=<something long> docker compose -f deploy/compose.yaml up -d
+   ```
+
+3. Get the address:
+
+   ```sh
+   docker compose -f deploy/compose.yaml run --rm --no-deps server link /etc/thingy/config.toml
+   ```
+
+   It prints `Server: <endpoint id>`. Paste `iroh:<endpoint id>` into
+   Thingy's connect screen. The first app that connects owns the server, so
+   keep the address to yourself.
 
 The image is built from this checkout; set `THINGY_SERVER_IMAGE` to use one
 you built or pulled elsewhere. The iroh key and logs live in the `data`

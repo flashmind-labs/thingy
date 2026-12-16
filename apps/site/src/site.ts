@@ -10,7 +10,8 @@ export interface Settings {
   allowedDomains: string;
   /// Exact email addresses that may have an assistant, separated by commas.
   allowedEmails: string;
-  /// `closed`: nobody can create a new assistant; those already made keep working.
+  /// `closed`, the default: nobody can create a new assistant; those already
+  /// made keep working.
   registration: Registration;
   /// The Access service token the host's runner signs in with, by its client id.
   runnerClient: string;
@@ -21,6 +22,11 @@ export interface Settings {
 }
 
 export type Registration = "open" | "closed";
+
+/// Sign-ups are closed unless the setting says exactly `open`.
+export function registration(setting: string | undefined): Registration {
+  return setting?.trim().toLowerCase() === "open" ? "open" : "closed";
+}
 
 export type Identify = (request: Request) => Promise<Caller | null>;
 

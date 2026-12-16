@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
 import { allowed, base64url, caller, type Caller, type KeyFetcher } from "../src/access.ts";
-import { answer, type Settings } from "../src/site.ts";
+import { answer, registration, type Settings } from "../src/site.ts";
 import { open } from "../scripts/sqlite.ts";
 import { check, endpoint, running, work } from "../host/runner.ts";
 
@@ -173,6 +173,13 @@ test("with sign-ups closed, only the listed addresses get in and nobody new can 
 
   assert.equal((await ask({ kind: "person", email: "cy@example.com" }, "/")).status, 403, "the domain alone no longer lets anyone in");
   assert.deepEqual(await todo(), { start: [], remove: [] });
+});
+
+test("sign-ups are closed unless the setting opens them", () => {
+  assert.equal(registration(undefined), "closed");
+  assert.equal(registration(""), "closed");
+  assert.equal(registration("yes"), "closed");
+  assert.equal(registration(" Open "), "open");
 });
 
 test("only the runner's own service token reaches the runner's requests", async () => {

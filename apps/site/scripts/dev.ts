@@ -2,7 +2,7 @@
 // DEV_EMAIL and every request under /runner/ is the runner. For trying the
 // pages and the host's runner together; never deployed.
 import { createServer } from "node:http";
-import { answer } from "../src/site.ts";
+import { answer, registration } from "../src/site.ts";
 import { open } from "./sqlite.ts";
 
 const port = Number.parseInt(process.env.PORT ?? "8788", 10);
@@ -28,7 +28,7 @@ const server = createServer(async (incoming, outgoing) => {
   const response = await answer(
     request,
     db,
-    { allowedDomains: "", allowedEmails: email, registration: process.env.REGISTRATION === "closed" ? "closed" : "open", runnerClient: "dev", limit: 20, appScheme: "thingy" },
+    { allowedDomains: "", allowedEmails: email, registration: registration(process.env.REGISTRATION ?? "open"), runnerClient: "dev", limit: 1, appScheme: "thingy" },
     async asking => (new URL(asking.url).pathname.startsWith("/runner/") ? { kind: "runner", client: "dev" } : { kind: "person", email }),
   );
 

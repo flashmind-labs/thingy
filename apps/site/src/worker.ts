@@ -3,7 +3,7 @@
 // Worker checks what Access says and checks the email's domain again. The
 // host's runner comes through Access too, with a service token.
 import { caller } from "./access.ts";
-import { answer, type Registration } from "./site.ts";
+import { answer, registration } from "./site.ts";
 
 export interface Env {
   DB: D1Database;
@@ -17,12 +17,11 @@ export interface Env {
   APP_SCHEME: string;
 }
 
-const DEFAULT_LIMIT = 20;
+const DEFAULT_LIMIT = 1;
 
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     const limit = Number.parseInt(env.MAX_ASSISTANTS, 10);
-    const registration: Registration = env.REGISTRATION?.trim().toLowerCase() === "closed" ? "closed" : "open";
 
     return answer(
       request,
@@ -30,7 +29,7 @@ export default {
       {
         allowedDomains: env.ALLOWED_DOMAINS,
         allowedEmails: env.ALLOWED_EMAILS ?? "",
-        registration,
+        registration: registration(env.REGISTRATION),
         runnerClient: env.RUNNER_CLIENT,
         limit: Number.isFinite(limit) ? limit : DEFAULT_LIMIT,
         appScheme: env.APP_SCHEME,

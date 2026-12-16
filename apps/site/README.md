@@ -1,16 +1,17 @@
 # The website
 
-Where people with an allowed email create their assistant: a `thingy-server`
-of their own that answers only to their app.
+An optional website where one owner gets a hosted `thingy-server` that
+answers only to their app. Thingy has one user per server; most people run
+their own instead (see "Run your own server" in the root README).
 
 1. Cloudflare Access proves the visitor's email with a one-time code. The
-   Worker checks Access's signed token and the email's domain again.
-2. The person presses Create. The Worker writes the request to its D1
+   Worker checks Access's signed token and the email again.
+2. The owner presses Create. The Worker writes the request to its D1
    database.
 3. The runner on the host (`host/runner.ts`) asks the website for work every
    few seconds, starts a server and a Postgres for the assistant with Docker,
    and reports the server's address.
-4. The page shows the address, `iroh:<endpoint id>`. The person pastes it
+4. The page shows the address, `iroh:<endpoint id>`. The owner pastes it
    into Thingy, or opens Thingy with its `thingy://assistant` link.
 
 The runner only calls out and the apps reach their server over iroh, so the
@@ -38,11 +39,9 @@ THINGY_SERVER_IMAGE=thingy-server:local node host/runner.ts
    `npx wrangler d1 migrations apply thingy-site --remote` (again after each
    new migration).
 2. In `wrangler.jsonc` set the route to your hostname, `TEAM_DOMAIN` to your
-   Zero Trust team, and `ALLOWED_DOMAINS` to the email domains and
-   `ALLOWED_EMAILS` to any single addresses that may use the site.
+   Zero Trust team and `ALLOWED_EMAILS` to the owner's email.
 3. In Zero Trust, add a self-hosted Access application for the hostname with
-   two policies: allow emails ending in your domain, signed in by one-time
-   PIN, and a Service Auth policy for a new service token. Put the
+   two policies: allow the owner's email, signed in by one-time PIN, and a Service Auth policy for a new service token. Put the
    application's audience tag in `ACCESS_AUD` and the token's client id in
    `RUNNER_CLIENT`.
 4. `npm run deploy`.
@@ -55,10 +54,10 @@ THINGY_SERVER_IMAGE=thingy-server:local node host/runner.ts
    CF_ACCESS_CLIENT_ID=... CF_ACCESS_CLIENT_SECRET=... node host/runner.ts
    ```
 
-To stop new sign-ups, set `REGISTRATION` to `"closed"`: nobody can create an
-assistant, and those already made keep working for their owners. For a single
-user, also set `ALLOWED_DOMAINS` to `""`, `ALLOWED_EMAILS` to
-`"ana@example.com"`, and the Access policy to that one email.
+Sign-ups are closed by default: nobody can create an assistant, and one
+already made keeps working. To make the owner's, deploy once with
+`REGISTRATION` set to `"open"`, press Create, then set it back to `"closed"`
+and deploy again.
 
 `THINGY_RUNNER_HOME` holds `server.toml`, the only file with keys, and a
 folder per assistant. Every assistant reads that one file, mounted read-only;

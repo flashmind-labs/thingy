@@ -13,19 +13,19 @@
     "TEAM_DOMAIN": "example.cloudflareaccess.com",
     // The Access application's audience tag.
     "ACCESS_AUD": "",
-    // Email domains that may have an assistant, separated by commas.
-    "ALLOWED_DOMAINS": "example.com",
-    // Exact email addresses that may have an assistant too, separated by
-    // commas, such as "ana@example.com".
-    "ALLOWED_EMAILS": "",
-    // "closed" stops anyone creating a new assistant; those already made
-    // keep working. Left out or anything else, sign-ups are open.
-    "REGISTRATION": "open",
+    // The owner's email: the only one who may use the site.
+    "ALLOWED_EMAILS": "ana@example.com",
+    // Whole email domains that may use it too, separated by commas.
+    "ALLOWED_DOMAINS": "",
+    // "open" lets an allowed email create an assistant. Left out or anything
+    // else, nobody can, and those already made keep working. Open it to make
+    // the owner's assistant, then close it again.
+    "REGISTRATION": "closed",
     // The client id of the Access service token the host's runner uses,
     // as Access names it: "<client id>.access".
     "RUNNER_CLIENT": "",
     // How many assistants the host carries.
-    "MAX_ASSISTANTS": "20",
+    "MAX_ASSISTANTS": "1",
     // The app's link scheme.
     "APP_SCHEME": "thingy"
   }
