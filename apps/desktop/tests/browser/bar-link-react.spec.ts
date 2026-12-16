@@ -2,15 +2,15 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 const status = { link: "unlinked", signed_out: false, server: true, live: false, session: null };
-async function openBar(page: import("@playwright/test").Page, hosted: boolean) {
-  await openDesktop(page, { status, login_hosted: hosted, link_offer: { uri: "thingy://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
+async function openBar(page: import("@playwright/test").Page) {
+  await openDesktop(page, { status, link_offer: { uri: "thingy://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "link"));
 }
 test("link view expires without replacing a later screen", async ({ page }) => {
   await page.clock.install();
-  await openBar(page, false);
+  await openBar(page);
   await expect(page.getByText("Waiting for phone…")).toBeVisible();
   await page.getByRole("button", { name: "Have a join code?" }).click();
   await expect(page.locator("#jcode")).toBeFocused();
@@ -18,43 +18,14 @@ test("link view expires without replacing a later screen", async ({ page }) => {
   await expect(page.getByText("Join an account")).toBeVisible();
 });
 
-test("hosted sign-in shows failures and supports own-server retry", async ({ page }) => {
-  await openBar(page, true);
-  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
-  await page.getByRole("button", { name: "Use my own server" }).click();
-  const code = page.locator("#lcode");
-  await expect(code).toBeFocused();
-  await code.fill("sample-code");
-  await page.evaluate(() => window.__navigation.rejectOnce("use_own_server"));
-  await code.press("Enter");
-  await expect(page.locator(".note")).toContainText("Requested test failure");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "use_own_server").map(call => call.args))).toEqual([{ code: "sample-code" }]);
-  await page.getByRole("button", { name: "Back" }).click();
-  await page.evaluate(() => window.__navigation.emit("login-failed", "bad request: expired"));
-  await expect(page.getByText("That sign-in expired or was for another device.")).toBeVisible();
-});
-
 test("join sends the entered code and reports errors", async ({ page }) => {
-  await openBar(page, false);
+  await openBar(page);
   await page.getByRole("button", { name: "Have a join code?" }).click();
   await page.locator("#jcode").fill("sample-code");
   await page.evaluate(() => window.__navigation.rejectOnce("join_account"));
   await page.locator("#jcode").press("Enter");
   await expect(page.locator(".note")).toContainText("Requested test failure");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "join_account").map(call => call.args))).toEqual([{ code: "sample-code" }]);
-});
-
-test("late link offer cannot replace a newer hosted login", async ({ page }) => {
-  await openDesktop(page, { status, login_hosted: false, link_offer: { uri: "thingy://link", code: "OLD", qr_svg: "<svg></svg>", expires_in: 60 } });
-  await page.goto("https://app.test/index.html");
-  await expect(page.locator("#bar")).toBeVisible();
-  await page.evaluate(() => { window.__navigation.hold("link_offer"); window.__navigation.emit("bar-shown", "link"); });
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "link_offer"))).toBe(true);
-  await page.evaluate(() => { window.__navigation.respond("login_hosted", true); window.__navigation.emit("bar-shown", "link"); });
-  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
-  await page.evaluate(() => window.__navigation.release("link_offer"));
-  await expect(page.getByText("Sign in to Thingy")).toBeVisible();
-  await expect(page.getByText("Waiting for phone…")).toHaveCount(0);
 });
 
 test("phone invite expires and can request a replacement", async ({ page }) => {
@@ -74,7 +45,7 @@ test("phone invite expires and can request a replacement", async ({ page }) => {
 
 test("switching to another React bar page cancels the link countdown", async ({ page }) => {
   await page.clock.install();
-  await openBar(page, false);
+  await openBar(page);
   await expect(page.getByText("Waiting for phone…")).toBeVisible();
   await page.evaluate(() => { window.__navigation.respond("status", { ...{ link: "linked", signed_out: false, server: true, live: false, session: null } }); window.__navigation.respond("list_skills", []); window.__navigation.emit("bar-shown", "skills"); });
   await expect(page.getByText("No skills yet.")).toBeVisible();
@@ -84,7 +55,7 @@ test("switching to another React bar page cancels the link countdown", async ({ 
 });
 
 test("synchronous screen replacement remounts a detached account page", async ({ page }) => {
-  await openBar(page, false);
+  await openBar(page);
   await expect(page.getByText("Waiting for phone…")).toBeVisible();
   await page.evaluate(() => { document.querySelector("#bar")?.replaceChildren(); window.__navigation.emit("link-state", "revoked"); });
   await expect(page.getByText("This computer was removed")).toBeVisible();

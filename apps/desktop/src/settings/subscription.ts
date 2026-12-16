@@ -12,11 +12,6 @@ export function thingyViews<T extends { view: string }>(views: readonly T[], sub
   return subscribed ? [...views] : views.filter(v => v.view === "settings");
 }
 
-/// How signing in goes: in the browser on a hosted server, else the account starts on this Mac.
-export function signInWay(hosted: boolean) {
-  return hosted ? "browser" : "here";
-}
-
 /// ⌘ and a letter that open the assistant's pages: memories, routines, skills, groups and the
 /// chat list.
 const ASSISTANT_KEYS = ["m", "j", "l", "g", "k"];

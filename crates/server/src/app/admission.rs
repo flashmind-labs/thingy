@@ -1,8 +1,8 @@
-//! Admitting a key: sign-in, linking, the instance owner and the bundled node.
+//! Admitting a key: sign-in, linking and the server's owner.
 
 use super::{Admission, App, SignedIn};
 use crate::{
-    account::{instance::Instance, login::LoginConfig},
+    account::instance::Instance,
     protocol::DeviceKind,
     store::{Account, SignIn},
 };
@@ -19,29 +19,12 @@ impl App {
         })
     }
 
-    /// Who `endpoint` signs in as; an unlinked key makes its own account unless single-user rules forbid.
+    /// Who `endpoint` signs in as: the owner's keys sign in, the first key to connect owns a
+    /// server nobody owns, and any other key is a guest that may only join with a code.
     pub async fn admit(self: &Arc<Self>, endpoint: &EndpointId) -> Result<Admission> {
-        let Some(instance) = &self.instance else {
-            let sign_in = if self.login.is_some() {
-                match self.store.linked_sign_in(endpoint).await? {
-                    Some(sign_in) => sign_in,
-                    None => return Ok(Admission::Guest),
-                }
-            } else {
-                self.store.sign_in(endpoint).await?
-            };
-            return Ok(match sign_in {
-                SignIn::Account {
-                    account,
-                    device,
-                    primary,
-                } => Admission::SignedIn(self.signed_in(&account, device, primary)),
-                SignIn::Revoked => Admission::Revoked,
-            });
-        };
         let sign_in = match self.store.linked_sign_in(endpoint).await? {
             Some(sign_in) => sign_in,
-            None => match self.claim_new(instance, endpoint).await? {
+            None => match self.claim_new(endpoint).await? {
                 Some(sign_in) => sign_in,
                 None => return Ok(Admission::Guest),
             },
@@ -52,7 +35,7 @@ impl App {
                 device,
                 primary,
             } => {
-                if !self.owns(instance, &account, endpoint).await? {
+                if !self.owns(&account, endpoint).await? {
                     return Ok(Admission::NotInvited);
                 }
 
@@ -75,41 +58,30 @@ impl App {
         }
     }
 
-    /// The website keys sign in through, on a hosted server.
-    pub fn login(&self) -> Option<&LoginConfig> {
-        self.login.as_ref()
+    /// The server's owner settings.
+    pub fn instance(&self) -> &Instance {
+        &self.instance
     }
 
-    /// The single-user settings, when the server runs for one owner.
-    pub fn instance(&self) -> Option<&Instance> {
-        self.instance.as_ref()
-    }
-
-    /// The instance owner's account, read once and then kept.
+    /// The owner's account, read once and then kept.
     pub async fn instance_owner(&self) -> Result<Option<String>> {
-        let Some(instance) = &self.instance else {
-            return Ok(None);
-        };
-
-        if let Some(owner) = instance.owner() {
+        if let Some(owner) = self.instance.owner() {
             return Ok(Some(owner));
         }
 
         let owner = self.store.instance_owner().await?;
 
         if let Some(owner) = &owner {
-            instance.set_owner(owner);
+            self.instance.set_owner(owner);
         }
 
         Ok(owner)
     }
 
     /// Makes `endpoint` the owner's new account when nobody owns the instance and the config allows.
-    pub(super) async fn claim_new(
-        &self,
-        instance: &Instance,
-        endpoint: &EndpointId,
-    ) -> Result<Option<SignIn>> {
+    pub(super) async fn claim_new(&self, endpoint: &EndpointId) -> Result<Option<SignIn>> {
+        let instance = &self.instance;
+
         if instance.owner_key().is_some_and(|key| key != endpoint)
             || self.instance_owner().await?.is_some()
         {
@@ -128,12 +100,9 @@ impl App {
     }
 
     /// Whether `account` owns the instance, claiming it when unowned and the config allows this key.
-    pub(super) async fn owns(
-        &self,
-        instance: &Instance,
-        account: &Account,
-        endpoint: &EndpointId,
-    ) -> Result<bool> {
+    pub(super) async fn owns(&self, account: &Account, endpoint: &EndpointId) -> Result<bool> {
+        let instance = &self.instance;
+
         if let Some(owner) = self.instance_owner().await? {
             return Ok(owner == account.id);
         }

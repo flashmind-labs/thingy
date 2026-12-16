@@ -41,17 +41,6 @@ pub fn mcp_callback(url: &str) -> Option<McpCallback> {
     })
 }
 
-/// The token in a `thingy://login?token=...` link.
-pub fn login_token(url: &str) -> Option<String> {
-    let query = url.trim().strip_prefix("thingy://login")?;
-    let query = query.strip_prefix('/').unwrap_or(query).strip_prefix('?')?;
-    query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("token="))
-        .and_then(percent_decode)
-        .filter(|token| !token.is_empty())
-}
-
 /// A query value with `%XX` escapes and `+` decoded, or `None` when it is
 /// not valid UTF-8 after.
 fn percent_decode(value: &str) -> Option<String> {

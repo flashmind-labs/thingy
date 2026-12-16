@@ -1,4 +1,4 @@
-//! Single-user instance mode: who may sign in.
+//! The server's one owner: who may sign in.
 
 use async_trait::async_trait;
 use flashmind::types::{
@@ -12,7 +12,7 @@ use thingy_server::{
     agent::models::ModelChoices,
     app::{Admission, App, ServerTools, SignedIn},
     protocol::DeviceKind,
-    store::{NewKey, Store, TestDb},
+    store::{NewKey, SignIn, Store, TestDb},
 };
 
 /// The instance tests never run a model turn.
@@ -35,7 +35,7 @@ fn instance(text: &str) -> InstanceConfig {
     toml::from_str(text).expect("a valid instance table")
 }
 
-async fn app(store: Store, instance: Option<InstanceConfig>) -> Arc<App> {
+async fn app(store: Store, instance: InstanceConfig) -> Arc<App> {
     let model = "openai:test".parse().expect("a valid model");
     let models = ModelChoices::resolve(&NoModel, model, Vec::new()).await;
     App::new(
@@ -70,7 +70,7 @@ async fn refused(app: &Arc<App>, key: &SecretKey) -> bool {
 async fn a_new_phone_joins_the_owner_with_a_code() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store");
-    let app = app(store.clone(), Some(instance(""))).await;
+    let app = app(store.clone(), InstanceConfig::default()).await;
     let (phone, second) = (SecretKey::generate(), SecretKey::generate());
     let owner = signed_in(&app, &phone).await;
     assert!(matches!(
@@ -111,7 +111,7 @@ async fn a_new_phone_joins_the_owner_with_a_code() {
 #[tokio::test]
 async fn the_first_key_owns_the_instance_and_others_are_refused() {
     let db = TestDb::new().await.expect("test database");
-    let app = app(db.store().await.expect("store"), Some(instance(""))).await;
+    let app = app(db.store().await.expect("store"), InstanceConfig::default()).await;
     let (phone, stranger, laptop) = (
         SecretKey::generate(),
         SecretKey::generate(),
@@ -138,7 +138,7 @@ async fn the_first_key_owns_the_instance_and_others_are_refused() {
     assert!(!linked.primary);
 
     // After a restart the owner is still the owner.
-    let again = self::app(db.store().await.expect("store"), Some(instance(""))).await;
+    let again = self::app(db.store().await.expect("store"), InstanceConfig::default()).await;
     again.start_users().await.expect("users start");
     assert!(again.user(owner.user.id()).is_some(), "the owner started");
     assert!(refused(&again, &stranger).await);
@@ -150,7 +150,7 @@ async fn only_the_configured_owner_may_claim() {
     let db = TestDb::new().await.expect("test database");
     let phone = SecretKey::generate();
     let config = instance(&format!("owner = \"{}\"", phone.public()));
-    let app = app(db.store().await.expect("store"), Some(config)).await;
+    let app = app(db.store().await.expect("store"), config).await;
     let first = SecretKey::generate();
     assert!(
         refused(&app, &first).await,
@@ -164,14 +164,19 @@ async fn only_the_configured_owner_may_claim() {
 #[tokio::test]
 async fn an_account_from_before_claims_the_instance() {
     let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store");
     let (phone, other) = (SecretKey::generate(), SecretKey::generate());
-    let shared = app(db.store().await.expect("store"), None).await;
-    let before = signed_in(&shared, &phone).await;
-    let other_before = signed_in(&shared, &other).await;
-    assert_ne!(before.user.id(), other_before.user.id());
+    // Accounts a server open to every key made before.
+    let account = |sign_in| match sign_in {
+        SignIn::Account { account, .. } => account.id,
+        SignIn::Revoked => panic!("a new key is never revoked"),
+    };
+    let before = account(store.sign_in(&phone.public()).await.expect("an account"));
+    let other_before = account(store.sign_in(&other.public()).await.expect("an account"));
+    assert_ne!(before, other_before);
 
-    let app = app(db.store().await.expect("store"), Some(instance(""))).await;
-    assert_eq!(signed_in(&app, &phone).await.user.id(), before.user.id());
+    let app = app(store, InstanceConfig::default()).await;
+    assert_eq!(signed_in(&app, &phone).await.user.id(), before);
     assert!(
         refused(&app, &other).await,
         "the other account is not the owner's"

@@ -268,8 +268,7 @@ impl App {
         }
     }
 
-    /// Whether `user` owns this assistant: the owner of a single-user server. A server for
-    /// many has no owner, so nobody there picks models.
+    /// Whether `user` owns this assistant, the server's owner.
     async fn is_owner(&self, user: &User) -> Result<bool> {
         Ok(self.instance_owner().await?.as_deref() == Some(user.id()))
     }

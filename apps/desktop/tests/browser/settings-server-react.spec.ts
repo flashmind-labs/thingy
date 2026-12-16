@@ -40,35 +40,16 @@ test("unlink requires confirmation and reports errors", async ({ page }) => {
   await expect(settings.locator("#unlinkErr")).toHaveText("");
 });
 
-test("browser sign-in accepts a pasted token", async ({ page }) => {
-  const settings = await openServer(page, { status: linked, list_devices: { devices: [], server: "answered" }, login_hosted: true });
+test("signing in with no account starts it on this Mac and shows why it failed", async ({ page }) => {
+  const settings = await openServer(page, { status: linked, list_devices: { devices: [], server: "answered" } });
   await page.evaluate(() => window.__navigation.emit("link-state", "unlinked"));
   await expect(settings.getByText("No account", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.__navigation.rejectOnce("use_here"));
   await settings.getByRole("button", { name: "Sign in", exact: true }).click();
-  const token = settings.getByPlaceholder("Token");
-  await expect(token).toBeFocused();
-  await token.fill("sample");
-  await token.evaluate(el => { if (el instanceof HTMLInputElement) { el.setSelectionRange(1, 4); Reflect.set(window, "loginToken", el); } });
-  const reads = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length);
-  await page.evaluate(() => window.__navigation.emit("link-state", "unlinked"));
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length)).toBeGreaterThan(reads);
-  expect(await token.evaluate(el => el === Reflect.get(window, "loginToken") && document.activeElement === el && el instanceof HTMLInputElement && el.selectionStart === 1 && el.selectionEnd === 4)).toBe(true);
-  await token.fill("sample.token");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "complete_login" && call.args.token === "sample.token"))).toBe(true);
+  await expect(settings.locator("#subErr")).toContainText("Requested test failure");
+  await settings.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "use_here").length)).toBe(2);
   await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
   await expect(settings.getByText("Signed in", { exact: true })).toBeVisible();
-  await expect(settings.getByPlaceholder("Token")).toHaveCount(0);
-});
-
-test("late browser sign-in cannot show a token field after linking", async ({ page }) => {
-  const settings = await openServer(page, { status: linked, list_devices: { devices: [], server: "answered" }, login_hosted: true });
-  await page.evaluate(() => window.__navigation.emit("link-state", "unlinked"));
-  await expect(settings.getByText("No account", { exact: true })).toBeVisible();
-  await page.evaluate(() => window.__navigation.hold("start_login"));
-  await settings.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "start_login"))).toBe(true);
-  await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
-  await expect(settings.getByText("Signed in", { exact: true })).toBeVisible();
-  await page.evaluate(() => window.__navigation.release("start_login"));
-  await expect(settings.getByPlaceholder("Token")).toHaveCount(0);
+  await expect(settings.locator("#subErr")).toHaveCount(0);
 });

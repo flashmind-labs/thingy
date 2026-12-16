@@ -41,8 +41,11 @@ web search. The server migrates the database on start and listens on
 across a container restart: point `database_url` at a Postgres with pgvector
 of your own to keep chats and memory.
 
-Each client signs in with its own iroh key. A key the server has not seen
-becomes a new account, named from the key (e.g. `mega-fox-trot`).
+A server has one owner. Each app signs in with its own iroh key, and the
+first key to connect owns the server. The owner's other devices join with a
+code from an app that is already linked; any other key is refused.
+`cargo run -p thingy-server -- link config.toml` prints the code a new app
+connects with, and `[instance]` in the config can name the owner's key.
 
 Check it with the probe:
 

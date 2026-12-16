@@ -202,7 +202,7 @@ document.addEventListener("keydown", e => {
   if (cmd && e.key === "/") { e.preventDefault(); return toggleShortcuts(); }
   if (e.key === "Escape" && LV.on) { e.preventDefault(); return invoke("cancel_live").catch(() => {}); }
   if (e.key === "Escape") { e.preventDefault(); return back(); }
-  if (S.view === "link" || S.view === "login" || S.view === "revoked") return;
+  if (S.view === "link" || S.view === "revoked") return;
   const key = e.key.toLowerCase();
   // These views live in the window now; before linking the bar keeps them.
   const linked = S.link === "linked";

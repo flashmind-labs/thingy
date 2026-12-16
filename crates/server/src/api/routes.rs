@@ -3,8 +3,8 @@
 use super::{
     crons::{create_cron, delete_cron, list_crons, run_cron, toggle_cron, update_cron},
     devices::{
-        complete_login, invite_device, join_account, link_device, list_devices, peek_invite,
-        register_device, remove_device, start_login, unregister_device,
+        invite_device, join_account, link_device, list_devices, peek_invite, register_device,
+        remove_device, unregister_device,
     },
     grants::{list_grants, revoke_grant},
     groups::{
@@ -110,8 +110,6 @@ pub fn router() -> Router {
         .call(invite_device)
         .call(peek_invite)
         .call(join_account)
-        .call(start_login)
-        .call(complete_login)
         .call(create_group)
         .call(list_groups)
         .call(get_group)

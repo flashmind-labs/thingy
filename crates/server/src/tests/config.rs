@@ -146,7 +146,7 @@ fn env_of<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String>
 }
 
 #[test]
-fn the_environment_sets_the_key_path_and_instance_mode_over_the_file() {
+fn the_environment_sets_the_key_path_over_the_file() {
     let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
     let shared: Config = toml::from_str(model).expect("a shared config loads");
     let config = shared
@@ -156,9 +156,8 @@ fn the_environment_sets_the_key_path_and_instance_mode_over_the_file() {
         ]))
         .expect("the environment applies");
     assert_eq!(config.secret_key, Some(PathBuf::from("/data/iroh-key")));
-    let instance = config.instance.expect("instance mode");
-    assert_eq!(instance.owner, None);
-    assert_eq!(instance.name, "Thingy");
+    assert_eq!(config.instance.owner, None);
+    assert_eq!(config.instance.name, "Thingy");
 
     let file: Config = toml::from_str(&format!(
         "secret_key = \"/elsewhere\"\n{model}\n[instance]\nname = \"Mine\""
@@ -171,11 +170,11 @@ fn the_environment_sets_the_key_path_and_instance_mode_over_the_file() {
         ]))
         .expect("the environment applies");
     assert_eq!(config.secret_key, Some(PathBuf::from("/data/iroh-key")));
-    assert_eq!(config.instance.expect("instance mode").name, "Mine");
+    assert_eq!(config.instance.name, "Mine");
 }
 
 #[test]
-fn without_the_environment_the_file_stands() {
+fn without_the_environment_the_file_stands_and_the_server_has_one_owner() {
     let model = r#"model = "openrouter:z-ai/glm-5.3-flash""#;
     let file: Config =
         toml::from_str(&format!("secret_key = \"/key\"\n{model}")).expect("a config loads");
@@ -183,11 +182,23 @@ fn without_the_environment_the_file_stands() {
         .with_env(env_of(&[("THINGY_INSTANCE", "false")]))
         .expect("nothing to apply");
     assert_eq!(config.secret_key, Some(PathBuf::from("/key")));
-    assert!(config.instance.is_none());
+    assert_eq!(config.instance.owner, None);
+    assert_eq!(config.instance.name, "Thingy");
 
     let file: Config = toml::from_str(model).expect("a config loads");
     assert!(
         file.with_env(env_of(&[("THINGY_INSTANCE", "yes")]))
             .is_err()
     );
+}
+
+#[test]
+fn an_old_login_table_still_loads() {
+    let config: Config = toml::from_str(
+        "model = \"openrouter:z-ai/glm-5.3-flash\"\n[login]\nwebsite = \"https://example.com\"\n\
+         website_key = \"00\"",
+    )
+    .expect("a config with [login] loads");
+    assert!(config.has_login());
+    assert_eq!(config.instance.owner, None);
 }

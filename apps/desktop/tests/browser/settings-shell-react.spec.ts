@@ -46,7 +46,7 @@ test("Escape returns from a nested page before closing Settings", async ({ page 
 });
 
 test("with no account Settings lists General, Appearance and the server", async ({ page }) => {
-  await openDesktop(page, { status: { link: "unlinked", signed_out: false, server: true, live: false, session: null }, settings: settingsValue, login_hosted: false, link_offer: { uri: "thingy://link/example", code: "ABCD-EFGH", qr_svg: "<svg></svg>", expires_in: 300 } });
+  await openDesktop(page, { status: { link: "unlinked", signed_out: false, server: true, live: false, session: null }, settings: settingsValue, link_offer: { uri: "thingy://link/example", code: "ABCD-EFGH", qr_svg: "<svg></svg>", expires_in: 300 } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const nav = page.getByRole("dialog", { name: "Settings" }).getByRole("navigation", { name: "Settings pages" });
   for (const name of ["General", "Appearance", "Thingy server"]) await expect(nav.getByRole("button", { name, exact: true })).toBeVisible();

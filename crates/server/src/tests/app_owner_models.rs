@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-    account::instance::InstanceConfig,
     agent::models::ModelChoices,
     app::ServerTools,
+    store::SignIn,
     store::{Store, TestDb},
 };
 use async_trait::async_trait;
@@ -93,11 +93,11 @@ fn zdr() -> ProviderPreferences {
     }
 }
 
-fn app(store: Store, instance: Option<InstanceConfig>) -> Arc<App> {
-    with_provider(store, instance, Arc::new(Lists::default()))
+fn app(store: Store) -> Arc<App> {
+    with_provider(store, Arc::new(Lists::default()))
 }
 
-fn with_provider(store: Store, instance: Option<InstanceConfig>, provider: Arc<Lists>) -> Arc<App> {
+fn with_provider(store: Store, provider: Arc<Lists>) -> Arc<App> {
     let default = "openrouter:vendor/default".parse().expect("a model name");
     let mut llm = AgentLlmConfig::new("openrouter:vendor/default".parse().expect("a model name"));
     llm.provider_preferences = Some(zdr());
@@ -105,10 +105,7 @@ fn with_provider(store: Store, instance: Option<InstanceConfig>, provider: Arc<L
         store,
         provider,
         llm,
-        ServerTools {
-            instance,
-            ..ServerTools::default()
-        },
+        ServerTools::default(),
         ModelChoices::only(default),
     )
 }
@@ -147,10 +144,7 @@ fn model_ids_are_openrouter_ids() {
 #[tokio::test]
 async fn the_owner_picks_listed_models_that_outlive_a_restart() {
     let db = TestDb::new().await.expect("a test database");
-    let app = app(
-        db.store().await.expect("a store"),
-        Some(InstanceConfig::default()),
-    );
+    let app = app(db.store().await.expect("a store"));
     let owner = user(&app).await;
 
     let models = app.owner_models(&owner).await.expect("models");
@@ -174,10 +168,7 @@ async fn the_owner_picks_listed_models_that_outlive_a_restart() {
     assert!(app.owner_pick(TurnKind::Voice).is_none());
 
     // A restart reads the pick back.
-    let again = self::app(
-        db.store().await.expect("a store"),
-        Some(InstanceConfig::default()),
-    );
+    let again = self::app(db.store().await.expect("a store"));
     again.load_owner_models().await.expect("loading picks");
     assert_eq!(again.model_for(TurnKind::Chat).name(), "vendor/fast");
 
@@ -190,10 +181,20 @@ async fn the_owner_picks_listed_models_that_outlive_a_restart() {
 }
 
 #[tokio::test]
-async fn a_server_for_many_has_no_owner_to_pick() {
+async fn an_account_that_does_not_own_the_server_cannot_pick() {
     let db = TestDb::new().await.expect("a test database");
-    let app = app(db.store().await.expect("a store"), None);
-    let someone = user(&app).await;
+    let store = db.store().await.expect("a store");
+    let app = app(store.clone());
+    let _owner = user(&app).await;
+    // An account from before the server had one owner.
+    let SignIn::Account { account, .. } = store
+        .sign_in(&SecretKey::generate().public())
+        .await
+        .expect("an account")
+    else {
+        panic!("a new key is never revoked");
+    };
+    let someone = app.start_user(&account);
 
     let models = app.owner_models(&someone).await.expect("models");
     assert!(!models.can_change);
@@ -260,11 +261,7 @@ fn a_failed_check_says_why_in_plain_words() {
 async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
     let db = TestDb::new().await.expect("a test database");
     let provider = Arc::new(Lists::default());
-    let app = with_provider(
-        db.store().await.expect("a store"),
-        Some(InstanceConfig::default()),
-        provider.clone(),
-    );
+    let app = with_provider(db.store().await.expect("a store"), provider.clone());
     let owner = user(&app).await;
 
     let choices = app.owner_model_choices().await;
@@ -305,10 +302,7 @@ async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
 #[tokio::test]
 async fn the_owner_tests_a_model_and_hears_why_it_failed() {
     let db = TestDb::new().await.expect("a test database");
-    let app = app(
-        db.store().await.expect("a store"),
-        Some(InstanceConfig::default()),
-    );
+    let app = app(db.store().await.expect("a store"));
     let owner = user(&app).await;
 
     let fine = app
@@ -334,8 +328,5 @@ async fn the_owner_tests_a_model_and_hears_why_it_failed() {
         .sign_in(&SecretKey::generate().public())
         .await
         .expect("signing in");
-    if let Some(admitted) = other {
-        let refused = app.test_owner_model(&admitted.user, "vendor/fast").await;
-        assert!(matches!(refused, Err(ApiError::Unauthorized {})));
-    }
+    assert!(other.is_none(), "another key is not the owner's");
 }

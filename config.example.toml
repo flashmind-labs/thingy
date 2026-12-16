@@ -64,13 +64,10 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # model = "openrouter:z-ai/glm-5.3-flash"
 # timeout_secs = 120
 
-# One owner: the first app that connects with the server's address owns it,
-# and every other key is refused. `thingy-server link` prints the address.
+# The server has one owner: the first app that connects with the server's
+# address owns it, and every other key is refused; the owner's other devices
+# join with a code from that app. `thingy-server link` prints the address.
+# [instance] is optional: `owner` names the one app key that may claim it.
 # [instance]
+# owner = "<the owner's app key, 64 hex characters>"
 # name = "Thingy"
-
-# Hosted sign-in through a website. Unknown keys then sign in there instead of
-# making their own account. Not with [instance].
-# [login]
-# website = "https://example.com"
-# website_key = "<the website's Ed25519 public key, 32 bytes as hex>"

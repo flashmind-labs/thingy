@@ -148,9 +148,7 @@ impl App {
             return Ok(None);
         };
 
-        if self.instance.is_some()
-            && self.instance_owner().await?.as_deref() != Some(account.id.as_str())
-        {
+        if self.instance_owner().await?.as_deref() != Some(account.id.as_str()) {
             return Ok(None);
         }
 

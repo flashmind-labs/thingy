@@ -10,7 +10,7 @@ import { bar, G, here, live, type LinkState, PANE, S } from "./core.ts";
 import { drawGroup, type GroupApproval, loadGroup } from "../chat/groups.ts";
 import { learnedHotkey, refreshHints } from "./hints.ts";
 import { refreshSession } from "../chat/history.ts";
-import { drawLink, loginFailed, renderRevoked } from "./link.ts";
+import { drawLink, renderRevoked } from "./link.ts";
 import { openViewer } from "../chat/media.ts";
 import { forgetHeight } from "./size.ts";
 import { show } from "./views.ts";
@@ -32,19 +32,16 @@ listen<boolean>("avatar-shown", e => { S.avatar = e.payload === true; refreshHin
 listen<LinkState>("link-state", async e => {
   S.link = e.payload;
   // Signed out while the bar shows the assistant: it opens on signing in instead.
-  if (S.signedOut && S.view !== "settings" && S.view !== "login" && S.view !== "link") return void show(null);
+  if (S.signedOut && S.view !== "settings" && S.view !== "link") return void show(null);
 
   if (S.view === "link" && S.link === "linked") {
     clearInterval(S.timer);
     drawLink("linked");
     setTimeout(renderChat, 1800);
-  } else if (S.view === "login" && S.link === "linked") {
-    renderChat();
   } else if (S.link === "revoked") {
     renderRevoked();
   }
 });
-listen<string>("login-failed", e => loginFailed(e.payload));
 // Outside the list, a reload only refreshes the cache it opens with.
 export const listIdle = () => S.view !== "chats" || (!S.chats.query && S.chats.mode === "list");
 // While the bar is hidden a change only marks these; each runs once when it shows.

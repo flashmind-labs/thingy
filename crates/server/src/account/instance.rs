@@ -1,4 +1,4 @@
-//! Single-user instance mode: one owner account; other keys need `LinkDevice`.
+//! The server's one owner account; other keys join it with a code.
 
 use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
@@ -11,7 +11,8 @@ use std::{
 };
 use thingy_proto::link::LinkOffer;
 
-/// The config's `[instance]` table. Its presence turns instance mode on.
+/// The config's `[instance]` table. Every server has one owner, so it is
+/// optional: without it the first key to connect owns the server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceConfig {

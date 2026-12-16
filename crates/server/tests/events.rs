@@ -22,7 +22,7 @@ use thingy_server::{
     routines::events::{
         self, Accepted, AppEvent, EventApp, Limits, Settings, Topic, Urgency, Verdict, normalize,
     },
-    store::{EventState, TestDb},
+    store::{EventState, SignIn, TestDb},
 };
 use tokio::{
     sync::broadcast,
@@ -163,7 +163,7 @@ impl Harness {
         let model = "openai:test".parse().unwrap();
         let models = ModelChoices::resolve(&Brain, model, Vec::new()).await;
         let app = App::new(
-            store,
+            store.clone(),
             Arc::new(Brain),
             AgentLlmConfig::new("openai:test".parse().unwrap()),
             ServerTools::default(),
@@ -181,14 +181,17 @@ impl Harness {
                 ..Settings::default()
             },
         );
-        let sign_in = async |key: &SecretKey| {
-            app.sign_in(&key.public())
-                .await
-                .unwrap()
-                .expect("a new key is never revoked")
-                .user
+        let alice = app
+            .sign_in(&alice.public())
+            .await
+            .unwrap()
+            .expect("the first key owns the server")
+            .user;
+        // Another account in the same database, which must not see alice's events.
+        let SignIn::Account { account, .. } = store.sign_in(&bob.public()).await.unwrap() else {
+            panic!("a new key is never revoked");
         };
-        let (alice, bob) = (sign_in(&alice).await, sign_in(&bob).await);
+        let bob = app.user_for(&account);
         Self {
             _db: db,
             app,

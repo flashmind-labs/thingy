@@ -97,21 +97,6 @@ mod urls {
     use thingy_proto::*;
 
     #[test]
-    fn a_login_link_gives_its_token() {
-        assert_eq!(
-            login_token("thingy://login?token=abc.def").as_deref(),
-            Some("abc.def")
-        );
-        assert_eq!(
-            login_token("thingy://login/?x=1&token=a%2Db.c").as_deref(),
-            Some("a-b.c")
-        );
-        assert_eq!(login_token("thingy://login"), None);
-        assert_eq!(login_token("thingy://login?token="), None);
-        assert_eq!(login_token("thingy://oauth?token=abc"), None);
-    }
-
-    #[test]
     fn link_tokens_read_only_their_own_links() {
         assert_eq!(
             mcp_callback("thingy://oauth?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"),

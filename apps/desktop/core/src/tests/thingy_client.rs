@@ -45,7 +45,6 @@ async fn a_request_only_a_server_answers_says_there_is_none() {
         thingy.link_offer("Studio").await,
         Err(DesktopError::NoServer)
     ));
-    assert!(!thingy.has_login().await);
 }
 
 #[tokio::test]
@@ -64,12 +63,6 @@ async fn a_signed_out_mac_connects_to_nothing_and_signs_back_in_with_its_key() {
     assert!(!thingy.has_server());
     let error = thingy.call(ListSessions {}).await.expect_err("signed out");
     assert!(matches!(error, DesktopError::Unlinked), "{error:?}");
-    let error = thingy
-        .guest_call(ListSessions {})
-        .await
-        .expect_err("signed out");
-    assert!(matches!(error, DesktopError::Unlinked), "{error:?}");
-    assert!(!thingy.has_login().await);
     assert!(!thingy.following(), "no events stream was opened");
     // Signing in again is the one change: the same link, the same key.
     thingy.set_signed_out(false);

@@ -1,18 +1,17 @@
-//! A key nobody linked: it may only join an account with a code, or sign in on a hosted server.
+//! A key nobody linked: it may only join the owner with a code.
 
 use crate::{
-    account::login,
+    api::retired::no_website_sign_in,
     app::App,
     protocol::{
-        ApiError, CompleteLogin, DeviceKind, JoinAccount, JoinPreview, Op, PeekInvite, Platform,
-        StartLogin, http, link,
+        ApiError, DeviceKind, JoinAccount, JoinPreview, Op, PeekInvite, Platform, http, link,
     },
     store::NewKey,
 };
 use iroh::EndpointId;
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Answers a guest's request `op`; any other than joining or signing in is refused.
+/// Answers a guest's request `op`; any other than joining is refused.
 pub(crate) async fn call(
     app: &App,
     key: EndpointId,
@@ -25,15 +24,8 @@ pub(crate) async fn call(
             let PeekInvite { code } = decode(body)?;
             encode(&peek(app, &code).await?)
         }
-        Op::StartLogin => {
-            let StartLogin { device } = decode(body)?;
-            encode(&login::start(app, &key, &device).await?)
-        }
-        Op::CompleteLogin => {
-            let CompleteLogin { token } = decode(body)?;
-            login::complete(app, new_key(key, platform), token.expose()).await?;
-            encode(&())
-        }
+        // Apps released with website sign-in still ask.
+        Op::StartLogin | Op::CompleteLogin => Err(no_website_sign_in()),
         Op::JoinAccount => {
             let JoinAccount { code } = decode(body)?;
             join(app, key, platform, &code).await?;

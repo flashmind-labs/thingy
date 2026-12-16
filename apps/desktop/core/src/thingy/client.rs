@@ -673,47 +673,10 @@ impl Thingy {
         Ok(updates)
     }
 
-    /// Whether the server has hosted sign-in. Makes no account on one without.
-    pub async fn has_login(&self) -> bool {
-        match self.reach() {
-            Ok(client) => client.has_login().await,
-            Err(_) => false,
-        }
-    }
-
-    /// `call` for a key that may have no account yet, which only a server
-    /// that took it as a guest answers.
-    pub async fn guest_call<R: Call>(&self, request: R) -> Result<R::Reply> {
-        let client = self.reach()?;
-
-        match timeout(CALL_TIMEOUT, client.call(&request)).await {
-            Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(e)) => Err(self.failed(e)),
-            Err(_) => Err(DesktopError::BadRequest("the server took too long".into())),
-        }
-    }
-
     /// Opens the events stream again on the next call, as the account the
     /// key is on now.
     pub fn restart_events(&self) {
         self.stop_events();
-    }
-
-    /// A client for another server, to try it before choosing it. Only the
-    /// server at this app's address can be chosen: a link code names a
-    /// server, not where it answers.
-    pub async fn connect_to(&self, server: EndpointId) -> Result<Client> {
-        let address = self.address().ok_or(DesktopError::NoServer)?.address;
-        let client = client_at(&address, &self.identity, self.version)?;
-        let id = connect_in_time(client.server_id(), CONNECT_TIMEOUT).await?;
-
-        if id != server {
-            return Err(DesktopError::BadRequest(
-                "this Mac does not know where that server answers".into(),
-            ));
-        }
-
-        Ok(client)
     }
 
     /// Maps a failed request, marking the key revoked when the server said so.

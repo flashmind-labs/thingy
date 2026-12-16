@@ -105,6 +105,13 @@ async fn main() -> Result<()> {
         .as_deref()
         .map(str::parse::<Model>)
         .transpose()?;
+    if config.has_login() {
+        log::warn!(
+            "[login] is no longer used: website sign-in was removed and this server has one \
+             owner, the first app to connect or [instance] owner; remove it from the config"
+        );
+    }
+
     if config.sandbox_dir.is_some() {
         log::warn!(
             "sandbox_dir is no longer used: code and files go to the user's environment, a \
@@ -132,7 +139,6 @@ async fn main() -> Result<()> {
             mistral: mistral.map(|m| m as Arc<dyn LlmProvider>),
             speaker: speaker(&config)?,
             instance: config.instance.clone(),
-            login: config.login.clone(),
             credential_key: Some(CredentialKey::derive(&secret_key)),
             brains: Brains::from_config(&config.live),
             memory_model: Some(config.memory_model.clone()),
@@ -173,14 +179,12 @@ async fn main() -> Result<()> {
         }
     });
 
-    if let Some(instance) = app.instance() {
-        // First run: nobody owns it yet, so show how to connect.
-        if app.instance_owner().await?.is_none() {
-            println!(
-                "{}",
-                instance::link_code(&secret_key, instance.name(), SystemTime::now())?
-            );
-        }
+    // First run: nobody owns it yet, so show how to connect.
+    if app.instance_owner().await?.is_none() {
+        println!(
+            "{}",
+            instance::link_code(&secret_key, app.instance().name(), SystemTime::now())?
+        );
     }
 
     let firebase = match &config.fcm_credentials {
@@ -299,14 +303,9 @@ async fn stop_signal() -> Result<()> {
 
 fn read_config(path: &str) -> Result<Config> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-    let config = toml::from_str::<Config>(&text)
+    toml::from_str::<Config>(&text)
         .with_context(|| format!("reading {path}"))?
-        .with_env(|name| env::var(name).ok())?;
-    anyhow::ensure!(
-        config.instance.is_none() || config.login.is_none(),
-        "{path} sets both instance and login: a single-user server has no hosted sign-in"
-    );
-    Ok(config)
+        .with_env(|name| env::var(name).ok())
 }
 
 /// Prints the link code for the server's key, making the key if missing.
@@ -316,11 +315,10 @@ fn print_link(config: &Config) -> Result<()> {
         .as_deref()
         .context("set secret_key in the config, or the server's key changes on every start")?;
     let key = config::load_secret_key(Some(path))?;
-    let name = config
-        .instance
-        .as_ref()
-        .map_or("Thingy", |i| i.name.as_str());
-    println!("{}", instance::link_code(&key, name, SystemTime::now())?);
+    println!(
+        "{}",
+        instance::link_code(&key, &config.instance.name, SystemTime::now())?
+    );
     Ok(())
 }
 

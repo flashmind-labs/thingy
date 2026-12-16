@@ -26,7 +26,7 @@ test("the Apps page opens from the sidebar", async ({ page }) => {
 });
 
 test("with no account the window opens on signing in", async ({ page }) => {
-  await openDesktop(page, { status: noAccount, settings, login_hosted: false, link_offer: { uri: "thingy://link/example", code: "ABCD-EFGH", qr_svg: "<svg></svg>", expires_in: 300 } });
+  await openDesktop(page, { status: noAccount, settings, link_offer: { uri: "thingy://link/example", code: "ABCD-EFGH", qr_svg: "<svg></svg>", expires_in: 300 } });
 
   const side = page.locator("#side");
   await expect(side.locator(".cc-foot")).toContainText("Not signed in");

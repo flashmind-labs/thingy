@@ -10,9 +10,7 @@ import type { LinkActions, LinkScreen } from "./link-view.tsx";
 export interface LinkView { uri: string; code: string; qr_svg: string; expires_in: number }
 export type PhoneInvite = Omit<LinkView, "uri">;
 export type LinkState = "waiting" | "linked" | "expired";
-export type LoginStep = "signin" | "browser" | "signfail" | "ownserver";
 let offer: (LinkView & { until: number }) | null = null;
-let login: LoginStep = "signin", loginError = "";
 let screen: LinkScreen = { kind: "loading" }, generation = 0;
 let view: BarPageSlot | null = null;
 
@@ -26,18 +24,14 @@ function draw(next: LinkScreen) {
 }
 const actions: LinkActions = {
   again: () => void renderLink(), here: () => void useHere(), joinScreen: () => renderJoinCode(),
-  loginStep: step => { generation++; login = step; loginError = ""; drawLogin(); }, browser: () => void openBrowser(), token: value => completeToken(value), connect: code => void connect(code), join: code => void join(code), back: () => void renderLink(),
+  join: code => void join(code), back: () => void renderLink(),
   inviteAgain: () => void renderInvitePhone(), inviteBack: () => { generation++; clearInterval(S.timer); renderSettings(); }, startOver: () => void invoke("start_over"),
 };
 
 export async function renderLink() {
   mount();
   const mine = ++generation;
-  S.view = "login"; clearInterval(S.timer); draw({ kind: "loading" });
-  const hosted = await invoke<boolean>("login_hosted").catch(() => false);
-  if (mine !== generation || S.view !== "login") return;
-  if (hosted) return drawLogin();
-  S.view = "link";
+  S.view = "link"; clearInterval(S.timer); draw({ kind: "loading" });
   try {
     const value = await invoke<LinkView>("link_offer");
     if (mine !== generation || S.view !== "link") return;
@@ -59,30 +53,6 @@ export async function renderLink() {
 export function drawLink(state: LinkState) {
   if (!offer) return;
   draw({ kind: "link", state, offer, seconds: Math.max(0, Math.round((offer.until - Date.now()) / 1000)), busy: false, error: "" });
-}
-function drawLogin(busy = false) { S.view = "login"; draw({ kind: "login", step: login, error: loginError, busy }); }
-async function openBrowser() {
-  if (screen.kind !== "login" || screen.busy) return;
-  const mine = ++generation; drawLogin(true);
-  try { await invoke("start_login"); if (mine === generation && S.view === "login") { login = "browser"; loginError = ""; drawLogin(); } }
-  catch (error) { if (mine === generation && S.view === "login") loginFailed(error); }
-}
-function completeToken(value: string) {
-  const token = value.trim();
-  if (!/^[\w-]+\.[\w-]+$/.test(token) || screen.kind !== "login" || screen.busy) return;
-  const mine = ++generation; drawLogin(true);
-  void invoke("complete_login", { token }).catch(error => { if (mine === generation && S.view === "login") loginFailed(error); });
-}
-async function connect(code: string) {
-  if (screen.kind !== "login" || screen.busy) return;
-  const mine = ++generation; drawLogin(true);
-  try { await invoke("use_own_server", { code }); }
-  catch (error) { if (mine === generation && S.view === "login") { loginError = String(error); drawLogin(); } }
-}
-export function loginFailed(error: unknown) {
-  const e = String(error); loginError = e.startsWith("bad request:") ? "That sign-in expired or was for another device." : e;
-  login = "signfail";
-  if (S.view === "login") drawLogin();
 }
 async function useHere() {
   if (screen.kind !== "link" || screen.busy) return;

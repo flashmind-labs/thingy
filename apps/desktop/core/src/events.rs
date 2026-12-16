@@ -25,8 +25,6 @@ pub enum CoreEvent {
     AssistantConnected(bool),
     /// A `thingy://assistant` link did not connect, and why.
     AssistantFailed(String),
-    /// A `thingy://login` link did not sign in, and why.
-    LoginFailed(String),
     /// Live mode changed, for the bar and the orb.
     Live(Box<LiveEvent>),
     /// The orb's card for a new notice came up, or went (None).

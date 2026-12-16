@@ -144,10 +144,6 @@ pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
 /// Takes a `thingy://` link macOS opened Thingy with. An MCP sign-in an
 /// older app started goes to the server, then ends as `signed_in` tells.
 pub fn open_link(app: &AppHandle, url: &str) {
-    if url.starts_with("thingy://login") {
-        return crate::thingy::login::open_link(app, url);
-    }
-
     if url.starts_with(crate::thingy::assistant::LINK) {
         return crate::thingy::assistant::open_link(app, url);
     }

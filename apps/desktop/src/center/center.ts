@@ -96,7 +96,7 @@ async function readStatus() {
 }
 
 /// Pane views that sign this app in.
-const SIGN_IN_VIEWS = new Set<View>(["link", "login", "starting", "joincode", "joining"]);
+const SIGN_IN_VIEWS = new Set<View>(["link", "starting", "joincode", "joining"]);
 
 // Signing in or out changes what the window shows.
 listen<LinkState>("link-state", e => linkChanged(e.payload));

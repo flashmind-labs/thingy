@@ -81,9 +81,9 @@ const COMMAND_WAIT_MS = 120_000;
 /// Commands that wait on the user (sign-ins, dialogs) or do long work
 /// (reports, runs): no limit unless their call sets one.
 const UNTIMED = new Set([
-  "complete_login", "connect_app", "connect_mcp_server", "join_account", "link_offer", "login_hosted",
+  "connect_app", "connect_mcp_server", "join_account", "link_offer",
   "report_collect", "report_issue", "report_send", "rerun_prompt", "save_file", "save_picture", "send_prompt",
-  "send_to_group", "sign_in", "start_login", "start_over", "use_own_server",
+  "send_to_group", "sign_in", "start_over",
 ]);
 
 /// Calls a Rust command, logging it with its session when it fails. A command that has not answered within `within` ms (by default

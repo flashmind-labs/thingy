@@ -13,7 +13,7 @@ use std::{
 };
 
 use crate::{
-    account::{instance::InstanceConfig, login::LoginConfig},
+    account::instance::InstanceConfig,
     memory::watchers::WatchersConfig,
     routines::events::EventsConfig,
     voice::{VoiceConfig, realtime::LiveConfig},
@@ -108,11 +108,15 @@ pub struct Config {
     /// period above it.
     #[serde(default = "default_drain_secs")]
     pub drain_secs: u64,
-    /// Runs the server for one owner (see `crate::account::instance`).
-    pub instance: Option<InstanceConfig>,
-    /// Hosted sign-in through a website (see `crate::account::login`). Without
-    /// it an unknown key makes its own account. Not with `instance`.
-    pub login: Option<LoginConfig>,
+    /// The owner and the name of this server (see `crate::account::instance`).
+    /// Every server has one owner; without the table the first app to connect
+    /// owns it.
+    #[serde(default)]
+    pub instance: InstanceConfig,
+    /// Removed hosted sign-in through a website, kept so old configs load:
+    /// `main` warns when it is set.
+    #[serde(default, rename = "login")]
+    login: Option<IgnoredAny>,
     /// The agents that read finished chats.
     #[serde(default)]
     pub watchers: WatchersConfig,
@@ -237,22 +241,25 @@ impl Config {
         )))
     }
 
+    /// Whether the config still has the removed `[login]` table.
+    pub fn has_login(&self) -> bool {
+        self.login.is_some()
+    }
+
     /// Settings from the environment, over the file's: `THINGY_SECRET_KEY`
-    /// is the key file's path, and `THINGY_INSTANCE=true` turns on instance
-    /// mode with no owner yet. They let one shared config serve many
-    /// servers, each with its own key.
+    /// is the key file's path. It lets one shared config serve many servers,
+    /// each with its own key. `THINGY_INSTANCE` once turned on single-owner
+    /// mode; every server is single-owner now, so it is only checked.
     pub fn with_env(mut self, var: impl Fn(&str) -> Option<String>) -> Result<Self> {
         if let Some(path) = var("THINGY_SECRET_KEY").filter(|path| !path.is_empty()) {
             self.secret_key = Some(PathBuf::from(path));
         }
 
         match var("THINGY_INSTANCE").as_deref() {
-            None | Some("") | Some("false") => {}
-            Some("true") => {
-                if self.instance.is_none() {
-                    self.instance = Some(InstanceConfig::default());
-                }
-            }
+            None | Some("") | Some("true") => {}
+            Some("false") => log::warn!(
+                "THINGY_INSTANCE=false no longer does anything: every server has one owner"
+            ),
             Some(other) => anyhow::bail!("THINGY_INSTANCE is {other:?}: set it to true or false"),
         }
 

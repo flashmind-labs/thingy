@@ -174,11 +174,6 @@ impl Client {
         info.id.parse().context("the server sent a bad key")
     }
 
-    /// Whether the server has hosted sign-in. An unreachable one reads as no.
-    pub async fn has_login(&self) -> bool {
-        self.server_info().await.is_ok_and(|info| info.login)
-    }
-
     /// Sends a request and returns its reply.
     pub async fn call<R: Call>(&self, request: &R) -> Result<R::Reply> {
         let body = http::encode(request)?;

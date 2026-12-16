@@ -150,9 +150,8 @@ pub enum Refusal {
 pub struct ServerInfo {
     /// The server's key, as link offers name it.
     pub id: String,
-    /// Whether the server has hosted sign-in: a key it does not know is a
-    /// guest that signs in through the website, and connecting makes no
-    /// account.
+    /// Whether the server had hosted sign-in, which was removed: always
+    /// false now, kept for released apps that read it.
     pub login: bool,
 }
 

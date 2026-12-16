@@ -179,6 +179,35 @@ async fn a_request_over_http_gets_its_reply() {
 }
 
 #[tokio::test]
+async fn website_sign_in_is_not_available_to_the_owner_or_a_stranger() {
+    use thingy_server::protocol::{ApiError, CompleteLogin, SecretText, StartLogin};
+
+    let h = Harness::new().await;
+    let stranger = Client::new(h.apps.url(), SecretKey::generate()).expect("a client");
+
+    for client in [h.client(), stranger] {
+        let start = StartLogin {
+            device: "Mac".into(),
+        };
+        let complete = CompleteLogin {
+            token: SecretText::new("a.b"),
+        };
+        let errors = [
+            client.call(&start).await.expect_err("no sign-in"),
+            client.call(&complete).await.expect_err("no sign-in"),
+        ];
+
+        for error in errors {
+            let error = error.downcast::<ApiError>().expect("an API error");
+            assert!(
+                matches!(&error, ApiError::BadRequest { message } if message.contains("not available")),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn machine_requests_keep_their_compatibility_replies() {
     use thingy_server::protocol::{
         AddMachineOverSsh, ApiError, CancelWork, CodexLoginState, GetCodexLogin, GetNodeToken,

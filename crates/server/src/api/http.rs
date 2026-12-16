@@ -162,7 +162,8 @@ impl Local {
 async fn server_info(State(service): State<Arc<Service>>) -> Response {
     let info = ServerInfo {
         id: service.server.to_string(),
-        login: service.app.login().is_some(),
+        // Website sign-in was removed; released apps still read the field.
+        login: false,
     };
     msgpack(StatusCode::OK, &info)
 }

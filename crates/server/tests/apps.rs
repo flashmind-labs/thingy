@@ -405,9 +405,10 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
 
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
 
-    // Another key is another user, made on its first connection.
+    // Another key is not the owner's: it reads nothing.
     let stranger = h.client_as(SecretKey::generate()).await;
-    assert!(stranger.call(&ListSessions {}).await.unwrap().is_empty());
+    let refused = stranger.call(&ListSessions {}).await.unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::Unauthorized {}));
     let sessions = c.call(&ListSessions {}).await.unwrap();
     assert_eq!(sessions.len(), 1);
     assert!(sessions[0].updated_at > 0);
@@ -416,7 +417,8 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
     let ids = vec![session.to_string(), Uuid::new_v4().to_string()];
     let existing = ExistingSessions { ids };
     assert_eq!(c.call(&existing).await.unwrap(), [session.to_string()]);
-    assert!(stranger.call(&existing).await.unwrap().is_empty());
+    let refused = stranger.call(&existing).await.unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::Unauthorized {}));
     let alice_id = h.alice_id.clone();
     assert_ne!(alice_id, alice().public().to_string());
     assert!(h.app.user(&alice_id).is_some());
@@ -1711,5 +1713,5 @@ async fn the_removed_agents_answer_as_off_and_empty() {
     };
     assert!(c.call(&ask).await.unwrap().is_empty());
     let error = stranger.call(&ask).await.unwrap_err();
-    assert!(matches!(api_error(error), ApiError::NotFound {}));
+    assert!(matches!(api_error(error), ApiError::Unauthorized {}));
 }

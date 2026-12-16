@@ -69,9 +69,6 @@ fn message(event: CoreEvent) -> Option<Message> {
             (To::Every, "assistant-connected", Value::Bool(moved))
         }
         CoreEvent::AssistantFailed(why) => (To::Every, "assistant-failed", Value::String(why)),
-        CoreEvent::LoginFailed(why) => {
-            (To::Only(&[bar::LABEL]), "login-failed", Value::String(why))
-        }
         CoreEvent::Live(live) => (To::Only(&[bar::LABEL, avatar::LABEL]), "live", json(live)),
         CoreEvent::NoticeCard(card) => (To::Only(&[avatar::LABEL]), "notice-card", json(card)),
         CoreEvent::SessionsChanged(id) => (

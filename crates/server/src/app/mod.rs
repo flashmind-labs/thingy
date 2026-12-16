@@ -34,11 +34,8 @@ pub(crate) use group::group_message;
 use crate::{
     AsyncMutex,
     account::credentials::CredentialKey,
+    account::instance::{Instance, InstanceConfig},
     account::user::{Shared, User},
-    account::{
-        instance::{Instance, InstanceConfig},
-        login::LoginConfig,
-    },
     agent::compaction::{self, Summarizer},
     agent::decision::DecisionTool,
     agent::images::Describer,
@@ -122,10 +119,8 @@ pub struct App {
     pub subagents: crate::agent::subagents::Subagents,
     /// The agents running in chat turns, and their calls waiting for the user.
     agents: agents::Agents,
-    /// Set when the server runs for one owner (see `crate::account::instance`).
-    instance: Option<Instance>,
-    /// Set when keys sign in through a website (see `crate::account::login`).
-    login: Option<LoginConfig>,
+    /// The server's one owner (see `crate::account::instance`).
+    instance: Instance,
     /// Agents that read finished chats over (see `crate::memory::watchers`).
     pub watchers: crate::memory::watchers::Hub,
     /// Seals and opens users' credentials.
@@ -155,10 +150,8 @@ pub struct ServerTools {
     pub mistral: Option<Arc<dyn LlmProvider>>,
     /// ElevenLabs, which speaks voice notes and live lines when set.
     pub speaker: Option<Arc<dyn LlmProvider>>,
-    /// Runs the server for one owner; `None` serves everyone.
-    pub instance: Option<InstanceConfig>,
-    /// Hosted sign-in; `None` lets an unknown key make its own account.
-    pub login: Option<LoginConfig>,
+    /// The server's owner and name; the default lets the first key own it.
+    pub instance: InstanceConfig,
     /// Seals users' credentials; `None` makes a process-lifetime key, for tests.
     pub credential_key: Option<CredentialKey>,
     /// The realtime live engines; none by default.
@@ -197,10 +190,9 @@ pub enum Admission {
     SignedIn(SignedIn),
     /// The key was linked and then removed.
     Revoked,
-    /// A single-user server's key that is not one of its owner's.
+    /// A key of an account that does not own the server.
     NotInvited,
-    /// An unlinked key that may only sign in: with a join code on a single-user server with an
-    /// owner, or also through the website on a hosted one.
+    /// An unlinked key once the server has an owner: it may only join the owner with a code.
     Guest,
 }
 
@@ -224,7 +216,6 @@ impl App {
             mistral,
             speaker,
             instance,
-            login,
             credential_key,
             brains,
             memory_model,
@@ -279,8 +270,7 @@ impl App {
             events: crate::routines::events::Hub::default(),
             subagents,
             agents: agents::Agents::default(),
-            instance: instance.map(Instance::new),
-            login,
+            instance: Instance::new(instance),
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
             memory_model,

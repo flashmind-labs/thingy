@@ -1,4 +1,5 @@
-//! Fixed replies for apps that still send machine, project, research, coding-agent or chat sharing requests to the server.
+//! Fixed replies for apps that still send machine, project, research, coding-agent, chat sharing
+//! or website sign-in requests to the server.
 
 use super::{
     Reply,
@@ -149,6 +150,8 @@ pub(super) fn routes(router: Router) -> Router {
         .call(unshared::<UnshareSession>)
         .call(unshared::<GetShare>)
         .call(unshared::<CopyShare>)
+        .call(no_login::<StartLogin>)
+        .call(no_login::<CompleteLogin>)
         .stream(watch_project)
         .call(add_machine_over_ssh)
         .call(get_node_token)
@@ -180,6 +183,20 @@ async fn gone<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
     Err(ApiError::bad_request(
         "This server runs the assistant only: projects, research and coding agents are not available.",
     ))
+}
+
+/// Refuses website sign-in: every server has one owner, whose devices join with a code.
+async fn no_login<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    asked::<R>();
+    Err(no_website_sign_in())
+}
+
+/// Why website sign-in fails, for signed-in keys and guests alike.
+pub(crate) fn no_website_sign_in() -> ApiError {
+    ApiError::bad_request(
+        "Website sign-in is not available: this server has one owner. Link this device from \
+         the owner's phone or Mac with a code.",
+    )
 }
 
 /// Refuses sharing a chat, opening a shared one and copying it.
