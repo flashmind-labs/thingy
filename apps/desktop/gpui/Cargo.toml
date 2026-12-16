@@ -17,6 +17,9 @@ driver = ["gpui-kit/driver"]
 
 [dependencies]
 anyhow = "1"
+# The login item: a launch agent that starts the app with `--login`.
+auto-launch = "0.6"
+futures = "0.3"
 gpui-kit = "1.0.0"
 indexmap = "2"
 log = "0.4"
@@ -36,6 +39,16 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 gpui-kit = { version = "1.0.0", features = ["test-support"] }
+
+# The menu bar icon, leaving the Dock when the window hides, one copy
+# running, and Sparkle.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSNotification", "NSOperation", "NSString", "NSArray", "NSObject"] }
+tray-icon = { version = "0.25", default-features = false }
 
 [profile.release]
 strip = true

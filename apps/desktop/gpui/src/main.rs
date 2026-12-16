@@ -12,6 +12,7 @@ mod prefs;
 mod preview;
 mod report;
 mod shell;
+mod system;
 mod theme;
 mod ui;
 
@@ -21,7 +22,7 @@ use link::Link;
 use prefs::Prefs;
 use preview::{Preview, Shown};
 use shell::Center;
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 use theme::{Detail, SkinId, Tokens};
 use thingy_desktop_core::state::{self, Saved};
 
@@ -42,15 +43,46 @@ fn main() -> anyhow::Result<()> {
         false => (Some(Link::start()?), Prefs::load(&link::data_dir()?)),
     };
 
-    gpui_kit::application()
-        .with_assets(assets::Assets)
-        .run(move |cx: &mut App| {
-            gpui_kit::init(cx);
-            cx.set_global(prefs);
-            setup(cx, link, showcase);
-        });
+    // `--report` and `--connect` show that view alone.
+    let shown = std::env::args().find_map(|arg| match arg.as_str() {
+        "--report" => Some(Shown::Report),
+        "--connect" => Some(Shown::Connect),
+        _ => None,
+    });
+    let app = gpui_kit::application().with_assets(assets::Assets);
+    // The app lives in the menu bar; the views shown alone are plain windows.
+    let (app, launch) = match link.is_some() && shown.is_none() {
+        true => {
+            let (app, launch) = system::prepare(app);
+            (app, Some(launch))
+        }
+        false => (app, None),
+    };
+
+    app.run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        cx.set_global(prefs);
+        setup(
+            cx,
+            link,
+            Opening {
+                showcase,
+                shown,
+                launch,
+            },
+        );
+    });
 
     Ok(())
+}
+
+/// What the app opens at launch.
+struct Opening {
+    showcase: Showcase,
+    /// A view shown alone, with the assistant.
+    shown: Option<Shown>,
+    /// How the app started, when it runs as itself.
+    launch: Option<system::Launch>,
 }
 
 /// What a window that needs no assistant shows.
@@ -61,7 +93,12 @@ enum Showcase {
     Markdown,
 }
 
-fn setup(cx: &mut App, link: Option<Link>, showcase: Showcase) {
+fn setup(cx: &mut App, link: Option<Link>, opening: Opening) {
+    let Opening {
+        showcase,
+        shown,
+        launch,
+    } = opening;
     let fonts = assets::FONTS
         .iter()
         .map(|font| Cow::Borrowed(*font))
@@ -86,12 +123,12 @@ fn setup(cx: &mut App, link: Option<Link>, showcase: Showcase) {
         "Thingy gallery"
     };
 
-    let bounds = match link {
-        Some(_) => shell::opening(Prefs::global(cx).saved().window, cx),
-        None => WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx)),
-    };
-    let options = WindowOptions {
-        window_bounds: Some(bounds),
+    let linked = link.is_some();
+    let options = move |cx: &mut App| WindowOptions {
+        window_bounds: Some(match linked {
+            true => shell::opening(Prefs::global(cx).saved().window, cx),
+            false => WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx)),
+        }),
         window_min_size: Some(size(px(shell::MIN_SIZE.0), px(shell::MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
@@ -106,34 +143,43 @@ fn setup(cx: &mut App, link: Option<Link>, showcase: Showcase) {
         Some(link) => {
             cx.set_global(link);
             shell::init(cx);
-            // `--report` and `--connect` show that view alone.
-            let shown = std::env::args().find_map(|arg| match arg.as_str() {
-                "--report" => Some(Shown::Report),
-                "--connect" => Some(Shown::Connect),
-                _ => None,
-            });
-            match shown {
-                Some(shown) => gpui_kit::open_window(options, cx, move |window, cx| {
+
+            match (shown, launch) {
+                (Some(shown), _) => gpui_kit::open_window(options(cx), cx, move |window, cx| {
                     cx.new(|cx| Preview::new(shown, window, cx))
                 })
                 .detach_and_log_err(cx),
-                None => gpui_kit::open_window(options, cx, |window, cx| {
+                (None, Some(launch)) => {
+                    // The window opens at launch, or later from the menu bar
+                    // when the app started as a login item.
+                    let open_main: system::OpenMain = Rc::new(move |cx: &mut App| {
+                        let opening = gpui_kit::open_window(options(cx), cx, |window, cx| {
+                            cx.new(|cx| Center::new(window, cx))
+                        });
+                        cx.spawn(async move |_| Ok(opening.await?.0))
+                    });
+                    system::init(cx, launch, open_main);
+                    return;
+                }
+                (None, None) => gpui_kit::open_window(options(cx), cx, |window, cx| {
                     cx.new(|cx| Center::new(window, cx))
                 })
                 .detach_and_log_err(cx),
             }
         }
-        None if showcase == Showcase::OpenUi => gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| openui::OpenUiGallery::new(window, cx))
-        })
-        .detach_and_log_err(cx),
+        None if showcase == Showcase::OpenUi => {
+            gpui_kit::open_window(options(cx), cx, |window, cx| {
+                cx.new(|cx| openui::OpenUiGallery::new(window, cx))
+            })
+            .detach_and_log_err(cx)
+        }
         None if showcase == Showcase::Markdown => {
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options(cx), cx, |window, cx| {
                 cx.new(|cx| markdown::MarkdownGallery::new(window, cx))
             })
             .detach_and_log_err(cx)
         }
-        None => gpui_kit::open_window(options, cx, |window, cx| {
+        None => gpui_kit::open_window(options(cx), cx, |window, cx| {
             cx.new(|cx| Gallery::new(window, cx))
         })
         .detach_and_log_err(cx),
