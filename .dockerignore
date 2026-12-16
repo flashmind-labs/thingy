@@ -3,6 +3,12 @@
 !Cargo.lock
 !crates/
 crates/*/target/
+# The desktop core is a member of the workspace.
+!apps/
+apps/*
+!apps/desktop/
+apps/desktop/*
+!apps/desktop/core/
 !deploy/entrypoint.sh
 !deploy/node-entrypoint.sh
 !deploy/onprem/entrypoint.sh

@@ -4,7 +4,7 @@
 
 use crate::{
     error::{DesktopError, Result, known},
-    thingy::address::{AddressSource, AssistantAddress, Candidates, ServerChoice, chosen_server},
+    thingy::address::{AddressSource, AssistantAddress, ServerChoice},
     thingy::identity::{Identity, secret_key},
     thingy::state::{
         AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame, Zoom,
@@ -22,9 +22,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+use thingy_desktop_core::link::{self, LOCAL_SERVER, SERVER_VARIABLE};
 use thingy_proto::{
     ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
-    ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, Platform, RemoveDevice, SearchChats,
+    ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, RemoveDevice, SearchChats,
     SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     follow::{Follow, OnEvent},
@@ -46,10 +47,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Chats remembered as live ones, for the mic in the chat list.
 const MAX_LIVE_CHATS: usize = 200;
 
-/// The variable that names the server: a URL, or `iroh:<endpoint id>` for
-/// one reached by its iroh endpoint (see `ServerAddress`).
-const SERVER_VARIABLE: &str = "THINGY_SERVER_URL";
-const LOCAL_SERVER: &str = "http://127.0.0.1:47122";
 /// The server on this computer stands in for an address only in a build made
 /// for development, which `just desktop-dev` and the tests run. A released
 /// app with no address asks for one on its connect screen.
@@ -59,17 +56,10 @@ const LOCAL_DEFAULT: Option<&str> = if cfg!(debug_assertions) || cfg!(test) {
     None
 };
 
-/// Where the server answers: `THINGY_SERVER_URL` as the app was started with
-/// it, so a built app is pointed at a server without building it again, else
-/// the address the user saved, else the one built in. None when the app has
-/// none and must ask.
+/// Where the server answers, as `link::server_choice` picks it, with the
+/// local server in a development build.
 fn server_choice(saved: Option<&AssistantAddress>) -> Option<ServerChoice> {
-    chosen_server(Candidates {
-        started_with: env::var(SERVER_VARIABLE).ok(),
-        saved,
-        built_with: option_env!("THINGY_SERVER_URL"),
-        local: LOCAL_DEFAULT,
-    })
+    link::server_choice(saved, LOCAL_DEFAULT)
 }
 
 /// The server in use: its client and the address it was made for.
@@ -803,8 +793,11 @@ impl Thingy {
 
 /// A client of the server at `address`, signing as `identity`.
 fn client_at(address: &str, identity: &Identity) -> Result<Client> {
-    Ok(Client::new(address, secret_key(identity))?
-        .with_app(Platform::Macos {}, env!("CARGO_PKG_VERSION")))
+    Ok(link::client_at(
+        address,
+        identity,
+        env!("CARGO_PKG_VERSION"),
+    )?)
 }
 
 /// Whether the server at a new address answered this app's key, from the

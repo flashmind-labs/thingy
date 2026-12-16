@@ -23,6 +23,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
+use thingy_desktop_core::state::write;
 use thingy_proto::{
     ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, TurnInfo,
     TurnThought, Update, UpdatePage, search::match_snippet,
@@ -434,16 +435,6 @@ impl Changed {
 
 fn chat_file(dir: &Path, id: Uuid) -> PathBuf {
     dir.join("chats").join(format!("{id}.json"))
-}
-
-/// Writes `bytes` to `path` through a temporary file, so a reader never
-/// sees half of it.
-pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let mut partial = path.as_os_str().to_owned();
-    partial.push(".part");
-    fs::write(&partial, bytes)?;
-    fs::rename(&partial, path)?;
-    Ok(())
 }
 
 /// A session's messages as the bar draws them: each turn's text, tool steps

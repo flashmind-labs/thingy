@@ -19,10 +19,10 @@ const ID_LENGTH: usize = 64;
 /// nothing else, so a pasted value cannot name where to dial.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub(crate) struct AssistantAddress(EndpointId);
+pub struct AssistantAddress(EndpointId);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum AddressError {
+pub enum AddressError {
     #[error(
         "That is not an assistant's address. It starts with iroh: and has 64 letters and numbers after it."
     )]
@@ -87,7 +87,7 @@ impl From<AssistantAddress> for String {
 /// Where the address in use came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum AddressSource {
+pub enum AddressSource {
     /// `THINGY_SERVER_URL` as the app was started. Fixed until it quits.
     Started,
     /// Saved by the connect screen or a `thingy://assistant` link.
@@ -100,23 +100,23 @@ pub(crate) enum AddressSource {
 
 /// The address the app talks to: a URL or `iroh:<endpoint id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ServerChoice {
-    pub(crate) address: String,
-    pub(crate) source: AddressSource,
+pub struct ServerChoice {
+    pub address: String,
+    pub source: AddressSource,
 }
 
 /// The addresses the app may have, each None when it has no such one.
 #[derive(Debug, Default)]
-pub(crate) struct Candidates<'a> {
-    pub(crate) started_with: Option<String>,
-    pub(crate) saved: Option<&'a AssistantAddress>,
-    pub(crate) built_with: Option<&'a str>,
-    pub(crate) local: Option<&'a str>,
+pub struct Candidates<'a> {
+    pub started_with: Option<String>,
+    pub saved: Option<&'a AssistantAddress>,
+    pub built_with: Option<&'a str>,
+    pub local: Option<&'a str>,
 }
 
 /// The address started with, unless it is empty, then the saved one, the one
 /// built in and the local one. None when there is none: the app asks for one.
-pub(crate) fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> {
+pub fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> {
     let choice = |address: String, source| ServerChoice { address, source };
     let filled = |address: &&str| !address.trim().is_empty();
 
@@ -143,5 +143,5 @@ pub(crate) fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> 
 }
 
 #[cfg(test)]
-#[path = "../tests/thingy_address.rs"]
+#[path = "tests/address.rs"]
 mod tests;

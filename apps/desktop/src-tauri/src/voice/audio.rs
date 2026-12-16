@@ -3,10 +3,10 @@
 //! one `AVAudioEngine`, which echo cancellation needs, on a thread of its
 //! own since the engine stays where it was made.
 
-use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "macos"))]
 use std::path::Path;
 use std::{collections::BTreeSet, time::Duration};
+pub use thingy_desktop_core::state::DeviceUid;
 #[cfg(not(target_os = "macos"))]
 use tokio::sync::{mpsc::Sender, oneshot::Receiver};
 
@@ -18,23 +18,6 @@ pub const ENVELOPE_STEP: Duration = Duration::from_millis(50);
 
 /// How long Bluetooth headphones get to finish switching modes.
 const DEVICE_SETTLE: Duration = Duration::from_millis(500);
-
-/// An audio device as Core Audio names it, the same across launches.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct DeviceUid(String);
-
-impl From<String> for DeviceUid {
-    fn from(uid: String) -> Self {
-        Self(uid)
-    }
-}
-
-impl std::fmt::Display for DeviceUid {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// The default input device, as far as Core Audio says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

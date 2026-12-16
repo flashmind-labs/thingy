@@ -1,7 +1,6 @@
 //! The connection to the Thingy server (`Thingy`), the runs it streams, signing in,
 //! linking to a phone, this Mac's key and saved state, and the local copy of chats.
 
-pub(crate) mod address;
 pub(crate) mod assistant;
 mod client;
 pub(crate) mod devices;
@@ -10,7 +9,6 @@ mod link;
 pub(crate) mod login;
 mod run;
 pub(crate) mod signout;
-pub(crate) mod state;
 pub(crate) mod sync;
 
 pub use crate::chat::history::Turn;
@@ -20,6 +18,7 @@ pub use run::{
     Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, RunNews, Sent, chat_id,
     image_uris, session_uuid,
 };
+pub(crate) use thingy_desktop_core::{address, state};
 
 use std::{sync::Arc, time::SystemTime};
 use tauri::State;

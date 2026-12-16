@@ -6438,6 +6438,7 @@ dependencies = [
  "tauri-plugin-sparkle-updater",
  "tauri-plugin-updater",
  "tempfile",
+ "thingy-desktop-core",
  "thingy-live",
  "thingy-proto",
  "thingy-report",
@@ -6449,6 +6450,23 @@ dependencies = [
  "uuid",
  "webview2-com",
  "which",
+]
+
+[[package]]
+name = "thingy-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "iroh",
+ "log",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thingy-proto",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
 ]
 
 [[package]]

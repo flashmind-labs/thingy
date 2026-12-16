@@ -26,6 +26,7 @@ open = "5"
 which = "8"
 ammonia = "4"
 base64 = "0.23"
+thingy-desktop-core = { path = "../core" }
 thingy-live = { path = "../../../crates/live" }
 # Only for the device kind a problem report names.
 chrono = { version = "0.4", default-features = false, features = ["std"] }

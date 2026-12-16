@@ -1,0 +1,19 @@
+[package]
+name = "thingy-desktop-core"
+version = "0.1.0"
+edition = "2024"
+description = "Thingy desktop's core, free of any UI toolkit: the device key, saved state and the way to the server"
+publish = false
+
+[dependencies]
+anyhow = "1"
+dirs = "7"
+iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
+log = "0.4"
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thingy-proto = { path = "../../../crates/proto", features = ["client"] }
+thiserror = "2"
+url = "2"
+uuid = { version = "1", features = ["serde"] }

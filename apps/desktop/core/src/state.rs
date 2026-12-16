@@ -1,9 +1,12 @@
 //! What the app remembers between launches, in `state.json`.
 
-use crate::thingy::{address::AssistantAddress, sync};
-use crate::voice::audio::DeviceUid;
+use crate::address::AssistantAddress;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{collections::BTreeSet, fs, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
 use thingy_proto::LiveEngine;
 use uuid::Uuid;
 
@@ -260,13 +263,40 @@ impl StateFile {
     pub fn save(&self, saved: &Saved) {
         let result = serde_json::to_vec_pretty(saved)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| sync::write(&self.0, &bytes));
+            .and_then(|bytes| write(&self.0, &bytes));
         if let Err(e) = result {
             log::warn!("saving {}: {e:#}", self.0.display());
         }
     }
 }
 
+/// An audio device as Core Audio names it, the same across launches.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceUid(String);
+
+impl From<String> for DeviceUid {
+    fn from(uid: String) -> Self {
+        Self(uid)
+    }
+}
+
+impl std::fmt::Display for DeviceUid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Writes `bytes` to `path` through a temporary file, so a reader never
+/// sees half of it.
+pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".part");
+    fs::write(&partial, bytes)?;
+    fs::rename(&partial, path)?;
+    Ok(())
+}
+
 #[cfg(test)]
-#[path = "../tests/thingy_state.rs"]
+#[path = "tests/state.rs"]
 mod tests;

@@ -4905,6 +4905,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "thingy-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "iroh",
+ "log",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thingy-proto",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "thingy-live"
 version = "0.1.0"
 dependencies = [
