@@ -12,7 +12,7 @@ test("connecting to a server comes first, and Run on this Mac takes a key and st
   await openDesktop(page, { status: fresh, assistant: { address: null, source: null, key: KEY }, local_server: local("remote", { state: "stopped" }) }, "simple");
   const connect = page.getByRole("dialog", { name: "Set up your assistant" });
   await expect(connect.getByRole("button", { name: "Connect to my server" })).toHaveAttribute("aria-pressed", "true");
-  await expect(connect.getByRole("button", { name: "Create my assistant" })).toBeVisible();
+  await expect(connect.locator("#connectHow")).toBeVisible();
 
   await connect.getByRole("button", { name: "Run on this Mac" }).click();
   await expect(connect.getByText("only while this Mac is awake")).toBeVisible();

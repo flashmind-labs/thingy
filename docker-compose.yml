@@ -1,9 +1,9 @@
-# thingy-server and Postgres on one Docker host. Copy config.example.toml to
-# deploy/config.toml, leave out database_url (DATABASE_URL below sets it), set
-# secret_key = "/data/iroh-key" and http_listen = "0.0.0.0:47122", uncomment
-# [instance], then:
+# Your own Thingy server: thingy-server and Postgres with pgvector. Copy
+# config.example.toml to config.toml, set the model and provider_key, remove
+# database_url (DATABASE_URL below sets it), then:
 #
-#   POSTGRES_PASSWORD=... docker compose -f deploy/compose.yaml up -d
+#   docker compose up -d
+#   docker compose exec server thingy-server link /etc/thingy/config.toml
 #
 # See "Run your own server" in README.md.
 name: thingy
@@ -13,7 +13,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: thingy
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      # Postgres is reachable only from the server on this compose network.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-thingy}
       POSTGRES_DB: thingy
     volumes:
       - postgres:/var/lib/postgresql/data
@@ -27,18 +28,22 @@ services:
     # Built from this repository unless THINGY_SERVER_IMAGE names one you pull.
     image: ${THINGY_SERVER_IMAGE:-thingy-server:local}
     build:
-      context: ..
+      context: .
     restart: unless-stopped
     command: ["/etc/thingy/config.toml"]
     environment:
-      DATABASE_URL: postgres://thingy:${POSTGRES_PASSWORD}@postgres:5432/thingy
+      DATABASE_URL: postgres://thingy:${POSTGRES_PASSWORD:-thingy}@postgres:5432/thingy
+      # The server's key, kept in the data volume so its address stays the same.
+      THINGY_SECRET_KEY: /data/iroh-key
+      # One owner: the first app that connects with the address owns the server.
+      THINGY_INSTANCE: "true"
     depends_on:
       postgres:
         condition: service_healthy
-    ports:
-      # Apps over HTTP, on loopback only. A tunnel or a reverse proxy with
-      # TLS in front of it is up to you.
-      - "127.0.0.1:47122:47122"
+    # Apps reach the server over iroh, so nothing has to be published. To serve
+    # HTTP as well, set http_listen = "0.0.0.0:47122" in config.toml and add:
+    # ports:
+    #   - "127.0.0.1:47122:47122"
     volumes:
       - ./config.toml:/etc/thingy/config.toml:ro
       # The iroh key, logs and whatever else the server keeps.

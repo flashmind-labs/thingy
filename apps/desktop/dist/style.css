@@ -1834,7 +1834,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
-.dconnect p.dconnect-note { font-size: 14px; line-height: 20px; color: var(--fg) }
 .dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer; transition: transform .3s var(--glide), filter .3s var(--glide) }
 .dconnect-create:hover { filter: brightness(1.08) } .dconnect-create:active { transform: scale(.98) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }

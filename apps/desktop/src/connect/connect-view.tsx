@@ -31,16 +31,12 @@ interface ConnectProps {
 }
 
 export function ConnectView({ linkError, back, connected }: ConnectProps) {
-  const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false), [opened, setOpened] = useState(false);
+  const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false);
   const [local] = useLocalServer(), [way, setWay] = useState<Way>("server");
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => { setError(linkError); }, [linkError]);
 
-  const create = () => {
-    setError("");
-    invoke("create_assistant").then(() => { if (active.current) setOpened(true); }, e => { if (active.current) setError(String(e)); });
-  };
   const connect = (event: FormEvent) => {
     event.preventDefault();
     const read = readAddress(text);
@@ -63,12 +59,10 @@ export function ConnectView({ linkError, back, connected }: ConnectProps) {
         <button type="button" className="dbtn" id="wayThisMac" aria-pressed={way === "this-mac"} onClick={() => setWay("this-mac")}>Run on this Mac</button>
       </div>}
       {way === "this-mac" && local ? <LocalStart local={local} connected={connected} /> : <>
-        <p>Create your assistant in the browser. It takes a minute, and you only do it once.</p>
-        <button type="button" className="dbtn pri dconnect-create" id="createAssistant" autoFocus onClick={create}>Create my assistant</button>
-        {opened && <p className="dconnect-note" id="connectOpened">Your browser is open. When your assistant is ready it shows its address: paste it below.</p>}
+        <p id="connectHow">Your assistant runs on a server of your own. Start one with Docker, then run <code>thingy-server link</code> on it to see its address.</p>
         <form className="dconnect-paste" onSubmit={connect}>
           <label className={error ? "dfield err" : "dfield"}>Paste your assistant's address
-            <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
+            <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" autoFocus value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
           </label>
           <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
         </form>

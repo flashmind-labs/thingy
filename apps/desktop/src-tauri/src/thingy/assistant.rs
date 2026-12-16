@@ -1,8 +1,7 @@
 //! Connecting this app to its assistant: the connect screen's commands and
-//! the `thingy://assistant` link the website hands back.
+//! the `thingy://assistant` link.
 
 use crate::{
-    bar::app::open_url,
     center::{self, view_cache::ViewCache},
     error::{DesktopError, Result},
     palette::PaletteCache,
@@ -13,19 +12,14 @@ use crate::{
     tray,
 };
 use serde::Serialize;
-use std::{env, sync::Arc};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use thingy_desktop_core::{
     events::{CoreEvent, Events},
     local::LocalServer,
 };
-use url::Url;
 
-/// The website that makes a person's assistant and shows its address.
-const SITE_URL: &str = "https://thingy.flashmind.com";
-/// Names another website, for testing.
-const SITE_VARIABLE: &str = "THINGY_SITE_URL";
-/// What starts the link the website hands back.
+/// What starts an assistant's link.
 pub(crate) const LINK: &str = "thingy://assistant";
 
 /// What the connect screen and Settings show of the assistant.
@@ -49,23 +43,6 @@ pub fn assistant(thingy: Service<'_>) -> AssistantView {
         address: choice.map(|choice| choice.address),
         key: thingy.id().to_string(),
     }
-}
-
-/// Opens the website in the browser, where the person creates an assistant
-/// and gets its address.
-#[tauri::command]
-pub fn create_assistant() -> Result<()> {
-    let site = env::var(SITE_VARIABLE)
-        .ok()
-        .filter(|site| !site.trim().is_empty());
-    let url = site_url(site.as_deref().unwrap_or(SITE_URL))?;
-    open_url(Into::<String>::into(url))
-}
-
-/// The website's page, checked to be a URL.
-fn site_url(site: &str) -> Result<Url> {
-    Url::parse(site.trim())
-        .map_err(|e| DesktopError::BadRequest(format!("{SITE_VARIABLE} is not a URL: {e}")))
 }
 
 /// Connects to the assistant at a pasted address, a bare endpoint id or a

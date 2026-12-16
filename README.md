@@ -15,7 +15,8 @@ crates/report/          Problem reports: redaction, the zip and sending it
 crates/projects/        Saved git credentials and repository names, for the server
 apps/desktop/           Tauri app: the macOS, Windows and Linux tray app
 apps/diagrams/          The Mermaid renderer the chat bundles
-deploy/                 Compose file, container entrypoint and the links worker
+deploy/                 Container entrypoint and the links worker
+docker-compose.yml      Your own server and its Postgres
 scripts/                Build and release helpers
 ```
 
@@ -87,43 +88,25 @@ link and saves it. Only a development build falls back to the local server.
 ## Run your own server
 
 Thingy has one user per server, and the server runs anywhere Docker does.
-`deploy/compose.yaml` runs thingy-server and Postgres with pgvector.
+`docker-compose.yml` runs thingy-server and Postgres with pgvector.
 
-1. `cp config.example.toml deploy/config.toml` and edit it:
-   - set `model` and `provider_key`;
-   - remove `database_url` (compose passes `DATABASE_URL`);
-   - set `secret_key = "/data/iroh-key"` and `http_listen = "0.0.0.0:47122"`;
-   - uncomment `[instance]`, so the server has one owner.
-2. Start it:
+1. `cp config.example.toml config.toml`, then in `config.toml` set
+   `provider_key` and `model`, and remove the `database_url` line (compose
+   sets the database).
+2. `docker compose up -d` (the first run builds the image).
+3. `docker compose exec server thingy-server link /etc/thingy/config.toml`
+   prints `Server: <endpoint id>`. Paste `iroh:<endpoint id>` into Thingy's
+   connect screen.
 
-   ```sh
-   POSTGRES_PASSWORD=<something long> docker compose -f deploy/compose.yaml up -d
-   ```
+The first app that connects owns the server and every other key is refused,
+so keep the address to yourself. The server's key, and so its address, live
+in the `data` volume.
 
-3. Get the address:
-
-   ```sh
-   docker compose -f deploy/compose.yaml run --rm --no-deps server link /etc/thingy/config.toml
-   ```
-
-   It prints `Server: <endpoint id>`. Paste `iroh:<endpoint id>` into
-   Thingy's connect screen. The first app that connects owns the server, so
-   keep the address to yourself.
-
-The image is built from this checkout; set `THINGY_SERVER_IMAGE` to use one
-you built or pulled elsewhere. The iroh key and logs live in the `data`
-volume.
-
-Ports:
-
-- HTTP for the apps on `http_listen`, default `127.0.0.1:47122`. Compose
-  publishes it on the host's loopback only. How it reaches the internet (a
-  tunnel, or a reverse proxy with TLS) is your choice.
-- iroh for the apps on a UDP port, a free one unless `port` names it. Apps
-  find the server by the endpoint id of `secret_key` and connect through
-  iroh's relays when no direct path opens, so nothing has to be published.
-  Publishing the UDP port lets more connections go direct. `iroh = false`
-  turns it off.
+The apps reach the server over iroh, through iroh's relays when no direct
+path opens, so no port has to be published. Publishing iroh's UDP port
+(`port` in `config.toml`) lets more connections go direct. To serve HTTP as
+well, see the comment in `docker-compose.yml`. Set `THINGY_SERVER_IMAGE` to
+run an image you built or pulled elsewhere.
 
 ## Wire protocol
 
