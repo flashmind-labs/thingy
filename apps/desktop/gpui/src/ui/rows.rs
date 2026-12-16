@@ -19,9 +19,15 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         LabelCase::AsWritten => text,
     };
 
+    // The simple layout sets 16px; the full one leaves CSS's `normal`.
+    let line = match t.detail {
+        Detail::Simple => px(16.),
+        Detail::Full => t.label_size * 1.2,
+    };
+
     div()
         .text_size(t.label_size)
-        .line_height(px(16.))
+        .line_height(line)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.dim)
         .child(text)
@@ -198,7 +204,7 @@ impl SideRow {
             .py(px(5.))
             .rounded(t.radius_sm)
             .text_size(px(13.))
-            .line_height(px(16.))
+            .line_height(px(15.))
             .text_color(t.fg.opacity(0.86))
             .whitespace_nowrap()
             .map(|row| match self.current {
@@ -234,6 +240,7 @@ pub fn kbd(keys: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .border_color(t.border)
         .bg(t.elev)
         .text_size(px(10.5))
+        .line_height(px(13.))
         .text_color(t.muted)
         .child(keys.into())
 }

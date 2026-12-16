@@ -612,6 +612,7 @@ impl Sidebar {
             .rounded(t.radius_sm)
             .whitespace_nowrap()
             .cursor_pointer()
+            .when(folded && full, |row| row.p(px(8.)).min_h(px(32.)))
             .map(|row| match (full, current) {
                 (true, true) => row.bg(t.accent.opacity(0.26)).text_color(fg),
                 (true, false) => row.text_color(fg.opacity(0.86)).hover(move |s| s.bg(hover)),
@@ -641,7 +642,7 @@ impl Sidebar {
                 true => open
                     .py(px(5.))
                     .text_size(px(13.))
-                    .line_height(px(16.))
+                    .line_height(px(15.))
                     .group_hover(group.clone(), |s| s.pr(px(30.))),
                 false => open
                     .min_h(px(28.))
@@ -651,6 +652,9 @@ impl Sidebar {
                     .group_hover(group.clone(), |s| s.pr(px(32.))),
             })
             .when(folded, |open| open.justify_center())
+            // `.side-collapsed .cc-si .open` drops the full layout's padding
+            // for the row's own.
+            .when(folded && full, |open| open.p(px(0.)))
             .child(icon(Icon::Chat, if full { 14. } else { 16. }, muted))
             .when(!folded, |open| {
                 open.child(
