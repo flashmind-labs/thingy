@@ -11,7 +11,6 @@ apps/diagrams/*
 !apps/diagrams/assets/
 apps/desktop/node_modules/
 apps/desktop/src-tauri/target/
-apps/desktop/gpui/target/
 
 !scripts/
 scripts/*
