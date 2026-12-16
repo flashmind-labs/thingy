@@ -2,10 +2,12 @@
 //! into its own updates.
 
 use crate::{
+    chat::alerts::AlertView,
     state::LinkState,
     voice::{LiveEvent, NoticeCard},
 };
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 /// How many events a slow listener may fall behind before it misses some.
 const BACKLOG: usize = 256;
@@ -28,6 +30,17 @@ pub enum CoreEvent {
     Live(Box<LiveEvent>),
     /// The orb's card for a new notice came up, or went (None).
     NoticeCard(Option<NoticeCard>),
+    /// A session changed in the local copy of the chats; None when the
+    /// lists as a whole changed, as when an alert became a chat.
+    SessionsChanged(Option<Uuid>),
+    /// A group chat changed in the local copy.
+    GroupChanged(Uuid),
+    /// The assistant's alerts, read again; None when there are none to
+    /// have.
+    Alerts(Option<Vec<AlertView>>),
+    /// The copy of the chats caught up and some session changed, for what
+    /// lists the chats outside the windows, such as the tray's Recent.
+    ChatsSynced,
 }
 
 /// The bus. Clones send on the same one.

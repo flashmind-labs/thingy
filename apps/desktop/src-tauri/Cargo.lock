@@ -6452,7 +6452,9 @@ dependencies = [
 name = "thingy-desktop-core"
 version = "0.1.0"
 dependencies = [
+ "ammonia",
  "anyhow",
+ "base64 0.23.1",
  "block2",
  "dirs 7.0.0",
  "dispatch2",
@@ -6470,8 +6472,12 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-screen-capture-kit",
+ "pulldown-cmark",
+ "pulldown-latex",
+ "qrcode",
  "secrecy",
  "serde",
+ "serde_bytes",
  "serde_json",
  "strum",
  "thingy-live",

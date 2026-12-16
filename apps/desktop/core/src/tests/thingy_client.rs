@@ -1,5 +1,5 @@
 use super::*;
-use crate::thingy::identity::load_or_create;
+use crate::{identity::load_or_create, link::LOCAL_SERVER};
 use std::future::pending;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
@@ -12,8 +12,15 @@ async fn without_server(dir: &TempDir) -> Arc<Thingy> {
 async fn app(dir: &TempDir, server: bool) -> Arc<Thingy> {
     let identity = load_or_create(&dir.path().join("identity.key")).expect("a key is made");
     let file = StateFile::new(dir.path().join("state.json"));
-    let (thingy, _notices) =
-        Thingy::start(identity, server, file, Chats::load(dir.path().join("sync")));
+    let (thingy, _notices) = Thingy::start(Setup {
+        identity,
+        server,
+        file,
+        chats: Chats::load(dir.path().join("sync")),
+        events: Events::new(),
+        local: Some(LOCAL_SERVER),
+        version: "0.1.0",
+    });
     thingy
 }
 
@@ -185,7 +192,8 @@ async fn a_connected_assistant_is_used_at_once_and_saved_for_the_next_launch() {
         .parse::<AssistantAddress>()
         .expect("an address");
     // The client dials on its first call, and none is made here.
-    let client = Arc::new(client_at(&address.to_string(), &thingy.identity).expect("a client"));
+    let client =
+        Arc::new(client_at(&address.to_string(), &thingy.identity, "0.1.0").expect("a client"));
 
     assert!(!thingy.use_assistant(client.clone(), address.clone()));
     let choice = thingy.address().expect("it has a server now");
@@ -198,7 +206,8 @@ async fn a_connected_assistant_is_used_at_once_and_saved_for_the_next_launch() {
     let other = format!("iroh:{}", SecretKey::generate().public())
         .parse::<AssistantAddress>()
         .expect("an address");
-    let client = Arc::new(client_at(&other.to_string(), &thingy.identity).expect("a client"));
+    let client =
+        Arc::new(client_at(&other.to_string(), &thingy.identity, "0.1.0").expect("a client"));
     assert!(thingy.use_assistant(client, other.clone()));
 
     let saved = StateFile::new(dir.path().join("state.json")).load();
@@ -239,9 +248,10 @@ fn a_saved_address_is_used_unless_the_app_was_started_with_one() {
     let saved = "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
         .parse::<AssistantAddress>()
         .expect("an address");
-    let choice = server_choice(Some(&saved)).expect("an address is chosen");
+    let choice =
+        link::server_choice(Some(&saved), Some(LOCAL_SERVER)).expect("an address is chosen");
 
-    match env::var(SERVER_VARIABLE)
+    match std::env::var(SERVER_VARIABLE)
         .ok()
         .filter(|a| !a.trim().is_empty())
     {

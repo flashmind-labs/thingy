@@ -3,7 +3,8 @@
 
 use crate::{
     error::{DesktopError, Result},
-    thingy::{Thingy, identity::secret_key},
+    identity::secret_key,
+    thingy::Thingy,
 };
 use qrcode::{QrCode, render::svg::Color};
 use serde::Serialize;

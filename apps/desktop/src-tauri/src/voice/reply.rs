@@ -7,7 +7,7 @@ use super::{
     news::{self, Heard},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{Failure, RunNews, Sent};
+use crate::thingy::{Failure, RunNews, Sent, to_bar};
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -159,7 +159,7 @@ impl Voice {
                 me.wait_free(chat).await;
             }
 
-            let answer = thingy.post_heard(chat, sent, quiet, Some(&teller)).await;
+            let answer = thingy.post(chat, sent, to_bar(quiet, Some(&teller))).await;
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");
                 teller.tell(RunNews::Failed(Failure::Lost(e.to_string())));

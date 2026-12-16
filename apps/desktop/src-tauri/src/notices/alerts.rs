@@ -4,79 +4,17 @@
 //! center's header lists them.
 
 use super::route;
-use crate::{
-    error::{Result, known},
-    thingy::{Service, Thingy, epoch_ms, state::LinkState},
-    voice::Voice,
-};
-use serde::Serialize;
-use std::{collections::HashSet, sync::Arc};
+use crate::{error::Result, thingy::Service, thingy::Thingy, voice::Voice};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use thingy_proto::{Alert, DismissAlerts, ListAlerts, Notice, ReadAlerts};
+use thingy_proto::{DismissAlerts, Notice, ReadAlerts};
 use uuid::Uuid;
 
-/// One alert as the bell shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AlertView {
-    session_id: Uuid,
-    title: String,
-    source: String,
-    text: String,
-    read: bool,
-    /// Milliseconds since the Unix epoch.
-    at: u64,
-}
-
-impl From<Alert> for AlertView {
-    fn from(alert: Alert) -> Self {
-        Self {
-            session_id: alert.session_id,
-            title: alert.title,
-            source: alert.source,
-            text: alert.text,
-            read: alert.read,
-            at: epoch_ms(alert.at),
-        }
-    }
-}
-
-/// The alerts, and the lists leave their chats out. `None` when there is
-/// nothing to ask: no server, an app not linked to one, or a server from
-/// before alerts, whose assistant notices are chats as they always were.
-///
-/// An error, such as no connection, leaves what the lists hide as it was, so
-/// alerts do not turn into chats while the server is out of reach.
-pub(crate) async fn fetch(app: &AppHandle, thingy: &Thingy) -> Result<Option<Vec<AlertView>>> {
-    let listed = if thingy.link_state() == LinkState::Linked {
-        known(thingy.call(ListAlerts {}).await)?
-    } else {
-        None
-    };
-    let hidden: HashSet<Uuid> = listed
-        .iter()
-        .flatten()
-        .map(|alert| alert.session_id)
-        .collect();
-    if thingy.chats().hide_alerts(hidden) {
-        // The chat lists redraw without them, or with the one just answered.
-        let _ = app.emit("sessions-changed", "");
-    }
-
-    Ok(listed.map(|alerts| alerts.into_iter().map(AlertView::from).collect()))
-}
+pub use thingy_desktop_core::chat::alerts::AlertView;
 
 /// Reads the alerts again and tells every window.
 pub(crate) async fn refresh(app: &AppHandle) {
-    let thingy = app.state::<Arc<Thingy>>().inner().clone();
-
-    match fetch(app, &thingy).await {
-        Ok(alerts) => {
-            if let Err(e) = app.emit("alerts", alerts) {
-                log::warn!("telling the windows about the alerts: {e}");
-            }
-        }
-        Err(e) => log::info!("reading the alerts: {e}"),
-    }
+    app.state::<Arc<Thingy>>().refresh_alerts().await;
 }
 
 /// A chat notice that may be an alert. An alert shows as a macOS
@@ -88,7 +26,7 @@ pub(super) async fn arrived(
     voice: Arc<Voice>,
     notice: Notice,
 ) {
-    let alerts = match fetch(&app, &thingy).await {
+    let alerts = match thingy.alerts().await {
         Ok(alerts) => alerts,
         Err(e) => {
             log::info!("reading the alerts: {e}");
@@ -112,8 +50,8 @@ pub(super) async fn arrived(
 
 /// The alerts, newest first, or `None` when there are none to have.
 #[tauri::command]
-pub async fn alerts_list(app: AppHandle, thingy: Service<'_>) -> Result<Option<Vec<AlertView>>> {
-    fetch(&app, &thingy).await
+pub async fn alerts_list(thingy: Service<'_>) -> Result<Option<Vec<AlertView>>> {
+    thingy.alerts().await
 }
 
 /// Marks alerts read, by `AlertView::session_id`.

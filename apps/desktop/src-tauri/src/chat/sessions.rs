@@ -3,8 +3,9 @@
 
 use crate::{
     center::{self, Chat, Shown},
+    chat::markdown,
     error::{DesktopError, Result, unknown_op},
-    thingy::{BarEvent, DataImage, FileUpload, Sent, Service, Turn, chat_id},
+    thingy::{BarEvent, DataImage, FileUpload, Sent, Service, Turn, chat_id, to_bar},
 };
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
@@ -39,7 +40,9 @@ pub async fn send_prompt(
         &thingy,
         Chat::Session(Some(session_id.to_string())),
     );
-    thingy.post(session_id, sent, on_event).await?;
+    thingy
+        .post(session_id, sent, to_bar(on_event, None))
+        .await?;
     Ok(session_id.to_string())
 }
 
@@ -54,7 +57,14 @@ pub async fn rerun_prompt(
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Chat::Session(Some(session.clone())));
-    thingy.rerun(session, index, on_event).await
+    thingy.rerun(session, index, to_bar(on_event, None)).await
+}
+
+/// A prompt the bar has just sent as cleaned HTML, drawn as a reply is but
+/// keeping its line breaks.
+#[tauri::command]
+pub fn prompt_markup(text: String) -> String {
+    markdown::prompt_html(&text)
 }
 
 #[tauri::command]
@@ -79,7 +89,7 @@ pub async fn follow_run(
     run_id: String,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
-    thingy.follow_run(run_id, on_event).await
+    thingy.follow_run(run_id, to_bar(on_event, None)).await
 }
 
 #[tauri::command]

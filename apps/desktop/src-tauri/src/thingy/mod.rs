@@ -1,27 +1,25 @@
-//! The connection to the Thingy server (`Thingy`), the runs it streams, signing in,
-//! linking to a phone, this Mac's key and saved state, and the local copy of chats.
+//! The connection to the Thingy server, as the Tauri app uses the core's
+//! `Thingy`: signing in, linking to a phone and this Mac's key, and what a
+//! run tells the bar and live mode.
 
 pub(crate) mod assistant;
-mod client;
 pub(crate) mod devices;
 pub(crate) mod identity;
-mod link;
 pub(crate) mod login;
 mod run;
 pub(crate) mod signout;
-pub(crate) mod sync;
 
 pub use crate::chat::history::Turn;
-pub use client::{Notices, Thingy};
-pub use link::{LinkView, qr_svg};
-pub use run::{
-    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, RunNews, Sent, chat_id,
-    image_uris, session_uuid,
+pub use run::{RunNews, to_bar};
+pub use thingy_desktop_core::thingy::{
+    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, LinkView, Notices, Sent,
+    Thingy, chat_id, epoch_ms, image_uris, qr_svg, session_uuid,
 };
 pub(crate) use thingy_desktop_core::{address, state};
 
-use std::{sync::Arc, time::SystemTime};
+use std::sync::Arc;
 use tauri::State;
+use thingy_desktop_core::link::LOCAL_SERVER;
 
 /// Whether the desktop talks to a Thingy server at all. Off, no connection is made and no server
 /// is chosen, whatever the saved state or the build says, and the window hides what the server
@@ -29,13 +27,14 @@ use tauri::State;
 /// brings the account back. This is the one place that decides it.
 pub(crate) const SERVER_ENABLED: bool = true;
 
+/// The server on this computer stands in for an address only in a build made
+/// for development, which `just desktop-dev` and the tests run. A released
+/// app with no address asks for one on its connect screen.
+pub(crate) const LOCAL_DEFAULT: Option<&str> = if cfg!(debug_assertions) || cfg!(test) {
+    Some(LOCAL_SERVER)
+} else {
+    None
+};
+
 /// The connection, as a command takes it.
 pub type Service<'a> = State<'a, Arc<Thingy>>;
-
-/// `at` in milliseconds since the Unix epoch, as the bar's page reads times.
-/// A time before the epoch reads as the epoch.
-pub fn epoch_ms(at: SystemTime) -> u64 {
-    at.duration_since(SystemTime::UNIX_EPOCH)
-        .map(|since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
-}

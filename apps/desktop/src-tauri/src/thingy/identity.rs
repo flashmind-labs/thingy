@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use std::{fs, path::PathBuf};
 use tauri::{AppHandle, Manager};
-pub use thingy_desktop_core::identity::{Identity, computer_name, load_or_create, secret_key};
+pub use thingy_desktop_core::identity::{computer_name, load_or_create};
 
 /// Thingy's folder under Application Support, made on first use.
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf> {

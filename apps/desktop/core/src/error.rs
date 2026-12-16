@@ -3,6 +3,11 @@
 use serde::{Serialize, Serializer};
 use thingy_proto::ApiError;
 
+pub type Result<T, E = DesktopError> = std::result::Result<T, E>;
+
+/// What an old server answers a request it does not know.
+const UNKNOWN_OP: &str = "unknown op";
+
 /// An error a command hands the bar, which shows its text.
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopError {
@@ -33,5 +38,19 @@ impl From<anyhow::Error> for DesktopError {
 impl Serialize for DesktopError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_string())
+    }
+}
+
+/// The server did not know the request.
+pub fn unknown_op(e: &DesktopError) -> bool {
+    matches!(e, DesktopError::Api(ApiError::BadRequest { message }) if message.starts_with(UNKNOWN_OP))
+}
+
+/// `None` from a server too old to know the request.
+pub fn known<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
     }
 }

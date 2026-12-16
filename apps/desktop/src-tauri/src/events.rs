@@ -1,9 +1,9 @@
 //! Passes the core's events on to the webviews, under the names and with
 //! the payloads they listen for.
 
-use crate::{bar, voice::avatar};
+use crate::{bar, palette::PaletteCache, voice::avatar};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use thingy_desktop_core::events::CoreEvent;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -33,7 +33,10 @@ pub(crate) async fn bridge(app: AppHandle, mut events: Receiver<CoreEvent>) {
             }
             Err(RecvError::Closed) => return,
         };
-        let message = message(event);
+        let Some(message) = message(event) else {
+            chats_synced(&app);
+            continue;
+        };
         // Only the open webviews listen; there is nothing to do if none does.
         match message.to {
             To::Every => {
@@ -48,7 +51,16 @@ pub(crate) async fn bridge(app: AppHandle, mut events: Receiver<CoreEvent>) {
     }
 }
 
-fn message(event: CoreEvent) -> Message {
+/// The chats changed: the palette reads them again, and so does the tray's
+/// Recent.
+fn chats_synced(app: &AppHandle) {
+    app.state::<PaletteCache>().chats_changed();
+    tauri::async_runtime::spawn(crate::tray::refresh_recent(app.clone()));
+}
+
+/// What the webviews hear of `event`; None for `ChatsSynced`, which only
+/// the app itself acts on.
+fn message(event: CoreEvent) -> Option<Message> {
     let (to, name, payload) = match event {
         CoreEvent::LinkState(state) => (To::Every, "link-state", json(state)),
         CoreEvent::SignedOut(out) => (To::Every, "signed-out", Value::Bool(out)),
@@ -61,9 +73,17 @@ fn message(event: CoreEvent) -> Message {
         }
         CoreEvent::Live(live) => (To::Only(&[bar::LABEL, avatar::LABEL]), "live", json(live)),
         CoreEvent::NoticeCard(card) => (To::Only(&[avatar::LABEL]), "notice-card", json(card)),
+        CoreEvent::SessionsChanged(id) => (
+            To::Every,
+            "sessions-changed",
+            Value::String(id.map(|id| id.to_string()).unwrap_or_default()),
+        ),
+        CoreEvent::GroupChanged(id) => (To::Every, "group-changed", Value::String(id.to_string())),
+        CoreEvent::Alerts(alerts) => (To::Every, "alerts", json(alerts)),
+        CoreEvent::ChatsSynced => return None,
     };
 
-    Message { to, name, payload }
+    Some(Message { to, name, payload })
 }
 
 /// A payload as Tauri would have sent it.

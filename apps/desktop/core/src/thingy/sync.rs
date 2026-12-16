@@ -8,9 +8,8 @@ use crate::{
     chat::history::{self, ReplyStep, Turn},
     chat::markdown,
     error::Result,
-    notices::alerts,
-    palette::PaletteCache,
-    thingy::state::LinkState,
+    events::CoreEvent,
+    state::{LinkState, write},
     thingy::{Field, Thingy},
 };
 use serde::{Deserialize, Serialize};
@@ -22,8 +21,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager};
-use thingy_desktop_core::state::write;
 use thingy_proto::{
     ChatInfo, ChatKind, ChatMessage, GetUpdates, MessageBody, Session, SessionMatch, TurnInfo,
     TurnThought, Update, UpdatePage, search::match_snippet,
@@ -621,8 +618,8 @@ fn group_message(message: &ChatMessage) -> Option<MessageView> {
 }
 
 /// Keeps the copy current for the app's life: catches up whenever the
-/// server says its log moved, and tells the bar which chats changed.
-pub async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
+/// server says its log moved, and tells the windows which chats changed.
+pub async fn follow(thingy: Arc<Thingy>) {
     let mut wait = FIRST_RETRY;
 
     loop {
@@ -631,7 +628,7 @@ pub async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
             continue;
         }
 
-        if let Err(e) = follow_once(&app, &thingy).await {
+        if let Err(e) = follow_once(&thingy).await {
             log::info!("following chat updates: {e}");
         }
 
@@ -640,16 +637,16 @@ pub async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
     }
 }
 
-async fn follow_once(app: &AppHandle, thingy: &Thingy) -> Result<()> {
+async fn follow_once(thingy: &Thingy) -> Result<()> {
     // The lists must leave the alerts out from the first chat they show.
-    alerts::refresh(app).await;
+    thingy.refresh_alerts().await;
     let mut newest = thingy.watch_updates().await?;
     // Ends once the stream is no longer followed, as after a sign-out.
     while newest.changed().await.is_ok() {
         let last = *newest.borrow_and_update();
 
         match last {
-            Some(last) if last != thingy.chats().last() => catch_up(app, thingy).await?,
+            Some(last) if last != thingy.chats().last() => catch_up(thingy).await?,
             Some(_) => {}
             None => return Ok(()),
         }
@@ -658,9 +655,9 @@ async fn follow_once(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     Ok(())
 }
 
-/// Asks for pages until the copy holds every update, then rebuilds the
-/// tray's Recent from it when a chat changed.
-async fn catch_up(app: &AppHandle, thingy: &Thingy) -> Result<()> {
+/// Asks for pages until the copy holds every update, then says the chats
+/// changed when a session did.
+async fn catch_up(thingy: &Thingy) -> Result<()> {
     let mut sessions_changed = false;
     let mut alert_changed = false;
 
@@ -674,21 +671,20 @@ async fn catch_up(app: &AppHandle, thingy: &Thingy) -> Result<()> {
             sessions_changed = true;
             // A reply from another device makes an alert a chat.
             alert_changed |= thingy.chats().hides(id);
-            let _ = app.emit("sessions-changed", id.to_string());
+            thingy.events().send(CoreEvent::SessionsChanged(Some(id)));
         }
 
         for id in changed.groups {
-            let _ = app.emit("group-changed", id.to_string());
+            thingy.events().send(CoreEvent::GroupChanged(id));
         }
 
         if !more {
             if alert_changed {
-                alerts::refresh(app).await;
+                thingy.refresh_alerts().await;
             }
 
             if sessions_changed {
-                app.state::<PaletteCache>().chats_changed();
-                tauri::async_runtime::spawn(crate::tray::refresh_recent(app.clone()));
+                thingy.events().send(CoreEvent::ChatsSynced);
             }
 
             return Ok(());

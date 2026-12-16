@@ -1,20 +1,23 @@
-//! The way to the server from GPUI. The server's client runs on a Tokio
+//! The way to the server from GPUI: the core's `Thingy`, on a Tokio
 //! runtime of its own, since iroh and HTTP need Tokio's reactor and GPUI's
-//! executor is not Tokio; a view starts a call with `Link::run` and awaits
+//! executor is not Tokio. A view starts a call with `Link::run` and awaits
 //! its result on the foreground, where it updates its state.
 //!
 //! This app reads the Tauri app's key and saved state and never writes
 //! them, so the two can run side by side while this one is built. The saved
-//! state is read once, at launch.
+//! state is read once, at launch, and the notices are left to the Tauri app.
 
 use gpui_kit::{App, Global};
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 use thingy_desktop_core::{
+    error::{DesktopError, Result as CoreResult},
+    events::Events,
     identity,
-    link::{self, LOCAL_SERVER},
+    link::LOCAL_SERVER,
     state::{Saved, StateFile},
+    thingy::{Chats, Setup, Thingy},
 };
-use thingy_proto::{Session, client::Client};
+use thingy_proto::Session;
 use tokio::runtime::Runtime;
 
 /// The Tauri app's identifier, which names its data folder.
@@ -45,17 +48,17 @@ pub enum Unavailable {
     Failed,
 }
 
-/// The Tokio runtime and the server's client, made once at launch.
+/// The Tokio runtime and the connection, made once at launch.
 pub struct Link {
     runtime: Runtime,
-    client: Result<Arc<Client>, Unavailable>,
+    thingy: Result<Arc<Thingy>, Unavailable>,
     saved: Saved,
 }
 
 impl Global for Link {}
 
 impl Link {
-    /// Reads the key and the saved address, and makes the client for them.
+    /// Reads the key and the saved state, and starts `Thingy` with them.
     /// Reaches nothing yet.
     pub fn start() -> anyhow::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -65,14 +68,14 @@ impl Link {
             .build()?;
         let dir = identity::data_dir(APP_ID)?;
         let saved = StateFile::new(dir.join("state.json")).load();
-        let client = {
+        let thingy = {
             let _inside = runtime.enter();
-            client(&dir, &saved)?
+            thingy(&dir)?
         };
 
         Ok(Self {
             runtime,
-            client,
+            thingy,
             saved,
         })
     }
@@ -86,30 +89,31 @@ impl Link {
         cx.global::<Self>()
     }
 
-    /// Runs `work` with the client on the Tokio runtime. Await the result
-    /// from a foreground task.
+    /// Runs `work` with the connection on the Tokio runtime. Await the
+    /// result from a foreground task.
     pub fn run<W, F, T>(
         &self,
         work: W,
     ) -> impl Future<Output = Result<T, Unavailable>> + use<W, F, T>
     where
-        W: FnOnce(Arc<Client>) -> F,
-        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+        W: FnOnce(Arc<Thingy>) -> F,
+        F: Future<Output = CoreResult<T>> + Send + 'static,
         T: Send + 'static,
     {
-        let task = self.client.clone().map(|client| {
-            let work = work(client);
-            self.runtime
-                .spawn(async move { tokio::time::timeout(CALL_TIMEOUT, work).await })
+        let task = self.thingy.clone().map(|thingy| {
+            let work = work(thingy.clone());
+            let task = self
+                .runtime
+                .spawn(async move { tokio::time::timeout(CALL_TIMEOUT, work).await });
+            (thingy, task)
         });
 
         async move {
-            match task?.await {
+            let (thingy, task) = task?;
+
+            match task.await {
                 Ok(Ok(Ok(done))) => Ok(done),
-                Ok(Ok(Err(e))) => {
-                    log::warn!("a call to the server failed: {e:#}");
-                    Err(Unavailable::Failed)
-                }
+                Ok(Ok(Err(e))) => Err(unavailable(&thingy, e)),
                 Ok(Err(_)) => {
                     log::warn!("the server did not answer in {CALL_TIMEOUT:?}");
                     Err(Unavailable::Failed)
@@ -122,29 +126,41 @@ impl Link {
         }
     }
 
-    /// The server's chats.
+    /// The chats, newest first.
     pub fn chats(&self) -> impl Future<Output = Result<Vec<Session>, Unavailable>> + use<> {
-        self.run(|client| async move { link::list_chats(&client).await })
+        self.run(|thingy| async move { thingy.sessions().await })
     }
 }
 
-/// The client for the saved address, or why there is none.
-fn client(dir: &Path, saved: &Saved) -> Result<Result<Arc<Client>, Unavailable>, anyhow::Error> {
+/// The connection with the Tauri app's key and saved state, or why there is
+/// none. Its copy of the chats is its own and stays empty, so the chats come
+/// from the server.
+fn thingy(dir: &Path) -> anyhow::Result<Result<Arc<Thingy>, Unavailable>> {
     let Some(identity) = identity::load(&dir.join("identity.key"))? else {
         return Ok(Err(Unavailable::NotSetUp));
     };
+    let (thingy, _notices) = Thingy::start(Setup {
+        identity,
+        server: true,
+        file: StateFile::read_only(dir.join("state.json")),
+        chats: Chats::load(dir.join("gpui").join("sync")),
+        events: Events::new(),
+        local: LOCAL_DEFAULT,
+        version: env!("CARGO_PKG_VERSION"),
+    });
 
-    if saved.signed_out {
-        return Ok(Err(Unavailable::SignedOut));
+    Ok(Ok(thingy))
+}
+
+/// Why a call failed, as the view says it.
+fn unavailable(thingy: &Thingy, e: DesktopError) -> Unavailable {
+    match e {
+        DesktopError::NoServer => Unavailable::NoServer,
+        DesktopError::Unlinked if thingy.signed_out() => Unavailable::SignedOut,
+        DesktopError::Unlinked => Unavailable::NotSetUp,
+        e => {
+            log::warn!("a call to the server failed: {e}");
+            Unavailable::Failed
+        }
     }
-
-    let Some(choice) = link::server_choice(saved.assistant.as_ref(), LOCAL_DEFAULT) else {
-        return Ok(Err(Unavailable::NoServer));
-    };
-
-    Ok(Ok(Arc::new(link::client_at(
-        &choice.address,
-        &identity,
-        env!("CARGO_PKG_VERSION"),
-    )?)))
 }

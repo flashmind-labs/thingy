@@ -148,3 +148,17 @@ fn appearance_is_unset_until_picked_and_a_change_keeps_what_it_leaves_out() {
     assert_eq!(appearance.skin, Some(SkinId::from("paper".to_owned())));
     assert_eq!(appearance.side_width, Some(SideWidth::new(180)));
 }
+
+#[test]
+fn a_read_only_state_file_never_writes() {
+    let dir = tempfile::TempDir::new().expect("a temp dir");
+    let path = dir.path().join("state.json");
+    StateFile::new(path.clone()).save(&parse(r#"{"use_mac":false}"#));
+    let file = StateFile::read_only(path.clone());
+    let mut saved = file.load();
+    assert!(!saved.use_mac);
+
+    saved.use_mac = true;
+    file.save(&saved);
+    assert!(!StateFile::new(path).load().use_mac);
+}

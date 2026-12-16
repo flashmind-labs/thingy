@@ -336,26 +336,45 @@ impl Default for Saved {
     }
 }
 
-pub struct StateFile(PathBuf);
+/// Where the saved state is kept.
+pub struct StateFile {
+    path: PathBuf,
+    /// Whether saving writes the file: an app that only reads another
+    /// app's state, as the GPUI app reads the Tauri app's, keeps changes in
+    /// memory.
+    writes: bool,
+}
 
 impl StateFile {
     pub fn new(path: PathBuf) -> Self {
-        Self(path)
+        Self { path, writes: true }
+    }
+
+    /// The state at `path`, read but never written.
+    pub fn read_only(path: PathBuf) -> Self {
+        Self {
+            path,
+            writes: false,
+        }
     }
 
     pub fn load(&self) -> Saved {
-        fs::read(&self.0)
+        fs::read(&self.path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
     pub fn save(&self, saved: &Saved) {
+        if !self.writes {
+            return;
+        }
+
         let result = serde_json::to_vec_pretty(saved)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| write(&self.0, &bytes));
+            .and_then(|bytes| write(&self.path, &bytes));
         if let Err(e) = result {
-            log::warn!("saving {}: {e:#}", self.0.display());
+            log::warn!("saving {}: {e:#}", self.path.display());
         }
     }
 }

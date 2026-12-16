@@ -3,27 +3,27 @@
 //! launches.
 
 use crate::{
+    address::{AddressSource, AssistantAddress, ServerChoice},
     error::{DesktopError, Result, known},
-    thingy::address::{AddressSource, AssistantAddress, ServerChoice},
-    thingy::identity::{Identity, secret_key},
-    thingy::state::{
+    events::Events,
+    identity::{Identity, secret_key},
+    link::{self, SERVER_VARIABLE},
+    state::{
         Appearance, AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame,
         Zoom,
     },
-    thingy::sync::Chats,
+    thingy::Chats,
     voice::audio::Mics,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
 use std::{
-    env,
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use thingy_desktop_core::link::{self, LOCAL_SERVER, SERVER_VARIABLE};
 use thingy_proto::{
     ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
     ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, RemoveDevice, SearchChats,
@@ -48,19 +48,20 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Chats remembered as live ones, for the mic in the chat list.
 const MAX_LIVE_CHATS: usize = 200;
 
-/// The server on this computer stands in for an address only in a build made
-/// for development, which `just desktop-dev` and the tests run. A released
-/// app with no address asks for one on its connect screen.
-const LOCAL_DEFAULT: Option<&str> = if cfg!(debug_assertions) || cfg!(test) {
-    Some(LOCAL_SERVER)
-} else {
-    None
-};
-
-/// Where the server answers, as `link::server_choice` picks it, with the
-/// local server in a development build.
-fn server_choice(saved: Option<&AssistantAddress>) -> Option<ServerChoice> {
-    link::server_choice(saved, LOCAL_DEFAULT)
+/// What the app starts `Thingy` with.
+pub struct Setup {
+    pub identity: Identity,
+    /// Whether the app talks to a server at all.
+    pub server: bool,
+    pub file: StateFile,
+    pub chats: Chats,
+    /// Where the chats and the link tell the windows what changed.
+    pub events: Events,
+    /// The server a development build reaches when it has no other
+    /// address, None in a released app, which asks for one.
+    pub local: Option<&'static str>,
+    /// The app's version, which its requests name.
+    pub version: &'static str,
 }
 
 /// The server in use: its client and the address it was made for.
@@ -92,32 +93,41 @@ pub struct Thingy {
     /// The group the bar shows, so its messages do not also notify.
     group: Mutex<Option<String>>,
     chats: Chats,
+    events: Events,
+    version: &'static str,
 }
 
 impl Thingy {
     /// The app, with the server at its address or none.
     /// Reaches nothing: a call reaches the server when it needs it.
-    pub fn start(
-        identity: Identity,
-        server: bool,
-        file: StateFile,
-        chats: Chats,
-    ) -> (Arc<Self>, Notices) {
+    pub fn start(setup: Setup) -> (Arc<Self>, Notices) {
+        let Setup {
+            identity,
+            server,
+            file,
+            chats,
+            events,
+            local,
+            version,
+        } = setup;
         let (tx, rx) = mpsc::unbounded_channel();
         let saved = file.load();
         let choice = server
-            .then(|| server_choice(saved.assistant.as_ref()))
+            .then(|| link::server_choice(saved.assistant.as_ref(), local))
             .flatten();
-        let server = choice.and_then(|choice| match client_at(&choice.address, &identity) {
-            Ok(client) => Some(Server {
-                client: Arc::new(client),
-                choice,
-            }),
-            Err(e) => {
-                log::warn!("the server's address is not valid: {e:#}");
-                None
-            }
-        });
+        let server =
+            choice.and_then(
+                |choice| match client_at(&choice.address, &identity, version) {
+                    Ok(client) => Some(Server {
+                        client: Arc::new(client),
+                        choice,
+                    }),
+                    Err(e) => {
+                        log::warn!("the server's address is not valid: {e:#}");
+                        None
+                    }
+                },
+            );
         let link = if server.is_some() {
             saved.effective_link()
         } else {
@@ -136,6 +146,8 @@ impl Thingy {
                 file,
                 group: Mutex::new(None),
                 chats,
+                events,
+                version,
             }),
             rx,
         )
@@ -146,7 +158,7 @@ impl Thingy {
     }
 
     /// This Mac's device key, which signs what it sends.
-    pub(crate) fn device_key(&self) -> SecretKey {
+    pub fn device_key(&self) -> SecretKey {
         secret_key(&self.identity)
     }
 
@@ -165,7 +177,7 @@ impl Thingy {
 
     /// The address this app talks to and where it came from, None while it
     /// has none.
-    pub(crate) fn address(&self) -> Option<ServerChoice> {
+    pub fn address(&self) -> Option<ServerChoice> {
         self.server().map(|server| server.choice)
     }
 
@@ -174,7 +186,7 @@ impl Thingy {
     /// app's key first: an address that does not is not kept. Returns whether
     /// the app talked to another server before, whose chats are not this
     /// one's.
-    pub(super) async fn connect_assistant(&self, address: AssistantAddress) -> Result<bool> {
+    pub async fn connect_assistant(&self, address: AssistantAddress) -> Result<bool> {
         let before = self.address();
 
         if before
@@ -186,7 +198,11 @@ impl Thingy {
             )));
         }
 
-        let client = Arc::new(client_at(&address.to_string(), &self.identity)?);
+        let client = Arc::new(client_at(
+            &address.to_string(),
+            &self.identity,
+            self.version,
+        )?);
         answers_this_key(timeout(CALL_TIMEOUT, client.call(&ListDevices {})).await)?;
         Ok(self.use_assistant(client, address))
     }
@@ -221,7 +237,7 @@ impl Thingy {
     }
 
     /// The server's key, as the server at this app's address says.
-    pub(crate) async fn server_id(&self) -> Result<EndpointId> {
+    pub async fn server_id(&self) -> Result<EndpointId> {
         let client = self.reach()?;
         connect_in_time(client.server_id(), CONNECT_TIMEOUT).await
     }
@@ -249,6 +265,11 @@ impl Thingy {
         &self.chats
     }
 
+    /// The bus the windows hear what changed on.
+    pub fn events(&self) -> &Events {
+        &self.events
+    }
+
     fn saved(&self) -> MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -270,7 +291,7 @@ impl Thingy {
 
     /// Waits until this app is linked to the server. Never returns with no
     /// server to link to.
-    pub(crate) async fn until_linked(&self) {
+    pub async fn until_linked(&self) {
         let mut link = self.link.subscribe();
 
         if link
@@ -284,7 +305,7 @@ impl Thingy {
 
     /// Waits until this app is no longer linked: signed out, unlinked or
     /// removed from the account.
-    pub(crate) async fn until_unlinked(&self) {
+    pub async fn until_unlinked(&self) {
         let mut link = self.link.subscribe();
         let _closed = link.wait_for(|link| *link != LinkState::Linked).await;
     }
@@ -292,7 +313,7 @@ impl Thingy {
     /// A new connection for the desktop link once this app is linked, from
     /// the endpoint and key its requests use. `None` with no server, or one
     /// reached by URL, which has no desktop link.
-    pub(crate) async fn desktop_link(&self) -> Result<Option<iroh::endpoint::Connection>> {
+    pub async fn desktop_link(&self) -> Result<Option<iroh::endpoint::Connection>> {
         let Some(server) = self.server() else {
             return Ok(None);
         };
@@ -302,7 +323,7 @@ impl Thingy {
     }
 
     /// Waits until another server replaces the one in use now.
-    pub(crate) async fn until_replaced(&self) {
+    pub async fn until_replaced(&self) {
         let mut replaced = self.replaced.subscribe();
         replaced.mark_unchanged();
         let _changed = replaced.changed().await;
@@ -333,14 +354,14 @@ impl Thingy {
     }
 
     /// Notes a sign-out or a sign-in, saved so a launch keeps it.
-    pub(super) fn set_signed_out(&self, signed_out: bool) {
+    pub fn set_signed_out(&self, signed_out: bool) {
         self.update_saved(|s| s.signed_out = signed_out);
     }
 
     /// Signs out: no call is made from now on, and the events stream ends.
     /// The key and the link are kept, so signing in returns to the same
     /// account.
-    pub(super) async fn sign_out(&self) {
+    pub async fn sign_out(&self) {
         self.set_signed_out(true);
         self.stop_events();
     }
@@ -566,7 +587,7 @@ impl Thingy {
 
     /// The newest update id, each time the events stream names one. It
     /// reads None once the stream is no longer followed.
-    pub(super) async fn watch_updates(&self) -> Result<watch::Receiver<Option<i64>>> {
+    pub async fn watch_updates(&self) -> Result<watch::Receiver<Option<i64>>> {
         self.client().await?;
         let mut updates = self.updates.subscribe();
         updates.mark_changed();
@@ -574,7 +595,7 @@ impl Thingy {
     }
 
     /// Whether the server has hosted sign-in. Makes no account on one without.
-    pub(super) async fn has_login(&self) -> bool {
+    pub async fn has_login(&self) -> bool {
         match self.reach() {
             Ok(client) => client.has_login().await,
             Err(_) => false,
@@ -583,7 +604,7 @@ impl Thingy {
 
     /// `call` for a key that may have no account yet, which only a server
     /// that took it as a guest answers.
-    pub(super) async fn guest_call<R: Call>(&self, request: R) -> Result<R::Reply> {
+    pub async fn guest_call<R: Call>(&self, request: R) -> Result<R::Reply> {
         let client = self.reach()?;
 
         match timeout(CALL_TIMEOUT, client.call(&request)).await {
@@ -595,16 +616,16 @@ impl Thingy {
 
     /// Opens the events stream again on the next call, as the account the
     /// key is on now.
-    pub(super) fn restart_events(&self) {
+    pub fn restart_events(&self) {
         self.stop_events();
     }
 
     /// A client for another server, to try it before choosing it. Only the
     /// server at this app's address can be chosen: a link code names a
     /// server, not where it answers.
-    pub(super) async fn connect_to(&self, server: EndpointId) -> Result<Client> {
+    pub async fn connect_to(&self, server: EndpointId) -> Result<Client> {
         let address = self.address().ok_or(DesktopError::NoServer)?.address;
-        let client = client_at(&address, &self.identity)?;
+        let client = client_at(&address, &self.identity, self.version)?;
         let id = connect_in_time(client.server_id(), CONNECT_TIMEOUT).await?;
 
         if id != server {
@@ -617,7 +638,7 @@ impl Thingy {
     }
 
     /// Maps a failed request, marking the key revoked when the server said so.
-    pub(super) fn failed(&self, e: anyhow::Error) -> DesktopError {
+    pub fn failed(&self, e: anyhow::Error) -> DesktopError {
         if refusal(&e) == Some(Refusal::Revoked) {
             self.set_link_state(LinkState::Revoked);
             self.stop_events();
@@ -742,7 +763,7 @@ impl Thingy {
     /// message, or the server before the copy is ready.
     pub async fn search(self: &Arc<Self>, query: String) -> Result<Vec<SessionMatch>> {
         let (me, words) = (Arc::clone(self), query.clone());
-        let copy = tauri::async_runtime::spawn_blocking(move || me.chats.search(&words))
+        let copy = tokio::task::spawn_blocking(move || me.chats.search(&words))
             .await
             .map_err(anyhow::Error::from)?;
         match copy {
@@ -809,13 +830,10 @@ impl Thingy {
     }
 }
 
-/// A client of the server at `address`, signing as `identity`.
-fn client_at(address: &str, identity: &Identity) -> Result<Client> {
-    Ok(link::client_at(
-        address,
-        identity,
-        env!("CARGO_PKG_VERSION"),
-    )?)
+/// A client of the server at `address`, signing as `identity` and naming
+/// the app at `version`.
+fn client_at(address: &str, identity: &Identity, version: &str) -> Result<Client> {
+    Ok(link::client_at(address, identity, version)?)
 }
 
 /// Whether the server at a new address answered this app's key, from the

@@ -24,6 +24,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use thingy::{Thingy, state::StateFile};
 use thingy_desktop_core::events::Events;
+use thingy_desktop_core::thingy::{Chats, Setup};
 use voice::Voice;
 
 /// Passed to Thingy when it starts as a login item, so it stays in the tray.
@@ -176,7 +177,7 @@ pub fn run() {
             chat::files::reveal_file,
             chat::files::save_file,
             chat::files::save_picture,
-            chat::markdown::prompt_markup,
+            chat::sessions::prompt_markup,
             chat::groups::answer_group_approval,
             desktop::commands::desktop_access,
             desktop::commands::desktop_allow_microphone,
@@ -372,7 +373,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     let dir = thingy::identity::data_dir(&handle)?;
     let identity = thingy::identity::load_or_create(&dir.join("identity.key"))?;
     let file = StateFile::new(dir.join("state.json"));
-    let chats = thingy::sync::Chats::load(dir.join("sync"));
+    let chats = Chats::load(dir.join("sync"));
     let views = Arc::new(center::view_cache::ViewCache::load(
         dir.join("views.json"),
         env!("CARGO_PKG_VERSION"),
@@ -400,7 +401,15 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     let events = Events::new();
     tauri::async_runtime::spawn(events::bridge(handle.clone(), events.subscribe()));
     app.manage(events.clone());
-    let (thingy, notices) = Thingy::start(identity, thingy::SERVER_ENABLED, file, chats);
+    let (thingy, notices) = Thingy::start(Setup {
+        identity,
+        server: thingy::SERVER_ENABLED,
+        file,
+        chats,
+        events: events.clone(),
+        local: thingy::LOCAL_DEFAULT,
+        version: env!("CARGO_PKG_VERSION"),
+    });
     app.manage(thingy.clone());
     bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
@@ -438,7 +447,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         voice.clone(),
         notices,
     ));
-    tauri::async_runtime::spawn(thingy::sync::follow(handle.clone(), thingy.clone()));
+    tauri::async_runtime::spawn(thingy_desktop_core::thingy::follow(thingy.clone()));
     tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(platform::update::follow(handle.clone()));
     app.manage(voice::avatar::Avatar::default());

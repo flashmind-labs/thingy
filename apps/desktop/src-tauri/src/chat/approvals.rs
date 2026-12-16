@@ -3,7 +3,7 @@
 
 use crate::{
     error::Result,
-    thingy::{BarEvent, Decision, Failure, RunNews, Thingy},
+    thingy::{BarEvent, Decision, Failure, RunNews, Thingy, to_bar},
     voice::{Answered, Voice},
 };
 use serde::Serialize;
@@ -80,7 +80,9 @@ pub(crate) async fn answer_chat(
         (None, Some(_)) => Channel::new(|_| Ok(())),
         (None, None) => return Ok(()),
     };
-    let followed = thingy.follow_answered(run, on_event, news.as_ref()).await;
+    let followed = thingy
+        .follow_answered(run, to_bar(on_event, news.as_ref()))
+        .await;
 
     if let (Err(e), Some(news)) = (&followed, &news) {
         news.tell(RunNews::Failed(Failure::Lost(e.to_string())));

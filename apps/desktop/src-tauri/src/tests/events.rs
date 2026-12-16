@@ -1,11 +1,13 @@
 use super::*;
 use thingy_desktop_core::{
+    chat::alerts::AlertView,
     state::LinkState,
     voice::{LiveEvent, NoticeCard},
 };
+use uuid::Uuid;
 
 fn heard(event: CoreEvent) -> (To, &'static str, String) {
-    let message = message(event);
+    let message = message(event).expect("the webviews hear it");
     (message.to, message.name, message.payload.to_string())
 }
 
@@ -68,4 +70,51 @@ fn only_the_avatar_hears_its_notice_card() {
         heard(CoreEvent::NoticeCard(None)),
         (To::Only(&["avatar"]), "notice-card", "null".into())
     );
+}
+
+#[test]
+fn chat_changes_go_out_as_they_did() {
+    let id = Uuid::from_u128(7);
+    assert_eq!(
+        heard(CoreEvent::SessionsChanged(Some(id))),
+        (To::Every, "sessions-changed", format!(r#""{id}""#))
+    );
+    assert_eq!(
+        heard(CoreEvent::SessionsChanged(None)),
+        (To::Every, "sessions-changed", r#""""#.into())
+    );
+    assert_eq!(
+        heard(CoreEvent::GroupChanged(id)),
+        (To::Every, "group-changed", format!(r#""{id}""#))
+    );
+}
+
+#[test]
+fn the_alerts_go_out_as_the_bell_reads_them() {
+    let alert = AlertView {
+        session_id: Uuid::from_u128(1),
+        title: "Arrived".into(),
+        source: "Places".into(),
+        text: "You are there.".into(),
+        read: false,
+        at: 5,
+    };
+    assert_eq!(
+        heard(CoreEvent::Alerts(Some(vec![alert]))),
+        (
+            To::Every,
+            "alerts",
+            r#"[{"at":5,"read":false,"session_id":"00000000-0000-0000-0000-000000000001","source":"Places","text":"You are there.","title":"Arrived"}]"#
+                .into()
+        )
+    );
+    assert_eq!(
+        heard(CoreEvent::Alerts(None)),
+        (To::Every, "alerts", "null".into())
+    );
+}
+
+#[test]
+fn a_sync_of_the_chats_is_for_the_app_alone() {
+    assert_eq!(message(CoreEvent::ChatsSynced), None);
 }

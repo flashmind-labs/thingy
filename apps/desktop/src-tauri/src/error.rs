@@ -2,9 +2,7 @@ use serde::{Serialize, Serializer};
 use std::fmt;
 use thingy_proto::ApiError;
 
-pub use thingy_desktop_core::error::DesktopError;
-
-pub type Result<T, E = DesktopError> = std::result::Result<T, E>;
+pub use thingy_desktop_core::error::{DesktopError, Result, known, unknown_op};
 
 /// The error of a command that also uses Tauri: the window sees the same
 /// text either way.
@@ -43,23 +41,6 @@ impl fmt::Display for Chain<'_> {
         }
 
         Ok(())
-    }
-}
-
-/// What an old server answers a request it does not know.
-const UNKNOWN_OP: &str = "unknown op";
-
-/// The server did not know the request.
-pub(crate) fn unknown_op(e: &DesktopError) -> bool {
-    matches!(e, DesktopError::Api(ApiError::BadRequest { message }) if message.starts_with(UNKNOWN_OP))
-}
-
-/// `None` from a server too old to know the request.
-pub(crate) fn known<T>(result: Result<T>) -> Result<Option<T>> {
-    match result {
-        Ok(found) => Ok(Some(found)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
     }
 }
 

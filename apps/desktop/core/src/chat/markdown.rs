@@ -94,12 +94,6 @@ pub fn prompt_html(markdown: &str) -> String {
     render(markdown, Author::User)
 }
 
-/// The Tauri command for [`prompt_html`], for a prompt the bar has just sent.
-#[tauri::command]
-pub fn prompt_markup(text: String) -> String {
-    prompt_html(&text)
-}
-
 fn render(markdown: &str, author: Author) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
