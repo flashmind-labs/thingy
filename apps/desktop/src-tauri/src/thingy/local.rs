@@ -35,7 +35,7 @@ pub fn local_server(thingy: Service<'_>, local: State<'_, Arc<LocalServer>>) -> 
         available: local.available(),
         mode: thingy.server_mode(),
         status: local.status(),
-        has_key: local.available() && saved_key().is_some(),
+        has_key: local.available() && keychain::exists(),
     }
 }
 
@@ -47,10 +47,11 @@ pub async fn run_on_this_mac(app: AppHandle, key: Option<String>) -> Result<()> 
         .map(|key| key.trim().to_owned())
         .filter(|key| !key.is_empty())
     {
-        keychain::save(&SecretString::from(key))?;
+        save_key(SecretString::from(key)).await?;
     }
 
     let key = saved_key()
+        .await
         .ok_or_else(|| DesktopError::BadRequest("Add your OpenRouter key first.".into()))?;
     start(&app, &key).await
 }
@@ -67,7 +68,7 @@ pub async fn set_local_key(app: AppHandle, key: String) -> Result<()> {
     }
 
     let key = SecretString::from(key.to_owned());
-    keychain::save(&key)?;
+    save_key(key.clone()).await?;
 
     if app.state::<Arc<Thingy>>().server_mode() == ServerMode::ThisMac {
         start(&app, &key).await?;
@@ -106,13 +107,13 @@ pub fn start_at_launch(app: &AppHandle) {
         return;
     }
 
-    let Some(key) = saved_key() else {
-        local.needs_key();
-        return;
-    };
-
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let Some(key) = saved_key().await else {
+            local.needs_key();
+            return;
+        };
+
         if let Err(e) = start(&app, &key).await {
             log::warn!("the server on this Mac did not start at launch: {e}");
         }
@@ -149,10 +150,28 @@ async fn start(app: &AppHandle, key: &SecretString) -> Result<()> {
     Ok(())
 }
 
-/// The saved model key; a Keychain that cannot be read counts as none.
-fn saved_key() -> Option<SecretString> {
-    keychain::load().unwrap_or_else(|e| {
-        log::warn!("{e:#}");
-        None
-    })
+/// The saved model key; a Keychain that cannot be read counts as none. The
+/// Keychain may ask the user first, so it is read off the async workers.
+async fn saved_key() -> Option<SecretString> {
+    let read = tauri::async_runtime::spawn_blocking(keychain::load).await;
+
+    match read {
+        Ok(Ok(key)) => key,
+        Ok(Err(e)) => {
+            log::warn!("{e:#}");
+            None
+        }
+        Err(e) => {
+            log::warn!("reading the model key: {e}");
+            None
+        }
+    }
+}
+
+/// Saves the model key, off the async workers like `saved_key`.
+async fn save_key(key: SecretString) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || keychain::save(&key))
+        .await
+        .map_err(|e| DesktopError::Other(anyhow::anyhow!("saving the model key: {e}")))??;
+    Ok(())
 }
