@@ -15,7 +15,7 @@ use crate::{
 use anyhow::Result;
 use async_trait::async_trait;
 use flashmind::{
-    core::{Conversation, ConversationEntry, EntryKind},
+    core::{CancellationToken, Conversation, ConversationEntry, EntryKind},
     types::{
         ToolCall,
         tool::{InterruptPayload, Tool, ToolContext, ToolResult},
@@ -30,6 +30,23 @@ pub(super) struct Shared {
     approved: Approved,
     /// The grants of the routine whose run this is, tried before asking.
     grants: Option<Arc<RoutineGrants>>,
+    /// Asks the user while the run goes on, in place of stopping it.
+    asker: Option<Arc<dyn Asker>>,
+}
+
+/// Asks the user about one call and waits for the answer while the run goes on, for an
+/// agent a turn spawned: its calls are not in the chat, so they cannot stop the turn to ask.
+#[async_trait]
+pub(crate) trait Asker: Send + Sync {
+    /// Whether the user allowed `call_id`, a call of `tool` that `approval` shows; `false`
+    /// when they denied it or `cancel` fired first.
+    async fn ask(
+        &self,
+        call_id: &str,
+        tool: &str,
+        approval: Approval,
+        cancel: &CancellationToken,
+    ) -> bool;
 }
 
 /// The app of `tool` and whether it acts; Composio tags only add asking, unless `over_hints`.
@@ -76,11 +93,40 @@ pub(crate) fn guard(
     said: &ServerHints,
     grants: Option<Arc<RoutineGrants>>,
 ) -> Vec<Arc<dyn Tool>> {
-    let shared = Arc::new(Shared {
+    let shared = Shared {
         rules,
         approved,
         grants,
-    });
+        asker: None,
+    };
+    guard_with(tools, shared, hinted, said)
+}
+
+/// [`guard`] for a spawned agent: a call that would ask waits for `asker`'s answer instead
+/// of stopping the run.
+pub(crate) fn guard_asking(
+    tools: Vec<Arc<dyn Tool>>,
+    rules: Rules,
+    hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
+    asker: Arc<dyn Asker>,
+) -> Vec<Arc<dyn Tool>> {
+    let shared = Shared {
+        rules,
+        approved: Approved::default(),
+        grants: None,
+        asker: Some(asker),
+    };
+    guard_with(tools, shared, hinted, said)
+}
+
+fn guard_with(
+    tools: Vec<Arc<dyn Tool>>,
+    shared: Shared,
+    hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
+) -> Vec<Arc<dyn Tool>> {
+    let shared = Arc::new(shared);
     tools
         .into_iter()
         .filter_map(|tool| {
@@ -411,6 +457,18 @@ impl Tool for Guarded {
                     }
 
                     return Ok(result);
+                }
+
+                if let Some(asker) = &self.shared.asker {
+                    let cancel = ctx.cancel_token().clone();
+                    let call = ctx.tool_call_id;
+                    let allowed = asker.ask(call, self.slug.as_ref(), approval, &cancel).await;
+
+                    if allowed {
+                        return self.tool.execute(ctx).await;
+                    }
+
+                    return Ok(ToolResult::success(call, DENIED));
                 }
 
                 Ok(ToolResult::interrupt(

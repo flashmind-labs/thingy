@@ -69,14 +69,44 @@ export function settle(id: string | null, e: LiveEntry, pending: PendingApproval
   return turn;
 }
 
+/// Whether `queryId` is a call of an agent a running turn spawned: its answer
+/// lets the agent go on in the turn, with no run to resume.
+export const isAgentCall = (queryId: string) => queryId.includes("::");
+
+/// Takes away the card of an agent's call that chat `id` shows, as its turn ended.
+export function dropAgentCard(id: string | null, e: LiveEntry) {
+  if (!e.approval || !isAgentCall(e.approval.queryId)) return;
+  setView(e.approval.turn, { approval: null, answered: null });
+  e.approval = null;
+  if (id === S.session) refreshHints();
+}
+
 export async function answer(decision: Decision) {
   const id = S.session, e = live.get(id), pending = e?.approval;
   if (!e || !pending) return;
   if (pending.once && (decision === "always" || decision === "session")) decision = "allow";
+  if (isAgentCall(pending.queryId)) return answerAgentCall(id, e, pending, decision);
   const turn = settle(id, e, pending, decision);
   await stopping.get(id);
   const answered = invoke("answer_approval", { session: id, queryId: pending.queryId, decision, onEvent: follow(id, turn) })
     // Not answered after all: the card may come back with the chat.
     .catch(err => { answeredTurns.forget(pending.queryId); throw err; });
   await runTurn(id, turn, answered);
+}
+
+/// Answers a call of an agent the running turn spawned; the turn the bar
+/// follows goes on with it.
+async function answerAgentCall(id: string | null, e: LiveEntry, pending: PendingApproval, decision: Decision) {
+  e.approval = null;
+  answeredTurns.mark(pending.queryId, id);
+  const said = { allow: "Allowed once", session: "Allowed for the rest of this chat", always: "Allowed, and always allowed from now on", deny: "Denied" }[decision];
+  approvalNotice(pending.turn, said);
+  if (id === S.session) refreshHints();
+
+  try {
+    await invoke("answer_agent_approval", { session: id, queryId: pending.queryId, decision });
+  } catch (err) {
+    answeredTurns.forget(pending.queryId);
+    approvalNotice(pending.turn, `The answer did not go through: ${String(err)}`);
+  }
 }

@@ -25,13 +25,16 @@ use serde_json::{Value, json};
 use std::{fmt::Write, sync::Arc, time::Duration};
 use strum::{EnumString, IntoStaticStr};
 
+/// The longest one triage run may take.
+const TIME_LIMIT: Duration = Duration::from_secs(3 * 60);
+
 /// The triage agent and its limits.
 pub(crate) const KIND: Kind = Kind {
     name: "event_triage",
     instructions: include_str!("../../../prompts/events/triage.md"),
-    max_turns: 6,
-    max_tokens: 60_000,
-    time_limit: Duration::from_secs(3 * 60),
+    max_turns: Some(6),
+    max_tokens: Some(60_000),
+    time_limit: Some(TIME_LIMIT),
 };
 
 /// Informs older than this are no longer brought up.
@@ -266,7 +269,7 @@ pub(crate) async fn run(app: Arc<App>, user: Arc<User>, rows: Vec<EventRow>, set
 }
 
 /// How long events sit in triage before the sweep assumes the run died: twice its time limit.
-pub(crate) const STALE_TRIAGE: Duration = Duration::from_secs(KIND.time_limit.as_secs() * 2);
+pub(crate) const STALE_TRIAGE: Duration = Duration::from_secs(TIME_LIMIT.as_secs() * 2);
 
 /// Logs the decision and wakes, defers or drops as it says.
 pub(crate) async fn settle(

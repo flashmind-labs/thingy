@@ -23,7 +23,10 @@ export interface Turn {
   readonly body: ChatBody;
 }
 
-export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop" }
+export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null }
+/// An agent's step opens to its own calls and its report. `stop` stops it
+/// while it runs, and is `null` once it ended.
+export interface WorkAgent { steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export interface WorkLive { thinking: boolean; start: number | null }

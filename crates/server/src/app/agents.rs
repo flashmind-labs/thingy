@@ -1,0 +1,755 @@
+//! The agents a chat turn spawns for parallel parts of its work: `spawn_agent`, the user's
+//! answers to their calls that ask, and stopping one.
+//!
+//! An agent runs inside its `spawn_agent` call, so the turn waits for every agent it spawned in
+//! one reply and reads their summaries as the calls' results. It has the turn's app tools under
+//! the same rules: a call that asks shows its card in the turn and waits for the answer while
+//! the other agents go on. Stopping the turn stops its agents.
+
+use super::{App, device::Parked};
+use crate::{
+    account::user::User,
+    agent::{
+        live::LiveRun,
+        steps::MAX_TOOL_OUTPUT,
+        subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
+    },
+    apps::permissions::{self, Asker, Rules, ServerHints, ToolSlug},
+    config::RoleModel,
+    lock,
+    protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, agent_step_id},
+    tools::{self, attach_file},
+};
+use async_trait::async_trait;
+use flashmind::{
+    core::CancellationToken,
+    types::{
+        AgentEvent, ProviderPreferences,
+        tool::{Tool, ToolContext, ToolResult},
+    },
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+/// What an agent is. It sets no limits of its own: the turn's own limits and Stop end it.
+const KIND: Kind = Kind {
+    name: "chat_agent",
+    instructions: include_str!("../../prompts/agent.md"),
+    max_turns: None,
+    max_tokens: None,
+    time_limit: None,
+};
+
+/// How often a running agent tells the turn it is still working, so a long model call or a
+/// card waiting for the user does not count as a stalled turn.
+const HEARTBEAT: Duration = Duration::from_secs(30);
+
+/// The most of each of its calls' results an agent's step keeps for the chat to show.
+const STEP_OUTPUT_CHARS: usize = 400;
+
+/// Tools whose results the apps draw as files or pictures sent to the user, kept whole.
+const SENDS_TO_USER: &[&str] = &[attach_file::NAME, "send_file", tools::SEND_IMAGE];
+
+/// The result of an agent the user stopped.
+const STOPPED: &str = "Stopped by the user before it finished.";
+
+/// Agents' calls waiting for the user, and the running agents, by run.
+#[derive(Default)]
+pub(crate) struct Agents {
+    /// Calls waiting for the user's answer, by call id.
+    asks: Mutex<HashMap<String, Waiting>>,
+    /// What stops each running agent, by run id and `spawn_agent` call id.
+    stops: Mutex<HashMap<(String, String), CancellationToken>>,
+}
+
+/// A call of an agent waiting for the user.
+struct Waiting {
+    user: String,
+    run: Run,
+    answer: oneshot::Sender<Answered>,
+}
+
+/// How the user answered an agent's call.
+#[derive(Debug, Clone, Copy)]
+struct Answered {
+    decision: ApprovalDecision,
+    for_session: bool,
+}
+
+impl App {
+    /// Answers `user`'s agent call `query_id` that waits in a running turn, returning the turn's
+    /// run; `None` when no agent's call waits on it.
+    pub(crate) fn answer_agent_call(
+        &self,
+        user: &str,
+        query_id: &str,
+        decision: ApprovalDecision,
+        for_session: bool,
+    ) -> Option<Run> {
+        let waiting = {
+            let mut asks = lock(&self.agents.asks);
+            match asks.get(query_id) {
+                Some(waiting) if waiting.user == user => asks.remove(query_id),
+                _ => None,
+            }
+        }?;
+        let answered = Answered {
+            decision,
+            for_session,
+        };
+        // The agent may have stopped meanwhile; the run is the answer either way.
+        let _ = waiting.answer.send(answered);
+        Some(waiting.run)
+    }
+
+    /// Stops the agent of call `agent` in run `run`; `false` when none runs.
+    pub(crate) fn stop_agent(&self, run: &str, agent: &str) -> bool {
+        let key = (run.to_owned(), agent.to_owned());
+
+        match lock(&self.agents.stops).get(&key) {
+            Some(stop) => {
+                stop.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// What a turn's agents may use, besides the web tools each gets fresh.
+pub(super) struct Toolkit {
+    /// The turn's app tools before its rules were put on them, with `send_file`.
+    pub(super) app_tools: Vec<Arc<dyn Tool>>,
+    pub(super) rules: Rules,
+    pub(super) hinted: HashSet<ToolSlug>,
+    pub(super) said: ServerHints,
+    /// Tools that only read or run without asking: search, memory recall, server commands.
+    pub(super) plain: Vec<Arc<dyn Tool>>,
+    /// The Firecrawl key, and whether the user's Chrome reads sites that block it.
+    pub(super) firecrawl: Option<(String, bool)>,
+}
+
+/// The turn agents run in, shared by its `spawn_agent` calls.
+pub(super) struct Turn {
+    app: Arc<App>,
+    user: Arc<User>,
+    run: Run,
+    chat: Uuid,
+    live: Arc<LiveRun>,
+    toolkit: Toolkit,
+    /// The turn's own model, and a cheaper one the call may pick.
+    model: Choice,
+    cheaper: Option<Choice>,
+    /// One card at a time: a second call that asks waits for the first answer.
+    asking: tokio::sync::Mutex<()>,
+    /// Actions the user allowed for the rest of the chat or always while the turn ran.
+    allowed: Mutex<HashSet<String>>,
+    /// What each agent did, by `spawn_agent` call id.
+    records: Mutex<HashMap<String, Record>>,
+}
+
+/// A model an agent runs on.
+#[derive(Clone)]
+pub(super) struct Choice {
+    pub(super) model: RoleModel,
+    pub(super) routing: Option<ProviderPreferences>,
+}
+
+/// Where a turn runs.
+pub(super) struct Place {
+    pub(super) user: Arc<User>,
+    pub(super) run: Run,
+    pub(super) chat: Uuid,
+    pub(super) live: Arc<LiveRun>,
+}
+
+impl Turn {
+    pub(super) fn new(
+        app: Arc<App>,
+        place: Place,
+        toolkit: Toolkit,
+        model: Choice,
+        cheaper: Option<Choice>,
+    ) -> Arc<Self> {
+        let Place {
+            user,
+            run,
+            chat,
+            live,
+        } = place;
+        Arc::new(Self {
+            app,
+            user,
+            run,
+            chat,
+            live,
+            toolkit,
+            model,
+            cheaper,
+            asking: tokio::sync::Mutex::new(()),
+            allowed: Mutex::default(),
+            records: Mutex::default(),
+        })
+    }
+
+    /// The tool the turn's model spawns agents with.
+    pub(super) fn tool(self: &Arc<Self>) -> Arc<dyn Tool> {
+        Arc::new(SpawnAgentTool { turn: self.clone() })
+    }
+
+    /// What the chat shows for call `call_id`, when it spawned an agent: its task, how it ended
+    /// and its own calls, as JSON the apps draw. The model reads only the summary.
+    pub(super) fn shown(&self, call_id: &str) -> Option<String> {
+        lock(&self.records).get(call_id).map(Record::shown)
+    }
+
+    /// The tools one agent gets: the turn's, with app calls that ask waiting for the user.
+    fn tools_for(self: &Arc<Self>, agent: &str) -> Vec<Arc<dyn Tool>> {
+        let toolkit = &self.toolkit;
+        let asker = Arc::new(AgentAsker {
+            turn: self.clone(),
+            agent: agent.to_owned(),
+        });
+        let mut tools = permissions::guard_asking(
+            toolkit.app_tools.clone(),
+            toolkit.rules.clone(),
+            &toolkit.hinted,
+            &toolkit.said,
+            asker,
+        );
+        tools.extend(toolkit.plain.iter().cloned());
+
+        if let Some((key, chrome)) = &toolkit.firecrawl {
+            tools.extend(super::run::web_tools(key, *chrome));
+        }
+
+        tools
+    }
+
+    fn record(&self, agent: &str, change: impl FnOnce(&mut Record)) {
+        if let Some(record) = lock(&self.records).get_mut(agent) {
+            change(record);
+        }
+    }
+
+    /// Shows an agent's event in the turn and keeps its calls for the chat.
+    fn follow(&self, agent: &str, event: AgentEvent) {
+        match event {
+            AgentEvent::ToolStart {
+                name,
+                id,
+                humanized,
+                ..
+            } => {
+                let call_id = agent_step_id(agent, &id);
+                self.record(agent, |record| {
+                    record.steps.push(Step {
+                        call_id: call_id.clone(),
+                        name: name.clone(),
+                        description: humanized.clone(),
+                        output: String::new(),
+                        state: StepState::Running,
+                    });
+                });
+                self.live.push(RunEvent::ToolStarted {
+                    name,
+                    call_id,
+                    description: humanized,
+                });
+            }
+            AgentEvent::ToolResult {
+                name,
+                id,
+                output,
+                success,
+                ..
+            } => {
+                let call_id = agent_step_id(agent, &id);
+                self.record(agent, |record| {
+                    if let Some(step) = record.steps.iter_mut().find(|s| s.call_id == call_id) {
+                        step.output = kept_output(&name, &output);
+                        step.state = if success {
+                            StepState::Done
+                        } else {
+                            StepState::Failed
+                        };
+                    }
+                });
+                self.live.push(RunEvent::ToolResult {
+                    name,
+                    call_id,
+                    output,
+                    success,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the chat keeps of a call's result: files sent to the user whole, the rest cut short.
+fn kept_output(name: &str, output: &str) -> String {
+    if SENDS_TO_USER.contains(&name) {
+        return output.to_owned();
+    }
+
+    let mut kept: String = output.chars().take(STEP_OUTPUT_CHARS).collect();
+
+    if kept.len() < output.len() {
+        kept.push_str("...");
+    }
+
+    kept
+}
+
+/// What one agent did, for the chat.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct Record {
+    task: String,
+    status: Status,
+    /// Its last reply, or why it ended without one.
+    summary: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Running,
+    Done,
+    Failed,
+    Stopped,
+}
+
+/// One call an agent made.
+#[derive(Debug, Clone, Serialize)]
+struct Step {
+    /// `agent_step_id` of the agent's call, as the turn streamed it.
+    call_id: String,
+    name: String,
+    description: String,
+    output: String,
+    state: StepState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StepState {
+    Running,
+    Done,
+    Failed,
+}
+
+impl Record {
+    /// The record as the apps read it, kept under the size a saved step holds: the results of
+    /// calls that sent nothing to the user go first, then the oldest calls.
+    fn shown(&self) -> String {
+        let mut record = self.clone();
+
+        for step in &mut record.steps {
+            if step.state == StepState::Running {
+                step.state = StepState::Failed;
+            }
+        }
+
+        let mut shown = record.to_json();
+
+        if shown.len() > MAX_TOOL_OUTPUT {
+            for step in &mut record.steps {
+                if !SENDS_TO_USER.contains(&step.name.as_str()) {
+                    step.output.clear();
+                }
+            }
+
+            shown = record.to_json();
+        }
+
+        while shown.len() > MAX_TOOL_OUTPUT && !record.steps.is_empty() {
+            record.steps.remove(0);
+            shown = record.to_json();
+        }
+
+        if shown.len() > MAX_TOOL_OUTPUT {
+            record.summary = record.summary.chars().take(STEP_OUTPUT_CHARS).collect();
+            shown = record.to_json();
+        }
+
+        shown
+    }
+
+    fn to_json(&self) -> String {
+        json!({
+            "type": "agent",
+            "task": self.task,
+            "status": self.status,
+            "summary": self.summary,
+            "steps": self.steps,
+        })
+        .to_string()
+    }
+
+    /// What the files it sent the user were, for the turn's model.
+    fn sent(&self) -> Vec<&str> {
+        self.steps
+            .iter()
+            .filter(|step| step.state == StepState::Done)
+            .filter(|step| SENDS_TO_USER.contains(&step.name.as_str()))
+            .map(|step| step.description.as_str())
+            .collect()
+    }
+}
+
+/// Spawns one agent for a task and returns its summary once it ends.
+struct SpawnAgentTool {
+    turn: Arc<Turn>,
+}
+
+impl SpawnAgentTool {
+    fn description(&self) -> &'static str {
+        "Starts an agent on one self-contained part of the work, with your tools and the user's \
+         apps, and returns its summary when it ends. Several calls in one reply run at the same \
+         time; you get every summary together. The agent knows nothing of this chat: give it \
+         everything it needs in `task`. Its actions that ask the user still ask."
+    }
+}
+
+#[async_trait]
+impl Tool for SpawnAgentTool {
+    fn name(&self) -> &str {
+        SPAWN_AGENT
+    }
+
+    fn description(&self) -> &str {
+        SpawnAgentTool::description(self)
+    }
+
+    fn parameters(&self) -> Value {
+        let mut properties = json!({
+            "task": {
+                "type": "string",
+                "description": "The whole task: what to do, on which items, what to leave \
+                    alone, and what to report back. The agent sees nothing else."
+            }
+        });
+
+        if self.turn.cheaper.is_some() {
+            properties["model"] = json!({
+                "type": "string",
+                "enum": ["same", "cheaper"],
+                "description": "`cheaper` runs it on a cheaper model, for simple, mechanical \
+                    work. Leave it out to use your own."
+            });
+        }
+
+        json!({
+            "type": "object",
+            "properties": properties,
+            "required": ["task"],
+            "additionalProperties": false
+        })
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        args.get("task")
+            .and_then(Value::as_str)
+            .map(|task| task.lines().next().unwrap_or_default().trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let call = ctx.tool_call_id;
+        let Some(task) = ctx
+            .args
+            .get("task")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|task| !task.is_empty())
+        else {
+            return Ok(ToolResult::failure(
+                call,
+                "Bad arguments: `task` is required.",
+            ));
+        };
+        let turn = &self.turn;
+        let choice = match ctx.args.get("model").and_then(Value::as_str) {
+            Some("cheaper") => turn.cheaper.as_ref().unwrap_or(&turn.model),
+            _ => &turn.model,
+        }
+        .clone();
+        let stop = ctx.child_token();
+        let running = Running::start(turn, call, &stop);
+        lock(&turn.records).insert(
+            call.to_owned(),
+            Record {
+                task: task.to_owned(),
+                status: Status::Running,
+                summary: String::new(),
+                steps: Vec::new(),
+            },
+        );
+
+        let ended = self.run(&ctx, task, choice, &stop).await;
+
+        drop(running);
+        // Stopped with the turn rather than by itself: the turn says so.
+        let turn_stopped = ctx.cancel_token().is_cancelled();
+        let (status, result) = match ended {
+            Ok(summary) => (Status::Done, ToolResult::success(call, summary)),
+            Err(Failure::Cancelled) if !turn_stopped => {
+                (Status::Stopped, ToolResult::success(call, STOPPED))
+            }
+            Err(Failure::Cancelled) => (Status::Stopped, ToolResult::failure(call, STOPPED)),
+            Err(failure) => (
+                Status::Failed,
+                ToolResult::failure(call, format!("The agent {failure}.")),
+            ),
+        };
+        let summary = result.output();
+        let mut sent = Vec::new();
+        turn.record(call, |record| {
+            record.status = status;
+            record.summary = summary.clone();
+            sent = record.sent().into_iter().map(str::to_owned).collect();
+        });
+
+        if sent.is_empty() {
+            return Ok(result);
+        }
+        // The files it sent are already in the chat: the turn's model hears of them.
+        let output = format!(
+            "{summary}\n\nIt sent the user: {}. They are in the chat already.",
+            sent.join("; ")
+        );
+        Ok(if result.is_success() {
+            ToolResult::success(call, output)
+        } else {
+            ToolResult::failure(call, output)
+        })
+    }
+}
+
+impl SpawnAgentTool {
+    /// Runs the agent until it ends, showing its calls in the turn; its last reply.
+    async fn run(
+        &self,
+        ctx: &ToolContext<'_>,
+        task: &str,
+        choice: Choice,
+        stop: &CancellationToken,
+    ) -> Result<String, Failure> {
+        let turn = &self.turn;
+        let agent = ctx.tool_call_id;
+        let held = match turn
+            .app
+            .subagents
+            .hold(Pool::Chat, turn.user.id(), stop)
+            .await
+        {
+            Ok(held) => held,
+            Err(Busy) => return Err(Failure::Cancelled),
+        };
+        let (events, mut received) = mpsc::unbounded_channel();
+        let today = turn.user.today().await;
+        let spec = Spec {
+            kind: &KIND,
+            model: choice.model,
+            routing: choice.routing,
+            tools: turn.tools_for(agent),
+            decisions: Vec::<Decision<()>>::new(),
+            task: task.to_owned(),
+            context: Some(format!("Today is {today}.")),
+            watch: Some(Watch {
+                cancel: stop.clone(),
+                events: Some(events),
+            }),
+            gate: None,
+        };
+        let running = turn.app.subagents.run_or_reply(turn.user.id(), spec);
+        tokio::pin!(running);
+        let mut heartbeat = tokio::time::interval(HEARTBEAT);
+        let ended = loop {
+            tokio::select! {
+                ended = &mut running => break ended,
+                Some(event) = received.recv() => {
+                    turn.follow(agent, event);
+                    ctx.progress("");
+                }
+                _ = heartbeat.tick() => ctx.progress(""),
+            }
+        };
+
+        while let Ok(event) = received.try_recv() {
+            turn.follow(agent, event);
+        }
+
+        drop(held);
+
+        match ended? {
+            Ended::Replied(reply) if reply.trim().is_empty() => {
+                Ok("The agent ended without a summary.".to_owned())
+            }
+            Ended::Replied(reply) => Ok(reply),
+            Ended::Decided(()) => Ok(String::new()),
+        }
+    }
+}
+
+/// An agent the user may stop, until it ends or its call is dropped with the turn: then it
+/// can no longer be stopped, and a record still running is marked stopped.
+struct Running<'a> {
+    turn: &'a Turn,
+    agent: String,
+}
+
+impl<'a> Running<'a> {
+    fn start(turn: &'a Turn, agent: &str, stop: &CancellationToken) -> Self {
+        let key = (turn.run.id.clone(), agent.to_owned());
+        lock(&turn.app.agents.stops).insert(key, stop.clone());
+        Self {
+            turn,
+            agent: agent.to_owned(),
+        }
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let key = (self.turn.run.id.clone(), self.agent.clone());
+        lock(&self.turn.app.agents.stops).remove(&key);
+        self.turn.record(&self.agent, |record| {
+            if record.status == Status::Running {
+                record.status = Status::Stopped;
+                record.summary = STOPPED.to_owned();
+            }
+        });
+    }
+}
+
+/// Takes `key` out of `map` when dropped, however the wait for it ends.
+struct Removed<'a, V> {
+    map: &'a Mutex<HashMap<String, V>>,
+    key: String,
+}
+
+impl<V> Drop for Removed<'_, V> {
+    fn drop(&mut self) {
+        lock(self.map).remove(&self.key);
+    }
+}
+
+/// Asks the user about an agent's call in its turn, and waits for the answer.
+struct AgentAsker {
+    turn: Arc<Turn>,
+    /// The `spawn_agent` call of the agent asking.
+    agent: String,
+}
+
+impl AgentAsker {
+    fn allowed(&self, tool: &str) -> bool {
+        lock(&self.turn.allowed).contains(tool)
+    }
+}
+
+#[async_trait]
+impl Asker for AgentAsker {
+    async fn ask(
+        &self,
+        call_id: &str,
+        tool: &str,
+        approval: Approval,
+        cancel: &CancellationToken,
+    ) -> bool {
+        let turn = &self.turn;
+
+        if self.allowed(tool) {
+            return true;
+        }
+
+        let _asking = tokio::select! {
+            asking = turn.asking.lock() => asking,
+            _ = cancel.cancelled() => return false,
+        };
+        // Allowed for the rest of the chat while it waited for another card.
+        if self.allowed(tool) {
+            return true;
+        }
+
+        let query_id = agent_step_id(&self.agent, call_id);
+        let (answer, answered) = oneshot::channel();
+        lock(&turn.app.agents.asks).insert(
+            query_id.clone(),
+            Waiting {
+                user: turn.user.id().to_owned(),
+                run: turn.run.clone(),
+                answer,
+            },
+        );
+        let _waiting = Removed {
+            map: &turn.app.agents.asks,
+            key: query_id.clone(),
+        };
+        turn.app.park(
+            &turn.user,
+            &turn.run,
+            &turn.live,
+            Parked {
+                call_id: query_id.clone(),
+                approval,
+            },
+        );
+        let answered = tokio::select! {
+            answered = answered => answered.ok(),
+            _ = cancel.cancelled() => None,
+        };
+        let Some(Answered {
+            decision,
+            for_session,
+        }) = answered
+        else {
+            return false;
+        };
+        let user = &turn.user;
+
+        match decision {
+            ApprovalDecision::Deny {} => false,
+            ApprovalDecision::Always {} => {
+                if let Err(error) = permissions::allow_always_in(user, tool, false).await {
+                    log::warn!(
+                        "permissions: unable to save; run_id={} error={error:#}",
+                        turn.run.id
+                    );
+                }
+
+                lock(&turn.allowed).insert(tool.to_owned());
+                true
+            }
+            ApprovalDecision::Allow {} if for_session => {
+                if let Err(error) = permissions::allow_in_chat(user, turn.chat, tool, false).await {
+                    log::warn!(
+                        "permissions: unable to allow for the chat; run_id={} error={error:#}",
+                        turn.run.id
+                    );
+                }
+
+                lock(&turn.allowed).insert(tool.to_owned());
+                true
+            }
+            ApprovalDecision::Allow {} => true,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/app_agents.rs"]
+mod tests;

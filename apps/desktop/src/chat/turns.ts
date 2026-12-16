@@ -1,7 +1,7 @@
 // A chat's turns: the prompt, the work before the answer, the answer and
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
-import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkAgent, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 import { endThinking, layout, think, toolSteps, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
@@ -15,7 +15,7 @@ import type { ToolKind } from "./turn-format.ts";
 import { refreshStatus } from "../bar/views.ts";
 import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
-import { send } from "./runs.ts";
+import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
 
 /// What a tool sent with its result, shown under the reply.
@@ -83,17 +83,24 @@ function stepKind(name: string): ToolKind {
   return name.startsWith("mcp") || (name && name === name.toUpperCase()) ? "mcp" : "other";
 }
 
-/// A tool's stable, typed row; React updates its status in place.
-function stepRow(step: Step, index: number): WorkStep {
+/// A tool's stable, typed row; React updates its status in place. An
+/// agent's row of `turn` holds its own calls' rows.
+function stepRow(step: Step, index: number, turn: Turn): WorkStep {
   const label = step.state === "ok" || step.state === "bad" ? doneLabel(step.label) : step.label;
   const [, verb = label, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(label) ?? [];
-  return { key: step.id || `step:${index}`, kind: stepKind(step.name), verb, target, label, state: step.state };
+  const key = step.id || `step:${index}`;
+  const agent: WorkAgent | null = step.agent && {
+    steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, turn), key: call.id || `${key}:${at}` })),
+    summary: step.agent.summary,
+    stop: step.state === "run" && step.id ? () => stopAgent(turn, step.id) : null,
+  };
+  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent };
 }
 
 /// Repeated calls of one tool as one row: running while one runs, stopped
 /// when one stopped, failed only when every one failed.
-function stepsRow(steps: readonly Step[], index: number): WorkStepGroup {
-  const rows = steps.map((step, at) => ({ ...stepRow(step, index), key: step.id || `step:${index}:${at}` }));
+function stepsRow(steps: readonly Step[], index: number, turn: Turn): WorkStepGroup {
+  const rows = steps.map((step, at) => ({ ...stepRow(step, index, turn), key: step.id || `step:${index}:${at}` }));
   const first = rows[0];
   const failed = rows.filter(row => row.state === "bad").length;
   const state = rows.some(row => row.state === "run") ? "run" : rows.some(row => row.state === "stop") ? "stop" : failed === rows.length ? "bad" : "ok";
@@ -116,8 +123,8 @@ export function drawWork(turn: Turn) {
     ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
     : { kind: "work", key: block.key, rows: block.rows.map((row): WorkRow => {
       switch (row.kind) {
-        case "tool": return { kind: "tool", step: stepRow(row.step, row.index) };
-        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index) };
+        case "tool": return { kind: "tool", step: stepRow(row.step, row.index, turn) };
+        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, turn) };
         case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
       }
     }) });

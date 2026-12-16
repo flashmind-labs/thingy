@@ -1,4 +1,7 @@
 
+/// The tool a turn spawns an agent with; its step opens to the agent's calls.
+export const SPAWN_AGENT = "spawn_agent";
+
 /// Tools that get no step: what they do is already on screen, or is bookkeeping.
 export const QUIET_TOOLS = new Set(["suggest_replies", "show_products", "show_cards", "show_chart", "notify_user", "task_progress"]);
 
@@ -86,9 +89,9 @@ export const TOOL_LABELS: Record<string, string> = {
   mac_brew_install: "Installing with Homebrew",
   mac_run_command: "Running a command on the Mac",
   server_run_command: "Running a command on the server",
+  spawn_agent: "Running an agent",
   // Names from before the fold, still in older chats.
   memory_history: "Checking how a memory changed",
-  spawn_agent: "Starting an agent",
   message_agent: "Messaging an agent",
   run_in_background: "Moving work to the background",
   jobs: "Checking background work",
@@ -131,6 +134,7 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /// with the count of items a batch acts on ("Outlook: batch move messages,
 /// 20 items"). Live and saved steps read the same.
 export function stepLabel(name: string, description: string | null): string {
+  if (name === SPAWN_AGENT && description) return `Agent: ${description}`;
   if (description && DESCRIBED.has(name)) return description;
   const label = toolLabel(name);
   const items = description?.match(/^(\d+) items$/);

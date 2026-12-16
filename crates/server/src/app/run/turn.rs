@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        App, Message,
+        App, Message, agents,
         auto::Prompt,
         desktop::{self, MacSession},
         device::Parked,
@@ -34,8 +34,9 @@ use crate::{
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
     apps::{bound, markdown},
+    config::RoleModel,
     memory::memories::{Exchange, Turn, clip},
-    protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage, desktop::Request},
+    protocol::{ApprovalDecision, AutoPick, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
     routines::wake,
@@ -46,6 +47,7 @@ use anyhow::Result;
 use chrono::Utc;
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
+    tools::time::TimeTool,
     types::{
         AgentEvent, AgentInput, ContentPart, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
@@ -132,6 +134,7 @@ impl App {
         // The user's Mac, when one is linked now. A routine's or an event's turn has nobody
         // to allow it or to press Stop, so it never gets it.
         let desktop = (!background).then(|| self.desktop_of(user.id())).flatten();
+        let desktop_linked = desktop.is_some();
         // Always set the server-owned prompt; it stays stable per user (plus languages and
         // a linked Mac) for caching.
         let prompt = match desktop {
@@ -203,7 +206,7 @@ impl App {
         }
 
         if let Some(key) = &self.tools.firecrawl_key {
-            register_web_tools(&mut registry, key.expose_secret(), desktop.is_some());
+            register_web_tools(&mut registry, key.expose_secret(), desktop_linked);
         }
 
         if let Some(decision) = &self.tools.decision {
@@ -409,6 +412,40 @@ impl App {
         };
         let mut tools = bound::wrap(markdown::wrap(app_tools));
         tools.push(send_file);
+        // Agents the turn spawns get its app tools under the same rules, and what reads.
+        // A turn nobody watches, or one on untrusted text, spawns none.
+        let toolkit = (!background && !untrusted).then(|| {
+            let mut plain: Vec<Arc<dyn Tool>> = vec![
+                tools::recall_tool(user),
+                Arc::new(TimeTool),
+                Arc::new(tools::SendImageTool),
+                Arc::new(tools::AttachFileTool {
+                    user: user.clone(),
+                    session_id: chat,
+                }),
+            ];
+
+            if let Some(search) = &self.tools.search {
+                plain.push(search.clone());
+            }
+
+            if tools::server_shell::available() {
+                plain.push(Arc::new(tools::ServerCommandTool));
+            }
+
+            agents::Toolkit {
+                app_tools: tools.clone(),
+                rules: rules.clone(),
+                hinted: composio.hinted.clone(),
+                said: said.clone(),
+                plain,
+                firecrawl: self
+                    .tools
+                    .firecrawl_key
+                    .as_ref()
+                    .map(|key| (key.expose_secret().to_owned(), desktop_linked)),
+            }
+        });
         // Media made with the user's own keys spends their money, so it
         // asks first, and a turn on untrusted text never gets it.
         if !untrusted {
@@ -433,6 +470,38 @@ impl App {
         ) {
             registry.register(tool);
         }
+        let agent_turn = match toolkit {
+            Some(toolkit) => self.live(&run.id).await.map(|live_run| {
+                let cheaper = self.models.cheapest();
+                let cheaper = (*cheaper != model).then(|| agents::Choice {
+                    model: RoleModel {
+                        model: cheaper.clone(),
+                        thinking,
+                    },
+                    routing: self.routing_for(cheaper),
+                });
+                let own = agents::Choice {
+                    model: RoleModel {
+                        model: model.clone(),
+                        thinking,
+                    },
+                    routing: self.routing_for(&model),
+                };
+                let place = agents::Place {
+                    user: user.clone(),
+                    run: run.clone(),
+                    chat,
+                    live: live_run,
+                };
+                agents::Turn::new(self.clone(), place, toolkit, own, cheaper)
+            }),
+            None => None,
+        };
+
+        if let Some(agent_turn) = &agent_turn {
+            registry.register(agent_turn.tool());
+        }
+
         let refusals = repeat::guard_tool_calls(&mut registry);
         let kind = if is_cron {
             "routine"
@@ -801,6 +870,12 @@ impl App {
                                     name: name.clone(),
                                     success,
                                 });
+                                // An agent's step shows what it did; the model read its summary.
+                                let output = agent_turn
+                                    .as_ref()
+                                    .filter(|_| name == SPAWN_AGENT)
+                                    .and_then(|agent_turn| agent_turn.shown(&id))
+                                    .unwrap_or(output);
                                 RunEvent::ToolResult {
                                     name,
                                     call_id: id,
@@ -1156,6 +1231,21 @@ impl App {
         } else {
             steps::steps(conversation.entries(), Some(turn_started), &calls, &turns)
         };
+        if let Some(agent_turn) = &agent_turn {
+            for step in &mut saved.steps {
+                if let StepBody::Tool {
+                    call_id,
+                    name,
+                    output,
+                    ..
+                } = &mut step.body
+                    && name == SPAWN_AGENT
+                    && let Some(shown) = agent_turn.shown(call_id)
+                {
+                    *output = shown;
+                }
+            }
+        }
         // What grants let through comes first, so the reply after it reads
         // in order.
         let shift = used.len();

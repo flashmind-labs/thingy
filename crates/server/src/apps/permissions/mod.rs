@@ -6,9 +6,9 @@ mod guard;
 mod records;
 pub(crate) use actions::{actions_since, went_through};
 pub(crate) use guard::{
-    ApprovalPayload, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, approval_group,
-    close_open_calls, describe_parked, guard, open_calls, read_tool_app, read_tools_only,
-    waiting_approval,
+    ApprovalPayload, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,
+    approval_group, close_open_calls, describe_parked, guard, guard_asking, open_calls,
+    read_tool_app, read_tools_only, waiting_approval,
 };
 use records::{
     DELETES, SENDS, fields, group_fields, group_records, moves_mail, parse_output, records, warning,

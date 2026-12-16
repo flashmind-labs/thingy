@@ -999,6 +999,12 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dtrun .in { display: flex; flex-direction: column; margin: 2px 0 2px 13px; padding-left: 8px; border-left: 1px solid var(--border) }
 .dtrun .in .dcoderen.tool + .dcoderen.tool { margin-top: 0 }
 @media (prefers-reduced-motion: reduce) { .dtrun .bd, .dtrun .cv { transition: none } }
+.dtrun.dagent { position: relative }
+.dtrun.dagent > button { padding-right: 52px }
+.dtrun.dagent > .dstop { all: unset; position: absolute; top: 1px; right: 26px; cursor: pointer; padding: 0 6px; border-radius: var(--radius-sm); font-size: 12px; line-height: 20px; color: var(--dim) }
+.dtrun.dagent > .dstop:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent) }
+.dtrun.dagent > .dstop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.dtrun.dagent .dsum { margin-top: 2px; font-size: 12.5px; line-height: 18px; color: var(--dim); white-space: pre-wrap }
 .dcoderturn .stats { min-width: 0; color: var(--dim); margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dcoderturn .hd { min-width: 0 } .dcoderturn .hd > span:first-child, .dcoderturn .hd > svg, .dcoderturn .when { flex: none }
 /* The newest entry, when the reader scrolled up. */

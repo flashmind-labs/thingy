@@ -22,7 +22,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeTurnElement, type ApprovalView, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, type ApprovalView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -318,6 +318,21 @@ const Suggestions = memo(function Suggestions({ replies, send }: { replies: read
 });
 const STEP_MARKS = { run: "running", ok: "done", bad: "failed", stop: "stopped" } as const;
 const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
+  return step.agent ? <AgentStepRow step={step} agent={step.agent} /> : <CallRow step={step} />;
+});
+/// An agent the turn spawned: "Agent: <task>", which opens to its own calls,
+/// live while it runs, and its report once it ended.
+const AgentStepRow = memo(function AgentStepRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
+  const [open, setOpen] = useState(false);
+  const calls = agent.steps.length;
+  const status = step.state === "run" ? `${calls ? `${calls} ${calls === 1 ? "step" : "steps"}, ` : ""}running` : step.state === "stop" ? "stopped" : step.state === "bad" ? "failed" : calls ? `${calls} ${calls === 1 ? "step" : "steps"}` : "";
+  return <div className={`dtrun dagent${open ? " open" : ""}`}>
+    <button aria-expanded={open} aria-label={`${step.label}${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span title={step.label}>{step.label}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
+    {agent.stop && <button className="dstop" aria-label={`Stop ${step.label}`} onClick={event => { event.stopPropagation(); agent.stop?.(); }}>Stop</button>}
+    <div className="bd"><div><div className="in">{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="dsum">{agent.summary}</div>}</div></div></div>
+  </div>;
+});
+const CallRow = memo(function CallRow({ step }: { step: WorkStep }) {
   const [full, setFull] = useState(false);
   const toggle = () => { if (!window.getSelection()?.toString()) setFull(open => !open); };
   return <div className={`dcoderen tool row step${full ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={full} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setFull(open => !open); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>;

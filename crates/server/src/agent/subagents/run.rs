@@ -33,10 +33,12 @@ pub enum Failure {
     Failed(String),
 }
 
-/// A way for the caller to stop a run.
+/// A way for the caller to follow and stop a run.
 #[derive(Clone, Default)]
 pub struct Watch {
     pub cancel: CancellationToken,
+    /// Gets every event of the run as it happens, when set.
+    pub events: Option<mpsc::UnboundedSender<AgentEvent>>,
 }
 
 /// How a run that did not fail ended.
@@ -58,6 +60,13 @@ struct Session<D> {
     refusals: Refusals,
     kind: &'static Kind,
     user: String,
+}
+
+/// A session dropped mid-run, as when its caller is cancelled, stops its agent.
+impl<D> Drop for Session<D> {
+    fn drop(&mut self) {
+        self.handle.cancel();
+    }
 }
 
 impl<D> Session<D> {
@@ -141,15 +150,15 @@ impl Subagents {
         };
         let (events, received) = mpsc::unbounded_channel();
         let manager = AgentManager::new(1, 1).with_event_sender(events);
-        let spawned = manager
-            .spawn(
-                SpawnBuilder::new(task, self.provider.clone())
-                    .system_prompt(kind.instructions)
-                    .llm(llm)
-                    .tools(registry)
-                    .max_iterations(kind.max_turns),
-            )
-            .await;
+        let builder = SpawnBuilder::new(task, self.provider.clone())
+            .system_prompt(kind.instructions)
+            .llm(llm)
+            .tools(registry);
+        let builder = match kind.max_turns {
+            Some(turns) => builder.max_iterations(turns),
+            None => builder,
+        };
+        let spawned = manager.spawn(builder).await;
         let handle = match spawned.and_then(|id| manager.conversation(id)) {
             Ok(handle) => handle,
             Err(error) => return Err(Failure::Failed(format!("{error:#}"))),
@@ -185,7 +194,12 @@ impl Subagents {
         let mut received = events.lock().await;
         let mut decided = None;
         let mut used: u64 = 0;
-        let deadline = sleep(kind.time_limit);
+        let deadline = async {
+            match kind.time_limit {
+                Some(limit) => sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::pin!(deadline);
         let ended = loop {
             // Biased so the events a run sent before it ended are read
@@ -198,14 +212,20 @@ impl Subagents {
                 event = received.recv() => {
                     let Some(AgentEvent::SpawnedEvent { event, .. }) = event else { continue };
 
+                    if let Some(sink) = &watch.events {
+                        let _ = sink.send((*event).clone());
+                    }
+
                     match *event {
                         AgentEvent::Usage(usage) => {
                             // Summed per report; a provider that reports more
                             // than once per call only makes the guard stricter.
                             used += u64::from(usage.prompt_tokens)
                                 + u64::from(usage.completion_tokens);
-                            if used > kind.max_tokens {
-                                break Err(Failure::OverBudget { used, budget: kind.max_tokens });
+                            if let Some(budget) = kind.max_tokens
+                                && used > budget
+                            {
+                                break Err(Failure::OverBudget { used, budget });
                             }
                         }
                         AgentEvent::ToolResult { name, .. } => {

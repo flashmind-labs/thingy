@@ -1,7 +1,7 @@
 // A turn's steps in the order they happened: thinking, the text written
 // after it, tool calls, more thinking and more text. What the turn shows of
 // them depends on whether it runs and whether its steps are open.
-import type { Step, TurnThought } from "../ui/turn.ts";
+import type { AgentRun, Step, TurnThought } from "../ui/turn.ts";
 
 /// One step of a turn. A text step from a live run carries its `segment`,
 /// the number the run gave that piece of text; one read back has none.
@@ -48,14 +48,42 @@ export function startTool(steps: TurnStep[], step: Step, now: number) {
   steps.push({ kind: "tool", step });
 }
 
-/// Tool call `id` ended.
-export function endTool(steps: TurnStep[], id: string, ok: boolean) {
-  for (const step of steps) if (step.kind === "tool" && step.step.id === id) step.step.state = ok ? "ok" : "bad";
+/// The agent of call `parent` made the call `step`; it goes inside that
+/// agent's step, or after the turn's steps when the agent is not shown.
+export function startAgentCall(steps: TurnStep[], parent: string, step: Step, now: number) {
+  const agent = findCall(steps, parent)?.agent;
+  if (agent) agent.steps.push(step);
+  else startTool(steps, step, now);
 }
 
-/// The turn ended: calls still running did not finish.
+/// Tool call `id`, of the turn or one of its agents, ended.
+export function endTool(steps: TurnStep[], id: string, ok: boolean) {
+  const call = findCall(steps, id);
+  if (call) call.state = ok ? "ok" : "bad";
+}
+
+/// The agent of call `id` ended as `agent` says: its report and its calls
+/// as the server kept them.
+export function endAgent(steps: TurnStep[], id: string, agent: AgentRun, state: Step["state"]) {
+  const call = findCall(steps, id);
+  if (!call) return;
+  call.agent = agent;
+  call.state = state;
+}
+
+/// The turn ended: calls still running, its own and its agents', did not finish.
 export function stopTools(steps: TurnStep[]) {
-  for (const step of steps) if (step.kind === "tool" && step.step.state === "run") step.step.state = "stop";
+  for (const call of allCalls(toolSteps(steps))) if (call.state === "run") call.state = "stop";
+}
+
+/// Every call of `calls` and of their agents, depth first.
+function allCalls(calls: readonly Step[]): Step[] {
+  return calls.flatMap(call => [call, ...allCalls(call.agent?.steps ?? [])]);
+}
+
+/// Call `id`, of the turn or one of its agents.
+function findCall(steps: readonly TurnStep[], id: string): Step | null {
+  return allCalls(toolSteps(steps)).find(call => call.id === id) ?? null;
 }
 
 export const toolSteps = (steps: readonly TurnStep[]) => steps.flatMap(step => step.kind === "tool" ? [step.step] : []);
@@ -108,7 +136,8 @@ export type WorkRowAt =
 /// Whether `step` joins the calls of `row`: the same tool, reading the same.
 function joins(row: WorkRowAt | undefined, step: Step): row is Extract<WorkRowAt, { kind: "tool" | "tools" }> {
   const first = row?.kind === "tool" ? row.step : row?.kind === "tools" ? row.steps[0] : null;
-  return first !== null && first.name === step.name && first.label === step.label;
+  // An agent keeps its own row: each opens to what it did.
+  return first !== null && first.agent === null && step.agent === null && first.name === step.name && first.label === step.label;
 }
 
 /// Adds the call `step` at `index` to the rows of a box, in the row of the

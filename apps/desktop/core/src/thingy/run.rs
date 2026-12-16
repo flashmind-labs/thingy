@@ -5,7 +5,9 @@
 pub use crate::approvals::{Asking, Decision, Field};
 use crate::{
     chat::{
-        history::{SUGGEST_REPLIES, SentFile, SentImage, suggested_replies, tool_step},
+        history::{
+            SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, suggested_replies, tool_step,
+        },
         markdown,
         products::ProductCard,
     },
@@ -18,7 +20,7 @@ use std::{mem, time::Duration};
 use thingy_proto::{
     ActiveRun, AnswerApproval, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, RunEvent,
-    Upload, WebSource, client::Replies,
+    Upload, WebSource, agent_of_step, client::Replies,
 };
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -86,11 +88,18 @@ pub enum BarEvent {
         call_id: String,
         name: String,
         description: String,
+        /// The `spawn_agent` call whose agent made this call, `None` for a
+        /// call of the turn itself.
+        parent: Option<String>,
     },
     ToolResult {
         call_id: String,
         name: String,
         success: bool,
+        /// As for `ToolStarted`.
+        parent: Option<String>,
+        /// A `spawn_agent` result's agent.
+        agent: Option<Box<SpawnedAgent>>,
         file: Option<SentFile>,
         /// A `send_image` result's pictures.
         images: Vec<SentImage>,
@@ -525,12 +534,17 @@ impl Thingy {
                     call_id,
                     description,
                 } => {
+                    let parent = agent_of_step(&call_id).map(str::to_owned);
                     broken |= !piece.is_empty();
-                    hear.tool_started(&name, &description);
+                    // Live mode tells of the turn's own calls, not its agents'.
+                    if parent.is_none() {
+                        hear.tool_started(&name, &description);
+                    }
                     BarEvent::ToolStarted {
                         call_id,
                         name,
                         description,
+                        parent,
                     }
                 }
                 RunEvent::ToolResult { name, output, .. } if name == SUGGEST_REPLIES => {
@@ -546,9 +560,15 @@ impl Thingy {
                     output,
                 } => {
                     let step = tool_step(&name, &call_id, &output, success);
-                    hear.tool_result(&name, &output, success);
+                    let parent = agent_of_step(&call_id).map(str::to_owned);
+
+                    if parent.is_none() {
+                        hear.tool_result(&name, &output, success);
+                    }
 
                     BarEvent::ToolResult {
+                        parent,
+                        agent: step.agent,
                         code_agent: step.code_agent,
                         file: step.file,
                         images: step.images,

@@ -117,3 +117,32 @@ fn shown_chart_reads_chart_results_only() {
     assert!(shown_chart(SHOW_PRODUCTS, output).is_none());
     assert!(shown_chart(SHOW_CHART, "failed").is_none());
 }
+
+#[test]
+fn a_spawned_agent_shows_its_task_end_and_calls_with_the_files_it_sent() {
+    let output = r#"{"type":"agent","task":"Sort the inbox","status":"done","summary":"Moved 3.","steps":[
+        {"call_id":"a1::c1","name":"GMAIL_FETCH_EMAILS","description":"","output":"{}","state":"done"},
+        {"call_id":"a1::c2","name":"send_file","description":"Sending Pass.pdf","output":"{\"file\":{\"id\":\"f1\",\"name\":\"Pass.pdf\",\"mime\":\"application/pdf\",\"size\":26000}}","state":"done"},
+        {"call_id":"a1::c3","name":"web_search","description":"","output":"","state":"failed"}]}"#;
+
+    let agent = tool_step(SPAWN_AGENT, "a1", output, true)
+        .agent
+        .expect("a spawn_agent result shows its agent");
+
+    assert_eq!(agent.task, "Sort the inbox");
+    assert_eq!(agent.state, AgentState::Done);
+    assert_eq!(agent.summary, "Moved 3.");
+    assert_eq!(agent.steps.len(), 3);
+    assert_eq!(agent.steps[1].label.as_deref(), Some("Sending Pass.pdf"));
+    assert_eq!(
+        agent.steps[1].file.as_ref().map(|file| file.id.as_str()),
+        Some("f1")
+    );
+    assert!(!agent.steps[2].success);
+    // A result from before agents showed their calls is a plain step.
+    assert!(
+        tool_step(SPAWN_AGENT, "a1", "Started agent 3", true)
+            .agent
+            .is_none()
+    );
+}

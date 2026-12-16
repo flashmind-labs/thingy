@@ -13,7 +13,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 use thingy_proto::{
-    Chart, GetSession, GetSessionImages, GetToolLabels, HistoryEntry, ImageRef, SentImages,
+    Chart, GetSession, GetSessionImages, GetToolLabels, HistoryEntry, ImageRef, SPAWN_AGENT,
+    SentImages,
 };
 use tokio::{join, time::timeout};
 use uuid::Uuid;
@@ -125,6 +126,79 @@ pub struct ToolStep {
     /// A `code_agent` result's text, which names the session the bar shows
     /// a card for.
     pub code_agent: Option<String>,
+    /// A `spawn_agent` result's agent: its task, how it ended and its calls.
+    pub agent: Option<Box<SpawnedAgent>>,
+}
+
+/// An agent a turn spawned, as its `spawn_agent` step shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    Running,
+    Done,
+    Failed,
+    Stopped,
+}
+
+/// An agent a turn spawned and what it did.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpawnedAgent {
+    pub task: String,
+    pub state: AgentState,
+    /// Its report, or why it ended without one.
+    pub summary: String,
+    /// Its own calls, in order, labelled as they showed.
+    pub steps: Vec<ToolStep>,
+}
+
+/// A `spawn_agent` result as the server shows it to the apps.
+#[derive(Deserialize)]
+struct AgentOutput {
+    #[serde(rename = "type")]
+    kind: String,
+    task: String,
+    status: AgentState,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    steps: Vec<AgentCallOutput>,
+}
+
+#[derive(Deserialize)]
+struct AgentCallOutput {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    output: String,
+    state: String,
+}
+
+/// The agent a `spawn_agent` result shows, or `None` for any other tool and
+/// for a result from before agents showed their calls.
+fn spawned_agent(name: &str, output: &str) -> Option<Box<SpawnedAgent>> {
+    if name != SPAWN_AGENT {
+        return None;
+    }
+
+    let shown = serde_json::from_str::<AgentOutput>(output)
+        .ok()
+        .filter(|shown| shown.kind == "agent")?;
+    let steps = shown
+        .steps
+        .into_iter()
+        .map(|call| {
+            let mut step = tool_step(&call.name, "", &call.output, call.state == "done");
+            step.label = Some(call.description).filter(|label| !label.is_empty());
+            step
+        })
+        .collect();
+    Some(Box::new(SpawnedAgent {
+        task: shown.task,
+        state: shown.status,
+        summary: shown.summary,
+        steps,
+    }))
 }
 
 /// A file Thingy sent in the chat, fetched with `GetFile` when opened.
@@ -259,6 +333,7 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         chart: shown_chart(name, output),
         // The text of a `code_agent` call that went through.
         code_agent: (name == CODE_AGENT && success).then(|| output.to_owned()),
+        agent: spawned_agent(name, output),
     }
 }
 

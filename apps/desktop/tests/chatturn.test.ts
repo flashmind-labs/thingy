@@ -20,7 +20,7 @@ const PROMPT = "Will it rain tomorrow?";
 const prompt: HistoryTurn = { role: "user", text: PROMPT, html: `<p>${PROMPT}</p>`, at: 1, images: [], model: "", thinking: "" };
 const answered: HistoryTurn = {
   role: "assistant",
-  steps: [{ kind: "tool", name: "show_cards", label: "Showing the forecast", success: true, route: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null }, { kind: "text", html: "<p>No rain tomorrow, 21 degrees.</p>" }],
+  steps: [{ kind: "tool", name: "show_cards", label: "Showing the forecast", success: true, route: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null, agent: null }, { kind: "text", html: "<p>No rain tomorrow, 21 degrees.</p>" }],
   replies: ["And the weekend?", "What about Paris?"],
   model: "",
 };

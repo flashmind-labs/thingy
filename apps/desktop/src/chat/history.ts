@@ -17,7 +17,7 @@ import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { invoke } from "../ui/tauri.ts";
-import type { ChatBody, Step } from "../ui/turn.ts";
+import type { AgentRun, ChatBody, Step } from "../ui/turn.ts";
 
 /// A tool call of a saved reply (`ToolStep`).
 export interface ToolStep extends ToolOutput {
@@ -27,6 +27,38 @@ export interface ToolStep extends ToolOutput {
   success: boolean;
   /// A `get_route` call's id, to fetch its transit card.
   route: string | null;
+  /// A `spawn_agent` call's agent.
+  agent: SpawnedAgent | null;
+}
+
+/// An agent a turn spawned, as its `spawn_agent` step was kept (`SpawnedAgent`).
+export interface SpawnedAgent {
+  task: string;
+  state: "running" | "done" | "failed" | "stopped";
+  summary: string;
+  steps: ToolStep[];
+}
+
+/// The row of a saved call, or `null` for a call the chat leaves out.
+export function savedCall(x: ToolStep): Step | null {
+  if (QUIET_TOOLS.has(x.name)) return null;
+  if (!x.agent) return { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null };
+  return { id: "", name: x.name, label: stepLabel(x.name, x.label ?? x.agent.task), state: agentState(x.agent), agent: agentRun(x.agent) };
+}
+
+/// What the chat shows of an agent the server kept.
+export function agentRun(agent: SpawnedAgent): AgentRun {
+  return { task: agent.task, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
+}
+
+/// The state of an agent's step: one still running when kept did not finish.
+export function agentState(agent: SpawnedAgent): Step["state"] {
+  switch (agent.state) {
+    case "done": return "ok";
+    case "failed": return "bad";
+    case "running":
+    case "stopped": return "stop";
+  }
 }
 
 /// One message of a chat, as `open_session` lists it (`Turn`).
@@ -225,8 +257,8 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" ? { kind: "text", html: answerHtml(x.html) } : x);
-      turnState(turn).steps.push(...savedSteps(steps, (x): Step | null => QUIET_TOOLS.has(x.name) ? null : { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad" }));
-      for (const x of t.steps) if (x.kind === "tool") toolOutput(turn, x, x.route);
+      turnState(turn).steps.push(...savedSteps(steps, savedCall));
+      for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, call.route);
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
 

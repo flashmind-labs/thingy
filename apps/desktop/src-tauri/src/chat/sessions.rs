@@ -11,7 +11,7 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
     GetSessionSources, ListActiveRuns, PinSession, RenameSession, RouteCard, SentFiles, Session,
-    SessionMatch, SteerRun, Steered, StockChart, TurnAgent, TurnSources,
+    SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -95,6 +95,17 @@ pub async fn follow_run(
 #[tauri::command]
 pub async fn cancel_run(thingy: Service<'_>, run_id: String) -> Result<()> {
     thingy.call(CancelRun { id: run_id }).await
+}
+
+/// Stops one agent run `run_id` spawned, by its `spawn_agent` call; `false`
+/// when it already ended or the server is older than agents.
+#[tauri::command]
+pub async fn stop_agent(thingy: Service<'_>, run_id: String, agent: String) -> Result<bool> {
+    match thingy.call(StopAgent { run_id, agent }).await {
+        Ok(stopped) => Ok(stopped),
+        Err(e) if unknown_op(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// What became of a message sent into a running reply.

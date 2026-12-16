@@ -3,6 +3,7 @@
 
 pub mod admin;
 mod admission;
+mod agents;
 mod auto;
 mod context;
 pub(crate) mod desktop;
@@ -116,8 +117,10 @@ pub struct App {
     brains: Brains,
     /// Account events on their way to the agent (see `crate::routines::events`).
     pub events: crate::routines::events::Hub,
-    /// Sub-agent runs outside the chats, such as event triage.
+    /// Sub-agent runs: event triage, and the agents chat turns spawn.
     pub subagents: crate::agent::subagents::Subagents,
+    /// The agents running in chat turns, and their calls waiting for the user.
+    agents: agents::Agents,
     /// Set when the server runs for one owner (see `crate::account::instance`).
     instance: Option<Instance>,
     /// Set when keys sign in through a website (see `crate::account::login`).
@@ -265,6 +268,7 @@ impl App {
             brains,
             events: crate::routines::events::Hub::default(),
             subagents,
+            agents: agents::Agents::default(),
             instance: instance.map(Instance::new),
             login,
             watchers: crate::memory::watchers::Hub::default(),

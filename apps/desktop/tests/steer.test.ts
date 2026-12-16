@@ -115,7 +115,7 @@ test("stopping by hand sends the whole queue at once", async () => {
 test("a stopped reply keeps what it did: its steps, folded, and its text", async () => {
   const { turn, emit } = running("Check the weather");
   emit({ kind: "reasoning", delta: "Looking it up" });
-  emit({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Searching" });
+  emit({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Searching", parent: null });
   emit({ kind: "tool_result", call_id: "call-1", name: "web_search", success: true } as BarEvent);
   emit({ kind: "text", segment: 0, html: "<p>So far it looks</p>" });
   stop();

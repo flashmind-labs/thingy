@@ -8,6 +8,16 @@ export interface Step {
   name: string;
   label: string;
   state: "run" | "ok" | "bad" | "stop";
+  /// The agent a `spawn_agent` call runs, or `null` for any other call.
+  agent: AgentRun | null;
+}
+
+/// An agent a turn spawned: its task, its own calls and, once it ended, its
+/// report or why it ended without one.
+export interface AgentRun {
+  task: string;
+  summary: string | null;
+  steps: Step[];
 }
 
 /// A thought of the model in a turn: its text so far, when it started and,

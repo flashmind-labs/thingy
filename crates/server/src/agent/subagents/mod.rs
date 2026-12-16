@@ -1,4 +1,5 @@
-//! Background work: sub-agents run outside the user's turns with a token budget, a time limit and a typed decision.
+//! Sub-agents: event triage outside the user's turns, with a token budget, a time limit and a
+//! typed decision, and the agents a chat turn spawns for parallel parts of its work.
 
 mod decision;
 mod run;
@@ -24,6 +25,8 @@ use tokio::{sync::Notify, task::JoinSet};
 pub enum Pool {
     /// Event triage runs.
     Triage,
+    /// Agents a chat turn spawns.
+    Chat,
 }
 
 impl Pool {
@@ -31,6 +34,7 @@ impl Pool {
     pub const fn per_user(self) -> usize {
         match self {
             Pool::Triage => 2,
+            Pool::Chat => 16,
         }
     }
 
@@ -38,6 +42,7 @@ impl Pool {
     pub const fn total(self) -> usize {
         match self {
             Pool::Triage => 8,
+            Pool::Chat => 64,
         }
     }
 }
@@ -49,12 +54,12 @@ pub struct Kind {
     pub name: &'static str,
     /// Its system prompt.
     pub instructions: &'static str,
-    /// Model calls one run may make.
-    pub max_turns: usize,
-    /// Prompt and completion tokens one run may use, summed over its calls.
-    pub max_tokens: u64,
-    /// The longest one run may take.
-    pub time_limit: Duration,
+    /// Model calls one run may make; `None` sets no limit.
+    pub max_turns: Option<usize>,
+    /// Prompt and completion tokens one run may use, summed over its calls; `None` sets no limit.
+    pub max_tokens: Option<u64>,
+    /// The longest one run may take; `None` sets no limit.
+    pub time_limit: Option<Duration>,
 }
 
 /// One run of a kind, ending in one of `decisions`.
@@ -136,6 +141,7 @@ impl Slots {
 /// Gives a task's slot back when it ends, however it ends.
 struct Slot {
     slots: Arc<Mutex<Slots>>,
+    freed: Arc<Notify>,
     pool: Pool,
     user: String,
 }
@@ -143,7 +149,13 @@ struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         lock(&self.slots).give_back(self.pool, &self.user);
+        self.freed.notify_waiters();
     }
+}
+
+/// A slot [`Subagents::hold`] took, given back when dropped.
+pub struct Held {
+    _slot: Slot,
 }
 
 /// Every background task on the server, kept on `App`.
@@ -152,6 +164,8 @@ pub struct Subagents {
     /// The server's settings each run starts from; it sets its own model.
     llm: AgentLlmConfig,
     slots: Arc<Mutex<Slots>>,
+    /// Woken whenever a slot is given back, so a waiting [`Subagents::hold`] tries again.
+    freed: Arc<Notify>,
     tasks: Mutex<JoinSet<()>>,
     stop: CancellationToken,
     /// Woken whenever a turn ends, so a waiting delivery tries again.
@@ -164,6 +178,7 @@ impl Subagents {
             provider,
             llm,
             slots: Arc::default(),
+            freed: Arc::default(),
             tasks: Mutex::new(JoinSet::new()),
             stop: CancellationToken::new(),
             turn_ended: Notify::new(),
@@ -179,12 +194,7 @@ impl Subagents {
             return Err(Busy);
         }
 
-        lock(&self.slots).take(pool, user)?;
-        let slot = Slot {
-            slots: self.slots.clone(),
-            pool,
-            user: user.to_owned(),
-        };
+        let slot = self.take(pool, user)?;
         let stop = self.stop.clone();
         let mut tasks = lock(&self.tasks);
         // Reap what ended, so the set does not grow and a panic is seen.
@@ -204,6 +214,46 @@ impl Subagents {
             }
         });
         Ok(())
+    }
+
+    /// Takes one of `user`'s slots in `pool`, waiting until one is free; [`Busy`] only when
+    /// `cancel` fires or the server stops first. The slot is given back when [`Held`] drops.
+    pub async fn hold(
+        &self,
+        pool: Pool,
+        user: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Held, Busy> {
+        loop {
+            // Listening before trying, so a slot freed in between still wakes it.
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+
+            if self.stop.is_cancelled() || cancel.is_cancelled() {
+                return Err(Busy);
+            }
+
+            if let Ok(slot) = self.take(pool, user) {
+                return Ok(Held { _slot: slot });
+            }
+
+            tokio::select! {
+                _ = freed => {}
+                _ = cancel.cancelled() => return Err(Busy),
+                _ = self.stop.cancelled() => return Err(Busy),
+            }
+        }
+    }
+
+    fn take(&self, pool: Pool, user: &str) -> Result<Slot, Busy> {
+        lock(&self.slots).take(pool, user)?;
+        Ok(Slot {
+            slots: self.slots.clone(),
+            freed: self.freed.clone(),
+            pool,
+            user: user.to_owned(),
+        })
     }
 
     /// How many tasks `user` has going in `pool`.

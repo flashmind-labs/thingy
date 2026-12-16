@@ -191,6 +191,30 @@ ffi_enum! {
     }
 }
 
+/// The tool a chat turn spawns an agent with, for one part of its work.
+pub const SPAWN_AGENT: &str = "spawn_agent";
+
+/// Joins a spawned agent's own tool calls to it: they stream as `ToolStarted`
+/// and `ToolResult` events of the turn whose `call_id` is
+/// `agent_step_id(spawn call, own call)`. Apps that know it draw them inside
+/// the agent's step; older ones as steps of the turn.
+const AGENT_STEP: &str = "::";
+
+/// The `call_id` of call `call` of the agent `agent`, the `spawn_agent` call
+/// that started it.
+pub fn agent_step_id(agent: &str, call: &str) -> String {
+    format!("{agent}{AGENT_STEP}{call}")
+}
+
+/// The `spawn_agent` call whose agent made the call `call_id`, `None` for a
+/// call of the turn itself.
+pub fn agent_of_step(call_id: &str) -> Option<&str> {
+    call_id
+        .split_once(AGENT_STEP)
+        .map(|(agent, _)| agent)
+        .filter(|agent| !agent.is_empty())
+}
+
 ffi_enum! {
     /// Work the server asks the phone to do during a run. `Approve` asks the user to
     /// allow a tool call, answered as `{"decision": "allow"}`, where the

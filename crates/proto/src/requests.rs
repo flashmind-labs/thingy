@@ -1369,6 +1369,11 @@ requests! {
     /// ended or stopped before it could, so the app sends it as a prompt.
     /// Servers from before it do not answer it.
     437 SteerRun { run_id: String, message: String } => Call<Steered>
+    /// Stops one agent the caller's running run `run_id` spawned, by the
+    /// `call_id` of its `spawn_agent` call; the run goes on, and the agent's
+    /// step ends with what it did so far. `false` when no such agent runs.
+    /// Servers from before it do not answer it.
+    438 StopAgent { run_id: String, agent: String } => Call<bool>
 }
 
 #[cfg(test)]

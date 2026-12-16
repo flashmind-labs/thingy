@@ -41,6 +41,25 @@ pub async fn answer_approval(
     answer_chat(&app, answer, Some(on_event)).await
 }
 
+/// Answers a call of an agent a running turn spawned. The turn goes on, so
+/// there is no run to follow: the bar is following it already.
+#[tauri::command]
+pub async fn answer_agent_approval(
+    app: AppHandle,
+    session: String,
+    query_id: String,
+    decision: Decision,
+) -> Result<()> {
+    let thingy = app.state::<Arc<Thingy>>().inner().clone();
+    thingy.approve(&session, query_id.clone(), decision).await?;
+
+    if let Err(e) = app.emit("approval-answered", ApprovalAnswered { session, query_id }) {
+        log::warn!("telling the windows an approval was answered: {e}");
+    }
+
+    Ok(())
+}
+
 /// Answers an approval a turn waits on and streams the run it resumes into
 /// `on_event`. Without one, from a notification, the run is followed only
 /// when live mode reads it out; the bar follows it on `approval-answered`.

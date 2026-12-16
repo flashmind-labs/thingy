@@ -210,6 +210,12 @@ pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) ->
     Ok(live.steer(message).await.unwrap_or(Steered::Ended {}))
 }
 
+/// Stops one agent a running run spawned; the run goes on.
+pub(super) async fn stop_agent(cx: Cx, StopAgent { run_id, agent }: StopAgent) -> Reply<bool> {
+    owned_run(&cx, &run_id).await?;
+    Ok(cx.app.stop_agent(&run_id, &agent))
+}
+
 /// Resumes a run's events after `after`, the last `seq` the client saw.
 pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Reply<()> {
     let GetEvents { run_id, after } = req;
@@ -282,6 +288,14 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         decision,
         for_session,
     } = req;
+    // A call of an agent the running turn spawned waits for its answer in the turn.
+    if let Some(run) = cx
+        .app
+        .answer_agent_call(cx.user.id(), &query_id, decision, for_session)
+    {
+        return Ok(run);
+    }
+
     let message = Message {
         session_id,
         request_id: Uuid::nil(),

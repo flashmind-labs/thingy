@@ -7,18 +7,19 @@ import { attached, attachError, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
-import { loadTurnAgent, sourceRow } from "./history.ts";
-import type { WebSource } from "./history.ts";
+import { agentRun, agentState, loadTurnAgent, sourceRow } from "./history.ts";
+import type { SpawnedAgent, WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
-import { QUIET_TOOLS, stepLabel } from "./tools.ts";
+import { QUIET_TOOLS, SPAWN_AGENT, stepLabel } from "./tools.ts";
 import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endTool, startTool, stopTools } from "./turn-steps-state.ts";
-import { approvalCard, type Asking } from "./approval-cards.ts";
+import { endAgent, endTool, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
+import type { Step } from "../ui/turn.ts";
+import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer } from "./queue.ts";
 import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
@@ -30,8 +31,10 @@ export type BarEvent =
   /// new piece of text, after the steps before it.
   | { kind: "text"; segment: number; html: string }
   | { kind: "reasoning"; delta: string }
-  | { kind: "tool_started"; call_id: string; name: string; description: string }
-  | ({ kind: "tool_result"; call_id: string; name: string; success: boolean } & ToolOutput)
+  /// `parent` is the `spawn_agent` call whose agent made the call, `null`
+  /// for a call of the turn itself.
+  | { kind: "tool_started"; call_id: string; name: string; description: string; parent: string | null }
+  | ({ kind: "tool_result"; call_id: string; name: string; success: boolean; parent: string | null; agent: SpawnedAgent | null } & ToolOutput)
   | { kind: "sources"; sources: WebSource[] }
   | { kind: "replies"; replies: string[] }
   | ({ kind: "approval" } & Asking)
@@ -51,6 +54,8 @@ export function finish(id: string | null, turn: Turn) {
   replyActs(turn);
   if (turnState(turn).user) loadTurnAgent(id, turn);
   const e = live.get(id);
+  // A card an agent of the turn showed goes with the turn.
+  if (e) dropAgentCard(id, e);
 
   if (e?.run?.turn === turn) {
     e.run = null;
@@ -170,13 +175,18 @@ export function follow(id: string | null, first: Turn) {
         work = true;
         later();
         return;
-      case "tool_started":
+      case "tool_started": {
         if (QUIET_TOOLS.has(ev.name)) break;
-        startTool(turnState(turn).steps, { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run" }, Date.now());
+        const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { task: ev.description, summary: null, steps: [] } : null;
+        const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent };
+        if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
+        else startAgentCall(turnState(turn).steps, ev.parent, step, Date.now());
         drawWork(turn);
         break;
+      }
       case "tool_result": {
         endTool(turnState(turn).steps, ev.call_id, ev.success);
+        if (ev.agent) endAgent(turnState(turn).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(turn);
         toolOutput(turn, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
         break;
@@ -301,6 +311,14 @@ export async function watchRun(id: string | null) {
 /// or one another device started.
 export function followAnswered(id: string | null, turn: Turn, runId: string) {
   return runTurn(id, turn, invoke("follow_run", { runId, onEvent: follow(id, turn) }));
+}
+
+/// Stops agent `agent` of the run drawing into `turn`; the turn goes on.
+export function stopAgent(turn: Turn, agent: string) {
+  for (const e of live.values()) {
+    const runId = e.run?.turn === turn ? e.run.id : null;
+    if (runId) void invoke("stop_agent", { runId, agent }).catch(() => {});
+  }
 }
 
 /// Stops the run at once: the chat lets go of it and takes the next prompt
