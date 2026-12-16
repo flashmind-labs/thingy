@@ -109,7 +109,12 @@ pub const SAMPLES: &[(Page, &str, Author, &str)] = &[
 ];
 
 /// Streamed into the last case of the blocks page, a few words at a time.
-const STREAMED: &str = "Streaming, word by word: **finished blocks keep their layout** while new words fade in.\n\n- One item\n- Another with $e^{i\\pi} + 1 = 0$\n\n```text\nsome code\n```\n\nDone.";
+const STREAMED: &str = concat!(
+    "Streaming, word by word: **finished blocks keep their layout** while new words fade in.\n\n- One item\n- Another with $e^{i\\pi} + 1 = 0$\n\n```openui\n",
+    "root = Stack([form])\n$name = \"\"\n",
+    "form = Form(\"note\", [Input(\"name\", \"Name\", $name, \"Type while it streams\", true), TextArea(\"notes\", \"Notes\", \"\", \"What stays\", 2)], \"Send\")\n",
+    "```\n\nDone."
+);
 
 pub struct MarkdownGallery {
     page: Page,
@@ -163,22 +168,28 @@ impl MarkdownGallery {
     }
 
     /// Feeds [`STREAMED`] into `reply` a few characters each 60 ms, again
-    /// and again.
+    /// and again, holding a while before the OpenUI block closes, so its
+    /// fields can be typed in while it streams.
     fn stream(reply: Entity<Reply>, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |_, cx| {
+            let hold = STREAMED.find("```\n\nDone").unwrap_or(STREAMED.len());
+
             loop {
                 let mut end = 0;
 
                 while end < STREAMED.len() {
-                    end = (end + 6).min(STREAMED.len());
+                    let next = (end + 3).min(STREAMED.len());
+                    let pause = match end < hold && next >= hold {
+                        true => Duration::from_secs(4),
+                        false => Duration::from_millis(60),
+                    };
+                    end = next;
                     while !STREAMED.is_char_boundary(end) {
                         end += 1;
                     }
                     let text = &STREAMED[..end];
                     reply.update(cx, |reply, cx| reply.set_markdown(text, cx));
-                    cx.background_executor()
-                        .timer(Duration::from_millis(60))
-                        .await;
+                    cx.background_executor().timer(pause).await;
                 }
 
                 cx.background_executor().timer(Duration::from_secs(3)).await;
