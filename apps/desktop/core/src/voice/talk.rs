@@ -32,7 +32,7 @@ impl Voice {
             Ok(opened) => opened,
             Err(e) => return self.fail(id, UNAVAILABLE, format!("live talk did not open: {e}")),
         };
-        let up = tauri::async_runtime::spawn(async move {
+        let up = self.runtime.spawn(async move {
             while let Some(pcm) = sound.recv().await {
                 if let Err(e) = uplink.send(&ByteBuf::from(pcm)).await {
                     log::debug!("live talk audio stopped going up: {e}");

@@ -7,7 +7,7 @@ use super::{
     reader::{Ready, Voiced},
     session::Start,
 };
-use crate::thingy::state::NoticeVoice;
+use crate::state::NoticeVoice;
 use std::sync::Arc;
 use thingy_live::Input;
 use thingy_proto::{Notice, SpeakNotice, VoiceNote};
@@ -86,7 +86,7 @@ impl Voice {
         };
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.reader.start(reader);
+            s.reader.start(&self.runtime, reader);
         }
     }
 }

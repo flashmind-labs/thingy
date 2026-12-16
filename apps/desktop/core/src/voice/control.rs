@@ -8,11 +8,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tauri::async_runtime::JoinHandle;
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
 use tokio::{
     sync::mpsc,
+    task::JoinHandle,
     time::{interval, sleep},
 };
 use uuid::Uuid;
@@ -211,7 +211,7 @@ impl Voice {
     /// waits for it, as the chat takes no new one before.
     fn cancel_run(&self, chat: Option<Uuid>, run: Option<String>) -> JoinHandle<()> {
         let thingy = self.thingy.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             let run = match (run, chat) {
                 (Some(run), _) => run,
                 (None, Some(chat)) => {

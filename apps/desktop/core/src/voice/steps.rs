@@ -210,5 +210,5 @@ fn app_name(slug: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_steps.rs"]
+#[path = "../tests/voice/steps.rs"]
 mod tests;

@@ -53,10 +53,9 @@ use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 pub use thingy_desktop_core::voice::avatar::{
-    Area, Avatar, CELL, Clicked, Clicks, Corner, DockScreen, LivePlace, MARGIN, Notch, Press,
-    Release, Screen, beside_bar, corner_at, default_spot, dock_frame, dock_left,
-    double_click_interval, frame, glide_step, is_click, live_place, reduce_motion, screen_at,
-    spot_of,
+    Area, Avatar, CELL, Clicked, Clicks, Corner, DockScreen, MARGIN, Notch, Press, Release, Screen,
+    beside_bar, corner_at, default_spot, dock_frame, dock_left, double_click_interval, frame,
+    glide_step, is_click, reduce_motion, screen_at, spot_of,
 };
 
 pub const LABEL: &str = "avatar";

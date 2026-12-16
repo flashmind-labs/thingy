@@ -86,7 +86,7 @@ impl Voice {
             text
         };
         let me = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        let task = self.runtime.spawn(async move {
             let check = me.thingy.call(CheckUtterance { text: text.clone() }).await;
             let start = match &check {
                 Ok(check) => starts_early(check),
@@ -129,7 +129,7 @@ impl Voice {
         });
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.tasks.push(task.inner().abort_handle());
+            s.tasks.push(task.abort_handle());
         }
     }
 
@@ -194,7 +194,7 @@ impl Voice {
 
         if let Some(run) = stopping {
             let thingy = self.thingy.clone();
-            tauri::async_runtime::spawn(async move {
+            self.runtime.spawn(async move {
                 if let Err(e) = thingy.call(CancelRun { id: run }).await {
                     log::warn!("stopping an early turn: {e}");
                 }
@@ -229,7 +229,7 @@ impl Voice {
             (s.chat, run)
         };
         let me = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        let task = self.runtime.spawn(async move {
             let (chat, run) = stopping;
 
             if let Some(run) = run
@@ -246,11 +246,11 @@ impl Voice {
         });
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.tasks.push(task.inner().abort_handle());
+            s.tasks.push(task.abort_handle());
         }
     }
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_early.rs"]
+#[path = "../tests/voice/early.rs"]
 mod tests;

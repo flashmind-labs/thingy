@@ -425,7 +425,12 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::OnScreen::default());
     app.manage(center::window::FrameSave::default());
     app.manage(center::Pending::default());
-    let voice = Voice::new(events.clone(), Arc::new(handle.clone()), thingy.clone());
+    let voice = Voice::new(
+        events.clone(),
+        Arc::new(voice::AppShell(handle.clone())),
+        thingy.clone(),
+        tauri::async_runtime::handle().inner().clone(),
+    );
     app.manage(voice.clone());
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());

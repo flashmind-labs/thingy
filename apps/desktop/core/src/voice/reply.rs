@@ -4,15 +4,14 @@
 use super::{
     Voice,
     event::LiveEvent,
-    news::{self, Heard},
+    news::{self, Heard, RunNews},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{Failure, RunNews, Sent, to_bar};
+use crate::thingy::{Failure, Listener, RunSink, Sent};
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
-use tauri::ipc::Channel;
 use thingy_live::{Input, Phase, Reading};
 use thingy_proto::desktop::Tree;
 use uuid::Uuid;
@@ -137,7 +136,7 @@ impl Voice {
         let me = self.clone();
         // The run goes on in the chat whatever happens to the reader, so
         // it marks itself over here.
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             let screen = screen_now(thingy.use_mac()).await;
             let sent = Sent {
                 message: text,
@@ -147,8 +146,6 @@ impl Voice {
                 spoken: true,
                 screen,
             };
-            // The chat shows the run when it is opened; nothing here draws it.
-            let quiet = Channel::new(|_| Ok(()));
 
             // Talked over: the turn it stopped lets go of the chat first.
             if let Some(stopping) = stopping {
@@ -159,7 +156,9 @@ impl Voice {
                 me.wait_free(chat).await;
             }
 
-            let answer = thingy.post(chat, sent, to_bar(quiet, Some(&teller))).await;
+            // The chat shows the run when it is opened; nothing here draws it.
+            let quiet = RunSink::new(|_| true).heard_by(Some(&teller as &dyn Listener));
+            let answer = thingy.post(chat, sent, quiet).await;
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");
                 teller.tell(RunNews::Failed(Failure::Lost(e.to_string())));
@@ -208,7 +207,7 @@ impl Voice {
         };
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.reader.start(reader);
+            s.reader.start(&self.runtime, reader);
         }
     }
 
@@ -296,7 +295,7 @@ impl Voice {
         }
 
         let me = self.clone();
-        s.reader.start(async move {
+        s.reader.start(&self.runtime, async move {
             let voiced = Voiced::new(0);
             me.read(id, Feed::Lines(lines), &voiced).await;
             me.input(id, Input::SpeakDone);
@@ -332,7 +331,7 @@ impl Voice {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_reply.rs"]
+#[path = "../tests/voice/reply.rs"]
 mod tests;
 
 /// What the Mac shows, for a spoken message to carry when "Let Thingy use
@@ -342,7 +341,7 @@ async fn screen_now(use_mac: bool) -> Option<Tree> {
         return None;
     }
 
-    let read = tauri::async_runtime::spawn_blocking(|| crate::desktop::screen(SCREEN_ELEMENTS));
+    let read = tokio::task::spawn_blocking(|| crate::desktop::screen(SCREEN_ELEMENTS));
 
     match tokio::time::timeout(SCREEN_WAIT, read).await {
         Ok(Ok(screen)) => screen,
@@ -374,7 +373,7 @@ pub(super) fn warm_screen(use_mac: bool) {
         *warmed = Some(Instant::now());
     }
 
-    tauri::async_runtime::spawn_blocking(|| {
+    tokio::task::spawn_blocking(|| {
         let _ = crate::desktop::screen(SCREEN_ELEMENTS);
     });
 }

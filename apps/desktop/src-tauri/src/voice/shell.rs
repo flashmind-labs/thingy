@@ -1,104 +1,79 @@
-//! What live mode asks of the windows around it: the bar, the avatar,
-//! notifications, the main thread and the linked Mac. The Tauri app answers
-//! through its `AppHandle`; another shell answers with its own windows.
+//! Live mode's `Shell`, answered by the Tauri app through its `AppHandle`.
 
 use super::avatar;
 use crate::{bar, desktop::Desktop, notices::notify};
 use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Manager};
+use thingy_desktop_core::voice::Shell;
 use thingy_proto::Notice;
 
-pub trait Shell: Send + Sync + 'static {
-    fn bar_open(&self) -> bool;
-    fn bar_focused(&self) -> bool;
-    /// Shows the bar, on `view` when given.
-    fn show_bar(&self, view: Option<&str>);
-    /// Shows the bar with the avatar beside it.
-    fn show_bar_for_avatar(&self);
-    fn toggle_bar(&self);
-    fn dismiss_bar(&self);
-    /// Hides the bar without the hide counting as the user's.
-    fn put_away_bar(&self);
-    fn show_avatar(&self) -> anyhow::Result<()>;
-    /// The avatar goes back to how it rests.
-    fn rest_avatar(&self);
-    /// Docks the avatar at the top of the screen, for live mode.
-    fn dock_avatar(&self) -> anyhow::Result<()>;
-    fn undock_avatar(&self);
-    /// Shows `notice` as a notification.
-    fn notify(&self, notice: &Notice);
-    fn notify_text(&self, title: &str, body: &str);
-    /// Runs `run` on the main thread, where AppKit lives.
-    fn run_on_main(&self, run: Box<dyn FnOnce() + Send>) -> anyhow::Result<()>;
-    /// Where live mode keeps the sound it plays.
-    fn cache_dir(&self) -> anyhow::Result<PathBuf>;
-    /// The link that lets the assistant use this Mac, once it is up.
-    fn desktop(&self) -> Option<Arc<Desktop>>;
-}
+/// The Tauri app's windows, as live mode asks for them.
+pub(crate) struct AppShell(pub(crate) AppHandle);
 
-impl Shell for AppHandle {
+impl Shell for AppShell {
     fn bar_open(&self) -> bool {
-        bar::is_open(self)
+        bar::is_open(&self.0)
     }
 
     fn bar_focused(&self) -> bool {
-        bar::is_focused(self)
+        bar::is_focused(&self.0)
     }
 
     fn show_bar(&self, view: Option<&str>) {
-        bar::show(self, view);
+        bar::show(&self.0, view);
     }
 
     fn show_bar_for_avatar(&self) {
-        bar::show_for_avatar(self);
+        bar::show_for_avatar(&self.0);
     }
 
     fn toggle_bar(&self) {
-        bar::toggle(self);
+        bar::toggle(&self.0);
     }
 
     fn dismiss_bar(&self) {
-        bar::dismiss(self);
+        bar::dismiss(&self.0);
     }
 
     fn put_away_bar(&self) {
-        bar::put_away(self);
+        bar::put_away(&self.0);
     }
 
     fn show_avatar(&self) -> anyhow::Result<()> {
-        Ok(avatar::show(self)?)
+        Ok(avatar::show(&self.0)?)
     }
 
     fn rest_avatar(&self) {
-        avatar::rest(self);
+        avatar::rest(&self.0);
     }
 
     fn dock_avatar(&self) -> anyhow::Result<()> {
-        Ok(avatar::dock(self)?)
+        Ok(avatar::dock(&self.0)?)
     }
 
     fn undock_avatar(&self) {
-        avatar::undock(self);
+        avatar::undock(&self.0);
     }
 
     fn notify(&self, notice: &Notice) {
-        notify::notice(self, notice);
+        notify::notice(&self.0, notice);
     }
 
     fn notify_text(&self, title: &str, body: &str) {
-        notify::text(self, title, body);
+        notify::text(&self.0, title, body);
     }
 
     fn run_on_main(&self, run: Box<dyn FnOnce() + Send>) -> anyhow::Result<()> {
-        Ok(self.run_on_main_thread(run)?)
+        Ok(self.0.run_on_main_thread(run)?)
     }
 
     fn cache_dir(&self) -> anyhow::Result<PathBuf> {
-        Ok(self.path().app_cache_dir()?)
+        Ok(self.0.path().app_cache_dir()?)
     }
 
     fn desktop(&self) -> Option<Arc<Desktop>> {
-        self.try_state::<Arc<Desktop>>()
+        self.0
+            .try_state::<Arc<Desktop>>()
             .map(|desktop| desktop.inner().clone())
     }
 }

@@ -54,7 +54,7 @@ impl Voice {
                 }
 
                 let me = self.clone();
-                tauri::async_runtime::spawn(async move {
+                self.runtime.spawn(async move {
                     sleep(HOLD).await;
                     me.on_hold_timer(press);
                 });
@@ -67,7 +67,7 @@ impl Voice {
             }
             HoldStep::Tap(press) => {
                 let me = self.clone();
-                tauri::async_runtime::spawn(async move {
+                self.runtime.spawn(async move {
                     sleep(WINDOW).await;
                     me.on_tap_timer(press);
                 });
@@ -194,10 +194,10 @@ impl Voice {
                 return;
             }
 
-            state.warm = Some((press, open_audio(true, self.thingy.mics())));
+            state.warm = Some((press, open_audio(&self.runtime, true, self.thingy.mics())));
         }
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             sleep(WARM_FOR).await;
             me.cool(Some(press));
         });
@@ -217,10 +217,13 @@ impl Voice {
                 return;
             }
 
-            state.warm = Some((AVATAR_PRESS, open_audio(true, self.thingy.mics())));
+            state.warm = Some((
+                AVATAR_PRESS,
+                open_audio(&self.runtime, true, self.thingy.mics()),
+            ));
         }
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             sleep(WARM_FOR).await;
             me.cool(Some(AVATAR_PRESS));
         });

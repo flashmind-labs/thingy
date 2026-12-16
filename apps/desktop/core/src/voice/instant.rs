@@ -35,8 +35,8 @@ impl Voice {
         log::info!("live {id}: instant command: {}", action.label());
         let me = self.clone();
         let text = text.to_owned();
-        tauri::async_runtime::spawn(async move {
-            let reply = tauri::async_runtime::spawn_blocking(move || desktop::run_here(request))
+        self.runtime.spawn(async move {
+            let reply = tokio::task::spawn_blocking(move || desktop::run_here(request))
                 .await
                 .unwrap_or_else(|e| Reply::Failed {
                     reason: format!("the command stopped: {e}"),

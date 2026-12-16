@@ -103,11 +103,13 @@ impl Voice {
 
         // A realtime engine hears and answers itself; the default one only gives words.
         if !matches!(engine, LiveEngine::ElevenLabs | LiveEngine::Unknown) {
-            tauri::async_runtime::spawn(async move { me.run_talk(id, run, engine, sound).await });
+            self.runtime
+                .spawn(async move { me.run_talk(id, run, engine, sound).await });
             return;
         }
 
-        tauri::async_runtime::spawn(async move { me.run_transcription(id, run, sound).await });
+        self.runtime
+            .spawn(async move { me.run_transcription(id, run, sound).await });
     }
 
     /// Whether session `id` has a transcription running, not one ending
@@ -160,7 +162,7 @@ impl Voice {
                 return self.stt_ended(id, run, end);
             }
         };
-        let up = tauri::async_runtime::spawn(async move {
+        let up = self.runtime.spawn(async move {
             let mut sent = 0usize;
 
             while let Some(pcm) = sound.recv().await {
@@ -311,7 +313,7 @@ impl Voice {
             STT_RETRY
         };
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             sleep(wait).await;
 
             if me.is_run(id, run) {
@@ -344,7 +346,7 @@ impl Voice {
         };
         self.show(id);
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             sleep(FINISH_WAIT).await;
             me.finish_hold(id, run);
         });
@@ -399,5 +401,5 @@ impl Voice {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_transcribe.rs"]
+#[path = "../tests/voice/transcribe.rs"]
 mod tests;

@@ -1,6 +1,7 @@
 //! Reading lines aloud: each line's audio fetched while the one before
 //! plays, fillers in quiet stretches, and captions for lines without voice.
 
+use super::news::RunNews;
 use super::{
     Voice,
     audio::Audio,
@@ -9,7 +10,6 @@ use super::{
     rows::{Progress, Row},
     session::Playing,
 };
-use crate::thingy::RunNews;
 use anyhow::Context;
 use std::{
     path::PathBuf,
@@ -19,6 +19,7 @@ use std::{
 use thingy_live::{Filler, Fillers, Input, Phase, Reading};
 use thingy_proto::{Filler as FillerLine, Say};
 use tokio::{
+    runtime::Handle,
     sync::{mpsc, watch},
     task::AbortHandle,
     time::{interval, sleep},
@@ -40,17 +41,12 @@ pub(super) struct Reader(Option<AbortHandle>);
 
 impl Reader {
     /// Stops the reader there is and spawns `task` in its place.
-    pub(super) fn start<F>(&mut self, task: F)
+    pub(super) fn start<F>(&mut self, runtime: &Handle, task: F)
     where
         F: Future<Output = ()> + Send + 'static,
     {
         self.stop();
-        // Tests spawn on their own single-threaded runtime, so a reader
-        // cannot run on another thread while it is being replaced.
-        #[cfg(not(test))]
-        let reader = tauri::async_runtime::spawn(task).inner().abort_handle();
-        #[cfg(test)]
-        let reader = tokio::spawn(task).abort_handle();
+        let reader = runtime.spawn(task).abort_handle();
         self.0 = Some(reader);
     }
 
@@ -565,5 +561,5 @@ impl Voice {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_reader.rs"]
+#[path = "../tests/voice/reader.rs"]
 mod tests;

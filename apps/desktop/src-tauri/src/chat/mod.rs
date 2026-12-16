@@ -8,4 +8,4 @@ pub(crate) mod files;
 pub(crate) mod groups;
 pub(crate) mod sessions;
 
-pub(crate) use thingy_desktop_core::chat::{cards, history, markdown, products};
+pub(crate) use thingy_desktop_core::chat::{history, markdown};

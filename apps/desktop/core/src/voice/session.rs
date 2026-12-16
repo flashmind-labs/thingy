@@ -16,12 +16,12 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use tauri::async_runtime::JoinHandle;
 use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
+    runtime::Handle,
     sync::{mpsc, oneshot, watch},
-    task::AbortHandle,
+    task::{AbortHandle, JoinHandle},
 };
 use uuid::Uuid;
 
@@ -66,13 +66,13 @@ pub(super) struct Opening {
 /// Opens the engine off the async workers. Without `listen` it only plays,
 /// which needs no microphone permission. `mics` says which microphones go
 /// without voice processing. Dropping the `Opening` closes it.
-pub(super) fn open_audio(listen: bool, mics: Mics) -> Opening {
+pub(super) fn open_audio(runtime: &Handle, listen: bool, mics: Mics) -> Opening {
     let (mic, heard) = mpsc::channel(MIC_CHUNKS);
     let (opened, audio) = watch::channel(None);
     let (fail, failed) = oneshot::channel();
-    tauri::async_runtime::spawn(async move {
+    runtime.spawn(async move {
         let mic = listen.then_some(mic);
-        let open = tauri::async_runtime::spawn_blocking(move || Audio::open(mic, mics)).await;
+        let open = tokio::task::spawn_blocking(move || Audio::open(mic, mics)).await;
         let failure = match open {
             Ok(Ok(audio)) => {
                 // Nobody waiting means live mode already ended, and the
@@ -257,9 +257,9 @@ impl Voice {
             let warm = state.warm.take().map(|(_, opening)| opening);
             // A voice note only plays: it never asks for the microphone.
             let opening = match (&note, warm) {
-                (Some(_), _) => open_audio(false, self.thingy.mics()),
+                (Some(_), _) => open_audio(&self.runtime, false, self.thingy.mics()),
                 (None, Some(warm)) => warm,
-                (None, None) => open_audio(true, self.thingy.mics()),
+                (None, None) => open_audio(&self.runtime, true, self.thingy.mics()),
             };
             let Opening {
                 heard,
@@ -268,22 +268,20 @@ impl Voice {
             } = opening;
             let me = self.clone();
             let tasks = vec![
-                tauri::async_runtime::spawn(self.clone().pump(id, heard))
-                    .inner()
+                self.runtime
+                    .spawn(self.clone().pump(id, heard))
                     .abort_handle(),
-                tauri::async_runtime::spawn(self.clone().tick(id))
-                    .inner()
+                self.runtime.spawn(self.clone().tick(id)).abort_handle(),
+                self.runtime
+                    .spawn(async move {
+                        match failed.await {
+                            Ok(OpenFailure::Denied(why)) => me.fail(id, MIC_DENIED, why),
+                            Ok(OpenFailure::Other(why)) => me.fail(id, UNAVAILABLE, why),
+                            // The engine opened.
+                            Err(_) => {}
+                        }
+                    })
                     .abort_handle(),
-                tauri::async_runtime::spawn(async move {
-                    match failed.await {
-                        Ok(OpenFailure::Denied(why)) => me.fail(id, MIC_DENIED, why),
-                        Ok(OpenFailure::Other(why)) => me.fail(id, UNAVAILABLE, why),
-                        // The engine opened.
-                        Err(_) => {}
-                    }
-                })
-                .inner()
-                .abort_handle(),
             ];
             state.live = Some(Session {
                 id,
@@ -414,7 +412,7 @@ impl Voice {
         };
         let mut held = desktop.held();
         let me = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        let task = self.runtime.spawn(async move {
             loop {
                 let paused = held.borrow_and_update().is_some();
                 me.input(id, Input::Paused(paused));
@@ -426,7 +424,7 @@ impl Voice {
         });
 
         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.tasks.push(task.inner().abort_handle());
+            s.tasks.push(task.abort_handle());
         }
     }
 

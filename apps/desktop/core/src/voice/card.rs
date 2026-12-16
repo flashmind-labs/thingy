@@ -5,11 +5,11 @@
 //! `CARD_FOR` it goes, and the notice shows as its banner instead.
 
 use super::{NoticeCard, Voice};
+use crate::events::CoreEvent;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
-use thingy_desktop_core::events::CoreEvent;
 use thingy_proto::Notice;
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -50,7 +50,7 @@ impl Voice {
 
         self.emit_card(Some(card));
         let me = self.clone();
-        tauri::async_runtime::spawn(async move { me.expire(id).await });
+        self.runtime.spawn(async move { me.expire(id).await });
     }
 
     /// The card up now, for an orb opened after it came.
@@ -66,7 +66,7 @@ impl Voice {
         };
         self.emit_card(None);
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        self.runtime.spawn(async move {
             me.clone().speak_notice(card.notice).await;
             // It did not start, and its banner shows instead.
             if !me.is_live() {

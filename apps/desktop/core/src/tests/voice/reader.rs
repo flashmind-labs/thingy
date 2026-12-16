@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 fn gated_reader(reader: &mut Reader) -> (oneshot::Sender<()>, oneshot::Receiver<()>) {
     let (go, gate) = oneshot::channel();
     let (said, heard) = oneshot::channel();
-    reader.start(async move {
+    reader.start(&tokio::runtime::Handle::current(), async move {
         if gate.await.is_ok() {
             let _ = said.send(());
         }

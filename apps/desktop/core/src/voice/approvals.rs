@@ -86,12 +86,12 @@ impl Voice {
         }
 
         let me = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        let task = self.runtime.spawn(async move {
             if let Err(e) = me.say_once(id, text).await {
                 log::debug!("saying an approval waits: {e:#}");
             }
         });
-        s.tasks.push(task.inner().abort_handle());
+        s.tasks.push(task.abort_handle());
     }
 
     /// Plays `text` once, outside the reader: nothing follows it.

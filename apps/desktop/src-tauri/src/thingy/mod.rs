@@ -12,8 +12,8 @@ pub(crate) mod signout;
 pub use crate::chat::history::Turn;
 pub use run::{RunNews, to_bar};
 pub use thingy_desktop_core::thingy::{
-    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, LinkView, Notices, Sent,
-    Thingy, chat_id, qr_svg,
+    BarEvent, DataImage, Decision, Failure, FileUpload, LinkView, Notices, Sent, Thingy, chat_id,
+    qr_svg,
 };
 pub(crate) use thingy_desktop_core::{address, state};
 
