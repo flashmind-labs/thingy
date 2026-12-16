@@ -2,7 +2,9 @@
 //! outcome, repeated steps folded together, long outputs cut and secrets blanked out.
 
 use crate::{
-    apps::permissions::{self, ToolApp, describe_action, went_through},
+    apps::permissions::{
+        self, DENIED, SKIPPED as SKIPPED_CALL, ToolApp, describe_action, went_through,
+    },
     protocol::SPAWN_AGENT,
     tools::{self, mac::MacTool},
 };
@@ -46,6 +48,8 @@ pub(crate) struct DoneCall<'a> {
     pub(crate) args: &'a Value,
     /// What the call showed when it started, such as `On the Mac: click "Save"`.
     pub(crate) description: Option<&'a str>,
+    /// An app call as the actions log names it, with the records it touched from earlier reads.
+    pub(crate) action: Option<String>,
     pub(crate) output: &'a str,
     pub(crate) success: bool,
     pub(crate) at: DateTime<Utc>,
@@ -84,6 +88,8 @@ pub(crate) fn calls_since<'a>(
                     name: &call.name,
                     args: &call.arguments,
                     description: descriptions.get(call_id).map(String::as_str),
+                    action: permissions::lookup(&call.name)
+                        .map(|(app, _)| describe_action(&app, call, conversation)),
                     output,
                     success: !failed.contains(call_id) && went_through(output),
                     at: entry.timestamp,
@@ -166,12 +172,14 @@ fn line(call: &DoneCall<'_>) -> String {
     }
 
     if let Some((app, acts)) = permissions::lookup(call.name) {
-        let call_entry = ToolCall {
-            id: String::new(),
-            name: call.name.to_owned(),
-            arguments: call.args.clone(),
-        };
-        let action = describe_action(&app, &call_entry, &Conversation::new());
+        let action = call.action.clone().unwrap_or_else(|| {
+            let call = ToolCall {
+                id: String::new(),
+                name: call.name.to_owned(),
+                arguments: call.args.clone(),
+            };
+            describe_action(&app, &call, &Conversation::new())
+        });
         // An acting call's arguments say what it did; a read's result says what it found.
         let chars = if acts.on(call.args) && !matches!(app, ToolApp::Media) {
             0
@@ -193,6 +201,8 @@ fn outcome(call: &DoneCall<'_>, chars: usize) -> String {
     let text = call.output.split_whitespace().collect::<Vec<_>>().join(" ");
 
     match (call.success, chars) {
+        (false, _) if call.output == DENIED => "the user did not allow it".to_owned(),
+        (false, _) if call.output == SKIPPED_CALL => "not done".to_owned(),
         (false, _) => format!("failed: {}", clip(&text, 160)),
         (true, 0) => "done".to_owned(),
         (true, _) if text.is_empty() => "done".to_owned(),

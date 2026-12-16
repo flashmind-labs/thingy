@@ -208,7 +208,7 @@ export async function loadMemories() {
     M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null) }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;
-    M.history = groupHistory(history.map(parseVersion).filter((v): v is MemoryVersion => v !== null));
+    M.history = groupHistory((Array.isArray(history) ? history : []).map(parseVersion).filter((v): v is MemoryVersion => v !== null));
     M.loaded = true;
     M.error = "";
   } catch (e) {

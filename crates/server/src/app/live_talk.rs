@@ -361,6 +361,7 @@ impl Exchanged {
                 name: step.tool.into(),
                 args: &step.args,
                 description: self.descriptions.get(&step.id).map(String::as_str),
+                action: None,
                 output: &step.output,
                 success: step.success,
                 at: *at,
