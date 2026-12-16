@@ -411,7 +411,10 @@ async fn an_update_without_a_picture_keeps_the_last_one_and_pixels_alone_are_a_c
          never say it scrolled"
     );
     assert!(unchanged(Action::Scroll, waited.how));
-    assert!(!unchanged(Action::Click, waited.how));
+    // A click that only changed the picture, as a hover does, may not
+    // have landed: the done after it is skipped.
+    assert!(unchanged(Action::Click, waited.how));
+    assert!(!unchanged(Action::Type, waited.how));
 
     // The same update again, with the same picture, is no change.
     let before = screens.newest().unwrap();

@@ -413,8 +413,10 @@ fn pictured_only(action: Action) -> &'static str {
 pub(crate) fn unchanged(action: Action, how: How) -> bool {
     match how {
         How::Nothing => matches!(action, Action::Click | Action::Return | Action::Scroll),
-        // A click may change only pixels, as on a picture or a canvas.
-        How::Pictured => action == Action::Scroll,
+        // A hover changes only pixels: a click whose listed elements stayed
+        // may not have landed, so the lines after it, such as done, wait
+        // for a look. A click on a canvas costs one more ask.
+        How::Pictured => matches!(action, Action::Scroll | Action::Click),
         How::Navigated | How::Changed | How::Loading => false,
     }
 }

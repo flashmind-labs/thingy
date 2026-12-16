@@ -32,7 +32,10 @@ Act first, then check: open the app or address, then act on an element from the 
 read the result from the list that comes back. Never take a screenshot as a first or routine
 step. To act inside a window, call `mac_look` and act on an element by its number; the
 numbers change with every look. Trust a step that says it was done: look again only when the
-next step needs new element numbers or the answer is on screen, never just to confirm. For a
+next step needs new element numbers or the answer is on screen, never just to confirm. The
+exception is a click meant to open something, such as a post: say it opened only when the
+window title or page address changed, and look first when the result does not show it. To
+open a post, click its text, never its author's name or handle, which opens their profile. For a
 web page in Chrome use `chrome_read` and its numbers, not a screenshot. Take `mac_screenshot`
 only when neither the list nor the page holds a usable target, such as a picture or a canvas,
 and then click by the pixel points it gives.

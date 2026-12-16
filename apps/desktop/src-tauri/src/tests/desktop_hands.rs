@@ -179,3 +179,23 @@ fn keys_that_went_nowhere_may_be_typed_another_way() {
     // Half of it went in: typing again would double it.
     assert_eq!(landing("https://x.com", "", "https://"), Landing::Other);
 }
+
+#[test]
+fn a_posted_click_that_only_changed_the_glance_did_not_land() {
+    // A hover highlight moves frames in the page, not what a click changes.
+    assert!(!Change::Glance.posted_landed());
+    assert!(!Change::Nothing.posted_landed());
+    assert!(Change::Marks.posted_landed());
+
+    // A real click or a press counts any change.
+    assert!(Change::Glance.any());
+    assert!(!Change::Nothing.any());
+}
+
+#[test]
+fn text_in_a_web_page_gets_a_real_click_first() {
+    assert!(real_click_first(Some("AXStaticText"), true));
+    assert!(!real_click_first(Some("AXStaticText"), false));
+    assert!(!real_click_first(Some("AXLink"), true));
+    assert!(!real_click_first(None, true));
+}

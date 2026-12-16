@@ -12,7 +12,7 @@
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
-    hands::{self, AppWindow, Handled, Hands, Landing, Rect, Spot},
+    hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot},
     keys,
     overlay::TITLE,
     tables::{self, Frame, Seen, Tables},
@@ -369,7 +369,17 @@ impl Session {
                 width: f.width,
                 height: f.height,
             });
-            let (clicked, at) = click_through(pid, center, button, count, Some(&element.ax), area);
+            let real_first =
+                hands::real_click_first(Some(element.seen.role.as_str()), in_web_page(&element.ax));
+            let (clicked, at) = click_through(
+                pid,
+                center,
+                button,
+                count,
+                Some(&element.ax),
+                area,
+                real_first,
+            );
             let reply = match clicked {
                 Clicked::Covered if pressed => done(format!(
                     "Pressed {what}; nothing changed, and Thingy's own window covers it, so it \
@@ -378,7 +388,7 @@ impl Session {
                 Clicked::Covered => failed(format!(
                     "Thingy's own window covers {what}, so it cannot be clicked."
                 )),
-                clicked => done(clicked.detail(&what, pressed)),
+                clicked => done(clicked.detail(&what, pressed, !real_first)),
             };
             return landed(reply, at);
         }
@@ -412,12 +422,16 @@ impl Session {
         }
 
         // A point names no element to move to when Thingy covers it.
-        let (clicked, at) = click_through(pid, point, button, count, hit.as_deref(), None);
+        let real_first = hit.as_deref().is_some_and(|hit| {
+            hands::real_click_first(string_attr(hit, "AXRole").as_deref(), in_web_page(hit))
+        });
+        let (clicked, at) =
+            click_through(pid, point, button, count, hit.as_deref(), None, real_first);
         let reply = match clicked {
             Clicked::Covered => {
                 failed("Thingy's own window covers that point, so it cannot be clicked.")
             }
-            clicked => done(clicked.detail(&what, pressed)),
+            clicked => done(clicked.detail(&what, pressed, !real_first)),
         };
         landed(reply, at)
     }
@@ -449,7 +463,7 @@ impl Session {
 
         let probe = Probe::take(None, marks);
         post_to(pid, Some(window), scroll_event(point, dx, dy));
-        let reply = if probe.changed(None, marks, SCROLL_CHECK) {
+        let reply = if probe.changed(None, marks, SCROLL_CHECK, true).any() {
             log::info!("scrolled with events posted to the app");
             done("Scrolled.")
         } else if hands::covers(&own_blockers(pid, point), point.x, point.y) {
@@ -458,7 +472,7 @@ impl Session {
             let probe = Probe::take(None, marks);
             real_scroll(point, dx, dy);
 
-            if probe.changed(None, marks, SCROLL_CHECK) {
+            if probe.changed(None, marks, SCROLL_CHECK, true).any() {
                 log::info!("scrolled with a real scroll, the pointer back after");
                 done("Scrolled.")
             } else {
@@ -940,6 +954,28 @@ fn frame(element: &AXUIElement) -> Option<(CGPoint, CGSize)> {
     read.then_some((point, extent))
 }
 
+/// How many parents up a web page's element may sit below its web area.
+const WEB_DEPTH: usize = 40;
+
+/// Whether `element` is inside a web page, below an `AXWebArea`.
+fn in_web_page(element: &AXUIElement) -> bool {
+    let mut node = attr(element, "AXParent").and_then(as_element);
+
+    for _ in 0..WEB_DEPTH {
+        let Some(each) = node else {
+            return false;
+        };
+
+        if string_attr(&each, "AXRole").as_deref() == Some("AXWebArea") {
+            return true;
+        }
+
+        node = attr(&each, "AXParent").and_then(as_element);
+    }
+
+    false
+}
+
 fn pressable(element: &AXUIElement) -> bool {
     has_action(element, "AXPress")
 }
@@ -1294,7 +1330,7 @@ fn press(element: &AXUIElement, parents: usize) -> Pressed {
                 return Pressed::Refused;
             }
 
-            return match probe.changed(Some(&each), marks, PRESS_CHECK) {
+            return match probe.changed(Some(&each), marks, PRESS_CHECK, true).any() {
                 true => Pressed::Changed,
                 false => Pressed::Unchanged,
             };
@@ -1356,29 +1392,39 @@ enum Clicked {
 
 impl Clicked {
     /// What the reply says about clicking `what`, which was `pressed`
-    /// first with no change.
-    fn detail(self, what: &str, pressed: bool) -> String {
-        let tried = match pressed {
-            true => "pressing it and a click sent to the app",
-            false => "a click sent to the app",
+    /// first with no change, and `posted` a click when it was not text in
+    /// a web page, clicked for real first.
+    fn detail(self, what: &str, pressed: bool, posted: bool) -> String {
+        let tried = match (pressed, posted) {
+            (true, true) => Some("pressing it and a click sent to the app"),
+            (true, false) => Some("pressing it"),
+            (false, true) => Some("a click sent to the app"),
+            (false, false) => None,
         };
 
-        match self {
-            Self::Posted | Self::Covered => format!("Clicked {what}."),
-            Self::Real => format!(
+        match (self, tried) {
+            (Self::Posted | Self::Covered, _) => format!("Clicked {what}."),
+            (Self::Real, Some(tried)) => format!(
                 "Clicked {what} with a real click, as {tried} changed nothing; the pointer \
                  went back."
             ),
-            Self::Nothing => {
+            (Self::Real, None) => {
+                format!("Clicked {what} with a real click; the pointer went back.")
+            }
+            (Self::Nothing, Some(tried)) => {
                 format!("Clicked {what}, but nothing changed: not by {tried}, nor by a real click.")
+            }
+            (Self::Nothing, None) => {
+                format!("Clicked {what} with a real click, but nothing changed.")
             }
         }
     }
 }
 
 /// Clicks `point` in app `pid` with events posted to it alone, then, when
-/// that changed nothing, with a real click; `target` is what is there and
-/// `area` its frame. When one of Thingy's windows that takes clicks is over
+/// that changed nothing a click should change, with a real click; with
+/// `real_first`, only the real click. `target` is what is there and `area`
+/// its frame. When one of Thingy's windows that takes clicks is over
 /// the point, the real click goes to a free point of `area` instead. Says
 /// how it went and where it clicked last.
 fn click_through(
@@ -1388,15 +1434,28 @@ fn click_through(
     count: u8,
     target: Option<&AXUIElement>,
     area: Option<Rect>,
+    real_first: bool,
 ) -> (Clicked, CGPoint) {
     let marks = || click_marks(target);
 
-    let probe = Probe::take(target, marks);
-    post_click(pid, point, button, count);
+    if real_first {
+        log::info!("text in a web page: a real click, not one posted to the app");
+    } else {
+        let probe = Probe::take(target, marks);
+        post_click(pid, point, button, count);
 
-    if probe.changed(target, marks, PRESS_CHECK) {
-        log::info!("clicked with events posted to the app");
-        return (Clicked::Posted, point);
+        // The pointer moving over a page highlights what is under it, which
+        // changes the glance and nothing a click changes.
+        let change = probe.changed(target, marks, PRESS_CHECK, false);
+
+        if change.posted_landed() {
+            log::info!("clicked with events posted to the app");
+            return (Clicked::Posted, point);
+        }
+
+        if change == Change::Glance {
+            log::info!("a click posted to the app changed only the glance, as a hover does");
+        }
     }
 
     let blockers = own_blockers(pid, point);
@@ -1427,7 +1486,7 @@ fn click_through(
     let probe = Probe::take(target, marks);
     click_back(real, button, count);
 
-    if probe.changed(target, marks, PRESS_CHECK) {
+    if probe.changed(target, marks, PRESS_CHECK, true).any() {
         log::info!(
             "clicked with a real click at {:.0},{:.0}, the pointer back after",
             real.x,
@@ -1561,19 +1620,36 @@ impl Probe {
         }
     }
 
-    /// Whether the screen changed within `wait`.
-    fn changed(&self, also: Option<&AXUIElement>, marks: impl Fn() -> u64, wait: Duration) -> bool {
+    /// What changed on the screen within `wait`. A change of `marks`
+    /// ends the wait at once, and so does one of the glance when
+    /// `glance_ends`; else the wait goes on in case the marks change.
+    fn changed(
+        &self,
+        also: Option<&AXUIElement>,
+        marks: impl Fn() -> u64,
+        wait: Duration,
+        glance_ends: bool,
+    ) -> Change {
         let until = Instant::now() + wait;
+        let mut seen = Change::Nothing;
 
         loop {
             sleep(GLANCE_EVERY);
 
-            if marks() != self.marks || (self.steady && glance(also) != self.glance) {
-                return true;
+            if marks() != self.marks {
+                return Change::Marks;
+            }
+
+            if self.steady && seen == Change::Nothing && glance(also) != self.glance {
+                seen = Change::Glance;
+
+                if glance_ends {
+                    return seen;
+                }
             }
 
             if Instant::now() >= until {
-                return false;
+                return seen;
             }
         }
     }

@@ -1269,6 +1269,54 @@ fn picture(seq: u64, jpeg: Vec<u8>) -> Frame {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_click_that_only_changed_the_picture_skips_the_done_after_it() {
+    let model = Model::with(vec![
+        Script::Fixed(vec![
+            "click \"Address and search bar\"\n",
+            "done \"Opened the post.\"\n",
+        ]),
+        Script::Fixed(vec!["done \"The post did not open.\"\n"]),
+    ]);
+    let pushing = Pushing::default();
+    pushing.screens.push(ScreenUpdate {
+        frame: Some(picture(1, vec![1, 1, 1])),
+        ..chrome_update("Home / X", "https://x.com/home", None, 20)
+    });
+    // A hover redraws the post: the list and the page stay the same.
+    *pushing.clicked.lock().unwrap() = Some(ScreenUpdate {
+        frame: Some(picture(2, vec![2, 2, 2])),
+        ..chrome_update("Home / X", "https://x.com/home", None, 20)
+    });
+    let screen = Screen::default();
+    let brain = Brain {
+        sees_images: true,
+        ..brain(&model)
+    };
+    let outcome = plan(
+        &brain,
+        &pushing,
+        None,
+        &screen,
+        &Ask {
+            message: "open the post",
+            earlier: &[],
+            languages: None,
+            screen: None,
+            closed_before: false,
+        },
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    // The done in the same reply as the click was skipped, and the model
+    // asked again with what the click did.
+    assert_eq!(model.asked().len(), 2);
+    let told = model.asked()[1].last().unwrap().clone();
+    assert!(told.contains("the click may not have landed"), "{told}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn every_reply_sees_the_newest_picture_of_the_screen() {
     let model = Model::with(vec![
         Script::Fixed(vec!["click \"Address and search bar\"\n"]),
@@ -1324,7 +1372,7 @@ async fn every_reply_sees_the_newest_picture_of_the_screen() {
         "{first}"
     );
     assert!(first.contains("pixel x * 0.80, y * 0.80"), "{first}");
-    // Pixels alone changing is a change, not a missed click.
+    // Pixels alone changing is told as such, not as nothing changing.
     let output = &outcome.steps[0].output;
     assert!(
         output.contains("the picture changed, the listed elements did not"),

@@ -64,6 +64,12 @@ How to work:
   to it, which count as the one meant. A post's own controls (Reply, Repost, Like) are the
   first ones listed after its author's link and text, before the next post's author. If it
   is not listed, scroll down a little and find again.
+- To open or click a post or tweet, click its text: the text listed right after its author's
+  link, by number or by quoted name. Never click the author's name or handle (that opens their
+  profile), the time, a picture or another link in it unless the user named that.
+- After a click meant to open something (a post, a link, a page), end the reply with look,
+  not done, unless the click's results already show the window title or page address
+  changed. Never write done after a click whose results say it may not have landed.
 - Like, Repost, Follow, Bookmark and other toggles act at once: click one only on the item
   the user means, and never to close, open or move anything. If a click went elsewhere, say
   so plainly.

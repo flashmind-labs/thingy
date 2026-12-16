@@ -191,6 +191,43 @@ pub(crate) fn may_press_parent(hit: Option<Rect>, parent: Option<Rect>) -> bool 
     })
 }
 
+/// What a try at a click changed: nothing, only the wider glance of the
+/// window (frames and far elements, as a hover or the page moving does),
+/// or what a click should change (the target and what it holds, focus,
+/// the window's title, windows and menus).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Nothing,
+    Glance,
+    Marks,
+}
+
+impl Change {
+    /// Whether a click posted to the app landed. The pointer moving over
+    /// a page highlights what is under it, so a glance that changed is no
+    /// landing: the real click follows.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn posted_landed(self) -> bool {
+        self == Self::Marks
+    }
+
+    /// Whether anything changed, for a press, a real click or a scroll.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn any(self) -> bool {
+        self != Self::Nothing
+    }
+}
+
+/// Whether a click on an element with `role` that pressing did not settle
+/// goes straight to a real click: text inside a web page, such as a post's
+/// text, which opens the post only through the page's own click handler,
+/// which a click posted to the browser alone does not reach.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn real_click_first(role: Option<&str>, in_web_page: bool) -> bool {
+    in_web_page && role == Some("AXStaticText")
+}
+
 /// An app window on screen: its owner, its number and its frame.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
