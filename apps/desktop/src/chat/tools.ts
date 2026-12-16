@@ -86,7 +86,6 @@ export const TOOL_LABELS: Record<string, string> = {
   mac_brew_install: "Installing with Homebrew",
   mac_run_command: "Running a command on the Mac",
   server_run_command: "Running a command on the server",
-  server_run_command: "Running a command on the server",
   // Names from before the fold, still in older chats.
   memory_history: "Checking how a memory changed",
   spawn_agent: "Starting an agent",
@@ -102,7 +101,7 @@ export const DESCRIBED = new Set([
   "memory", "skill", "habit", "background", "reminder", "node",
   "desktop", "send_file", "exec", "attach", "connect_app",
   "install_skill", "mac_brew_search", "mac_brew_install",
-  "mac_run_command", "server_run_command",
+  "mac_run_command", "server_run_command", "attach_file",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.
