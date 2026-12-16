@@ -2,6 +2,7 @@
 //! (`.am-scrim`, `.am-sheet`) and the panels that cover a whole view
 //! (`.dover`), each fading in as the CSS does.
 
+use super::scale::px;
 use super::{
     controls::keycap,
     scale::{Text, cubic_bezier, lift, menu_shadow, pop_shadow},
@@ -10,7 +11,7 @@ use crate::theme::Tokens;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, ElementId, FontWeight, Hsla,
     IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, Role, SharedString,
-    Styled, Window, anchored, deferred, div, prelude::*, px, rgb,
+    Styled, Window, anchored, deferred, div, prelude::*, rgb,
 };
 use std::time::Duration;
 

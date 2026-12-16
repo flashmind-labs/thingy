@@ -2,6 +2,7 @@
 //! buttons that switch between Classic and Paper live. It is for checking
 //! the pieces against the Tauri app's CSS.
 
+use crate::ui::px;
 use crate::{
     theme::{SkinId, Tokens},
     ui::{
@@ -17,7 +18,6 @@ use gpui_kit::{
     component::input::{InputState, TextareaState},
     div,
     prelude::*,
-    px,
 };
 use strum::IntoEnumIterator;
 

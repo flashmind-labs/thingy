@@ -1,7 +1,8 @@
 //! The app's icons, drawn from embedded SVGs in the color each caller names.
 
+use super::scale::px;
 use crate::assets::ICONS;
-use gpui_kit::{Hsla, SharedString, Styled, Svg, px, svg};
+use gpui_kit::{Hsla, SharedString, Styled, Svg, svg};
 use strum::{EnumIter, IntoStaticStr};
 
 /// The app's icons, from `src/ui/icons.tsx` (`IC` and `ICONS`), on its
@@ -18,6 +19,8 @@ pub enum Icon {
     Doc,
     Gear,
     Sidebar,
+    /// The notices' bell (`BELL` in `notices-view.tsx`).
+    Bell,
     /// The spinner's track (`.dspin`'s border), on the same grid.
     Ring,
     /// The spinner's turning quarter (`.dspin`'s `border-top`).
@@ -53,6 +56,9 @@ impl Icon {
             }
             Self::Sidebar => {
                 r##"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.5" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>"##
+            }
+            Self::Bell => {
+                r##"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>"##
             }
             Self::Ring => {
                 r##"<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="4" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10"/></svg>"##

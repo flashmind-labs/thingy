@@ -3,8 +3,28 @@
 //! the motion runs on.
 
 use crate::theme::Tokens;
-use gpui_kit::{BoxShadow, Hsla, Pixels, px, rgb};
+use gpui_kit::{BoxShadow, Hsla, Pixels, rgb};
+use std::sync::atomic::{AtomicU16, Ordering};
 use strum::EnumIter;
+
+/// The page zoom (⌘= ⌘- ⌘0) in percent, as CSS `zoom` scales a web page:
+/// every size drawn through `px` follows it. One level for the app, as the
+/// Tauri app has; set it with `set_zoom` and draw every window again.
+static ZOOM: AtomicU16 = AtomicU16::new(100);
+
+/// `pixels` CSS pixels at the page zoom.
+pub fn px(pixels: f32) -> Pixels {
+    gpui_kit::px(pixels * zoom())
+}
+
+/// The page zoom as a factor, 1.0 at 100%.
+pub fn zoom() -> f32 {
+    f32::from(ZOOM.load(Ordering::Relaxed)) / 100.
+}
+
+pub fn set_zoom(percent: u16) {
+    ZOOM.store(percent, Ordering::Relaxed);
+}
 
 /// The sizes the CSS sets text in, each with the line height it uses there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]

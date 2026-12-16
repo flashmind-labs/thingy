@@ -4,7 +4,8 @@
 //! (`--dim`, `--deep`, `--border-hi`, `--hover`, the corner steps), into what
 //! the views draw with. Keep both files in step until the Tauri app goes.
 
-use gpui_kit::{App, Global, Hsla, Pixels, Rgba, SharedString, component::theme::Theme, px, rgb};
+use crate::ui::px;
+use gpui_kit::{App, Global, Hsla, Pixels, Rgba, SharedString, component::theme::Theme, rgb};
 use strum::{EnumString, IntoStaticStr};
 
 /// A skin's id, as `data-skin` names it and the Appearance page keeps it.

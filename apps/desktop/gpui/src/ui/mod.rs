@@ -15,7 +15,9 @@ pub use icons::{Icon, icon};
 pub use overlay::{Menu, MenuLine, Over, Sheet, context_menu, sheet_text, tip, tooltip};
 pub use robot::{Mood, Robot, face};
 pub use rows::{RowLook, SideRow, kbd, note, section_label, skeleton};
-pub use scale::{SPACE, Text, card_shadow, halo, menu_shadow, pop_shadow};
+pub use scale::{
+    SPACE, Text, card_shadow, cubic_bezier, halo, menu_shadow, pop_shadow, px, set_zoom, zoom,
+};
 
 #[cfg(test)]
 #[path = "../tests/ui.rs"]

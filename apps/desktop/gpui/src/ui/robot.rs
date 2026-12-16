@@ -4,10 +4,11 @@
 //! third blink, each a short one-off from a slow timer, so an idle window
 //! draws nothing in between.
 
+use super::scale::px;
 use super::scale::{cubic_bezier, keyframes};
 use gpui_kit::{
     Animation, AnimationExt, Context, Div, Hsla, Image, ImageFormat, IntoElement, ParentElement,
-    Render, Styled, Task, Window, div, img, prelude::*, px, rgb,
+    Render, Styled, Task, Window, div, img, prelude::*, rgb,
 };
 use std::{
     sync::{Arc, LazyLock},

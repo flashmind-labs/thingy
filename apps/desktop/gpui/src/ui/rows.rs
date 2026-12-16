@@ -2,10 +2,11 @@
 //! placeholder bars a list shows while it loads.
 
 use super::icons::{Icon, icon};
+use super::scale::px;
 use crate::theme::{Detail, LabelCase, Tokens};
 use gpui_kit::{
     App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, Styled, Window, div, prelude::*, px, relative,
+    SharedString, Styled, Window, div, prelude::*, relative,
 };
 
 /// A section's title in the skin's label style (`.cc-grp h3`, `.dsec`):
@@ -50,6 +51,7 @@ pub struct SideRow {
     look: RowLook,
     current: bool,
     shortcut: Option<SharedString>,
+    folded: bool,
     on_click: Option<OnClick>,
 }
 
@@ -62,6 +64,7 @@ impl SideRow {
             look: RowLook::Plain,
             current: false,
             shortcut: None,
+            folded: false,
             on_click: None,
         }
     }
@@ -87,6 +90,13 @@ impl SideRow {
         self
     }
 
+    /// In a folded sidebar: the icon alone, centered
+    /// (`.side-collapsed .cc-si`).
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
@@ -96,6 +106,11 @@ impl SideRow {
 impl RenderOnce for SideRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::global(cx);
+
+        if t.detail == Detail::Full {
+            return self.render_full(cx).into_any_element();
+        }
+
         let (fg, hover) = (t.fg, t.hover);
         // `.cc-si svg` stays `--muted`; the chip's follows its text.
         let glyph_color = match self.look {
@@ -139,19 +154,70 @@ impl RenderOnce for SideRow {
                 .hover(move |s| s.bg(hover)),
         };
 
+        let folded = self.folded;
+
         row.active(|s| s.opacity(0.9))
+            .when(folded, |row| row.justify_center())
             .when_some(self.icon, |row, glyph| {
                 row.child(icon(glyph, 16., glyph_color))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(self.label),
-            )
-            .when_some(shortcut, |row, keys| row.child(kbd(keys, cx)))
+            .when(!folded, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(self.label),
+                )
+                .when_some(shortcut, |row, keys| row.child(kbd(keys, cx)))
+            })
+            .when_some(self.on_click, |row, f| row.on_click(f))
+            .into_any_element()
+    }
+}
+
+impl SideRow {
+    /// The row as the full layout draws `.cc-si`: 13px text at 86% of
+    /// `--fg`, `5px 8px`, `--hover` behind it on hover and the accent at
+    /// 26% behind the current one. Search and New chat look like any row.
+    fn render_full(self, cx: &App) -> impl IntoElement + use<> {
+        let t = Tokens::global(cx);
+        let hover = t.hover;
+        let folded = self.folded;
+
+        div()
+            .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.label.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(t.radius_sm)
+            .text_size(px(13.))
+            .line_height(px(16.))
+            .text_color(t.fg.opacity(0.86))
+            .whitespace_nowrap()
+            .map(|row| match self.current {
+                true => row.bg(t.accent.opacity(0.26)).text_color(t.fg),
+                false => row.hover(move |s| s.bg(hover)),
+            })
+            .when(folded, |row| row.justify_center().p(px(8.)).min_h(px(32.)))
+            .when_some(self.icon, |row, glyph| row.child(icon(glyph, 14., t.muted)))
+            .when(!folded, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(self.label),
+                )
+                .when_some(self.shortcut, |row, keys| row.child(kbd(keys, cx)))
+            })
             .when_some(self.on_click, |row, f| row.on_click(f))
     }
 }

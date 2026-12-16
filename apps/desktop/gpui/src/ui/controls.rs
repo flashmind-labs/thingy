@@ -3,6 +3,7 @@
 //! color for an action that removes something), the on/off switch and the
 //! spinner.
 
+use super::scale::px;
 use super::{
     icons::{Icon, icon},
     scale::{Text, cubic_bezier},
@@ -11,7 +12,7 @@ use crate::theme::Tokens;
 use gpui_kit::{
     Animation, AnimationExt, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
     ParentElement, RenderOnce, Role, SharedString, Styled, Toggled, Transformation, Window, div,
-    percentage, prelude::*, px,
+    percentage, prelude::*,
 };
 use std::time::Duration;
 

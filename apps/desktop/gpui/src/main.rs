@@ -3,24 +3,22 @@
 //! `docs/gpui-migration.md` on a dev machine has the plan.
 
 mod assets;
-mod center;
 mod gallery;
 mod link;
 mod openui;
+mod prefs;
+mod shell;
 mod theme;
 mod ui;
 
-use center::Center;
 use gallery::Gallery;
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use link::Link;
+use prefs::Prefs;
+use shell::Center;
 use std::borrow::Cow;
 use theme::{Detail, SkinId, Tokens};
 use thingy_desktop_core::state::{self, Saved};
-
-/// The main window's first size and its smallest (`center/window.rs`).
-const OPEN_SIZE: (f32, f32) = (1200., 800.);
-const MIN_SIZE: (f32, f32) = (720., 520.);
 
 fn main() -> anyhow::Result<()> {
     env_logger_init();
@@ -28,15 +26,16 @@ fn main() -> anyhow::Result<()> {
     // blocks; neither needs an assistant.
     let has = |flag: &str| std::env::args().any(|arg| arg == flag);
     let openui = has("--openui");
-    let link = match has("--gallery") || openui {
-        true => None,
-        false => Some(Link::start()?),
+    let (link, prefs) = match has("--gallery") || openui {
+        true => (None, Prefs::in_memory()),
+        false => (Some(Link::start()?), Prefs::load(&link::data_dir()?)),
     };
 
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            cx.set_global(prefs);
             setup(cx, link, openui);
         });
 
@@ -55,10 +54,12 @@ fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
 
     let installed = cx.text_system().all_font_names();
     // The gallery opens in the default skin; its buttons switch it.
-    let (skin, detail) = link.as_ref().map_or_else(
-        || appearance(&Saved::default()),
-        |link| appearance(link.saved()),
-    );
+    let (skin, detail) = appearance(Prefs::global(cx).saved());
+
+    if link.is_some() {
+        shell::apply_zoom(cx);
+    }
+
     Tokens::resolve(skin, detail, &installed).install(cx);
     let title = if link.is_some() {
         "Thingy"
@@ -66,13 +67,13 @@ fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
         "Thingy gallery"
     };
 
+    let bounds = match link {
+        Some(_) => shell::opening(Prefs::global(cx).saved().window, cx),
+        None => WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx)),
+    };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(OPEN_SIZE.0), px(OPEN_SIZE.1)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(shell::MIN_SIZE.0), px(shell::MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
             appears_transparent: true,
@@ -85,7 +86,11 @@ fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
     match link {
         Some(link) => {
             cx.set_global(link);
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(Center::new)).detach_and_log_err(cx);
+            shell::init(cx);
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| Center::new(window, cx))
+            })
+            .detach_and_log_err(cx);
         }
         None if openui => gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| openui::OpenUiGallery::new(window, cx))

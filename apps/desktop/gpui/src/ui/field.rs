@@ -2,6 +2,7 @@
 //! `--surface` with a hairline that turns to the accent while it has focus,
 //! and a note under it. The editing itself is gpui-component's.
 
+use super::scale::px;
 use super::scale::{Text, halo};
 use crate::theme::Tokens;
 use gpui_kit::{
@@ -9,7 +10,6 @@ use gpui_kit::{
     component::input::{Input, InputState, Textarea, TextareaState},
     div,
     prelude::*,
-    px,
 };
 
 /// What a field edits: one line (`input`) or several (`textarea`).

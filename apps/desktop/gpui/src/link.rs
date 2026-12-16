@@ -4,21 +4,26 @@
 //! its result on the foreground, where it updates its state.
 //!
 //! This app reads the Tauri app's key and saved state and never writes
-//! them, so the two can run side by side while this one is built. The saved
-//! state is read once, at launch, and the notices are left to the Tauri app.
+//! them, so the two can run side by side while this one is built. The
+//! notices are left to the Tauri app.
 
 use gpui_kit::{App, Global};
-use std::{future::Future, path::Path, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use thingy_desktop_core::{
-    error::{DesktopError, Result as CoreResult},
-    events::Events,
+    error::{DesktopError, Result as CoreResult, unknown_op},
+    events::{CoreEvent, Events},
     identity,
     link::LOCAL_SERVER,
-    state::{Saved, StateFile},
+    state::{LinkState, StateFile},
     thingy::{Chats, Setup, Thingy},
 };
-use thingy_proto::Session;
-use tokio::runtime::Runtime;
+use thingy_proto::{DeleteSession, ListActiveRuns, PinSession, RenameSession, Session};
+use tokio::{runtime::Runtime, sync::broadcast};
 
 /// The Tauri app's identifier, which names its data folder.
 const APP_ID: &str = "com.flashmind.thingy.desktop";
@@ -48,11 +53,25 @@ pub enum Unavailable {
     Failed,
 }
 
+/// Whether this app is signed in, and signed out by hand (`status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    pub link: LinkState,
+    pub signed_out: bool,
+}
+
 /// The Tokio runtime and the connection, made once at launch.
 pub struct Link {
     runtime: Runtime,
     thingy: Result<Arc<Thingy>, Unavailable>,
-    saved: Saved,
+    /// Sample chats instead of the server's, to look at the window on a
+    /// computer with no assistant (`THINGY_SAMPLE=1`, driver builds only).
+    sample: bool,
+}
+
+/// The Tauri app's data folder, whose key and state this app reads.
+pub fn data_dir() -> anyhow::Result<PathBuf> {
+    identity::data_dir(APP_ID)
 }
 
 impl Global for Link {}
@@ -66,8 +85,7 @@ impl Link {
             .thread_name("thingy-link")
             .enable_all()
             .build()?;
-        let dir = identity::data_dir(APP_ID)?;
-        let saved = StateFile::new(dir.join("state.json")).load();
+        let dir = data_dir()?;
         let thingy = {
             let _inside = runtime.enter();
             thingy(&dir)?
@@ -76,13 +94,34 @@ impl Link {
         Ok(Self {
             runtime,
             thingy,
-            saved,
+            sample: cfg!(feature = "driver") && std::env::var_os("THINGY_SAMPLE").is_some(),
         })
     }
 
-    /// The Tauri app's saved state, as it was at launch.
-    pub fn saved(&self) -> &Saved {
-        &self.saved
+    /// Whether this app is signed in now.
+    pub fn status(&self) -> Status {
+        match &self.thingy {
+            _ if self.sample => Status {
+                link: LinkState::Linked,
+                signed_out: false,
+            },
+            Ok(thingy) => Status {
+                link: thingy.link_state(),
+                signed_out: thingy.signed_out(),
+            },
+            Err(_) => Status {
+                link: LinkState::Unlinked,
+                signed_out: false,
+            },
+        }
+    }
+
+    /// What the core says as it happens, none without a connection.
+    pub fn events(&self) -> Option<broadcast::Receiver<CoreEvent>> {
+        self.thingy
+            .as_ref()
+            .ok()
+            .map(|thingy| thingy.events().subscribe())
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -128,8 +167,89 @@ impl Link {
 
     /// The chats, newest first.
     pub fn chats(&self) -> impl Future<Output = Result<Vec<Session>, Unavailable>> + use<> {
-        self.run(|thingy| async move { thingy.sessions().await })
+        let sample = self.sample.then(sample_chats);
+        let chats = self.run(|thingy| async move { thingy.sessions().await });
+
+        async move {
+            match sample {
+                Some(sample) => Ok(sample),
+                None => chats.await,
+            }
+        }
     }
+
+    /// The chats with a reply coming, started on any device, by session id;
+    /// none from a server too old to say.
+    pub fn active_runs(&self) -> impl Future<Output = Vec<String>> + use<> {
+        let runs = self.run(|thingy| async move {
+            match thingy.call(ListActiveRuns {}).await {
+                Ok(runs) => Ok(runs.into_iter().map(|run| run.session_id).collect()),
+                Err(e) if unknown_op(&e) => Ok(Vec::new()),
+                Err(e) => Err(e),
+            }
+        });
+        let sample = self.sample;
+
+        async move {
+            match sample {
+                true => Vec::new(),
+                false => runs.await.unwrap_or_default(),
+            }
+        }
+    }
+
+    pub fn pin(
+        &self,
+        id: String,
+        pinned: bool,
+    ) -> impl Future<Output = Result<(), Unavailable>> + use<> {
+        self.run(move |thingy| async move { thingy.call(PinSession { id, pinned }).await })
+    }
+
+    pub fn rename(
+        &self,
+        id: String,
+        title: String,
+    ) -> impl Future<Output = Result<(), Unavailable>> + use<> {
+        self.run(move |thingy| async move { thingy.call(RenameSession { id, title }).await })
+    }
+
+    /// Deletes chat `id` for good; the bar stops opening it.
+    pub fn delete(&self, id: String) -> impl Future<Output = Result<(), Unavailable>> + use<> {
+        self.run(move |thingy| async move {
+            thingy.call(DeleteSession { id: id.clone() }).await?;
+
+            if thingy.session().as_deref() == Some(id.as_str()) {
+                thingy.set_session(None);
+            }
+
+            Ok(())
+        })
+    }
+}
+
+/// Made-up chats for `THINGY_SAMPLE`.
+fn sample_chats() -> Vec<Session> {
+    const TITLES: [&str; 7] = [
+        "Weekly plan",
+        "Trip to Lisbon",
+        "Reading list for winter",
+        "Fix the bike's brakes",
+        "Gift ideas for Sam",
+        "Morning brief",
+        "Quarterly taxes",
+    ];
+
+    TITLES
+        .iter()
+        .zip(0_i64..)
+        .map(|(title, n)| Session {
+            id: format!("0000000{n}-0000-4000-8000-000000000000"),
+            title: (*title).to_owned(),
+            pinned: n == 0,
+            updated_at: 1_800_000_000_000 - n * 3_600_000,
+        })
+        .collect()
 }
 
 /// The connection with the Tauri app's key and saved state, or why there is
