@@ -216,9 +216,14 @@ impl LocalServer {
                 return;
             }
 
+            let log = output.tail(TAIL_LINES);
+            log::warn!(
+                "the local server stopped ({code}); its last lines:\n{}",
+                log.join("\n")
+            );
             let failed = LocalStatus::Failed {
                 message: format!("The local server stopped ({code})."),
-                log: output.tail(TAIL_LINES),
+                log,
             };
             status.send_replace(failed.clone());
             events.send(CoreEvent::LocalServer(failed));
@@ -255,7 +260,10 @@ impl LocalServer {
     }
 
     fn fail(&self, e: &anyhow::Error, log: Vec<String>) {
-        log::warn!("the local server did not start: {e:#}");
+        log::warn!(
+            "the local server did not start: {e:#}; its last lines:\n{}",
+            log.join("\n")
+        );
         self.set(LocalStatus::Failed {
             message: format!("{e:#}"),
             log,
