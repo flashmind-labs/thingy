@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
+import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
@@ -76,101 +76,34 @@ function Badge(p: { id: string }) {
   return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
 }
 
-/// A searchable dropdown: the current model, and on open a search box over the
-/// options. Arrows move, Enter picks, Escape closes.
+/// The model picker: the shared searchable dropdown over the models one kind of turn may run on.
 function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; choices: ListedModel[] | null; locked: boolean; pick(model: string | null): void }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const listId = useId();
-  const { options, more } = pickerOptions(p.models, p.use, p.choices, query);
   const setting = p.models[p.use];
   const current = currentModel(p.models, p.use, p.choices);
   const label = setting.picked ? current.name : `Server default (${current.name})`;
 
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    setQuery("");
-    if (refocus) button.current?.focus();
+  const search = (query: string) => {
+    const { options, more } = pickerOptions(p.models, p.use, p.choices, query);
+    const note = <>
+      {!options.length && <div className="dcombo-note">No model that calls tools matches. Type a full id, such as vendor/model, to try it anyway.</div>}
+      {more > 0 && <div className="dcombo-note">{more} more: keep typing to narrow the list.</div>}
+    </>;
+    return { options, note };
   };
-  const choose = (option: PickerOption) => {
-    close(true);
+  const pick = (option: PickerOption): ComboAfterPick => {
     if (!isCurrent(p.models, p.use, option)) p.pick(optionModel(option));
-  };
-  const show = (text: string) => {
-    setQuery(text);
-    const at = pickerOptions(p.models, p.use, p.choices, text).options.findIndex(option => isCurrent(p.models, p.use, option));
-    setActive(text ? 0 : Math.max(at, 0));
-    setOpen(true);
+    return "close";
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) close(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
-
-  useEffect(() => {
-    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
-    const last = options.length - 1;
-    switch (event.key) {
-      case "ArrowDown": event.preventDefault(); setActive(at => Math.min(at + 1, last)); break;
-      case "ArrowUp": event.preventDefault(); setActive(at => Math.max(at - 1, 0)); break;
-      case "Home": event.preventDefault(); setActive(0); break;
-      case "End": event.preventDefault(); setActive(last); break;
-      case "Enter": {
-        event.preventDefault();
-        const option = options[active];
-        if (option) choose(option);
-        break;
-      }
-      case "Escape": event.preventDefault(); close(true); break;
-      case "Tab": close(false); break;
-    }
-  };
-
-  return <div className="dcombo" ref={root}>
-    <button ref={button} type="button" id={`model-${p.use}`} className="dcombo-field" aria-haspopup="listbox" aria-expanded={open} aria-label={`${p.title}: ${label}`} disabled={p.locked}
-      onClick={() => (open ? close(true) : show(""))}
-      onKeyDown={event => {
-        if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") { event.preventDefault(); show(""); }
-        else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); show(event.key); }
-      }}>
-      <Badge id={current.id} /><span>{current.name}</span><Icon name="caretDown" size={12} />
-    </button>
-    {open && <div className="dcombo-panel" data-keeps-escape="">
-      <input type="text" role="combobox" autoFocus aria-label={`Search models for ${p.title}`} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
-        aria-activedescendant={options[active] ? `${listId}-${active}` : undefined} placeholder="Search all models, or type vendor/model" autoComplete="off" spellCheck={false}
-        value={query} onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} onKeyDown={keys} />
-      <div className="dcombo-list" role="listbox" id={listId} ref={list} aria-label={p.title}>
-        {options.map((option, index) => {
-          const heading = groupHeading(options, index, query);
-          return <div key={optionKey(option)} role="presentation">
-            {heading && <div className="dcombo-group" role="presentation">{heading}</div>}
-            <Row id={`${listId}-${index}`} index={index} option={option} active={index === active}
-              current={isCurrent(p.models, p.use, option)} hover={() => setActive(index)} choose={() => choose(option)} />
-          </div>;
-        })}
-        {!options.length && <div className="dcombo-note">No model that calls tools matches. Type a full id, such as vendor/model, to try it anyway.</div>}
-        {more > 0 && <div className="dcombo-note">{more} more: keep typing to narrow the list.</div>}
-      </div>
-    </div>}
-  </div>;
+  return <Combo id={`model-${p.use}`} label={`${p.title}: ${label}`} field={<><Badge id={current.id} /><span>{current.name}</span></>}
+    listLabel={p.title} searchLabel={`Search models for ${p.title}`} placeholder="Search all models, or type vendor/model"
+    locked={p.locked} multiple={false} size={null} search={search} optionKey={optionKey} selected={option => isCurrent(p.models, p.use, option)}
+    row={option => <Row option={option} />} heading={groupHeading} pick={pick} />;
 }
 
-/// One option: a check on the current one, the maker's badge, name and id, then prices,
+/// One option after its check: the maker's badge, name and id, then prices,
 /// context and speed on the right.
-function Row(p: { id: string; index: number; option: PickerOption; active: boolean; current: boolean; hover(): void; choose(): void }) {
-  const { option } = p;
+function Row({ option }: { option: PickerOption }) {
   const row = option.kind === "default" ? { badge: option.model, name: "Server default", id: option.model, price: "", meta: "" }
     : option.kind === "typed" ? { badge: option.id, name: `Use ${option.id}`, id: "Not in the list: tried when picked", price: "", meta: "" }
     : {
@@ -178,11 +111,9 @@ function Row(p: { id: string; index: number; option: PickerOption; active: boole
       meta: [formatContext(option.model.context_length), option.model.first_token_ms ? `~${seconds(option.model.first_token_ms)}` : ""].filter(Boolean).join(" · "),
     };
 
-  return <div id={p.id} data-index={p.index} role="option" aria-selected={p.current} className={`dcombo-row${p.active ? " on" : ""}`}
-    onPointerMove={p.hover} onPointerDown={event => event.preventDefault()} onClick={p.choose}>
-    <span className="dcombo-check">{p.current && <Icon name="check" size={12} />}</span>
+  return <>
     <Badge id={row.badge} />
     <span className="dcombo-name"><b>{row.name}</b><small>{row.id}</small></span>
     {(row.price || row.meta) && <span className="dcombo-meta"><span>{row.price}</span><small>{row.meta}</small></span>}
-  </div>;
+  </>;
 }

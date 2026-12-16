@@ -27,6 +27,33 @@ export function toggled(picked: readonly LanguageCode[], code: LanguageCode): La
   return picked.includes(code) ? picked.filter(c => c !== code) : [...picked, code];
 }
 
+/// A row in the language dropdown: Automatic, or one language.
+export type LanguageOption = { kind: "automatic" } | { kind: "language"; choice: LanguageChoice };
+
+/// The dropdown's rows for `query`: Automatic first, then the languages whose name has it.
+export function languageOptions(s: SpeakingLanguages, query: string): LanguageOption[] {
+  const q = query.trim().toLowerCase();
+  const automatic: LanguageOption[] = "automatic".includes(q) ? [{ kind: "automatic" }] : [];
+  return [...automatic, ...s.choices.filter(c => c.name.toLowerCase().includes(q)).map((choice): LanguageOption => ({ kind: "language", choice }))];
+}
+
+/// The option is checked: Automatic when none is picked, else a picked language.
+export function isPicked(picked: readonly LanguageCode[], option: LanguageOption): boolean {
+  return option.kind === "automatic" ? picked.length === 0 : picked.includes(option.choice.code);
+}
+
+/// The picked languages after picking `option`: Automatic clears them, a language
+/// is added or taken out, and taking out the last one leaves Automatic.
+export function afterPick(picked: readonly LanguageCode[], option: LanguageOption): LanguageCode[] {
+  return option.kind === "automatic" ? [] : toggled(picked, option.choice.code);
+}
+
+/// What the dropdown shows: "Automatic", or the picked names, such as "English, Spanish".
+export function speakingLabel(s: SpeakingLanguages): string {
+  if (s.languages.length === 0) return "Automatic";
+  return s.languages.map(code => s.choices.find(c => c.code === code)?.name ?? code).join(", ");
+}
+
 /// The line under the setting: what Thingy listens for now.
 export function speakingNote(s: SpeakingLanguages): string {
   const picked = s.languages.map(code => s.choices.find(c => c.code === code)?.name ?? code);

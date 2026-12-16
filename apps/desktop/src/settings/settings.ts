@@ -426,7 +426,7 @@ function localView(kind: LocalView): ReactNode {
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
-      speaking: SET.speaking, speakingBusy, speakingError,
+      speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
@@ -464,17 +464,29 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
   }
 }
 
-// A pick of languages makes a read before or during it stale; the server answers with what it saved.
-let speakingBusy = false, speakingError: string | null = null;
+// A pick of languages shows at once and makes a read before or during it stale. Picks made
+// while one is saving are sent after it, the last one only; the server answers with what it saved.
+let speakingSaving = false, speakingNext: LanguageCode[] | null = null, speakingError: string | null = null;
 const speakingRead = latest();
 async function pickLanguages(languages: LanguageCode[]) {
-  if (speakingBusy) return;
-  speakingBusy = true; speakingError = null; speakingRead.cancel();
+  const shown = SET.speaking;
+  if (!shown) return;
+  SET.speaking = { ...shown, languages }; speakingError = null; speakingRead.cancel();
   redrawSettings();
+  if (speakingSaving) { speakingNext = languages; return; }
+
+  speakingSaving = true;
+  let sending: LanguageCode[] | null = languages, saved = shown;
   try {
-    SET.speaking = await invoke<SpeakingLanguages>("set_speaking_languages", { languages });
-  } catch (error) { speakingError = String(error); }
-  finally { speakingBusy = false; redrawSettings(); }
+    while (sending) {
+      saved = await invoke<SpeakingLanguages>("set_speaking_languages", { languages: sending });
+      sending = speakingNext; speakingNext = null;
+    }
+    SET.speaking = saved;
+  } catch (error) {
+    speakingError = String(error); speakingNext = null;
+    SET.speaking = saved;
+  } finally { speakingSaving = false; redrawSettings(); }
 }
 
 // A pick makes a list of models read before or during it stale.
@@ -509,7 +521,7 @@ async function testModel(use: ModelUse) {
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "lang", "allow", "goto", "sub"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto", "sub"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

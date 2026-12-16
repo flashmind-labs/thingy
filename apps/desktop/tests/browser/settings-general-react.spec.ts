@@ -112,32 +112,64 @@ test("the switch to show the assistant on screen sends the choice", async ({ pag
   await expect(settings.getByText("It only comes up while you talk or a message arrives")).toBeVisible();
 });
 
-test("the speaking language is automatic or the languages picked, saved on the server", async ({ page }) => {
+test("the speaking language is a dropdown of Automatic or the languages picked, saved on the server", async ({ page }) => {
   const choices = [{ code: "eng", name: "English" }, { code: "spa", name: "Spanish" }, { code: "cat", name: "Catalan" }, { code: "nld", name: "Dutch" }, { code: "fra", name: "French" }, { code: "deu", name: "German" }];
   const automatic = { languages: [], automatic: [choices[1], choices[0], choices[3], choices[2]], choices };
   const english = { ...automatic, languages: ["eng"] };
+  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_speaking_languages").map(call => call.args));
   await openDesktop(page, { ...responses, speaking_languages: automatic, set_speaking_languages: english });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const group = settings.getByRole("group", { name: "Speaking language" });
-  await expect(group.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "true");
+  const field = settings.locator("#speakingLanguage");
+  await expect(field).toHaveAccessibleName("Speaking language: Automatic");
+  await expect(field).toHaveText("Automatic");
   await expect(settings.getByText("Automatic: Spanish, English, Dutch and Catalan, from what Thingy knows about you")).toBeVisible();
 
-  await group.getByRole("button", { name: "English" }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_speaking_languages").map(call => call.args))).toEqual([{ languages: ["eng"] }]);
-  await expect(group.getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
-  await expect(group.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "false");
-  await expect(settings.getByText("Thingy hears only English and replies in it")).toBeVisible();
-  if (process.env.THINGY_SCREENS) { await group.scrollIntoViewIfNeeded(); await settings.screenshot({ path: `${process.env.THINGY_SCREENS}/voice-language.png` }); }
+  // Opening lists Automatic first, checked, then the languages.
+  await field.click();
+  const search = settings.getByRole("combobox", { name: "Search languages" });
+  await expect(search).toBeFocused();
+  const list = settings.getByRole("listbox", { name: "Speaking language" });
+  await expect(list).toHaveAttribute("aria-multiselectable", "true");
+  await expect(list.getByRole("option")).toHaveText(["Automatic", "English", "Spanish", "Catalan", "Dutch", "French", "German"]);
+  await expect(list.getByRole("option", { selected: true })).toHaveText("Automatic");
 
-  // A second language joins the first; Automatic clears them.
+  await list.getByRole("option", { name: "English" }).click();
+  await expect.poll(sent).toEqual([{ languages: ["eng"] }]);
+  await expect(list.getByRole("option", { selected: true })).toHaveText("English");
+  await expect(field).toHaveText("English");
+  await expect(settings.getByText("Thingy hears only English and replies in it")).toBeVisible();
+
+  // A second language joins the first, picked by search and the keyboard; the list stays open.
   await page.evaluate(value => window.__navigation.respond("set_speaking_languages", value), { ...automatic, languages: ["eng", "spa"] });
-  await group.getByRole("button", { name: "Spanish" }).click();
+  await search.fill("spa");
+  await expect(list.getByRole("option")).toHaveText(["Spanish"]);
+  await search.press("Enter");
+  await expect(field).toHaveText("English, Spanish");
   await expect(settings.getByText("Thingy listens only for English and Spanish, and replies in them")).toBeVisible();
+  await search.fill("");
+  await expect(list.getByRole("option", { selected: true })).toHaveText(["English", "Spanish"]);
+  if (process.env.THINGY_SCREENS) await page.screenshot({ path: `${process.env.THINGY_SCREENS}/voice-language-dropdown.png` });
+
+  // Automatic clears them; Escape closes and leaves focus on the field.
   await page.evaluate(value => window.__navigation.respond("set_speaking_languages", value), automatic);
-  await group.getByRole("button", { name: "Automatic" }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_speaking_languages").map(call => call.args))).toEqual([{ languages: ["eng"] }, { languages: ["eng", "spa"] }, { languages: [] }]);
-  await expect(group.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("option", { name: "Automatic" }).click();
+  await expect.poll(sent).toEqual([{ languages: ["eng"] }, { languages: ["eng", "spa"] }, { languages: [] }]);
+  await expect(list.getByRole("option", { selected: true })).toHaveText("Automatic");
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveText("Automatic");
+  await expect(settings).toBeVisible();
+
+  // The keyboard opens it from the field, and arrows move to a language.
+  await page.evaluate(value => window.__navigation.respond("set_speaking_languages", value), { ...automatic, languages: ["spa"] });
+  await field.press("ArrowDown");
+  await expect(search).toBeFocused();
+  await search.press("ArrowDown");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect(field).toHaveText("Spanish");
 });
 
 test("a server without the speaking language setting shows none", async ({ page }) => {
@@ -145,5 +177,5 @@ test("a server without the speaking language setting shows none", async ({ page 
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("radio", { name: "Off" })).toBeVisible();
-  await expect(settings.getByRole("group", { name: "Speaking language" })).toHaveCount(0);
+  await expect(settings.locator("#speakingLanguage")).toHaveCount(0);
 });

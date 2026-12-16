@@ -1,5 +1,6 @@
 import type { LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength } from "./settings.ts";
-import { speakingNote, toggled, type LanguageCode, type SpeakingLanguages } from "./speaking-state.ts";
+import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
+import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 
 interface Props {
   settings: MacSettings; server: boolean; busy: ReadonlySet<string>;
@@ -8,8 +9,8 @@ interface Props {
   macAccess: (() => void) | null; report(): void;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
-  /// A pick the server is saving, and why it refused the last one.
-  speakingBusy: boolean; speakingError: string | null;
+  /// Why the server refused the last pick.
+  speakingError: string | null;
   languages(picked: LanguageCode[]): void;
 }
 const voices: [NoticeVoice, string][] = [["ask", "Ask first"], ["aloud", "Read aloud right away"], ["off", "Off"]];
@@ -24,7 +25,7 @@ export function GeneralView(p: Props) {
     {p.server && <><div className="dtoggle"><span><b>Voice notes</b><small>{voiceNotes[s.notice_voice] ?? ""}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Voice notes">{voices.map(([key, label]) => <button key={key} className="dchip" role="radio" aria-checked={s.notice_voice === key} aria-pressed={s.notice_voice === key} data-vn={key} disabled={p.busy.size > 0} onClick={() => p.voice(key)}>{label}</button>)}</div>
       <div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={p.busy.size > 0} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={p.busy.size > 0} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={p.busy.size > 0} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></>}</>}
-    {p.server && p.speaking && <SpeakingLanguagesSetting speaking={p.speaking} busy={p.busy.size > 0 || p.speakingBusy} error={p.speakingError} pick={p.languages} />}
+    {p.server && p.speaking && <SpeakingLanguagesSetting speaking={p.speaking} busy={p.busy.size > 0} error={p.speakingError} pick={p.languages} />}
     {p.server && p.engines && p.engines.length > 1 && <LiveEngines engines={p.engines} picked={s.live_engine ?? "eleven_labs"} busy={p.busy.size > 0} pick={p.engine} />}
     {p.server && <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={p.busy.size > 0} onClick={() => p.speak(s.speak_replies !== true)} /></div>}
     {p.server && <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={p.busy.size > 0} onClick={() => p.sounds(s.voice_sounds === false)} /></div>}
@@ -40,12 +41,24 @@ function LiveEngines(p: { engines: LiveEngineInfo[]; picked: LiveEngine; busy: b
     <div className="dchips dgap" role="radiogroup" aria-label="Live engine">{shown.map(e => <button key={e.engine} className="dchip" role="radio" aria-checked={p.picked === e.engine} aria-pressed={p.picked === e.engine} data-engine={e.engine} title={e.configured ? e.name : e.hint} disabled={p.busy || !e.configured} onClick={() => p.pick(e.engine)}>{e.configured ? e.name : `${e.name} (${e.hint.replace(/^Needs /, "needs ")})`}</button>)}</div></>;
 }
 
-/// The languages Thingy listens for: Automatic, or one or more picked, each tap adding or taking one out.
+/// The languages Thingy listens for: a dropdown of Automatic and the languages, each pick
+/// adding or taking one out; Automatic clears them.
 function SpeakingLanguagesSetting(p: { speaking: SpeakingLanguages; busy: boolean; error: string | null; pick(picked: LanguageCode[]): void }) {
   const picked = p.speaking.languages;
-  return <><div className="dtoggle"><span><b>Speaking language</b><small>{p.error ?? speakingNote(p.speaking)}</small></span></div>
-    <div className="dchips dgap" role="group" aria-label="Speaking language">
-      <button className="dchip" aria-pressed={picked.length === 0} data-lang="auto" disabled={p.busy} onClick={() => p.pick([])}>Automatic</button>
-      {p.speaking.choices.map(c => <button key={c.code} className="dchip" aria-pressed={picked.includes(c.code)} data-lang={c.code} disabled={p.busy} onClick={() => p.pick(toggled(picked, c.code))}>{c.name}</button>)}
-    </div></>;
+  const label = speakingLabel(p.speaking);
+  const search = (query: string) => {
+    const options = languageOptions(p.speaking, query);
+    return { options, note: options.length ? null : <div className="dcombo-note">No language matches.</div> };
+  };
+  const pick = (option: LanguageOption): ComboAfterPick => {
+    p.pick(afterPick(picked, option));
+    return "stay";
+  };
+
+  return <div className="dtoggle"><span><b>Speaking language</b><small>{p.error ?? speakingNote(p.speaking)}</small></span>
+    <Combo id="speakingLanguage" label={`Speaking language: ${label}`} field={<span>{label}</span>} listLabel="Speaking language" searchLabel="Search languages" placeholder="Search languages"
+      locked={p.busy} multiple size="dcombo-narrow" search={search} optionKey={option => option.kind === "automatic" ? "auto" : option.choice.code}
+      selected={option => isPicked(picked, option)} row={option => <span className="dcombo-name"><b>{option.kind === "automatic" ? "Automatic" : option.choice.name}</b></span>}
+      heading={() => null} pick={pick} />
+  </div>;
 }
