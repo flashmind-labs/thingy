@@ -9,23 +9,101 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-#[test]
-fn a_click_under_thingys_pill_is_covered() {
-    let screen = rect(0.0, 0.0, 1440.0, 900.0);
-    let pill = rect(560.0, 30.0, 320.0, 60.0);
-    assert!(covers(&[pill], Some(screen), 600.0, 50.0));
-    assert!(!covers(&[pill], Some(screen), 600.0, 200.0));
-}
-
-#[test]
-fn the_overlay_that_lets_clicks_through_covers_nothing() {
-    let screen = rect(0.0, 0.0, 1440.0, 900.0);
-    assert!(!covers(&[screen], Some(screen), 600.0, 50.0));
-    assert!(covers(&[screen], None, 600.0, 50.0));
-}
-
 fn window(pid: i32, number: i64, frame: Rect) -> AppWindow {
     AppWindow { pid, number, frame }
+}
+
+const OWN: i32 = 1;
+const CHROME: i32 = 7;
+
+/// Live mode over Chrome, frontmost first: the overlay's ring over the
+/// whole screen, the docked avatar, Chrome, and Thingy's main window
+/// behind Chrome.
+fn live_over_chrome() -> (Rect, [AppWindow; 4]) {
+    let screen = rect(0.0, 0.0, 3008.0, 1692.0);
+    let ring = window(OWN, 5, rect(0.0, 0.0, 3008.0, 1680.0));
+    let avatar = window(OWN, 6, rect(1300.0, 0.0, 400.0, 120.0));
+    let chrome = window(CHROME, 20, rect(0.0, 30.0, 1504.0, 1662.0));
+    let main = window(OWN, 8, rect(869.0, 297.0, 1270.0, 1012.0));
+    (screen, [ring, avatar, chrome, main])
+}
+
+#[test]
+fn thingys_window_behind_the_app_does_not_cover_a_click() {
+    let (screen, windows) = live_over_chrome();
+    let blockers = blockers(&windows, OWN, Some(20), &[5], Some(screen));
+
+    // A post's picture in Chrome, over where the main window sits behind it.
+    assert!(!covers(&blockers, 1000.0, 800.0));
+}
+
+#[test]
+fn the_ring_that_lets_clicks_through_covers_nothing() {
+    let (screen, windows) = live_over_chrome();
+
+    // Known by its number, though its frame is not quite the screen's.
+    assert!(!covers(
+        &blockers(&windows, OWN, Some(20), &[5], Some(screen)),
+        700.0,
+        900.0
+    ));
+    // Unknown and not the screen's size, it would cover everything.
+    assert!(covers(
+        &blockers(&windows, OWN, Some(20), &[], Some(screen)),
+        700.0,
+        900.0
+    ));
+
+    // Unknown but as large as the screen, it lets clicks through too.
+    let full = [window(OWN, 5, screen), windows[2]];
+    assert!(!covers(
+        &blockers(&full, OWN, Some(20), &[], Some(screen)),
+        700.0,
+        900.0
+    ));
+}
+
+#[test]
+fn thingys_window_in_front_that_takes_clicks_covers_them() {
+    let (screen, windows) = live_over_chrome();
+    let blockers = blockers(&windows, OWN, Some(20), &[5], Some(screen));
+
+    assert!(covers(&blockers, 1400.0, 60.0));
+    assert!(!covers(&blockers, 1400.0, 200.0));
+    // Without the app's window known, every one of Thingy's counts.
+    let any = super::blockers(&windows, OWN, None, &[5], Some(screen));
+    assert!(covers(&any, 1000.0, 800.0));
+}
+
+#[test]
+fn a_covered_element_is_clicked_where_it_is_free() {
+    let avatar = window(OWN, 6, rect(1300.0, 0.0, 400.0, 120.0));
+    let button = rect(1280.0, 100.0, 80.0, 40.0);
+
+    let (x, y) = free_point(button, &[avatar]).expect("part of the button is free");
+    assert!(button.holds(x, y) && !avatar.frame.holds(x, y));
+    assert_eq!(free_point(button, &[]), Some((1320.0, 120.0)));
+
+    let hidden = rect(1400.0, 20.0, 60.0, 30.0);
+    assert_eq!(free_point(hidden, &[avatar]), None);
+}
+
+#[test]
+fn a_click_on_a_point_never_presses_a_large_parent() {
+    let icon = rect(700.0, 900.0, 18.0, 18.0);
+    let like = rect(690.0, 890.0, 60.0, 38.0);
+    let picture = rect(560.0, 400.0, 600.0, 340.0);
+    let post = rect(540.0, 300.0, 640.0, 680.0);
+
+    assert!(may_press_parent(Some(icon), Some(like)));
+    assert!(!may_press_parent(Some(icon), Some(post)));
+    assert!(!may_press_parent(Some(picture), Some(post)));
+    // A link barely larger than the picture it holds.
+    assert!(may_press_parent(
+        Some(picture),
+        Some(rect(556.0, 396.0, 608.0, 348.0))
+    ));
+    assert!(!may_press_parent(Some(icon), None));
 }
 
 #[test]

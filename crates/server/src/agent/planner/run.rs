@@ -697,7 +697,7 @@ impl<'a> State<'a> {
                 let running = Instant::now();
                 let result = self.run(line).await;
                 log::info!(
-                    "planner line: written at {written_at} ms, ran in {} ms",
+                    "planner line {raw:?}: written at {written_at} ms, ran in {} ms",
                     running.elapsed().as_millis()
                 );
 
@@ -925,6 +925,7 @@ impl<'a> State<'a> {
                     count,
                 };
                 let description = format!("{} {}", click_word(button, count), self.name_of(index));
+                log::info!("planner click: {at:?} is element {index}, {description}");
                 self.act(
                     MacTool::Click,
                     args,

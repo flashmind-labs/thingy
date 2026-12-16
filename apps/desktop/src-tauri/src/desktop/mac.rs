@@ -317,6 +317,18 @@ impl Session {
             };
             let label = element.label.clone();
             let center = element.center;
+            log::info!(
+                "click [{index}] {} {label}, frame {}, at {}",
+                element.seen.role,
+                element.seen.frame.map_or_else(
+                    || "none".to_owned(),
+                    |f| format!("{:.0},{:.0} {:.0}x{:.0}", f.x, f.y, f.width, f.height)
+                ),
+                center.map_or_else(
+                    || "no point".to_owned(),
+                    |c| format!("{:.0},{:.0}", c.x, c.y)
+                )
+            );
             let landed_or = |reply: Reply| match center {
                 Some(center) => landed(reply, center),
                 None => reply.into(),
@@ -351,7 +363,14 @@ impl Session {
                 return failed(format!("[{index}] {label} belongs to no app to click.")).into();
             };
             let what = format!("[{index}] {label}");
-            let reply = match click_through(pid, center, button, count, Some(&element.ax)) {
+            let area = element.seen.frame.map(|f| Rect {
+                x: f.x,
+                y: f.y,
+                width: f.width,
+                height: f.height,
+            });
+            let (clicked, at) = click_through(pid, center, button, count, Some(&element.ax), area);
+            let reply = match clicked {
                 Clicked::Covered if pressed => done(format!(
                     "Pressed {what}; nothing changed, and Thingy's own window covers it, so it \
                      was not clicked."
@@ -361,7 +380,7 @@ impl Session {
                 )),
                 clicked => done(clicked.detail(&what, pressed)),
             };
-            return landed(reply, center);
+            return landed(reply, at);
         }
 
         let point = match self.point(target) {
@@ -373,6 +392,12 @@ impl Session {
         };
         let what = format!("at {:.0},{:.0} points", point.x, point.y);
         let hit = element_at(pid, point);
+        log::info!(
+            "click {what}, on {}",
+            hit.as_deref()
+                .and_then(|hit| string_attr(hit, "AXRole"))
+                .unwrap_or_else(|| "nothing".to_owned())
+        );
         let mut pressed = false;
 
         // What is under the point, pressed or focused as an element would be.
@@ -386,13 +411,15 @@ impl Session {
             }
         }
 
-        let reply = match click_through(pid, point, button, count, hit.as_deref()) {
+        // A point names no element to move to when Thingy covers it.
+        let (clicked, at) = click_through(pid, point, button, count, hit.as_deref(), None);
+        let reply = match clicked {
             Clicked::Covered => {
                 failed("Thingy's own window covers that point, so it cannot be clicked.")
             }
             clicked => done(clicked.detail(&what, pressed)),
         };
-        landed(reply, point)
+        landed(reply, at)
     }
 
     /// Scrolls with events posted to the app alone, then, when nothing
@@ -425,7 +452,7 @@ impl Session {
         let reply = if probe.changed(None, marks, SCROLL_CHECK) {
             log::info!("scrolled with events posted to the app");
             done("Scrolled.")
-        } else if covered_by_own(point) {
+        } else if hands::covers(&own_blockers(pid, point), point.x, point.y) {
             failed("Did not scroll: nothing there moved, and Thingy's own window covers the spot.")
         } else {
             let probe = Probe::take(None, marks);
@@ -994,6 +1021,15 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
     }
 }
 
+fn as_rect((origin, size): (CGPoint, CGSize)) -> Rect {
+    Rect {
+        x: origin.x,
+        y: origin.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
 fn as_frame((origin, size): (CGPoint, CGSize)) -> Frame {
     Frame {
         x: origin.x,
@@ -1234,11 +1270,18 @@ fn press(element: &AXUIElement, parents: usize) -> Pressed {
     }
 
     let mut node = Some(element.retain());
+    let hit = frame(element).map(as_rect);
 
-    for _ in 0..=parents {
+    for climbed in 0..=parents {
         let Some(each) = node else {
             break;
         };
+
+        // A parent much larger than what was hit, such as a whole post,
+        // would be pressed at its centre: the click stays on what was hit.
+        if climbed > 0 && !hands::may_press_parent(hit, frame(&each).map(as_rect)) {
+            return Pressed::Refused;
+        }
 
         if pressable(&each) {
             let marks = || click_marks(Some(&each));
@@ -1334,14 +1377,18 @@ impl Clicked {
 }
 
 /// Clicks `point` in app `pid` with events posted to it alone, then, when
-/// that changed nothing, with a real click; `target` is what is there.
+/// that changed nothing, with a real click; `target` is what is there and
+/// `area` its frame. When one of Thingy's windows that takes clicks is over
+/// the point, the real click goes to a free point of `area` instead. Says
+/// how it went and where it clicked last.
 fn click_through(
     pid: i32,
     point: CGPoint,
     button: MouseButton,
     count: u8,
     target: Option<&AXUIElement>,
-) -> Clicked {
+    area: Option<Rect>,
+) -> (Clicked, CGPoint) {
     let marks = || click_marks(target);
 
     let probe = Probe::take(target, marks);
@@ -1349,23 +1396,47 @@ fn click_through(
 
     if probe.changed(target, marks, PRESS_CHECK) {
         log::info!("clicked with events posted to the app");
-        return Clicked::Posted;
+        return (Clicked::Posted, point);
     }
 
-    if covered_by_own(point) {
-        log::info!("a click posted to the app changed nothing, and Thingy covers the spot");
-        return Clicked::Covered;
-    }
+    let blockers = own_blockers(pid, point);
+    let real = match hands::covers(&blockers, point.x, point.y) {
+        false => point,
+        true => match area.and_then(|area| hands::free_point(area, &blockers)) {
+            Some((x, y)) => {
+                log::info!(
+                    "a click posted to the app changed nothing, and Thingy covers {:.0},{:.0}; \
+                     clicking {x:.0},{y:.0} of the same element",
+                    point.x,
+                    point.y
+                );
+                CGPoint::new(x, y)
+            }
+            None => {
+                log::info!(
+                    "a click posted to the app changed nothing, and Thingy covers {:.0},{:.0} \
+                     and the rest of the element",
+                    point.x,
+                    point.y
+                );
+                return (Clicked::Covered, point);
+            }
+        },
+    };
 
     let probe = Probe::take(target, marks);
-    click_back(point, button, count);
+    click_back(real, button, count);
 
     if probe.changed(target, marks, PRESS_CHECK) {
-        log::info!("clicked with a real click, the pointer back after");
-        Clicked::Real
+        log::info!(
+            "clicked with a real click at {:.0},{:.0}, the pointer back after",
+            real.x,
+            real.y
+        );
+        (Clicked::Real, real)
     } else {
         log::info!("a click changed nothing, posted to the app or real");
-        Clicked::Nothing
+        (Clicked::Nothing, real)
     }
 }
 
@@ -1424,10 +1495,11 @@ fn scroll_event(point: CGPoint, dx: i32, dy: i32) -> Option<CFRetained<CGEvent>>
     event
 }
 
-/// Whether one of Thingy's own windows that takes clicks, such as the
-/// strip with Stop or live mode's avatar, is over `point`: a real click
-/// there would land on Thingy.
-fn covered_by_own(point: CGPoint) -> bool {
+/// Thingy's own windows that would take a real click at `point` meant
+/// for app `pid`: those in front of its window there that take clicks,
+/// such as the strip with Stop or live mode's avatar. The overlay's ring
+/// lets clicks through, and a window behind the app's takes nothing.
+fn own_blockers(pid: i32, point: CGPoint) -> Vec<AppWindow> {
     let own = i32::try_from(std::process::id()).unwrap_or(-1);
     let mut display: CGDirectDisplayID = 0;
     let mut count: u32 = 0;
@@ -1442,17 +1514,28 @@ fn covered_by_own(point: CGPoint) -> bool {
             height: b.size.height,
         }
     });
-    let rects: Vec<Rect> = listed_windows(false)
-        .iter()
-        .filter(|window| window.pid == own)
-        .map(|w| Rect {
-            x: f64::from(w.x),
-            y: f64::from(w.y),
-            width: f64::from(w.width),
-            height: f64::from(w.height),
-        })
-        .collect();
-    hands::covers(&rects, screen, point.x, point.y)
+    let blockers = hands::blockers(
+        &windows_with_numbers(false),
+        own,
+        window_of(pid, point),
+        &hands::click_through(),
+        screen,
+    );
+
+    for window in blockers.iter().filter(|w| w.frame.holds(point.x, point.y)) {
+        log::info!(
+            "Thingy's window {} at {:.0},{:.0} {:.0}x{:.0} points is over {:.0},{:.0}",
+            window.number,
+            window.frame.x,
+            window.frame.y,
+            window.frame.width,
+            window.frame.height,
+            point.x,
+            point.y
+        );
+    }
+
+    blockers
 }
 
 /// The screen before an action, to tell whether the action changed it:
@@ -2064,7 +2147,12 @@ fn node_hash(node: &AXUIElement, hash: &mut DefaultHasher) {
 
 /// App windows on screen, frontmost first.
 fn app_windows() -> Vec<AppWindow> {
-    on_screen(true)
+    windows_with_numbers(true)
+}
+
+/// The windows on screen, frontmost first, as `on_screen` lists them.
+fn windows_with_numbers(apps_only: bool) -> Vec<AppWindow> {
+    on_screen(apps_only)
         .into_iter()
         .map(|(window, number)| AppWindow {
             pid: window.pid,

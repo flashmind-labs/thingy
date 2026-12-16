@@ -531,6 +531,19 @@ fn reads_list_lines_and_finds_names() {
     assert_eq!(named(TREE, "nothing"), None);
 }
 
+#[test]
+fn like_names_the_like_button_not_the_post_around_it() {
+    let post = "\
+  [60] group \"Someone @someone 5h a post that everyone likes\" @750,700
+    [61] link \"5h\" @700,420
+    [62] image \"Image\" @750,620
+    [66] button \"12 Replies. Reply\" @590,900
+    [67] button \"226 Likes. Like\" @860,900";
+
+    assert_eq!(named(post, "Like"), Some(67));
+    assert_eq!(named(post, "226 Likes. Like"), Some(67));
+}
+
 #[tokio::test]
 async fn a_screenshot_never_comes_first() {
     let model = Model::with(vec![

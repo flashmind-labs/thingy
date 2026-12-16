@@ -2,7 +2,7 @@
 //! screen, keyboard and mouse, or on another system a stand-in that says
 //! it cannot.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError, atomic::AtomicBool};
 use thingy_proto::desktop::{Held, Permission, Permissions, Reply, Request, ScreenUpdate, Tree};
 
 /// A place on screen in global points, from the main display's top left corner.
@@ -65,7 +65,7 @@ pub(crate) struct Rect {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl Rect {
-    fn holds(&self, x: f64, y: f64) -> bool {
+    pub(crate) fn holds(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
@@ -81,14 +81,114 @@ impl Rect {
     }
 }
 
-/// Whether one of `own` windows is over the point `x`, `y`, leaving out one
-/// as large as its `screen`: that is the overlay that lets every click
-/// through. A real click there would land on Thingy.
+/// Thingy's windows that let every click through, such as the overlay's
+/// ring, by window number: a click under them lands on the app below.
+static CLICK_THROUGH: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+/// Notes that window `number` of Thingy's lets every click through.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn covers(own: &[Rect], screen: Option<Rect>, x: f64, y: f64) -> bool {
-    own.iter()
-        .filter(|window| !screen.is_some_and(|screen| window.same(&screen)))
-        .any(|window| window.holds(x, y))
+pub(crate) fn lets_clicks_through(number: i64) {
+    let mut through = CLICK_THROUGH.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if number > 0 && !through.contains(&number) {
+        through.push(number);
+    }
+}
+
+/// The numbers of Thingy's windows that let every click through.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn click_through() -> Vec<i64> {
+    CLICK_THROUGH
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Thingy's windows in `windows` (frontmost first, every layer) that would
+/// take a real click meant for window `target`: those of `own` in front of
+/// it, leaving out the ones in `through` and one as large as the `screen`,
+/// which let clicks through. A window behind the target, such as Thingy's
+/// main window under Chrome, takes nothing. Without a target window, every
+/// one of Thingy's counts.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn blockers(
+    windows: &[AppWindow],
+    own: i32,
+    target: Option<i64>,
+    through: &[i64],
+    screen: Option<Rect>,
+) -> Vec<AppWindow> {
+    windows
+        .iter()
+        .take_while(|window| Some(window.number) != target)
+        .filter(|window| window.pid == own && !through.contains(&window.number))
+        .filter(|window| !screen.is_some_and(|screen| window.frame.same(&screen)))
+        .copied()
+        .collect()
+}
+
+/// Whether one of `blockers` is over the point `x`, `y`: a real click
+/// there would land on Thingy.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn covers(blockers: &[AppWindow], x: f64, y: f64) -> bool {
+    blockers.iter().any(|window| window.frame.holds(x, y))
+}
+
+/// Where in `area` a real click lands on it and not on one of
+/// `blockers`: its centre when that is free, else the first free one of a
+/// few points spread over it, nearer the middle first. `None` when all are
+/// covered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn free_point(area: Rect, blockers: &[AppWindow]) -> Option<(f64, f64)> {
+    const SPOTS: [(f64, f64); 13] = [
+        (0.5, 0.5),
+        (0.25, 0.5),
+        (0.75, 0.5),
+        (0.5, 0.25),
+        (0.5, 0.75),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+        (0.1, 0.5),
+        (0.9, 0.5),
+        (0.5, 0.1),
+        (0.5, 0.9),
+    ];
+
+    SPOTS
+        .iter()
+        .map(|(across, down)| (area.x + area.width * across, area.y + area.height * down))
+        .find(|(x, y)| !covers(blockers, *x, *y))
+}
+
+/// The largest parent a click on a point may press in place of what is
+/// under it, in points: the size of a button or a list row. A parent
+/// barely larger than what was hit, by `PARENT_MARGIN` on each side, may
+/// also be pressed.
+const PARENT_MAX: (f64, f64) = (320.0, 160.0);
+const PARENT_MARGIN: f64 = 24.0;
+
+/// Whether a click at a point that hit an element with frame `hit` may
+/// press its parent with frame `parent` instead. Pressing a web page's
+/// element clicks its centre, so a large parent, such as a post holding the
+/// Like button that was hit, would click the middle of the post.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn may_press_parent(hit: Option<Rect>, parent: Option<Rect>) -> bool {
+    let Some(parent) = parent else {
+        return false;
+    };
+
+    if parent.width <= PARENT_MAX.0 && parent.height <= PARENT_MAX.1 {
+        return true;
+    }
+
+    hit.is_some_and(|hit| {
+        parent.x >= hit.x - PARENT_MARGIN
+            && parent.y >= hit.y - PARENT_MARGIN
+            && parent.x + parent.width <= hit.x + hit.width + PARENT_MARGIN
+            && parent.y + parent.height <= hit.y + hit.height + PARENT_MARGIN
+    })
 }
 
 /// An app window on screen: its owner, its number and its frame.

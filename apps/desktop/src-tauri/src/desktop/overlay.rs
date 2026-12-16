@@ -125,7 +125,10 @@ impl<R: Runtime> ScreenOverlay<R> {
         #[cfg(target_os = "macos")]
         {
             let app = self.app.clone();
+            let shown = ring.clone();
             let watched = self.app.run_on_main_thread(move || {
+                // A window gets its number once it is on screen.
+                note_click_through(&shown);
                 let stopper = app.clone();
                 super::escape::watch(ESCAPE_OWNER, move || {
                     if let Some(desktop) = stopper.try_state::<std::sync::Arc<super::Desktop>>() {
@@ -287,6 +290,7 @@ pub(crate) fn make_windows<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Res
     let ring = window(RING, "ring").build()?;
     ring.set_focusable(false)?;
     ring.set_ignore_cursor_events(true)?;
+    note_click_through(&ring);
     let strip = window(STRIP, "strip")
         .inner_size(STRIP_WIDTH, STRIP_HEIGHT)
         // One click on Stop works without making Thingy active first.
@@ -295,6 +299,22 @@ pub(crate) fn make_windows<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Res
     strip.set_focusable(false)?;
     Ok(())
 }
+
+/// Notes the ring window's number, so a click under it is not taken for
+/// one on Thingy. Call on the main thread.
+#[cfg(target_os = "macos")]
+fn note_click_through<R: Runtime>(ring: &WebviewWindow<R>) {
+    let Ok(ns_window) = ring.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri hands out the window's live NSWindow, and this runs on
+    // the main thread, where AppKit wants it read.
+    let ns_window = unsafe { &*ns_window.cast::<objc2_app_kit::NSWindow>() };
+    hands::lets_clicks_through(i64::try_from(ns_window.windowNumber()).unwrap_or(0));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn note_click_through<R: Runtime>(_: &WebviewWindow<R>) {}
 
 /// The ring window over the whole main display, the strip at the top
 /// centre of what the menu bar leaves.
