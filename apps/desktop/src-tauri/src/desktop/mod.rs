@@ -13,7 +13,7 @@ pub(crate) use link::DesktopLink;
 pub(crate) use overlay::make_windows;
 pub(crate) use overlay::{ACCESS_EVENT, STRIP, ScreenOverlay};
 pub(crate) use thingy_desktop_core::desktop::{
-    Connector, Desktop, chrome, hands, pointer, run_here, screen, serve, watch,
+    Desktop, chrome, hands, pointer, run_here, screen, serve, watch,
 };
 #[cfg(target_os = "macos")]
 use thingy_desktop_core::desktop::{escape, takeover};

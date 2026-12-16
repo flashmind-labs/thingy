@@ -81,6 +81,12 @@ fn message(event: CoreEvent) -> Option<Message> {
         CoreEvent::GroupChanged(id) => (To::Every, "group-changed", Value::String(id.to_string())),
         CoreEvent::Alerts(alerts) => (To::Every, "alerts", json(alerts)),
         CoreEvent::ChatsSynced => return None,
+        CoreEvent::AppConnected(slug) => (
+            To::Only(&[bar::LABEL]),
+            "app-connected",
+            Value::String(slug),
+        ),
+        CoreEvent::McpSignedIn(failed) => (To::Only(&[bar::LABEL]), "mcp-signed-in", json(failed)),
     };
 
     Some(Message { to, name, payload })

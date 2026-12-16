@@ -169,11 +169,7 @@ pub fn quit(app: AppHandle) {
 /// Opens a link from a reply in the browser, never in the bar.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<()> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(DesktopError::BadRequest("only web links open".into()));
-    }
-
-    open(&url)
+    thingy_desktop_core::platform::open_url(&url)
 }
 
 /// Shows the app's log folder in Finder, for the tray's Show log.

@@ -162,6 +162,11 @@ impl Thingy {
         secret_key(&self.identity)
     }
 
+    /// The app's version, which its requests and problem reports name.
+    pub fn version(&self) -> &'static str {
+        self.version
+    }
+
     /// Whether this app talks to a server now. Not while signed out, so
     /// what mirrors changes to the server leaves it alone.
     pub fn has_server(&self) -> bool {

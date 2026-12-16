@@ -41,6 +41,11 @@ pub enum CoreEvent {
     /// The copy of the chats caught up and some session changed, for what
     /// lists the chats outside the windows, such as the tray's Recent.
     ChatsSynced,
+    /// An app the assistant asked for finished signing in, by slug.
+    AppConnected(String),
+    /// An MCP server's sign-in came back: None when it connected, or why it
+    /// did not.
+    McpSignedIn(Option<String>),
 }
 
 /// The bus. Clones send on the same one.

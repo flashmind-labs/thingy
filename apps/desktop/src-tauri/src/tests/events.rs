@@ -118,3 +118,27 @@ fn the_alerts_go_out_as_the_bell_reads_them() {
 fn a_sync_of_the_chats_is_for_the_app_alone() {
     assert_eq!(message(CoreEvent::ChatsSynced), None);
 }
+
+#[test]
+fn app_sign_ins_go_to_the_bar_as_they_did() {
+    assert_eq!(
+        heard(CoreEvent::AppConnected("fastmail".into())),
+        (
+            To::Only(&[bar::LABEL]),
+            "app-connected",
+            r#""fastmail""#.into()
+        )
+    );
+    assert_eq!(
+        heard(CoreEvent::McpSignedIn(None)),
+        (To::Only(&[bar::LABEL]), "mcp-signed-in", "null".into())
+    );
+    assert_eq!(
+        heard(CoreEvent::McpSignedIn(Some("refused".into()))),
+        (
+            To::Only(&[bar::LABEL]),
+            "mcp-signed-in",
+            r#""refused""#.into()
+        )
+    );
+}

@@ -413,7 +413,8 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(thingy.clone());
     bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
-    app.manage(settings::apps::SignIn::default());
+    let sign_in = thingy_desktop_core::settings::apps::SignIn::new(thingy.clone(), events.clone());
+    app.manage(sign_in.clone());
     app.manage(platform::update::Updates::default());
     app.manage(center::Shown::default());
     app.manage(center::window::OnScreen::default());
@@ -423,7 +424,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(voice.clone());
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());
-    let desk = desktop::Desktop::new(screen, settings::apps::connector(handle.clone()));
+    let desk = desktop::Desktop::new(screen, sign_in.connector());
     app.manage(desk.clone());
     // Only a Mac lets the assistant use it, so only a Mac dials the link,
     // and only while "Let Thingy use this Mac" is on.

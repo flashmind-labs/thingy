@@ -23,16 +23,11 @@ sparkle = ["dep:tauri-plugin-sparkle-updater"]
 [dependencies]
 anyhow = "1"
 open = "5"
-which = "8"
 ammonia = "4"
 base64 = "0.23"
 thingy-desktop-core = { path = "../core" }
 thingy-live = { path = "../../../crates/live" }
-# Only for the device kind a problem report names.
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 metrics = "0.24"
-# Renders the metrics the app keeps.
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
 thingy-proto = { path = "../../../crates/proto", features = ["client"] }
 thingy-report = { path = "../../../crates/report" }
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
@@ -49,17 +44,11 @@ tauri = { version = "2", default-features = false, features = ["wry", "dynamic-a
 tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 thiserror = "2"
-tracing-appender = "0.2"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 pulldown-latex = "0.8"
 arboard = "3.7"
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
-# The app data folder before Tauri starts, as Tauri finds it.
-dirs = "7"
-battery = "0.7"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"

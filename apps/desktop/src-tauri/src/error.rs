@@ -2,7 +2,7 @@ use serde::{Serialize, Serializer};
 use std::fmt;
 use thingy_proto::ApiError;
 
-pub use thingy_desktop_core::error::{DesktopError, Result, known, unknown_op};
+pub use thingy_desktop_core::error::{DesktopError, Result, unknown_op};
 
 /// The error of a command that also uses Tauri: the window sees the same
 /// text either way.

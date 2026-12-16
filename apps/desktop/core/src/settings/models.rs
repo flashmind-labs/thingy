@@ -1,0 +1,55 @@
+//! The models the assistant runs on, which its owner may change.
+
+use crate::{
+    error::{DesktopError, Result, known},
+    thingy::Thingy,
+};
+use thingy_proto::{
+    ApiError, GetOwnerModels, ListOwnerModelChoices, ModelTest, ModelUse, OwnerModelChoices,
+    OwnerModels, SetOwnerModel, TestOwnerModel,
+};
+
+impl Thingy {
+    /// The assistant's models; `None` from a server too old to say.
+    pub async fn owner_models(&self) -> Result<Option<OwnerModels>> {
+        known(self.call(GetOwnerModels {}).await)
+    }
+
+    /// The OpenRouter models the owner may pick; `None` from a server too old
+    /// to list them.
+    pub async fn owner_model_choices(&self) -> Result<Option<OwnerModelChoices>> {
+        known(self.call(ListOwnerModelChoices {}).await)
+    }
+
+    /// Picks `model`, an OpenRouter id, for `kind` of turns; `None` goes back
+    /// to the server's own. A refused model says why in plain words.
+    pub async fn set_owner_model(
+        &self,
+        kind: ModelUse,
+        model: Option<String>,
+    ) -> Result<OwnerModels> {
+        match self.call(SetOwnerModel { kind, model }).await {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can change its models.".to_owned(),
+            )),
+            answer => answer,
+        }
+    }
+
+    /// Tries `model` with a one-token request on the server, which says how
+    /// soon it answered or why it failed.
+    pub async fn test_owner_model(&self, model: String) -> Result<ModelTest> {
+        match self.call(TestOwnerModel { model }).await {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can test its models.".to_owned(),
+            )),
+            answer => answer,
+        }
+    }
+}

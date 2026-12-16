@@ -13,7 +13,7 @@ pub use crate::chat::history::Turn;
 pub use run::{RunNews, to_bar};
 pub use thingy_desktop_core::thingy::{
     Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, LinkView, Notices, Sent,
-    Thingy, chat_id, epoch_ms, image_uris, qr_svg, session_uuid,
+    Thingy, chat_id, image_uris, qr_svg, session_uuid,
 };
 pub(crate) use thingy_desktop_core::{address, state};
 
