@@ -20,9 +20,6 @@ pub enum CenterTarget {
     Skills,
     Apps,
     Settings,
-    Group {
-        id: String,
-    },
     /// The notifications pane, with alert `session` opened when there is one.
     Notice {
         session: Option<Uuid>,

@@ -98,8 +98,6 @@ pub struct Thingy {
     link: watch::Sender<LinkState>,
     saved: Mutex<Saved>,
     file: StateFile,
-    /// The group the bar shows, so its messages do not also notify.
-    group: Mutex<Option<String>>,
     chats: Chats,
     events: Events,
     version: &'static str,
@@ -154,7 +152,6 @@ impl Thingy {
                 link: watch::Sender::new(link),
                 saved: Mutex::new(saved),
                 file,
-                group: Mutex::new(None),
                 chats,
                 events,
                 version,
@@ -595,17 +592,6 @@ impl Thingy {
             let over = s.live_chats.len().saturating_sub(MAX_LIVE_CHATS);
             s.live_chats.drain(..over);
         });
-    }
-
-    pub fn group(&self) -> Option<String> {
-        self.group
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub fn set_group(&self, group: Option<String>) {
-        *self.group.lock().unwrap_or_else(PoisonError::into_inner) = group;
     }
 
     /// The server's client, following its events. Never calls while

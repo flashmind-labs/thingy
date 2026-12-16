@@ -5,7 +5,6 @@ use crate::{
     memory::starters::unfence,
     protocol::MemorySource,
     store::{MemoryRow, Origin, Scope, Validity},
-    tools::group_memory::shareable,
 };
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -401,9 +400,11 @@ pub(crate) fn plan_curation(
                 let Some(found) = claim(&ids) else {
                     continue;
                 };
-                // Mail or Slack in a merge keeps it out of groups, even beside
-                // what the user said; otherwise a stated fact keeps its source.
-                let private = found.iter().copied().find(|r| !shareable(r.source));
+                // Mail or Slack in a merge keeps its source, even beside what
+                // the user said; otherwise a stated fact keeps its source.
+                let private = found.iter().copied().find(|r| {
+                    !matches!(r.source, MemorySource::User {} | MemorySource::Learned {})
+                });
                 let stated = found
                     .iter()
                     .copied()

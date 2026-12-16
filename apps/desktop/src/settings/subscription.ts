@@ -12,7 +12,7 @@ export function thingyViews<T extends { view: string }>(views: readonly T[], sub
   return subscribed ? [...views] : views.filter(v => v.view === "settings");
 }
 
-/// ⌘ and a letter that open the assistant's pages: memories, routines, skills, groups and the
+/// ⌘ and a letter that open the assistant's pages: memories, routines, skills, grants and the
 /// chat list.
 const ASSISTANT_KEYS = ["m", "j", "l", "g", "k"];
 

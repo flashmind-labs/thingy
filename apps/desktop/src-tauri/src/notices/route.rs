@@ -4,7 +4,6 @@
 use super::{alerts, notify, work};
 use crate::{
     bar, center,
-    chat::groups::GroupApproval,
     thingy::{
         Notices, Thingy,
         state::{LinkState, NoticeVoice},
@@ -53,8 +52,8 @@ fn route(app: &AppHandle, thingy: &Arc<Thingy>, voice: &Arc<Voice>, notice: Noti
         return;
     }
 
+    // Group chats were removed: a server that still has them is not heard.
     if notice.group {
-        group_notice(app, thingy, notice);
         return;
     }
 
@@ -123,31 +122,6 @@ pub(super) fn chat_notice(
         NoticeVoice::Off if alert => notify::alert(app, &notice),
         NoticeVoice::Off => notify::notice(app, &notice),
     }
-}
-
-/// A message or change in a group. The bar refreshes it, and a message
-/// notifies unless the bar shows that group.
-fn group_notice(app: &AppHandle, thingy: &Thingy, notice: Notice) {
-    let id = notice.session_id.clone();
-    let _ = app.emit("group-changed", &id);
-
-    if let Some(pending) = &notice.approval {
-        let _ = app.emit("group-approval", GroupApproval::new(id.clone(), pending));
-    }
-
-    if notice.changed || notice.title.is_empty() {
-        return;
-    }
-    // An approval still notifies: the bar may be on another chat by then.
-    let showing = focused_center(app);
-
-    if center::on_screen(&seen(app, thingy.group(), showing.group), &id)
-        && notice.approval.is_none()
-    {
-        return;
-    }
-
-    notify::notice(app, &notice);
 }
 
 /// What the command center window with focus shows; nothing while it has none.

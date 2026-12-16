@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     account::user::User,
-    store::{Blobs, NewMessage, PgBlobs, TestDb, TurnsToDelete, test_chat, test_turn},
+    store::{Blobs, PgBlobs, TestDb, TurnsToDelete, test_chat, test_turn},
 };
 use async_trait::async_trait;
 use std::sync::{
@@ -231,72 +231,4 @@ async fn session_pictures_load_by_turn_and_go_with_the_turn_or_chat() {
             .unwrap()
             .is_none()
     );
-}
-
-#[tokio::test]
-async fn group_pictures_are_every_members_until_the_group_goes() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    let bob = UserKey::for_test("bob");
-    let user = UserKey::for_test("user");
-    let g1 = test_chat("g1");
-    store
-        .create_group(&alice, g1, "Trip", "Alice")
-        .await
-        .unwrap();
-    let token = store.group_invite(&alice, g1, false).await.unwrap();
-    store
-        .join_group(&bob, &token.unwrap(), "Bob")
-        .await
-        .unwrap();
-    let posted = store
-        .post_to_group(
-            &alice,
-            NewMessage {
-                group_id: g1,
-                request_id: test_chat("r1"),
-                content: "look",
-            },
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let of = PicturesOf {
-        chat: g1,
-        message: posted.message.id,
-    };
-    let saved = store
-        .save_pictures(&alice, of, &[picture(b"view")])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        store.group_pictures(g1).await.unwrap(),
-        [SentImages {
-            message: posted.message.id,
-            images: saved.clone()
-        }]
-    );
-    let read = store.file_part(&bob, &saved[0].id, 0, 100).await.unwrap();
-    assert_eq!(read.unwrap().data, b"view");
-    assert!(
-        store
-            .file_part(&user, &saved[0].id, 0, 100)
-            .await
-            .unwrap()
-            .is_none()
-    );
-
-    // The sender leaving keeps them for the group; the last one out deletes them.
-    store.leave_group(&alice, g1).await.unwrap();
-    assert!(
-        store
-            .file_part(&bob, &saved[0].id, 0, 100)
-            .await
-            .unwrap()
-            .is_some()
-    );
-    store.leave_group(&bob, g1).await.unwrap();
-    assert!(store.group_pictures(g1).await.unwrap().is_empty());
 }

@@ -1,7 +1,4 @@
-//! Group links and the app's OAuth callback link.
-
-/// The web host group invite links point at.
-pub(crate) const LINK_HOST: &str = "thingy.flashmind.com";
+//! The app's OAuth callback and login links.
 
 /// Where MCP sign-ins come back for apps that send no redirect of their
 /// own: macOS opens Thingy with the link, which `mcp_callback` reads.
@@ -62,54 +59,4 @@ fn percent_decode(value: &str) -> Option<String> {
     }
 
     String::from_utf8(out).ok()
-}
-
-/// The invite link with `token`.
-pub fn group_url(token: &str) -> String {
-    format!("https://{LINK_HOST}/g/{token}")
-}
-
-/// The token in a group invite link, if `url` is one. Old `thingy://group/`
-/// links still read.
-pub fn group_token(url: &str) -> Option<&str> {
-    link_token(url, "g", "thingy://group/")
-}
-
-/// The token after `https://LINK_HOST/<path>/` or the older `legacy` prefix.
-fn link_token<'a>(url: &'a str, path: &str, legacy: &str) -> Option<&'a str> {
-    let url = url.trim();
-    let token = url.strip_prefix(legacy).or_else(|| {
-        url.strip_prefix("https://")?
-            .strip_prefix(LINK_HOST)?
-            .strip_prefix('/')?
-            .strip_prefix(path)?
-            .strip_prefix('/')
-    })?;
-    let token = token.strip_suffix('/').unwrap_or(token);
-    (!token.is_empty() && token.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(token)
-}
-
-/// The invite code in what someone typed or pasted: a code with any case,
-/// spaces or dashes, or an invite link. None for other text.
-pub fn group_code(input: &str) -> Option<String> {
-    let code = plain_code(group_token(input).unwrap_or(input.trim()));
-    let valid = (4..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric());
-    valid.then_some(code)
-}
-
-/// A typed code in capitals, without spaces or dashes.
-pub(crate) fn plain_code(input: &str) -> String {
-    input
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .map(|c| c.to_ascii_uppercase())
-        .collect()
-}
-
-/// `code` as people read it: `K7QM4-X9TRP` for a ten-character code.
-pub fn format_group_code(code: &str) -> String {
-    match code.len() {
-        10 if code.is_ascii() => format!("{}-{}", &code[..5], &code[5..]),
-        _ => code.to_owned(),
-    }
 }

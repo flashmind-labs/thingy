@@ -1012,7 +1012,7 @@ async fn mail_flags_and_labels_run_and_moves_ask() {
             Some(expected),
             "{tool} {args}"
         );
-        // A group's call and the actions log follow the same line.
+        // `call_acts` follows the same line.
         let acts = call_acts(tool, &args).unwrap().1;
         assert_eq!(acts, expected == "asks", "{tool} {args}");
     }

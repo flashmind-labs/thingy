@@ -8,9 +8,6 @@ mod auto;
 mod context;
 pub(crate) mod desktop;
 mod device;
-mod group;
-mod group_reminders;
-mod group_tools;
 mod learning;
 mod live_talk;
 pub(crate) mod memory_context;
@@ -28,8 +25,6 @@ mod voice;
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
 pub use voice::LiveTranscription;
-
-pub(crate) use group::group_message;
 
 use crate::{
     AsyncMutex,
@@ -58,12 +53,11 @@ use anyhow::Result;
 use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ProviderPreferences, ReasoningLevel};
 use secrecy::SecretString;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex, PoisonError, RwLock, atomic::AtomicBool},
     time::Duration,
 };
 use tokio::sync::broadcast;
-use uuid::Uuid;
 
 /// How long a stop waits for its run to save.
 const STOPPING_WAIT: Duration = Duration::from_secs(10);
@@ -97,10 +91,6 @@ pub struct App {
     device_queries: device::DeviceQueries,
     /// The users' Macs linked now, which the assistant can use.
     desktops: desktop::Desktops,
-    /// Groups Thingy is writing a reply in.
-    groups_busy: Mutex<HashSet<Uuid>>,
-    /// Actions Thingy asked a group member to allow, keyed by query id.
-    group_actions: Mutex<HashMap<String, group_tools::GroupAction>>,
     /// Set once the server starts stopping.
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
@@ -259,8 +249,6 @@ impl App {
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
             desktops: desktop::Desktops::default(),
-            groups_busy: Mutex::new(HashSet::new()),
-            group_actions: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             voice,

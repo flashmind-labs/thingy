@@ -1,5 +1,5 @@
-//! Fixed replies for apps that still send machine, project, research, coding-agent, chat sharing
-//! or website sign-in requests to the server.
+//! Fixed replies for apps that still send machine, project, research, coding-agent, chat sharing,
+//! group chat or website sign-in requests to the server.
 
 use super::{
     Reply,
@@ -152,6 +152,20 @@ pub(super) fn routes(router: Router) -> Router {
         .call(unshared::<CopyShare>)
         .call(no_login::<StartLogin>)
         .call(no_login::<CompleteLogin>)
+        .call(empty::<ListGroups>)
+        .call(empty::<ListGroupReminders>)
+        .call(empty::<GetGroupImages>)
+        .call(ungrouped::<CreateGroup>)
+        .call(ungrouped::<GetGroup>)
+        .call(ungrouped::<SendToGroup>)
+        .call(ungrouped::<GroupInvite>)
+        .call(ungrouped::<PeekGroup>)
+        .call(ungrouped::<JoinGroup>)
+        .call(ungrouped::<LeaveGroup>)
+        .call(ungrouped::<PinGroup>)
+        .call(ungrouped::<ShareGroupApps>)
+        .call(ungrouped::<AnswerGroupApproval>)
+        .call(ungrouped::<DeleteGroupReminder>)
         .stream(watch_project)
         .call(add_machine_over_ssh)
         .call(get_node_token)
@@ -203,6 +217,12 @@ pub(crate) fn no_website_sign_in() -> ApiError {
 async fn unshared<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
     asked::<R>();
     Err(ApiError::bad_request("Sharing was removed."))
+}
+
+/// Refuses everything a group chat did but listing: there are no groups.
+async fn ungrouped<R: Call>(_: Cx, _: R) -> Reply<R::Reply> {
+    asked::<R>();
+    Err(ApiError::bad_request("Group chats were removed."))
 }
 
 async fn empty<R: Call>(_: Cx, _: R) -> Reply<R::Reply>

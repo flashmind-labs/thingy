@@ -3,7 +3,6 @@
 
 import type { ChatQueue } from "../chat/queue-state.ts";
 import type { PanePage } from "./pane.ts";
-import type { GroupState } from "../chat/groups.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import type { Turn } from "../chat/transcript.ts";
 
@@ -15,23 +14,20 @@ export const PANE = bar.dataset.mode === "window";
 
 /// What the bar or the pane shows.
 export type View =
-  | "chat" | "chats" | "group" | "ginfo" | "invite" | "gnew" | "joincode" | "joining"
+  | "chat" | "chats" | "joincode" | "joining"
   | "link" | "revoked" | "invite-phone" | "starting" | "settings" | "apps" | "appperms" | "mcp"
   | "memories" | "routines" | "rnew" | "grants" | "skills";
 
 /// Whether this Mac is linked to an account.
 export type LinkState = "unlinked" | "linked" | "revoked";
 
-/// A row of the chat list: a chat or a group.
+/// A row of the chat list.
 export interface ChatRow {
-  kind: "chat" | "group";
   id: string;
   title: string;
   pinned: boolean;
   updated_at: number;
   snippet?: string;
-  /// Thingy is typing in the group.
-  typing?: boolean;
 }
 
 export type ChatsMode = "list" | "actions" | "rename" | "delete";
@@ -41,8 +37,6 @@ export interface ChatsState {
   sel: number;
   query: string;
   mode?: ChatsMode;
-  /// The group the list was opened from, for Esc.
-  back?: string | null;
 }
 
 export interface BarState {
@@ -70,15 +64,10 @@ export interface BarState {
 export interface PaneNow {
   view: View;
   session: string | null;
-  group: string | null;
 }
 
-/// The group on screen. Drafts and approvals are kept per group.
-export const G: GroupState = { id: null, chat: null, pending: [], error: "", mention: null, poll: undefined, leave: false, drafts: new Map(), approvals: new Map() };
-export const GROUP_VIEWS = new Set<View>(["group", "ginfo", "invite", "gnew"]);
-
 export function current(): PaneNow {
-  return { view: S.view, session: S.session, group: GROUP_VIEWS.has(S.view) ? G.id : null };
+  return { view: S.view, session: S.session };
 }
 
 /// Told when the view or the open chat changes, for the window's sidebar.

@@ -101,7 +101,6 @@ export function routineWhen(s: string) {
 
 export function renderRoutines() {
   S.view = "routines";
-  invoke("close_group").catch(() => {});
   Object.assign(R, { mode: "list", error: "" });
   drawRoutines();
   loadRoutines();
@@ -351,7 +350,6 @@ export function span(ms: number) {
 
 export function renderGrants() {
   S.view = "grants";
-  invoke("close_group").catch(() => {});
   Object.assign(GR, { sel: 0, mode: "list", error: "" });
   drawGrants();
   loadGrants();

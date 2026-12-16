@@ -10,7 +10,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 
 // ---------- Skills ----------
 
-// How the user, or a group, likes a task done. Thingy writes them on its own;
+// How the user likes a task done. Thingy writes them on its own;
 // here they can be read, edited, paused, undone and deleted.
 
 /// A skill as `list_skills` sends it: the server's fields and its body as HTML.
@@ -22,9 +22,6 @@ export interface Skill {
   /// The instructions in Markdown, and drawn as HTML.
   body: string;
   html: string;
-  /// The group it belongs to; both null for the user's own.
-  group_id: string | null;
-  group_name: string | null;
   enabled: boolean;
   uses: number;
   /// RFC 3339, as is `updated_at`.
@@ -62,7 +59,6 @@ export function skillMeta(k: Skill) {
 
 export function renderSkills() {
   S.view = "skills";
-  invoke("close_group").catch(() => {});
   Object.assign(K, { mode: "list", error: "" });
   drawSkills();
   loadSkills();

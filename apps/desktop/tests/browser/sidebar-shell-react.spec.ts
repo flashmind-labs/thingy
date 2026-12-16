@@ -51,7 +51,7 @@ test("sidebar chat pin and context actions do not open the chat", async ({ page 
 });
 
 test("a stale running-chat read cannot replace a newer status", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }], list_groups: [], active_runs: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }], active_runs: [] });
   const row = page.locator("#side .cc-chat").filter({ has: page.getByRole("button", { name: "Example chat" }) });
   await expect(row).toBeVisible();
   await page.evaluate(() => {
@@ -81,7 +81,7 @@ test("a stale running-chat read cannot replace a newer status", async ({ page })
 });
 
 test("running chats show turning spinners that pause while the window is hidden", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }], list_groups: [], active_runs: ["chat-one"] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }], active_runs: ["chat-one"] });
   const row = page.locator("#side .cc-chat").filter({ has: page.getByRole("button", { name: "Example chat" }) });
   await expect(row.locator(".cc-run")).toBeVisible();
   await expect(row.locator(".cc-run")).toHaveCSS("animation-name", "spin");

@@ -22,15 +22,11 @@ fn sample(session: &str, run: Option<&str>, group: bool) -> Notice {
 }
 
 #[test]
-fn a_click_opens_the_chat_or_group() {
+fn a_click_opens_the_chat() {
     let id = Uuid::new_v4();
     assert_eq!(
         click_target(&sample(&id.to_string(), None, false)),
         CenterTarget::Chat { session: Some(id) }
-    );
-    assert_eq!(
-        click_target(&sample("g1", None, true)),
-        CenterTarget::Group { id: "g1".into() }
     );
     let mut lost = sample("", None, false);
     lost.app = Some("gmail".into());
@@ -69,13 +65,7 @@ fn approvals_ask_whoever_waits_on_them() {
             query_id: "q1".into()
         })
     );
-    assert_eq!(
-        ask(&sample("g1", Some(""), true)),
-        Some(Ask::Group {
-            group: "g1".into(),
-            query_id: "q1".into()
-        })
-    );
+    assert_eq!(ask(&sample("g1", Some(""), true)), None);
     let mut resolved = sample(&id, Some(""), false);
     resolved.changed = true;
     assert_eq!(ask(&resolved), None);

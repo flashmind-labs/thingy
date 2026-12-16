@@ -7,11 +7,6 @@ use super::{
         remove_device, unregister_device,
     },
     grants::{list_grants, revoke_grant},
-    groups::{
-        answer_group_approval, create_group, delete_group_reminder, get_group, get_group_images,
-        group_invite, join_group, leave_group, list_group_reminders, list_groups, peek_group,
-        pin_group, send_to_group, share_group_apps,
-    },
     location::{
         cross_place, delete_place, list_places, set_timezone, update_location, update_place,
     },
@@ -110,20 +105,7 @@ pub fn router() -> Router {
         .call(invite_device)
         .call(peek_invite)
         .call(join_account)
-        .call(create_group)
-        .call(list_groups)
-        .call(get_group)
-        .call(send_to_group)
-        .call(group_invite)
-        .call(peek_group)
-        .call(join_group)
-        .call(leave_group)
-        .call(pin_group)
-        .call(share_group_apps)
-        .call(answer_group_approval)
         .call(get_file)
-        .call(list_group_reminders)
-        .call(delete_group_reminder)
         .call(list_places)
         .call(delete_place)
         .call(update_place)
@@ -143,7 +125,6 @@ pub fn router() -> Router {
         .call(remove_mcp_server)
         .call(list_mcp_tools)
         .call(set_mcp_tool)
-        .call(get_group_images)
         .call(get_updates)
         .call(list_skills)
         .call(update_skill)

@@ -1,4 +1,4 @@
-// chat/: chats and groups in the bar: the open chat, the list, the composer,
+// chat/: chats in the bar: the open chat, the list, the composer,
 // attachments and the cards under a reply. Entry: this file, the open chat's shell.
 import { chatAsk } from "./chat-shell.tsx";
 import { flushSync } from "react-dom";

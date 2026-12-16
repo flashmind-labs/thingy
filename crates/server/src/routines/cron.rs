@@ -360,18 +360,6 @@ impl CronHandler for ThingyCronHandler {
             return Ok(None);
         };
 
-        if let Some(group_id) = job
-            .metadata
-            .get("group_id")
-            .and_then(|v| v.as_str())
-            .and_then(|v| v.parse::<Uuid>().ok())
-        {
-            self.app
-                .post_group_reminder(&user, group_id, &job.task)
-                .await?;
-            return Ok(None);
-        }
-
         let run = run_job(&self.app, &user, job, WhenBusy::Wait).await?;
         Ok(run.map(|run| run.id))
     }

@@ -24,15 +24,6 @@ fn target_reads_from_js() {
 }
 
 #[test]
-fn a_group_target_reads_as_the_pane_takes_it() {
-    let group = CenterTarget::Group { id: "g1".into() };
-    assert_eq!(
-        serde_json::to_value(&group).expect("serializes"),
-        serde_json::json!({ "group": { "id": "g1" } })
-    );
-}
-
-#[test]
 fn pending_is_taken_once() {
     let pending = Pending::default();
     pending.put(CenterTarget::Chats);

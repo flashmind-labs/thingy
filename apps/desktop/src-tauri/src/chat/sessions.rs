@@ -2,7 +2,7 @@
 //! runs, and listing, opening, renaming, pinning, sharing and deleting chats.
 
 use crate::{
-    center::{self, Chat, Shown},
+    center::{self, Shown},
     chat::markdown,
     error::{DesktopError, Result, unknown_op},
     thingy::{BarEvent, DataImage, FileUpload, Sent, Service, Turn, chat_id, to_bar},
@@ -35,11 +35,7 @@ pub async fn send_prompt(
     };
     let session_id = chat_id(session.as_deref());
     // Made current before the run, so its own notices stay quiet.
-    center::remember_for(
-        &window,
-        &thingy,
-        Chat::Session(Some(session_id.to_string())),
-    );
+    center::remember_for(&window, &thingy, Some(session_id.to_string()));
     thingy
         .post(session_id, sent, to_bar(on_event, None))
         .await?;
@@ -56,7 +52,7 @@ pub async fn rerun_prompt(
     index: usize,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
-    center::remember_for(&window, &thingy, Chat::Session(Some(session.clone())));
+    center::remember_for(&window, &thingy, Some(session.clone()));
     thingy.rerun(session, index, to_bar(on_event, None)).await
 }
 
@@ -148,7 +144,7 @@ pub async fn open_session(
     id: String,
 ) -> Result<Vec<Turn>> {
     // Made current before loading, so leaving the chat meanwhile is not undone.
-    center::remember_for(&window, &thingy, Chat::Session(Some(id.clone())));
+    center::remember_for(&window, &thingy, Some(id.clone()));
     thingy.history(id).await
 }
 
@@ -176,7 +172,7 @@ pub async fn session_agents(thingy: Service<'_>, id: String) -> Result<Vec<TurnA
 
 #[tauri::command]
 pub fn new_chat(window: WebviewWindow, thingy: Service<'_>) {
-    center::remember_for(&window, &thingy, Chat::Session(None));
+    center::remember_for(&window, &thingy, None);
 }
 
 #[tauri::command]

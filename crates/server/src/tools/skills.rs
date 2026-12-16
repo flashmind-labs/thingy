@@ -1,9 +1,10 @@
-//! `skill`: loads a listed skill, and in the user's own chats creates and updates them.
+//! `skill`: loads, creates and updates the user's skills.
 
 use super::memory::{arg, opt_arg, reply};
 use crate::{
+    account::user::UserKey,
     memory::skills,
-    store::{NewSkill, SkillOwner, SkillPatch, Store},
+    store::{NewSkill, SkillPatch, Store},
 };
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -33,19 +34,7 @@ enum Action {
 
 pub(crate) struct SkillTool {
     pub store: Store,
-    pub owner: SkillOwner,
-    /// Whether it may create and update skills; a group's run only views.
-    pub writes: bool,
-}
-
-impl SkillTool {
-    fn actions(&self) -> &'static [Action] {
-        if self.writes {
-            &[Action::View, Action::Create, Action::Update]
-        } else {
-            &[Action::View]
-        }
-    }
+    pub owner: UserKey,
 }
 
 #[async_trait]
@@ -54,36 +43,19 @@ impl Tool for SkillTool {
         NAME
     }
     fn description(&self) -> &str {
-        if self.writes {
-            "Skills: how the user likes a recurring task done. `view` loads one the context lists, by \
+        "Skills: how the user likes a recurring task done. `view` loads one the context lists, by \
              name: the steps and preferences to follow; load it before starting the task it covers. \
              `create` saves a new one when the user asks to keep a way of doing something: a short \
              name, a one-line description of when it applies, and the steps as the body. `update` \
              rewrites an existing one by name with the full new body."
-        } else {
-            "Load one of the skills the context lists, by its name: the steps and preferences to \
-             follow for that task. Load it before starting the task it covers."
-        }
     }
     fn parameters(&self) -> Value {
-        let actions: Vec<&str> = self.actions().iter().map(|a| a.as_ref()).collect();
-        let mut properties = json!({
-            "action": {"type": "string", "enum": actions},
-            "name": {"type": "string", "description": "The skill's name as listed, or a new one's."}
+        let properties = json!({
+            "action": {"type": "string", "enum": ["view", "create", "update"]},
+            "name": {"type": "string", "description": "The skill's name as listed, or a new one's."},
+            "description": {"type": "string", "description": format!("create, update: when it applies, at most {} characters.", skills::DESCRIPTION_MAX)},
+            "body": {"type": "string", "description": "create, update: the steps and preferences, in Markdown."}
         });
-
-        if self.writes
-            && let Some(properties) = properties.as_object_mut()
-        {
-            properties.insert(
-                "description".into(),
-                json!({"type": "string", "description": format!("create, update: when it applies, at most {} characters.", skills::DESCRIPTION_MAX)}),
-            );
-            properties.insert(
-                "body".into(),
-                json!({"type": "string", "description": "create, update: the steps and preferences, in Markdown."}),
-            );
-        }
 
         json!({"type": "object", "properties": properties, "required": ["action", "name"], "additionalProperties": false})
     }
@@ -101,13 +73,7 @@ impl Tool for SkillTool {
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         let action = match action(&ctx.args) {
-            Ok(action) if self.actions().contains(&action) => action,
-            Ok(action) => {
-                return Ok(ToolResult::failure(
-                    ctx.tool_call_id,
-                    format!("skill {} is not available here.", action.as_ref()),
-                ));
-            }
+            Ok(action) => action,
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
         let name = arg(&ctx.args, "name")?.trim();
@@ -171,7 +137,7 @@ impl SkillTool {
     }
 
     async fn update(&self, ctx: &ToolContext<'_>, name: &str) -> Result<ToolResult> {
-        let skills = self.store.owned_skills(&self.owner).await?;
+        let skills = self.store.visible_skills(&self.owner).await?;
         let Some(skill) = skills
             .iter()
             .find(|skill| skill.name.eq_ignore_ascii_case(name))
@@ -219,7 +185,3 @@ fn limits() -> String {
         skills::BODY_MAX
     )
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_skills.rs"]
-mod tests;

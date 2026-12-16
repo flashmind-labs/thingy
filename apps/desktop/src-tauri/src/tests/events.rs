@@ -75,10 +75,6 @@ fn chat_changes_go_out_as_they_did() {
         heard(CoreEvent::SessionsChanged(None)),
         (To::Every, "sessions-changed", r#""""#.into())
     );
-    assert_eq!(
-        heard(CoreEvent::GroupChanged(id)),
-        (To::Every, "group-changed", format!(r#""{id}""#))
-    );
 }
 
 #[test]

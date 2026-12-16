@@ -7,42 +7,16 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
-/// The most skills one user or group keeps.
+/// The most skills one user keeps.
 pub const SKILL_LIMIT: i64 = 100;
 
 /// Versions kept per skill for undo.
 const VERSIONS_KEPT: i64 = 10;
 
-/// Whose skills: a user's own, or a group's.
-#[derive(Clone)]
-pub enum SkillOwner {
-    User(UserKey),
-    Group(Uuid),
-}
-
-impl SkillOwner {
-    fn user_id(&self) -> Option<&str> {
-        match self {
-            Self::User(key) => Some(key.as_ref()),
-            Self::Group(_) => None,
-        }
-    }
-
-    fn group_id(&self) -> Option<Uuid> {
-        match self {
-            Self::User(_) => None,
-            Self::Group(id) => Some(*id),
-        }
-    }
-}
-
 /// A skill as the store keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillRow {
     pub id: Uuid,
-    pub group_id: Option<Uuid>,
-    /// The group's name, for a group's skill.
-    pub group_name: Option<String>,
     pub name: String,
     pub description: String,
     pub body: String,
@@ -86,31 +60,27 @@ pub struct Review {
     pub since: Option<DateTime<Utc>>,
 }
 
-const COLUMNS: &str = "s.id, s.group_id, c.title, s.name, s.description, s.body, s.enabled, \
+const COLUMNS: &str = "s.id, s.name, s.description, s.body, s.enabled, \
     s.uses, s.last_used, s.updated_at, s.edited, \
     EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id = s.id)";
 
-const FROM: &str = "skills s LEFT JOIN chats c ON c.id = s.group_id";
+const FROM: &str = "skills s";
 
-/// Skills the user may see and change: their own and their groups'.
-const VISIBLE: &str = "(s.user_id = $1 OR s.group_id IN \
-    (SELECT m.chat_id FROM chat_members m JOIN chats g ON g.id = m.chat_id \
-     WHERE m.user_id = $1 AND g.kind = 'group'))";
+/// Skills the user may see and change: their own.
+const VISIBLE: &str = "s.user_id = $1";
 
 fn skill_from(row: &PgRow) -> Result<SkillRow> {
     Ok(SkillRow {
         id: row.try_get(0)?,
-        group_id: row.try_get(1)?,
-        group_name: row.try_get(2)?,
-        name: row.try_get(3)?,
-        description: row.try_get(4)?,
-        body: row.try_get(5)?,
-        enabled: row.try_get(6)?,
-        uses: row.try_get(7)?,
-        last_used: row.try_get(8)?,
-        updated_at: row.try_get(9)?,
-        edited: row.try_get(10)?,
-        can_undo: row.try_get(11)?,
+        name: row.try_get(1)?,
+        description: row.try_get(2)?,
+        body: row.try_get(3)?,
+        enabled: row.try_get(4)?,
+        uses: row.try_get(5)?,
+        last_used: row.try_get(6)?,
+        updated_at: row.try_get(7)?,
+        edited: row.try_get(8)?,
+        can_undo: row.try_get(9)?,
     })
 }
 
@@ -183,11 +153,11 @@ async fn patch(
 }
 
 impl Store {
-    /// The user's own skills then their groups', each most recently used first.
+    /// The user's skills, most recently used first.
     pub(crate) async fn visible_skills(&self, user: &UserKey) -> Result<Vec<SkillRow>> {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM {FROM} WHERE {VISIBLE}
-             ORDER BY s.group_id NULLS FIRST, c.title, s.last_used DESC NULLS LAST, s.updated_at DESC"
+             ORDER BY s.last_used DESC NULLS LAST, s.updated_at DESC"
         ))
         .bind(user.as_ref())
         .fetch_all(&self.pool)
@@ -197,35 +167,14 @@ impl Store {
         .collect()
     }
 
-    /// The owner's skills, most recently used first.
-    pub(crate) async fn owned_skills(&self, owner: &SkillOwner) -> Result<Vec<SkillRow>> {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM {FROM}
-             WHERE s.user_id IS NOT DISTINCT FROM $1 AND s.group_id IS NOT DISTINCT FROM $2
-             ORDER BY s.last_used DESC NULLS LAST, s.updated_at DESC"
-        ))
-        .bind(owner.user_id())
-        .bind(owner.group_id())
-        .fetch_all(&self.pool)
-        .await?
-        .iter()
-        .map(skill_from)
-        .collect()
-    }
-
     /// Adds a learned skill; `None` when the name is taken or at `SKILL_LIMIT`.
-    pub async fn create_skill(
-        &self,
-        owner: &SkillOwner,
-        skill: NewSkill<'_>,
-    ) -> Result<Option<Uuid>> {
+    pub async fn create_skill(&self, owner: &UserKey, skill: NewSkill<'_>) -> Result<Option<Uuid>> {
         let mut tx = self.pool.begin().await?;
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM skills
-             WHERE user_id IS NOT DISTINCT FROM $1 AND group_id IS NOT DISTINCT FROM $2",
+             WHERE user_id = $1",
         )
-        .bind(owner.user_id())
-        .bind(owner.group_id())
+        .bind(owner.as_ref())
         .fetch_one(&mut *tx)
         .await?;
 
@@ -235,12 +184,11 @@ impl Store {
 
         let id = Uuid::new_v4();
         let added = sqlx::query(
-            "INSERT INTO skills (id, user_id, group_id, name, description, body)
-             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+            "INSERT INTO skills (id, user_id, name, description, body)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
         )
         .bind(id)
-        .bind(owner.user_id())
-        .bind(owner.group_id())
+        .bind(owner.as_ref())
         .bind(skill.name)
         .bind(skill.description)
         .bind(skill.body)
@@ -253,18 +201,16 @@ impl Store {
     /// Changes one of the owner's skills on Thingy's behalf.
     pub(crate) async fn learn_skill_change(
         &self,
-        owner: &SkillOwner,
+        owner: &UserKey,
         id: Uuid,
         change: SkillPatch<'_>,
     ) -> Result<Option<SkillRow>> {
         let mut tx = self.pool.begin().await?;
         let owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM skills WHERE id = $1
-             AND user_id IS NOT DISTINCT FROM $2 AND group_id IS NOT DISTINCT FROM $3)",
+            "SELECT EXISTS (SELECT 1 FROM skills WHERE id = $1 AND user_id = $2)",
         )
         .bind(id)
-        .bind(owner.user_id())
-        .bind(owner.group_id())
+        .bind(owner.as_ref())
         .fetch_one(&mut *tx)
         .await?;
 
@@ -340,18 +286,12 @@ impl Store {
     }
 
     /// The owner's enabled skill `name` (case-insensitive), counted as used.
-    pub(crate) async fn use_skill(
-        &self,
-        owner: &SkillOwner,
-        name: &str,
-    ) -> Result<Option<SkillRow>> {
+    pub(crate) async fn use_skill(&self, owner: &UserKey, name: &str) -> Result<Option<SkillRow>> {
         let id: Option<Uuid> = sqlx::query_scalar(
             "UPDATE skills SET uses = uses + 1, last_used = now()
-             WHERE user_id IS NOT DISTINCT FROM $1 AND group_id IS NOT DISTINCT FROM $2
-             AND lower(name) = lower($3) AND enabled RETURNING id",
+             WHERE user_id = $1 AND lower(name) = lower($2) AND enabled RETURNING id",
         )
-        .bind(owner.user_id())
-        .bind(owner.group_id())
+        .bind(owner.as_ref())
         .bind(name.trim())
         .fetch_optional(&self.pool)
         .await?;

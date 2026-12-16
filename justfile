@@ -162,10 +162,6 @@ eval filter="": test-db
 eval-followups filter="":
     THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test followups -- --ignored --nocapture
 
-# The group leak gate on fixed replies, judged by Jev: just eval-leak [filter]
-eval-leak filter="":
-    THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test leak -- --ignored --nocapture
-
 # The reply gates on fixed replies, judged by Jev: just eval-gates [filter]
 eval-gates filter="":
     THINGY_EVAL="{{filter}}" cargo test -p thingy-server --test gates -- --ignored --nocapture

@@ -6,8 +6,7 @@ import { renderChat } from "../chat/chat.ts";
 import { watchRun } from "../chat/runs.ts";
 import { loadChats } from "../chat/chats.ts";
 import { copy } from "../ui/parts.ts";
-import { bar, G, here, live, type LinkState, PANE, S } from "./core.ts";
-import { drawGroup, type GroupApproval, loadGroup } from "../chat/groups.ts";
+import { bar, here, live, type LinkState, PANE, S } from "./core.ts";
 import { learnedHotkey, refreshHints } from "./hints.ts";
 import { refreshSession } from "../chat/history.ts";
 import { drawLink, renderRevoked } from "./link.ts";
@@ -46,17 +45,6 @@ listen<LinkState>("link-state", async e => {
 export const listIdle = () => S.view !== "chats" || (!S.chats.query && S.chats.mode === "list");
 // While the bar is hidden a change only marks these; each runs once when it shows.
 const reloadChats = ambient(() => { if (listIdle()) loadChats(""); }, 0, paneShown);
-const reloadGroup = ambient(() => { if (S.view === "group" || S.view === "ginfo") loadGroup(); }, 0, paneShown);
-listen<string>("group-changed", e => {
-  if (G.id === e.payload && (S.view === "group" || S.view === "ginfo")) reloadGroup();
-  else reloadChats();
-});
-listen<GroupApproval>("group-approval", e => {
-  const a = e.payload;
-  if (!G.approvals.has(a.group_id)) G.approvals.set(a.group_id, new Map());
-  G.approvals.get(a.group_id)!.set(a.query_id, a);
-  if (G.id === a.group_id && S.view === "group") drawGroup();
-});
 listen<string | null>("sessions-changed", e => {
   if (S.view === "chat" && !here()?.run && e.payload && e.payload === S.session) refreshSession(S.session).then(() => watchRun(e.payload));
   reloadChats();

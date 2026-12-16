@@ -425,19 +425,12 @@ const onTheRight = (picture: Element, [bubbleSelector, bodySelector]: [string, s
   return pic.left > body.left + body.width / 2 && Math.abs(pic.right - bubble.right) <= 2;
 };
 
-test("a user's pictures sit on the right under their bubble, in a chat and a group", async ({ page }) => {
+test("a user's pictures sit on the right under their bubble", async ({ page }) => {
   const history = [{ role: "user", text: "See this", html: "<p>See this</p>", at: 1, images: [{ id: "picture-1", mime: "image/png" }], model: "", thinking: "" }];
-  const group = { id: "group", name: "Example group", members: [{ name: "Reader", you: true, creator: true, joined_at: 1 }], last: null, updated_at: 1, thingy_typing: false, pinned: false, apps_shared: false };
-  const messages = [{ seq: 1, author: { kind: "member", name: "Reader", you: true }, text: "See this", html: "", timestamp: 1, images: [{ id: "picture-1", mime: "image/png", width: 1, height: 1 }] }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, picture: PIXEL, session_agents: [], session_files: [], session_sources: [], open_group: { group, messages }, group_typing: false });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, picture: PIXEL, session_agents: [], session_files: [], session_sources: [] });
 
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const solo = page.locator(".turn > .dpics img");
   await expect(solo).toHaveAttribute("src", PIXEL);
   expect(await solo.evaluate(onTheRight, [".turn > .dcoderen.user", "#body"] as [string, string])).toBe(true);
-
-  await page.evaluate(() => window.__navigation.open({ group: { id: "group" } }));
-  const grouped = page.locator(".dg.me img.dpic");
-  await expect(grouped).toBeVisible();
-  expect(await grouped.evaluate(onTheRight, [".dg.me .b", "#gbody"] as [string, string])).toBe(true);
 });

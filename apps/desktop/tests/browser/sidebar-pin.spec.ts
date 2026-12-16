@@ -10,7 +10,7 @@ const chats = [
 
 for (const look of ["simple", "full"] as const) {
   test(`a long chat title ends before the pin in the ${look} look`, async ({ page }) => {
-    await openDesktop(page, { status: linked, list_sessions: chats, list_groups: [] }, look);
+    await openDesktop(page, { status: linked, list_sessions: chats }, look);
     for (const name of [title, `${title} again`]) {
       const row = page.locator("#side .cc-chat").filter({ has: page.getByRole("button", { name, exact: true }) });
       await row.hover();

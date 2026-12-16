@@ -8,7 +8,7 @@ export interface Location { target: PaneTarget }
 /// A page's header: its title and line, and buttons beside them.
 export interface ViewHead { title: string; sub: string; tools: ReactNode }
 
-/// A chat or group in the sidebar.
+/// A chat in the sidebar.
 export type ChatItem = Awaited<ReturnType<typeof pane.chatRows>>[number];
 
 export const state = {

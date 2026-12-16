@@ -15,9 +15,8 @@ import { HOLD_MS, type HoldInput, type HoldState, nextHold, recentIndex } from "
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
-import { $, $$, bar, G, here, PANE, queued, S } from "./core.ts";
+import { $, $$, bar, here, PANE, queued, S } from "./core.ts";
 import { composeMessage } from "../chat/compose.ts";
-import { closeMention, drawMention, findMention, groupFormGo, GROUPS_ENABLED, insertMention, J, renderGroup, renderGroupInfo, renderGroupNew, sendGroup } from "../chat/groups.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { openSession } from "../chat/history.ts";
 import { LV, VN } from "./live.ts";
@@ -49,11 +48,9 @@ export function back() {
 
   if (S.view === "chats") {
     if (S.chats.mode !== "list") return chatMode("list");
-    if (S.chats.back) return renderGroup(S.chats.back);
     return backToChat();
   }
 
-  if (S.view === "group" && G.mention) return closeMention();
   if (S.view === "memories" && M.mode !== "list") { M.mode = "list"; drawMemories(); return $("#mfind")?.focus(); }
   if (S.view === "routines" && R.mode !== "list") return routineAction("list");
   if (S.view === "grants" && GR.mode !== "list") { GR.mode = "list"; return drawGrants(); }
@@ -67,13 +64,6 @@ export function back() {
   if (S.view === "apps" && A.adding) return cancelServerAdd();
   if (S.view === "apps") return renderSettings();
   if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "settings") && S.link === "linked") return backToChat();
-  if (S.view === "ginfo" || S.view === "invite") return renderGroup(G.id!);
-
-  if (S.view === "gnew") {
-    if (J.mode === "join") return renderGroupNew("code");
-    if (J.mode === "code") return renderGroupNew("new");
-    return renderChats();
-  }
 
   if (!PANE) invoke("hide_bar");
 }
@@ -90,28 +80,11 @@ export function chatsKeys(e: KeyboardEvent, cmd: boolean) {
   if (mode === "delete" && e.key === "Enter") { e.preventDefault(); return chatAction("delete-yes"); }
   if (arrowKey(e, S.chats)) { S.chats.mode = "list"; return drawChats(); }
   if (e.key === "Tab" && c) { e.preventDefault(); return chatMode(mode === "actions" ? "list" : "actions"); }
-  if (!PANE && cmd && key === "o" && c?.kind === "chat") { e.preventDefault(); return chatAction("window"); }
+  if (!PANE && cmd && key === "o" && c) { e.preventDefault(); return chatAction("window"); }
   if (cmd && key === "p" && c) { e.preventDefault(); return chatAction("pin"); }
-  if (cmd && key === "r" && c?.kind === "chat") { e.preventDefault(); return chatAction("rename"); }
-  if (cmd && e.key === "Backspace" && c?.kind === "chat") { e.preventDefault(); return chatAction("delete"); }
+  if (cmd && key === "r" && c) { e.preventDefault(); return chatAction("rename"); }
+  if (cmd && e.key === "Backspace" && c) { e.preventDefault(); return chatAction("delete"); }
   if (e.key === "Enter" && c && mode === "list") { e.preventDefault(); return openRow(c); }
-}
-
-export function groupKeys(e: KeyboardEvent) {
-  const t = target(e);
-  if (!(t instanceof HTMLTextAreaElement) || t.id !== "gask") return;
-  const mn = G.mention;
-
-  if (mn && !e.isComposing && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-    e.preventDefault();
-    mn.sel = (mn.sel + (e.key === "ArrowDown" ? 1 : mn.items.length - 1)) % mn.items.length;
-    return drawMention();
-  }
-
-  if (mn && (e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); return insertMention(mn.sel); }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); return sendGroup(); }
-  if (!PANE && e.key === "ArrowUp" && !t.value) { e.preventDefault(); return renderChats(); }
-  if (e.key === "ArrowLeft" || e.key === "ArrowRight") setTimeout(findMention);
 }
 
 /// Keys while the bar shows live mode.
@@ -182,8 +155,8 @@ document.addEventListener("keydown", e => {
   if (!e.isComposing && e.key === "Escape" && closeChatFind()) { e.preventDefault(); return; }
   if (cmd && !e.altKey && !e.isComposing && e.key.toLowerCase() === "g" && stepChatFind(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
 
-  if (cmd && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === "f" && (S.view === "chat" || S.view === "group") && !dialogOpen()) {
-    const body = $<ChatBody>(S.view === "group" ? "#gbody" : "#body");
+  if (cmd && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === "f" && S.view === "chat" && !dialogOpen()) {
+    const body = $<ChatBody>("#body");
 
     if (body) {
       e.preventDefault();
@@ -192,7 +165,7 @@ document.addEventListener("keydown", e => {
         sources: () => [{ key: "chat", root: body }],
         reveal: () => body,
         watch: () => () => {},
-        prepare: S.view === "chat" ? async () => { drawThrough(body, -1); } : undefined,
+        prepare: async () => { drawThrough(body, -1); },
       });
       return;
     }
@@ -219,9 +192,7 @@ document.addEventListener("keydown", e => {
   if (cmd && key === "n") { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
   if (cmd && key === "e" && S.view === "routines" && R.list.length) { e.preventDefault(); return routineAction("edit"); }
   if (cmd && key === "g" && S.view === "routines") { e.preventDefault(); return renderGrants(); }
-  if (cmd && key === "g" && GROUPS_ENABLED) { e.preventDefault(); J.error = ""; J.name = ""; return renderGroupNew("new"); }
   if (cmd && key === "k") { e.preventDefault(); return S.view === "chats" ? null : renderChats(); }
-  if (cmd && key === "i" && (S.view === "group" || S.view === "invite")) { e.preventDefault(); return renderGroupInfo(); }
   if (cmd && e.key === ".") { e.preventDefault(); return stop(); }
 
   if (S.view === "chat") {
@@ -251,8 +222,6 @@ document.addEventListener("keydown", e => {
   if (S.view === "grants") return grantKeys(e, cmd);
 
   if (S.view === "skills") return skillKeys(e, cmd);
-  if (S.view === "group") return groupKeys(e);
-  if (S.view === "gnew" && e.key === "Enter" && !e.isComposing && t.tagName === "INPUT") { e.preventDefault(); return groupFormGo(); }
 
   if (S.view === "apps" && e.key === "Enter" && !e.isComposing && (t.id === "mname" || t.id === "murl")) {
     e.preventDefault();

@@ -21,65 +21,48 @@ fn job(metadata: serde_json::Value) -> CronJob {
 }
 
 #[tokio::test]
-async fn group_reminders_stay_out_of_the_members_routines() {
+async fn reminders_left_from_group_chats_never_run_or_list() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
     let alice = UserKey::for_test("alice");
     let g1 = test_chat("g1");
-    store
-        .create_group(&alice, g1, "Trip", "Ali")
-        .await
-        .expect("group made");
     let own = job(json!({"user_id": "alice", "label": "Own"}));
-    let group = job(json!({"user_id": "alice", "label": "Trip", "group_id": g1.to_string()}));
     store.upsert_cron_job(&own).await.expect("routine saved");
-    store.upsert_cron_job(&group).await.expect("reminder saved");
+    let left = Uuid::new_v4();
+    sqlx::query("INSERT INTO chats (id, kind, title) VALUES ($1, 'group', 'Trip')")
+        .bind(g1)
+        .execute(store.pool())
+        .await
+        .expect("group chat made");
+    sqlx::query(
+        "INSERT INTO crons (user_id, id, label, prompt, schedule, group_id)
+         VALUES ('alice', $1, 'Trip', 'Check-out at 11', '0 9 * * *', $2)",
+    )
+    .bind(left.to_string())
+    .bind(g1)
+    .execute(store.pool())
+    .await
+    .expect("reminder saved");
 
     let mine = store.cron_jobs(Some("alice")).await.expect("jobs load");
     assert_eq!(mine.iter().map(|j| j.id).collect::<Vec<_>>(), [own.id]);
+    let all = store.cron_jobs(None).await.expect("jobs load");
+    assert_eq!(all.iter().map(|j| j.id).collect::<Vec<_>>(), [own.id]);
+    assert!(
+        store
+            .cron_job(left, None)
+            .await
+            .expect("job loads")
+            .is_none()
+    );
     assert_eq!(
         store.list_crons(&alice).await.expect("routines load").len(),
         1
     );
     assert!(
         !store
-            .delete_cron(&alice, &group.id.to_string())
+            .delete_cron(&alice, &left.to_string())
             .await
             .expect("delete runs")
-    );
-
-    let all = store.cron_jobs(None).await.expect("jobs load");
-    let fired = all
-        .iter()
-        .find(|j| j.id == group.id)
-        .expect("scheduler sees it");
-    assert_eq!(fired.metadata["group_id"], g1.to_string());
-    assert_eq!(
-        store
-            .group_reminders(g1)
-            .await
-            .expect("reminders load")
-            .len(),
-        1
-    );
-
-    assert!(
-        !store
-            .delete_group_reminder(test_chat("g2"), group.id)
-            .await
-            .expect("delete runs")
-    );
-    assert!(
-        store
-            .delete_group_reminder(g1, group.id)
-            .await
-            .expect("delete runs")
-    );
-    assert!(
-        store
-            .group_reminders(g1)
-            .await
-            .expect("reminders load")
-            .is_empty()
     );
 }

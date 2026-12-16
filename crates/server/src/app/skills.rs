@@ -3,15 +3,12 @@
 use super::App;
 use crate::{
     account::user::User,
-    memory::skills::{self, Audience, REVIEW_TOOL_CALLS, REVIEW_TURNS},
-    store::{JoinedGroup, Review, SkillOwner},
+    memory::skills::{self, REVIEW_TOOL_CALLS, REVIEW_TURNS},
+    store::Review,
 };
 use chrono::Utc;
 use std::sync::Arc;
 use uuid::Uuid;
-
-/// The group messages a review reads at most.
-const GROUP_MESSAGES: i64 = 200;
 
 impl App {
     /// Counts a finished turn and, when due or `corrected`, reviews turns since the last review.
@@ -51,81 +48,13 @@ impl App {
             let transcript = skills::transcript(read);
             let generator = app.generator(user.id());
             let owner = user.skill_owner();
-            match skills::review(
-                &app.store,
-                generator,
-                &owner,
-                Audience::Personal,
-                &transcript,
-            )
-            .await
-            {
+            match skills::review(&app.store, generator, &owner, &transcript).await {
                 Ok(done) => log::info!(
                     "skill review: created {:?}, updated {:?}; user={user} chat={chat}",
                     done.created,
                     done.updated
                 ),
                 Err(error) => log::warn!("skill review failed: {error:#}; user={user}"),
-            }
-        });
-    }
-
-    /// Counts Thingy's group reply and every `REVIEW_TURNS` reviews the group's skills.
-    pub(super) fn count_for_group_skills(
-        self: &Arc<Self>,
-        actor: &Arc<User>,
-        joined: &JoinedGroup,
-    ) {
-        let app = self.clone();
-        let generator_user = actor.id().to_owned();
-        let group_id = joined.group.id;
-        tokio::spawn(async move {
-            let Some(review) = app.claim_review(group_id, 0, false).await else {
-                return;
-            };
-            let messages = match app
-                .store
-                .group_messages_until(group_id, i64::MAX, GROUP_MESSAGES)
-                .await
-            {
-                Ok(messages) => messages,
-                Err(error) => {
-                    log::warn!(
-                        "skill review could not load the group: {error:#}; group={group_id}"
-                    );
-                    return;
-                }
-            };
-            let mut transcript = String::new();
-
-            for message in messages
-                .iter()
-                .filter(|message| review.since.is_none_or(|since| message.sent_at > since))
-            {
-                let author = match message.author_id {
-                    Some(_) => message.author_name.as_str(),
-                    None => "Thingy",
-                };
-                transcript.push_str(&format!("\n\n{author}: {}", message.content));
-            }
-
-            let generator = app.generator(&generator_user);
-            let owner = SkillOwner::Group(group_id);
-            match skills::review(
-                &app.store,
-                generator,
-                &owner,
-                Audience::Group,
-                transcript.trim(),
-            )
-            .await
-            {
-                Ok(done) => log::info!(
-                    "group skill review: created {:?}, updated {:?}; group={group_id}",
-                    done.created,
-                    done.updated
-                ),
-                Err(error) => log::warn!("group skill review failed: {error:#}; group={group_id}"),
             }
         });
     }

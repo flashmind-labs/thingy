@@ -97,7 +97,7 @@ mod urls {
     use thingy_proto::*;
 
     #[test]
-    fn link_tokens_read_only_their_own_links() {
+    fn mcp_callbacks_read_only_their_own_links() {
         assert_eq!(
             mcp_callback("thingy://oauth?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"),
             Some(McpCallback {
@@ -120,28 +120,6 @@ mod urls {
             None
         );
         assert_eq!(mcp_callback("thingy://oauth?code=%zz&state=s"), None);
-        assert_eq!(group_token(&group_url("cd34")), Some("cd34"));
-        assert_eq!(group_token("thingy://group/cd34"), Some("cd34"));
-        assert_eq!(group_token("https://thingy.flashmind.com/s/cd34"), None);
-    }
-
-    #[test]
-    fn group_code_reads_typed_codes_and_old_links() {
-        assert_eq!(group_code("k7qm4-x9trp").as_deref(), Some("K7QM4X9TRP"));
-        assert_eq!(group_code(" K7QM4 X9TRP\n").as_deref(), Some("K7QM4X9TRP"));
-        assert_eq!(
-            group_code(&group_url("7a2d5f90be13")).as_deref(),
-            Some("7A2D5F90BE13")
-        );
-        assert_eq!(
-            group_code("thingy://group/7a2d5f90be13").as_deref(),
-            Some("7A2D5F90BE13")
-        );
-        assert_eq!(group_code("hey there!"), None);
-        assert_eq!(group_code("ab"), None);
-        assert_eq!(group_code("https://thingy.flashmind.com/s/cd34ef"), None);
-        assert_eq!(format_group_code("K7QM4X9TRP"), "K7QM4-X9TRP");
-        assert_eq!(format_group_code("7A2D5F90BE13"), "7A2D5F90BE13");
     }
 }
 

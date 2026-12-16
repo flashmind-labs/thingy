@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     protocol::MessageBody,
-    store::{NewMessage, TestDb, TurnsToDelete, test_chat, test_turn},
+    store::{TestDb, TurnsToDelete, test_chat, test_turn},
 };
 use std::collections::HashSet;
 
@@ -85,54 +85,32 @@ async fn a_client_gets_what_it_lacks_and_hears_of_deletes() {
 }
 
 #[tokio::test]
-async fn group_members_share_one_copy_and_newcomers_get_the_backlog() {
+async fn group_chats_left_from_before_stay_out_of_the_log() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
-    let (alice, bob) = (UserKey::for_test("alice"), UserKey::for_test("bob"));
-    let g1 = test_chat("g1");
-    store.create_group(&alice, g1, "Trip", "Ali").await.unwrap();
-    store
-        .post_to_group(
-            &alice,
-            NewMessage {
-                group_id: g1,
-                request_id: test_chat("r1"),
-                content: "hi",
-            },
-        )
-        .await
-        .unwrap();
-    store.post_thingy(g1, "hello Ali").await.unwrap();
-    let before = store.updates_page(&alice, 0).await.unwrap();
-    assert_eq!(labels(&before), ["chat", "member:hi", "thingy:hello Ali"]);
+    let alice = UserKey::for_test("alice");
+    let (g1, s1) = (test_chat("g1"), test_chat("s1"));
+    for sql in [
+        "INSERT INTO chats (id, kind, title) VALUES ($1, 'group', 'Trip')",
+        "INSERT INTO chat_members (chat_id, user_id, name, creator) VALUES ($1, 'alice', 'Ali', TRUE)",
+        "INSERT INTO sync_counters (user_id, last) VALUES ('alice', 1)",
+        "INSERT INTO updates (user_id, update_id, chat_id, op) VALUES ('alice', 1, $1, 'chat')",
+    ] {
+        sqlx::query(sql)
+            .bind(g1)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    test_turn(&store, &alice, s1, "one", 1000).await.unwrap();
 
-    let token = store
-        .group_invite(&alice, g1, false)
-        .await
-        .unwrap()
-        .unwrap();
-    store.join_group(&bob, &token, "Bo").await.unwrap();
-    let joined = store.updates_page(&bob, 0).await.unwrap();
-    assert_eq!(labels(&joined), ["chat", "member:hi", "thingy:hello Ali"]);
-    let Some(Update::Chat { chat, .. }) = joined.updates.first() else {
-        panic!("no chat first: {joined:?}");
+    let page = store.updates_page(&alice, 0).await.unwrap();
+    assert_eq!(labels(&page), ["chat", "user:one", "thingy:re: one"]);
+    let Some(Update::Chat { chat, .. }) = page.updates.first() else {
+        panic!("no chat first: {page:?}");
     };
-    assert_eq!(chat.members.len(), 2);
-    assert_eq!(
-        labels(&store.updates_page(&alice, before.last).await.unwrap()),
-        ["chat"]
-    );
-
-    let seen = store.last_update(alice.as_ref()).await.unwrap();
-    assert!(store.leave_group(&bob, g1).await.unwrap());
-    assert_eq!(
-        labels(&store.updates_page(&bob, 0).await.unwrap()),
-        ["chat_deleted"]
-    );
-    assert_eq!(
-        labels(&store.updates_page(&alice, seen).await.unwrap()),
-        ["chat"]
-    );
+    assert_eq!(chat.id, s1);
+    assert!(store.chat_infos(&alice, &[g1]).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -174,10 +152,7 @@ async fn a_rebuild_continues_across_pages_below_the_reset_threshold() {
         let store = db.store().await.unwrap();
         let alice = UserKey::for_test("alice");
         let chat = test_chat("paged");
-        store
-            .create_group(&alice, chat, "Trip", "Ali")
-            .await
-            .unwrap();
+        test_turn(&store, &alice, chat, "hi", 1000).await.unwrap();
         let before = store.last_update(alice.as_ref()).await.unwrap();
         sqlx::query(
             "WITH added AS (

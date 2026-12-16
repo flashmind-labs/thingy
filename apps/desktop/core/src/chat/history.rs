@@ -230,7 +230,7 @@ pub enum ImageSource {
 }
 
 /// The pictures a chat's messages carried, by the message they came with:
-/// the user entry's timestamp in a session, the message's seq in a group.
+/// the user entry's timestamp in a session.
 pub struct Pictures(HashMap<i64, Vec<ImageRef>>);
 
 impl Pictures {

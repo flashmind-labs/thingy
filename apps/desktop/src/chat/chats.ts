@@ -1,8 +1,7 @@
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { openInWindow } from "./chat.ts";
-import { $, $$, type ChatRow, type ChatsMode, G, live, PANE, S } from "../bar/core.ts";
-import { authorName, GROUPS_ENABLED, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
+import { $, $$, type ChatRow, type ChatsMode, live, PANE, S } from "../bar/core.ts";
 import { hintModel, refreshHints } from "../bar/hints.ts";
 import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
@@ -31,16 +30,12 @@ interface SessionMatch {
 
 /// A chat action, as the row buttons name it.
 export type ChatAction =
-  | "rename" | "delete" | "cancel" | "window" | "rename-save" | "delete-yes" | "pin"
-  | "invite" | "info" | "leave";
+  | "rename" | "delete" | "cancel" | "window" | "rename-save" | "delete-yes" | "pin";
 
-// Chats and groups share the list: pinned first, then the latest.
+// Pinned first, then the latest.
 const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
-export function rows(sessions: SessionSummary[], groups: GroupSummary[]) {
-  const all: ChatRow[] = [
-    ...sessions.map(s => ({ kind: "chat" as const, id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, snippet: s.snippet })),
-    ...(GROUPS_ENABLED ? groups : []).map(g => ({ kind: "group" as const, id: g.id, title: g.name, pinned: g.pinned, updated_at: g.updated_at, typing: g.thingy_typing, snippet: g.last ? `${authorName(g.last.author)}: ${g.last.text}` : "" })),
-  ];
+export function rows(sessions: SessionSummary[]) {
+  const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, snippet: s.snippet }));
   return all.sort(byRecent).slice(0, 50);
 }
 
@@ -50,7 +45,7 @@ export function touch(id: string, message?: string) {
   const old = S.cache.find(c => c.id === id);
   if (!old && !message) return;
   // A new array: the open list may be drawing the old one.
-  const c = { ...(old ?? { kind: "chat" as const, id, title: message!.slice(0, 80), pinned: false }), updated_at: Date.now() };
+  const c = { ...(old ?? { id, title: message!.slice(0, 80), pinned: false }), updated_at: Date.now() };
   S.cache = [c, ...S.cache.filter(x => x.id !== id)].sort(byRecent);
 }
 
@@ -64,10 +59,8 @@ function disposeChats() {
 
 export function renderChats() {
   listError = ""; lastSelected = ""; loadVersion++;
-  const back = S.view === "group" ? G.id : null;
   S.view = "chats";
-  invoke("close_group").catch(() => {});
-  S.chats = { list: S.cache, sel: 0, query: "", mode: "list", back };
+  S.chats = { list: S.cache, sel: 0, query: "", mode: "list" };
   listRoot = openBarPage(disposeChats);
   drawChats();
   loadChats("");
@@ -97,20 +90,18 @@ export function loadChats(query: string): Promise<void> {
 
 async function readChats(query: string, version: number) {
   try {
-    const [sessions, groups] = await Promise.all([
-      query ? invoke<SessionMatch[]>("search_sessions", { query }).then(ms => ms.map(m => ({ ...m.session, snippet: m.snippet }))) : invoke<SessionSummary[]>("list_sessions"),
-      invoke<GroupSummary[]>("list_groups"),
-    ]);
+    const sessions = query
+      ? await invoke<SessionMatch[]>("search_sessions", { query }).then(ms => ms.map(m => ({ ...m.session, snippet: m.snippet })))
+      : await invoke<SessionSummary[]>("list_sessions");
     if (version !== loadVersion) return;
-    const q = query.toLowerCase();
-    const list = rows(sessions, query ? groups.filter(g => g.name.toLowerCase().includes(q)) : groups);
+    const list = rows(sessions);
     if (!query) { S.cache = list; refreshHints(); }
     if (S.view !== "chats") return;
     // An older search can finish after a newer one: keep only the box's.
     if (($<HTMLInputElement>("#find")?.value.trim() ?? "") !== query) return;
     const same = query === S.chats.query;
     const previous = same ? S.chats.list[S.chats.sel] : null;
-    const kept = previous ? list.findIndex(row => row.kind === previous.kind && row.id === previous.id) : -1;
+    const kept = previous ? list.findIndex(row => row.id === previous.id) : -1;
     const sel = same ? kept >= 0 ? kept : Math.min(S.chats.sel, Math.max(0, list.length - 1)) : 0;
     S.chats = { ...S.chats, list, query, sel, mode: same ? S.chats.mode : "list" };
     listError = ""; drawChats();
@@ -132,10 +123,10 @@ export function drawChats() {
   const current = listRoot;
   if (!current?.host.isConnected || S.view !== "chats") return;
   const { list, sel } = S.chats;
-  const selected = list[sel], identity = selected ? `${selected.kind}:${selected.id}` : "";
+  const selected = list[sel], identity = selected ? selected.id : "";
   flushSync(() => current.show({ view: "chats", props: {
     state: S.chats, error: listError, pane: PANE,
-    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ...(GROUPS_ENABLED ? [["⌘G", "new group"]] : []), ["esc", "back"]]),
+    hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ["esc", "back"]]),
     search: (value: string) => { if (searchTimer) clearTimeout(searchTimer); searchTimer = setTimeout(() => { searchTimer = null; void loadChats(value.trim()); }, 180); },
     running: new Set([...live].flatMap(([id, value]) => id !== null && value.run ? [id] : [])),
     select: (index: number) => { S.chats.sel = index; }, open: openRow, action: (action: ChatAction) => void chatAction(action),
@@ -146,7 +137,7 @@ export function drawChats() {
 
 export function openRow(c: ChatRow | undefined) {
   if (!c) return;
-  return c.kind === "group" ? renderGroup(c.id) : openSession(c.id);
+  return openSession(c.id);
 }
 
 export function chatMode(mode: ChatsMode) {
@@ -162,9 +153,9 @@ export async function chatAction(a: ChatAction) {
 
   try {
     switch (a) {
-      case "rename": case "delete": if (c.kind === "chat") chatMode(a); break;
+      case "rename": case "delete": chatMode(a); break;
       case "cancel": chatMode("list"); break;
-      case "window": if (c.kind === "chat") await openInWindow(c.id); break;
+      case "window": await openInWindow(c.id); break;
       case "rename-save": {
         const title = $$<HTMLInputElement>("#rename").value.trim();
         if (title && title !== c.title) await invoke("rename_session", { id: c.id, title });
@@ -178,12 +169,9 @@ export async function chatAction(a: ChatAction) {
         reload();
         break;
       case "pin":
-        await invoke(c.kind === "group" ? "pin_group" : "pin_session", { id: c.id, pinned: !c.pinned });
+        await invoke("pin_session", { id: c.id, pinned: !c.pinned });
         reload();
         break;
-      case "invite": renderInvite(c.id, c.title); break;
-      case "info": await renderGroup(c.id, "info"); break;
-      case "leave": await renderGroup(c.id, "leave"); break;
     }
   } catch (e) {
     if (S.view === "chats") { listError = String(e); drawChats(); }

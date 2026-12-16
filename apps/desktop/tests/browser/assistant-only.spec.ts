@@ -8,7 +8,7 @@ const chats = [{ id: "chat-one", title: "Example chat", pinned: false, updated_a
 const chat = { open_session: [], session_agents: [], session_files: [], session_sources: [] };
 
 test("the window opens on a new chat with its own navigation", async ({ page }) => {
-  await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats, list_groups: [] });
+  await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats });
 
   await expect(page.locator("#ask")).toBeVisible();
   const side = page.locator("#side");
@@ -20,7 +20,7 @@ test("the window opens on a new chat with its own navigation", async ({ page }) 
 });
 
 test("the Apps page opens from the sidebar", async ({ page }) => {
-  await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats, list_groups: [], list_apps: [], list_mcp_servers: [] });
+  await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats, list_apps: [], list_mcp_servers: [] });
   await page.locator("#side").getByRole("button", { name: "Apps", exact: true }).click();
   await expect(page.locator("#side").getByRole("button", { name: "Apps", exact: true })).toHaveAttribute("aria-current", "true");
 });

@@ -8,10 +8,11 @@
 
 use super::fetch;
 use crate::{
+    account::user::UserKey,
     apps::permissions::{ApprovalPayload, shorten},
     memory::skills,
     protocol::{Approval, ApprovalField},
-    store::{NewSkill, SkillOwner, Store},
+    store::{NewSkill, Store},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -37,7 +38,7 @@ pub(crate) const ACTION: &str = "install a skill";
 
 pub(crate) struct InstallSkillTool {
     pub(crate) store: Store,
-    pub(crate) owner: SkillOwner,
+    pub(crate) owner: UserKey,
     /// The call the user just allowed, which saves.
     pub(crate) approved: Option<String>,
 }
@@ -118,7 +119,7 @@ impl Tool for InstallSkillTool {
 
         let taken = self
             .store
-            .owned_skills(&self.owner)
+            .visible_skills(&self.owner)
             .await?
             .iter()
             .any(|owned| owned.name.eq_ignore_ascii_case(&skill.name));

@@ -100,7 +100,7 @@ impl App {
             let _ = writeln!(ctx, "{}", wake::woken_context(woken));
         }
         // Ends in a blank line, which is where `last_block` stops reading.
-        match self.store.owned_skills(&user.skill_owner()).await {
+        match self.store.visible_skills(&user.skill_owner()).await {
             Ok(owned) => {
                 if let Some(index) = skills::index(INDEX_HEADER, &owned)
                     && last_block(chat, INDEX_HEADER) != Some(index.as_str())

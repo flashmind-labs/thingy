@@ -1,4 +1,5 @@
-//! Sessions and groups as one kind of row, and the `GetUpdates` page.
+//! Chat rows and the `GetUpdates` page. Group chats were removed: their rows
+//! stay, and nothing here returns them.
 
 use super::{
     Store,
@@ -7,10 +8,9 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    protocol::{ChatInfo, ChatKind, GroupMember, Update, UpdatePage},
+    protocol::{ChatInfo, ChatKind, Update, UpdatePage},
 };
-use anyhow::{Result, bail};
-use chrono::{DateTime, Utc};
+use anyhow::Result;
 use sqlx::{PgConnection, Row};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -31,7 +31,7 @@ pub(super) enum SessionChat {
     New,
     /// The user's already.
     Owned,
-    /// Someone else's, or a group.
+    /// Someone else's, or a group chat left from before.
     Taken,
 }
 
@@ -134,10 +134,12 @@ struct Logged {
     chat_id: Uuid,
     message_id: Option<i64>,
     op: UpdateOp,
+    /// Logged for a group chat. Group chats were removed, so it is skipped.
+    group: bool,
 }
 
 impl Store {
-    /// Whether `user` is in `chat`, a session they own or a group they are in.
+    /// Whether `user` is in `chat`.
     #[cfg(test)]
     pub(crate) async fn in_chat(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
         Ok(sqlx::query_scalar(
@@ -161,63 +163,31 @@ impl Store {
         .await?)
     }
 
-    /// The chats `ids` as `user` sees them. Chats they are not in are left out.
+    /// The sessions `ids` as `user` sees them. Chats they are not in are left out.
     pub(crate) async fn chat_infos(&self, user: &UserKey, ids: &[Uuid]) -> Result<Vec<ChatInfo>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
 
         let rows = sqlx::query(&format!(
-            "SELECT c.id, c.kind::text, CASE WHEN c.kind = 'session' THEN {SESSION_TITLE}
-                 ELSE COALESCE(c.title, '') END, m.pinned, m.shares_apps
+            "SELECT c.id, {SESSION_TITLE}, m.pinned
              FROM chats c JOIN chat_members m ON m.chat_id = c.id AND m.user_id = $1
-             WHERE c.id = ANY($2)"
+             WHERE c.id = ANY($2) AND c.kind = 'session'"
         ))
         .bind(user.as_ref())
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
-        let members = sqlx::query(
-            "SELECT chat_id, user_id, name, creator, joined_at FROM chat_members
-             WHERE chat_id = ANY($1) AND name IS NOT NULL ORDER BY chat_id, joined_at, user_id",
-        )
-        .bind(ids)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut by_chat: HashMap<Uuid, Vec<GroupMember>> = HashMap::new();
-
-        for row in members {
-            let member: String = row.try_get(1)?;
-            let joined_at: DateTime<Utc> = row.try_get(4)?;
-            by_chat
-                .entry(row.try_get(0)?)
-                .or_default()
-                .push(GroupMember {
-                    name: row.try_get(2)?,
-                    you: member == user.as_ref(),
-                    creator: row.try_get(3)?,
-                    joined_at: joined_at.timestamp_millis(),
-                });
-        }
 
         rows.iter()
             .map(|row| {
-                let id: Uuid = row.try_get(0)?;
-                let kind = match row.try_get::<&str, _>(1)? {
-                    "session" => ChatKind::Session {},
-                    "group" => ChatKind::Group {},
-                    other => bail!("unknown chat kind {other}"),
-                };
                 Ok(ChatInfo {
-                    id,
-                    members: match kind {
-                        ChatKind::Group {} => by_chat.remove(&id).unwrap_or_default(),
-                        ChatKind::Session {} => Vec::new(),
-                    },
-                    kind,
-                    title: row.try_get(2)?,
-                    pinned: row.try_get(3)?,
-                    apps_shared: row.try_get(4)?,
+                    id: row.try_get(0)?,
+                    kind: ChatKind::Session {},
+                    title: row.try_get(1)?,
+                    members: Vec::new(),
+                    pinned: row.try_get(2)?,
+                    apps_shared: false,
                 })
             })
             .collect()
@@ -243,8 +213,10 @@ impl Store {
         // Each write holds the user's counter until it commits, so whatever
         // is visible here has no gaps below it still to fill in.
         let rows = sqlx::query(
-            "SELECT update_id, chat_id, message_id, op::text FROM updates
-             WHERE user_id = $1 AND update_id > $2 ORDER BY update_id LIMIT $3",
+            "SELECT u.update_id, u.chat_id, u.message_id, u.op::text,
+                 COALESCE(c.kind = 'group', FALSE) FROM updates u
+             LEFT JOIN chats c ON c.id = u.chat_id
+             WHERE u.user_id = $1 AND u.update_id > $2 ORDER BY u.update_id LIMIT $3",
         )
         .bind(user.as_ref())
         .bind(after)
@@ -264,13 +236,14 @@ impl Store {
                     chat_id: row.try_get(1)?,
                     message_id: row.try_get(2)?,
                     op,
+                    group: row.try_get(4)?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
 
         let wanted: Vec<i64> = logged
             .iter()
-            .filter(|row| row.op == UpdateOp::Message)
+            .filter(|row| row.op == UpdateOp::Message && !row.group)
             .filter_map(|row| row.message_id)
             .collect();
         let mut messages: HashMap<i64, _> = self
@@ -306,6 +279,11 @@ impl Store {
             }
 
             page.last = row.update_id;
+
+            if row.group {
+                continue;
+            }
+
             let update = match (row.op, row.message_id) {
                 (UpdateOp::Message, Some(id)) => {
                     // Deleted since: its tombstone comes later in the log.

@@ -5,7 +5,7 @@ import { recordTiming } from "../ui/tauri.ts";
 import { shownChanged } from "../ui/active.ts";
 import { perfOpened, perfView, perfViewOf } from "../ui/perf.ts";
 import { type PaneTarget, pane } from "../bar/pane.ts";
-import { G, S } from "../bar/core.ts";
+import { S } from "../bar/core.ts";
 import { assistantHome, pageHidden } from "../settings/subscription.ts";
 import { openSettings } from "../settings/sheet.ts";
 import { type Location, state } from "./state.ts";
@@ -87,7 +87,7 @@ function fadeIn(box: HTMLElement) {
 
 export function drawTop() {
   const head = currentPage ? paneTitle() : { title: "Thingy", sub: "", tools: null };
-  const page = JSON.stringify([currentPage, S.view, S.session, G.id]);
+  const page = JSON.stringify([currentPage, S.view, S.session]);
   placeWindowParts({
     title: head.title || "Thingy",
     date: head.sub,

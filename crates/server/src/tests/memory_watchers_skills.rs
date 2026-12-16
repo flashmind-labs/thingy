@@ -45,7 +45,7 @@ async fn a_finished_chat_becomes_a_skill() {
     let skills = h
         .app
         .store
-        .owned_skills(&h.alice.skill_owner())
+        .visible_skills(&h.alice.skill_owner())
         .await
         .unwrap();
     assert_eq!(skills.len(), 1);

@@ -1,12 +1,13 @@
 //! Join codes, and merging a joining device's account into another (the joined account wins on conflicts, counts add up).
 
-use super::{Account, Bumped, NewKey, Store, credentials::reseal_for, groups::new_token};
+use super::{Account, Bumped, NewKey, Store, credentials::reseal_for};
 use crate::{account::credentials::CredentialKey, account::user::UserKey, protocol::DeviceKind};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
 use sqlx::PgConnection;
 use std::time::Duration;
+use uuid::Uuid;
 
 /// A code that lets another device join the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,22 @@ const MOVED: &[(&str, &[&str])] = &[
     // Notices go with the account, so its devices resume where they were.
     ("app_notices", &[]),
 ];
+
+/// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.
+const CODE_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTWXYZ";
+
+/// A new ten-character join code from [`CODE_ALPHABET`], about 48 random bits.
+fn new_token() -> String {
+    let base = CODE_ALPHABET.len() as u128;
+    let mut random = Uuid::new_v4().as_u128();
+    (0..10)
+        .map(|_| {
+            let c = CODE_ALPHABET[(random % base) as usize];
+            random /= base;
+            char::from(c)
+        })
+        .collect()
+}
 
 /// Tables `merge_into` handles specially; with the other lists, every user table (a test checks the schema).
 #[cfg(test)]
@@ -314,7 +331,7 @@ impl Store {
     }
 }
 
-/// Moves chat memberships (target's win in shared groups) and the source's messages.
+/// Moves chat memberships (target's win in shared chats) and the source's messages.
 async fn move_chats(tx: &mut PgConnection, source: &str, target: &str) -> Result<()> {
     sqlx::query(
         "DELETE FROM chat_members s WHERE s.user_id=$1

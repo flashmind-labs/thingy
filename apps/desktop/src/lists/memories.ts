@@ -190,7 +190,6 @@ export function shortDate(day: string | null | undefined) {
 let memoriesPage: BarPageSlot | null = null;
 export function renderMemories() {
   S.view = "memories";
-  invoke("close_group").catch(() => {});
   Object.assign(M, { sel: 0, query: "", mode: "list", error: "", filter: "all" });
   memoriesPage = openBarPage(() => { memoriesPage = null; });
   drawMemories();

@@ -15,26 +15,20 @@ pub enum Ask {
     Turn { session: String, query_id: String },
     /// Background work in chat `session` asked it.
     Work { session: String, query_id: String },
-    /// Someone in group `group` asked Thingy for it.
-    Group { group: String, query_id: String },
 }
 
 /// The question `notice` asks, if it asks one.
 pub fn ask(notice: &Notice) -> Option<Ask> {
     let pending = notice.approval.as_ref()?;
     // A resolved question is news that it stopped waiting, not a question.
-    if notice.changed {
+    // Group chats were removed, so a server that still has them asks nothing.
+    if notice.changed || notice.group {
         return None;
     }
 
     let query_id = pending.query_id.clone();
     let session = notice.session_id.clone();
-    Some(if notice.group {
-        Ask::Group {
-            group: session,
-            query_id,
-        }
-    } else if pending.run_id.is_empty() {
+    Some(if pending.run_id.is_empty() {
         Ask::Work { session, query_id }
     } else {
         Ask::Turn { session, query_id }
@@ -43,12 +37,6 @@ pub fn ask(notice: &Notice) -> Option<Ask> {
 
 /// What a click on `notice` opens.
 pub fn click_target(notice: &Notice) -> CenterTarget {
-    if notice.group {
-        return CenterTarget::Group {
-            id: notice.session_id.clone(),
-        };
-    }
-
     if let Ok(session) = Uuid::parse_str(&notice.session_id) {
         return CenterTarget::Chat {
             session: Some(session),

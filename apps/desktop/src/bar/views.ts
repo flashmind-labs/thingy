@@ -2,9 +2,8 @@
 import { loadApps, renderApps } from "../settings/apps.ts";
 import { focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { loadChats, renderChats } from "../chat/chats.ts";
-import { $, bar, GROUP_VIEWS, here, type LinkState, PANE, S } from "./core.ts";
+import { $, here, type LinkState, PANE, S } from "./core.ts";
 import { waitingQuestion } from "./work.ts";
-import { loadGroup } from "../chat/groups.ts";
 import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { drawDock, LIVE_CHATS, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
@@ -78,15 +77,6 @@ export async function show(view: string | null) {
     if (!LV.on) return openSession(st.session);
     if (S.view !== "chat" || !$("#ldock") || LV.chat !== st.session) openLive(st.session);
     return drawDock(LV.view);
-  }
-
-  // A group stays up between showings, fetched again for what came in.
-  if (GROUP_VIEWS.has(S.view)) {
-    if (S.view === "group") { loadGroup(); $("#gask")?.focus(); }
-    else if (S.view === "ginfo") loadGroup();
-    else bar.querySelector("input")?.focus();
-
-    return;
   }
 
   // Live mode runs in the bar until it ends.

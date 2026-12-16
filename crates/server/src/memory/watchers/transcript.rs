@@ -96,7 +96,7 @@ pub(crate) fn transcript(
                     approval.app, approval.action
                 );
             }
-            // Group messages are not watched.
+            // Messages left from group chats are not watched.
             StoredBody::Member { .. } | StoredBody::Thingy { .. } => continue,
         }
 

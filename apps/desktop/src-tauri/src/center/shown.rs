@@ -32,7 +32,6 @@ fn holder(label: &str) -> Holder {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Showing {
     pub(crate) session: Option<String>,
-    pub(crate) group: Option<String>,
 }
 
 /// Each command center window's current chat, by window label, apart from
@@ -55,18 +54,9 @@ impl Shown {
         self.windows().get(label).cloned().unwrap_or_default()
     }
 
-    /// Forgets window `label`'s chat and group, when it closes.
+    /// Forgets window `label`'s chat, when it closes.
     pub(crate) fn clear(&self, label: &str) {
         self.windows().remove(label);
-    }
-
-    /// Leaves group `id` in every window that shows it.
-    pub(crate) fn leave_group(&self, id: &str) {
-        for showing in self.windows().values_mut() {
-            if showing.group.as_deref() == Some(id) {
-                showing.group = None;
-            }
-        }
     }
 
     /// Leaves session `id` in every window that shows it.
@@ -85,26 +75,14 @@ pub(crate) struct ShownIn<'a> {
     label: &'a str,
 }
 
-/// A chat a webview opened or left: a session or a group, `None` for none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Chat {
-    Session(Option<String>),
-    Group(Option<String>),
-}
-
 /// Where a holder keeps its current chat.
 trait Current {
     fn set_session(&self, session: Option<String>);
-    fn set_group(&self, group: Option<String>);
 }
 
 impl Current for Thingy {
     fn set_session(&self, session: Option<String>) {
         Thingy::set_session(self, session);
-    }
-
-    fn set_group(&self, group: Option<String>) {
-        Thingy::set_group(self, group);
     }
 }
 
@@ -113,44 +91,27 @@ impl Current for ShownIn<'_> {
         let mut windows = self.shown.windows();
         windows.entry(self.label.to_owned()).or_default().session = session;
     }
-
-    fn set_group(&self, group: Option<String>) {
-        let mut windows = self.shown.windows();
-        windows.entry(self.label.to_owned()).or_default().group = group;
-    }
 }
 
-/// Makes `chat` the holder's current chat. A session, or none, also leaves
-/// the holder's group. In the bar a group keeps the session: the bar leaves
-/// a group on every view change and reopens its last chat after. A window
-/// keeps no such chat, so a group it opens replaces its session.
-/// The holder is the webview a command came from, with that window's entry
-/// in `Shown` from the app's state.
-pub(crate) fn remember_for<R: Runtime>(window: &WebviewWindow<R>, thingy: &Thingy, chat: Chat) {
+/// Makes `session`, or none, the holder's current chat. The holder is the
+/// webview a command came from, with that window's entry in `Shown` from
+/// the app's state.
+pub(crate) fn remember_for<R: Runtime>(
+    window: &WebviewWindow<R>,
+    thingy: &Thingy,
+    session: Option<String>,
+) {
     let shown = window.state::<Shown>();
     let label = window.label();
-    remember_in(holder(label), thingy, &shown.window(label), chat);
+    remember_in(holder(label), thingy, &shown.window(label), session);
 }
 
-fn remember_in(holder: Holder, bar: &impl Current, shown: &ShownIn<'_>, chat: Chat) {
+fn remember_in(holder: Holder, bar: &impl Current, shown: &ShownIn<'_>, session: Option<String>) {
     let current: &dyn Current = match holder {
         Holder::Bar => bar,
         Holder::Center => shown,
     };
-
-    match chat {
-        Chat::Session(session) => {
-            current.set_session(session);
-            current.set_group(None);
-        }
-        Chat::Group(group) => {
-            if holder == Holder::Center && group.is_some() {
-                current.set_session(None);
-            }
-
-            current.set_group(group);
-        }
-    }
+    current.set_session(session);
 }
 
 /// The chat on screen in each place: the bar's only while the bar is open,

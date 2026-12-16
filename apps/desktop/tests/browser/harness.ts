@@ -76,7 +76,7 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
   const answers: Record<string, unknown> = {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
   };
-  for (const command of ["list_sessions", "list_groups"]) answers[command] = [];
+  answers.list_sessions = [];
   Object.assign(answers, responses);
   const boundary: NativeBoundary = {
     core: {

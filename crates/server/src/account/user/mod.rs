@@ -5,7 +5,6 @@ mod apps;
 mod credentials;
 mod events;
 mod feed_sync;
-mod groups;
 mod keys;
 mod learned;
 mod machines;

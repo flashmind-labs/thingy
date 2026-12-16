@@ -22,9 +22,8 @@ test("only the visible, current navigation is recorded after two frames", () => 
   assert.equal(samples.length, 1);
 });
 
-test("page labels never include a chat's or group's id", () => {
+test("page labels never include a chat's id", () => {
   assert.equal(pageName({ chat: { session: "private" } }), "chat");
-  assert.equal(pageName({ group: { id: "private" } }), "group");
   assert.equal(pageName(null), "pane");
   assert.equal(pageName("chats"), "chats");
   assert.equal(pageName("invite-phone"), "invite-phone");

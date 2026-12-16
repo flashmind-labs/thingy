@@ -306,19 +306,12 @@ fn the_copy_follows_the_log_and_survives_a_restart() {
         ],
     ));
     assert_eq!(changed.sessions, HashSet::from([session]));
-    assert_eq!(changed.groups, HashSet::from([group]));
+    // A group chat from a server that still has them stays out of the lists.
     let sessions = chats.sessions().unwrap();
+    assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].title, "Lunch");
     assert_eq!(sessions[0].updated_at, 11_000);
     assert_eq!(chats.session(session).unwrap().len(), 2);
-    let view = chats.group(group).unwrap();
-    assert_eq!(view.messages[0].seq, 12);
-    let listed = chats.groups().unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].name, "Trip");
-    assert_eq!(listed[0].last.as_ref().map(|m| m.seq), Some(12));
-    assert_eq!(listed[0].updated_at, 12_000);
-    assert!(view.messages[0].html.contains("<strong>hey</strong>"));
     assert!(chats.session(group).is_none());
 
     chats.apply(page(
@@ -337,9 +330,7 @@ fn the_copy_follows_the_log_and_survives_a_restart() {
     ));
     let reopened = Chats::load(dir.clone());
     assert_eq!(reopened.last(), 7);
-    assert!(reopened.groups().unwrap().is_empty());
     assert_eq!(reopened.session(session).unwrap().len(), 1);
-    assert!(reopened.group(group).is_none());
     assert!(!chat_file(&dir, group).exists());
 
     let changed = reopened.apply(UpdatePage {

@@ -3,9 +3,11 @@
 
 mod curation;
 mod prompts;
+#[cfg(test)]
+pub(crate) use curation::profile_facts;
 pub(crate) use curation::{
     CurateOp, LearnKind, LearnOp, Step, core_ids, languages, parse_curation, parse_learn_ops,
-    plan_curation, profile, profile_facts,
+    plan_curation, profile,
 };
 pub(crate) use prompts::{LEARN_RULES, curate_prompt, curate_system, reading_prompt};
 pub use prompts::{Reading, ReadingKind};

@@ -42,7 +42,7 @@ export interface PerfBatch {
 /// Which view a page of the window is, from its page name in `page-timing.ts`.
 export function perfViewOf(page: string): PerfView {
   switch (page) {
-    case "chat": case "group": return "session";
+    case "chat": return "session";
     case "settings": return "settings";
     case "chats": return "list";
     default: return "other";

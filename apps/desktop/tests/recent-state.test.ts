@@ -3,12 +3,11 @@ import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
 import { type HoldInput, type HoldState, nextHold, recentChats, recentIndex } from "../src/bar/recent-state.ts";
 
-const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ kind: "chat", id, title: id, pinned, updated_at });
+const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at });
 
-test("recent chats are the latest nine chats, pins and groups aside", () => {
+test("recent chats are the latest nine chats, pins aside", () => {
   const rows: ChatRow[] = [
     chat("pinned-old", 1, true),
-    { kind: "group", id: "group", title: "group", pinned: false, updated_at: 500 },
     ...Array.from({ length: 10 }, (_, i) => chat(`chat-${i}`, 100 + i)),
   ];
   const recent = recentChats(rows);

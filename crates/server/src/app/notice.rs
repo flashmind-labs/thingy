@@ -69,13 +69,6 @@ impl UserNotice {
             _ => &self.notice,
         })
     }
-
-    /// Tells the user's devices that group `id` changed.
-    pub fn group_changed(user: &str, id: &str) -> Self {
-        let mut notice = Self::changed(user, id);
-        notice.notice.group = true;
-        notice
-    }
 }
 
 pub struct Message {

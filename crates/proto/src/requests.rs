@@ -182,6 +182,11 @@ requests! {
     /// The phone's timezone, such as "Europe/Madrid", which routines and
     /// reminders run in. Sent on connect, so no location is needed for it.
     56 SetTimezone { timezone: String } => Call<()>
+    /// Group chats were removed: the server answers `ListGroups`,
+    /// `ListGroupReminders` and `GetGroupImages` with an empty list and
+    /// refuses the other group requests with `BadRequest`. Released apps
+    /// still send them.
+    ///
     /// Makes a group chat `id` with the caller as its first member, shown
     /// to the others as `member_name`.
     57 CreateGroup { id: Uuid, name: String, member_name: String } => Call<Group>
@@ -245,11 +250,9 @@ requests! {
     /// holds, oldest first. A client starts from 0 and calls again with
     /// `UpdatePage::last` while `more` is set.
     79 GetUpdates { after: i64 } => Call<UpdatePage>
-    /// The caller's skills and those of every group they are in, the
-    /// caller's own first, each most recently used first.
+    /// The caller's skills, most recently used first.
     81 ListSkills {} => Call<Vec<Skill>>
-    /// Changes what is given; the old version stays for `UndoSkill`. A
-    /// group's skill may be changed by any member.
+    /// Changes what is given; the old version stays for `UndoSkill`.
     82 UpdateSkill {
         id: String,
         name: Option<String>,

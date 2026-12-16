@@ -135,7 +135,7 @@ pub(super) fn draws(cx: &Cx) -> Draws {
 }
 
 /// Refuses too many images, or one too large.
-pub(super) fn check_images(images: &[String]) -> Reply<()> {
+fn check_images(images: &[String]) -> Reply<()> {
     if images.len() > MAX_IMAGES {
         return Err(ApiError::bad_request(format!(
             "at most {MAX_IMAGES} images per message"

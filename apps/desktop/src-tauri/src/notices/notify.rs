@@ -1,5 +1,5 @@
 //! Notices as macOS notifications. A click opens what a notice is about,
-//! its chat or group, in the command center; one that asks for approval
+//! its chat, in the command center; one that asks for approval
 //! also has Allow and Deny.
 // Off macOS a notice is plain text, so the click and answer paths go unused.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -12,11 +12,11 @@ use crate::{
     thingy::{Decision, Thingy},
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 #[cfg(not(target_os = "macos"))]
 use tauri_plugin_notification::NotificationExt;
 use thingy_desktop_core::notices::{Ask, alert_target, click_target};
-use thingy_proto::{AnswerGroupApproval, ApiError, Notice};
+use thingy_proto::{ApiError, Notice};
 
 /// The buttons on a notification that asks.
 const ALLOW: &str = "Allow";
@@ -49,7 +49,7 @@ fn notification_icon(app: &AppHandle) -> Option<String> {
     }
 }
 
-/// Shows `notice`, which opens its chat or group when clicked and, when it
+/// Shows `notice`, which opens its chat when clicked and, when it
 /// asks for approval, answers it from Allow or Deny.
 pub fn notice(app: &AppHandle, notice: &Notice) {
     show(app, notice, click_target(notice));
@@ -126,15 +126,6 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
         Ask::Work { session, query_id } => work::answer(&thingy, &session, query_id, decision)
             .await
             .map(|_| ()),
-        Ask::Group { group, query_id } => {
-            thingy.call(AnswerGroupApproval { query_id, allow }).await?;
-
-            if let Err(e) = app.emit("group-changed", &group) {
-                log::warn!("telling the windows a group approval was answered: {e}");
-            }
-
-            Ok(())
-        }
     }
 }
 

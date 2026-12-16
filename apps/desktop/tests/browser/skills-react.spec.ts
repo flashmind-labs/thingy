@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("skills retain list position and editor drafts through updates", async ({ page }) => {
-  const skills = Array.from({ length: 25 }, (_, i) => ({ id: `skill-${i}`, name: `Skill ${i}`, description: "When needed", body: "Original", html: "<p>Original</p>", group_id: null, group_name: null, enabled: true, uses: 0, last_used: null, updated_at: "", edited: false, can_undo: false }));
+  const skills = Array.from({ length: 25 }, (_, i) => ({ id: `skill-${i}`, name: `Skill ${i}`, description: "When needed", body: "Original", html: "<p>Original</p>", enabled: true, uses: 0, last_used: null, updated_at: "", edited: false, can_undo: false }));
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_skills: skills });
   await page.evaluate(() => window.__navigation.open("skills"));
   const row = page.getByRole("option", { name: /Skill 0/ });

@@ -16,7 +16,6 @@
 //! server. An app that scans one learns which server to connect to (see
 //! `LinkOffer::server`); the first account to connect owns that server.
 
-pub use crate::format_group_code as format_join_code;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{EndpointId, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
@@ -164,7 +163,7 @@ pub fn join_uri(code: &str) -> String {
 /// other text, such as a link offer.
 pub fn join_code(input: &str) -> Option<String> {
     let input = input.trim();
-    let code = crate::urls::plain_code(input.strip_prefix(JOIN_SCHEME).unwrap_or(input));
+    let code = plain_code(input.strip_prefix(JOIN_SCHEME).unwrap_or(input));
     let valid = code.len() == 10 && code.bytes().all(|b| b.is_ascii_alphanumeric());
     valid.then_some(code)
 }
@@ -191,4 +190,21 @@ fn message(server: EndpointId, device: EndpointId, signed_at: u64, name: &str) -
     out.extend_from_slice(&signed_at.to_be_bytes());
     out.extend_from_slice(name.as_bytes());
     out
+}
+
+/// A typed code in capitals, without spaces or dashes.
+fn plain_code(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// `code` as people read it: `K7QM4-X9TRP` for a ten-character code.
+pub fn format_join_code(code: &str) -> String {
+    match code.len() {
+        10 if code.is_ascii() => format!("{}-{}", &code[..5], &code[5..]),
+        _ => code.to_owned(),
+    }
 }

@@ -120,7 +120,7 @@ impl TryFrom<&Notice> for Waiting {
     type Error = NotWaitingApproval;
 
     /// The approval `notice` asks for, unless it asks none, is news that
-    /// one was resolved, or comes from a group.
+    /// one was resolved, or comes from a group chat, which this app no longer shows.
     fn try_from(notice: &Notice) -> Result<Self, Self::Error> {
         let pending = notice.approval.as_ref().ok_or(NotWaitingApproval)?;
 

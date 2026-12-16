@@ -12,7 +12,6 @@ mod connect;
 mod contacts;
 pub mod fetch;
 pub(crate) mod file;
-pub(crate) mod group_memory;
 mod habits;
 mod image;
 pub(crate) mod install_skill;
@@ -84,7 +83,6 @@ pub fn registry(
     registry.register(Arc::new(skills::SkillTool {
         store: app.store.clone(),
         owner: user.skill_owner(),
-        writes: true,
     }));
     registry.register(Arc::new(TimeTool));
 

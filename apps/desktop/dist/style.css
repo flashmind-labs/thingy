@@ -82,7 +82,7 @@ button { font: inherit; color: inherit; cursor: default }
 .reply img:not(.dprods img, .drecs img) { max-width: 100%; max-height: 60vh; height: auto; object-fit: contain }
 .reply img:not(a img, .dprods img, .drecs img) { cursor: zoom-in }
 
-/* The prompt sits in the user's bubble on the right, like the phone and the group chat, so it stands apart from the reply. */
+/* The prompt sits in the user's bubble on the right, like the phone, so it stands apart from the reply. */
 .ask { align-self: flex-end; max-width: 78%; padding: 6px 10px; border-radius: 12px 12px 4px 12px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg);
   white-space: pre-wrap; overflow-wrap: anywhere }
 
@@ -249,18 +249,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
 
-/* Groups, file cards and chat actions, as in the desktop mock. */
-.dg { display: grid; gap: 2px; max-width: 78%; align-self: flex-start }
-.dg .who { font-size: 11.5px; font-weight: 600; line-height: 16px }
-.dg .b { background: var(--elev); border: 1px solid var(--border); border-radius: 12px 12px 12px 4px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere }
-.dg.me { align-self: flex-end } .dg.me .b { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: transparent; border-radius: 12px 12px 4px 12px }
-.dg.thingy { max-width: none; align-self: stretch } .dg.thingy .b { background: none; border: 0; padding: 0; white-space: normal }
-.dg.pending { opacity: .6 }
-.dday { text-align: center; font-size: 11px; color: var(--dim) }
-.dmention { color: var(--accent); font-weight: 600 }
-.davs { display: inline-flex; flex: none }
-.dav { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 600; color: var(--ink); border: 1.5px solid var(--surface); margin-left: -6px }
-.davs .dav:first-child { margin-left: 0 }
+/* File cards and chat actions, as in the desktop mock. */
 .dhead { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border) }
 .dhead .tt { flex: 1; min-width: 0; display: grid; line-height: 19px; border: 0; background: transparent; color: inherit; text-align: left; padding: 0 }
 .dhead .tt b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -289,11 +278,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .cc-menu [aria-disabled="true"] { opacity: .5 }
 .cc-menu [role="separator"] { height: 1px; margin: 4px 2px; border: 0; background: var(--border) }
 .cc-menu .lbl { padding: 4px 10px 3px; font-size: 11px; color: var(--dim); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.dtyping { display: inline-flex; gap: 3px } .dtyping i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted) }
-.dmlist { flex: none; margin: 0 12px 8px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); display: grid; gap: 1px }
-.dmlist button { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: var(--fg); padding: 6px 8px; border-radius: var(--radius-sm); text-align: left; font-size: 13px }
-.dmlist button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent) }
-.dmlist small { color: var(--muted); font-size: 12px; margin-left: auto }
 .dform { display: grid; gap: 12px; padding: 12px 18px 16px }
 .dfield { display: grid; gap: 4px; font-size: 12px; color: var(--muted) }
 .dfield .f { min-height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 14px; display: flex; align-items: center }
@@ -311,8 +295,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dfsave:hover, .dfsave:focus-visible { border-color: var(--border-hi); color: var(--fg) }
 /* Pictures the user sent, under the message, as in the desktop mock. */
 .dpics { display: flex; flex-wrap: wrap; gap: 8px }
-.dg .dpics { margin-top: 4px }
-.dg.me .dpics { justify-content: flex-end }
 /* The user's pictures sit under their bubble, on its side. */
 .turn > .dpics { align-self: flex-end; justify-content: flex-end; max-width: 78% }
 .turn > .dcoderen.user + .dpics { margin-top: -6px }
@@ -326,9 +308,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchat .acts, .dmem .acts, .drt .acts { display: flex; gap: 4px; flex: none }
 .dchat .grp { color: var(--muted); display: grid; flex: none }
 .dchat input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 2px 6px }
-.dinfo { display: grid; gap: 8px; font-size: 13px; line-height: 19px }
-.dinfo .row { display: flex; gap: 10px; align-items: center }
-.dinfo .row > svg { flex: none; color: var(--muted) }
 .dfield input { min-height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; outline: 0; caret-color: var(--accent) }
 .dfield select { min-height: 34px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; outline: 0 }
 .dfield input:focus, .dfield textarea:focus, .dfield select:focus { border-color: var(--accent) }
@@ -336,10 +315,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dfield input.mono { font-family: var(--mono); letter-spacing: .12em; font-size: 15px; text-transform: var(--label-case) }
 .dfield .note { font-size: 12px; color: var(--muted) } .dfield .note.why { color: var(--fg) } .dfield .note.why:empty { display: none } .dfield.err .note { color: var(--err) }
 .dform .row { display: flex; gap: 8px; align-items: center; justify-content: flex-end }
-.dinfo .member { display: flex; gap: 10px; align-items: center }
-.dinfo .member .dav { width: 28px; height: 28px; font-size: 12px; margin: 0 }
-.dinfo .member small { font-size: 12px; color: var(--muted) }
-.dinfo .member b { font-weight: 500 }
 .dtoggle { display: flex; gap: 12px; align-items: center }
 .dtoggle span { flex: 1; display: grid; line-height: 19px }
 .dtoggle span.dtag { flex: none; display: inline-block; line-height: 15px }
@@ -456,7 +431,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .drt { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); color: var(--fg) }
 .drt .ic { width: 30px; height: 30px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); display: grid; place-items: center; flex: none }
 .drt.off .ic { background: var(--surface); color: var(--dim) } .drt.off .tt b { color: var(--muted) }
-.drt .tt, .dover .vt .tt, .dchart .ch .tt, .dappr .tt, .dlevel .tt, .dinfo .member > span:not(.dav) { flex: 1; min-width: 0; display: grid; line-height: 18px }
+.drt .tt, .dover .vt .tt, .dchart .ch .tt, .dappr .tt, .dlevel .tt { flex: 1; min-width: 0; display: grid; line-height: 18px }
 .drt .tt b, .dover .vt b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .drt .tt > span { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .drt .tt small { font-size: 12px; color: var(--dim) }
@@ -1421,8 +1396,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsec.flat.top { padding-top: 6px }
 .dsec.bare { border: 0; padding-left: 10px }
 .dbody.pt { padding-top: 12px }
-.dgroupbody { padding-left: 18px }
-#ginfobody { gap: 14px }
 .dform.dscroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; align-content: start }
 .dform.dformcol { display: flex; flex-direction: column }
 .dchips.dchipbar { padding: 8px 16px 2px }
@@ -1431,7 +1404,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dbanner { padding: 10px 16px; border-top: 1px solid var(--border) }
 .dbanner.dtakeover { display: flex; align-items: center; gap: 8px }
 .dtakeover > span:first-child { flex: 1 }
-.dnomsg { text-align: center; white-space: pre-line; padding: 12px 0 }
 .dfile .go { color: var(--muted); display: grid }
 .dworkq > .dmuted { justify-content: center; font-size: 11.5px; color: var(--dim) }
 #kbody { font-size: 13px; line-height: 19px }

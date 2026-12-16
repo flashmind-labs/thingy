@@ -1,9 +1,10 @@
-//! Skills: how a user or group wants a recurring task done, learned from their chats.
+//! Skills: how a user wants a recurring task done, learned from their chats.
 
 use crate::{
+    account::user::UserKey,
     memory::memories::clip,
     memory::starters::Generator,
-    store::{NewSkill, SkillOwner, SkillPatch, SkillRow, Store},
+    store::{NewSkill, SkillPatch, SkillRow, Store},
 };
 use anyhow::{Context, Result};
 use flashmind::core::{ConversationEntry, EntryKind};
@@ -31,9 +32,6 @@ const TOOL_CLIP: usize = 400;
 
 /// Starts the context's skill list, so a chat can tell whether it carries the current one.
 pub const INDEX_HEADER: &str = "Skills, how this user likes recurring tasks done. Before doing a task one covers, load it with `skill` view:";
-
-/// The same for a group.
-pub const GROUP_INDEX_HEADER: &str = "Skills, how this group likes recurring tasks done. Before doing a task one covers, load it with `skill` view:";
 
 const REVIEW_SYSTEM: &str = include_str!("../../prompts/skill_review.md");
 
@@ -111,22 +109,8 @@ pub fn tool_calls<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) 
         .sum()
 }
 
-/// Who the reviewed chat is with, which changes what may go in a skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Audience {
-    Personal,
-    Group,
-}
-
-fn review_prompt(audience: Audience, skills: &[SkillRow], transcript: &str) -> String {
+fn review_prompt(skills: &[SkillRow], transcript: &str) -> String {
     let mut text = String::new();
-
-    if audience == Audience::Group {
-        text.push_str(
-            "This is a group chat. Skills belong to the whole group: never put one member's \
-             private details in one.\n\n",
-        );
-    }
 
     if skills.is_empty() {
         text.push_str("Existing skills: none.\n");
@@ -204,21 +188,16 @@ pub struct Reviewed {
 pub async fn review(
     store: &Store,
     generator: Generator<'_>,
-    owner: &SkillOwner,
-    audience: Audience,
+    owner: &UserKey,
     transcript: &str,
 ) -> Result<Reviewed> {
     if transcript.is_empty() {
         return Ok(Reviewed::default());
     }
 
-    let skills = store.owned_skills(owner).await?;
+    let skills = store.visible_skills(owner).await?;
     let answer = generator
-        .text_up_to(
-            REVIEW_SYSTEM,
-            review_prompt(audience, &skills, transcript),
-            6000,
-        )
+        .text_up_to(REVIEW_SYSTEM, review_prompt(&skills, transcript), 6000)
         .await?;
     let mut reviewed = Reviewed::default();
 

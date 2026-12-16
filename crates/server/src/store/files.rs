@@ -324,20 +324,7 @@ impl Store {
         by_message(&rows)
     }
 
-    /// Pictures sent in group `chat`, by message id; the caller checks membership.
-    pub(crate) async fn group_pictures(&self, chat: Uuid) -> Result<Vec<SentImages>> {
-        let rows = sqlx::query(
-            "SELECT message_id AS message, id, mime, width, height FROM files
-             WHERE chat_id = $1 AND message_id IS NOT NULL AND NOT attached
-             ORDER BY message_id, position",
-        )
-        .bind(chat)
-        .fetch_all(&self.pool)
-        .await?;
-        by_message(&rows)
-    }
-
-    /// Up to `len` bytes of file `id` from `offset`; `None` if missing, expired, or not readable by `user` (owner, or group members for group pictures).
+    /// Up to `len` bytes of file `id` from `offset`; `None` if missing, expired, or not readable by `user`, its owner.
     pub(crate) async fn file_part(
         &self,
         user: &UserKey,
@@ -348,10 +335,7 @@ impl Store {
         let readable: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM files f WHERE f.id=$2 AND (
                 (f.user_id=$1
-                    AND (f.message_id IS NOT NULL OR f.created_at >= now() - make_interval(secs => $3)))
-                OR (f.message_id IS NOT NULL AND EXISTS(
-                    SELECT 1 FROM chat_members m JOIN chats c ON c.id = m.chat_id
-                    WHERE m.chat_id = f.chat_id AND m.user_id = $1 AND c.kind = 'group'))))",
+                    AND (f.message_id IS NOT NULL OR f.created_at >= now() - make_interval(secs => $3)))))",
         )
         .bind(user.as_ref())
         .bind(id)

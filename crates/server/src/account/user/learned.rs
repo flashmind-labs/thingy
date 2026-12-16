@@ -1,13 +1,13 @@
 //! Memories and skills as the user edits them.
 
-use super::User;
+use super::{User, UserKey};
 use crate::{
     memory::memories::{
         FILE_CONCURRENCY, FILE_QUESTION, FILING, MAX_FILED, file_question_for, languages, profile,
     },
     memory::starters::background_paused,
     protocol::{LanguageChoice, Memory, SpeakingLanguages},
-    store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillOwner, SkillPatch, SkillRow},
+    store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillPatch, SkillRow},
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
 use anyhow::Result;
@@ -235,11 +235,11 @@ impl User {
     }
 
     /// The user's own skills, as Thingy reads and learns them.
-    pub fn skill_owner(&self) -> SkillOwner {
-        SkillOwner::User(self.key.clone())
+    pub fn skill_owner(&self) -> UserKey {
+        self.key.clone()
     }
 
-    /// The user's skills and their groups', for the Skills screen.
+    /// The user's skills, for the Skills screen.
     pub async fn visible_skills(&self) -> Result<Vec<SkillRow>> {
         self.store.visible_skills(&self.key).await
     }

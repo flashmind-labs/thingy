@@ -1,4 +1,5 @@
 //! The `crons` table as flashmind cron jobs; `user: None` sees all scheduled jobs except place-started routines.
+//! Reminders left from group chats (`group_id` set) are never read.
 
 use super::Store;
 use anyhow::Result;
@@ -9,7 +10,7 @@ use sqlx::{Row, postgres::PgRow};
 use uuid::Uuid;
 
 pub(super) const COLUMNS: &str = "id, user_id, label, prompt, schedule, enabled, run_once, created_at, \
-    last_run_at, chat_id::text AS session_id, kind, group_id::text AS group_id";
+    last_run_at, chat_id::text AS session_id, kind";
 
 /// A routine that wakes the agent with its prompt; the other kind is [`crate::routines::digest::DIGEST_KIND`].
 const PROMPT_KIND: &str = "prompt";
@@ -20,15 +21,13 @@ pub(super) fn job_from(row: &PgRow) -> Result<CronJob> {
     let label: String = row.try_get("label")?;
     let session_id: Option<String> = row.try_get("session_id")?;
     let kind: String = row.try_get("kind")?;
-    let group_id: Option<String> = row.try_get("group_id")?;
     Ok(CronJob {
         id: id.parse().unwrap_or_else(|_| Uuid::new_v4()),
         schedule: decode_schedule(row.try_get("schedule")?),
         task: row.try_get("prompt")?,
         enabled: row.try_get("enabled")?,
         once: row.try_get("run_once")?,
-        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind,
-            "group_id": group_id}),
+        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind}),
         created_at: row.try_get("created_at")?,
         last_run: row.try_get("last_run_at")?,
     })
@@ -64,7 +63,7 @@ impl Store {
     pub(crate) async fn cron_jobs(&self, user: Option<&str>) -> Result<Vec<CronJob>> {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM crons
-             WHERE ($1::text IS NULL AND place_id IS NULL) OR (user_id=$1 AND group_id IS NULL)
+             WHERE group_id IS NULL AND (($1::text IS NULL AND place_id IS NULL) OR user_id=$1)
              ORDER BY created_at DESC LIMIT 500"
         ))
         .bind(user)
@@ -76,7 +75,7 @@ impl Store {
     pub(crate) async fn cron_job(&self, id: Uuid, user: Option<&str>) -> Result<Option<CronJob>> {
         let row = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM crons
-             WHERE id=$1 AND ($2::text IS NULL OR (user_id=$2 AND group_id IS NULL))"
+             WHERE id=$1 AND group_id IS NULL AND ($2::text IS NULL OR user_id=$2)"
         ))
         .bind(id.to_string())
         .bind(user)
@@ -89,8 +88,8 @@ impl Store {
         let schedule = encode_schedule(&job.schedule);
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once,
-                 created_at, last_run_at, chat_id, kind, group_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 created_at, last_run_at, chat_id, kind)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (user_id, id) DO UPDATE SET label=$3, prompt=$4, schedule=$5,
                  enabled=$6, run_once=$7, last_run_at=$9,
                  chat_id=COALESCE($10, crons.chat_id)",
@@ -106,7 +105,6 @@ impl Store {
         .bind(job.last_run)
         .bind(meta_chat(job, "session_id"))
         .bind(meta(job, "kind").unwrap_or(PROMPT_KIND))
-        .bind(meta_chat(job, "group_id"))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -149,29 +147,6 @@ impl Store {
         .execute(&self.pool)
         .await?
         .rows_affected();
-        Ok(deleted > 0)
-    }
-
-    /// The reminders set in group `group`, oldest first.
-    pub(crate) async fn group_reminders(&self, group: Uuid) -> Result<Vec<CronJob>> {
-        let rows = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM crons WHERE group_id=$1 ORDER BY created_at LIMIT 100"
-        ))
-        .bind(group)
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter().map(job_from).collect()
-    }
-
-    /// Deletes reminder `id` from group `group`; false when it is not there.
-    pub(crate) async fn delete_group_reminder(&self, group: Uuid, id: Uuid) -> Result<bool> {
-        let deleted = sqlx::query("DELETE FROM crons WHERE id=$1 AND group_id=$2")
-            .bind(id.to_string())
-            .bind(group)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
-        self.notify_crons_changed();
         Ok(deleted > 0)
     }
 }

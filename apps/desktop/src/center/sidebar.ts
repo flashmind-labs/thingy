@@ -7,7 +7,6 @@ import { live, S, type View } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openInWindow } from "../chat/chat.ts";
-import { renderGroup, renderInvite } from "../chat/groups.ts";
 import { type ChatItem, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
@@ -49,8 +48,8 @@ export async function reloadGroup(name: string) {
 }
 
 /// What the pane shows, for the sidebar's highlight.
-export function paneOn(): { view: View | null; session: string | null; group: string | null } {
-  return currentLocation() ? pane.current() : { view: null, session: null, group: null };
+export function paneOn(): { view: View | null; session: string | null } {
+  return currentLocation() ? pane.current() : { view: null, session: null };
 }
 
 export function drawSide() {
@@ -81,7 +80,7 @@ function footer(): SideFooter {
   return out ? { dot: "off", text: out.text, action: "signin" } : assistantFooter(S.link);
 }
 
-/// Pinned chats and groups, then the newest of the rest, the open one
+/// Pinned chats, then the newest of the rest, the open one
 /// highlighted.
 const SIDE_CHATS = 5;
 export let chatList: ChatItem[] = [];
@@ -131,13 +130,13 @@ function restorePinFocus(id: string) {
   document.querySelector<HTMLElement>(`.cc-chat .pa[data-id="${CSS.escape(id)}"]`)?.focus();
 }
 
-/// Pins chat or group `c` to the top of the sidebar, or unpins it.
+/// Pins chat `c` to the top of the sidebar, or unpins it.
 export async function setPinned(c: ChatItem, pinned: boolean) {
   const active = document.activeElement as HTMLElement | null;
   const hadFocus = active?.classList.contains("pa") && active.dataset.id === c.id;
 
   try {
-    await invoke(c.kind === "group" ? "pin_group" : "pin_session", { id: c.id, pinned });
+    await invoke("pin_session", { id: c.id, pinned });
   } catch (e) {
     console.warn("pinning a chat:", e);
   }
@@ -152,14 +151,6 @@ function chatMenu(e: MouseEvent, c: ChatItem) {
     { label: "Open in window", on: () => void openInWindow(c.id) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
-  ]);
-}
-
-function groupChatMenu(e: MouseEvent, c: ChatItem) {
-  openMenu(e, c.title, [
-    { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
-    { label: "Invite…", on: () => { go({ group: { id: c.id } }); void renderInvite(c.id, c.title); } },
-    { label: "Leave group…", warn: true, on: () => { go({ group: { id: c.id } }); void renderGroup(c.id, "leave"); } },
   ]);
 }
 
@@ -182,10 +173,10 @@ function deleteChat(c: ChatItem) {
 }
 
 function chatReact(c: ChatItem) {
-  const on = paneOn(), current = c.kind === "group" ? on.group === c.id : on.view === "chat" && on.session === c.id;
-  return createElement(SidebarChatRow, { chat: c, current, answering: c.kind === "chat" && running().has(c.id),
-    open: () => { go(c.kind === "group" ? { group: { id: c.id } } : { chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
-    menu: event => c.kind === "group" ? groupChatMenu(event, c) : chatMenu(event, c) });
+  const on = paneOn(), current = on.view === "chat" && on.session === c.id;
+  return createElement(SidebarChatRow, { chat: c, current, answering: running().has(c.id),
+    open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
+    menu: event => chatMenu(event, c) });
 }
 
 registerSidebarGroup<ChatItem>("pinned", {
@@ -196,7 +187,7 @@ registerSidebarGroup<ChatItem>("pinned", {
   empty: null,
   load: async () => state.subscribed ? (await fetchChats()).filter(c => c.pinned) : [],
   render: chatReact,
-  key: c => `${c.kind}:${c.id}`,
+  key: c => c.id,
 });
 
 registerSidebarGroup<ChatItem>("chats", {
@@ -205,10 +196,10 @@ registerSidebarGroup<ChatItem>("chats", {
   onTitle: () => { go("chats"); },
   empty: () => (chatList.length ? "" : "No chats yet"),
   action: { label: "New chat", run: () => { go({ chat: { session: null } }); } },
-  // Pinned chats and groups show under Pinned; the newest of the rest stay here.
+  // Pinned chats show under Pinned; the newest of the rest stay here.
   load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned).slice(0, SIDE_CHATS) : null,
   render: chatReact,
-  key: c => `${c.kind}:${c.id}`,
+  key: c => c.id,
 });
 
 registerSidebarGroup("views", {

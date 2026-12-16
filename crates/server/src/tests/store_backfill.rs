@@ -1,6 +1,6 @@
 use crate::{
     account::user::UserKey,
-    protocol::{MessageBody, Update},
+    protocol::Update,
     store::{StoredBody, TestDb},
 };
 use chrono::DateTime;
@@ -127,31 +127,25 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
         .iter()
         .filter(|update| matches!(update, Update::Message { .. }))
         .count();
-    assert_eq!((chats, messages), (2, 7));
+    assert_eq!((chats, messages), (1, 5));
     assert_eq!(page.last, store.last_update(alice.as_ref()).await.unwrap());
 
-    let page = store.updates_page(&bob, 0).await.unwrap();
-    let group_messages: Vec<_> = page
-        .updates
-        .iter()
-        .filter_map(|update| match update {
-            Update::Message { message, .. } => Some(message),
-            _ => None,
-        })
-        .collect();
-    let [hi, hello] = group_messages.as_slice() else {
-        panic!("unexpected log: {page:?}");
-    };
-    assert!(matches!(&hi.body, MessageBody::Member { content, you: false, .. } if content == "hi"));
-    let MessageBody::Thingy { content } = &hello.body else {
-        panic!("not Thingy's: {hello:?}");
-    };
-    assert_eq!(content, "hello");
-    let Some(Update::Chat { chat: group, .. }) = page.updates.first() else {
-        panic!("no chat first: {page:?}");
-    };
-    let pictures = store.group_pictures(group.id).await.unwrap();
-    assert_eq!(pictures[0].message, hello.id);
+    // Group chats were removed: their rows stay, out of every log.
+    assert!(
+        store
+            .updates_page(&bob, 0)
+            .await
+            .unwrap()
+            .updates
+            .is_empty()
+    );
+    let group_messages: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.kind = 'group'",
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(group_messages, 2);
 
     // Opening again finds nothing left to do.
     drop(store);

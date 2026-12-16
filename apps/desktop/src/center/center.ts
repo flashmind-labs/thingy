@@ -112,7 +112,7 @@ function linkChanged(link: LinkState) {
   // Signed in from the page that signs in: the chat is the home now. Signed out on a page that
   // needs the account: the page that signs in.
   const on = paneOn();
-  const shown = on.group ? { group: { id: on.group } } : on.session ? { chat: { session: on.session } } : page.target;
+  const shown = on.session ? { chat: { session: on.session } } : page.target;
   if (now ? on.view !== null && SIGN_IN_VIEWS.has(on.view) : pageHidden(shown, false)) goHome();
 }
 
@@ -125,7 +125,7 @@ listen<string>("assistant-failed", e => openConnect(e.payload));
 
 // The chat rows follow other devices at most once a second.
 const chatsChanged = ambient(reloadChats, AMBIENT_MS);
-for (const name of ["sessions-changed", "group-changed", "reconnected"]) listen(name, () => chatsChanged());
+for (const name of ["sessions-changed", "reconnected"]) listen(name, () => chatsChanged());
 
 // A reload starts with no chat open, as the window just opened does. The first page is what
 // the bar or the tray asked for, else the home.

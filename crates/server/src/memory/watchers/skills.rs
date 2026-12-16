@@ -4,10 +4,7 @@ use super::{
     WatcherKind, gate,
     runner::{Review, Watcher},
 };
-use crate::{
-    memory::skills::{self, Audience},
-    store::StoredMessage,
-};
+use crate::{memory::skills, store::StoredMessage};
 use anyhow::Result;
 use async_trait::async_trait;
 
@@ -35,7 +32,6 @@ impl Watcher for SkillsWatcher {
             &review.app.store,
             review.generator,
             &user.skill_owner(),
-            Audience::Personal,
             &review.transcript.text,
         )
         .await?;

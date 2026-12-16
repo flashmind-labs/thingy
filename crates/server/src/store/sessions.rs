@@ -497,7 +497,25 @@ impl Store {
             return Ok(false);
         }
 
-        self.set_member_flag(user, chat, "pinned", pinned).await
+        let mut tx = self.pool.begin().await?;
+        let changed =
+            sqlx::query("UPDATE chat_members SET pinned = $3 WHERE chat_id = $1 AND user_id = $2")
+                .bind(chat)
+                .bind(user.as_ref())
+                .bind(pinned)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+
+        if changed == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(true)
     }
 
     /// What the model sees for a session.

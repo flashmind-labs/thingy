@@ -4,7 +4,6 @@
 //! the copy, so it shows at once.
 
 use crate::{
-    chat::groups::{Author, GroupChatView, GroupView, MessageView},
     chat::history::{self, ReplyStep, Turn},
     chat::markdown,
     error::Result,
@@ -66,7 +65,6 @@ struct Index {
 #[derive(Debug, Default, PartialEq)]
 pub struct Changed {
     pub sessions: HashSet<Uuid>,
-    pub groups: HashSet<Uuid>,
 }
 
 impl Chats {
@@ -349,69 +347,9 @@ impl Chats {
         let messages = synced.messages.get(&id)?;
         Some(turns(messages.values()))
     }
-
-    /// Group `id` with its messages, or `None` when the copy does not have it.
-    pub fn group(&self, id: Uuid) -> Option<GroupChatView> {
-        let synced = self.synced();
-        let chat = synced.chats.get(&id)?;
-
-        if !synced.ready || !matches!(chat.kind, ChatKind::Group {}) {
-            return None;
-        }
-
-        let messages: Vec<MessageView> = synced
-            .messages
-            .get(&id)
-            .into_iter()
-            .flat_map(|m| m.values())
-            .filter_map(group_message)
-            .collect();
-        Some(GroupChatView {
-            group: synced.group_view(chat, messages.last().cloned()),
-            messages,
-        })
-    }
-
-    /// The groups, newest first, or `None` before the copy is worth
-    /// showing. Whether Thingy is typing is not in the copy.
-    pub fn groups(&self) -> Option<Vec<GroupView>> {
-        let synced = self.synced();
-
-        if !synced.ready {
-            return None;
-        }
-
-        let mut groups: Vec<GroupView> = synced
-            .chats
-            .values()
-            .filter(|chat| matches!(chat.kind, ChatKind::Group {}))
-            .map(|chat| {
-                let last = synced
-                    .messages
-                    .get(&chat.id)
-                    .and_then(|m| m.values().rev().find_map(group_message));
-                synced.group_view(chat, last)
-            })
-            .collect();
-        groups.sort_by_key(|g| Reverse(g.updated_at));
-        Some(groups)
-    }
 }
 
 impl Synced {
-    fn group_view(&self, chat: &ChatInfo, last: Option<MessageView>) -> GroupView {
-        GroupView {
-            id: chat.id.to_string(),
-            name: chat.title.clone(),
-            members: chat.members.clone(),
-            last,
-            updated_at: self.latest(chat.id),
-            thingy_typing: false,
-            pinned: chat.pinned,
-            apps_shared: chat.apps_shared,
-        }
-    }
-
     /// When chat `id` last had a message, in milliseconds.
     fn latest(&self, id: Uuid) -> i64 {
         self.messages
@@ -423,10 +361,9 @@ impl Synced {
 
 impl Changed {
     fn note(&mut self, chat: &ChatInfo) {
-        match chat.kind {
-            ChatKind::Session {} => self.sessions.insert(chat.id),
-            ChatKind::Group {} => self.groups.insert(chat.id),
-        };
+        if matches!(chat.kind, ChatKind::Session {}) {
+            self.sessions.insert(chat.id);
+        }
     }
 }
 
@@ -584,40 +521,6 @@ impl OpenTurn {
     }
 }
 
-fn group_message(message: &ChatMessage) -> Option<MessageView> {
-    let (author, text, html, images) = match &message.body {
-        MessageBody::Member {
-            name,
-            you,
-            content,
-            images,
-        } => (
-            Author::Member {
-                name: name.clone(),
-                you: *you,
-            },
-            content.clone(),
-            String::new(),
-            images.clone(),
-        ),
-        MessageBody::Thingy { content } => (
-            Author::Thingy,
-            content.clone(),
-            markdown::to_html(content),
-            Vec::new(),
-        ),
-        _ => return None,
-    };
-    Some(MessageView {
-        seq: message.id,
-        author,
-        text,
-        html,
-        timestamp: message.timestamp,
-        images,
-    })
-}
-
 /// Keeps the copy current for the app's life: catches up whenever the
 /// server says its log moved, and tells the windows which chats changed.
 pub async fn follow(thingy: Arc<Thingy>) {
@@ -673,10 +576,6 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
             // A reply from another device makes an alert a chat.
             alert_changed |= thingy.chats().hides(id);
             thingy.events().send(CoreEvent::SessionsChanged(Some(id)));
-        }
-
-        for id in changed.groups {
-            thingy.events().send(CoreEvent::GroupChanged(id));
         }
 
         if !more {

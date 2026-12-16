@@ -266,7 +266,7 @@ pub fn uploads(files: Vec<FileUpload>) -> Result<Vec<Upload>> {
     Ok(out)
 }
 
-/// The URIs `Chat` and `SendToGroup` take, or an error past `MAX_IMAGES`.
+/// The URIs `Chat` takes, or an error past `MAX_IMAGES`.
 pub fn image_uris(images: Vec<DataImage>) -> Result<Vec<String>> {
     if images.len() > MAX_IMAGES {
         return Err(DesktopError::BadRequest(format!(

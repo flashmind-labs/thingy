@@ -7,8 +7,7 @@ import { body, focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { grow } from "../chat/ask-height.ts";
 import { send } from "../chat/runs.ts";
 import { renderChats, rows, type SessionSummary } from "../chat/chats.ts";
-import { changeListeners, type ChatRow, connectWindow, current, G, GROUP_VIEWS, live, type PaneNow, S } from "./core.ts";
-import { type GroupSummary, renderGroup } from "../chat/groups.ts";
+import { changeListeners, type ChatRow, connectWindow, current, live, type PaneNow, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
 import { openSession } from "../chat/history.ts";
 import { mountPane } from "./keys.ts";
@@ -24,15 +23,14 @@ import { invoke } from "../ui/tauri.ts";
 import { setPaneShown } from "../ui/active.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
-/// What the window can open in the pane: a CenterTarget in its JSON form, or a group.
+/// What the window can open in the pane: a CenterTarget in its JSON form.
 export type PanePage = "chats" | "memories" | "routines" | "skills"
   | "apps" | "settings" | "link" | "invite" | "revoked";
 
 export type PaneTarget =
   | PanePage
   | null
-  | { chat: { session: string | null } }
-  | { group: { id: string } };
+  | { chat: { session: string | null } };
 
 /// Pages the window opens in the pane by name.
 const VIEWS: Record<PanePage, () => unknown> = {
@@ -58,10 +56,8 @@ async function refreshPaneStatus() {
   S.server = st.server;
 }
 
-/// Back on the chat or group the pane still shows, made current again
-/// after `leave`.
+/// Back on the chat the pane still shows, made current again after `leave`.
 function backOn() {
-  if (S.view === "group") return renderGroup(G.id!);
   if (S.session) invoke("open_session", { id: S.session }).catch(() => {});
   focusAsk();
 }
@@ -91,22 +87,16 @@ export const pane = {
         if (id === S.session && S.view === "chat" && chatAsk.current) return backOn();
         return openSession(id);
       }
-
-      // Groups are not a CenterTarget: only the window's sidebar opens them.
-      if ("group" in target) return renderGroup(target.group.id);
-
     }
 
     if (typeof target === "string") return VIEWS[target]();
-    if ((S.view === "chat" && chatAsk.current) || (S.view === "group" && G.id)) return backOn();
+    if (S.view === "chat" && chatAsk.current) return backOn();
     return S.session ? openSession(S.session) : renderChat();
   },
-  /// The pane goes off screen: the window stops showing its chat or group,
-  /// so their notices show again.
+  /// The pane goes off screen: the window stops showing its chat, so its
+  /// notices show again.
   leave() {
-
     if (S.view === "chat") invoke("new_chat").catch(() => {});
-    else if (GROUP_VIEWS.has(S.view)) invoke("close_group").catch(() => {});
   },
   /// Starts a new chat with `text` and streams it here.
   async compose(text: string) {
@@ -137,14 +127,10 @@ export const pane = {
     refreshHints();
     focusAsk();
   },
-  /// Chats and groups, newest first, pinned ones as the bar lists them.
+  /// Chats, newest first, pinned ones as the bar lists them.
   async chatRows(): Promise<ChatRow[]> {
     await start();
-    const [sessions, groups] = await Promise.all([
-      invoke<SessionSummary[]>("list_sessions"),
-      invoke<GroupSummary[]>("list_groups").catch((): GroupSummary[] => []),
-    ]);
-    return rows(sessions, groups);
+    return rows(await invoke<SessionSummary[]>("list_sessions"));
   },
   /// The chats a reply streams into here.
   running(): string[] {

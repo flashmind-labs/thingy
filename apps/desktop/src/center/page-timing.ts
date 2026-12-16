@@ -1,11 +1,11 @@
 import type { PaneTarget } from "../bar/pane.ts";
 import type { View } from "../bar/core.ts";
 
-/// A page's name for timings: never a chat's or group's id.
+/// A page's name for timings: never a chat's id.
 export function pageName(target: PaneTarget | View): string {
   if (target === null) return "pane";
   if (typeof target === "string") return target;
-  return "chat" in target ? "chat" : "group";
+  return "chat";
 }
 
 /// Times the first painted frame after the current page's mount finishes.

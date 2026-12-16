@@ -22,7 +22,6 @@ test("with no account the assistant's keys and pages do nothing", () => {
   }
 
   assert.equal(pageHidden({ chat: { session: null } }, false), true);
-  assert.equal(pageHidden({ group: { id: "g" } }, false), true);
   // Signing in and Settings open with no account.
   for (const page of ["link", "invite", "revoked", "settings"] as const) assert.equal(pageHidden(page, false), false, page);
   assert.equal(pageHidden(null, false), false);

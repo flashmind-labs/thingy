@@ -14,20 +14,12 @@ import { SkillEditor } from "../lists/skill-editor.tsx";
 import { MemoriesShell } from "../lists/memories-shell.tsx";
 import { ChatShell } from "../chat/chat-shell.tsx";
 import { ChatsShell } from "../chat/chats-view.tsx";
-import { GroupShell } from "../chat/group-shell-view.tsx";
-import { GroupInfoPage } from "../chat/group-info-view.tsx";
-import { GroupInviteView } from "../chat/group-invite-view.tsx";
-import { GroupFormView } from "../chat/group-form-view.tsx";
 
 /// What the bar shows, with what it draws from.
 export type BarPage =
   | { view: "none" }
   | { view: "chat"; props: ComponentProps<typeof ChatShell> }
   | { view: "chats"; props: ComponentProps<typeof ChatsShell> }
-  | { view: "group"; props: ComponentProps<typeof GroupShell> }
-  | { view: "group-info"; props: ComponentProps<typeof GroupInfoPage> }
-  | { view: "group-invite"; props: ComponentProps<typeof GroupInviteView> }
-  | { view: "group-form"; props: ComponentProps<typeof GroupFormView> }
   | { view: "link"; props: ComponentProps<typeof LinkScreenView> }
   | { view: "settings"; props: ComponentProps<typeof SettingsBarShell> }
   | { view: "settings-failure"; error: string }
@@ -100,10 +92,6 @@ function Page({ page }: { page: BarPage }) {
     case "none": return null;
     case "chat": return <ChatShell {...page.props} />;
     case "chats": return <ChatsShell {...page.props} />;
-    case "group": return <GroupShell {...page.props} />;
-    case "group-info": return <GroupInfoPage {...page.props} />;
-    case "group-invite": return <GroupInviteView {...page.props} />;
-    case "group-form": return <GroupFormView {...page.props} />;
     case "link": return <LinkScreenView {...page.props} />;
     case "settings": return <SettingsBarShell {...page.props} />;
     case "settings-failure": return <SettingsFailure error={page.error} />;

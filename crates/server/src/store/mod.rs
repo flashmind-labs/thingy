@@ -33,7 +33,6 @@ mod feeds;
 mod files;
 mod findings;
 mod grants;
-mod groups;
 mod habits;
 mod instance;
 pub(crate) use habits::DuplicateHabit;
@@ -68,7 +67,7 @@ pub(crate) use credentials::ApiKey;
 pub use credentials::{
     AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
 };
-pub(crate) use cron_jobs::{decode_schedule, encode_schedule};
+pub(crate) use cron_jobs::decode_schedule;
 pub use devices::{PushDevice, PushService, PushToken};
 pub use digest::AttentionItem;
 pub use events::{EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateRow};
@@ -76,7 +75,6 @@ pub use feeds::Feed;
 pub use files::{NewAttachment, NewFile, NewPicture, PicturesOf};
 pub use findings::{FindingRow, NewFinding, SeenIn, Sighting};
 pub(crate) use grants::{GrantRow, NewGrant};
-pub use groups::{GroupRow, Join, JoinedGroup, MemberRow, MessageRow, NewMessage, Posted};
 pub use location::Location;
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
 pub use memories::{Fact, Scope, Scored, Superseded, WordEmbedder};
@@ -89,7 +87,7 @@ pub use runs::{CreateRun, CutOff, FinishedTurn, RunStatus, SavedTurn};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,
 };
-pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillOwner, SkillPatch, SkillRow};
+pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillPatch, SkillRow};
 pub use test_db::{TestDb, TestTurn, test_chat, test_steps, test_turn, test_turn_with};
 pub use updates::{Bumped, UpdateHub, start_pruning};
 pub use user_keys::{Account, AccountKey, LinkKey, LiveKey, NewKey, SignIn};
