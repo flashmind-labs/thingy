@@ -12,7 +12,7 @@ import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
 import { barRecent, newChat, openInWindow, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
 import { HOLD_MS, type HoldInput, type HoldState, nextHold, recentIndex } from "./recent-state.ts";
-import { popQueued, sendQueued } from "../chat/queue.ts";
+import { popQueued, sendNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
 import { $, $$, bar, G, here, PANE, queued, S } from "./core.ts";
@@ -231,6 +231,8 @@ document.addEventListener("keydown", e => {
     if (cmd && e.key === "Enter" && asked) { e.preventDefault(); return answerWork(S.session, asked, decision(e)); }
     if (cmd && key === "d" && asked) { e.preventDefault(); return answerWork(S.session, asked, "deny"); }
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
+    const typing = t instanceof HTMLTextAreaElement && t.id === "ask" && !!t.value.trim();
+    if (cmd && e.key === "Enter" && here()?.run && queued.get(S.session)?.list.length && !typing) { e.preventDefault(); return sendNow(0); }
     if (!PANE && cmd && key === "o") { e.preventDefault(); return openInWindow(S.session); }
     const pick = cmd && !e.isComposing && !dialogOpen() ? recentIndex(e) : null;
     const recent = pick === null ? undefined : switchChats()[pick];

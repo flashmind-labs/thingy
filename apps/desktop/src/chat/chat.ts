@@ -18,7 +18,7 @@ import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
-import { sendQueued, setAsk } from "./queue.ts";
+import { sendNow, setAsk } from "./queue.ts";
 import { openSession } from "./history.ts";
 
 const retiringBodies = new WeakSet<ChatBody>();
@@ -125,7 +125,7 @@ export function drawQueue() {
     recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },
-    edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: () => sendQueued(S.session),
+    edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: (index: number) => sendNow(index),
   } }));
 }
 

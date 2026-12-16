@@ -4,7 +4,7 @@ import { live, queued, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { drawQueue } from "./chat.ts";
 import { grow } from "./ask-height.ts";
-import { send } from "./runs.ts";
+import { send, stop } from "./runs.ts";
 
 /// Empties the prompt, or sets it to `text`, and sizes it to match.
 export function setAsk(text: string) {
@@ -35,6 +35,18 @@ export function sendQueued(id: string | null) {
   if (!q.list.length) queued.delete(id);
   drawQueue();
   send(text);
+}
+
+/// Sends the open chat's queued prompt at `index` now: a running reply is
+/// stopped first, and the rest of the queue follows as usual.
+export function sendNow(index: number) {
+  const id = S.session, q = queued.get(id);
+  const [text] = q?.list.splice(index, 1) ?? [];
+  if (!q || text == null) return;
+  q.list.unshift(text);
+  stop();
+  q.held = false;
+  sendQueued(id);
 }
 
 /// Takes the open chat's last queued prompt back into the empty field to
