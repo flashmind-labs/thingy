@@ -150,3 +150,21 @@ async fn guarded_tool_rewrites_only_blocked_results() {
     assert!(matches!(page, ToolResult::Success { .. }));
     assert_eq!(page.output(), "# Home\n\n## Content\n\n2 bedrooms");
 }
+
+#[test]
+fn page_tools_say_their_calls_run_together_and_send_open_pages_to_chrome() {
+    let fixed = || {
+        Arc::new(Fixed {
+            success: true,
+            output: "",
+        })
+    };
+    let with = guard(fixed(), true);
+    assert!(with.description().starts_with("Scrape a page. "));
+    assert!(with.description().contains("run at the same time"));
+    assert!(with.description().contains("chrome_read"));
+
+    let without = guard(fixed(), false);
+    assert!(without.description().contains("run at the same time"));
+    assert!(!without.description().contains("chrome"));
+}

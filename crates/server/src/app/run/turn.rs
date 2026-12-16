@@ -14,7 +14,7 @@ use super::{
     },
     ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
     RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped,
-    languages_line, register_web_tools,
+    languages_line, linked, register_web_tools,
 };
 use crate::app::TurnKind;
 use crate::{
@@ -34,7 +34,7 @@ use crate::{
     apps::markdown,
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
     memory::memories::{Exchange, Turn, clip},
-    protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage},
+    protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage, desktop::Request},
     routines::cron,
     routines::events,
     routines::wake,
@@ -333,6 +333,8 @@ impl App {
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
+        // A page the user links is read from their Chrome before the first model call.
+        let chrome = desktop.clone().filter(|_| !resuming);
         let mac = match desktop {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);
@@ -481,7 +483,26 @@ impl App {
         let apps = apps.unwrap_or_default();
         let building_context =
             self.build_context(user, &conversation, message, &apps, mac.is_some());
-        let Some(context) = cancel.run_until_cancelled(building_context).await else {
+        let reading_linked = async {
+            let connection = chrome.as_ref()?;
+            let started = Instant::now();
+            let ask = |request: Request, wait| async move {
+                desktop::ask_once(connection, &request, wait).await
+            };
+            let part = linked::read(&message.message, ask).await;
+
+            if part.is_some() {
+                log::info!(
+                    "linked page: read from Chrome in {} ms; run_id={}",
+                    started.elapsed().as_millis(),
+                    run.id
+                );
+            }
+
+            part
+        };
+        let preparing = async { tokio::join!(building_context, reading_linked) };
+        let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
             return self.stopped_early(user, run, live).await;
         };
 
@@ -540,6 +561,8 @@ impl App {
                 .collect();
             parts.extend(attachments::parts(&handed));
         }
+
+        parts.extend(linked_page);
 
         let mut recalled = if memory_context::has_saved(&conversation) {
             match timeout(MEMORY_RECALL_TIMEOUT, user.memory_rows()).await {

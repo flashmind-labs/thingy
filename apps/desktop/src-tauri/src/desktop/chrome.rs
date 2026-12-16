@@ -327,7 +327,7 @@ struct Answer {
     error: String,
     #[serde(default)]
     number: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "tab_id")]
     tab: i64,
     #[serde(default)]
     tabs: Vec<TabAnswer>,
@@ -338,6 +338,7 @@ struct Answer {
 
 #[derive(Debug, Deserialize)]
 struct TabAnswer {
+    #[serde(deserialize_with = "tab_id")]
     id: i64,
     #[serde(default)]
     title: String,
@@ -346,6 +347,25 @@ struct TabAnswer {
     window: u32,
     #[serde(default)]
     active: bool,
+}
+
+/// A tab's id, which Chrome gives as a number or, in newer versions, as a
+/// string of digits.
+fn tab_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        Number(i64),
+        Text(String),
+    }
+
+    match Id::deserialize(deserializer)? {
+        Id::Number(id) => Ok(id),
+        Id::Text(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| serde::de::Error::custom(format!("Chrome gave the tab id {text:?}"))),
+    }
 }
 
 impl From<TabAnswer> for Tab {

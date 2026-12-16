@@ -61,13 +61,22 @@ const FIRECRAWL_OWN: &[&str] = &[
     "firecrawl http 429",
 ];
 
+/// What a page tool's description adds when the user's Chrome can be reached.
+const WITH_CHROME: &str = "Several calls in one reply run at the same time, so ask for every \
+     page you need at once. A page open in the user's Chrome, such as one they linked, reads \
+     faster and fully with chrome_read: use that first. A site that blocks automated reading \
+     comes back saying so; then read it in the user's Chrome with the chrome_ tools.";
+/// What it adds otherwise.
+const WITHOUT_CHROME: &str = "Several calls in one reply run at the same time, so ask for every \
+     page you need at once. A site that blocks automated reading comes back saying so.";
+
 /// `inner`, answering with [`blocked_message`] when the site blocks automated reading.
 /// `chrome` says whether the user's Chrome can be reached this turn.
 pub(crate) fn guard(inner: Arc<dyn Tool>, chrome: bool) -> Arc<dyn Tool> {
     let description = format!(
-        "{} A site that blocks automated reading comes back saying so; then read it in the \
-         user's Chrome with the chrome_ tools when they are available.",
-        inner.description()
+        "{} {}",
+        inner.description(),
+        if chrome { WITH_CHROME } else { WITHOUT_CHROME }
     );
     Arc::new(Guarded {
         inner,

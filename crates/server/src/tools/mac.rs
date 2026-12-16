@@ -129,6 +129,14 @@ impl MacTool {
         self.acts() && !self.in_chrome()
     }
 
+    /// Whether it may run at the same time as the other calls of the model's reply, such as
+    /// web reads: Chrome's reads do, since a page keeps its element numbers whatever else
+    /// runs and the session takes one request at a time. The rest run alone, in order, since
+    /// a click names an element of the look before it.
+    pub(crate) fn runs_alongside(self) -> bool {
+        self.in_chrome() && !self.acts()
+    }
+
     /// Whether it works in Chrome's pages rather than on the screen.
     pub(crate) fn in_chrome(self) -> bool {
         matches!(
@@ -201,7 +209,9 @@ impl MacTool {
             }
             MacTool::ChromeTabs => {
                 "List the tabs open in Chrome on the user's Mac: each tab's id, window, title and \
-                 address, and which tab is active. Pass a tab's id to the other chrome_ tools."
+                 address, and which tab is active. Pass a tab's id to the other chrome_ tools. \
+                 When the user links a page or asks about the page they are on, look here \
+                 first: reading it in Chrome beats web_scrape."
             }
             MacTool::ChromeOpen => {
                 "Open a web address in Chrome on the user's Mac, in a new tab or in the tab \
@@ -211,7 +221,9 @@ impl MacTool {
                 "Read a page in Chrome on the user's Mac by its content, not its pixels: the \
                  page's text with every link, button and field written in place as [12] button \
                  \"Save\". Use the numbers with chrome_click and chrome_type; an element keeps \
-                 its number while the page shows it. Reads the active tab unless given one."
+                 its number while the page shows it. Reads the active tab unless given one. \
+                 It reads the page as the user sees it, including single-page apps and pages \
+                 behind their login, so prefer it to web_scrape for a page open in Chrome."
             }
             MacTool::ChromeFind => {
                 "Find elements in a Chrome tab on the user's Mac with a CSS selector, such as \
@@ -388,9 +400,8 @@ impl Tool for MacCall {
         }
     }
 
-    // One session, in order: a click names an element of the look before it.
     fn concurrent(&self) -> bool {
-        false
+        self.kind.runs_alongside()
     }
 
     fn timeout_secs(&self) -> Option<u64> {
@@ -785,7 +796,7 @@ fn tabs_text(tabs: &[Tab]) -> String {
     text
 }
 
-fn page_text(page: &Page) -> String {
+pub(crate) fn page_text(page: &Page) -> String {
     let mut text = format!(
         "Tab {}: \"{}\" {}\n{}",
         page.tab,

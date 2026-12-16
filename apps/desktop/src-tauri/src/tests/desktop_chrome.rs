@@ -230,3 +230,64 @@ fn the_same_page_ignores_scheme_www_slash_and_fragment_only() {
     ));
     assert!(!same_page("chrome://newtab/", "chrome://newtab/"));
 }
+
+#[test]
+fn tab_ids_that_newer_chrome_gives_as_strings_are_read() {
+    let (reply, _) = handled(
+        Request::BrowserTabs {},
+        r#"{"ok":true,"tabs":[{"id":"223224234","title":"Shop","url":"https://shop.example.com/#b1/list","window":1,"active":true}]}"#,
+    );
+    assert_eq!(
+        reply,
+        Reply::Tabs {
+            tabs: vec![Tab {
+                id: TabId(223224234),
+                title: "Shop".to_owned(),
+                url: "https://shop.example.com/#b1/list".to_owned(),
+                window: 1,
+                active: true,
+            }]
+        }
+    );
+
+    let (reply, _) = handled(
+        Request::BrowserRead {
+            tab: None,
+            max_chars: 500,
+        },
+        r#"{"ok":true,"tab":"223224234","result":"{\"title\":\"Shop\",\"url\":\"https://shop.example.com/\",\"text\":\"Granola\",\"truncated\":false}"}"#,
+    );
+    assert!(matches!(
+        reply,
+        Reply::Page(Page {
+            tab: TabId(223224234),
+            ..
+        })
+    ));
+
+    let (reply, _) = handled(
+        Request::BrowserOpen {
+            url: "https://example.com".to_owned(),
+            tab: None,
+        },
+        r#"{"ok":true,"tab":"41"}"#,
+    );
+    assert_eq!(
+        reply,
+        Reply::Done {
+            detail: "Opened https://example.com in Chrome's tab 41.".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_tab_id_that_is_no_number_fails_plainly() {
+    let (reply, _) = handled(
+        Request::BrowserTabs {},
+        r#"{"ok":true,"tabs":[{"id":"tab-7","title":"","url":"","window":1}]}"#,
+    );
+    let Reply::Failed { reason, .. } = reply else {
+        panic!("expected a failure, got {reply:?}");
+    };
+    assert!(reason.contains("tab-7"), "{reason}");
+}

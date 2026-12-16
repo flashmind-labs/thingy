@@ -53,6 +53,8 @@ toml = "1"
 log = "0.4"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 html2text = "0.17"
+# Finds the links in a message, to read the ones open in Chrome.
+linkify = "0.10"
 imagesize = "0.15"
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }

@@ -1,5 +1,6 @@
 //! Runs one turn of the agent and saves it.
 
+mod linked;
 mod plan;
 mod turn;
 

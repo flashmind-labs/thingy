@@ -34,3 +34,19 @@ fn open_asks_the_mac_for_the_full_address() {
         Ok(Request::Open { target }) if target == "https://github.com/notifications"
     ));
 }
+
+#[test]
+fn only_chrome_reads_run_alongside_other_calls() {
+    let alongside: Vec<MacTool> = MacTool::ALL
+        .into_iter()
+        .filter(|kind| kind.runs_alongside())
+        .collect();
+    assert_eq!(
+        alongside,
+        [
+            MacTool::ChromeTabs,
+            MacTool::ChromeRead,
+            MacTool::ChromeFind
+        ]
+    );
+}
