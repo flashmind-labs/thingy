@@ -204,6 +204,8 @@ pub fn context_menu(
             .snap_to_window_with_margin(px(4.))
             .child(
                 div()
+                    // Rows under the menu must not take its clicks.
+                    .occlude()
                     .on_mouse_down_out(move |_, window, cx| close(window, cx))
                     .child(menu),
             ),
