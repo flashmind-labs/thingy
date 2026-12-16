@@ -6,23 +6,32 @@
 //! Nor do the Homebrew requests. A key that closes more than the front tab
 //! (`KeyPress::closes_more`) is refused unless the session's goal, the
 //! user's own words, asks for that much. While the user has taken over the
-//! mouse or keyboard (`pause`), each action waits until they say to go on.
+//! mouse or keyboard (`pause`), each action waits until they say to go on,
+//! for as long as they need: when `Begin` said the server `holds`, the app
+//! says it still waits with `Reply::Holding` every `HOLDING_EVERY`, so the
+//! server waits on. A request or the end of the stream while it waits drops
+//! the action: the server moved on without it.
 
 use super::hands::{self, Handled, Hands, Spot};
 use iroh::endpoint::Connection;
 use std::{
-    future::Future,
+    future::{Future, pending},
+    io,
     pin::Pin,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Duration,
 };
-use thingy_proto::desktop::{Held, Permission, Reply, Request, read_frame, write_frame};
+use thingy_proto::desktop::{
+    HOLDING_EVERY, Held, Permission, Reply, Request, read_frame, write_frame,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::watch,
+    sync::{mpsc, watch},
     task::{JoinSet, spawn_blocking},
+    time::timeout,
 };
 
 /// A session, numbered from the app's start.
@@ -67,6 +76,8 @@ pub struct Desktop {
     live: watch::Sender<bool>,
     /// Why the next action waits for the person, while it does.
     held: watch::Sender<Option<Held>>,
+    /// How often a held action says it still waits: `HOLDING_EVERY`.
+    holding_every: Duration,
 }
 
 impl Desktop {
@@ -81,6 +92,16 @@ impl Desktop {
         connector: Connector,
         hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
     ) -> Arc<Self> {
+        Self::holding_every(overlay, connector, hands, HOLDING_EVERY)
+    }
+
+    /// `with_hands`, saying a held action still waits every `every`.
+    pub(crate) fn holding_every(
+        overlay: Arc<dyn Overlay>,
+        connector: Connector,
+        hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
+        every: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             overlay,
             hands: Box::new(hands),
@@ -90,6 +111,7 @@ impl Desktop {
             asked: AtomicBool::new(false),
             live: watch::Sender::new(false),
             held: watch::Sender::new(None),
+            holding_every: every,
         })
     }
 
@@ -165,6 +187,44 @@ impl Desktop {
         self.held.subscribe()
     }
 
+    /// Waits while a pause holds the next action: until the person goes on
+    /// or presses Stop (since `started`). With `holds`, says it still waits
+    /// on `send` every `holding_every`. A request that comes meanwhile, or
+    /// the end of the stream, ends the wait: the action is dropped.
+    async fn hold(
+        &self,
+        started: u64,
+        holds: bool,
+        send: &mut (impl AsyncWrite + Unpin),
+        requests: &mut mpsc::Receiver<io::Result<Request>>,
+    ) -> io::Result<Hold> {
+        loop {
+            let going = async {
+                match holds {
+                    true => timeout(self.holding_every, self.until_going(started))
+                        .await
+                        .ok(),
+                    false => Some(self.until_going(started).await),
+                }
+            };
+
+            tokio::select! {
+                biased;
+                request = requests.recv() => {
+                    return request.transpose().map(Hold::Dropped);
+                }
+                going = going => match going {
+                    Some(true) => return Ok(Hold::Go),
+                    Some(false) => return Ok(Hold::Stopped),
+                    None => {
+                        log::debug!("an action waits for the user; telling the server");
+                        write_frame(send, &Reply::Holding { held: Held::Paused }).await?;
+                    }
+                },
+            }
+        }
+    }
+
     /// Waits while a pause holds the next action. False when Stop was
     /// pressed meanwhile, since `started`.
     async fn until_going(&self, started: u64) -> bool {
@@ -209,8 +269,36 @@ impl Desktop {
     /// fails. The overlay is hidden whichever way it ends.
     pub async fn serve(
         &self,
-        mut send: impl AsyncWrite + Unpin,
+        send: impl AsyncWrite + Unpin,
         mut recv: impl AsyncRead + Unpin,
+    ) -> anyhow::Result<Ending> {
+        // Requests are read apart from the session, so one that comes while
+        // an action waits for the user is seen.
+        let (sender, mut requests) = mpsc::channel(1);
+        let reading = async move {
+            // Until the stream ends, fails or the session is over.
+            while let Some(read) = read_frame::<Request>(&mut recv).await.transpose() {
+                let failed = read.is_err();
+
+                if sender.send(read).await.is_err() || failed {
+                    break;
+                }
+            }
+
+            drop(sender);
+            pending().await
+        };
+
+        tokio::select! {
+            ending = self.session(send, &mut requests) => ending,
+            ending = reading => ending,
+        }
+    }
+
+    async fn session(
+        &self,
+        mut send: impl AsyncWrite + Unpin,
+        requests: &mut mpsc::Receiver<io::Result<Request>>,
     ) -> anyhow::Result<Ending> {
         let id = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         let _shown = Shown {
@@ -221,8 +309,19 @@ impl Desktop {
         let mut started = self.stops();
         // What the user asked for, from `Begin`: none before it.
         let mut goal = String::new();
+        // Whether the server reads `Holding`, from `Begin`.
+        let mut holds = false;
+        // A request that came while an action waited for the user.
+        let mut next = None;
 
-        while let Some(request) = read_frame::<Request>(&mut recv).await? {
+        loop {
+            let request = match next.take() {
+                Some(request) => request,
+                None => match requests.recv().await.transpose()? {
+                    Some(request) => request,
+                    None => break,
+                },
+            };
             // A Stop pressed before this task began was for another.
             let begins = matches!(request, Request::Begin { .. });
 
@@ -232,17 +331,42 @@ impl Desktop {
             }
 
             // The person took over: the action waits for them.
-            if acts(&request) && !self.until_going(started).await {
-                write_frame(&mut send, &Reply::Stopped {}).await?;
-                return Ok(Ending::Stopped);
+            if acts(&request) {
+                match self.hold(started, holds, &mut send, requests).await? {
+                    Hold::Go => {}
+                    Hold::Stopped => {
+                        write_frame(&mut send, &Reply::Stopped {}).await?;
+                        return Ok(Ending::Stopped);
+                    }
+                    Hold::Dropped(None) => {
+                        log::info!("the server ended the session while an action waited");
+                        break;
+                    }
+                    Hold::Dropped(Some(request)) => {
+                        log::info!("the server moved on while an action waited; dropped it");
+                        let dropped = Reply::Failed {
+                            reason: "Not done: the assistant moved on while it waited for the \
+                                     user."
+                                .into(),
+                            missing: None,
+                        };
+                        write_frame(&mut send, &dropped).await?;
+                        next = Some(request);
+                        continue;
+                    }
+                }
             }
 
             let reply = match request {
-                Request::Begin { goal: asked } => {
+                Request::Begin {
+                    goal: asked,
+                    holds: reads,
+                } => {
                     // A Stop pressed before this task is not for it.
                     started = self.stops();
                     self.overlay.begin(id, &asked);
                     goal = asked;
+                    holds = reads;
 
                     for permission in hands::missing(hands::permissions()) {
                         self.overlay.missing(permission);
@@ -379,6 +503,15 @@ async fn blocking(work: impl FnOnce() -> Reply + Send + 'static) -> Reply {
             reason: format!("The request failed on this computer: {e}"),
             missing: None,
         })
+}
+
+/// How waiting for the person to go on ended.
+enum Hold {
+    Go,
+    Stopped,
+    /// The server sent this request, or ended the stream when `None`,
+    /// instead of waiting: the action does not run.
+    Dropped(Option<Request>),
 }
 
 /// How a session ended.

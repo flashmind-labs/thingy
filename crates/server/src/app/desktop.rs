@@ -26,9 +26,13 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::{error::Elapsed, timeout};
+use tokio::{
+    sync::watch,
+    time::{error::Elapsed, timeout},
+};
 
-/// How long one request may take on the Mac, opening an app included.
+/// How long one request may take on the Mac, opening an app included. The
+/// wait starts again each time the Mac says it holds the action for the user.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
 /// How long ending a session may take before the stream is dropped.
 const END_WAIT: Duration = Duration::from_secs(5);
@@ -211,6 +215,9 @@ pub(crate) struct MacSession {
     allowed: AtomicBool,
     /// What the Mac pushes of its screen, when it is linked with them.
     screens: Option<Arc<Screens>>,
+    /// Counts the times the Mac said it holds an action for the user.
+    holdings: watch::Sender<u64>,
+    reply_wait: Duration,
 }
 
 enum State {
@@ -228,7 +235,22 @@ impl MacSession {
             state: AsyncMutex::new(State::Closed),
             allowed: AtomicBool::new(false),
             screens: None,
+            holdings: watch::Sender::new(0),
+            reply_wait: REPLY_WAIT,
         }
+    }
+
+    /// The session, waiting `wait` for each reply instead of `REPLY_WAIT`.
+    #[cfg(test)]
+    pub(crate) fn with_reply_wait(mut self, wait: Duration) -> Self {
+        self.reply_wait = wait;
+        self
+    }
+
+    /// Follows how many times the Mac said it holds an action for the user,
+    /// such as while they took over the mouse.
+    pub(crate) fn holdings(&self) -> watch::Receiver<u64> {
+        self.holdings.subscribe()
     }
 
     /// The session, reading the screen from what the Mac pushes.
@@ -297,20 +319,38 @@ impl MacSession {
 
     /// Sends `request` on `stream` and waits for its reply: up to
     /// `REPLY_WAIT`, and on for as long as the Mac says it holds the action
-    /// for the user, such as while they took over the mouse.
+    /// for the user, such as while they took over the mouse. It says so with
+    /// `Holding` frames, or in live mode with the screens it pushes.
     async fn reply(
         &self,
         stream: &mut Stream,
         request: &Request,
     ) -> std::result::Result<io::Result<Reply>, Elapsed> {
-        let exchange = stream.exchange(request);
-        tokio::pin!(exchange);
+        match timeout(self.reply_wait, stream.send(request)).await? {
+            Ok(()) => {}
+            Err(e) => return Ok(Err(e)),
+        }
 
         loop {
-            match timeout(REPLY_WAIT, &mut exchange).await {
-                Ok(reply) => return Ok(reply),
-                Err(elapsed) if !self.held() => return Err(elapsed),
-                Err(_) => log::info!("the Mac holds the action for the user; waiting on"),
+            let reply = {
+                let receive = stream.receive();
+                tokio::pin!(receive);
+
+                loop {
+                    match timeout(self.reply_wait, &mut receive).await {
+                        Ok(reply) => break reply,
+                        Err(elapsed) if !self.held() => return Err(elapsed),
+                        Err(_) => log::info!("the Mac holds the action for the user; waiting on"),
+                    }
+                }
+            };
+
+            match reply {
+                Ok(Reply::Holding { held }) => {
+                    log::info!("the Mac holds the action for the user ({held}); waiting on");
+                    self.holdings.send_modify(|count| *count += 1);
+                }
+                reply => return Ok(reply),
             }
         }
     }
@@ -348,9 +388,10 @@ impl MacSession {
         };
         let begin = Request::Begin {
             goal: self.goal.clone(),
+            holds: true,
         };
 
-        match timeout(REPLY_WAIT, stream.exchange(&begin)).await {
+        match timeout(self.reply_wait, stream.exchange(&begin)).await {
             Ok(Ok(Reply::Stopped {})) => {
                 stream.forget();
                 Err(MacError::Stopped)
@@ -372,17 +413,34 @@ struct Stream {
 
 impl Stream {
     async fn exchange(&mut self, request: &Request) -> io::Result<Reply> {
-        let (send, recv) = self
-            .io
-            .as_mut()
-            .ok_or_else(|| io::Error::other("the session is over"))?;
+        self.send(request).await?;
+        self.receive().await
+    }
+
+    async fn send(&mut self, request: &Request) -> io::Result<()> {
         self.in_flight = true;
-        write_frame(send, request).await?;
+        let (send, _) = self.io()?;
+        write_frame(send, request).await
+    }
+
+    /// Reads the next frame: the reply, or a `Holding` before it.
+    async fn receive(&mut self) -> io::Result<Reply> {
+        let (_, recv) = self.io()?;
         let reply = read_frame(recv).await?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::UnexpectedEof, "the Mac ended the session")
         })?;
-        self.in_flight = false;
+
+        if !matches!(reply, Reply::Holding { .. }) {
+            self.in_flight = false;
+        }
+
         Ok(reply)
+    }
+
+    fn io(&mut self) -> io::Result<&mut (SendStream, RecvStream)> {
+        self.io
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the session is over"))
     }
 
     /// Drops the stream without ending it, once the Mac ended it itself.
@@ -404,14 +462,18 @@ impl Drop for Stream {
     }
 }
 
-/// Sends `End` after the reply still owed, reads its reply and closes the stream.
+/// Sends `End`, reads the reply still owed and its own, and closes the
+/// stream. `End` goes out at once, so an action the Mac holds for the user
+/// is dropped rather than run once they go on; an app released before that
+/// reads it after the reply.
 async fn end(mut send: SendStream, mut recv: RecvStream, in_flight: bool) {
     let ending = async {
+        write_frame(&mut send, &Request::End {}).await?;
+
         if in_flight {
-            read_frame::<Reply>(&mut recv).await?;
+            while let Some(Reply::Holding { .. }) = read_frame::<Reply>(&mut recv).await? {}
         }
 
-        write_frame(&mut send, &Request::End {}).await?;
         read_frame::<Reply>(&mut recv).await?;
         send.finish().map_err(io::Error::other)
     };

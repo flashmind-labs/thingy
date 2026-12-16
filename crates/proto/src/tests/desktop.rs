@@ -24,6 +24,7 @@ async fn frames_go_both_ways_and_a_finished_stream_reads_as_none() {
         &mut a,
         &Request::Begin {
             goal: "Reply to Ana".into(),
+            holds: true,
         },
     )
     .await
@@ -34,7 +35,8 @@ async fn frames_go_both_ways_and_a_finished_stream_reads_as_none() {
     assert_eq!(
         read_frame::<Request>(&mut b).await.unwrap(),
         Some(Request::Begin {
-            goal: "Reply to Ana".into()
+            goal: "Reply to Ana".into(),
+            holds: true,
         })
     );
     assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), None);
@@ -425,4 +427,60 @@ async fn a_command_and_how_it_ran_go_both_ways() {
             timeout_secs: 5,
         })
     );
+}
+
+/// `Begin` as apps released before `holds` read it.
+#[derive(Debug, PartialEq, Deserialize)]
+enum OldRequest {
+    Begin { goal: String },
+}
+
+/// `Begin` as servers released before `holds` send it.
+#[derive(Serialize)]
+enum OldBegin {
+    Begin { goal: String },
+}
+
+#[test]
+fn holds_reaches_new_apps_and_old_ones_and_old_servers_hold_nothing() {
+    let new = rmp_serde::to_vec_named(&Request::Begin {
+        goal: "Reply to Ana".into(),
+        holds: true,
+    })
+    .unwrap();
+    assert_eq!(
+        rmp_serde::from_slice::<OldRequest>(&new).unwrap(),
+        OldRequest::Begin {
+            goal: "Reply to Ana".into()
+        }
+    );
+
+    let old = rmp_serde::to_vec_named(&OldBegin::Begin {
+        goal: "Reply to Ana".into(),
+    })
+    .unwrap();
+    assert_eq!(
+        rmp_serde::from_slice::<Request>(&old).unwrap(),
+        Request::Begin {
+            goal: "Reply to Ana".into(),
+            holds: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn holding_goes_through_before_the_reply() {
+    let (mut a, mut b) = tokio::io::duplex(1024);
+    let holding = Reply::Holding { held: Held::Paused };
+    let done = Reply::Done {
+        detail: "Clicked.".into(),
+    };
+
+    write_frame(&mut a, &holding).await.unwrap();
+    write_frame(&mut a, &done).await.unwrap();
+    drop(a);
+
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(holding));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(done));
+    assert!(HOLDING_EVERY < std::time::Duration::from_secs(60));
 }

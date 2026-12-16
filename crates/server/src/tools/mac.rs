@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fmt::Write,
+    future::Future,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -58,6 +59,14 @@ pub(crate) const ALLOWED: &str = "The user allowed Thingy to use their Mac for t
 const ASKS: &str = "The first action in a turn shows the user a card asking to let Thingy use \
      their Mac for this request; once they allow it, the turn's other actions run without \
      asking.";
+
+/// The progress a call reports each time the Mac says it holds the action
+/// for the user, which keeps the turn waiting for them.
+const HOLDING: &str = "Waiting: the user took over their Mac and has not said to go on yet.";
+
+/// A reading call's limit. An action has none: the Mac may hold it for the
+/// user for as long as they need, and each wait for the Mac has its own limit.
+const READ_TIMEOUT_SECS: u64 = 120;
 
 /// What every acting tool's description adds.
 const CAREFUL: &str = "Before you send a message, post, pay, buy, delete anything or enter a \
@@ -415,7 +424,7 @@ impl Tool for MacCall {
     }
 
     fn timeout_secs(&self) -> Option<u64> {
-        Some(120)
+        (!self.kind.acts()).then_some(READ_TIMEOUT_SECS)
     }
 
     fn humanize(&self, args: &Value) -> String {
@@ -458,19 +467,42 @@ impl Tool for MacCall {
             ));
         }
 
-        Ok(match self.kind {
-            MacTool::Look => look(mac, id).await,
-            MacTool::Screenshot => screenshot(mac, id, text(&ctx.args, "looking_for")).await,
-            _ if self.kind.in_chrome() => chrome(mac, id, &request).await,
-            _ => match mac.session.ask(&request).await {
-                Ok(Reply::Done { detail }) if detail.trim().is_empty() => {
-                    ToolResult::success(id, "Done.")
-                }
-                Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
-                Ok(reply) => other(mac, id, reply),
-                Err(e) => failed(id, e),
-            },
-        })
+        let work = async {
+            match self.kind {
+                MacTool::Look => look(mac, id).await,
+                MacTool::Screenshot => screenshot(mac, id, text(&ctx.args, "looking_for")).await,
+                _ if self.kind.in_chrome() => chrome(mac, id, &request).await,
+                _ => match mac.session.ask(&request).await {
+                    Ok(Reply::Done { detail }) if detail.trim().is_empty() => {
+                        ToolResult::success(id, "Done.")
+                    }
+                    Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
+                    Ok(reply) => other(mac, id, reply),
+                    Err(e) => failed(id, e),
+                },
+            }
+        };
+
+        Ok(telling_holdings(&mac.session, &ctx, work).await)
+    }
+}
+
+/// Runs `work`, reporting progress each time the Mac says it holds the
+/// action for the user, so the turn knows the call still waits.
+async fn telling_holdings<T>(
+    session: &MacSession,
+    ctx: &ToolContext<'_>,
+    work: impl Future<Output = T>,
+) -> T {
+    let mut holdings = session.holdings();
+    holdings.mark_unchanged();
+    tokio::pin!(work);
+
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            Ok(()) = holdings.changed() => ctx.progress(HOLDING),
+        }
     }
 }
 

@@ -233,7 +233,8 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
         sessions,
         vec![vec![
             Request::Begin {
-                goal: "add milk to my shopping note".to_owned()
+                goal: "add milk to my shopping note".to_owned(),
+                holds: true,
             },
             Request::Tree { max_elements: 300 },
             Request::Windows {},
@@ -364,6 +365,220 @@ async fn stop_on_the_mac_ends_the_turns_use_of_it() {
         .expect("the fake Mac ran");
     assert_eq!(sessions.len(), 1, "{sessions:?}");
     assert!(matches!(sessions[0].last(), Some(Request::Click { .. })));
+}
+
+/// A fake Mac that holds each click for the user for `held`, saying so with `Holding` every
+/// `every` when given, then does it. The rest it does at once.
+fn holding_mac(
+    connection: Connection,
+    held: Duration,
+    every: Option<Duration>,
+) -> tokio::task::JoinHandle<Vec<Request>> {
+    tokio::spawn(async move {
+        let mut requests = Vec::new();
+        let Ok((mut send, mut recv)) = connection.accept_bi().await else {
+            return requests;
+        };
+
+        while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+            if matches!(request, Request::Click { .. }) {
+                let until = tokio::time::Instant::now() + held;
+
+                while tokio::time::Instant::now() < until {
+                    tokio::time::sleep(every.unwrap_or(held)).await;
+
+                    if every.is_some() {
+                        let holding = Reply::Holding {
+                            held: crate::protocol::desktop::Held::Paused,
+                        };
+                        let _ = write_frame(&mut send, &holding).await;
+                    }
+                }
+            }
+
+            let ends = matches!(request, Request::End {});
+            let reply = willing(&request);
+            requests.push(request);
+
+            if write_frame(&mut send, &reply).await.is_err() || ends {
+                break;
+            }
+        }
+
+        let _ = send.finish();
+        requests
+    })
+}
+
+/// A turn's Mac tools where each reply may take `wait`, allowed to act.
+fn turn_waiting(connection: Connection, wait: Duration) -> (Arc<Mac>, ToolRegistry) {
+    let mac = Arc::new(Mac {
+        session: MacSession::new(connection, "add milk to my shopping note".to_owned())
+            .with_reply_wait(wait),
+        approved: None,
+        describer: None,
+        free: HashSet::new(),
+        told_chrome_setting: Default::default(),
+    });
+    mac.session.allow();
+    let mut registry = ToolRegistry::new();
+    mac::register(&mut registry, &mac, true);
+    (mac, registry)
+}
+
+/// Runs `name` with `cancel`, with the progress lines it reported.
+async fn run_telling(
+    registry: &ToolRegistry,
+    name: &str,
+    args: Value,
+    cancel: &CancellationToken,
+) -> (ToolResult, Vec<String>) {
+    let call = ToolCall {
+        id: format!("{name}-1"),
+        name: name.to_owned(),
+        arguments: args,
+    };
+    let (progress, mut lines) = mpsc::unbounded_channel();
+    let result = registry
+        .execute_with_progress(&call, None, cancel, progress)
+        .await;
+    let mut told = Vec::new();
+
+    while let Ok(line) = lines.try_recv() {
+        told.push(line);
+    }
+
+    (result, told)
+}
+
+#[tokio::test]
+async fn a_click_held_for_the_user_waits_past_the_reply_wait_and_tells_the_turn() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    // Held many times as long as a reply may take, saying so all along.
+    let fake = holding_mac(
+        mac_connection.clone(),
+        Duration::from_millis(1500),
+        Some(Duration::from_millis(50)),
+    );
+    let (mac, registry) = turn_waiting(connection, Duration::from_millis(250));
+    // Only the Mac's waits limit an action, never the call as a whole.
+    let limit = |name: &str| registry.get(name).expect(name).timeout_secs();
+    assert_eq!(limit("mac_click"), None);
+    assert_eq!(limit("chrome_type"), None);
+    assert_eq!(limit("mac_look"), Some(120));
+
+    let (clicked, told) = within(
+        "the held click",
+        run_telling(
+            &registry,
+            "mac_click",
+            json!({ "element": 0 }),
+            &CancellationToken::new(),
+        ),
+    )
+    .await;
+    assert!(clicked.is_success(), "{}", clicked.output());
+    assert!(
+        !told.is_empty(),
+        "the turn heard nothing while the click was held"
+    );
+    assert!(
+        told.iter().all(|line| line.contains("took over")),
+        "{told:?}"
+    );
+
+    mac.session.end().await;
+    let requests = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert!(
+        matches!(requests.first(), Some(Request::Begin { holds: true, .. })),
+        "{requests:?}"
+    );
+    assert_eq!(requests.last(), Some(&Request::End {}));
+}
+
+#[tokio::test]
+async fn a_mac_that_never_says_it_holds_times_out_as_before() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    // An app released before `Holding`: silent while it holds the click.
+    let fake = holding_mac(mac_connection.clone(), Duration::from_millis(1500), None);
+    let (mac, registry) = turn_waiting(connection, Duration::from_millis(250));
+
+    let (clicked, told) = within(
+        "the click",
+        run_telling(
+            &registry,
+            "mac_click",
+            json!({ "element": 0 }),
+            &CancellationToken::new(),
+        ),
+    )
+    .await;
+    assert!(!clicked.is_success());
+    assert!(
+        clicked.output().contains("did not answer in time"),
+        "{}",
+        clicked.output()
+    );
+    assert!(told.is_empty(), "{told:?}");
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let _ = within("the fake Mac", fake).await;
+}
+
+#[tokio::test]
+async fn stopping_the_turn_while_a_click_is_held_ends_the_session() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = holding_mac(
+        mac_connection.clone(),
+        Duration::from_millis(1500),
+        Some(Duration::from_millis(50)),
+    );
+    let (mac, registry) = turn_waiting(connection, Duration::from_millis(250));
+    let cancel = CancellationToken::new();
+    let stopping = {
+        let cancel = cancel.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            cancel.cancel();
+        }
+    };
+
+    let ((clicked, _), ()) = within("the stopped click", async {
+        tokio::join!(
+            run_telling(&registry, "mac_click", json!({ "element": 0 }), &cancel),
+            stopping
+        )
+    })
+    .await;
+    assert!(!clicked.is_success());
+    assert!(
+        clicked.output().contains("cancelled"),
+        "{}",
+        clicked.output()
+    );
+
+    // The dropped request ended the session: the Mac got End.
+    drop(registry);
+    drop(mac);
+    let requests = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(requests.last(), Some(&Request::End {}), "{requests:?}");
 }
 
 #[tokio::test]

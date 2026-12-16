@@ -228,6 +228,7 @@ async fn begin_shows_a_click_points_and_end_hides() {
     let begun = session
         .ask(Request::Begin {
             goal: "Book a table".into(),
+            holds: false,
         })
         .await;
     assert!(matches!(begun, Reply::Done { .. }), "{begun:?}");
@@ -272,6 +273,7 @@ async fn a_stream_that_ends_without_end_hides_the_overlay() {
     session
         .ask(Request::Begin {
             goal: "Tidy the desktop".into(),
+            holds: false,
         })
         .await;
 
@@ -293,6 +295,7 @@ async fn stop_answers_the_next_request_and_ends_the_stream() {
     session
         .ask(Request::Begin {
             goal: "Send the report".into(),
+            holds: false,
         })
         .await;
 
@@ -322,7 +325,8 @@ async fn a_stop_before_a_task_begins_is_not_for_it() {
     assert!(matches!(
         session
             .ask(Request::Begin {
-                goal: "Next task".into()
+                goal: "Next task".into(),
+                holds: false,
             })
             .await,
         Reply::Done { .. }
@@ -372,6 +376,7 @@ async fn keys_that_close_more_than_a_tab_need_the_users_words() {
     session
         .ask(Request::Begin {
             goal: "Close it. Okay.".into(),
+            holds: false,
         })
         .await;
 
@@ -412,6 +417,7 @@ async fn keys_that_close_more_than_a_tab_need_the_users_words() {
     session
         .ask(Request::Begin {
             goal: "Quit Chrome".into(),
+            holds: false,
         })
         .await;
     let quit = session.ask(key("cmd+q")).await;
@@ -434,8 +440,16 @@ async fn sessions_run_side_by_side() {
     let link = Link::open(clicker(overlay.clone())).await;
     let mut one = link.session().await;
     let mut two = link.session().await;
-    one.ask(Request::Begin { goal: "One".into() }).await;
-    two.ask(Request::Begin { goal: "Two".into() }).await;
+    one.ask(Request::Begin {
+        goal: "One".into(),
+        holds: false,
+    })
+    .await;
+    two.ask(Request::Begin {
+        goal: "Two".into(),
+        holds: false,
+    })
+    .await;
     one.ask(Request::End {}).await;
     assert!(matches!(
         two.ask(Request::Windows {}).await,
@@ -490,6 +504,7 @@ async fn a_paused_task_reads_but_acts_only_once_told_to_go_on() {
     session
         .ask(Request::Begin {
             goal: "open mail".into(),
+            holds: false,
         })
         .await;
 
@@ -556,6 +571,7 @@ async fn stop_ends_a_paused_task() {
     session
         .ask(Request::Begin {
             goal: "open mail".into(),
+            holds: false,
         })
         .await;
     desktop.pause();
@@ -568,4 +584,121 @@ async fn stop_ends_a_paused_task() {
     let reply = read_frame::<Reply>(&mut session.recv).await.unwrap();
     assert_eq!(reply, Some(Reply::Stopped {}));
     assert_eq!(*desktop.held().borrow(), None);
+}
+
+fn clicker_holding(overlay: Arc<Recorded>) -> Arc<Desktop> {
+    Desktop::holding_every(
+        overlay,
+        fastmail_only(),
+        || Box::new(Clicker),
+        std::time::Duration::from_millis(50),
+    )
+}
+
+fn click() -> Request {
+    Request::Click {
+        target: Target::Point { x: 1.0, y: 2.0 },
+        button: MouseButton::Left,
+        count: 1,
+    }
+}
+
+/// Begins a session for a server that reads `Holding`, pauses, and sends a click.
+async fn paused_click(desktop: &Desktop, link: &Link) -> Session {
+    let mut session = link.session().await;
+    session
+        .ask(Request::Begin {
+            goal: "open mail".into(),
+            holds: true,
+        })
+        .await;
+    desktop.pause();
+    write_frame(&mut session.send, &click()).await.unwrap();
+    session
+}
+
+fn pointed(overlay: &Recorded) -> bool {
+    overlay
+        .seen()
+        .iter()
+        .any(|seen| matches!(seen, Seen::Point(_)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_action_says_so_for_as_long_as_it_waits_then_runs() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker_holding(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = paused_click(&desktop, &link).await;
+
+    for _ in 0..3 {
+        let reply = read_frame::<Reply>(&mut session.recv).await.unwrap();
+        assert_eq!(reply, Some(Reply::Holding { held: Held::Paused }));
+    }
+    assert!(!pointed(&overlay), "the click ran while paused");
+
+    assert!(desktop.go_on());
+    let reply = loop {
+        match read_frame::<Reply>(&mut session.recv).await.unwrap() {
+            Some(Reply::Holding { .. }) => continue,
+            other => break other,
+        }
+    };
+    assert!(matches!(reply, Some(Reply::Done { .. })), "{reply:?}");
+    assert!(pointed(&overlay));
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_while_an_action_is_held_drops_the_action() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker_holding(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = paused_click(&desktop, &link).await;
+    let first = read_frame::<Reply>(&mut session.recv).await.unwrap();
+    assert!(matches!(first, Some(Reply::Holding { .. })), "{first:?}");
+
+    // The server's turn was stopped: it ends the session without waiting.
+    write_frame(&mut session.send, &Request::End {})
+        .await
+        .unwrap();
+    let dropped = loop {
+        match read_frame::<Reply>(&mut session.recv).await.unwrap() {
+            Some(Reply::Holding { .. }) => continue,
+            other => break other,
+        }
+    };
+    assert!(matches!(dropped, Some(Reply::Failed { .. })), "{dropped:?}");
+    let ended = read_frame::<Reply>(&mut session.recv).await.unwrap();
+    assert!(matches!(ended, Some(Reply::Done { .. })), "{ended:?}");
+
+    // Going on later runs nothing.
+    assert!(desktop.go_on());
+    session.finish().await;
+    assert!(!pointed(&overlay), "the dropped click ran");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_that_ends_while_an_action_is_held_ends_the_session() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker_holding(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = paused_click(&desktop, &link).await;
+    let first = read_frame::<Reply>(&mut session.recv).await.unwrap();
+    assert!(matches!(first, Some(Reply::Holding { .. })), "{first:?}");
+
+    session.send.finish().unwrap();
+    while let Some(reply) = read_frame::<Reply>(&mut session.recv).await.unwrap() {
+        assert!(matches!(reply, Reply::Holding { .. }), "{reply:?}");
+    }
+
+    assert!(desktop.go_on());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!pointed(&overlay), "the click ran after the session ended");
+    assert!(
+        overlay
+            .seen()
+            .iter()
+            .any(|seen| matches!(seen, Seen::End(_)))
+    );
 }

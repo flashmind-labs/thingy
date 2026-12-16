@@ -8,9 +8,11 @@
 //! by its index. An app that keeps its trees as tables says so with
 //! `Tree::table`: then a click may name an element of any recent table with
 //! `Target::Ref`, and `Act` runs an action and waits for the screen to change.
+//! An action waits while the user has taken over the mouse or keyboard; a
+//! server that says `Begin::holds` gets `Reply::Holding` frames meanwhile.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fmt, io, path::PathBuf, str::FromStr};
+use std::{fmt, io, path::PathBuf, str::FromStr, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// The ALPN of the desktop link, which the app dials and the server serves.
@@ -124,6 +126,11 @@ pub enum Request {
     /// offers Stop until `End`.
     Begin {
         goal: String,
+        /// The server reads `Reply::Holding` before a reply, so the app may
+        /// send it while an action waits for the user. False from servers
+        /// released before it, which get no such frame.
+        #[serde(default)]
+        holds: bool,
     },
     /// The assistant is done with the Mac for now.
     End {},
@@ -551,7 +558,17 @@ pub enum Reply {
     Acted(Acted),
     /// A command ran, for `RunCommand`.
     Ran(CommandRun),
+    /// Not an answer: the request waits for the user, for `held`, and its
+    /// reply follows. Sent every `HOLDING_EVERY` while it waits, and only in
+    /// a session whose `Begin` set `holds`. A server that gets one waits on.
+    Holding {
+        held: Held,
+    },
 }
+
+/// How often the app says it still holds an action for the user: well
+/// within the time a server waits for a reply.
+pub const HOLDING_EVERY: Duration = Duration::from_secs(15);
 
 /// The longest a `RunCommand` may run.
 pub const COMMAND_TIMEOUT_MAX_SECS: u64 = 15 * 60;
