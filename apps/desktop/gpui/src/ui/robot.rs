@@ -148,7 +148,7 @@ fn figure(mood: Mood, size: f32, beat: usize, level: f32) -> impl IntoElement {
     let body = div()
         .relative()
         .size_full()
-        .child(img(BODY_IMAGE.clone()).absolute().size_full())
+        .child(img(BODY_IMAGE.clone()).size(px(size)).flex_none())
         .children(screen(mood, k, beat, level));
     let body = match mood {
         Mood::Idle if beat > 0 && beat.is_multiple_of(3) => body

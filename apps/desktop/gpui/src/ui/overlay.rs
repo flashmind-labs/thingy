@@ -9,7 +9,7 @@ use super::{
 use crate::theme::Tokens;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, ElementId, FontWeight, Hsla,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, SharedString,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, Role, SharedString,
     Styled, Window, anchored, deferred, div, prelude::*, px, rgb,
 };
 use std::time::Duration;
@@ -123,6 +123,8 @@ impl RenderOnce for Menu {
             let item = |label: SharedString, color: Hsla| {
                 div()
                     .id(at)
+                    .role(Role::MenuItem)
+                    .aria_label(label.clone())
                     .flex()
                     .justify_between()
                     .gap(px(12.))

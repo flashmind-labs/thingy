@@ -10,8 +10,8 @@ use super::{
 use crate::theme::Tokens;
 use gpui_kit::{
     Animation, AnimationExt, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
-    ParentElement, RenderOnce, SharedString, Styled, Transformation, Window, div, percentage,
-    prelude::*, px,
+    ParentElement, RenderOnce, Role, SharedString, Styled, Toggled, Transformation, Window, div,
+    percentage, prelude::*, px,
 };
 use std::time::Duration;
 
@@ -152,6 +152,8 @@ impl RenderOnce for Button {
 
         let button = div()
             .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.label.clone())
             .flex()
             .flex_none()
             .items_center()
@@ -202,7 +204,8 @@ type OnToggle = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct Switch {
-    id: ElementId,
+    /// What it turns on, for screen readers; it also names the switch.
+    label: SharedString,
     on: bool,
     on_toggle: Option<OnToggle>,
 }
@@ -215,9 +218,9 @@ struct Seen {
 }
 
 impl Switch {
-    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
+    pub fn new(label: impl Into<SharedString>, on: bool) -> Self {
         Self {
-            id: id.into(),
+            label: label.into(),
             on,
             on_toggle: None,
         }
@@ -233,7 +236,10 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::global(cx).clone();
         let on = self.on;
-        let seen = window.use_keyed_state(self.id.clone(), cx, |_, _| Seen { on, flips: 0 });
+        let seen = window.use_keyed_state(ElementId::Name(self.label.clone()), cx, |_, _| Seen {
+            on,
+            flips: 0,
+        });
         let flips = seen.update(cx, |seen, _| {
             if seen.on != on {
                 seen.on = on;
@@ -264,7 +270,10 @@ impl RenderOnce for Switch {
         };
 
         div()
-            .id(self.id)
+            .id(ElementId::Name(self.label.clone()))
+            .role(Role::Switch)
+            .aria_label(self.label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .relative()
             .flex_none()
             .w(px(30.))

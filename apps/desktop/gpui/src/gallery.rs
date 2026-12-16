@@ -288,7 +288,7 @@ impl Gallery {
                             .text_size(Text::Small.size())
                             .text_color(t.fg)
                             .child(spinner(12., cx))
-                            .child("Reading your mail"),
+                            .child("Reading mail"),
                     ),
             )
     }

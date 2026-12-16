@@ -4,8 +4,8 @@
 use super::icons::{Icon, icon};
 use crate::theme::{Detail, LabelCase, Tokens};
 use gpui_kit::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, prelude::*, px, relative,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 
 /// A section's title in the skin's label style (`.cc-grp h3`, `.dsec`):
@@ -105,6 +105,8 @@ impl RenderOnce for SideRow {
         let shortcut = self.shortcut.filter(|_| t.detail == Detail::Full);
         let row = div()
             .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.label.clone())
             .flex()
             .items_center()
             .gap(px(8.))

@@ -103,24 +103,25 @@ impl RenderOnce for TextField {
         };
 
         let body = match &self.editing {
+            // 34px with the hairline, `0 10px`.
             Editing::Line(state) => div()
-                .flex()
-                .items_center()
-                .min_h(px(34.))
                 .px(px(10.))
                 .child(
                     Input::new(state)
                         .appearance(false)
+                        .h(px(32.))
+                        .px_0()
+                        .py_0()
                         .font_family(font)
                         .text_size(size),
                 )
                 .into_any_element(),
+            // `6px 10px`: the editor pads itself 8px 10px, so it gives back 2.
             Editing::Lines(state) => div()
-                .py(px(6.))
-                .px(px(10.))
                 .child(
                     Textarea::new(state)
                         .appearance(false)
+                        .my(px(-2.))
                         .font_family(font)
                         .text_size(size)
                         .line_height(px(20.)),
