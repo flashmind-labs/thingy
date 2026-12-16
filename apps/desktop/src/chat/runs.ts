@@ -65,7 +65,8 @@ export function finish(id: string | null, turn: Turn) {
 
   if (q) {
     const data = turnState(turn);
-    q.held ||= !!(data.stopped || data.failed || (data.status && !["completed", "waiting"].includes(data.status)));
+    // Stopping by hand sends the next queued prompt at once; a reply that failed holds it.
+    q.held ||= !data.stopped && !!(data.failed || (data.status && !["completed", "waiting"].includes(data.status)));
 
     // An approval still waiting keeps the queue until it is answered.
     if (!q.held && !live.get(id)?.approval && id === S.session && S.view === "chat") setTimeout(() => sendQueued(id));
