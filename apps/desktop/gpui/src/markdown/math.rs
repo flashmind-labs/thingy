@@ -21,15 +21,13 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
-/// `.dbody math` is 1.1em of the 14px text, and a display formula 1.3em.
-const INLINE_EM: f32 = 15.4;
-const DISPLAY_EM: f32 = 18.2;
+/// `.dbody math` is 1.1em of the 14px text, and a display formula 1.3em,
+/// each times the 1.21 KaTeX draws its fonts at, as their glyphs are
+/// smaller than WebKit's math font at the same size.
+const INLINE_EM: f32 = 14. * 1.1 * 1.21;
+const DISPLAY_EM: f32 = 14. * 1.3 * 1.21;
 /// `math[display="block"]`'s margin and padding, above and below.
 const DISPLAY_SPACE: f32 = 16. + 2.;
-/// How much larger than shown the SVG says it is. GPUI rasterizes an SVG
-/// image once at the size it declares, so this keeps it sharp on a 2x
-/// screen and when zoomed.
-const OVERSAMPLE: f32 = 3.;
 
 /// Adds inline and display math to `extensions`.
 pub(super) fn extensions(extensions: MarkdownExtensions) -> MarkdownExtensions {
@@ -70,18 +68,24 @@ impl Formula {
         }
     }
 
-    /// The formula drawn in `color`, or `None` when RaTeX could not read it.
-    pub(super) fn image(&self, color: Hsla) -> Option<Typeset> {
+    /// The formula drawn in `color` for a window at `scale` device pixels
+    /// to a point, or `None` when RaTeX could not read it.
+    pub(super) fn image(&self, color: Hsla, scale: f32) -> Option<Typeset> {
         let list = self.list.as_ref()?;
         let rgba = hex(color);
-        let key = (self.latex.clone(), self.display, rgba.clone());
+        let key = (
+            self.latex.clone(),
+            self.display,
+            rgba.clone(),
+            scale.to_bits(),
+        );
         let mut cache = CACHE.lock().ok()?;
 
         if let Some(typeset) = cache.get(&key) {
             return Some(typeset.clone());
         }
 
-        let typeset = typeset(list, self.em(), &rgba);
+        let typeset = typeset(list, self.em(), &rgba, scale);
         cache.insert(key, typeset.clone());
         Some(typeset)
     }
@@ -97,13 +101,17 @@ pub(super) struct Typeset {
     pub baseline: Pixels,
 }
 
-/// A formula's LaTeX, whether it is a display formula, and its color.
-type Key = (String, bool, String);
+/// A formula's LaTeX, whether it is a display formula, its color and the
+/// window's scale.
+type Key = (String, bool, String, u32);
 
 /// Formulas already drawn.
 static CACHE: LazyLock<Mutex<HashMap<Key, Typeset>>> = LazyLock::new(Mutex::default);
 
-fn typeset(list: &DisplayList, em: f32, color: &str) -> Typeset {
+/// GPUI rasterizes an SVG image once, at the size it declares, and scaling
+/// that down loses the thin strokes of `=` and brackets, so the SVG
+/// declares its size in the window's device pixels.
+fn typeset(list: &DisplayList, em: f32, color: &str, scale: f32) -> Typeset {
     let options = SvgOptions {
         font_size: f64::from(em),
         padding: 0.,
@@ -115,13 +123,12 @@ fn typeset(list: &DisplayList, em: f32, color: &str) -> Typeset {
         list.width as f32 * em,
         (list.height + list.depth) as f32 * em,
     );
-    // RaTeX sizes the SVG in points; declare it in oversampled pixels, and
-    // paint what it draws in black in the text's color.
+    // RaTeX sizes the SVG in points; declare it in device pixels, and paint what it draws in black in the text's color.
     let body = svg.find('>').map_or("", |end| &svg[end + 1..]);
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{}" height="{}">{}"#,
-        width * OVERSAMPLE,
-        height * OVERSAMPLE,
+        width * scale,
+        height * scale,
         body.replace("rgba(0,0,0,1)", color),
     );
 
@@ -162,13 +169,13 @@ impl MarkdownPlugin for InlineMath {
         &self,
         node: &MarkdownNode,
         _: &InlineRenderContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
         let formula = node.data::<Formula>()?;
         let tokens = Tokens::global(cx);
 
-        let Some(typeset) = formula.image(tokens.fg) else {
+        let Some(typeset) = formula.image(tokens.fg, window.scale_factor()) else {
             return Some(InlineElement::new(style::code_span(node.as_text(), tokens)));
         };
         let element = img(typeset.image)
@@ -205,7 +212,7 @@ impl MarkdownPlugin for DisplayMath {
         )
     }
 
-    fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tokens = Tokens::global(cx);
         let formula = node.data::<Formula>();
         let row = div()
@@ -214,7 +221,7 @@ impl MarkdownPlugin for DisplayMath {
             .justify_center()
             .py(px(DISPLAY_SPACE - style::GAP));
 
-        match formula.and_then(|formula| formula.image(tokens.fg)) {
+        match formula.and_then(|formula| formula.image(tokens.fg, window.scale_factor())) {
             Some(typeset) => row.child(
                 img(typeset.image)
                     .w(typeset.width)

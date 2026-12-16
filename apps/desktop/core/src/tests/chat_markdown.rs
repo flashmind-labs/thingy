@@ -289,3 +289,20 @@ fn native_prompt_keeps_its_line_breaks() {
     let products = "```product\n{}\n```\n\n```product\n{}\n```";
     assert_eq!(native_prompt(products), products);
 }
+
+#[test]
+fn native_reply_leaves_out_html() {
+    assert_eq!(
+        native_reply("**hi** <script>alert(1)</script> [x](y)"),
+        "**hi**  [x](y)"
+    );
+    assert_eq!(
+        native_reply("x \u{E000}0\u{E000} <button data-copy=\"https://x.example\">y</button>"),
+        "x 0 y"
+    );
+    assert_eq!(
+        native_reply("<div>\n<script>\nbad()\n</script>\n</div>\n\nok"),
+        "\nok"
+    );
+    assert_eq!(native_reply("`<b>` and a < b"), "`<b>` and a < b");
+}

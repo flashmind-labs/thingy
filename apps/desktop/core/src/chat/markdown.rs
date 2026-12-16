@@ -504,11 +504,11 @@ fn code_span_end(text: &str, ticks: usize) -> Option<usize> {
 
 /// A reply's Markdown rewritten for a renderer that parses it itself, so it
 /// reads the reply as [`to_html`] does: `\(x\)` and `\[x\]` as math, prices
-/// as text, a formula alone on a line as display math, ```product blocks in
+/// as text, a formula alone on a line as display math, raw HTML left out, ```product blocks in
 /// a row as one block of several products, and inline code that is one
 /// address as a link around that code.
 pub fn native_reply(markdown: &str) -> String {
-    let source = display_math_lines(&dollar_delimiters(markdown));
+    let source = display_math_lines(&dollar_delimiters(&drop_html(markdown)));
     link_code_addresses(&join_product_rows(&source))
 }
 
@@ -516,8 +516,65 @@ pub fn native_reply(markdown: &str) -> String {
 /// line breaks, as [`prompt_html`] does. Its fences all stay code, so
 /// product blocks stay apart.
 pub fn native_prompt(markdown: &str) -> String {
-    let source = display_math_lines(&dollar_delimiters(markdown));
+    let source = display_math_lines(&dollar_delimiters(&drop_html(markdown)));
     hard_breaks(&link_code_addresses(&source))
+}
+
+/// Leaves out raw HTML, which the HTML cleaner would mostly drop: every tag
+/// and comment, with what a `<script>` or `<style>` holds.
+fn drop_html(markdown: &str) -> String {
+    let markdown = markdown.replace(ROW_MARK, "");
+
+    if !markdown.contains('<') {
+        return markdown;
+    }
+
+    let mut drop: Vec<Range<usize>> = Vec::new();
+    // Where an inline `<script>` or `<style>` opened, and its closing tag.
+    let mut open: Option<(usize, &str)> = None;
+
+    for (event, range) in Parser::new_ext(&markdown, parse_options()).into_offset_iter() {
+        let tag = match &event {
+            Event::Html(html) | Event::InlineHtml(html) => html.trim().to_ascii_lowercase(),
+            _ => continue,
+        };
+
+        if let Some((start, close)) = open {
+            if tag.starts_with(close) {
+                drop.push(start..range.end);
+                open = None;
+            }
+            continue;
+        }
+
+        let raw = ["script", "style"].into_iter().find(|name| {
+            tag.starts_with(&format!("<{name}")) && !tag.contains(&format!("</{name}"))
+        });
+
+        match raw {
+            Some("script") => open = Some((range.start, "</script")),
+            Some(_) => open = Some((range.start, "</style")),
+            None => drop.push(range),
+        }
+    }
+
+    if let Some((start, _)) = open {
+        drop.push(start..markdown.len());
+    }
+
+    let mut out = String::with_capacity(markdown.len());
+    let mut last = 0;
+
+    for range in drop {
+        if range.start < last {
+            continue;
+        }
+        out.push_str(&markdown[last..range.start]);
+        last = range.end;
+    }
+
+    out.push_str(&markdown[last..]);
+    out
 }
 
 fn parse_options() -> Options {

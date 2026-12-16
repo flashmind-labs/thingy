@@ -15,13 +15,13 @@ fn fence<'a>(lang: &'a str, code: &'a str, closed: bool) -> Fence<'a> {
 fn a_formula_typesets_in_the_text_color() {
     let red = Into::<Hsla>::into(rgb(0xff0000));
     let inline = Formula::new(r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", false)
-        .image(red)
+        .image(red, 2.)
         .expect("typesets");
     assert!(inline.width > inline.height);
     assert!(inline.baseline > gpui_kit::px(0.) && inline.baseline < inline.height);
 
     let display = Formula::new(r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", true)
-        .image(red)
+        .image(red, 2.)
         .expect("typesets");
     assert!(display.height > inline.height);
 
@@ -34,7 +34,7 @@ fn a_formula_typesets_in_the_text_color() {
 fn a_formula_that_does_not_parse_has_no_image() {
     assert!(
         Formula::new(r"\frac{1", false)
-            .image(rgb(0).into())
+            .image(rgb(0).into(), 1.)
             .is_none()
     );
 }

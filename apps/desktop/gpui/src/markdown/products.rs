@@ -121,18 +121,15 @@ fn card(card: &Card, key: usize, tokens: &Tokens) -> AnyElement {
 
     let url = SharedString::from(product.url.clone());
     let copied = url.clone();
-    let picture =
-        div()
-            .h(px(116.))
-            .bg(tokens.elev)
-            .when_some(product.image.clone(), |this, image| {
-                this.child(
-                    img(SharedString::from(image))
-                        .size_full()
-                        .bg(gpui_kit::white())
-                        .object_fit(ObjectFit::Contain),
-                )
-            });
+    // A product with no picture shows none (`.dprod-img` is left out).
+    let picture = product.image.clone().map(|image| {
+        div().h(px(116.)).bg(tokens.elev).child(
+            img(SharedString::from(image))
+                .size_full()
+                .bg(gpui_kit::white())
+                .object_fit(ObjectFit::Contain),
+        )
+    });
     let price = match &product.price {
         Some(price) => div()
             .flex()
@@ -178,6 +175,7 @@ fn card(card: &Card, key: usize, tokens: &Tokens) -> AnyElement {
                 .font_weight(FontWeight::MEDIUM)
                 .min_h(px(36.))
                 .line_clamp(2)
+                .text_ellipsis()
                 .child(product.title.clone()),
         )
         .child(price)
@@ -215,7 +213,7 @@ fn card(card: &Card, key: usize, tokens: &Tokens) -> AnyElement {
         .cursor_pointer()
         .hover(move |style| style.border_color(border_hi))
         .on_click(move |_, _, cx| cx.open_url(&url))
-        .child(picture)
+        .children(picture)
         .child(info)
         .child(copy)
         .into_any_element()

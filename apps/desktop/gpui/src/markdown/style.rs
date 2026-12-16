@@ -44,9 +44,12 @@ pub(super) fn reply(tokens: &Tokens) -> TextViewStyle {
         .font_family(tokens.mono.clone())
         .text_size(px(CODE_SIZE))
         .line_height(px(PRE_LINE));
+    // As wide as its columns, not the reply (`display: block` in the CSS).
     let table = StyleRefinement::default()
         .text_size(px(13.))
-        .rounded(px(0.));
+        .rounded(px(0.))
+        .w_auto()
+        .bg(gpui_kit::transparent_black());
     let table_head = StyleRefinement::default()
         .bg(tokens.surface)
         .text_color(tokens.muted)
