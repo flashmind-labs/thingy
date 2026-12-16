@@ -7,7 +7,7 @@
 //! them, so the two can run side by side while this one is built.
 
 use gpui_kit::{App, Global};
-use std::{future::Future, path::Path, sync::Arc};
+use std::{future::Future, path::Path, sync::Arc, time::Duration};
 use thingy_desktop_core::{
     identity,
     link::{self, LOCAL_SERVER},
@@ -25,6 +25,10 @@ const LOCAL_DEFAULT: Option<&str> = if cfg!(debug_assertions) {
 } else {
     None
 };
+
+/// How long a call may take before the view says it failed. The Tauri app
+/// gives a call 45 seconds and reaching the server 15.
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Why there is no chat list to show.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,15 +83,17 @@ impl Link {
         F: Future<Output = anyhow::Result<T>> + Send + 'static,
         T: Send + 'static,
     {
-        let task = self
-            .client
-            .clone()
-            .map(|client| self.runtime.spawn(work(client)));
+        let task = self.client.clone().map(|client| {
+            let work = work(client);
+            self.runtime
+                .spawn(async move { tokio::time::timeout(CALL_TIMEOUT, work).await })
+        });
 
         async move {
             match task?.await {
-                Ok(Ok(done)) => Ok(done),
-                Ok(Err(e)) => Err(Unavailable::Failed(format!("{e:#}"))),
+                Ok(Ok(Ok(done))) => Ok(done),
+                Ok(Ok(Err(e))) => Err(Unavailable::Failed(format!("{e:#}"))),
+                Ok(Err(_)) => Err(Unavailable::Failed("The server did not answer".to_owned())),
                 Err(e) => Err(Unavailable::Failed(e.to_string())),
             }
         }

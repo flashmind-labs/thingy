@@ -159,9 +159,8 @@ impl Center {
                     .justify_center()
                     .size(px(32.))
                     .rounded(px(4.))
-                    .text_color(t.muted)
-                    .hover(|s| s.bg(t.elev).text_color(t.fg))
-                    .child(icon(Icon::Sidebar, 16.)),
+                    .hover(|s| s.bg(t.elev))
+                    .child(icon(Icon::Sidebar, 16., t.muted)),
             )
     }
 

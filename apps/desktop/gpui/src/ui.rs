@@ -8,7 +8,7 @@ use crate::{
     theme::{LabelCase, Tokens},
 };
 use gpui_kit::{
-    App, ClickEvent, ElementId, FontWeight, Image, ImageFormat, IntoElement, ParentElement,
+    App, ClickEvent, ElementId, FontWeight, Hsla, Image, ImageFormat, IntoElement, ParentElement,
     RenderOnce, SharedString, Styled, Svg, Window, div, img, prelude::*, px, relative, svg,
 };
 use std::sync::{Arc, LazyLock};
@@ -68,9 +68,14 @@ impl Icon {
     }
 }
 
-/// An icon `size` pixels square, drawn in the text color it is given.
-pub fn icon(icon: Icon, size: f32) -> Svg {
-    svg().path(icon.path()).size(px(size)).flex_none()
+/// An icon `size` pixels square in `color`. GPUI paints an SVG in its own
+/// text color only, never one inherited from its parent.
+pub fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(icon.path())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
 }
 
 /// Thingy's face at rest, the coral pager of `src/ui/avatar.tsx`.
@@ -189,6 +194,11 @@ impl RenderOnce for SideRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::global(cx);
         let (fg, hover) = (t.fg, t.hover);
+        // `.cc-si svg` stays `--muted`; the chip's follows its text.
+        let glyph_color = match self.look {
+            RowLook::Chip => t.fg,
+            RowLook::Plain | RowLook::Field => t.muted,
+        };
         let shortcut = self
             .shortcut
             .filter(|_| t.detail == crate::theme::Detail::Full);
@@ -227,7 +237,9 @@ impl RenderOnce for SideRow {
         };
 
         row.active(|s| s.opacity(0.9))
-            .when_some(self.icon, |row, glyph| row.child(icon(glyph, 16.)))
+            .when_some(self.icon, |row, glyph| {
+                row.child(icon(glyph, 16., glyph_color))
+            })
             .child(
                 div()
                     .flex_1()
