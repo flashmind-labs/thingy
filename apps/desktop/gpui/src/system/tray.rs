@@ -41,6 +41,7 @@ pub(super) fn install(cx: &mut App) -> anyhow::Result<()> {
         .with_menu(Box::new(build(&state)?))
         .with_menu_on_left_click(true)
         .build()?;
+    log::debug!("menu bar icon at {:?}", icon.rect());
     cx.set_global(Tray {
         icon,
         state,
