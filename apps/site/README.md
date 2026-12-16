@@ -38,7 +38,8 @@ THINGY_SERVER_IMAGE=thingy-server:local node host/runner.ts
    `npx wrangler d1 migrations apply thingy-site --remote` (again after each
    new migration).
 2. In `wrangler.jsonc` set the route to your hostname, `TEAM_DOMAIN` to your
-   Zero Trust team and `ALLOWED_DOMAINS` to the email domains.
+   Zero Trust team, and `ALLOWED_DOMAINS` to the email domains and
+   `ALLOWED_EMAILS` to any single addresses that may use the site.
 3. In Zero Trust, add a self-hosted Access application for the hostname with
    two policies: allow emails ending in your domain, signed in by one-time
    PIN, and a Service Auth policy for a new service token. Put the
@@ -53,6 +54,11 @@ THINGY_SERVER_IMAGE=thingy-server:local node host/runner.ts
    THINGY_SERVER_IMAGE=thingy-server:local \
    CF_ACCESS_CLIENT_ID=... CF_ACCESS_CLIENT_SECRET=... node host/runner.ts
    ```
+
+To stop new sign-ups, set `REGISTRATION` to `"closed"`: nobody can create an
+assistant, and those already made keep working for their owners. For a single
+user, also set `ALLOWED_DOMAINS` to `""`, `ALLOWED_EMAILS` to
+`"ana@example.com"`, and the Access policy to that one email.
 
 `THINGY_RUNNER_HOME` holds `server.toml`, the only file with keys, and a
 folder per assistant. Every assistant reads that one file, mounted read-only;

@@ -2,12 +2,16 @@
 // Worker answers from Cloudflare Access: a person by their email, or the
 // host's runner by its service token.
 import { allowed, type Caller } from "./access.ts";
-import { confirmDelete, failed, ready, refused, removing, start, starting } from "./pages.ts";
+import { closed, confirmDelete, failed, ready, refused, removing, start, starting } from "./pages.ts";
 import { create, find, record, remove, report, retry, work, type Db } from "./store.ts";
 
 export interface Settings {
   /// Email domains that may have an assistant, separated by commas.
   allowedDomains: string;
+  /// Exact email addresses that may have an assistant, separated by commas.
+  allowedEmails: string;
+  /// `closed`: nobody can create a new assistant; those already made keep working.
+  registration: Registration;
   /// The Access service token the host's runner signs in with, by its client id.
   runnerClient: string;
   /// How many assistants the host carries.
@@ -15,6 +19,8 @@ export interface Settings {
   /// The app's link scheme.
   appScheme: string;
 }
+
+export type Registration = "open" | "closed";
 
 export type Identify = (request: Request) => Promise<Caller | null>;
 
@@ -61,7 +67,7 @@ export async function answer(request: Request, db: Db, settings: Settings, ident
 
   if (who.kind !== "person") return json({ error: "not a person" }, 403);
 
-  if (!allowed(who.email, settings.allowedDomains)) return html(refused("This email cannot have an assistant", `${who.email} is not on the list.`), 403);
+  if (!allowed(who.email, settings.allowedDomains, settings.allowedEmails)) return html(refused("This email cannot have an assistant", `${who.email} is not on the list.`), 403);
 
   return person(request, url, db, settings, who.email);
 }
@@ -70,7 +76,7 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
   const mine = await find(db, email);
 
   if (request.method === "GET" && url.pathname === "/") {
-    if (!mine) return html(start(email));
+    if (!mine) return html(settings.registration === "closed" ? closed(email) : start(email));
 
     if (mine.state === "ready") return html(ready(mine.address, `${settings.appScheme}://assistant?address=${encodeURIComponent(mine.address)}`));
 
@@ -79,7 +85,7 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
     return html(mine.state === "pending" ? starting() : removing());
   }
 
-  if (request.method === "GET" && url.pathname === "/delete") return mine ? html(confirmDelete()) : home();
+  if (request.method === "GET" && url.pathname === "/delete") return mine ? html(confirmDelete(settings.registration === "closed")) : home();
 
   if (request.method !== "POST") return html(refused("Not found", "There is nothing at this address."), 404);
 
@@ -89,6 +95,8 @@ async function person(request: Request, url: URL, db: Db, settings: Settings, em
   const now = Math.floor(Date.now() / 1000);
 
   if (url.pathname === "/create") {
+    if (!mine && settings.registration === "closed") return html(refused("Sign-ups are closed", "New assistants cannot be created right now."), 403);
+
     if (!mine && !(await create(db, email, settings.limit, now)) && !(await find(db, email))) {
       return html(refused("No room right now", "The server is carrying as many assistants as it can. Ask whoever runs it."), 503);
     }

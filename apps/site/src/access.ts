@@ -97,11 +97,18 @@ export async function caller(jwt: string | null, config: AccessConfig, now: numb
   return null;
 }
 
-/// Whether `email` is at one of the comma-separated `domains`.
-export function allowed(email: string, domains: string): boolean {
+/// Whether `email` is one of the comma-separated `emails` or at one of the
+/// comma-separated `domains`.
+export function allowed(email: string, domains: string, emails: string): boolean {
   const at = email.lastIndexOf("@");
   if (at < 1) return false;
 
-  const domain = email.slice(at + 1).toLowerCase();
-  return domains.split(",").map(entry => entry.trim().toLowerCase()).filter(Boolean).includes(domain);
+  const address = email.toLowerCase();
+  if (list(emails).includes(address)) return true;
+
+  return list(domains).includes(address.slice(at + 1));
+}
+
+function list(entries: string): string[] {
+  return entries.split(",").map(entry => entry.trim().toLowerCase()).filter(Boolean);
 }

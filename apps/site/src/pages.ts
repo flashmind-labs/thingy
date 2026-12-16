@@ -46,6 +46,11 @@ export function start(email: string): string {
   return page("Create your assistant", `<h1>Create your assistant</h1><p>You are <b>${esc(email)}</b>. Your assistant runs on a server of its own. Once it is ready, you connect Thingy to it with its address.</p><form method="post" action="/create"><button class="btn" type="submit">Create my assistant</button></form>`);
 }
 
+/// Nobody has an assistant yet and sign-ups are closed.
+export function closed(email: string): string {
+  return page("Sign-ups are closed", `<h1>Sign-ups are closed</h1><p>You are <b>${esc(email)}</b>. New assistants cannot be created right now.</p>`);
+}
+
 export function starting(): string {
   return page("Starting your assistant", `<div class="spin" aria-hidden="true"></div><h1>Starting your assistant</h1><p>This takes about a minute. The page updates on its own.</p>`, true);
 }
@@ -64,8 +69,10 @@ export function removing(): string {
   return page("Deleting your assistant", `<div class="spin" aria-hidden="true"></div><h1>Deleting your assistant</h1><p>The page updates on its own.</p>`, true);
 }
 
-export function confirmDelete(): string {
-  return page("Delete your assistant?", `<h1>Delete your assistant?</h1><p>Its chats, memories, routines and connected apps are erased. This cannot be undone.</p><form method="post" action="/delete"><button class="btn danger" type="submit">Delete it</button></form><a class="quiet" href="/">Keep it</a>`);
+export function confirmDelete(closed: boolean): string {
+  const again = closed ? " Sign-ups are closed, so you cannot create a new one." : "";
+
+  return page("Delete your assistant?", `<h1>Delete your assistant?</h1><p>Its chats, memories, routines and connected apps are erased. This cannot be undone.${again}</p><form method="post" action="/delete"><button class="btn danger" type="submit">Delete it</button></form><a class="quiet" href="/">Keep it</a>`);
 }
 
 export function refused(title: string, why: string): string {

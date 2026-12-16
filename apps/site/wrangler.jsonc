@@ -15,6 +15,12 @@
     "ACCESS_AUD": "",
     // Email domains that may have an assistant, separated by commas.
     "ALLOWED_DOMAINS": "example.com",
+    // Exact email addresses that may have an assistant too, separated by
+    // commas, such as "ana@example.com".
+    "ALLOWED_EMAILS": "",
+    // "closed" stops anyone creating a new assistant; those already made
+    // keep working. Left out or anything else, sign-ups are open.
+    "REGISTRATION": "open",
     // The client id of the Access service token the host's runner uses,
     // as Access names it: "<client id>.access".
     "RUNNER_CLIENT": "",

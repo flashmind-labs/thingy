@@ -28,7 +28,7 @@ const server = createServer(async (incoming, outgoing) => {
   const response = await answer(
     request,
     db,
-    { allowedDomains: email.slice(email.lastIndexOf("@") + 1), runnerClient: "dev", limit: 20, appScheme: "thingy" },
+    { allowedDomains: "", allowedEmails: email, registration: process.env.REGISTRATION === "closed" ? "closed" : "open", runnerClient: "dev", limit: 20, appScheme: "thingy" },
     async asking => (new URL(asking.url).pathname.startsWith("/runner/") ? { kind: "runner", client: "dev" } : { kind: "person", email }),
   );
 

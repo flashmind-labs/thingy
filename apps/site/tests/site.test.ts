@@ -9,7 +9,7 @@ import { check, endpoint, running, work } from "../host/runner.ts";
 const TEAM = "example.cloudflareaccess.com", AUD = "aud-example";
 const SITE = "https://thingy.example.com";
 const KEY = "ab".repeat(32), ADDRESS = `iroh:${"cd".repeat(32)}`;
-const settings: Settings = { allowedDomains: "example.com", runnerClient: "runner.access", limit: 2, appScheme: "thingy" };
+const settings: Settings = { allowedDomains: "example.com", allowedEmails: "", registration: "open", runnerClient: "runner.access", limit: 2, appScheme: "thingy" };
 
 /// An Access token as Cloudflare signs it, and the key set that checks it.
 function access(claims: Record<string, unknown>) {
@@ -48,20 +48,26 @@ test("a service token is the runner, by its client id", async () => {
   assert.deepEqual(await caller(jwt, { teamDomain: TEAM, audience: AUD }, now, keys), { kind: "runner", client: "runner.access" });
 });
 
-test("only the listed email domains are allowed", () => {
-  assert.equal(allowed("ana@example.com", "example.com"), true);
-  assert.equal(allowed("ana@EXAMPLE.com", " other.example , example.com "), true);
-  assert.equal(allowed("ana@example.com.evil.example", "example.com"), false);
-  assert.equal(allowed("ana@notexample.com", "example.com"), false);
-  assert.equal(allowed("example.com", "example.com"), false);
-  assert.equal(allowed("ana@example.com", ""), false);
+test("only the listed email domains and addresses are allowed", () => {
+  assert.equal(allowed("ana@example.com", "example.com", ""), true);
+  assert.equal(allowed("ana@EXAMPLE.com", " other.example , example.com ", ""), true);
+  assert.equal(allowed("ana@example.com.evil.example", "example.com", ""), false);
+  assert.equal(allowed("ana@notexample.com", "example.com", ""), false);
+  assert.equal(allowed("example.com", "example.com", ""), false);
+  assert.equal(allowed("ana@example.com", "", ""), false);
+
+  assert.equal(allowed("Ana@Example.com", "", " bo@other.example, ana@example.com "), true);
+  assert.equal(allowed("bo@example.com", "", "ana@example.com"), false);
+  assert.equal(allowed("xana@example.com", "", "ana@example.com"), false);
+  assert.equal(allowed("cy@other.example", "example.com", "ana@example.com"), false);
+  assert.equal(allowed("cy@other.example", "example.com", "cy@other.example"), true);
 });
 
 const ana: Caller = { kind: "person", email: "ana@example.com" };
 const runner: Caller = { kind: "runner", client: "runner.access" };
 
-function site(db = open()) {
-  const ask = (who: Caller | null, path: string, init: RequestInit = {}) => answer(new Request(`${SITE}${path}`, init), db, settings, async () => who);
+function site(db = open(), at: Settings = settings) {
+  const ask = (who: Caller | null, path: string, init: RequestInit = {}) => answer(new Request(`${SITE}${path}`, init), db, at, async () => who);
   const post = (who: Caller | null, path: string, fields: Record<string, string> = {}) =>
     ask(who, path, { method: "POST", headers: { origin: SITE, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) });
   const said = (body: object) => ask(runner, "/runner/report", { method: "POST", body: JSON.stringify(body) });
@@ -143,6 +149,29 @@ test("what is not from this site or not signed in is refused", async () => {
   assert.equal((await ask(ana, "/create", { method: "POST" })).status, 403, "no sign of where it came from");
   assert.equal((await ask(null, "/")).status, 401);
   assert.equal((await ask({ kind: "person", email: "eve@other.example" }, "/")).status, 403);
+  assert.deepEqual(await todo(), { start: [], remove: [] });
+});
+
+test("with sign-ups closed, only the listed addresses get in and nobody new can create", async () => {
+  const db = open();
+  await site(db).post(ana, "/create");
+
+  const closed: Settings = { ...settings, allowedDomains: "", allowedEmails: "ana@example.com, bo@example.com", registration: "closed" };
+  const { ask, post, said, todo } = site(db, closed);
+  const id = (await todo()).start[0]?.id ?? "";
+  await said({ id, result: "ready", address: ADDRESS });
+
+  assert.ok((await (await ask(ana, "/")).text()).includes(ADDRESS), "the owner still sees their assistant");
+  assert.equal((await post(ana, "/create")).status, 303);
+  assert.match(await (await ask(ana, "/delete")).text(), /Sign-ups are closed/);
+
+  const bo: Caller = { kind: "person", email: "bo@example.com" };
+  const page = await (await ask(bo, "/")).text();
+  assert.match(page, /Sign-ups are closed/);
+  assert.ok(!page.includes('action="/create"'));
+  assert.equal((await post(bo, "/create")).status, 403);
+
+  assert.equal((await ask({ kind: "person", email: "cy@example.com" }, "/")).status, 403, "the domain alone no longer lets anyone in");
   assert.deepEqual(await todo(), { start: [], remove: [] });
 });
 
