@@ -623,6 +623,16 @@ impl Tokens {
         });
         cx.set_global(self);
     }
+
+    /// Draws every window in skin `id` from the next frame, keeping the
+    /// detail level: the live switch the Appearance page makes.
+    pub fn switch(id: SkinId, cx: &mut App) {
+        let detail = Self::global(cx).detail;
+        let installed = cx.text_system().all_font_names();
+
+        Self::resolve(id, detail, &installed).install(cx);
+        cx.refresh_windows();
+    }
 }
 
 fn pick_font(families: &[&str], installed: &[String]) -> SharedString {

@@ -4,11 +4,13 @@
 
 mod assets;
 mod center;
+mod gallery;
 mod link;
 mod theme;
 mod ui;
 
 use center::Center;
+use gallery::Gallery;
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use link::Link;
 use std::borrow::Cow;
@@ -21,7 +23,11 @@ const MIN_SIZE: (f32, f32) = (720., 520.);
 
 fn main() -> anyhow::Result<()> {
     env_logger_init();
-    let link = Link::start()?;
+    // `--gallery` shows the base pieces instead, and needs no assistant.
+    let link = match std::env::args().any(|arg| arg == "--gallery") {
+        true => None,
+        false => Some(Link::start()?),
+    };
 
     gpui_kit::application()
         .with_assets(assets::Assets)
@@ -33,7 +39,7 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn setup(cx: &mut App, link: Link) {
+fn setup(cx: &mut App, link: Option<Link>) {
     let fonts = assets::FONTS
         .iter()
         .map(|font| Cow::Borrowed(*font))
@@ -44,9 +50,17 @@ fn setup(cx: &mut App, link: Link) {
     }
 
     let installed = cx.text_system().all_font_names();
-    let (skin, detail) = appearance(link.saved());
+    // The gallery opens in the default skin; its buttons switch it.
+    let (skin, detail) = link.as_ref().map_or_else(
+        || appearance(&Saved::default()),
+        |link| appearance(link.saved()),
+    );
     Tokens::resolve(skin, detail, &installed).install(cx);
-    cx.set_global(link);
+    let title = if link.is_some() {
+        "Thingy"
+    } else {
+        "Thingy gallery"
+    };
 
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -56,7 +70,7 @@ fn setup(cx: &mut App, link: Link) {
         ))),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
-            title: Some("Thingy".into()),
+            title: Some(title.into()),
             appears_transparent: true,
             traffic_light_position: None,
         }),
@@ -64,7 +78,16 @@ fn setup(cx: &mut App, link: Link) {
         ..Default::default()
     };
 
-    gpui_kit::open_window(options, cx, |_, cx| cx.new(Center::new)).detach_and_log_err(cx);
+    match link {
+        Some(link) => {
+            cx.set_global(link);
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(Center::new)).detach_and_log_err(cx);
+        }
+        None => gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Gallery::new(window, cx))
+        })
+        .detach_and_log_err(cx),
+    }
     cx.activate(true);
 }
 
