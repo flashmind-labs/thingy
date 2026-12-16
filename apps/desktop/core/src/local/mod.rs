@@ -172,9 +172,10 @@ impl LocalServer {
         bundle: &Bundle,
         provider_key: &SecretString,
     ) -> Result<(Running, String)> {
+        // First, so its port is free again and the address stays the same.
+        server::stop_left(&self.files.server_pid()).await;
         let (iroh_port, db_password) = self.files.port_and_password()?;
         let id = self.files.server_id()?;
-        server::stop_left(&self.files.server_pid()).await;
         let postgres = Postgres::start(bundle, &self.files, &db_password).await?;
         self.set(LocalStatus::Starting {
             step: StartStep::Server,
