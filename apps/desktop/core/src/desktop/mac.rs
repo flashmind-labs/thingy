@@ -14,9 +14,9 @@
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
+    TITLE,
     hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot, Way},
     keys,
-    overlay::TITLE,
     tables::{self, Frame, Seen, Tables},
     tree::{self, Node},
 };
@@ -100,7 +100,7 @@ const CLICK_NODES: usize = 24;
 const PRESS_PARENTS: usize = 4;
 /// Marks the events Thingy posts, so watching the user's input leaves them
 /// out (`kCGEventSourceUserData`).
-pub(crate) const OWN_EVENT: i64 = 0x7468_696e;
+pub const OWN_EVENT: i64 = 0x7468_696e;
 /// The longest an `Act` waits for the screen to change.
 const MAX_SETTLE: Duration = Duration::from_secs(5);
 /// How long a screen read for a spoken message stays good while a glance
@@ -128,7 +128,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// An element of a table.
 #[derive(Clone)]
-pub(crate) struct Element {
+pub struct Element {
     ax: CFRetained<AXUIElement>,
     /// Its centre in screen points.
     center: Option<CGPoint>,
@@ -144,7 +144,7 @@ pub(crate) struct Element {
 unsafe impl Send for Element {}
 
 /// What one desktop session remembers between requests.
-pub(crate) struct Session {
+pub struct Session {
     /// Screen points per pixel of the last screenshot.
     scale: f64,
     /// Where the last screenshot's display starts, in global points.
@@ -542,7 +542,7 @@ impl Session {
     }
 }
 
-pub(crate) fn permissions() -> Permissions {
+pub fn permissions() -> Permissions {
     Permissions {
         screen_recording: CGPreflightScreenCaptureAccess(),
         // SAFETY: a plain query with no arguments.
@@ -552,7 +552,7 @@ pub(crate) fn permissions() -> Permissions {
 
 /// Asks macOS for `permission` and opens its page in System Settings, where
 /// the user turns Thingy on.
-pub(crate) fn request(permission: Permission) {
+pub fn request(permission: Permission) {
     prompt(permission);
     let pane = match permission {
         Permission::ScreenRecording => "Privacy_ScreenCapture",
@@ -573,7 +573,7 @@ pub(crate) fn request(permission: Permission) {
 /// Asks macOS for `permission` with its own prompt, which also adds Thingy
 /// to the permission's list in System Settings. macOS shows each prompt
 /// only so often, whatever the app asks.
-pub(crate) fn prompt(permission: Permission) {
+pub fn prompt(permission: Permission) {
     match permission {
         Permission::ScreenRecording => {
             if !CGRequestScreenCaptureAccess() {
@@ -1201,7 +1201,7 @@ pub(super) fn read_screen_unless(
 /// The screen as a spoken message carries it: the last one read while a
 /// glance finds nothing changed since, else a new read. `None` when it
 /// cannot be read.
-pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
+pub fn screen(max_elements: u32) -> Option<Tree> {
     let glance = glance(None);
 
     if let Some(cached) = lock(&CACHED).as_ref()
@@ -1259,7 +1259,7 @@ fn settle(before: u64, wait: Duration) -> bool {
 
 /// Posts a key event to the app in front, marked as Thingy's own.
 fn post(event: Option<CFRetained<CGEvent>>) {
-    crate::voice::hotkey::posting_press();
+    super::presses::posting_press();
     mark(event.as_deref());
     CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
     sleep(EVENT_GAP);
@@ -1285,7 +1285,7 @@ fn post_to(pid: i32, window: Option<i64>, event: Option<CFRetained<CGEvent>>) {
         );
     }
 
-    crate::voice::hotkey::posting_press();
+    super::presses::posting_press();
     mark(event);
     CGEvent::post_to_pid(pid, event);
     sleep(EVENT_GAP);
@@ -2028,7 +2028,7 @@ fn address_bar(element: &AXUIElement) -> bool {
 }
 
 /// Where the pointer is, in points from the main display's top left.
-pub(crate) fn pointer() -> Option<(f64, f64)> {
+pub fn pointer() -> Option<(f64, f64)> {
     CGEvent::new(None).map(|event| {
         let at = CGEvent::location(Some(&event));
         (at.x, at.y)

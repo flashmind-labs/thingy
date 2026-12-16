@@ -15,14 +15,14 @@ const RUNNER: &str = include_str!("chrome.js");
 const PAGE: &str = include_str!("page.js");
 /// How long one script may take, under the server's wait for a reply. The
 /// first one waits for the user to answer macOS's Automation prompt.
-pub(crate) const SCRIPT_WAIT: Duration = Duration::from_secs(45);
+pub const SCRIPT_WAIT: Duration = Duration::from_secs(45);
 
 /// Runs the runner script with these arguments and gives back what it printed, or why it failed.
-pub(crate) type Run<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
+pub type Run<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
 
 /// Where Chrome stands for the setup sheet's Chrome step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub(crate) enum Readiness {
+pub enum Readiness {
     /// Thingy can read Chrome's pages.
     Ready,
     /// macOS does not let Thingy control Chrome.
@@ -36,7 +36,7 @@ pub(crate) enum Readiness {
 }
 
 /// Carries out a browser request with `run`.
-pub(crate) fn handle(request: Request, run: Run<'_>) -> Reply {
+pub fn handle(request: Request, run: Run<'_>) -> Reply {
     match request {
         Request::BrowserTabs {} => tabs(run),
         Request::BrowserOpen { url, tab } => open(run, &url, tab),
@@ -70,7 +70,7 @@ pub(crate) fn handle(request: Request, run: Run<'_>) -> Reply {
 }
 
 /// Whether Thingy can read pages in the front window's tab now.
-pub(crate) fn readiness(run: Run<'_>) -> Readiness {
+pub fn readiness(run: Run<'_>) -> Readiness {
     match script(
         run,
         "js",
@@ -86,7 +86,7 @@ pub(crate) fn readiness(run: Run<'_>) -> Readiness {
 }
 
 /// Turns on Chrome's Allow JavaScript from Apple Events through its menu.
-pub(crate) fn allow_javascript(run: Run<'_>) -> Result<(), String> {
+pub fn allow_javascript(run: Run<'_>) -> Result<(), String> {
     let printed = run(&["allow_javascript".to_owned()])?;
 
     match serde_json::from_str::<Answer>(&printed) {
@@ -100,7 +100,7 @@ pub(crate) fn allow_javascript(run: Run<'_>) -> Result<(), String> {
 /// does, since opening the address again makes another tab or window. The
 /// tab, or `None` when Chrome is not running, shows no such page or cannot
 /// be asked.
-pub(crate) fn focus_open(run: Run<'_>, url: &str) -> Option<TabId> {
+pub fn focus_open(run: Run<'_>, url: &str) -> Option<TabId> {
     let printed = run(&["tabs".to_owned()]).ok()?;
     let answer: Answer = serde_json::from_str(&printed).ok()?;
     // The front window's active tab first, then by window.
@@ -117,7 +117,7 @@ pub(crate) fn focus_open(run: Run<'_>, url: &str) -> Option<TabId> {
 
 /// Whether two web addresses show the same page: `http` or `https`, a
 /// leading `www.`, a trailing slash and a fragment aside.
-pub(crate) fn same_page(a: &str, b: &str) -> bool {
+pub fn same_page(a: &str, b: &str) -> bool {
     match (page_key(a), page_key(b)) {
         (Some(a), Some(b)) => a == b,
         _ => false,
@@ -138,7 +138,7 @@ fn page_key(address: &str) -> Option<(String, String, Option<String>)> {
 }
 
 /// The runner's arguments: the script itself, then what it does.
-pub(crate) fn osascript_args(args: &[String]) -> Vec<String> {
+pub fn osascript_args(args: &[String]) -> Vec<String> {
     let mut all = vec![
         "-l".to_owned(),
         "JavaScript".to_owned(),
@@ -394,7 +394,7 @@ struct PageAnswer {
 
 /// Runs the runner with `osascript`, giving up after `SCRIPT_WAIT`.
 #[cfg(target_os = "macos")]
-pub(crate) fn osascript(args: &[String]) -> Result<String, String> {
+pub fn osascript(args: &[String]) -> Result<String, String> {
     use std::{
         io::Read,
         process::{Command, Stdio},

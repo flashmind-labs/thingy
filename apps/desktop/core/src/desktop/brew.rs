@@ -16,7 +16,7 @@ const BREW_PATHS: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
 const MAX_OUTPUT: usize = 6000;
 
 /// Searches Homebrew for `query`, without updating brew first.
-pub(crate) fn search(query: &BrewName) -> Reply {
+pub fn search(query: &BrewName) -> Reply {
     run(
         &["search", query.as_ref()],
         &[("HOMEBREW_NO_AUTO_UPDATE", "1")],
@@ -24,7 +24,7 @@ pub(crate) fn search(query: &BrewName) -> Reply {
 }
 
 /// Installs the formula `name`, or the cask when `cask`.
-pub(crate) fn install(name: &BrewName, cask: bool) -> Reply {
+pub fn install(name: &BrewName, cask: bool) -> Reply {
     let kind = if cask { "--cask" } else { "--formula" };
     run(&["install", kind, name.as_ref()], &[])
 }

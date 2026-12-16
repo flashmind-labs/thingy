@@ -22,7 +22,7 @@ const MOVES_WITHIN: Duration = Duration::from_millis(250);
 
 /// A kind of input the user gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Input {
+pub enum Input {
     Click,
     Key,
     Escape,
@@ -32,7 +32,7 @@ pub(crate) enum Input {
 
 /// What input was aimed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Aim {
+pub enum Aim {
     /// One of Thingy's windows: the user is talking to Thingy.
     Thingy,
     /// Another app.
@@ -41,11 +41,11 @@ pub(crate) enum Aim {
 
 /// A window's frame in screen points.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) width: f64,
-    pub(crate) height: f64,
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 impl Frame {
@@ -57,7 +57,7 @@ impl Frame {
 /// Where `input` was aimed: at Thingy when it is a key while one of
 /// Thingy's windows has the keyboard (`keyboard`), or pointer input at
 /// `pointer` over one of Thingy's windows that take the mouse (`frames`).
-pub(crate) fn aim(input: Input, keyboard: bool, pointer: (f64, f64), frames: &[Frame]) -> Aim {
+pub fn aim(input: Input, keyboard: bool, pointer: (f64, f64), frames: &[Frame]) -> Aim {
     let ours = match input {
         Input::Key | Input::Escape => keyboard,
         Input::Click | Input::Scroll | Input::Move => {
@@ -70,7 +70,7 @@ pub(crate) fn aim(input: Input, keyboard: bool, pointer: (f64, f64), frames: &[F
 
 /// Tells taking over from passing input.
 #[derive(Debug, Default)]
-pub(crate) struct Takeover {
+pub struct Takeover {
     moves: VecDeque<Instant>,
 }
 
@@ -79,7 +79,7 @@ impl Takeover {
     /// over. `echo` says Thingy posted an event of its own just before: the
     /// input may be that one, so it counts for nothing. Neither does input
     /// at Thingy's own windows, moves included.
-    pub(crate) fn input(&mut self, input: Input, aim: Aim, now: Instant, echo: bool) -> bool {
+    pub fn input(&mut self, input: Input, aim: Aim, now: Instant, echo: bool) -> bool {
         if echo || aim == Aim::Thingy {
             return false;
         }
@@ -110,18 +110,18 @@ impl Takeover {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use monitor::{unwatch, watch};
+pub use monitor::{unwatch, watch};
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn watch(_: impl Fn() + 'static) {}
+pub fn watch(_: impl Fn() + 'static) {}
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn unwatch() {}
+pub fn unwatch() {}
 
 #[cfg(target_os = "macos")]
 mod monitor {
     use super::{Aim, Frame, Input, Takeover, aim};
-    use crate::{desktop::mac::OWN_EVENT, voice::hotkey::posted_just_now};
+    use crate::desktop::{mac::OWN_EVENT, presses::posted_just_now};
     use block2::RcBlock;
     use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventType};
@@ -137,7 +137,7 @@ mod monitor {
 
     /// Calls `on_takeover` each time the user takes over, until `unwatch`.
     /// Watching already keeps the monitor. Call on the main thread.
-    pub(crate) fn watch(on_takeover: impl Fn() + 'static) {
+    pub fn watch(on_takeover: impl Fn() + 'static) {
         if MONITOR.with(|m| m.borrow().is_some()) {
             return;
         }
@@ -226,7 +226,7 @@ mod monitor {
     }
 
     /// Stops watching. Call on the main thread.
-    pub(crate) fn unwatch() {
+    pub fn unwatch() {
         if let Some(monitor) = MONITOR.with(|m| m.borrow_mut().take()) {
             // SAFETY: the token came from `addGlobalMonitorForEventsMatchingMask`.
             unsafe { NSEvent::removeMonitor(&monitor) };

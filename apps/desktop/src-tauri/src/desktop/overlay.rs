@@ -6,23 +6,18 @@
 //! and has Stop. A window that lets clicks through gets no pointer events
 //! at all, so Stop needs a window of its own.
 
-use super::{
-    hands::{self, Spot},
-    session::{Overlay, SessionId},
-};
+use super::hands::{self, Spot};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
+use thingy_desktop_core::desktop::{Overlay, SessionId, TITLE};
 use thingy_proto::desktop::{Held, Permission};
 
 pub(crate) const RING: &str = "desktop-ring";
 pub(crate) const STRIP: &str = "desktop-strip";
-/// Both windows' title, which screenshots leave out.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) const TITLE: &str = "Thingy at work";
 /// What the overlay's pages follow (`Work`).
 const WORK_EVENT: &str = "desktop-work";
 /// The permissions a session found missing, for the main window.

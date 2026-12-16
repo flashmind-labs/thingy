@@ -4,6 +4,7 @@
 //! the windows hear. The Tauri app and the GPUI app both build on it.
 
 pub mod address;
+pub mod desktop;
 pub mod error;
 pub mod events;
 pub mod identity;

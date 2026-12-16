@@ -35,7 +35,7 @@ const MAX_OUTPUT: usize = 6000;
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// Runs `command` with the login shell, in `cwd` or else the home folder.
-pub(crate) async fn run(command: &str, cwd: Option<&Path>, timeout_secs: u64) -> Reply {
+pub async fn run(command: &str, cwd: Option<&Path>, timeout_secs: u64) -> Reply {
     run_with(&LOGIN_SHELL, command, cwd, timeout_secs).await
 }
 

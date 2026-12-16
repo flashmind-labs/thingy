@@ -1,0 +1,40 @@
+//! The assistant using this Mac: the sessions the server opens on the
+//! app's desktop link (`thingy_proto::desktop`) and the hands that carry
+//! them out. The overlay that shows the work is the shell's, through
+//! `Overlay`. Only a Mac has hands; elsewhere every request answers that it
+//! cannot.
+
+mod brew;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod chrome;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod escape;
+pub mod hands;
+pub mod presses;
+pub mod session;
+mod shell;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod tables;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod takeover;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod tree;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod watch;
+
+#[cfg(target_os = "macos")]
+mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+mod sight;
+
+pub use hands::{pointer, run_here, screen};
+pub use session::{Connector, Desktop, Ending, Overlay, SessionId, serve};
+
+/// The overlay windows' title, which screenshots leave out.
+pub const TITLE: &str = "Thingy at work";
+
+#[cfg(test)]
+#[path = "../tests/desktop_session.rs"]
+mod tests;

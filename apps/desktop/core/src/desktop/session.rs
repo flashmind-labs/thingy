@@ -9,6 +9,7 @@
 //! mouse or keyboard (`pause`), each action waits until they say to go on.
 
 use super::hands::{self, Handled, Hands, Spot};
+use iroh::endpoint::Connection;
 use std::{
     future::Future,
     pin::Pin,
@@ -21,14 +22,14 @@ use thingy_proto::desktop::{Held, Permission, Reply, Request, read_frame, write_
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::watch,
-    task::spawn_blocking,
+    task::{JoinSet, spawn_blocking},
 };
 
 /// A session, numbered from the app's start.
-pub(crate) type SessionId = u64;
+pub type SessionId = u64;
 
 /// What the person sees while the assistant works.
-pub(crate) trait Overlay: Send + Sync + 'static {
+pub trait Overlay: Send + Sync + 'static {
     /// Session `id` started on `goal`.
     fn begin(&self, id: SessionId, goal: &str);
     /// The assistant clicked or scrolled at `at`.
@@ -46,13 +47,13 @@ pub(crate) trait Overlay: Send + Sync + 'static {
 /// Signs in to app `slug` through this computer, as the Apps page does, for
 /// `Request::ConnectApp`; `add` signs in another account. It finishes once
 /// the app is connected, or with why it is not.
-pub(crate) type Connector = Box<
+pub type Connector = Box<
     dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
 >;
 
 /// The app's side of the desktop link: the overlay, Stop, and the hands
 /// each session gets.
-pub(crate) struct Desktop {
+pub struct Desktop {
     overlay: Arc<dyn Overlay>,
     hands: Box<dyn Fn() -> Box<dyn Hands> + Send + Sync>,
     connector: Connector,
@@ -71,11 +72,11 @@ pub(crate) struct Desktop {
 impl Desktop {
     /// This computer's desktop, shown through `overlay`, signing in to apps
     /// with `connector`.
-    pub(crate) fn new(overlay: Arc<dyn Overlay>, connector: Connector) -> Arc<Self> {
+    pub fn new(overlay: Arc<dyn Overlay>, connector: Connector) -> Arc<Self> {
         Self::with_hands(overlay, connector, hands::new)
     }
 
-    pub(crate) fn with_hands(
+    pub fn with_hands(
         overlay: Arc<dyn Overlay>,
         connector: Connector,
         hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
@@ -94,19 +95,19 @@ impl Desktop {
 
     /// Live mode started or ended: while it is on, a linked app pushes the
     /// screen to its server as it changes.
-    pub(crate) fn set_live(&self, on: bool) {
+    pub fn set_live(&self, on: bool) {
         self.live
             .send_if_modified(|live| std::mem::replace(live, on) != on);
     }
 
     /// Follows whether live mode is on.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn live(&self) -> watch::Receiver<bool> {
+    pub fn live(&self) -> watch::Receiver<bool> {
         self.live.subscribe()
     }
 
     /// Stop: every session running now ends at its next request.
-    pub(crate) fn stop(&self) {
+    pub fn stop(&self) {
         self.stops.send_modify(|stops| *stops += 1);
         self.held.send_replace(None);
         self.overlay.stopped();
@@ -115,7 +116,7 @@ impl Desktop {
     /// The person took over the mouse or keyboard: the next action waits
     /// until `go_on`. Nothing changes while something else holds it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn pause(&self) {
+    pub fn pause(&self) {
         let paused = self.held.send_if_modified(|held| {
             if held.is_some() {
                 return false;
@@ -133,7 +134,7 @@ impl Desktop {
 
     /// The person said to go on, or asked something new: a paused task
     /// goes on. Says whether it was paused.
-    pub(crate) fn go_on(&self) -> bool {
+    pub fn go_on(&self) -> bool {
         let resumed = self.held.send_if_modified(|held| {
             if *held != Some(Held::Paused) {
                 return false;
@@ -154,13 +155,13 @@ impl Desktop {
     /// The person typed `text` in the chat while a task runs: when it only
     /// says to go on, as "go on" or "continue" does, a paused task goes on.
     /// Says whether it did, so the chat sends nothing more.
-    pub(crate) fn go_on_if_said(&self, text: &str) -> bool {
+    pub fn go_on_if_said(&self, text: &str) -> bool {
         thingy_live::goes_on(text) && self.go_on()
     }
 
     /// Follows why the next action waits for the person.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn held(&self) -> watch::Receiver<Option<Held>> {
+    pub fn held(&self) -> watch::Receiver<Option<Held>> {
         self.held.subscribe()
     }
 
@@ -189,7 +190,7 @@ impl Desktop {
     /// Asks the system for each permission the assistant needs and does not
     /// have, and shows the main window's prompt for them. Only the first
     /// call of a launch asks; the rest do nothing. Blocks.
-    pub(crate) fn ask_access(&self) {
+    pub fn ask_access(&self) {
         if self.asked.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -206,7 +207,7 @@ impl Desktop {
 
     /// Serves one stream until the server finishes it, Stop ends it or it
     /// fails. The overlay is hidden whichever way it ends.
-    pub(crate) async fn serve(
+    pub async fn serve(
         &self,
         mut send: impl AsyncWrite + Unpin,
         mut recv: impl AsyncRead + Unpin,
@@ -382,11 +383,44 @@ async fn blocking(work: impl FnOnce() -> Reply + Send + 'static) -> Reply {
 
 /// How a session ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ending {
+pub enum Ending {
     /// The server finished the stream.
     Finished,
     /// The person pressed Stop; the app finishes the stream.
     Stopped,
+}
+
+/// Serves each stream the server opens on `connection` as a session, until
+/// the connection closes. Sessions still running then end with it.
+pub async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
+    let mut sessions = JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accepted = connection.accept_bi() => {
+                let (mut send, recv) = match accepted {
+                    Ok(stream) => stream,
+                    Err(e) => return e.to_string(),
+                };
+                let desktop = desktop.clone();
+                sessions.spawn(async move {
+                    match desktop.serve(&mut send, recv).await {
+                        Ok(Ending::Finished | Ending::Stopped) => {
+                            if let Err(e) = send.finish() {
+                                log::debug!("finishing a desktop session: {e}");
+                            }
+                        }
+                        Err(e) => log::warn!("a desktop session failed: {e:#}"),
+                    }
+                });
+            }
+            Some(done) = sessions.join_next() => {
+                if let Err(e) = done {
+                    log::warn!("a desktop session panicked: {e}");
+                }
+            }
+        }
+    }
 }
 
 /// Hides a session's overlay when it ends, however it ends.

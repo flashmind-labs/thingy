@@ -14,13 +14,13 @@ const KEPT: usize = 64;
 const MOVE_TOLERANCE: f64 = 1.0;
 
 /// The tables kept, each its elements' handles in number order.
-pub(crate) struct Tables<H> {
+pub struct Tables<H> {
     last: u64,
     kept: VecDeque<(TableId, Vec<H>)>,
 }
 
 impl<H> Tables<H> {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             last: 0,
             kept: VecDeque::new(),
@@ -28,7 +28,7 @@ impl<H> Tables<H> {
     }
 
     /// Keeps `handles` as a new table, dropping the oldest past `KEPT`.
-    pub(crate) fn add(&mut self, handles: Vec<H>) -> TableId {
+    pub fn add(&mut self, handles: Vec<H>) -> TableId {
         self.last += 1;
         let id = TableId(self.last);
         self.kept.push_back((id, handles));
@@ -41,7 +41,7 @@ impl<H> Tables<H> {
     }
 
     /// Element `index`, from 1, of `table`.
-    pub(crate) fn get(&self, table: TableId, index: u32) -> Result<&H, Stale> {
+    pub fn get(&self, table: TableId, index: u32) -> Result<&H, Stale> {
         let (_, handles) = self
             .kept
             .iter()
@@ -57,7 +57,7 @@ impl<H> Tables<H> {
 
 /// An element's frame in screen points.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Frame {
+pub struct Frame {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -77,7 +77,7 @@ impl Frame {
 
 /// How an element looked when read.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Seen {
+pub struct Seen {
     pub role: String,
     /// Its name as its line showed it; a field's value is not part of it.
     pub name: String,
@@ -87,7 +87,7 @@ pub(crate) struct Seen {
 
 /// Why an element cannot be acted on.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Stale {
+pub enum Stale {
     /// Its table is older than the ones kept.
     OldTable,
     NoElement(u32),
@@ -118,7 +118,7 @@ impl fmt::Display for Stale {
 
 /// Whether an element seen as `was` and read again as `now` (`None` when
 /// it could not be read) is still the same and usable.
-pub(crate) fn check(was: &Seen, now: Option<&Seen>) -> Result<(), Stale> {
+pub fn check(was: &Seen, now: Option<&Seen>) -> Result<(), Stale> {
     let now = now.ok_or(Stale::Gone)?;
 
     if now.role != was.role || now.name != was.name {

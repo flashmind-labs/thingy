@@ -3,8 +3,7 @@
 
 use super::{
     hands::{Elsewhere, Handled, Hands, Spot},
-    link,
-    session::{Connector, Desktop, Overlay, SessionId},
+    session::{self, Connector, Desktop, Overlay, SessionId},
 };
 use iroh::{
     Endpoint, SecretKey,
@@ -124,7 +123,7 @@ impl Link {
             server.accept().await.unwrap().await.unwrap()
         });
         let dialed = dialed.unwrap();
-        let serving = tokio::spawn(async move { link::serve(&dialed, desktop).await });
+        let serving = tokio::spawn(async move { session::serve(&dialed, desktop).await });
         Self {
             server: accepted,
             serving,

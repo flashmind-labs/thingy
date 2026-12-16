@@ -20,16 +20,16 @@ use thingy_proto::desktop::{Held, Noticed, Push, ScreenUpdate, write_frame};
 use tokio::sync::watch;
 
 /// The shortest time between two looks, so at most four a second.
-pub(crate) const PUSH_GAP: Duration = Duration::from_millis(250);
+pub const PUSH_GAP: Duration = Duration::from_millis(250);
 /// How often the pixels are looked at.
-pub(crate) const FRAME_EVERY: Duration = Duration::from_millis(250);
+pub const FRAME_EVERY: Duration = Duration::from_millis(250);
 /// Elements a pushed screen lists, as the planner reads them.
 const MAX_ELEMENTS: u32 = 150;
 /// The longer side of a pushed picture, in pixels.
-pub(crate) const FRAME_SIDE: u32 = 1280;
+pub const FRAME_SIDE: u32 = 1280;
 /// The grid the pixels are sampled on, and how much a sample must move to
 /// count as a change. A coarser grid misses a word typed.
-pub(crate) const GRID: (usize, usize) = (256, 160);
+pub const GRID: (usize, usize) = (256, 160);
 const PIXEL_STEP: u8 = 6;
 /// The pause before pushing again after a stream failed.
 const RETRY_PAUSE: Duration = Duration::from_secs(2);
@@ -37,7 +37,7 @@ const RETRY_PAUSE: Duration = Duration::from_secs(2);
 /// Pushes the screen on `connection` whenever `live` is on, until the
 /// connection closes, with what `held` says holds the next action. Never
 /// returns otherwise.
-pub(crate) async fn push(
+pub async fn push(
     connection: &Connection,
     mut live: watch::Receiver<bool>,
     held: watch::Receiver<Option<Held>>,
@@ -118,14 +118,14 @@ impl Drop for StopOnDrop {
 
 /// Coalesces what was noticed into looks at most `gap` apart.
 #[derive(Debug)]
-pub(crate) struct Throttle {
+pub struct Throttle {
     gap: Duration,
     last: Option<Instant>,
     pending: BTreeSet<Noticed>,
 }
 
 impl Throttle {
-    pub(crate) fn new(gap: Duration) -> Self {
+    pub fn new(gap: Duration) -> Self {
         Self {
             gap,
             last: None,
@@ -133,12 +133,12 @@ impl Throttle {
         }
     }
 
-    pub(crate) fn note(&mut self, noticed: Noticed) {
+    pub fn note(&mut self, noticed: Noticed) {
         self.pending.insert(noticed);
     }
 
     /// Everything noticed since the last look, when one is due at `now`.
-    pub(crate) fn due(&mut self, now: Instant) -> Option<Vec<Noticed>> {
+    pub fn due(&mut self, now: Instant) -> Option<Vec<Noticed>> {
         if self.pending.is_empty() || self.until(now) > Duration::ZERO {
             return None;
         }
@@ -148,14 +148,14 @@ impl Throttle {
     }
 
     /// How long until a look may come, from `now`.
-    pub(crate) fn until(&self, now: Instant) -> Duration {
+    pub fn until(&self, now: Instant) -> Duration {
         self.last.map_or(Duration::ZERO, |last| {
             (last + self.gap).saturating_duration_since(now)
         })
     }
 
     /// Whether something waits for a look.
-    pub(crate) fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         !self.pending.is_empty()
     }
 }
@@ -165,7 +165,7 @@ impl Throttle {
 /// caret covers. The baseline only moves on a change, so small changes add
 /// up.
 #[derive(Debug)]
-pub(crate) struct FrameGate {
+pub struct FrameGate {
     /// Samples a row of the grid.
     width: usize,
     base: Option<Vec<u8>>,
@@ -177,13 +177,13 @@ const NARROW: usize = 3;
 const BIG_CHANGE: usize = 12;
 
 impl FrameGate {
-    pub(crate) fn new(width: usize) -> Self {
+    pub fn new(width: usize) -> Self {
         Self { width, base: None }
     }
 
     /// Whether `grid` differs from the baseline; the first grid counts as
     /// no change.
-    pub(crate) fn changed(&mut self, grid: Vec<u8>) -> bool {
+    pub fn changed(&mut self, grid: Vec<u8>) -> bool {
         let changed = match &self.base {
             None => {
                 self.base = Some(grid);
@@ -219,7 +219,7 @@ impl FrameGate {
 
 /// A BGRA image, `width` by `height` with `row` bytes a row, as a luma grid
 /// of `grid` samples: each the mean luma of the pixels in its cell.
-pub(crate) fn sample(
+pub fn sample(
     bgra: &[u8],
     width: usize,
     height: usize,
@@ -256,7 +256,7 @@ pub(crate) fn sample(
 }
 
 /// What an accessibility notification says changed.
-pub(crate) fn noticed(notification: &str) -> Option<Noticed> {
+pub fn noticed(notification: &str) -> Option<Noticed> {
     Some(match notification {
         "AXFocusedWindowChanged" | "AXMainWindowChanged" | "AXWindowCreated" => Noticed::Window,
         "AXFocusedUIElementChanged" => Noticed::Focus,
@@ -269,7 +269,7 @@ pub(crate) fn noticed(notification: &str) -> Option<Noticed> {
 }
 
 /// The notifications watched on the app in front.
-pub(crate) const NOTIFICATIONS: &[&str] = &[
+pub const NOTIFICATIONS: &[&str] = &[
     "AXFocusedWindowChanged",
     "AXMainWindowChanged",
     "AXWindowCreated",
@@ -282,7 +282,7 @@ pub(crate) const NOTIFICATIONS: &[&str] = &[
 
 /// Whether `update` shows something other than `last`, leaving out its
 /// count, its table and what was noticed.
-pub(crate) fn differs(last: Option<&ScreenUpdate>, update: &ScreenUpdate) -> bool {
+pub fn differs(last: Option<&ScreenUpdate>, update: &ScreenUpdate) -> bool {
     let Some(last) = last else {
         return true;
     };

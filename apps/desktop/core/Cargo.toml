@@ -2,7 +2,7 @@
 name = "thingy-desktop-core"
 version = "0.1.0"
 edition = "2024"
-description = "Thingy desktop's core, free of any UI toolkit: the device key, saved state and the way to the server"
+description = "Thingy desktop's core, free of any UI toolkit: the device key, saved state, the way to the server and the assistant's use of the Mac"
 publish = false
 
 [dependencies]
@@ -13,8 +13,30 @@ log = "0.4"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+strum = { version = "0.28", features = ["derive"] }
+thingy-live = { path = "../../../crates/live" }
 thingy-proto = { path = "../../../crates/proto", features = ["client"] }
 thiserror = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+
+# Killing a timed-out command's process group.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The assistant using this Mac: screenshots, the accessibility tree, and
+# the mouse and keyboard.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-graphics"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "libc", "AXUIElement", "AXValue", "AXError"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFData", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFURL", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDataProvider", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGError", "CGImage", "CGRemoteOperation", "CGSession", "CGWindow", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSString", "NSValue", "NSData", "NSNotification", "NSOperation", "NSURL", "NSUserDefaults", "block2"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "objc2-core-graphics", "SCShareableContent", "SCStream", "SCScreenshotManager"] }

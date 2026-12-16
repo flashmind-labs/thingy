@@ -6,17 +6,17 @@
 use std::time::{Duration, Instant};
 
 /// The longest time between the two presses.
-pub(crate) const WINDOW: Duration = Duration::from_secs(1);
+pub const WINDOW: Duration = Duration::from_secs(1);
 
 /// Counts Escape presses: the second within `WINDOW` of the first stops.
 #[derive(Debug, Default)]
-pub(crate) struct Presses {
+pub struct Presses {
     last: Option<Instant>,
 }
 
 impl Presses {
     /// Escape went down at `now`; whether that makes two.
-    pub(crate) fn press(&mut self, now: Instant) -> bool {
+    pub fn press(&mut self, now: Instant) -> bool {
         match self.last.take() {
             Some(last) if now.duration_since(last) <= WINDOW => true,
             _ => {
@@ -28,13 +28,13 @@ impl Presses {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use monitor::{unwatch, watch};
+pub use monitor::{unwatch, watch};
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn watch(_: &'static str, _: impl Fn() + 'static) {}
+pub fn watch(_: &'static str, _: impl Fn() + 'static) {}
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn unwatch(_: &'static str) {}
+pub fn unwatch(_: &'static str) {}
 
 #[cfg(target_os = "macos")]
 mod monitor {
@@ -55,7 +55,7 @@ mod monitor {
     /// Calls `on_twice` when Escape goes down twice within a second in any
     /// app, until `unwatch(owner)`. An owner already watching keeps its
     /// monitor. Call on the main thread.
-    pub(crate) fn watch(owner: &'static str, on_twice: impl Fn() + 'static) {
+    pub fn watch(owner: &'static str, on_twice: impl Fn() + 'static) {
         if MONITORS.with(|m| m.borrow().contains_key(owner)) {
             return;
         }
@@ -95,7 +95,7 @@ mod monitor {
     }
 
     /// Stops `owner` watching Escape. Call on the main thread.
-    pub(crate) fn unwatch(owner: &'static str) {
+    pub fn unwatch(owner: &'static str) {
         if let Some(monitor) = MONITORS.with(|m| m.borrow_mut().remove(owner)) {
             // SAFETY: the token came from `addGlobalMonitorForEventsMatchingMask`.
             unsafe { NSEvent::removeMonitor(&monitor) };

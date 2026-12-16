@@ -4,15 +4,15 @@
 //! the connection drops or another assistant replaces the server. Only a
 //! linked app with an iroh server has a link.
 
-use super::session::{Desktop, Ending};
+use super::{Desktop, serve, watch};
 use crate::thingy::Thingy;
-use iroh::endpoint::{Connection, VarInt};
+use iroh::endpoint::VarInt;
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use tauri::async_runtime::JoinHandle;
-use tokio::{task::JoinSet, time::sleep};
+use tokio::time::sleep;
 
 /// The first and longest pause before dialing again.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -97,7 +97,7 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
             ended = serve(&connection, desktop.clone()) => {
                 log::info!("the desktop link closed: {ended}");
             }
-            () = super::watch::push(&connection, desktop.live(), desktop.held()) => {}
+            () = watch::push(&connection, desktop.live(), desktop.held()) => {}
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");
             }
@@ -114,38 +114,5 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
 
         sleep(pause).await;
         pause = (pause * 2).min(LAST_PAUSE);
-    }
-}
-
-/// Serves each stream the server opens on `connection` as a session, until
-/// the connection closes. Sessions still running then end with it.
-pub(crate) async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
-    let mut sessions = JoinSet::new();
-
-    loop {
-        tokio::select! {
-            accepted = connection.accept_bi() => {
-                let (mut send, recv) = match accepted {
-                    Ok(stream) => stream,
-                    Err(e) => return e.to_string(),
-                };
-                let desktop = desktop.clone();
-                sessions.spawn(async move {
-                    match desktop.serve(&mut send, recv).await {
-                        Ok(Ending::Finished | Ending::Stopped) => {
-                            if let Err(e) = send.finish() {
-                                log::debug!("finishing a desktop session: {e}");
-                            }
-                        }
-                        Err(e) => log::warn!("a desktop session failed: {e:#}"),
-                    }
-                });
-            }
-            Some(done) = sessions.join_next() => {
-                if let Err(e) = done {
-                    log::warn!("a desktop session panicked: {e}");
-                }
-            }
-        }
     }
 }

@@ -7,14 +7,14 @@ use thingy_proto::desktop::{Held, Permission, Permissions, Reply, Request, Scree
 
 /// A place on screen in global points, from the main display's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub(crate) struct Spot {
+pub struct Spot {
     pub x: f64,
     pub y: f64,
 }
 
 /// A request's reply and, for a click or a scroll, where it landed.
 #[derive(Debug)]
-pub(crate) struct Handled {
+pub struct Handled {
     pub reply: Reply,
     pub at: Option<Spot>,
 }
@@ -27,12 +27,12 @@ impl From<Reply> for Handled {
 
 /// One session's hands. Every call blocks, so the session runs them off
 /// the async workers, one at a time.
-pub(crate) trait Hands: Send + 'static {
+pub trait Hands: Send + 'static {
     fn handle(&mut self, request: Request) -> Handled;
 }
 
 /// This computer's hands for a new session.
-pub(crate) fn new() -> Box<dyn Hands> {
+pub fn new() -> Box<dyn Hands> {
     #[cfg(target_os = "macos")]
     return Box::new(super::mac::Session::default());
     #[cfg(not(target_os = "macos"))]
@@ -41,12 +41,12 @@ pub(crate) fn new() -> Box<dyn Hands> {
 
 /// Runs one request on this computer's hands outside any session, as an
 /// instant command does. Blocks.
-pub(crate) fn run_here(request: Request) -> Reply {
+pub fn run_here(request: Request) -> Reply {
     new().handle(request).reply
 }
 
 /// Where the pointer is on the main display, in points.
-pub(crate) fn pointer() -> Option<(f64, f64)> {
+pub fn pointer() -> Option<(f64, f64)> {
     #[cfg(target_os = "macos")]
     return super::mac::pointer();
     #[cfg(not(target_os = "macos"))]
@@ -56,7 +56,7 @@ pub(crate) fn pointer() -> Option<(f64, f64)> {
 /// A rectangle in global points.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Rect {
+pub struct Rect {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -65,7 +65,7 @@ pub(crate) struct Rect {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl Rect {
-    pub(crate) fn holds(&self, x: f64, y: f64) -> bool {
+    pub fn holds(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
@@ -87,7 +87,7 @@ static CLICK_THROUGH: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 
 /// Notes that window `number` of Thingy's lets every click through.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn lets_clicks_through(number: i64) {
+pub fn lets_clicks_through(number: i64) {
     let mut through = CLICK_THROUGH.lock().unwrap_or_else(PoisonError::into_inner);
 
     if number > 0 && !through.contains(&number) {
@@ -97,7 +97,7 @@ pub(crate) fn lets_clicks_through(number: i64) {
 
 /// The numbers of Thingy's windows that let every click through.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn click_through() -> Vec<i64> {
+pub fn click_through() -> Vec<i64> {
     CLICK_THROUGH
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -111,7 +111,7 @@ pub(crate) fn click_through() -> Vec<i64> {
 /// main window under Chrome, takes nothing. Without a target window, every
 /// one of Thingy's counts.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn blockers(
+pub fn blockers(
     windows: &[AppWindow],
     own: i32,
     target: Option<i64>,
@@ -130,7 +130,7 @@ pub(crate) fn blockers(
 /// Whether one of `blockers` is over the point `x`, `y`: a real click
 /// there would land on Thingy.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn covers(blockers: &[AppWindow], x: f64, y: f64) -> bool {
+pub fn covers(blockers: &[AppWindow], x: f64, y: f64) -> bool {
     blockers.iter().any(|window| window.frame.holds(x, y))
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn covers(blockers: &[AppWindow], x: f64, y: f64) -> bool {
 /// few points spread over it, nearer the middle first. `None` when all are
 /// covered.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn free_point(area: Rect, blockers: &[AppWindow]) -> Option<(f64, f64)> {
+pub fn free_point(area: Rect, blockers: &[AppWindow]) -> Option<(f64, f64)> {
     const SPOTS: [(f64, f64); 13] = [
         (0.5, 0.5),
         (0.25, 0.5),
@@ -174,7 +174,7 @@ const PARENT_MARGIN: f64 = 24.0;
 /// element clicks its centre, so a large parent, such as a post holding the
 /// Like button that was hit, would click the middle of the post.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn may_press_parent(hit: Option<Rect>, parent: Option<Rect>) -> bool {
+pub fn may_press_parent(hit: Option<Rect>, parent: Option<Rect>) -> bool {
     let Some(parent) = parent else {
         return false;
     };
@@ -197,7 +197,7 @@ pub(crate) fn may_press_parent(hit: Option<Rect>, parent: Option<Rect>) -> bool 
 /// the window's title, windows and menus).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Change {
+pub enum Change {
     Nothing,
     Glance,
     Marks,
@@ -208,13 +208,13 @@ impl Change {
     /// a page highlights what is under it, so a glance that changed is no
     /// landing: the real click follows.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn posted_landed(self) -> bool {
+    pub fn posted_landed(self) -> bool {
         self == Self::Marks
     }
 
     /// Whether anything changed, for a press, a real click or a scroll.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn any(self) -> bool {
+    pub fn any(self) -> bool {
         self != Self::Nothing
     }
 }
@@ -224,14 +224,14 @@ impl Change {
 /// text, which opens the post only through the page's own click handler,
 /// which a click posted to the browser alone does not reach.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn real_click_first(role: Option<&str>, in_web_page: bool) -> bool {
+pub fn real_click_first(role: Option<&str>, in_web_page: bool) -> bool {
     in_web_page && role == Some("AXStaticText")
 }
 
 /// An app window on screen: its owner, its number and its frame.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct AppWindow {
+pub struct AppWindow {
     pub pid: i32,
     pub number: i64,
     pub frame: Rect,
@@ -240,7 +240,7 @@ pub(crate) struct AppWindow {
 /// The frontmost of `windows` (frontmost first) at `x`, `y` that is not
 /// one of this app's (`own`): where a click there is for.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn window_at(windows: &[AppWindow], own: i32, x: f64, y: f64) -> Option<AppWindow> {
+pub fn window_at(windows: &[AppWindow], own: i32, x: f64, y: f64) -> Option<AppWindow> {
     windows
         .iter()
         .find(|window| window.pid != own && window.frame.holds(x, y))
@@ -250,7 +250,7 @@ pub(crate) fn window_at(windows: &[AppWindow], own: i32, x: f64, y: f64) -> Opti
 /// The window of `pid` an event at `x`, `y` is for: its frontmost one
 /// there, else its frontmost one.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn window_of(windows: &[AppWindow], pid: i32, x: f64, y: f64) -> Option<i64> {
+pub fn window_of(windows: &[AppWindow], pid: i32, x: f64, y: f64) -> Option<i64> {
     let owned = || windows.iter().filter(|window| window.pid == pid);
     owned()
         .find(|window| window.frame.holds(x, y))
@@ -262,7 +262,7 @@ pub(crate) fn window_of(windows: &[AppWindow], pid: i32, x: f64, y: f64) -> Opti
 /// typed into it. Editors differ in line breaks and spaces, so those are
 /// compared loosely; when it held `text` already, it must hold it once more.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn typed(text: &str, before: &str, after: &str) -> bool {
+pub fn typed(text: &str, before: &str, after: &str) -> bool {
     let loose = |text: &str| {
         text.replace("\r\n", "\n")
             .replace('\r', "\n")
@@ -280,7 +280,7 @@ pub(crate) fn typed(text: &str, before: &str, after: &str) -> bool {
 /// How typed keys went into a field that held `before` and now holds `now`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Landing {
+pub enum Landing {
     /// The field shows the text.
     Landed,
     /// The field is as it was: the keys went nowhere, so another way may
@@ -291,7 +291,7 @@ pub(crate) enum Landing {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn landing(text: &str, before: &str, now: &str) -> Landing {
+pub fn landing(text: &str, before: &str, now: &str) -> Landing {
     if typed(text, before, now) {
         Landing::Landed
     } else if now == before {
@@ -304,7 +304,7 @@ pub(crate) fn landing(text: &str, before: &str, now: &str) -> Landing {
 /// A field's whole text with `text` typed at its end. An empty web field
 /// may hold a lone line break, which the text replaces.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn with_typed(before: &str, text: &str) -> String {
+pub fn with_typed(before: &str, text: &str) -> String {
     match before {
         "\n" | "\r\n" if !text.starts_with('\n') => text.to_owned(),
         _ => format!("{before}{text}"),
@@ -315,14 +315,14 @@ pub(crate) fn with_typed(before: &str, text: &str) -> String {
 /// keys go to the app in front, and Chrome drops keys posted to it while
 /// it is behind. Never Thingy (`own`), and not when it is in front already.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn needs_front(front: Option<i32>, target: i32, own: i32) -> bool {
+pub fn needs_front(front: Option<i32>, target: i32, own: i32) -> bool {
     target > 0 && target != own && front != Some(target)
 }
 
 /// A way of typing into a field.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-pub(crate) enum Way {
+pub enum Way {
     /// Setting the field's selected text or value through accessibility.
     #[strum(serialize = "accessibility")]
     Accessibility,
@@ -340,7 +340,7 @@ pub(crate) enum Way {
 /// typed. An address bar takes keys only, as only typed text opens the
 /// page on Return, and so does a line break, which Return types.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn typing_ways(in_web_page: bool, address_bar: bool, text: &str) -> Vec<Way> {
+pub fn typing_ways(in_web_page: bool, address_bar: bool, text: &str) -> Vec<Way> {
     let keys_only = address_bar || text.contains('\n');
 
     match (keys_only, in_web_page) {
@@ -355,7 +355,7 @@ pub(crate) fn typing_ways(in_web_page: bool, address_bar: bool, text: &str) -> V
 /// (frontmost first) that is not. Thingy never reads its own windows: their
 /// web views abort the app when asked off the main thread.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn working_pid(front: Option<i32>, windows: &[i32], own: i32) -> Option<i32> {
+pub fn working_pid(front: Option<i32>, windows: &[i32], own: i32) -> Option<i32> {
     front
         .into_iter()
         .chain(windows.iter().copied())
@@ -365,7 +365,7 @@ pub(crate) fn working_pid(front: Option<i32>, windows: &[i32], own: i32) -> Opti
 /// The screen as a spoken message carries it, read now or kept from a
 /// moment ago when nothing changed since; `None` off a Mac or when it
 /// cannot be read. Blocks.
-pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
+pub fn screen(max_elements: u32) -> Option<Tree> {
     #[cfg(target_os = "macos")]
     return super::mac::screen(max_elements);
     #[cfg(not(target_os = "macos"))]
@@ -379,7 +379,7 @@ pub(crate) fn screen(max_elements: u32) -> Option<Tree> {
 /// `push` each screen that differs from the last, with what `held` says
 /// holds the next action. Off a Mac it returns at
 /// once. Blocks.
-pub(crate) fn watch(
+pub fn watch(
     max_elements: u32,
     stop: &AtomicBool,
     held: &dyn Fn() -> Option<Held>,
@@ -392,7 +392,7 @@ pub(crate) fn watch(
 }
 
 /// Which permissions desktop control needs are granted.
-pub(crate) fn permissions() -> Permissions {
+pub fn permissions() -> Permissions {
     #[cfg(target_os = "macos")]
     return super::mac::permissions();
     #[cfg(not(target_os = "macos"))]
@@ -400,7 +400,7 @@ pub(crate) fn permissions() -> Permissions {
 }
 
 /// Asks the system for `permission` and opens its page in its settings.
-pub(crate) fn request(permission: Permission) {
+pub fn request(permission: Permission) {
     #[cfg(target_os = "macos")]
     super::mac::request(permission);
     #[cfg(not(target_os = "macos"))]
@@ -408,7 +408,7 @@ pub(crate) fn request(permission: Permission) {
 }
 
 /// Asks the system for `permission` with its own prompt, opening nothing.
-pub(crate) fn prompt(permission: Permission) {
+pub fn prompt(permission: Permission) {
     #[cfg(target_os = "macos")]
     super::mac::prompt(permission);
     #[cfg(not(target_os = "macos"))]
@@ -416,7 +416,7 @@ pub(crate) fn prompt(permission: Permission) {
 }
 
 /// The permissions in `granted` that are not.
-pub(crate) fn missing(granted: Permissions) -> Vec<Permission> {
+pub fn missing(granted: Permissions) -> Vec<Permission> {
     let mut missing = Vec::new();
 
     if !granted.accessibility {
@@ -433,7 +433,7 @@ pub(crate) fn missing(granted: Permissions) -> Vec<Permission> {
 /// A computer that is not a Mac: it answers what it has, which is no
 /// permission, and refuses the rest.
 #[cfg(any(test, not(target_os = "macos")))]
-pub(crate) struct Elsewhere;
+pub struct Elsewhere;
 
 #[cfg(any(test, not(target_os = "macos")))]
 impl Hands for Elsewhere {
