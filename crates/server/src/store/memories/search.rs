@@ -1,7 +1,8 @@
-//! Finding memories by meaning: search, similar and closest.
+//! Finding memories: by meaning (search, similar and closest), by time, and the few each turn reads.
 
 use super::{
-    super::Store, AT, CATEGORY, CLOSEST_CANDIDATES, SCOPE, Scope, Scored, USER, row_from, time_text,
+    super::Store, AT, CATEGORY, CLOSEST_CANDIDATES, CORE, SCOPE, Scope, Scored, USER, VALID_FROM,
+    VALID_UNTIL, row_from, time_text,
 };
 use crate::{account::user::UserKey, store::MemoryRow};
 use anyhow::Result;
@@ -103,7 +104,7 @@ impl Store {
         to: DateTime<Utc>,
         limit: usize,
     ) -> Result<Vec<MemoryRow>> {
-        let rows = sqlx::query(
+        let query = sqlx::query(
             "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
              FROM memories m
              JOIN memory_meta mm ON mm.memory_id = m.id
@@ -120,9 +121,92 @@ impl Store {
         .bind(AT)
         .bind(time_text(from))
         .bind(time_text(to))
-        .bind(Utc::now().timestamp())
-        .fetch_all(&self.pool)
-        .await?;
+        .bind(Utc::now().timestamp());
+        let mut found = self.read_rows(query).await?;
+        found.sort_by_key(|row| std::cmp::Reverse(row.at));
+        found.truncate(limit);
+        Ok(found)
+    }
+
+    /// The user's memories among `ids`, in no order; ids that are gone or someone else's are left out.
+    pub(crate) async fn memories_by_ids(
+        &self,
+        user: &UserKey,
+        ids: &[String],
+    ) -> Result<Vec<MemoryRow>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let query = sqlx::query(
+            "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
+             FROM memories m
+             JOIN memory_meta mm ON mm.memory_id = m.id
+             WHERE m.id = ANY($3)
+               AND m.id IN (SELECT memory_id FROM memory_meta WHERE key = $1 AND value = $2)
+               AND (m.expires_at IS NULL OR m.expires_at > $4)
+             GROUP BY m.id, m.content",
+        )
+        .bind(USER)
+        .bind(user.as_ref())
+        .bind(ids)
+        .bind(Utc::now().timestamp());
+        self.read_rows(query).await
+    }
+
+    /// The user's memories that may be in the profile: those in it, and those with days.
+    /// The profile is built every turn, so this reads far fewer rows than `memory_rows`.
+    pub(crate) async fn profile_rows(&self, user: &UserKey) -> Result<Vec<MemoryRow>> {
+        let query = sqlx::query(
+            "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
+             FROM memories m
+             JOIN memory_meta mm ON mm.memory_id = m.id
+             WHERE m.id IN (SELECT memory_id FROM memory_meta WHERE key = $1 AND value = $2)
+               AND m.id IN (SELECT memory_id FROM memory_meta WHERE key IN ($3, $4, $5))
+               AND (m.expires_at IS NULL OR m.expires_at > $6)
+             GROUP BY m.id, m.content",
+        )
+        .bind(USER)
+        .bind(user.as_ref())
+        .bind(CORE)
+        .bind(VALID_FROM)
+        .bind(VALID_UNTIL)
+        .bind(Utc::now().timestamp());
+        let mut rows = self.read_rows(query).await?;
+        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(rows)
+    }
+
+    /// The user's memories whose text contains `text`, ignoring case, most recently changed first.
+    pub(crate) async fn memories_containing(
+        &self,
+        user: &UserKey,
+        text: &str,
+    ) -> Result<Vec<MemoryRow>> {
+        let query = sqlx::query(
+            "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
+             FROM memories m
+             JOIN memory_meta mm ON mm.memory_id = m.id
+             WHERE m.id IN (SELECT memory_id FROM memory_meta WHERE key = $1 AND value = $2)
+               AND strpos(lower(m.content), lower($3)) > 0
+               AND (m.expires_at IS NULL OR m.expires_at > $4)
+             GROUP BY m.id, m.content",
+        )
+        .bind(USER)
+        .bind(user.as_ref())
+        .bind(text)
+        .bind(Utc::now().timestamp());
+        let mut rows = self.read_rows(query).await?;
+        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(rows)
+    }
+
+    /// Rows of a query giving `id`, `content` and the metadata as `keys` and `vals`.
+    async fn read_rows(
+        &self,
+        query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    ) -> Result<Vec<MemoryRow>> {
+        let rows = query.fetch_all(&self.pool).await?;
         let mut found = Vec::with_capacity(rows.len());
 
         for row in rows {
@@ -132,8 +216,6 @@ impl Store {
             found.push(row_from(row.try_get("id")?, row.try_get("content")?, &meta));
         }
 
-        found.sort_by_key(|row| std::cmp::Reverse(row.at));
-        found.truncate(limit);
         Ok(found)
     }
 }

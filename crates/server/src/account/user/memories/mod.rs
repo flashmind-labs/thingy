@@ -61,25 +61,32 @@ impl User {
                     && found.row.valid.from.is_none_or(|from| from <= today)
             })
             .collect();
-        let mut then: Vec<Scored> = between
-            .into_iter()
-            .map(|row| Scored {
-                score: similar
-                    .iter()
-                    .find(|found| found.row.id == row.id)
-                    .map_or(SPAN_SCORE, |found| found.score),
-                row,
+        // What happened then and also matches leads, then what matches, then the rest of then.
+        let shown: std::collections::HashSet<&str> =
+            between.iter().map(|row| row.id.as_str()).collect();
+        let mut ranked: Vec<(bool, Scored)> = similar
+            .iter()
+            .filter(|found| !shown.contains(found.row.id.as_str()))
+            .map(|found| {
+                let scored = Scored {
+                    row: found.row.clone(),
+                    score: found.score,
+                };
+                (false, scored)
             })
             .collect();
-        then.sort_by(|a, b| b.score.total_cmp(&a.score));
-        let shown: std::collections::HashSet<String> =
-            then.iter().map(|found| found.row.id.clone()).collect();
-        then.extend(
-            similar
-                .into_iter()
-                .filter(|found| !shown.contains(&found.row.id)),
-        );
-        Ok(then)
+        ranked.extend(between.into_iter().map(|row| {
+            let matched = similar.iter().find(|found| found.row.id == row.id);
+            let scored = Scored {
+                score: matched.map_or(SPAN_SCORE, |found| found.score),
+                row,
+            };
+            (matched.is_some(), scored)
+        }));
+        ranked.sort_by(|(a_then, a), (b_then, b)| {
+            b_then.cmp(a_then).then(b.score.total_cmp(&a.score))
+        });
+        Ok(ranked.into_iter().map(|(_, scored)| scored).collect())
     }
 
     /// Memories that still hold, ranked against `query`; an empty query lists the newest.
@@ -194,6 +201,11 @@ impl User {
             .into_iter()
             .map(hit)
             .collect())
+    }
+
+    /// The memories among `ids` that still exist.
+    pub(crate) async fn memories_by_ids(&self, ids: &[String]) -> Result<Vec<MemoryRow>> {
+        self.store.memories_by_ids(&self.key, ids).await
     }
 
     /// The earlier versions of the memory `id`, newest first.

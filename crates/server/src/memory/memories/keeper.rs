@@ -280,6 +280,14 @@ impl RememberTool {
             }
         }
 
+        // The same thing done again is a new record, at its own hour.
+        if kind.is_record() {
+            let id = ledger.user.add_memory(fact).await?;
+            ledger.allow(&id);
+            ledger.count(|changes| changes.stored += 1);
+            return Ok(json!({"stored": true, "id": id}));
+        }
+
         let remembered = ledger.user.remember(fact).await?;
         ledger.allow(&remembered.id);
 

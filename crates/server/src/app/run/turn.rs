@@ -657,7 +657,9 @@ impl App {
 
         let zone = user.zone().await;
         let mut recalled = if memory_context::has_saved(&conversation) {
-            match timeout(MEMORY_RECALL_TIMEOUT, user.memory_rows()).await {
+            let ids = memory_context::saved_ids(&conversation);
+
+            match timeout(MEMORY_RECALL_TIMEOUT, user.memories_by_ids(&ids)).await {
                 Ok(Ok(rows)) => {
                     memory_context::activate(&mut conversation, &rows, user.today().await, zone)
                 }
@@ -1308,7 +1310,9 @@ impl App {
         }
 
         if !was_compacted && !recalled.is_empty() {
-            match timeout(MEMORY_RECALL_TIMEOUT, user.memory_rows()).await {
+            let ids = memory_context::entry_ids(&recalled);
+
+            match timeout(MEMORY_RECALL_TIMEOUT, user.memories_by_ids(&ids)).await {
                 Ok(Ok(rows)) => {
                     memory_context::retain_current(
                         &mut recalled,

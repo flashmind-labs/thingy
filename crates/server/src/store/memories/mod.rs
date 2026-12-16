@@ -30,7 +30,7 @@ use sqlx::PgPool;
 /// Memories whose days are over are kept this long, then deleted.
 const ENDED_KEPT_DAYS: u64 = 30;
 /// Most memories read for one user at once.
-pub(crate) const MAX_ROWS: usize = 2000;
+pub(crate) const MAX_ROWS: usize = 10_000;
 
 const USER: &str = "user";
 const CATEGORY: &str = "category";

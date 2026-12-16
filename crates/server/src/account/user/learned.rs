@@ -133,7 +133,10 @@ impl User {
 
     /// The memory profile for a chat's context, `None` when it is empty.
     pub async fn memory_profile(&self) -> Result<Option<String>> {
-        Ok(profile(&self.memory_rows().await?, self.today().await))
+        Ok(profile(
+            &self.store.profile_rows(&self.key).await?,
+            self.today().await,
+        ))
     }
 
     /// What to tell the model about the languages the user speaks: the ones
@@ -150,7 +153,8 @@ impl User {
 
     /// The memory saying which languages the user speaks, if there is one.
     pub async fn remembered_languages(&self) -> Result<Option<String>> {
-        let rows = self.memory_rows().await?;
+        // Only memories that say "speaks" can name them.
+        let rows = self.store.memories_containing(&self.key, "speaks").await?;
         Ok(languages(&rows, self.today().await).map(str::to_owned))
     }
 

@@ -52,6 +52,21 @@ pub(super) fn has_saved(chat: &Conversation) -> bool {
     chat.entries().iter().any(|entry| tagged(entry, SAVED))
 }
 
+/// The ids of the memories saved in `chat`, to read only those back.
+pub(super) fn saved_ids(chat: &Conversation) -> Vec<String> {
+    chat.entries()
+        .iter()
+        .filter(|entry| tagged(entry, SAVED))
+        .filter_map(id)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The ids of recalled `entries`.
+pub(super) fn entry_ids(entries: &[ConversationEntry]) -> Vec<String> {
+    entries.iter().filter_map(id).map(str::to_owned).collect()
+}
+
 pub(crate) fn discard_saved(chat: &mut Conversation) {
     chat.entries_mut().retain(|entry| !tagged(entry, SAVED));
 }

@@ -45,6 +45,19 @@ fn the_task_gives_local_times_and_the_zone() {
 }
 
 #[test]
+fn the_kinds_offered_are_the_ones_accepted() {
+    let user = MemoryKind::VARIANTS;
+    assert!(
+        user.contains(&"person") && user.contains(&"decision"),
+        "{user:?}"
+    );
+
+    for kind in user {
+        assert!(kind.parse::<MemoryKind>().is_ok());
+    }
+}
+
+#[test]
 fn at_reads_the_local_hour() {
     let at = parse_at("2026-12-15 18", madrid()).unwrap();
     assert_eq!(at, Utc.with_ymd_and_hms(2026, 12, 15, 17, 0, 0).unwrap());
@@ -154,6 +167,15 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
         .await;
         assert!(stored.is_success(), "{}", stored.output());
     }
+
+    // Done again on another day, it is a second record rather than an update.
+    let again = call(
+        tools[0].as_ref(),
+        json!({"text": "Thingy emailed Ana about the late arrival.", "at": "2026-12-16 09", "kind": "action"}),
+    )
+    .await;
+    assert!(again.is_success(), "{}", again.output());
+    assert_eq!(user.memory_rows().await.unwrap().len(), 4);
 
     let from = parse_at("2026-12-15 14", madrid()).unwrap();
     let to = parse_at("2026-12-15 17", madrid()).unwrap();
