@@ -484,6 +484,7 @@ impl ReportSheet {
                 .justify_between()
                 .mb(px(12.))
                 .text_size(Text::Control.size())
+                .line_height(px(15.))
                 .text_color(t.muted)
                 .child("Total")
                 .child(size_label(total))
@@ -678,6 +679,7 @@ fn label(text: &'static str, t: &Tokens) -> AnyElement {
     div()
         .mb(px(8.))
         .text_size(Text::Small.size())
+        .line_height(px(16.))
         .text_color(t.muted)
         .child(text)
         .into_any_element()
@@ -734,6 +736,7 @@ fn row(t: &Tokens, ruled: bool) -> gpui_kit::Div {
         .px(px(12.))
         .py(px(8.))
         .text_size(Text::Small.size())
+        .line_height(px(16.))
         .text_color(t.fg)
         .when(ruled, |d| d.border_t_1().border_color(t.border))
 }
