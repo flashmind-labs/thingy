@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
-import { recentChats, recentIndex } from "../src/bar/recent-state.ts";
+import { type HoldInput, type HoldState, nextHold, recentChats, recentIndex } from "../src/bar/recent-state.ts";
 
 const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ kind: "chat", id, title: id, pinned, updated_at });
 
@@ -28,4 +28,30 @@ test("digits 1 to 9 pick a row; anything else picks none", () => {
   assert.equal(key("10"), null);
   assert.equal(key("2", { shiftKey: true }), null);
   assert.equal(key("2", { altKey: true }), null);
+});
+
+test("holding the command key alone shows the strip after the wait; anything else hides it", () => {
+  const run = (inputs: HoldInput[], from: HoldState = "idle", name = "Meta") => inputs.reduce((state, input) => nextHold(state, input, name), from);
+  const down = (key: string, command = true): HoldInput => ({ kind: "down", key, command });
+  const up = (key: string, command = false): HoldInput => ({ kind: "up", key, command });
+
+  assert.equal(run([down("Meta")]), "waiting");
+  assert.equal(run([down("Meta"), { kind: "elapsed" }]), "shown");
+  // Held down, the key repeats without starting over.
+  assert.equal(run([down("Meta"), { kind: "elapsed" }, down("Meta")]), "shown");
+  assert.equal(run([down("Meta"), { kind: "elapsed" }, up("Meta")]), "idle");
+  // ⌘C before the wait ends: no strip, and none later in the same hold.
+  assert.equal(run([down("Meta"), down("c"), { kind: "elapsed" }]), "idle");
+  // A digit picks a chat and the strip goes.
+  assert.equal(run([down("Meta"), { kind: "elapsed" }, down("2")]), "idle");
+  // The window went away, or a release went missing: the next event without the key ends it.
+  assert.equal(run([down("Meta"), { kind: "elapsed" }, { kind: "away" }]), "idle");
+  assert.equal(run([{ kind: "pointer", command: false }], "shown"), "idle");
+  assert.equal(run([{ kind: "pointer", command: true }], "shown"), "shown");
+  assert.equal(run([up("Shift", false)], "shown"), "idle");
+  assert.equal(run([up("Shift", true)], "shown"), "shown");
+  assert.equal(run([{ kind: "elapsed" }]), "idle");
+  // Windows holds Control.
+  assert.equal(run([down("Control"), { kind: "elapsed" }], "idle", "Control"), "shown");
+  assert.equal(run([down("Meta")], "idle", "Control"), "idle");
 });

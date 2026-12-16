@@ -72,6 +72,9 @@ pane.connect({
     closeSettings();
     if (view) go(view);
   },
+  openChat(id) {
+    go({ chat: { session: id } });
+  },
 });
 
 /// A new chat that starts with `prompt`, from the palette's ⌘↵ or another window.

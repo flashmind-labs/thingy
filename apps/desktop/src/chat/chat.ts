@@ -8,11 +8,11 @@ import { createChatBody, disposeChatBody } from "./transcript.ts";
 
 import { attach, attached, drawAttached, unattach } from "./attach.ts";
 import { composeField } from "./compose.ts";
-import { $, bar, here, live, PANE, queued, S } from "../bar/core.ts";
+import { $, bar, here, live, PANE, queued, S, windowHooks } from "../bar/core.ts";
 import { recentChats } from "../bar/recent-state.ts";
 import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
-import { takeDraft, type LiveView } from "../bar/live.ts";
+import { LV, takeDraft, VN, type LiveView } from "../bar/live.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
 import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -122,7 +122,7 @@ export function drawQueue() {
   };
   flushSync(() => shell.page.show({ view: "chat", props: {
     body: shell.body, hints: currentChatHints(), running: !!here()?.run, followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
-    recent: barRecent(), openRecent: (id: string) => void openRecent(id),
+    recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },
     edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: () => sendQueued(S.session),
@@ -134,9 +134,33 @@ export function barRecent() {
   return !PANE && S.view === "chat" && S.session === null && !here()?.run && !chatShell?.dock ? recentChats(S.cache) : [];
 }
 
-/// Goes on with chat `id` in the bar. Words typed in the new chat's prompt go along.
+/// The chats ⌘1 to ⌘9 go to from any chat, in the bar or the window, numbered as the bar lists
+/// them. The open chat keeps its number. Empty while live mode has the chat.
+export function switchChats() {
+  return S.view === "chat" && !LV.on && !chatShell?.dock ? recentChats(S.cache) : [];
+}
+
+/// Whether the strip of numbered chats shows, while the command key is held in a chat.
+let switcherShown = false;
+export function showSwitcher(shown: boolean) {
+  if (switcherShown === shown) return;
+  switcherShown = shown;
+  drawQueue();
+}
+
+/// Goes on with chat `id`: in the bar here, in the window through its own navigation. Words typed
+/// in the prompt go along; the chat already open stays as it is.
 export async function openRecent(id: string) {
+  showSwitcher(false);
+  if (id === S.session && S.view === "chat") return focusAsk();
   const typed = chatAsk.current?.value ?? "";
+
+  if (PANE && windowHooks) {
+    // The window opens the chat after a beat, in a new prompt: the words wait as its draft.
+    if (typed) { const kept = VN.drafts.get(id); VN.drafts.set(id, kept ? `${typed} ${kept}` : typed); }
+    return windowHooks.openChat(id);
+  }
+
   const opening = openSession(id);
   if (typed) setAsk(typed);
   focusAsk();

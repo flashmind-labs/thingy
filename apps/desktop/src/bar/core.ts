@@ -177,6 +177,8 @@ export interface WindowHooks {
   /// A page Settings leads to, such as Apps: the sheet closes and the pane
   /// shows it; null only closes.
   settingsAway(view: PanePage | null): void;
+  /// ⌘1 to ⌘9 in the pane's chat: the window goes to chat `id`, as a click in its sidebar does.
+  openChat(id: string): void;
 }
 
 /// Set by the window once it has loaded the pane.

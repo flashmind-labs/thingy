@@ -2,15 +2,16 @@ import { closeChatFind, openChatFind, stepChatFind } from "../chat/find.ts";
 import { drawThrough } from "../chat/history.ts";
 
 import type { ChatBody } from "../ui/turn.ts";
-import { commandKey } from "../ui/platform.ts";
+import { commandKey, WINDOWS } from "../ui/platform.ts";
+import { onShownChange } from "../ui/active.ts";
 
 import { keyHidden } from "../settings/subscription.ts";
 
 import { A, addServer, cancelServerAdd, drawMcpTools, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
-import { barRecent, newChat, openInWindow, openRecent, renderChat, toWindow } from "../chat/chat.ts";
-import { recentIndex } from "./recent-state.ts";
+import { barRecent, newChat, openInWindow, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
+import { HOLD_MS, type HoldInput, type HoldState, nextHold, recentIndex } from "./recent-state.ts";
 import { popQueued, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
@@ -137,7 +138,38 @@ export function liveKeys(e: KeyboardEvent, cmd: boolean) {
 
 /// In the window, whether the pane is on screen and takes the keys.
 let paneMounted = false;
-export function mountPane(on: boolean) { paneMounted = on; }
+export function mountPane(on: boolean) { paneMounted = on; if (!on) holdStep({ kind: "away" }); }
+
+// ---------- Holding the command key in a chat ----------
+
+const COMMAND_NAME = WINDOWS ? "Control" : "Meta";
+let hold: HoldState = "idle";
+let holdTimer: ReturnType<typeof setTimeout> | null = null;
+
+/// Whether the strip of numbered chats can show: a chat on screen with chats to go to, and none
+/// listed under a new chat's prompt already.
+function canHold() {
+  return (!PANE || paneMounted) && !$("#viewer") && !dialogOpen() && !barRecent().length && switchChats().length > 0;
+}
+
+function holdStep(input: HoldInput) {
+  let next = nextHold(hold, input, COMMAND_NAME);
+  if (next === "waiting" && hold === "idle" && !canHold()) next = "idle";
+  if (next === hold) return;
+  hold = next;
+  if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+  if (next === "waiting") holdTimer = setTimeout(() => holdStep({ kind: "elapsed" }), HOLD_MS);
+  showSwitcher(next === "shown" && canHold());
+}
+
+// Capturing, so keys other handlers stop still end the hold.
+document.addEventListener("keydown", e => holdStep({ kind: "down", key: e.key, command: commandKey(e) }), true);
+document.addEventListener("keyup", e => holdStep({ kind: "up", key: e.key, command: commandKey(e) }), true);
+document.addEventListener("pointerdown", e => holdStep({ kind: "pointer", command: commandKey(e) }), true);
+document.addEventListener("pointermove", e => holdStep({ kind: "pointer", command: commandKey(e) }), true);
+window.addEventListener("blur", () => holdStep({ kind: "away" }));
+document.addEventListener("visibilitychange", () => { if (document.hidden) holdStep({ kind: "away" }); });
+onShownChange(shown => { if (!shown) holdStep({ kind: "away" }); }, PANE);
 document.addEventListener("keydown", e => {
   const cmd = commandKey(e);
   if (PANE && !paneMounted) return;
@@ -200,8 +232,8 @@ document.addEventListener("keydown", e => {
     if (cmd && key === "d" && asked) { e.preventDefault(); return answerWork(S.session, asked, "deny"); }
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
     if (!PANE && cmd && key === "o") { e.preventDefault(); return openInWindow(S.session); }
-    const pick = cmd && !e.isComposing ? recentIndex(e) : null;
-    const recent = pick === null ? undefined : barRecent()[pick];
+    const pick = cmd && !e.isComposing && !dialogOpen() ? recentIndex(e) : null;
+    const recent = pick === null ? undefined : switchChats()[pick];
     if (recent) { e.preventDefault(); return void openRecent(recent.id); }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
 

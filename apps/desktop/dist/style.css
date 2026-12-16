@@ -219,6 +219,15 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .drecent .dchat:hover { background: color-mix(in srgb, var(--fg) 7%, transparent) }
 .drecent .dchat kbd { flex: none; color: var(--muted) }
 .drecent .dchat .t span { font-size: 13px }
+/* While the command key is held in a chat: the same rows over the chat, the open one marked. */
+.dhop { position: absolute; z-index: 30; top: 64px; right: 12px; width: min(340px, calc(100% - 24px)); display: grid; grid-template-columns: minmax(0, 1fr); padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); animation: dover .12s var(--ease) }
+.dhop .dchat { gap: 10px; padding: 4px 8px; cursor: pointer }
+.dhop .dchat:hover { background: color-mix(in srgb, var(--fg) 7%, transparent) }
+.dhop .dchat[aria-current="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent) }
+.dhop .dchat kbd { flex: none; color: var(--muted) }
+.dhop .dchat .t span { font-size: 13px }
+.dbar[data-mode="window"] .dhop { top: 16px; right: var(--col-r, 16px) }
 .dchat mark, .dmem mark { background: color-mix(in srgb, var(--hot) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 1px }
 
 .dwin { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 22px 24px 24px }

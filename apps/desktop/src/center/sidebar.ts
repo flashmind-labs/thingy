@@ -4,6 +4,7 @@ import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
+import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openInWindow } from "../chat/chat.ts";
 import { renderGroup, renderInvite } from "../chat/groups.ts";
@@ -97,7 +98,13 @@ function fetchChats() {
   const version = ++runningReadVersion;
   pane.activeRuns().then(runs => { if (version === runningReadVersion) { serverRunning = runs; drawSide(); } });
   const mine: Promise<ChatItem[]> = pane.chatRows().then(rows => {
-    if (chatFetch === mine) chatList = rows;
+    if (chatFetch === mine) {
+      chatList = rows;
+      // The pane's ⌘1 to ⌘9 number chats from the same list the bar keeps.
+      S.cache = rows;
+      refreshHints();
+    }
+
     return rows;
   }).finally(() => { if (chatFetch === mine) chatFetch = null; });
   return chatFetch = mine;

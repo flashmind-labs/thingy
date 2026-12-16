@@ -1,5 +1,5 @@
 import { attachedCount } from "../chat/attach.ts";
-import { barRecent, drawQueue, openInWindow } from "../chat/chat.ts";
+import { barRecent, drawQueue, openInWindow, switchChats } from "../chat/chat.ts";
 import { forRoutine } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
@@ -57,8 +57,9 @@ export function chatHints() {
   const typed = chatAsk.current?.value;
   if (typed?.includes("\n")) return make([[ICON.ret, "send"], [`⇧${ICON.ret}`, "new line"], ["⌘K", "chats"], ["esc", "to hide"]]);
   if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
-  if (PANE) return make([["⌘K", "search"], newHint(), [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
-  const recent: Hint[] = barRecent().length ? [["⌘1-9", "recent"]] : [];
+  // Under a new chat's prompt the bar lists them; in a chat, holding ⌘ shows them.
+  const recent: Hint[] = barRecent().length ? [["⌘1-9", "recent"]] : switchChats().length > 1 ? [["⌘1-9", "switch"]] : [];
+  if (PANE) return make([["⌘K", "search"], newHint(), ...recent, [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ...recent, ["esc", "to hide"]]);
   return make([newHint(), ["⌘K", "chats"], ...recent, ...(S.live ? [["hold ⌥", "talk"], ["⌥⌥⌥", "live"]] as Hint[] : []), ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }

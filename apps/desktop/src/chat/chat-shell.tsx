@@ -10,6 +10,7 @@ import { LiveDock, LiveSheet } from "../bar/live-dock.tsx";
 import { LIVE_CHATS, VOICE_ICON, type LiveView } from "../bar/live.ts";
 import type { ChatRow } from "../bar/core.ts";
 import { formatAgo } from "../ui/format.ts";
+import { WINDOWS } from "../ui/platform.ts";
 import { ICON } from "../ui/icons.tsx";
 import { ChatNavigation } from "./navigation-view.tsx";
 import { fileKind, fileSize } from "./media.ts";
@@ -93,12 +94,27 @@ function askPlaceholder({ pics, files }: Attachments, followUp: boolean) {
   return followUp ? "Ask a follow-up…" : "Ask Thingy…";
 }
 
-/// The bar's recent chats under a new chat's prompt, each with the key that opens it.
-function RecentChats({ rows, open }: { rows: readonly ChatRow[]; open(id: string): void }) {
-  return <div className="drecent" id="recent" role="group" aria-label="Recent chats">{rows.map((row, index) => <button type="button" className="dchat" key={row.id} data-id={row.id} onClick={() => open(row.id)}><kbd>⌘{index + 1}</kbd>{LIVE_CHATS.has(row.id) && <span className="grp vmic" aria-label="Spoken" dangerouslySetInnerHTML={{ __html: VOICE_ICON.mic }} />}<span className="t"><span>{row.title}</span></span><span className="w">{formatAgo(row.updated_at, "chat")}</span></button>)}</div>;
+/// A recent chat with the key that opens it, under a new chat's prompt or in the strip.
+function KeyedChat({ row, index, current, open }: { row: ChatRow; index: number; current: boolean; open(id: string): void }) {
+  return <button type="button" className="dchat" data-id={row.id} aria-current={current} onClick={() => open(row.id)}><kbd>{WINDOWS ? "Ctrl+" : "⌘"}{index + 1}</kbd>{LIVE_CHATS.has(row.id) && <span className="grp vmic" aria-label="Spoken" dangerouslySetInnerHTML={{ __html: VOICE_ICON.mic }} />}<span className="t"><span>{row.title}</span></span><span className="w">{formatAgo(row.updated_at, "chat")}</span></button>;
 }
 
-export function ChatShell({ body, hints, running, followUp, queue, attachments, dock, recent, unattach, edit, remove, send, openRecent }: { body: ChatBody; hints: HintViewModel; running: boolean; followUp: boolean; queue: Queue | null; attachments: Attachments; dock: LiveView | null; recent: readonly ChatRow[]; unattach(index: number): void; edit(index: number): void; remove(index: number): void; send(): void; openRecent(id: string): void }) {
+/// The bar's recent chats under a new chat's prompt.
+function RecentChats({ rows, open }: { rows: readonly ChatRow[]; open(id: string): void }) {
+  return <div className="drecent" id="recent" role="group" aria-label="Recent chats">{rows.map((row, index) => <KeyedChat key={row.id} row={row} index={index} current={false} open={open} />)}</div>;
+}
+
+/// The chats ⌘1 to ⌘9 go to, shown over a chat while the command key is held; the open one is marked.
+export interface Switcher {
+  rows: readonly ChatRow[];
+  current: string | null;
+}
+
+function SwitchStrip({ switcher: { rows, current }, open }: { switcher: Switcher; open(id: string): void }) {
+  return <div className="dhop" id="switcher" role="group" aria-label="Go to a recent chat">{rows.map((row, index) => <KeyedChat key={row.id} row={row} index={index} current={row.id === current} open={open} />)}</div>;
+}
+
+export function ChatShell({ body, hints, running, followUp, queue, attachments, dock, recent, switcher, unattach, edit, remove, send, openRecent }: { body: ChatBody; hints: HintViewModel; running: boolean; followUp: boolean; queue: Queue | null; attachments: Attachments; dock: LiveView | null; recent: readonly ChatRow[]; switcher: Switcher | null; unattach(index: number): void; edit(index: number): void; remove(index: number): void; send(): void; openRecent(id: string): void }) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const current = host.current;
@@ -110,7 +126,7 @@ export function ChatShell({ body, hints, running, followUp, queue, attachments, 
   // Typing while words come in would be written over.
   const dictating = useStore(dictation, active);
   const seen = new Map<string, number>();
-  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}{!followUp && !running && <Welcome />}<div className={`dinput dgrow${dock ? " lhid" : ""}`}><AvatarFace mood={running ? "thinking" : "idle"} className={followUp ? "" : "big"} /><textarea ref={chatAsk} id="ask" rows={1} placeholder={listening ? "Listening…" : askPlaceholder(attachments, followUp)} autoComplete="off" spellCheck={false} readOnly={dictating} onInput={clearDictationError} /><MicButton />{running && <button className="dbtn" id="stopRun" aria-label="Stop the reply" onClick={() => { stop(); focusAsk(); }}><span className="dstopico" />Stop</button>}{!running && <button className="dsend" id="sendAsk" aria-label="Send" title="Send" onClick={sendTyped} dangerouslySetInnerHTML={{ __html: ICON.send }} />}<AskGrip /></div>{recent.length > 0 && <RecentChats rows={recent} open={openRecent} />}{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} style={{ display: "contents" }} />{queue && !!queue.list.length && <div className="ag-queue" id="queue">{queue.list.map((text, index) => {
+  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}{!followUp && !running && <Welcome />}<div className={`dinput dgrow${dock ? " lhid" : ""}`}><AvatarFace mood={running ? "thinking" : "idle"} className={followUp ? "" : "big"} /><textarea ref={chatAsk} id="ask" rows={1} placeholder={listening ? "Listening…" : askPlaceholder(attachments, followUp)} autoComplete="off" spellCheck={false} readOnly={dictating} onInput={clearDictationError} /><MicButton />{running && <button className="dbtn" id="stopRun" aria-label="Stop the reply" onClick={() => { stop(); focusAsk(); }}><span className="dstopico" />Stop</button>}{!running && <button className="dsend" id="sendAsk" aria-label="Send" title="Send" onClick={sendTyped} dangerouslySetInnerHTML={{ __html: ICON.send }} />}<AskGrip /></div>{recent.length > 0 && <RecentChats rows={recent} open={openRecent} />}{switcher && switcher.rows.length > 0 && <SwitchStrip switcher={switcher} open={openRecent} />}{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} style={{ display: "contents" }} />{queue && !!queue.list.length && <div className="ag-queue" id="queue">{queue.list.map((text, index) => {
     const occurrence = seen.get(text) ?? 0; seen.set(text, occurrence + 1);
     return <div className="it" key={`${text}\0${occurrence}`}><span className="lbl">Queued</span><span className="t" title={text}>{text}</span><span className="w">{queue.held ? "not sent" : "after the reply"}</span>{queue.held && !index && <button data-q="send" onClick={send}>Send</button>}<button data-q={index} data-act="edit" onClick={() => edit(index)}>Edit</button><button data-q={index} aria-label="Remove" onClick={() => remove(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>;
   })}</div>}<HintView value={hints} /><ChatNavigation body={body} /></>;
