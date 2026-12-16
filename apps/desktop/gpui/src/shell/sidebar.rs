@@ -448,9 +448,11 @@ impl Sidebar {
             .flex()
             .items_center()
             .flex_none()
+            // Folded, it is centered; the simple layout keeps its padding.
             .map(|brand| match (self.folded, full) {
-                (true, _) => brand.justify_center(),
+                (true, true) => brand.justify_center().mb(px(12.)),
                 (false, true) => brand.justify_between().px(px(6.)).mb(px(12.)),
+                (true, false) => brand.justify_center().px(px(8.)).pt(px(4.)).pb(px(12.)),
                 (false, false) => brand.justify_between().px(px(8.)).pt(px(4.)).pb(px(12.)),
             })
             .when(!self.folded, |brand| {

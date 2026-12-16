@@ -51,6 +51,9 @@ pub struct Center {
     /// Counts page changes, so each new page fades in.
     pages: usize,
     drag: Option<Drag>,
+    /// The grip has the focus from the keyboard, so it shows
+    /// (`:focus-visible`).
+    grip_keyed: bool,
     frame_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
@@ -84,6 +87,7 @@ impl Center {
             shown: None,
             pages: 0,
             drag: None,
+            grip_keyed: false,
             frame_save: None,
             _subscriptions: subscriptions,
             _events: events,
@@ -207,6 +211,7 @@ impl Center {
         };
 
         cx.stop_propagation();
+        self.grip_keyed = true;
         self.sidebar.update(cx, |sidebar, cx| {
             let width = sidebar.width() + step;
             sidebar.set_width(width, cx);
@@ -215,6 +220,7 @@ impl Center {
 
     fn grip_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.grip, cx);
+        self.grip_keyed = false;
         self.drag = Some(Drag {
             from: f32::from(event.position.x),
             start: self.sidebar.read(cx).width(),
@@ -361,7 +367,7 @@ impl Center {
         let t = Tokens::global(cx);
         let accent = t.accent;
         let width = self.sidebar.read(cx).width();
-        let lit = self.drag.is_some() || self.grip.is_focused(window);
+        let lit = self.drag.is_some() || (self.grip_keyed && self.grip.is_focused(window));
 
         div()
             .id("side-grip")
