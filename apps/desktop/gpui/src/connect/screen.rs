@@ -45,6 +45,8 @@ pub struct ConnectScreen {
     /// There is something to go back to: the app has an address it may
     /// change. Not on first run.
     can_go_back: bool,
+    /// The field had the focus once, so Create no longer holds it.
+    touched: bool,
     _typing: Subscription,
 }
 
@@ -61,7 +63,8 @@ impl ConnectScreen {
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => screen.connect(cx),
-            InputEvent::Focus | InputEvent::Blur => {}
+            InputEvent::Focus => screen.touched = true,
+            InputEvent::Blur => {}
         });
         let can_go_back = Link::global(cx)
             .address()
@@ -78,6 +81,7 @@ impl ConnectScreen {
             busy: false,
             opened: false,
             can_go_back,
+            touched: false,
             _typing: typing,
         }
     }
@@ -141,11 +145,13 @@ impl ConnectScreen {
     }
 
     /// Keys stay in the screen: Esc goes back when there is somewhere to
-    /// go, Enter outside the field creates, as the focused button would.
+    /// go, and Enter creates while Create still has the first focus.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" if self.can_go_back => cx.emit(ConnectEvent::Back),
-            "enter" if !self.address.focus_handle(cx).is_focused(window) => self.create(cx),
+            "enter" if !self.touched && !self.address.focus_handle(cx).is_focused(window) => {
+                self.create(cx)
+            }
             _ => {}
         }
     }
