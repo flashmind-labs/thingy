@@ -1,59 +1,26 @@
-//! Group chats: how the bar draws them, and its commands to open, send to,
-//! create, join, leave and invite to a group.
+//! Group chats: the bar's commands to open, send to, create, join, leave
+//! and invite to a group, over the core's (`thingy_desktop_core::chat::groups`).
 
-pub use thingy_desktop_core::chat::groups::{GroupChatView, GroupView, MessageView};
+pub use thingy_desktop_core::chat::groups::{
+    Found, GroupApproval, GroupChatView, GroupView, InviteView, MessageView,
+};
 
 use crate::{
     center::{self, Chat, Shown},
-    chat::history::Pictures,
-    error::{DesktopError, Result},
-    thingy::{DataImage, Field, Service, image_uris, qr_svg},
+    error::Result,
+    thingy::{DataImage, Service},
 };
-use serde::Serialize;
 use tauri::{State, WebviewWindow};
+use thingy_desktop_core::chat::groups;
 use thingy_proto::{
-    AnswerGroupApproval, ApiError, CreateGroup, DeleteGroupReminder, GetGroup, GetGroupImages,
-    GroupInvite, GroupPreview, GroupReminder, JoinGroup, LeaveGroup, ListGroupReminders,
-    ListGroups, PeekGroup, PinGroup, SendToGroup, ShareGroupApps, format_group_code, group_code,
+    AnswerGroupApproval, DeleteGroupReminder, GroupReminder, ListGroupReminders, PinGroup,
+    ShareGroupApps,
 };
-use tokio::join;
-use uuid::Uuid;
-
-/// What the bar shows for a code that finds no group.
-const NO_GROUP: &str = "No group has this code. Check it, or ask for a new one.";
-
-/// An invite as the bar shows it: the code to read out and its QR.
-#[derive(Debug, Clone, Serialize)]
-pub struct InviteView {
-    pub code: String,
-    pub url: String,
-    pub qr_svg: String,
-}
-
-/// A tool call in a group waiting for this user's OK, which the bar shows
-/// on the group.
-#[derive(Debug, Clone, Serialize)]
-pub struct GroupApproval {
-    pub group_id: String,
-    pub query_id: String,
-    pub app: String,
-    pub action: String,
-    pub fields: Vec<Field>,
-}
 
 #[tauri::command]
 pub async fn list_groups(thingy: Service<'_>) -> Result<Vec<GroupView>> {
     // The copy answers at once; the server only before it first caught up.
-    if let Some(groups) = thingy.chats().groups() {
-        return Ok(groups);
-    }
-
-    if !thingy.has_server() {
-        return Ok(Vec::new());
-    }
-
-    let groups = thingy.call(ListGroups {}).await?;
-    Ok(groups.into_iter().map(GroupView::from).collect())
+    groups::list(&thingy).await
 }
 
 #[tauri::command]
@@ -64,28 +31,7 @@ pub async fn open_group(
 ) -> Result<GroupChatView> {
     // Made current before loading, so closing the group meanwhile is not undone.
     center::remember_for(&window, &thingy, Chat::Group(Some(id.clone())));
-
-    if let Some(view) = Uuid::parse_str(&id)
-        .ok()
-        .and_then(|g| thingy.chats().group(g))
-    {
-        return Ok(view);
-    }
-
-    let (chat, images) = join!(
-        thingy.call(GetGroup { id: id.clone() }),
-        thingy.call(GetGroupImages {
-            group_id: id.clone()
-        }),
-    );
-    let mut view = GroupChatView::from(chat?);
-    let mut pictures = Pictures::new(images);
-
-    for message in &mut view.messages {
-        message.images = pictures.take(message.seq);
-    }
-
-    Ok(view)
+    groups::open(&thingy, &id).await
 }
 
 /// The webview left the group, so its messages notify again.
@@ -101,16 +47,7 @@ pub async fn send_to_group(
     message: String,
     images: Vec<DataImage>,
 ) -> Result<MessageView> {
-    let images = image_uris(images)?;
-    let sent = thingy
-        .call(SendToGroup {
-            group_id,
-            request_id: Uuid::new_v4(),
-            message,
-            images,
-        })
-        .await?;
-    Ok(sent.into())
+    groups::send(&thingy, group_id, message, images).await
 }
 
 #[tauri::command]
@@ -119,49 +56,17 @@ pub async fn create_group(
     name: String,
     member_name: String,
 ) -> Result<GroupView> {
-    let group = thingy
-        .call(CreateGroup {
-            id: Uuid::new_v4(),
-            name,
-            member_name,
-        })
-        .await?;
-    Ok(group.into())
+    groups::create(&thingy, name, member_name).await
 }
 
 #[tauri::command]
 pub async fn group_invite(thingy: Service<'_>, id: String, reset: bool) -> Result<InviteView> {
-    let link = thingy.call(GroupInvite { id, reset }).await?;
-    Ok(InviteView {
-        code: format_group_code(&link.token),
-        qr_svg: qr_svg(&link.url)?,
-        url: link.url,
-    })
-}
-
-/// The group a typed code or pasted link opens, before joining it.
-#[derive(Serialize)]
-pub struct Found {
-    token: String,
-    preview: GroupPreview,
+    groups::invite(&thingy, id, reset).await
 }
 
 #[tauri::command]
 pub async fn peek_group(thingy: Service<'_>, code: String) -> Result<Found> {
-    let token = group_code(&code).ok_or_else(|| DesktopError::BadRequest(NO_GROUP.into()))?;
-
-    match thingy
-        .call(PeekGroup {
-            token: token.clone(),
-        })
-        .await
-    {
-        Ok(preview) => Ok(Found { token, preview }),
-        Err(DesktopError::Api(ApiError::NotFound {})) => {
-            Err(DesktopError::BadRequest(NO_GROUP.into()))
-        }
-        Err(e) => Err(e),
-    }
+    groups::peek(&thingy, &code).await
 }
 
 #[tauri::command]
@@ -170,32 +75,12 @@ pub async fn join_group(
     token: String,
     member_name: String,
 ) -> Result<GroupView> {
-    let name = member_name.clone();
-
-    match thingy.call(JoinGroup { token, member_name }).await {
-        Ok(group) => Ok(group.into()),
-        Err(DesktopError::Api(ApiError::Conflict { .. })) => Err(DesktopError::BadRequest(
-            format!("Someone in the group already goes by {name}"),
-        )),
-        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(
-            "This code no longer works. Ask for a new one.".into(),
-        )),
-        Err(e) => Err(e),
-    }
+    groups::join(&thingy, token, member_name).await
 }
 
 #[tauri::command]
 pub async fn leave_group(thingy: Service<'_>, shown: State<'_, Shown>, id: String) -> Result<()> {
-    thingy.call(LeaveGroup { id: id.clone() }).await?;
-
-    if let Ok(group) = Uuid::parse_str(&id) {
-        thingy.chats().forget(group);
-    }
-
-    if thingy.group().as_deref() == Some(id.as_str()) {
-        thingy.set_group(None);
-    }
-
+    groups::leave(&thingy, &id).await?;
     shown.leave_group(&id);
     Ok(())
 }
@@ -241,12 +126,5 @@ pub async fn answer_group_approval(
 /// the whole group.
 #[tauri::command]
 pub async fn group_typing(thingy: Service<'_>, group_id: String) -> Result<bool> {
-    if !thingy.has_server() {
-        return Ok(false);
-    }
-
-    let groups = thingy.call(ListGroups {}).await?;
-    Ok(groups
-        .into_iter()
-        .any(|group| group.id == group_id && group.thingy_typing))
+    groups::typing(&thingy, &group_id).await
 }

@@ -6,7 +6,7 @@ use crate::{
     bar, center,
     chat::groups::GroupApproval,
     thingy::{
-        Field, Notices, Thingy,
+        Notices, Thingy,
         state::{LinkState, NoticeVoice},
     },
     tray,
@@ -132,22 +132,7 @@ fn group_notice(app: &AppHandle, thingy: &Thingy, notice: Notice) {
     let _ = app.emit("group-changed", &id);
 
     if let Some(pending) = &notice.approval {
-        let _ = app.emit(
-            "group-approval",
-            GroupApproval {
-                group_id: id.clone(),
-                query_id: pending.query_id.clone(),
-                app: pending.approval.app.clone(),
-                action: pending.approval.action.clone(),
-                fields: pending
-                    .approval
-                    .fields
-                    .iter()
-                    .cloned()
-                    .map(Field::from)
-                    .collect(),
-            },
-        );
+        let _ = app.emit("group-approval", GroupApproval::new(id.clone(), pending));
     }
 
     if notice.changed || notice.title.is_empty() {

@@ -7,6 +7,7 @@ use super::route;
 use crate::{error::Result, thingy::Service, thingy::Thingy, voice::Voice};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
+use thingy_desktop_core::notices::is_alert;
 use thingy_proto::{DismissAlerts, Notice, ReadAlerts};
 use uuid::Uuid;
 
@@ -33,11 +34,7 @@ pub(super) async fn arrived(
             None
         }
     };
-    let is_alert = alerts.as_ref().is_some_and(|alerts| {
-        alerts
-            .iter()
-            .any(|alert| alert.session_id.to_string() == notice.session_id)
-    });
+    let is_alert = is_alert(alerts.as_deref(), &notice);
 
     if alerts.is_some()
         && let Err(e) = app.emit("alerts", alerts)

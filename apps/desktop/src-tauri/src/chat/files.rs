@@ -1,59 +1,16 @@
-//! Files and pictures sent in a chat: downloaded once into the cache, then
-//! opened, saved to Downloads or drawn as a data URL.
+//! Files and pictures sent in a chat, as commands over the core's cache
+//! (`thingy_desktop_core::chat::files`): opened, saved to Downloads or
+//! drawn as a data URL.
 
 use super::clipboard::ImageClipboard;
 use crate::{
     bar::app::open,
-    error::{CommandError, DesktopError, Result},
-    thingy::{Service, Thingy},
+    error::{CommandError, Result},
+    thingy::Service,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Manager, State};
-use thingy_proto::ApiError;
-use uuid::Uuid;
-
-/// What the bar shows for a file or picture the server no longer has.
-pub(crate) const GONE: &str = "No longer available";
-
-/// Whether `id` names a file and nothing else, so it is safe in a path.
-fn file_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
-
-/// Downloads file `id` to `path` unless an earlier download left it there.
-async fn cached(thingy: &Thingy, id: &str, path: &Path) -> Result<()> {
-    if path.exists() {
-        return Ok(());
-    }
-
-    match thingy.download(id, path).await {
-        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(GONE.into())),
-        other => other,
-    }
-}
-
-/// File `id` in the cache, downloaded the first time it is asked for.
-async fn cached_file(
-    app: &AppHandle,
-    thingy: &Thingy,
-    id: &str,
-    name: &str,
-) -> Result<PathBuf, CommandError> {
-    if !file_id(id) {
-        return Err(DesktopError::BadRequest("bad file".into()).into());
-    }
-
-    let dir = app.path().app_cache_dir()?.join("files").join(id);
-    fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
-    let path = dir.join(file_name(name));
-    cached(thingy, id, &path).await?;
-    Ok(path)
-}
+use thingy_desktop_core::chat::files;
 
 /// Opens a file Thingy sent, downloading it into the cache the first time.
 #[tauri::command]
@@ -63,7 +20,10 @@ pub async fn open_file(
     id: String,
     name: String,
 ) -> Result<(), CommandError> {
-    Ok(open(cached_file(&app, &thingy, &id, &name).await?)?)
+    let cache = app.path().app_cache_dir()?;
+    Ok(open(
+        files::cached_file(&thingy, &cache, &id, &name).await?,
+    )?)
 }
 
 /// Saves a file Thingy sent to Downloads, under a name not taken there yet,
@@ -75,42 +35,17 @@ pub async fn save_file(
     id: String,
     name: String,
 ) -> Result<PathBuf, CommandError> {
-    let from = cached_file(&app, &thingy, &id, &name).await?;
-    let to = free_name(&app.path().download_dir()?, &file_name(&name));
-    fs::copy(&from, &to).map_err(anyhow::Error::from)?;
-    Ok(to)
+    let cache = app.path().app_cache_dir()?;
+    let downloads = app.path().download_dir()?;
+    Ok(files::save_file(&thingy, &cache, &downloads, &id, &name).await?)
 }
 
 /// Shows a file `save_file` put in Downloads in Finder.
 #[tauri::command]
 pub fn reveal_file(app: AppHandle, path: PathBuf) -> Result<(), CommandError> {
-    let downloads = app.path().download_dir()?;
-
-    if path.parent() != Some(downloads.as_path()) || !path.is_file() {
-        return Err(DesktopError::BadRequest("not a saved file".into()).into());
-    }
-
+    files::saved_file(&app.path().download_dir()?, &path)?;
     crate::platform::reveal(&path)?;
     Ok(())
-}
-
-/// `name` in `dir`, or the first of `name 2`, `name 3` and so on that is
-/// free, the way Finder numbers a copy.
-pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let path = dir.join(name);
-
-    if !path.exists() {
-        return path;
-    }
-
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
-        _ => (name, String::new()),
-    };
-    (2..1000)
-        .map(|n| dir.join(format!("{stem} {n}{ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join(format!("{stem} {}{ext}", Uuid::new_v4())))
 }
 
 /// A picture someone sent, as a data URL the bar can draw. Its bytes are
@@ -122,33 +57,19 @@ pub async fn picture(
     id: String,
     mime: String,
 ) -> Result<String, CommandError> {
-    if !file_id(&id) || !image_mime(&mime) {
-        return Err(DesktopError::BadRequest("bad picture".into()).into());
-    }
-
-    let dir = app.path().app_cache_dir()?.join("pictures");
-    fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
-    let path = dir.join(&id);
-    cached(&thingy, &id, &path).await?;
-    let bytes = fs::read(&path).map_err(anyhow::Error::from)?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    let cache = app.path().app_cache_dir()?;
+    Ok(files::picture(&thingy, &cache, &id, &mime).await?)
 }
 
 /// Saves a picture the bar holds as a data URL to Downloads, as `name`
 /// with the extension its type gives, and returns where it went.
 #[tauri::command]
 pub fn save_picture(app: AppHandle, name: String, url: String) -> Result<PathBuf, CommandError> {
-    let (mime, data) = url
-        .strip_prefix("data:")
-        .and_then(|rest| rest.split_once(";base64,"))
-        .filter(|(mime, _)| image_mime(mime))
-        .ok_or_else(|| DesktopError::BadRequest("bad picture".into()))?;
-    let bytes = STANDARD
-        .decode(data)
-        .map_err(|_| DesktopError::BadRequest("bad picture".into()))?;
-    let to = free_name(&app.path().download_dir()?, &picture_name(&name, mime));
-    fs::write(&to, bytes).map_err(anyhow::Error::from)?;
-    Ok(to)
+    Ok(files::save_picture(
+        &app.path().download_dir()?,
+        &name,
+        &url,
+    )?)
 }
 
 /// Copies the renderer's PNG through the native clipboard, without webview permissions.
@@ -163,47 +84,3 @@ pub async fn copy_diagram_image(
         .map_err(anyhow::Error::from)??;
     Ok(())
 }
-
-/// `name` as a file name, with the extension of `mime` when it has none.
-fn picture_name(name: &str, mime: &str) -> String {
-    let name = file_name(name);
-
-    if name.contains('.') {
-        return name;
-    }
-
-    let ext = match mime {
-        "image/jpeg" => "jpg",
-        "image/svg+xml" => "svg",
-        other => other.trim_start_matches("image/"),
-    };
-    format!("{name}.{ext}")
-}
-
-/// Whether `mime` is a picture type plain enough to put in a data URL.
-pub(crate) fn image_mime(mime: &str) -> bool {
-    mime.strip_prefix("image/").is_some_and(|sub| {
-        !sub.is_empty()
-            && sub
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
-    })
-}
-
-/// `name` without anything that would leave the file's folder.
-pub(crate) fn file_name(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .trim_start_matches('.');
-    if base.is_empty() {
-        "file".into()
-    } else {
-        base.into()
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/chat_files.rs"]
-mod tests;

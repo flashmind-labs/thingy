@@ -4,6 +4,7 @@
 
 pub mod alerts;
 pub mod cards;
+pub mod files;
 pub mod groups;
 pub mod history;
 pub mod markdown;

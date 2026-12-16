@@ -15,8 +15,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(target_os = "macos"))]
 use tauri_plugin_notification::NotificationExt;
+use thingy_desktop_core::notices::{Ask, alert_target, click_target};
 use thingy_proto::{AnswerGroupApproval, ApiError, Notice};
-use uuid::Uuid;
 
 /// The buttons on a notification that asks.
 const ALLOW: &str = "Allow";
@@ -58,8 +58,7 @@ pub fn notice(app: &AppHandle, notice: &Notice) {
 /// Shows `notice`, an alert the assistant raised on its own, which opens it
 /// in the notifications pane when clicked.
 pub fn alert(app: &AppHandle, notice: &Notice) {
-    let session = Uuid::parse_str(&notice.session_id).ok();
-    show(app, notice, CenterTarget::Notice { session });
+    show(app, notice, alert_target(notice));
 }
 
 fn show(app: &AppHandle, notice: &Notice, target: CenterTarget) {
@@ -70,60 +69,6 @@ fn show(app: &AppHandle, notice: &Notice, target: CenterTarget) {
         let _ = target;
         text(app, &notice.title, &notice.body);
     }
-}
-
-/// What a click on `notice` opens.
-fn click_target(notice: &Notice) -> CenterTarget {
-    if notice.group {
-        return CenterTarget::Group {
-            id: notice.session_id.clone(),
-        };
-    }
-
-    if let Ok(session) = Uuid::parse_str(&notice.session_id) {
-        return CenterTarget::Chat {
-            session: Some(session),
-        };
-    }
-    // An app that lost its login: Apps is where it signs in again.
-    if notice.app.is_some() {
-        return CenterTarget::Apps;
-    }
-
-    CenterTarget::Chat { session: None }
-}
-
-/// What Allow and Deny on a notice answer.
-#[derive(Debug, Clone, PartialEq)]
-enum Ask {
-    /// A turn in chat `session` waits on it.
-    Turn { session: String, query_id: String },
-    /// Background work in chat `session` asked it.
-    Work { session: String, query_id: String },
-    /// Someone in group `group` asked Thingy for it.
-    Group { group: String, query_id: String },
-}
-
-/// The question `notice` asks, if it asks one.
-fn ask(notice: &Notice) -> Option<Ask> {
-    let pending = notice.approval.as_ref()?;
-    // A resolved question is news that it stopped waiting, not a question.
-    if notice.changed {
-        return None;
-    }
-
-    let query_id = pending.query_id.clone();
-    let session = notice.session_id.clone();
-    Some(if notice.group {
-        Ask::Group {
-            group: session,
-            query_id,
-        }
-    } else if pending.run_id.is_empty() {
-        Ask::Work { session, query_id }
-    } else {
-        Ask::Turn { session, query_id }
-    })
 }
 
 /// Opens `target` in the command center, from the main thread as the tray
@@ -195,7 +140,7 @@ async fn send_answer(app: &AppHandle, ask: Ask, allow: bool) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{ALLOW, DENY, answer, ask, notification_icon, open};
+    use super::{ALLOW, DENY, answer, notification_icon, open};
     use crate::center::CenterTarget;
     use mac_notification_sys::{
         MainButton, Notification, NotificationResponse, error::NotificationResult,
@@ -208,6 +153,7 @@ mod mac {
         thread,
     };
     use tauri::AppHandle;
+    use thingy_desktop_core::notices::ask;
     use thingy_proto::Notice;
 
     /// Notifications waiting for a click at once. Each holds a thread until
@@ -353,7 +299,3 @@ mod mac {
         });
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/notices_notify.rs"]
-mod tests;
