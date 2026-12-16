@@ -35,7 +35,7 @@ use crate::{
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
     apps::{bound, markdown},
     config::RoleModel,
-    memory::memories::{self, Exchange, Turn},
+    memory::memories::{self, Exchange, Turn, did},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
@@ -1098,6 +1098,26 @@ impl App {
             status == RunStatus::Completed && !untrusted && (!background || answer.is_some());
 
         if status == RunStatus::Completed && (keeps_memory || !background) {
+            let descriptions = live.tool_descriptions();
+            let mut did = did::log(
+                &did::calls_since(&conversation, turn_from, &descriptions, &failed_tools),
+                zone,
+            );
+
+            // What live mode did on the Mac before it handed the request on.
+            if let Some(steps) = message.handed.as_deref().and_then(|note| {
+                note.lines()
+                    .find_map(|line| line.strip_prefix(super::plan::ALREADY_DID))
+            }) {
+                did.insert(
+                    0,
+                    did::redact(&format!(
+                        "First, live mode on the Mac: {}",
+                        permissions::shorten(steps, 600)
+                    )),
+                );
+            }
+
             let exchange = Exchange {
                 session_id: run.session_id.clone(),
                 started: turn_from,
@@ -1111,6 +1131,7 @@ impl App {
                     ),
                     reply: reply.clone(),
                     actions,
+                    did,
                 },
             };
 

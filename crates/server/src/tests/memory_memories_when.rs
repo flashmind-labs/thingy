@@ -67,3 +67,42 @@ fn memory_hours_read_in_local_time() {
     assert_eq!(at.to_rfc3339(), "2026-07-01T13:00:00+00:00");
     assert_eq!(local_hour(at, madrid()), "2026-07-01 15:00");
 }
+
+#[test]
+fn days_are_named_in_many_languages() {
+    let yesterday = ("2026-12-15 00:00".to_owned(), "2026-12-16 00:00".to_owned());
+
+    for said in [
+        "qu'est-ce que j'ai fait hier ?",
+        "was habe ich gestern gemacht?",
+        "cosa ho fatto ieri?",
+        "o que eu fiz ontem?",
+        "wat deed ik gisteren?",
+        "què vaig fer ahir?",
+        "ce que j'ai fait il y a 1 jour",
+        "vor 1 Tag",
+    ] {
+        let span = mentioned_span(said, now(), madrid()).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(local(span), yesterday, "{said}");
+    }
+
+    let monday = mentioned_span("was war am Montag um 15 Uhr", now(), madrid()).unwrap();
+    assert_eq!(
+        local(monday),
+        ("2026-12-14 14:00".to_owned(), "2026-12-14 17:00".to_owned())
+    );
+    let evening = mentioned_span("hier soir", now(), madrid()).unwrap();
+    assert_eq!(
+        local(evening),
+        ("2026-12-15 18:00".to_owned(), "2026-12-16 00:00".to_owned())
+    );
+    let before = mentioned_span("avant-hier", now(), madrid()).unwrap();
+    assert_eq!(local(before).0, "2026-12-14 00:00");
+    let week = mentioned_span("la semaine dernière", now(), madrid()).unwrap();
+    assert_eq!(local(week).0, "2026-12-07 00:00");
+}
+
+#[test]
+fn german_hier_means_here() {
+    assert!(mentioned_span("ich bin hier", now(), madrid()).is_none());
+}

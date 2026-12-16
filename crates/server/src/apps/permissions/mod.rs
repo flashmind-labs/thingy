@@ -4,7 +4,7 @@
 mod actions;
 mod guard;
 mod records;
-pub(crate) use actions::{actions_since, went_through};
+pub(crate) use actions::{actions_since, describe_action, went_through};
 pub(crate) use guard::{
     ApprovalPayload, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,
     approval_group, close_open_calls, describe_parked, guard, guard_asking, open_calls,
@@ -50,7 +50,7 @@ pub(crate) enum Acts {
 
 impl Acts {
     /// Whether a call with `args` acts, and so asks under ask first.
-    fn on(self, args: &Value) -> bool {
+    pub(crate) fn on(self, args: &Value) -> bool {
         match self {
             Acts::Never => false,
             Acts::Always => true,

@@ -10,6 +10,8 @@ import { dayDiff, esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
+import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
+export { memoryKind, type MemoryKind };
 
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -60,9 +62,6 @@ export async function loadList<T>(s: ListState<T>, cmd: string) {
 export const dayMonth = (at: Date) => `${at.getDate()} ${MONTHS[at.getMonth()]}`;
 
 // ---------- Memories ----------
-
-/// What a memory records, as the server names it.
-export type MemoryKind = "fact" | "preference" | "person" | "plan" | "event" | "action" | "decision";
 
 /// A memory as `list_memories` sends it.
 export interface Memory {
@@ -117,10 +116,14 @@ interface MemState extends ListState<Memory> {
   /// Each scoped memory's subject, by memory id.
   scopes: Map<string, MemoryScope>;
   reads: MemoryRead[];
-  /// all | you | scope:<key> | read:<id>
+  /// Earlier versions and forgotten memories.
+  history: MemoryHistory;
+  /// all | you | forgotten | scope:<key> | read:<id>
   filter: string;
 }
-export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], filter: "all" };
+export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], history: NO_HISTORY, filter: "all" };
+/// The chip that lists forgotten memories rather than memories.
+export const FORGOTTEN = "forgotten";
 export const SCOPE_ICON: Record<string, string> = {
   machine: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
   project: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z"/></svg>',
@@ -161,16 +164,12 @@ export function memFilters(): MemFilter[] {
       about: `What Thingy learned or confirmed reading ${r.source} ${when} at ${clock(at.getHours(), at.getMinutes())}.` };
   });
   const scoped = [...subjects.values()].filter(f => f.ids.size).sort((a, b) => a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1);
-  if (!scoped.length && !reads.length) return [];
+  const forgotten: MemFilter[] = M.history.forgotten.length
+    ? [{ key: FORGOTTEN, label: "Forgotten", about: "What Thingy learned was no longer true, and why.", ids: new Set(M.history.forgotten.map(f => f.memory.id)) }]
+    : [];
+  if (!scoped.length && !reads.length && !forgotten.length) return [];
   const you = new Set(M.all.filter(m => !M.scopes.has(m.id)).map(m => m.id));
-  return [{ key: "all", label: "Everything" }, { key: "you", label: "You", about: "What Thingy knows about you.", ids: you }, ...scoped, ...reads];
-}
-
-const KINDS: readonly MemoryKind[] = ["fact", "preference", "person", "plan", "event", "action", "decision"];
-
-/// The kind the server sent, null for one this app does not know.
-export function memoryKind(kind: string | null): MemoryKind | null {
-  return KINDS.find(k => k === kind) ?? null;
+  return [{ key: "all", label: "Everything" }, { key: "you", label: "You", about: "What Thingy knows about you.", ids: you }, ...scoped, ...forgotten, ...reads];
 }
 
 /// "Action · 2 Sep, 15:00" from a memory's kind and time, in local time.
@@ -199,14 +198,17 @@ export function renderMemories() {
 export async function loadMemories() {
   try {
     // Subjects and reads only add the chips; a server without them still lists memories.
-    const [all, scopes, reads] = await Promise.all([
+    const [all, scopes, reads, history] = await Promise.all([
       invoke<(Omit<Memory, "kind" | "at"> & { kind?: string | null; at?: string | null })[]>("list_memories"),
       invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
       invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
+      // A server before history does not answer it.
+      invoke<unknown[]>("list_memory_history").catch(() => []),
     ]);
     M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null) }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;
+    M.history = groupHistory(history.map(parseVersion).filter((v): v is MemoryVersion => v !== null));
     M.loaded = true;
     M.error = "";
   } catch (e) {
@@ -240,7 +242,7 @@ export function drawMemories() {
     ? hintModel([[ICON.ret, "save"], [`⇧${ICON.ret}`, "new line"], ["esc", "cancel"]])
     : hintModel([["↑↓", "move"], [ICON.ret, "edit"], ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"]] : []), ["esc", "back"]]);
   flushSync(() => page.show({ view: "memories", props: {
-    filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes,
+    filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes, history: M.history,
     query: M.query, today: dateValue(new Date()), loaded: M.loaded, total: M.all.length, error: M.error,
     search: (value: string) => { M.query = value.trim(); M.sel = 0; M.mode = "list"; drawMemories(); },
     filter: (key: string) => { M.filter = key; M.sel = 0; M.mode = "list"; drawMemories(); },

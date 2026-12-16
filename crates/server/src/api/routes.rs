@@ -11,8 +11,9 @@ use super::{
         cross_place, delete_place, list_places, set_timezone, update_location, update_place,
     },
     memories::{
-        clear_memories, delete_memory, delete_skill, list_memories, list_memory_reads,
-        list_memory_scopes, list_skills, undo_skill, update_memory, update_skill,
+        clear_memories, delete_memory, delete_skill, list_memories, list_memory_history,
+        list_memory_reads, list_memory_scopes, list_skills, undo_skill, update_memory,
+        update_skill,
     },
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
@@ -133,6 +134,7 @@ pub fn router() -> Router {
         .call(stock_chart)
         .call(speak_notice)
         .call(list_memory_scopes)
+        .call(list_memory_history)
         .duplex(transcribe::transcribe)
         .duplex(transcribe::dictate)
         .call(live::spoken_turns)

@@ -8,6 +8,10 @@ use crate::{
     account::user::User,
     agent::planner::{Driver, End, Hands, Show, Shown, Started, Step},
     app::desktop::MacError,
+    memory::memories::{
+        Exchange, Turn,
+        did::{self, DoneCall},
+    },
     protocol::{
         LiveEngine, LiveEngineInfo, LiveTalkEvent, RunEvent,
         desktop::{Reply, Request},
@@ -16,8 +20,14 @@ use crate::{
     voice::realtime::{BrainError, BrainEvent, BrainSession, CallResult, Setup, ToolSpec},
 };
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::sync::mpsc::{Receiver, UnboundedSender};
 use uuid::Uuid;
 
@@ -86,7 +96,8 @@ impl App {
             Some(mac) => mac,
             None => &NoMac,
         };
-        let show = TalkShow(out.clone());
+        let exchanged = Arc::new(Mutex::new(Exchanged::default()));
+        let show = TalkShow(out.clone(), exchanged.clone());
         let shown = Shown::new(&show);
         let mut driver = Driver::new(hands, None, &shown, GOAL);
         let talk = Talk {
@@ -94,6 +105,8 @@ impl App {
             user,
             chat: chat.unwrap_or_else(Uuid::new_v4),
             out: &out,
+            exchanged: &exchanged,
+            zone: user.zone().await,
         };
         let ended = tokio::time::timeout(MAX_SESSION, talk.run(session, audio, &mut driver)).await;
 
@@ -107,6 +120,7 @@ impl App {
             mac.end().await;
         }
 
+        talk.remember();
         log::info!("live talk ended; user={user}");
         Ok(())
     }
@@ -119,6 +133,9 @@ struct Talk<'a> {
     /// Where a job handed to the assistant goes.
     chat: Uuid,
     out: &'a UnboundedSender<LiveTalkEvent>,
+    /// The exchange going on now.
+    exchanged: &'a Arc<Mutex<Exchanged>>,
+    zone: Tz,
 }
 
 impl Talk<'_> {
@@ -145,10 +162,22 @@ impl Talk<'_> {
                     let Some(event) = event else { return };
 
                     match event {
-                        BrainEvent::Heard(text) => self.tell(LiveTalkEvent::Heard { text }),
+                        BrainEvent::Heard(text) => {
+                            self.note(|exchanged| {
+                                exchanged.started.get_or_insert_with(Utc::now);
+                                push_line(&mut exchanged.heard, &text);
+                            });
+                            self.tell(LiveTalkEvent::Heard { text });
+                        }
                         BrainEvent::SpeechStarted => self.tell(LiveTalkEvent::Interrupted {}),
-                        BrainEvent::Text(delta) => self.tell(LiveTalkEvent::Text { delta }),
-                        BrainEvent::ReplyDone => self.tell(LiveTalkEvent::ReplyDone {}),
+                        BrainEvent::Text(delta) => {
+                            self.note(|exchanged| exchanged.said.push_str(&delta));
+                            self.tell(LiveTalkEvent::Text { delta });
+                        }
+                        BrainEvent::ReplyDone => {
+                            self.remember();
+                            self.tell(LiveTalkEvent::ReplyDone {});
+                        }
                         BrainEvent::Failed(_) => {
                             self.tell(LiveTalkEvent::Failed {
                                 message: "The live engine stopped.".to_owned(),
@@ -176,6 +205,35 @@ impl Talk<'_> {
 
     fn tell(&self, event: LiveTalkEvent) {
         let _ = self.out.send(event);
+    }
+
+    fn note(&self, change: impl FnOnce(&mut Exchanged)) {
+        change(&mut crate::lock(self.exchanged));
+    }
+
+    /// Hands the exchange so far to the memory keeper, then starts a new one.
+    fn remember(&self) {
+        let exchanged = std::mem::take(&mut *crate::lock(self.exchanged));
+
+        if !exchanged.happened() {
+            return;
+        }
+
+        let ended = Utc::now();
+        let exchange = Exchange {
+            session_id: self.chat.to_string(),
+            started: exchanged.started.unwrap_or(ended),
+            ended,
+            zone: self.zone,
+            earlier: Vec::new(),
+            latest: Turn {
+                message: exchanged.heard.clone(),
+                reply: exchanged.said.trim().to_owned(),
+                actions: Vec::new(),
+                did: exchanged.did(self.zone),
+            },
+        };
+        self.app.keep_memories(self.user, exchange);
     }
 
     /// Runs one tool call; returns its output and how the Mac ended it.
@@ -279,8 +337,43 @@ impl Talk<'_> {
     }
 }
 
-/// The app is told about steps as they run.
-struct TalkShow(UnboundedSender<LiveTalkEvent>);
+/// The app is told about steps as they run; the memory keeper reads them after each reply.
+struct TalkShow(UnboundedSender<LiveTalkEvent>, Arc<Mutex<Exchanged>>);
+
+/// What one spoken exchange of a session heard, said and did, for the memory keeper.
+#[derive(Debug, Default)]
+pub(super) struct Exchanged {
+    pub(super) started: Option<DateTime<Utc>>,
+    pub(super) heard: String,
+    pub(super) said: String,
+    /// Each step's description, as it started, by step id.
+    pub(super) descriptions: HashMap<String, String>,
+    pub(super) steps: Vec<(Step, DateTime<Utc>)>,
+}
+
+impl Exchanged {
+    /// The "Thingy did" log of its steps in `zone`.
+    pub(super) fn did(&self, zone: Tz) -> Vec<String> {
+        let calls: Vec<DoneCall<'_>> = self
+            .steps
+            .iter()
+            .map(|(step, at)| DoneCall {
+                name: step.tool.into(),
+                args: &step.args,
+                description: self.descriptions.get(&step.id).map(String::as_str),
+                output: &step.output,
+                success: step.success,
+                at: *at,
+            })
+            .collect();
+        did::log(&calls, zone)
+    }
+
+    /// Whether the user said anything or a step ran.
+    fn happened(&self) -> bool {
+        !self.heard.trim().is_empty() || !self.steps.is_empty()
+    }
+}
 
 impl Show for TalkShow {
     fn said(&self, words: &str) {
@@ -290,6 +383,9 @@ impl Show for TalkShow {
     }
 
     fn started(&self, step: &Started) {
+        crate::lock(&self.1)
+            .descriptions
+            .insert(step.id.clone(), step.description.clone());
         let _ = self.0.send(LiveTalkEvent::Step {
             id: step.id.clone(),
             description: step.description.clone(),
@@ -297,11 +393,21 @@ impl Show for TalkShow {
     }
 
     fn ended(&self, step: &Step) {
+        crate::lock(&self.1).steps.push((step.clone(), Utc::now()));
         let _ = self.0.send(LiveTalkEvent::StepDone {
             id: step.id.clone(),
             success: step.success,
         });
     }
+}
+
+/// Adds a line heard to `text`.
+fn push_line(text: &mut String, line: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+
+    text.push_str(line.trim());
 }
 
 /// No Mac is linked: every step says so.

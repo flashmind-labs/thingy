@@ -2,7 +2,10 @@
 //! with what each is about and the reads that added them.
 
 use crate::{error::Result, thingy::Service};
-use thingy_proto::{ClearMemories, DeleteMemory, ListMemoryReads, MemoryRead, UpdateMemory};
+use thingy_proto::{
+    ClearMemories, DeleteMemory, ListMemoryHistory, ListMemoryReads, MemoryRead, MemoryVersion,
+    UpdateMemory,
+};
 
 use thingy_desktop_core::settings::memories::{MemoryScopeView, MemoryView};
 
@@ -23,6 +26,13 @@ pub async fn list_memory_scopes(thingy: Service<'_>) -> Result<Vec<MemoryScopeVi
 #[tauri::command]
 pub async fn list_memory_reads(thingy: Service<'_>) -> Result<Vec<MemoryRead>> {
     thingy.call(ListMemoryReads {}).await
+}
+
+/// Earlier versions of memories and forgotten memories, newest replaced
+/// first.
+#[tauri::command]
+pub async fn list_memory_history(thingy: Service<'_>) -> Result<Vec<MemoryVersion>> {
+    thingy.call(ListMemoryHistory {}).await
 }
 
 #[tauri::command]

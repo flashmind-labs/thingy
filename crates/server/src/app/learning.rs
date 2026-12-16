@@ -341,6 +341,7 @@ pub(super) fn earlier_turns(conversation: &Conversation, turn_started: DateTime<
                 message: entry.content().to_owned(),
                 reply: String::new(),
                 actions: Vec::new(),
+                did: Vec::new(),
             });
         } else if entry.is_assistant()
             && !entry.content().is_empty()

@@ -14,6 +14,7 @@ pub use prompts::{Reading, ReadingKind};
 
 mod needs;
 
+pub(crate) mod did;
 pub(crate) mod keeper;
 mod when;
 pub(crate) use when::{local_hour, mentioned_span};
@@ -191,6 +192,8 @@ pub struct Turn {
     pub reply: String,
     /// What Thingy did in the user's apps during the turn, such as sending an email.
     pub actions: Vec<String>,
+    /// Every step of the turn with its outcome, from `did::log`, for the memory keeper.
+    pub did: Vec<String>,
 }
 
 /// The turn as Jev reads it, each side clipped to `MAX_TURN_CHARS`.

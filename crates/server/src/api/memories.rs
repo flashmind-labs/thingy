@@ -56,6 +56,16 @@ pub(super) async fn list_memory_scopes(cx: Cx, _: ListMemoryScopes) -> Reply<Vec
         .collect())
 }
 
+pub(super) async fn list_memory_history(cx: Cx, _: ListMemoryHistory) -> Reply<Vec<MemoryVersion>> {
+    Ok(cx
+        .user
+        .all_memory_history()
+        .await?
+        .into_iter()
+        .map(MemoryVersion::from)
+        .collect())
+}
+
 pub(super) async fn delete_memory(cx: Cx, DeleteMemory { id }: DeleteMemory) -> Reply<()> {
     found(cx.user.forget(&id).await?)
 }

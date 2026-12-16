@@ -1,14 +1,15 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { mark } from "../chat/chats.ts";
-import { MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
+import { FORGOTTEN, MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
+import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-history-state.ts";
 import { ICON, Icon } from "../ui/icons.tsx";
 
 interface Filter { key: string; label: string; about?: string; ids?: Set<string>; read?: boolean }
-export function MemoriesShell({ filters, picked, count, hints, search, filter, act, pick, menu, memories, selected, mode, scopes, query, today, loaded, total, error }: {
+export function MemoriesShell({ filters, picked, count, hints, search, filter, act, pick, menu, memories, selected, mode, scopes, history, query, today, loaded, total, error }: {
   filters: Filter[]; picked: string; count: string; hints: HintViewModel;
   search(value: string): void; filter(key: string): void; act(action: MemAction): void; pick(index: number): void; menu(event: globalThis.MouseEvent, index: number): void;
-  memories: Memory[]; selected: number; mode: "list" | "edit" | "clear"; scopes: Map<string, MemoryScope>; query: string; today: string; loaded: boolean; total: number; error: string;
+  memories: Memory[]; selected: number; mode: "list" | "edit" | "clear"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { input.current?.focus(); }, []);
@@ -20,13 +21,32 @@ export function MemoriesShell({ filters, picked, count, hints, search, filter, a
       {error && <div className="derr dpad">{error}</div>}
       {mode === "clear" ? <div className="dcard dm8"><div className="dask"><b className="dtitle">Forget everything?</b><div className="dmuted dblock">Thingy will forget all {total} memories. This cannot be undone.</div><div className="dline"><button className="dbtn warn" onClick={() => act("clear-yes")}>Forget all</button><button className="dbtn quiet" onClick={() => act("list")}>Cancel</button></div></div></div>
         : loaded && !total ? <div className="dempty"><span className="dicon"><Icon name="memory" /></span><b className="dbig">Nothing remembered yet.</b><span className="dmuted dblock">Thingy learns as you chat, or tell it "remember that…"</span></div>
-        : <><MemoryRows {...{ memories, selected, mode, scopes, query, today, picked, act, pick, menu }} />{total > 0 && !query && picked === "all" && <div className="dpad"><button className="dbtn warn" onClick={() => act("clear")}>Forget all…</button></div>}</>}
+        : picked === FORGOTTEN && !query ? <ForgottenRows history={history} />
+        : <><MemoryRows {...{ memories, selected, mode, scopes, history, query, today, picked, act, pick, menu }} />{total > 0 && !query && picked === "all" && <div className="dpad"><button className="dbtn warn" onClick={() => act("clear")}>Forget all…</button></div>}</>}
     </div>
     <div id="mhints"><HintView value={hints} /></div>
   </>;
 }
 
-function MemoryRows({ memories, selected, mode, scopes, query, today, picked, act, pick, menu }: { memories: Memory[]; selected: number; mode: "list" | "edit"; scopes: Map<string, MemoryScope>; query: string; today: string; picked: string;
+/// Memories marked no longer true, each with why and what it said before.
+function ForgottenRows({ history }: { history: MemoryHistory }) {
+  return <>{history.forgotten.map(({ memory, earlier }) => <div key={memory.id} className="dmem ended" data-forgotten={memory.id}>
+    <div className="top"><span className="c">{memory.content}</span></div>
+    <div className="m">{[memoryWhen(memory), versionNote(memory)].filter(Boolean).join(" · ")}</div>
+    <Versions versions={earlier} />
+  </div>)}</>;
+}
+
+/// A memory's earlier versions, folded under "History".
+function Versions({ versions }: { versions: MemoryVersion[] }) {
+  if (!versions.length) return null;
+  return <details className="dhist" onClick={event => event.stopPropagation()}>
+    <summary className="dmuted">History <span className="dmut">{versions.length}</span></summary>
+    <ul>{versions.map(v => <li key={v.id}><span className="c">{v.content}</span> <span className="dmuted">{[memoryWhen(v), versionNote(v)].filter(Boolean).join(" · ")}</span></li>)}</ul>
+  </details>;
+}
+
+function MemoryRows({ memories, selected, mode, scopes, history, query, today, picked, act, pick, menu }: { memories: Memory[]; selected: number; mode: "list" | "edit"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; picked: string;
   act(action: MemAction): void; pick(index: number): void; menu(event: globalThis.MouseEvent, index: number): void }) {
   const token = `${query}\0${picked}`;
   const [window, setWindow] = useState({ token, count: 20, height: 0 });
@@ -55,6 +75,7 @@ function MemoryRows({ memories, selected, mode, scopes, query, today, picked, ac
       <div ref={element => { if (!index) first.current = element; if (on) active.current = element; }} className={`dmem${memory.valid_until && memory.valid_until < today && !(on && mode === "edit") ? " ended" : ""}`} role={on && mode === "edit" ? undefined : "option"} aria-selected={on} data-i={index} onClick={() => { if (mode !== "edit") pick(index); }} onContextMenu={event => { if (mode !== "edit") menu(event.nativeEvent, index); }}>
         <div className="top">{on && mode === "edit" ? <><textarea ref={edit} id="medit" rows={2} aria-label="Memory" defaultValue={memory.content} /><span className="dfine dsave"><span dangerouslySetInnerHTML={{ __html: ICON.ret }} /> save</span></> : <><span className="c" dangerouslySetInnerHTML={{ __html: mark(memory.content, query) }} />{on && <span className="acts"><button className="dbtn" onClick={event => { event.stopPropagation(); act("edit"); }}>Edit</button><button className="dbtn warn" onClick={event => { event.stopPropagation(); act("forget"); }}>Forget<kbd>⌘⌫</kbd></button></span>}</>}</div>
         <div className="m">{scope && <><span dangerouslySetInnerHTML={{ __html: scopeTag(scope) }} /> · </>}{meta}</div>{!(on && mode === "edit") && memory.quote && <q dangerouslySetInnerHTML={{ __html: mark(memory.quote, query) }} />}
+        {!(on && mode === "edit") && <Versions versions={history.byMemory.get(memory.id) ?? []} />}
       </div></Fragment>;
   })}{limit < memories.length && <div ref={sentinel} style={{ height: (memories.length - limit) * window.height }} />}</>;
 }

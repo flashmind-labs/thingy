@@ -5503,6 +5503,7 @@ dependencies = [
  "linkify",
  "log",
  "qrcode",
+ "regex",
  "reqwest",
  "rmp-serde",
  "rust_decimal",

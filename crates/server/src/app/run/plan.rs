@@ -7,7 +7,7 @@ use super::{
     super::{
         App, Message, TurnKind,
         desktop::{self, MacSession},
-        learning::drop_follow_ups,
+        learning::{drop_follow_ups, earlier_turns},
     },
     STOPPED, languages_line,
 };
@@ -16,6 +16,7 @@ use crate::{
     agent::live::LiveRun,
     agent::planner::{self, Ask, Brain, End, Show, Started, Step},
     agent::steps::{self, TurnsByTime},
+    memory::memories::{Exchange, Turn, did},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
     store::{FinishedTurn, PicturesOf, RunStatus, TurnRecord},
 };
@@ -69,7 +70,7 @@ impl App {
     }
 
     async fn plan_turn(
-        &self,
+        self: &Arc<Self>,
         user: &Arc<User>,
         run: &Run,
         message: &Message,
@@ -117,6 +118,7 @@ impl App {
             closed_before: closed_a_tab(&conversation),
             apps: &apps,
         };
+        let zone = user.zone().await;
         let turn_started = Utc::now();
         let outcome = planner::plan(
             &brain,
@@ -190,11 +192,30 @@ impl App {
             None if outcome.said.trim().is_empty() => "Done.".to_owned(),
             None => outcome.said.trim().to_owned(),
         };
+        let reply_said = reply.clone();
         conversation.add(ConversationEntry::assistant(reply));
 
+        let descriptions = live.tool_descriptions();
+        // The memory keeper reads the steps and the closing line like a full turn's.
+        let exchange = (status == RunStatus::Completed).then(|| {
+            let calls = did::calls_since(&conversation, turn_started, &descriptions, &failed);
+            Exchange {
+                session_id: run.session_id.clone(),
+                started: turn_started,
+                ended: Utc::now(),
+                zone,
+                earlier: earlier_turns(&conversation, turn_started),
+                latest: Turn {
+                    message: message.message.clone(),
+                    reply: reply_said.clone(),
+                    actions: Vec::new(),
+                    did: did::log(&calls, zone),
+                },
+            }
+        });
         let calls = steps::CallNotes {
             failed,
-            descriptions: live.tool_descriptions(),
+            descriptions,
         };
         let mut turns = TurnsByTime::new();
 
@@ -222,6 +243,10 @@ impl App {
             thoughts: &saved.thoughts,
         };
         let finished = user.finish(run, Some(turn), status).await?;
+
+        if let Some(exchange) = exchange {
+            self.keep_memories(user, exchange);
+        }
 
         if let Some(opened) = finished.and_then(|saved| saved.opened) {
             let of = PicturesOf {
@@ -312,6 +337,10 @@ fn add_steps(conversation: &mut Conversation, steps: &[Step]) -> HashSet<String>
         .collect()
 }
 
+/// How the note on what the planner already did starts.
+pub(super) const ALREADY_DID: &str =
+    "Live mode already did this on the user's Mac for this request: ";
+
 /// What the full assistant is told the planner already did.
 fn handed_note(steps: &[Step]) -> Option<String> {
     if steps.is_empty() {
@@ -326,10 +355,7 @@ fn handed_note(steps: &[Step]) -> Option<String> {
             format!("{tool} {} ({outcome})", step.args)
         })
         .collect();
-    Some(format!(
-        "Live mode already did this on the user's Mac for this request: {}.",
-        done.join("; ")
-    ))
+    Some(format!("{ALREADY_DID}{}.", done.join("; ")))
 }
 
 /// How recent a stopped turn is for the next request to be read as

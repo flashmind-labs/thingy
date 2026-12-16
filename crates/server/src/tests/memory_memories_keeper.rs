@@ -26,6 +26,7 @@ fn the_task_gives_local_times_and_the_zone() {
             message: "Email Ana that I will be late".to_owned(),
             reply: "Sent.".to_owned(),
             actions: vec!["Sent an email to Ana: Running late".to_owned()],
+            did: Vec::new(),
         },
     };
     let task = task(&exchange, &[]);
@@ -91,7 +92,7 @@ async fn remembers_replaces_and_forgets_keeping_history() {
 
     let replaced = call(
         remember,
-        json!({"text": "Ana, the user's sister, moved to Lisbon.", "at": "2026-12-16 10", "kind": "person", "replaces": id}),
+        json!({"text": "Ana, the user's sister, moved to Lisbon.", "at": "2026-12-16 10", "kind": "person", "replaces": id, "reason": "Ana moved"}),
     )
     .await;
     assert!(replaced.is_success(), "{}", replaced.output());
@@ -104,6 +105,7 @@ async fn remembers_replaces_and_forgets_keeping_history() {
         "Ana, the user's sister, lives in Porto."
     );
     assert_eq!(history[0].forgotten, None);
+    assert_eq!(history[0].reason.as_deref(), Some("Ana moved"));
 
     let refused = call(
         remember,
@@ -125,6 +127,23 @@ async fn remembers_replaces_and_forgets_keeping_history() {
     assert!(user.memory_rows().await.unwrap().is_empty());
     let history = user.memory_history(&id).await.unwrap();
     assert_eq!(history.len(), 2);
+    let listed: Vec<crate::protocol::MemoryVersion> = user
+        .all_memory_history()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.iter().all(|version| version.memory_id == id));
+    assert!(listed.iter().any(|version| version.forgotten
+        && version.reason.as_deref() == Some("Ana moved back")
+        && version.id == id));
+    assert!(listed.iter().any(|version| !version.forgotten
+        && version.reason.as_deref() == Some("Ana moved")
+        && version.content == "Ana, the user's sister, lives in Porto."
+        && version.replaced_at.is_some()
+        && version.kind.as_deref() == Some("person")));
     assert!(
         history
             .iter()
@@ -207,4 +226,27 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
         recalled[0].row.content,
         "Thingy emailed Ana about the late arrival."
     );
+}
+
+#[test]
+fn the_task_reads_every_step_when_the_turn_has_them() {
+    let exchange = Exchange {
+        session_id: "chat".to_owned(),
+        started: Utc.with_ymd_and_hms(2026, 12, 15, 13, 5, 0).unwrap(),
+        ended: Utc.with_ymd_and_hms(2026, 12, 15, 13, 7, 0).unwrap(),
+        zone: madrid(),
+        earlier: Vec::new(),
+        latest: Turn {
+            message: "Archive Ana's emails".to_owned(),
+            reply: "Done.".to_owned(),
+            actions: vec!["Gmail: add label".to_owned()],
+            did: vec!["14:06 22 times, all done: Gmail: add label to email".to_owned()],
+        },
+    };
+    let task = task(&exchange, &[]);
+    assert!(
+        task.contains("Thingy did:\n- 14:06 22 times, all done: Gmail"),
+        "{task}"
+    );
+    assert!(!task.contains("- Gmail: add label\n"), "{task}");
 }

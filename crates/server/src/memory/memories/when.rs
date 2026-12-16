@@ -1,5 +1,7 @@
 //! Memory times as people say them: the hour a memory shows, and the span a message names,
-//! such as "yesterday", "on Tuesday at 3" or "ayer por la tarde".
+//! such as "yesterday", "on Tuesday at 3", "ayer por la tarde" or "hier soir", in the languages
+//! the word lists below hold. A message in another language gets recall by meaning alone, and
+//! the `memory` tool's `from` and `to`, which the model writes as dates in any language.
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
@@ -79,6 +81,200 @@ pub(crate) fn mentioned_span(
     Some((from, to))
 }
 
+// Each list holds the word in English, Spanish, Catalan, French, German, Italian, Portuguese and
+// Dutch. Words split at apostrophes, so "aujourd'hui" is "aujourd" and "hui".
+const YESTERDAY: &[&str] = &[
+    "yesterday",
+    "ayer",
+    "ahir",
+    "gestern",
+    "ieri",
+    "ontem",
+    "gisteren",
+];
+const BEFORE_YESTERDAY: &[&str] = &[
+    "anteayer",
+    "antier",
+    "avant-hier",
+    "abans-d",
+    "vorgestern",
+    "anteontem",
+    "eergisteren",
+    "altroieri",
+];
+const TODAY: &[&str] = &[
+    "today", "hoy", "avui", "aujourd", "heute", "oggi", "hoje", "vandaag",
+];
+const LAST_NIGHT: &[&str] = &["anoche", "gisteravond"];
+const LAST_WEEK: &[(&str, &str)] = &[
+    ("last", "week"),
+    ("semana", "pasada"),
+    ("setmana", "passada"),
+    ("semaine", "dernière"),
+    ("letzte", "woche"),
+    ("vergangene", "woche"),
+    ("settimana", "scorsa"),
+    ("semana", "passada"),
+    ("vorige", "week"),
+    ("afgelopen", "week"),
+];
+const THIS_WEEK: &[(&str, &str)] = &[
+    ("this", "week"),
+    ("esta", "semana"),
+    ("aquesta", "setmana"),
+    ("cette", "semaine"),
+    ("diese", "woche"),
+    ("questa", "settimana"),
+    ("deze", "week"),
+];
+/// "days" after a count, as in "3 days ago" or "hace 3 días".
+const DAYS: &[&str] = &[
+    "day", "days", "día", "días", "dia", "dias", "dies", "jour", "jours", "tag", "tagen", "tage",
+    "giorno", "giorni", "dag", "dagen",
+];
+/// A word that makes a count of days lie in the past.
+const AGO: &[&str] = &[
+    "ago", "hace", "fa", "vor", "há", "ha", "faz", "geleden", "atrás", "enrere",
+];
+/// Before a weekday, or after it, that it is the one of last week.
+const LAST_BEFORE: &[&str] = &["last", "letzten", "letzte", "vorige", "afgelopen"];
+const LAST_AFTER: &[&str] = &[
+    "pasado", "passat", "passado", "dernier", "scorso", "passata",
+];
+const WEEKDAYS: &[(Weekday, &[&str])] = &[
+    (
+        Weekday::Mon,
+        &[
+            "monday",
+            "lunes",
+            "dilluns",
+            "lundi",
+            "montag",
+            "lunedì",
+            "lunedi",
+            "segunda-feira",
+            "maandag",
+        ],
+    ),
+    (
+        Weekday::Tue,
+        &[
+            "tuesday",
+            "martes",
+            "dimarts",
+            "mardi",
+            "dienstag",
+            "martedì",
+            "martedi",
+            "terça-feira",
+            "terça",
+            "terca",
+            "dinsdag",
+        ],
+    ),
+    (
+        Weekday::Wed,
+        &[
+            "wednesday",
+            "miércoles",
+            "miercoles",
+            "dimecres",
+            "mercredi",
+            "mittwoch",
+            "mercoledì",
+            "mercoledi",
+            "quarta-feira",
+            "woensdag",
+        ],
+    ),
+    (
+        Weekday::Thu,
+        &[
+            "thursday",
+            "jueves",
+            "dijous",
+            "jeudi",
+            "donnerstag",
+            "giovedì",
+            "giovedi",
+            "quinta-feira",
+            "donderdag",
+        ],
+    ),
+    (
+        Weekday::Fri,
+        &[
+            "friday",
+            "viernes",
+            "divendres",
+            "vendredi",
+            "freitag",
+            "venerdì",
+            "venerdi",
+            "sexta-feira",
+            "sexta",
+            "vrijdag",
+        ],
+    ),
+    (
+        Weekday::Sat,
+        &[
+            "saturday", "sábado", "sabado", "dissabte", "samedi", "samstag", "sabato", "zaterdag",
+        ],
+    ),
+    (
+        Weekday::Sun,
+        &[
+            "sunday", "domingo", "diumenge", "dimanche", "sonntag", "domenica", "zondag",
+        ],
+    ),
+];
+const PARTS: &[(Hours, &[&str])] = &[
+    (
+        MORNING,
+        &[
+            "morning",
+            "mañana",
+            "matí",
+            "matin",
+            "matinée",
+            "vormittag",
+            "morgens",
+            "mattina",
+            "mattino",
+            "manhã",
+            "ochtend",
+        ],
+    ),
+    (
+        AFTERNOON,
+        &[
+            "afternoon",
+            "tarde",
+            "tarda",
+            "après-midi",
+            "nachmittag",
+            "pomeriggio",
+            "middag",
+        ],
+    ),
+    (
+        EVENING,
+        &[
+            "evening", "night", "tonight", "noche", "vespre", "nit", "soir", "soirée", "nuit",
+            "abend", "abends", "nacht", "sera", "notte", "noite", "avond",
+        ],
+    ),
+];
+/// Words before an hour, as in "at 3" or "a las 3".
+const AT: &[&str] = &[
+    "at", "around", "las", "les", "à", "vers", "um", "gegen", "alle", "verso", "às", "om", "rond",
+];
+/// German words that make "hier" mean "here" rather than French "yesterday".
+const GERMAN: &[&str] = &[
+    "ich", "bin", "ist", "sind", "du", "wir", "nicht", "und", "der", "die", "das",
+];
+
 fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
     let day = |first: NaiveDate| Named {
         first,
@@ -86,8 +282,10 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
         hours: WHOLE_DAY,
     };
     let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
 
-    if pair("last", "night") || words.contains(&"anoche") {
+    if pair("last", "night") || has(LAST_NIGHT) {
         return Some(Named {
             first: today - Duration::days(1),
             days: 1,
@@ -95,8 +293,7 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
         });
     }
 
-    if pair("last", "week") || pair("semana", "pasada") {
-        let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
+    if LAST_WEEK.iter().any(|(a, b)| pair(a, b)) {
         return Some(Named {
             first: monday - Duration::days(7),
             days: 7,
@@ -104,8 +301,7 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
         });
     }
 
-    if pair("this", "week") || pair("esta", "semana") {
-        let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
+    if THIS_WEEK.iter().any(|(a, b)| pair(a, b)) {
         return Some(Named {
             first: monday,
             days: i64::from(today.weekday().num_days_from_monday()) + 1,
@@ -113,23 +309,40 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
         });
     }
 
+    let ago = has(AGO) || pair("y", "a");
+
     for (i, word) in words.iter().enumerate() {
-        match *word {
-            "yesterday" | "ayer" => return Some(day(today - Duration::days(1))),
-            "today" | "hoy" => return Some(day(today)),
-            "tonight" => {
-                return Some(Named {
-                    first: today,
-                    days: 1,
-                    hours: EVENING,
-                });
-            }
-            "ago" if i >= 2 && matches!(words[i - 1], "day" | "days") => {
-                if let Ok(count) = words[i - 2].parse::<i64>() {
-                    return Some(day(today - Duration::days(count)));
-                }
-            }
-            _ => {}
+        let before = words.get(i.wrapping_sub(1)).copied();
+        let after = words.get(i + 1).copied();
+
+        if BEFORE_YESTERDAY.contains(word)
+            || (*word == "yesterday" && before == Some("before"))
+            || (*word == "ieri" && before == Some("altro"))
+        {
+            return Some(day(today - Duration::days(2)));
+        }
+
+        if YESTERDAY.contains(word) || (*word == "hier" && !has(GERMAN)) {
+            return Some(day(today - Duration::days(1)));
+        }
+
+        if TODAY.contains(word) {
+            return Some(day(today));
+        }
+
+        if *word == "tonight" || (*word == "soir" && before == Some("ce")) {
+            return Some(Named {
+                first: today,
+                days: 1,
+                hours: EVENING,
+            });
+        }
+
+        if ago
+            && after.is_some_and(|after| DAYS.contains(&after))
+            && let Ok(count) = word.parse::<i64>()
+        {
+            return Some(day(today - Duration::days(count)));
         }
 
         if let Ok(date) = NaiveDate::parse_from_str(word, "%Y-%m-%d") {
@@ -140,8 +353,9 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
             // The latest such day up to today: "on Tuesday" asks about the past.
             let back =
                 (7 + today.weekday().num_days_from_monday() - weekday.num_days_from_monday()) % 7;
-            let last = words.get(i.wrapping_sub(1)) == Some(&"last") && back == 0;
-            let back = if last { 7 } else { back };
+            let last = before.is_some_and(|before| LAST_BEFORE.contains(&before))
+                || after.is_some_and(|after| LAST_AFTER.contains(&after));
+            let back = if last && back == 0 { 7 } else { back };
             return Some(day(today - Duration::days(i64::from(back))));
         }
     }
@@ -150,31 +364,25 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
 }
 
 fn weekday(word: &str) -> Option<Weekday> {
-    Some(match word {
-        "monday" | "lunes" => Weekday::Mon,
-        "tuesday" | "martes" => Weekday::Tue,
-        "wednesday" | "miércoles" | "miercoles" => Weekday::Wed,
-        "thursday" | "jueves" => Weekday::Thu,
-        "friday" | "viernes" => Weekday::Fri,
-        "saturday" | "sábado" | "sabado" => Weekday::Sat,
-        "sunday" | "domingo" => Weekday::Sun,
-        _ => return None,
-    })
+    WEEKDAYS
+        .iter()
+        .find(|(_, names)| names.contains(&word))
+        .map(|(weekday, _)| *weekday)
 }
 
 fn part_of_day(words: &[&str]) -> Option<Hours> {
-    words.iter().find_map(|word| match *word {
-        "morning" | "mañana" => Some(MORNING),
-        "afternoon" | "tarde" => Some(AFTERNOON),
-        "evening" | "noche" => Some(EVENING),
-        _ => None,
+    words.iter().find_map(|word| {
+        PARTS
+            .iter()
+            .find(|(_, names)| names.contains(word))
+            .map(|(hours, _)| *hours)
     })
 }
 
 /// The hour after "at" or "a las", or any "3pm" or "15:00"; 1 to 7 without am read as afternoon.
 fn named_hour(words: &[&str]) -> Option<u32> {
     for (i, word) in words.iter().enumerate() {
-        let after_at = i > 0 && matches!(words[i - 1], "at" | "las" | "around");
+        let after_at = i > 0 && AT.contains(&words[i - 1]);
         let (number, suffix) = split_suffix(word);
         let suffix = match suffix {
             "" => words

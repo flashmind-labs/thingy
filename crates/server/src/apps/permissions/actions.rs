@@ -71,7 +71,7 @@ pub(crate) fn went_through(output: &str) -> bool {
     !failed
 }
 
-pub(super) fn describe_action(
+pub(crate) fn describe_action(
     app: &ToolApp,
     call: &ToolCall,
     conversation: &Conversation,

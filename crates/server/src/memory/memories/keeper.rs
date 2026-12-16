@@ -24,7 +24,7 @@ use strum::VariantNames;
 
 pub(crate) const INSTRUCTIONS: &str = "You keep the memory of Thingy, a personal assistant. After each finished turn you store everything in it worth recalling later, as small separate memories, using your tools.
 
-You get: the local date and time the turn started and ended, the user's time zone, the turn (the user's messages, Thingy's reply, and \"Thingy did\": the actions Thingy took in the user's apps or on their Mac, with their results), and the known memories related to it, with their ids.
+You get: the local date and time the turn started and ended, the user's time zone, the turn (the user's messages, Thingy's reply, and \"Thingy did\": every step Thingy took in the user's apps, on the server or on their Mac, each led by its local time, with its result), and the known memories related to it, with their ids.
 
 Store one memory per fact, with remember. Split compound statements: \"my sister Ana moved to Lisbon and starts at Google in March\" is three memories. Store:
 - facts about the user and the people, pets, places and things in their life
@@ -34,6 +34,9 @@ Store one memory per fact, with remember. Split compound statements: \"my sister
 - decisions they made, and promises they or others made
 - every action Thingy took for them and its outcome (email sent to whom about what, event booked, files moved, purchase made)
 - information they looked up and then used
+- what Thingy did on their Mac that matters later: apps and pages opened, messages typed and sent, settings changed, files moved; not each click or look
+
+Read \"Thingy did\" as a log: fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
 
 Skip only true noise: small talk, thanks, retries, and general knowledge they did not act on. When in doubt, store it: Thingy should be able to recall everything it did and everything it was told. Never store secrets: passwords, codes, tokens, full card or account numbers.
 
@@ -41,7 +44,7 @@ Rules:
 - at is when it happened or was said, to the hour, in the user's local time. For something the user reports from the past (\"I met Ana yesterday at 6\"), use that time, not the turn's. Write every relative time as an absolute one.
 - Store only what the user said or confirmed, what Thingy really did, or what Thingy found in the user's own data at their request. Never guesses, and never Thingy's suggestions as if they were the user's.
 - Each memory is one short sentence, third person, self-contained, naming its subject (\"Ana, the user's sister, moved to Lisbon.\"), in the user's language.
-- If a known memory already says it, store nothing. If the turn corrects or updates one, call remember with replaces set to its id. If the user says something is no longer true or asks to forget it, call forget.
+- If a known memory already says it, store nothing. If the turn corrects or updates one, call remember with replaces set to its id and a short reason. If the user says something is no longer true or asks to forget it, call forget.
 - Make as many tool calls as the turn needs, then stop. Store nothing if the turn teaches nothing.";
 
 /// One keeper run; the time limit only stops a stuck model.
@@ -110,7 +113,12 @@ pub(crate) fn task(exchange: &Exchange, known: &[Hit]) -> String {
         clip(&latest.message, MAX_SIDE_CHARS)
     );
     let _ = write!(text, "Thingy: {}", clip(&latest.reply, MAX_SIDE_CHARS));
-    let _ = write_actions(&mut text, &latest.actions);
+    let did = if latest.did.is_empty() {
+        &latest.actions
+    } else {
+        &latest.did
+    };
+    let _ = write_actions(&mut text, did);
     text.push('\n');
     text
 }
@@ -219,7 +227,8 @@ impl Tool for RememberTool {
                 "at": {"type": "string", "description": "When it happened or was said, in the user's local time: YYYY-MM-DD HH."},
                 "kind": {"type": "string", "enum": MemoryKind::VARIANTS},
                 "valid_until": {"type": "string", "description": "YYYY-MM-DD of the last day it holds, for plans, deadlines and other things that end."},
-                "replaces": {"type": "string", "description": "The id of a known memory this corrects or updates."}
+                "replaces": {"type": "string", "description": "The id of a known memory this corrects or updates."},
+                "reason": {"type": "string", "description": "With replaces: why it changed, in a few words, such as \"the user moved\"."}
             },
             "required": ["text", "at", "kind"],
             "additionalProperties": false
@@ -274,7 +283,13 @@ impl RememberTool {
                 ));
             }
 
-            if ledger.user.replace_memory(old, fact.clone()).await? {
+            let reason = text_arg(args, "reason");
+
+            if ledger
+                .user
+                .replace_memory_because(old, fact.clone(), reason)
+                .await?
+            {
                 ledger.count(|changes| changes.replaced += 1);
                 return Ok(json!({"replaced": true, "id": old}));
             }

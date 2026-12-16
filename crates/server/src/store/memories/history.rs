@@ -1,9 +1,11 @@
 //! Superseded memory versions, owned via `history_of` (not `user`) so lookups never see them; capped by age and `MAX_VERSIONS`.
 //! A memory marked no longer true becomes its own history entry, with the reason and no expiry.
 
-use super::{CORE, Fact, Meta, USER, meta_map, now_text, row_from};
+use super::{CORE, Fact, Meta, USER, meta::parse_time, meta_map, now_text, row_from};
 use crate::{
     account::user::UserKey,
+    protocol::MemoryVersion,
+    store::format_time,
     store::{MemoryRow, Store},
 };
 use anyhow::Result;
@@ -18,6 +20,10 @@ const SUPERSEDED_BY: &str = "superseded_by";
 const SUPERSEDED_AT: &str = "superseded_at";
 /// Why a memory was marked no longer true, on the entry it became.
 const FORGOTTEN: &str = "forgotten";
+/// Why a newer version replaced an entry, when the memory keeper said.
+const REPLACED_BECAUSE: &str = "replaced_because";
+/// Most history entries one listing returns.
+const MAX_LISTED: usize = 1000;
 /// How long a superseded entry is kept.
 const HISTORY_KEPT_DAYS: i64 = 180;
 /// Most superseded entries kept per memory; older ones go first.
@@ -34,6 +40,26 @@ pub struct Superseded {
     pub superseded_at: String,
     /// Why it was marked no longer true; `None` when a newer version replaced it.
     pub forgotten: Option<String>,
+    /// Why a newer version replaced it, when that was said.
+    pub reason: Option<String>,
+    /// The id of the memory it is history of: the one that replaced it, or its own when forgotten.
+    pub superseded_by: String,
+}
+
+impl From<Superseded> for MemoryVersion {
+    fn from(version: Superseded) -> Self {
+        let forgotten = version.forgotten.is_some();
+        MemoryVersion {
+            memory_id: version.superseded_by,
+            at: Some(format_time(version.row.at)),
+            kind: Some(version.row.kind.to_string()),
+            replaced_at: parse_time(&version.superseded_at).map(format_time),
+            reason: version.forgotten.or(version.reason),
+            forgotten,
+            id: version.row.id,
+            content: version.row.content,
+        }
+    }
 }
 
 fn history_expiry() -> i64 {
@@ -62,10 +88,14 @@ fn superseded_from(record: MemoryRecord) -> Superseded {
     let meta = meta_map(&record.meta);
     let superseded_at = meta.get(SUPERSEDED_AT).unwrap_or(&"").to_string();
     let forgotten = meta.get(FORGOTTEN).map(|reason| reason.to_string());
+    let reason = meta.get(REPLACED_BECAUSE).map(|reason| reason.to_string());
+    let superseded_by = meta.get(SUPERSEDED_BY).unwrap_or(&"").to_string();
     Superseded {
         row: MemoryRow::from(record),
         superseded_at,
         forgotten,
+        reason,
+        superseded_by,
     }
 }
 
@@ -75,19 +105,21 @@ fn changes(row: &MemoryRow, fact: &Fact<'_>) -> bool {
 }
 
 impl Store {
-    /// `update_memory` that keeps the old text as history; returns whether the memory exists.
+    /// `update_memory` that keeps the old text as history, with `reason` when given; returns whether
+    /// the memory exists.
     pub(crate) async fn replace_memory(
         &self,
         user: &UserKey,
         id: &str,
         fact: Fact<'_>,
+        reason: Option<&str>,
     ) -> Result<bool> {
         let Some(before) = self.revise(user, id, fact.clone()).await? else {
             return Ok(false);
         };
 
         if changes(&before, &fact) {
-            self.supersede(user, &before, id).await?;
+            self.supersede_because(user, &before, id, reason).await?;
         }
 
         Ok(true)
@@ -95,11 +127,31 @@ impl Store {
 
     /// Keeps `row` as it was, superseded by the memory `by`.
     pub(super) async fn supersede(&self, user: &UserKey, row: &MemoryRow, by: &str) -> Result<()> {
+        self.supersede_because(user, row, by, None).await
+    }
+
+    /// `supersede`, keeping why when `reason` says.
+    async fn supersede_because(
+        &self,
+        user: &UserKey,
+        row: &MemoryRow,
+        by: &str,
+        reason: Option<&str>,
+    ) -> Result<()> {
         let mut builder = self
             .memories
             .store(&row.content)
             .expires_at(history_expiry());
-        for (key, value) in history_pairs(user, row, by, &now_text()) {
+        let mut pairs = history_pairs(user, row, by, &now_text());
+
+        if let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+            pairs.push((
+                REPLACED_BECAUSE,
+                reason.chars().take(MAX_REASON_CHARS).collect(),
+            ));
+        }
+
+        for (key, value) in pairs {
             builder = builder.meta(key, &value);
         }
 
@@ -182,6 +234,21 @@ impl Store {
     pub(crate) async fn memory_history(&self, user: &UserKey, id: &str) -> Result<Vec<Superseded>> {
         let mut history: Vec<Superseded> = self
             .history_records(user, id)
+            .await?
+            .into_iter()
+            .map(superseded_from)
+            .collect();
+        history.sort_by(|a, b| b.superseded_at.cmp(&a.superseded_at));
+        Ok(history)
+    }
+
+    /// Every earlier version and forgotten memory of the user, newest first.
+    pub(crate) async fn all_memory_history(&self, user: &UserKey) -> Result<Vec<Superseded>> {
+        let mut history: Vec<Superseded> = self
+            .memories
+            .records()
+            .filter(HISTORY_OF, user.as_ref())
+            .limit(MAX_LISTED)
             .await?
             .into_iter()
             .map(superseded_from)

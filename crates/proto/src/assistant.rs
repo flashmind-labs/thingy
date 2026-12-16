@@ -23,6 +23,26 @@ ffi_structs! {
         pub kind: Option<String>,
     }
 
+    /// An earlier version of a memory, or a memory marked no longer true.
+    pub struct MemoryVersion {
+        pub id: String,
+        /// The `Memory::id` it is history of: the memory that replaced it, or its own id when
+        /// it was forgotten.
+        pub memory_id: String,
+        /// What it said.
+        pub content: String,
+        /// RFC 3339 in UTC of when it happened or was said, to the hour.
+        pub at: Option<String>,
+        /// What it recorded: fact, preference, person, plan, event, action or decision.
+        pub kind: Option<String>,
+        /// RFC 3339 in UTC of when it was replaced or forgotten, when known.
+        pub replaced_at: Option<String>,
+        /// Why it was replaced or forgotten, when that was said.
+        pub reason: Option<String>,
+        /// Whether it was marked no longer true rather than replaced.
+        pub forgotten: bool,
+    }
+
     /// One read of a mailbox or calendar, and the memories it added or
     /// confirmed. A memory a later read confirms moves to that read.
     pub struct MemoryRead {

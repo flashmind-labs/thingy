@@ -146,6 +146,7 @@ async fn follow_up_evals() {
             message: case.message.into(),
             reply: case.reply.into(),
             actions: Vec::new(),
+            did: Vec::new(),
         };
         let input = Input {
             context: case.context,

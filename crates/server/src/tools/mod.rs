@@ -19,7 +19,7 @@ mod location;
 pub(crate) mod mac;
 mod maps;
 pub(crate) mod media;
-mod memory;
+pub(crate) mod memory;
 mod notify_user;
 mod open_app;
 mod places;

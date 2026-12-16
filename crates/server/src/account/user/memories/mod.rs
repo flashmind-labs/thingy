@@ -179,7 +179,21 @@ impl User {
             category: self.category_of(&fact).await,
             ..fact
         };
-        self.store.replace_memory(&self.key, id, fact).await
+        self.store.replace_memory(&self.key, id, fact, None).await
+    }
+
+    /// `replace_memory` that keeps why the memory changed with what it said before.
+    pub(crate) async fn replace_memory_because(
+        &self,
+        id: &str,
+        fact: Fact<'_>,
+        reason: Option<&str>,
+    ) -> Result<bool> {
+        let fact = Fact {
+            category: self.category_of(&fact).await,
+            ..fact
+        };
+        self.store.replace_memory(&self.key, id, fact, reason).await
     }
 
     /// Marks the memory `id` no longer true, keeping it as history with `reason`; returns whether it existed.
@@ -211,6 +225,11 @@ impl User {
     /// The earlier versions of the memory `id`, newest first.
     pub async fn memory_history(&self, id: &str) -> Result<Vec<Superseded>> {
         self.store.memory_history(&self.key, id).await
+    }
+
+    /// Every earlier version and forgotten memory, newest first.
+    pub async fn all_memory_history(&self) -> Result<Vec<Superseded>> {
+        self.store.all_memory_history(&self.key).await
     }
 
     /// Counts a curation signal; a failure only delays curation, so it is logged.

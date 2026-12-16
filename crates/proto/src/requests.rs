@@ -1380,6 +1380,10 @@ requests! {
     /// step ends with what it did so far. `false` when no such agent runs.
     /// Servers from before it do not answer it.
     438 StopAgent { run_id: String, agent: String } => Call<bool>
+    /// The caller's earlier memory versions and forgotten memories, newest
+    /// replaced first. Servers from before it do not answer it, and the app
+    /// shows no history.
+    439 ListMemoryHistory {} => Call<Vec<MemoryVersion>>
 }
 
 #[cfg(test)]

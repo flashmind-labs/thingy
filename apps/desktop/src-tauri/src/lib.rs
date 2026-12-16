@@ -248,6 +248,7 @@ pub fn run() {
             settings::memories::list_memories,
             settings::memories::list_memory_reads,
             settings::memories::list_memory_scopes,
+            settings::memories::list_memory_history,
             settings::memories::update_memory,
             settings::routines::create_cron,
             settings::routines::delete_cron,
