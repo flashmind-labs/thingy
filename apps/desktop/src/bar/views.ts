@@ -7,7 +7,7 @@ import { waitingQuestion } from "./work.ts";
 import { loadGroup } from "../chat/groups.ts";
 import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
-import { drawDock, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
+import { drawDock, LIVE_CHATS, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
 import { renderMemories } from "../lists/memories.ts";
 
 import { renderRoutines } from "../lists/routines.ts";
@@ -90,10 +90,12 @@ export async function show(view: string | null) {
   // Live mode runs in the bar until it ends.
   if (LV.on) return renderLive();
 
-  // The bar's chat stays while words are left unsent in it, or a reply or a question in it is under way; otherwise a
-  // prompt typed now starts a new chat. An earlier chat goes on only when the user picks it (⌘K, the tray's Recent,
-  // a card).
-  const busy = !!here()?.run || !!here()?.approval || !!waitingQuestion(S.session);
+  // The bar's chat stays while words are left unsent in it, or a reply or a question typed there is under way;
+  // otherwise a prompt typed now starts a new chat. An earlier chat goes on only when the user picks it (⌘K, the
+  // tray's Recent, a card). A chat live mode talked in never stays for being busy: a prompt would queue behind live
+  // mode's reply, out of sight.
+  const spoken = S.session !== null && LIVE_CHATS.has(S.session);
+  const busy = !spoken && (!!here()?.run || !!here()?.approval || !!waitingQuestion(S.session));
   if (S.view === "chat" && chatAsk.current && (chatAsk.current.value.trim() || busy || S.session === null)) return focusAsk();
   return newChat();
 }

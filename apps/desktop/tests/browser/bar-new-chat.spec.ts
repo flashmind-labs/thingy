@@ -8,7 +8,7 @@ const HISTORY = [
 
 /// The bar's page, with Rust's current chat `session`: the one live mode last talked in.
 async function openBar(page: Page, session: string | null) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session }, open_session: HISTORY, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session }, live_chats: [], open_session: HISTORY, session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
 }
@@ -43,4 +43,15 @@ test("the bar shown again starts a new chat unless words are left unsent", async
   await expect(page.locator("#body")).toContainText("Like that post");
   await page.locator("#ask").press("Enter");
   await expect.poll(() => sentTo(page)).toEqual(["chat-picked"]);
+});
+
+test("the bar shown again stays on a reply still coming in a chat typed there", async ({ page }) => {
+  await openBar(page, null);
+  await page.evaluate(() => window.__navigation.hold("send_prompt"));
+  await page.evaluate(() => window.__navigation.emit("bar-shown", null));
+  await page.locator("#ask").fill("Summarise my week");
+  await page.locator("#ask").press("Enter");
+  await expect(page.locator("#body .turn")).toContainText("Summarise my week");
+  await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
+  await expect(page.locator("#body .turn")).toContainText("Summarise my week");
 });
