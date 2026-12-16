@@ -2,6 +2,7 @@
 //! password picked for it once, the Postgres data, and the config written
 //! for each start.
 
+use super::LocalKeys;
 use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
 use secrecy::{ExposeSecret, SecretString};
@@ -162,7 +163,7 @@ pub(super) struct ConfigSettings<'a> {
     pub iroh_port: u16,
     pub db_port: u16,
     pub db_password: &'a SecretString,
-    pub provider_key: &'a SecretString,
+    pub keys: &'a LocalKeys,
     /// This app's key: the server's only owner.
     pub owner: EndpointId,
 }
@@ -176,6 +177,12 @@ struct ServerConfig<'a> {
     database_url: String,
     model: &'a str,
     provider_key: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    composio_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    firecrawl_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elevenlabs_key: Option<&'a str>,
     log_dir: &'a Path,
     drain_secs: u64,
     instance: Instance<'a>,
@@ -205,7 +212,10 @@ pub(super) fn config_text(
             settings.db_port
         ),
         model: MODEL,
-        provider_key: settings.provider_key.expose_secret(),
+        provider_key: settings.keys.provider.expose_secret(),
+        composio_key: exposed(settings.keys.composio.as_ref()),
+        firecrawl_key: exposed(settings.keys.firecrawl.as_ref()),
+        elevenlabs_key: exposed(settings.keys.elevenlabs.as_ref()),
         log_dir,
         drain_secs: DRAIN_SECS,
         instance: Instance {
@@ -214,6 +224,12 @@ pub(super) fn config_text(
         },
     };
     toml::to_string(&config).context("writing the local server's config")
+}
+
+/// An optional key as the config holds it, left out when it is blank.
+fn exposed(key: Option<&SecretString>) -> Option<&str> {
+    key.map(|key| key.expose_secret().trim())
+        .filter(|key| !key.is_empty())
 }
 
 /// A UDP port free on every address now.

@@ -15,6 +15,9 @@ export type LocalStatus =
   | { state: "running" }
   | { state: "failed"; message: string; log: string[] };
 
+/// A key the server here can run without, by the name Rust gives it.
+export type OptionalKey = "composio" | "firecrawl" | "elevenlabs";
+
 export interface LocalView {
   /// Whether this build carries the server.
   available: boolean;
@@ -22,7 +25,26 @@ export interface LocalView {
   status: LocalStatus;
   /// Whether a model key is saved for it.
   hasKey: boolean;
+  /// The optional keys saved for it.
+  savedKeys: OptionalKey[];
 }
+
+export interface OptionalKeyInfo {
+  key: OptionalKey;
+  label: string;
+  /// What the key turns on, in a few words.
+  enables: string;
+}
+
+/// The optional keys, in the order Settings lists them.
+export const OPTIONAL_KEYS: readonly OptionalKeyInfo[] = [
+  { key: "composio", label: "Composio key", enables: "Connected apps, such as Gmail and Calendar." },
+  { key: "firecrawl", label: "Firecrawl key", enables: "Web search and reading web pages." },
+  { key: "elevenlabs", label: "ElevenLabs key", enables: "Live voice: hearing you as you talk." },
+];
+
+const isOptionalKey = (value: unknown): value is OptionalKey =>
+  OPTIONAL_KEYS.some(info => info.key === value);
 
 /// The one line of copy about what local mode cannot do.
 export const AWAKE_NOTE = "Routines and connected apps run only while this Mac is awake.";
@@ -54,9 +76,20 @@ export function readLocalView(value: unknown): LocalView | null {
   if (!view || typeof view.available !== "boolean" || typeof view.has_key !== "boolean") return null;
   const mode = view.mode === "remote" || view.mode === "this-mac" ? view.mode : null;
   const status = readLocalStatus(view.status);
-  if (!mode || !status) return null;
-  return { available: view.available, mode, status, hasKey: view.has_key };
+  if (!mode || !status || !Array.isArray(view.saved_keys)) return null;
+  const savedKeys = view.saved_keys.filter(isOptionalKey);
+  return { available: view.available, mode, status, hasKey: view.has_key, savedKeys };
 }
+
+/// An optional key's row: what its field says and which buttons it offers, given whether
+/// the key is saved and what is typed in its field.
+export function optionalKeyRow(saved: boolean, typed: string): { placeholder: string; canSave: boolean; canRemove: boolean } {
+  const blank = typed.trim() === "";
+  return { placeholder: saved ? "Saved in your Keychain" : "Not set", canSave: !blank, canRemove: saved && blank };
+}
+
+/// The connect screen's line about the optional keys.
+export const OPTIONAL_KEYS_NOTE = "Keys for connected apps, web search and live voice are optional: add them later in Settings.";
 
 /// The status as a dot and a few words.
 export function statusLine(status: LocalStatus): { dot: "ok" | "off" | "bad" | "busy"; text: string } {

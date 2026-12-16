@@ -46,6 +46,31 @@ pub enum LocalStatus {
     },
 }
 
+/// The keys a start hands the server: the model key, and the optional keys
+/// of the features that call other services, each None when not saved.
+#[derive(Clone)]
+pub struct LocalKeys {
+    pub provider: SecretString,
+    /// Connected apps.
+    pub composio: Option<SecretString>,
+    /// Web search and reading pages.
+    pub firecrawl: Option<SecretString>,
+    /// Live voice's hearing and speech.
+    pub elevenlabs: Option<SecretString>,
+}
+
+impl LocalKeys {
+    /// Just the model key.
+    pub fn new(provider: SecretString) -> Self {
+        Self {
+            provider,
+            composio: None,
+            firecrawl: None,
+            elevenlabs: None,
+        }
+    }
+}
+
 /// What a start is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -114,11 +139,7 @@ impl LocalServer {
     /// for `ready`, given the address to dial, while the server runs.
     /// Running once `ready` succeeds; the config with the keys is removed
     /// then. Failed with the server's last lines otherwise.
-    pub async fn start<T, F>(
-        &self,
-        provider_key: &SecretString,
-        ready: impl FnOnce(String) -> F,
-    ) -> Result<T>
+    pub async fn start<T, F>(&self, keys: &LocalKeys, ready: impl FnOnce(String) -> F) -> Result<T>
     where
         F: Future<Output = Result<T>>,
     {
@@ -131,7 +152,7 @@ impl LocalServer {
         self.set(LocalStatus::Starting {
             step: StartStep::Database,
         });
-        let started = self.start_processes(bundle, provider_key).await;
+        let started = self.start_processes(bundle, keys).await;
         let (started, address) = match started {
             Ok(started) => started,
             Err(e) => {
@@ -170,7 +191,7 @@ impl LocalServer {
     async fn start_processes(
         &self,
         bundle: &Bundle,
-        provider_key: &SecretString,
+        keys: &LocalKeys,
     ) -> Result<(Running, String)> {
         // First, so its port is free again and the address stays the same.
         server::stop_left(&self.files.server_pid()).await;
@@ -185,7 +206,7 @@ impl LocalServer {
             iroh_port,
             db_port: postgres.port,
             db_password: &db_password,
-            provider_key,
+            keys,
             owner: self.owner,
         });
         let server = match config {

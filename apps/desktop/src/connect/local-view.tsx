@@ -2,7 +2,7 @@
 // rows that show it, switch between it and a server, and change its model key.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke, listen } from "../ui/tauri.ts";
-import { AWAKE_NOTE, isStarting, readLocalStatus, readLocalView, statusLine, type LocalStatus, type LocalView } from "./local-state.ts";
+import { AWAKE_NOTE, OPTIONAL_KEYS, OPTIONAL_KEYS_NOTE, isStarting, optionalKeyRow, readLocalStatus, readLocalView, statusLine, type LocalStatus, type LocalView, type OptionalKeyInfo } from "./local-state.ts";
 
 /// The server on this Mac as Rust last said, kept up to date by its events. Null until read,
 /// and when this app has no such command.
@@ -67,6 +67,7 @@ export function LocalStart({ local, connected }: StartProps) {
     <label className="dfield">Your OpenRouter key
       <input id="localKey" type="password" autoComplete="off" spellCheck={false} placeholder={local.hasKey ? "Saved in your Keychain" : "sk-or-…"} value={key} disabled={starting} onChange={e => setKey(e.currentTarget.value)} />
     </label>
+    <small className="dmuted" id="localOptionalNote">{OPTIONAL_KEYS_NOTE}</small>
     <button type="submit" className="dbtn pri dconnect-create" id="startLocal" disabled={starting || (!local.hasKey && !key.trim())}>{starting ? "Starting…" : "Start"}</button>
     {(starting || local.status.state === "failed") && <StatusRows status={local.status} />}
     {error && local.status.state !== "failed" && <div className="derr" role="alert">{error}</div>}
@@ -114,6 +115,33 @@ export function LocalServerRows({ change }: RowsProps) {
     <div className="dtoggle"><label className="dfield dlocal-key">OpenRouter key for this Mac
       <input id="localKeySetting" type="password" autoComplete="off" spellCheck={false} placeholder={local.hasKey ? "Saved in your Keychain" : "sk-or-…"} value={key} disabled={starting} onChange={e => { setKey(e.currentTarget.value); setError(""); }} />
     </label><button type="button" className="dbtn" id="saveLocalKey" disabled={starting || !key.trim()} onClick={() => void saveKey()}>Save</button></div>
+    {OPTIONAL_KEYS.map(info => <OptionalKeyRow key={info.key} info={info} saved={local.savedKeys.includes(info.key)} disabled={starting} run={run} refresh={refresh} />)}
     {error && <div className="derr" id="localRowsErr" role="alert">{error}</div>}
   </div>;
+}
+
+interface OptionalKeyProps {
+  info: OptionalKeyInfo;
+  saved: boolean;
+  disabled: boolean;
+  run: (command: string, args?: Record<string, unknown>) => Promise<boolean>;
+  refresh(): void;
+}
+
+/// An optional key with what it turns on: Save puts it in the Keychain, Remove takes it out,
+/// and the server here starts again with the change.
+function OptionalKeyRow({ info, saved, disabled, run, refresh }: OptionalKeyProps) {
+  const [value, setValue] = useState("");
+  const row = optionalKeyRow(saved, value);
+  const set = async (next: string) => {
+    if (await run("set_local_optional_key", { key: info.key, value: next })) setValue("");
+    refresh();
+  };
+
+  return <div className="dtoggle"><label className="dfield dlocal-key">{info.label} (optional)
+    <small className="dmuted">{info.enables}</small>
+    <input id={`localKey-${info.key}`} type="password" autoComplete="off" spellCheck={false} placeholder={row.placeholder} value={value} disabled={disabled} onChange={e => setValue(e.currentTarget.value)} />
+  </label>{row.canRemove
+    ? <button type="button" className="dbtn" id={`removeLocalKey-${info.key}`} disabled={disabled} onClick={() => void set("")}>Remove</button>
+    : <button type="button" className="dbtn" id={`saveLocalKey-${info.key}`} disabled={disabled || !row.canSave} onClick={() => void set(value.trim())}>Save</button>}</div>;
 }

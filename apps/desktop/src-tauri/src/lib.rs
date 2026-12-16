@@ -157,6 +157,7 @@ pub fn run() {
             thingy::local::restart_local_server,
             thingy::local::run_on_this_mac,
             thingy::local::set_local_key,
+            thingy::local::set_local_optional_key,
             thingy::local::use_remote_server,
             thingy::devices::invite_phone,
             thingy::devices::join_account,

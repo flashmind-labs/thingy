@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn the_config_names_this_app_as_the_only_owner_and_keeps_http_on_this_mac() {
     let owner = SecretKey::generate().public();
     let password = SecretString::from("db-password");
-    let key = SecretString::from("model-key");
+    let keys = LocalKeys::new(SecretString::from("model-key"));
     let text = config_text(
         Path::new("/srv/project/server/iroh-key"),
         Path::new("/srv/project/server/logs"),
@@ -16,7 +16,7 @@ fn the_config_names_this_app_as_the_only_owner_and_keeps_http_on_this_mac() {
             iroh_port: 4433,
             db_port: 5433,
             db_password: &password,
-            provider_key: &key,
+            keys: &keys,
             owner,
         },
     )
@@ -37,6 +37,64 @@ fn the_config_names_this_app_as_the_only_owner_and_keeps_http_on_this_mac() {
     assert_eq!(
         config["instance"]["owner"].as_str(),
         Some(owner.to_string().as_str())
+    );
+}
+
+fn config_with(keys: &LocalKeys) -> toml::Table {
+    let password = SecretString::from("db-password");
+    let text = config_text(
+        Path::new("/srv/project/server/iroh-key"),
+        Path::new("/srv/project/server/logs"),
+        &ConfigSettings {
+            iroh_port: 4433,
+            db_port: 5433,
+            db_password: &password,
+            keys,
+            owner: SecretKey::generate().public(),
+        },
+    )
+    .expect("a config");
+    text.parse().expect("the config reads as TOML")
+}
+
+#[test]
+fn the_config_leaves_out_the_optional_keys_not_saved() {
+    let config = config_with(&LocalKeys::new(SecretString::from("model-key")));
+
+    assert_eq!(config["provider_key"].as_str(), Some("model-key"));
+    assert!(config.get("composio_key").is_none());
+    assert!(config.get("firecrawl_key").is_none());
+    assert!(config.get("elevenlabs_key").is_none());
+}
+
+#[test]
+fn the_config_hands_the_server_the_optional_keys_saved() {
+    let config = config_with(&LocalKeys {
+        composio: Some(SecretString::from("composio-key")),
+        firecrawl: Some(SecretString::from(" firecrawl-key ")),
+        elevenlabs: Some(SecretString::from("  ")),
+        ..LocalKeys::new(SecretString::from("model-key"))
+    });
+
+    assert_eq!(config["composio_key"].as_str(), Some("composio-key"));
+    assert_eq!(config["firecrawl_key"].as_str(), Some("firecrawl-key"));
+    assert!(config.get("elevenlabs_key").is_none());
+}
+
+#[test]
+fn each_key_has_its_own_keychain_account_and_only_the_model_key_is_required() {
+    use keychain::LocalKey;
+
+    let accounts: Vec<&str> = LocalKey::optional().map(Into::<&str>::into).collect();
+    assert_eq!(accounts, ["composio", "firecrawl", "elevenlabs"]);
+    assert_eq!(Into::<&str>::into(LocalKey::Openrouter), "openrouter");
+    assert_eq!(
+        serde_json::from_value::<LocalKey>(serde_json::json!("firecrawl")).expect("a key"),
+        LocalKey::Firecrawl
+    );
+    assert_eq!(
+        serde_json::to_value(LocalKey::Elevenlabs).expect("json"),
+        serde_json::json!("elevenlabs")
     );
 }
 
@@ -69,13 +127,13 @@ fn the_config_with_the_keys_is_private_and_removed() {
     let dir = TempDir::new().expect("a temp dir");
     let files = LocalFiles::new(dir.path());
     let password = SecretString::from("db-password");
-    let key = SecretString::from("model-key");
+    let keys = LocalKeys::new(SecretString::from("model-key"));
     let path = files
         .write_config(&ConfigSettings {
             iroh_port: 4433,
             db_port: 5433,
             db_password: &password,
-            provider_key: &key,
+            keys: &keys,
             owner: SecretKey::generate().public(),
         })
         .expect("the config is written");
@@ -107,7 +165,10 @@ async fn a_build_without_the_server_says_so() {
     assert_eq!(local.status(), LocalStatus::Missing);
     assert_eq!(local.address(), None);
     let started = local
-        .start(&SecretString::from("model-key"), |_| async { Ok(()) })
+        .start(
+            &LocalKeys::new(SecretString::from("model-key")),
+            |_| async { Ok(()) },
+        )
         .await;
     assert!(started.is_err());
     assert_eq!(local.status(), LocalStatus::Missing);

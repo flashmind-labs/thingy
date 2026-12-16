@@ -11,7 +11,10 @@ use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager, State};
 use thingy_desktop_core::{
-    local::{LocalServer, LocalStatus, keychain},
+    local::{
+        LocalKeys, LocalServer, LocalStatus,
+        keychain::{self, LocalKey},
+    },
     state::ServerMode,
 };
 
@@ -27,6 +30,8 @@ pub struct LocalView {
     status: LocalStatus,
     /// Whether a model key is saved for it.
     has_key: bool,
+    /// The optional keys saved for it.
+    saved_keys: Vec<LocalKey>,
 }
 
 #[tauri::command]
@@ -35,7 +40,14 @@ pub fn local_server(thingy: Service<'_>, local: State<'_, Arc<LocalServer>>) -> 
         available: local.available(),
         mode: thingy.server_mode(),
         status: local.status(),
-        has_key: local.available() && keychain::exists(),
+        has_key: local.available() && keychain::exists(LocalKey::Openrouter),
+        saved_keys: if local.available() {
+            LocalKey::optional()
+                .filter(|key| keychain::exists(*key))
+                .collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -47,13 +59,13 @@ pub async fn run_on_this_mac(app: AppHandle, key: Option<String>) -> Result<()> 
         .map(|key| key.trim().to_owned())
         .filter(|key| !key.is_empty())
     {
-        save_key(SecretString::from(key)).await?;
+        save_key(LocalKey::Openrouter, Some(SecretString::from(key))).await?;
     }
 
-    let key = saved_key()
+    let keys = saved_keys()
         .await
         .ok_or_else(|| DesktopError::BadRequest("Add your OpenRouter key first.".into()))?;
-    start(&app, &key).await
+    start(&app, &keys).await
 }
 
 /// Saves another model key, and starts the server again on it when it runs here.
@@ -67,14 +79,41 @@ pub async fn set_local_key(app: AppHandle, key: String) -> Result<()> {
         ));
     }
 
-    let key = SecretString::from(key.to_owned());
-    save_key(key.clone()).await?;
+    save_key(
+        LocalKey::Openrouter,
+        Some(SecretString::from(key.to_owned())),
+    )
+    .await?;
+    restart_if_here(&app).await
+}
 
-    if app.state::<Arc<Thingy>>().server_mode() == ServerMode::ThisMac {
-        start(&app, &key).await?;
+/// Saves an optional key, or removes it when `value` is blank, and starts
+/// the server again with it when it runs here.
+#[tauri::command]
+pub async fn set_local_optional_key(app: AppHandle, key: LocalKey, value: String) -> Result<()> {
+    if key == LocalKey::Openrouter {
+        return Err(DesktopError::BadRequest(
+            "The OpenRouter key is not optional.".into(),
+        ));
     }
 
-    Ok(())
+    let value = value.trim();
+    let value = (!value.is_empty()).then(|| SecretString::from(value.to_owned()));
+    save_key(key, value).await?;
+    restart_if_here(&app).await
+}
+
+/// Starts the server here again on the saved keys, when the app runs it and
+/// a model key is saved.
+async fn restart_if_here(app: &AppHandle) -> Result<()> {
+    if app.state::<Arc<Thingy>>().server_mode() != ServerMode::ThisMac {
+        return Ok(());
+    }
+
+    match saved_keys().await {
+        Some(keys) => start(app, &keys).await,
+        None => Ok(()),
+    }
 }
 
 /// Starts the server on this Mac again, as Settings' Try again does.
@@ -109,12 +148,12 @@ pub fn start_at_launch(app: &AppHandle) {
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(key) = saved_key().await else {
+        let Some(keys) = saved_keys().await else {
             local.needs_key();
             return;
         };
 
-        if let Err(e) = start(&app, &key).await {
+        if let Err(e) = start(&app, &keys).await {
             log::warn!("the server on this Mac did not start at launch: {e}");
         }
     });
@@ -134,12 +173,12 @@ pub fn stop_for_quit(app: &AppHandle) {
     });
 }
 
-/// Starts the server with `key`, then talks to it as its owner.
-async fn start(app: &AppHandle, key: &SecretString) -> Result<()> {
+/// Starts the server with `keys`, then talks to it as its owner.
+async fn start(app: &AppHandle, keys: &LocalKeys) -> Result<()> {
     let local = app.state::<Arc<LocalServer>>().inner().clone();
     let thingy = app.state::<Arc<Thingy>>().inner().clone();
     let moved = local
-        .start(key, |address| async move {
+        .start(keys, |address| async move {
             thingy
                 .use_this_mac(&address)
                 .await
@@ -150,28 +189,49 @@ async fn start(app: &AppHandle, key: &SecretString) -> Result<()> {
     Ok(())
 }
 
-/// The saved model key; a Keychain that cannot be read counts as none. The
-/// Keychain may ask the user first, so it is read off the async workers.
-async fn saved_key() -> Option<SecretString> {
-    let read = tauri::async_runtime::spawn_blocking(keychain::load).await;
+/// The saved keys, None without a model key; a Keychain that cannot be read
+/// counts as no key. The Keychain may ask the user first, so it is read off
+/// the async workers.
+async fn saved_keys() -> Option<LocalKeys> {
+    let read = tauri::async_runtime::spawn_blocking(|| {
+        let provider = load_key(LocalKey::Openrouter)?;
+        Some(LocalKeys {
+            provider,
+            composio: load_key(LocalKey::Composio),
+            firecrawl: load_key(LocalKey::Firecrawl),
+            elevenlabs: load_key(LocalKey::Elevenlabs),
+        })
+    })
+    .await;
 
     match read {
-        Ok(Ok(key)) => key,
-        Ok(Err(e)) => {
-            log::warn!("{e:#}");
-            None
-        }
+        Ok(keys) => keys,
         Err(e) => {
-            log::warn!("reading the model key: {e}");
+            log::warn!("reading the local server's keys: {e}");
             None
         }
     }
 }
 
-/// Saves the model key, off the async workers like `saved_key`.
-async fn save_key(key: SecretString) -> Result<()> {
-    tauri::async_runtime::spawn_blocking(move || keychain::save(&key))
-        .await
-        .map_err(|e| DesktopError::Other(anyhow::anyhow!("saving the model key: {e}")))??;
+/// One saved key, None when there is none or it cannot be read.
+fn load_key(key: LocalKey) -> Option<SecretString> {
+    match keychain::load(key) {
+        Ok(value) => value,
+        Err(e) => {
+            log::warn!("{e:#}");
+            None
+        }
+    }
+}
+
+/// Saves a key, or removes it given None, off the async workers like
+/// `saved_keys`.
+async fn save_key(key: LocalKey, value: Option<SecretString>) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || match value {
+        Some(value) => keychain::save(key, &value),
+        None => keychain::delete(key),
+    })
+    .await
+    .map_err(|e| DesktopError::Other(anyhow::anyhow!("saving the key: {e}")))??;
     Ok(())
 }
