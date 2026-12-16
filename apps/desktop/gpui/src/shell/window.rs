@@ -163,6 +163,14 @@ impl Center {
     /// Shows the connect screen over the window, with why a link failed
     /// when one did; a second call only updates why.
     fn show_connect(&mut self, why: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((screen, _)) = &self.connect {
+            if let Some(why) = why {
+                screen.update(cx, |screen, cx| screen.set_link_error(why, cx));
+            }
+
+            return;
+        }
+
         let screen = cx.new(|cx| ConnectScreen::new(why, window, cx));
         let done = cx.subscribe_in(&screen, window, |center, _, event, window, cx| {
             center.connect = None;

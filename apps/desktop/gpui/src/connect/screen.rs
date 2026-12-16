@@ -86,6 +86,13 @@ impl ConnectScreen {
         }
     }
 
+    /// Why a `thingy://assistant` link did not connect, over a screen that
+    /// already shows: what was typed stays.
+    pub fn set_link_error(&mut self, why: String, cx: &mut Context<Self>) {
+        self.error = why.into();
+        cx.notify();
+    }
+
     fn create(&mut self, cx: &mut Context<Self>) {
         self.error = SharedString::default();
 
