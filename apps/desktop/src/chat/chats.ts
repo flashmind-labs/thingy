@@ -3,7 +3,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { openInWindow } from "./chat.ts";
 import { $, $$, type ChatRow, type ChatsMode, G, live, PANE, S } from "../bar/core.ts";
 import { authorName, GROUPS_ENABLED, type GroupSummary, renderGroup, renderInvite } from "./groups.ts";
-import { hintModel } from "../bar/hints.ts";
+import { hintModel, refreshHints } from "../bar/hints.ts";
 import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
@@ -104,7 +104,7 @@ async function readChats(query: string, version: number) {
     if (version !== loadVersion) return;
     const q = query.toLowerCase();
     const list = rows(sessions, query ? groups.filter(g => g.name.toLowerCase().includes(q)) : groups);
-    if (!query) S.cache = list;
+    if (!query) { S.cache = list; refreshHints(); }
     if (S.view !== "chats") return;
     // An older search can finish after a newer one: keep only the box's.
     if (($<HTMLInputElement>("#find")?.value.trim() ?? "") !== query) return;

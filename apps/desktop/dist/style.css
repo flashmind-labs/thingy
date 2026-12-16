@@ -213,6 +213,12 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dchat .run .tx { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .dchat .w { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none }
 .dchat[aria-selected="true"], .dmem[aria-selected="true"], .drt[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent) }
+/* The bar's recent chats under a new chat's prompt: one compact line each, opened by ⌘1 to ⌘9. */
+.drecent { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 8px 8px }
+.drecent .dchat { gap: 10px; padding: 4px 8px; cursor: pointer }
+.drecent .dchat:hover { background: color-mix(in srgb, var(--fg) 7%, transparent) }
+.drecent .dchat kbd { flex: none; color: var(--muted) }
+.drecent .dchat .t span { font-size: 13px }
 .dchat mark, .dmem mark { background: color-mix(in srgb, var(--hot) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 1px }
 
 .dwin { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 22px 24px 24px }

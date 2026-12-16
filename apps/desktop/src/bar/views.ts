@@ -1,7 +1,7 @@
 
 import { loadApps, renderApps } from "../settings/apps.ts";
 import { focusAsk, newChat, renderChat } from "../chat/chat.ts";
-import { renderChats } from "../chat/chats.ts";
+import { loadChats, renderChats } from "../chat/chats.ts";
 import { $, bar, GROUP_VIEWS, here, type LinkState, PANE, S } from "./core.ts";
 import { waitingQuestion } from "./work.ts";
 import { loadGroup } from "../chat/groups.ts";
@@ -66,6 +66,8 @@ export async function show(view: string | null) {
   if (view === "link") return S.link === "linked" ? renderChat() : renderLink();
   // The chat needs an account: an app with none signs in.
   if (S.link === "unlinked") return renderLink();
+  // The recent chats under a new chat's prompt, fresh for this showing.
+  if (!PANE) void loadChats("");
   if (view && Object.hasOwn(NAMED, view)) return NAMED[view]();
   // Back from the browser: look again at what is connected.
   if (S.view === "apps") return loadApps();

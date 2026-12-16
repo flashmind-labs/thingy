@@ -8,7 +8,8 @@ import { createChatBody, disposeChatBody } from "./transcript.ts";
 
 import { attach, attached, drawAttached, unattach } from "./attach.ts";
 import { composeField } from "./compose.ts";
-import { $, bar, here, live, queued, S } from "../bar/core.ts";
+import { $, bar, here, live, PANE, queued, S } from "../bar/core.ts";
+import { recentChats } from "../bar/recent-state.ts";
 import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { takeDraft, type LiveView } from "../bar/live.ts";
@@ -18,6 +19,7 @@ import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
 import { sendQueued, setAsk } from "./queue.ts";
+import { openSession } from "./history.ts";
 
 const retiringBodies = new WeakSet<ChatBody>();
 
@@ -120,10 +122,25 @@ export function drawQueue() {
   };
   flushSync(() => shell.page.show({ view: "chat", props: {
     body: shell.body, hints: currentChatHints(), running: !!here()?.run, followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
+    recent: barRecent(), openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },
     edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: () => sendQueued(S.session),
   } }));
+}
+
+/// The recent chats under a new chat's prompt in the bar, which ⌘1 to ⌘9 open; empty elsewhere.
+export function barRecent() {
+  return !PANE && S.view === "chat" && S.session === null && !here()?.run && !chatShell?.dock ? recentChats(S.cache) : [];
+}
+
+/// Goes on with chat `id` in the bar. Words typed in the new chat's prompt go along.
+export async function openRecent(id: string) {
+  const typed = chatAsk.current?.value ?? "";
+  const opening = openSession(id);
+  if (typed) setAsk(typed);
+  focusAsk();
+  await opening;
 }
 
 export async function newChat() {

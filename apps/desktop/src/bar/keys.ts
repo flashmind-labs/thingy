@@ -9,7 +9,8 @@ import { keyHidden } from "../settings/subscription.ts";
 import { A, addServer, cancelServerAdd, drawMcpTools, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
-import { newChat, openInWindow, renderChat, toWindow } from "../chat/chat.ts";
+import { barRecent, newChat, openInWindow, openRecent, renderChat, toWindow } from "../chat/chat.ts";
+import { recentIndex } from "./recent-state.ts";
 import { popQueued, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
@@ -199,6 +200,9 @@ document.addEventListener("keydown", e => {
     if (cmd && key === "d" && asked) { e.preventDefault(); return answerWork(S.session, asked, "deny"); }
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
     if (!PANE && cmd && key === "o") { e.preventDefault(); return openInWindow(S.session); }
+    const pick = cmd && !e.isComposing ? recentIndex(e) : null;
+    const recent = pick === null ? undefined : barRecent()[pick];
+    if (recent) { e.preventDefault(); return void openRecent(recent.id); }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
 
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }
