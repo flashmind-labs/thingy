@@ -174,6 +174,7 @@ impl LocalServer {
     ) -> Result<(Running, String)> {
         let (iroh_port, db_password) = self.files.port_and_password()?;
         let id = self.files.server_id()?;
+        server::stop_left(&self.files.server_pid()).await;
         let postgres = Postgres::start(bundle, &self.files, &db_password).await?;
         self.set(LocalStatus::Starting {
             step: StartStep::Server,

@@ -65,10 +65,8 @@ pub(super) struct ServerProcess {
 }
 
 impl ServerProcess {
-    /// Starts the server on `config`, in its own folder. One left running
-    /// by an app that did not quit cleanly is stopped first.
+    /// Starts the server on `config`, in its own folder.
     pub async fn spawn(bundle: &Bundle, files: &LocalFiles, config: &Path) -> Result<Self> {
-        stop_left(&files.server_pid()).await;
         // Named from its folder: the server puts its admin socket beside it,
         // and a socket's full path in the data folder is too long for macOS.
         let config = config.file_name().context("the config has no file name")?;
@@ -155,8 +153,9 @@ async fn keep(stream: impl AsyncRead + Unpin, output: Output) {
 }
 
 /// Stops a server an earlier run of the app left behind, when the pid it
-/// saved is still a `thingy-server`.
-async fn stop_left(pid_file: &Path) {
+/// saved is still a `thingy-server`. Before its database, so it does not
+/// wait on one that went away.
+pub(super) async fn stop_left(pid_file: &Path) {
     let Some(pid) = fs::read_to_string(pid_file)
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok())
