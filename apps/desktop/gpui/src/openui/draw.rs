@@ -298,7 +298,9 @@ impl Paint<'_> {
                     true => d.flex_row().flex_wrap().items_center(),
                     false => d.flex_col(),
                 };
-                d.children(self.kids(element, "children", path, width, window, cx))
+                // A row's items take the width their content asks for.
+                let inner = if row { f32::INFINITY } else { width };
+                d.children(self.kids(element, "children", path, inner, window, cx))
                     .into_any_element()
             }
             Component::Grid => self.grid(element, path, width, window, cx),
@@ -423,7 +425,7 @@ impl Paint<'_> {
             Component::Kv => self.kv(element, false, last).into_any_element(),
             Component::List => self.list(element, path),
             Component::Table => self.table(element, path, width, window, cx),
-            Component::BarChart => self.chart(element, window),
+            Component::BarChart => self.chart(element, width, window),
             // A bar draws only inside its chart.
             Component::Bar => div().into_any_element(),
             Component::Actions => div()
@@ -754,8 +756,12 @@ impl Paint<'_> {
         }
         let widths: Vec<f32> = widths.into_iter().map(|w| w + 28.).collect();
         let total: f32 = widths.iter().sum();
+        // A table fills its box; in a row it is as wide as its cells.
         let room = (width - 2.).max(0.);
-        let widths: Vec<f32> = widths.iter().map(|w| w / total * room).collect();
+        let widths: Vec<f32> = match room.is_finite() {
+            true => widths.iter().map(|w| w / total * room).collect(),
+            false => widths,
+        };
 
         let cell = |at: usize| {
             div()
@@ -816,7 +822,7 @@ impl Paint<'_> {
 
     /// `.oui-chart`: a titled box of bars, each a label, a track and its
     /// number; a bar given two numbers shows the older one behind.
-    fn chart(&self, element: &Element, window: &mut Window) -> AnyElement {
+    fn chart(&self, element: &Element, width: f32, window: &mut Window) -> AnyElement {
         let t = self.t;
         let bars: Vec<Bar> = element
             .prop("bars")
@@ -833,16 +839,14 @@ impl Paint<'_> {
             .fold(1f64, f64::max);
         let share = |value: f64| (value.abs() / max).clamp(0., 1.) as f32;
 
-        let label_width = bars
-            .iter()
-            .map(|bar| measure(window, &bar.label, 12.5, FontWeight::NORMAL, &t.body))
-            .fold(0f32, f32::max)
-            .clamp(72., 120.);
         let number_width = bars
             .iter()
             .map(|bar| measure(window, &bar.number(), 12.5, FontWeight::NORMAL, &t.body))
             .fold(0f32, f32::max)
             .ceil();
+        // `minmax(72px, 120px)`: the label column grows to 120px when the
+        // chart has the room, before the track takes the rest.
+        let label_width = (width - 30. - 20. - number_width).clamp(72., 120.);
 
         let head = self
             .label(text(element, "title").unwrap_or_default())
