@@ -22,7 +22,7 @@ const opened = (page: Page) => page.evaluate(() => window.__navigation.calls().f
 const sentTo = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.session));
 
 async function openChat(page: Page, session: string) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: SESSIONS, list_groups: [], open_session: HISTORY, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: SESSIONS, list_groups: [], open_session: HISTORY, session_agents: [], session_files: [], session_sources: [], center_palette_index: { actions: [], settings: [], chats: [], memories: [], routines: [] }, center_find_text: [] });
   await expect(page.locator("#side .cc-chat").first()).toBeVisible();
   await page.evaluate(id => window.__navigation.open({ chat: { session: id } }), session);
   await expect(page.locator("#body")).toContainText("Plan the trip");
@@ -80,4 +80,16 @@ test("holding ⌘ in the window's chat shows the numbered chats until it is let 
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(strip).toHaveCount(0);
   await page.keyboard.up(commandKey());
+});
+
+test("with the search palette open, ⌘1 to ⌘9 leave the chat behind it alone", async ({ page }) => {
+  await openChat(page, "chat-1");
+  await page.getByRole("button", { name: /^Search/ }).click();
+  await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+  await command(page, "3");
+  await page.keyboard.down(commandKey());
+  await page.waitForTimeout(400);
+  await expect(page.locator("#switcher")).toHaveCount(0);
+  await page.keyboard.up(commandKey());
+  expect(await opened(page)).toEqual(["chat-1"]);
 });
