@@ -1,0 +1,7 @@
+root = Stack([form, echo])
+$name = "Ada"
+$notes = ""
+$size = "M"
+$gift = true
+form = Form("order", [Input("name", "Name", $name, "Your name", true), TextArea("notes", "Notes", $notes, "Anything else", 4), Select("size", "Size", ["S", "M", "L"], $size), Toggle("gift", "Gift wrap", "Adds a card", $gift)], "Order")
+echo = Text("Hello " + $name + ($gift ? ", wrapped" : ""))

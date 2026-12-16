@@ -1,0 +1,4 @@
+root = Card([chart, form, go])
+chart = BarChart("Price", [Bar("Friday", 310, 262, "ok"), Bar("Monday", 280, "warn")])
+form = Form("booking", [Select("seat", "Seat", ["aisle", "window"]), Input("name", "Name", "Ada"), Toggle("bag", "Checked bag", "23 kg", true)], "Book it")
+go = Button("Go", @ToAssistant("Go ahead"), "primary")

@@ -1,0 +1,6 @@
+root = Stack([later, alias, loop1, missing])
+later = Card([Text("defined after use")])
+alias = later
+loop1 = Card([loop2])
+loop2 = Card([loop1])
+lonely = Text("nobody uses me")

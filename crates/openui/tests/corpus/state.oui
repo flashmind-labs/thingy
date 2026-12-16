@@ -1,0 +1,14 @@
+root = Stack([pick, shown, extra, more, total, acts, views])
+$view = "week"
+$extra = false
+pick = Select("view", "Show", ["week", "month"], $view)
+shown = Text($view == "week" ? "Seven days" : "Thirty days")
+extra = Toggle("extra", "Details", "", $extra)
+more = $extra ? Callout("accent", "Booked by " + $view) : null
+spent = [120, 80, 45]
+total = Stat("Spent", @Sum(spent), @Count(spent) + " payments")
+acts = Actions([ask, month, back])
+ask = Button("Ask", @ToAssistant("Plan the " + $view))
+month = Button("Month", @Set($view, "month"))
+back = Button("Start over", Action([@Reset($view, $extra)]))
+views = Tabs([Tab("First", [Text("Tab one")]), Tab("Second", [Text("Tab two")])])

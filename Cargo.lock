@@ -5138,6 +5138,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "thingy-openui"
+version = "0.1.0"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "strum",
+]
+
+[[package]]
 name = "thingy-projects"
 version = "0.1.0"
 dependencies = [

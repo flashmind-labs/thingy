@@ -1,0 +1,17 @@
+root = Stack([t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12])
+$a = 7
+$b = "7"
+$list = [3, 1, 2]
+$obj = {name: "Ada", tags: ["x", "y"], n: {deep: 5}}
+t1 = Text($a == $b ? "loose equal" : "strict")
+t2 = Text($a * 2 / 4 + 1 - 3 % 2)
+t3 = Text(!$a || "fallback")
+t4 = Text($a && "and-ed")
+t5 = Text($obj.name + " " + $obj.tags[1] + " " + $obj.n.deep)
+t6 = Text($list.length + @First($list) + @Last($list))
+t7 = Text(@Round(10 / 3, 2) + " " + @Abs(-4) + " " + @Floor(2.7) + " " + @Ceil(2.1))
+t8 = Text(@Sort($list, "") + "")
+t9 = Text(@Filter([{v: "apple"}, {v: "pear"}], "v", "contains", "pp").length)
+t10 = Text($a / 0)
+t11 = Text(0.1 + 0.2)
+t12 = Badge($a >= 7 && $a <= 7 ? "seven" : "not", $a > 5 ? "ok" : "err")

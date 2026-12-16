@@ -1,0 +1,8 @@
+Here is a block:
+
+```openui
+root = Stack([title])
+title = Heading("Fenced", "inside markdown")
+```
+
+Some text after.

@@ -1,0 +1,6 @@
+root = Stack([acts])
+acts = Actions([open, both, docs, bad])
+open = Button("Open trip", @OpenUrl("https://example.com/trip"))
+both = Button("Read", Action([@OpenUrl("https://example.com/page"), @ToAssistant("Summarize this page", {id: 7})]))
+docs = Link("Docs", "https://example.com/docs")
+bad = Button("Plain", "Just say it")

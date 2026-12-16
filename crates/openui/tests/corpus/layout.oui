@@ -1,0 +1,6 @@
+root = Stack([grid, tabs, table, chart, Divider()], "row", "l")
+grid = Grid([Card([Stat("Users", 1200, "+4%", "ok")]), Card([Stat("Churn", "2.1%", "-0.3", "err")])], 2)
+tabs = Tabs([Tab("A", [Text("first", "muted")]), Tab("B", [Callout("warn", "Careful", "Heads up")])])
+table = Table(["Name", "Status"], [["Build", Badge("green", "ok")], ["Deploy", 3]])
+chart = BarChart("Compare", [Bar("Mon", 3, 5), Bar("Tue", 4, "accent"), Bar("Wed", 2, 1, "warn")])
+kv = KV("orphan", 1)

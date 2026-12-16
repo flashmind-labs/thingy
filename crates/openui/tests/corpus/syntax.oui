@@ -1,0 +1,10 @@
+# a comment line
+root = Stack([a, b, c, d, e]) // trailing comment
+a = Text('single "quoted" it\'s')
+b = Text("escaped \"double\" and \\ slash # not a comment")
+c = Text($n > 1
+  ? "many"
+  : "one")
+$n = 3
+d = Text(@Count([1, 2, 3]) - 1 + " left, " + (-2) + " and " + (5 -1) + " and " + (5 - 1))
+e = KV("obj", { $k: 1, "q": 2, plain: [1, 2] }.q)

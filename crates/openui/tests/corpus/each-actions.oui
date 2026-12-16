@@ -1,0 +1,5 @@
+root = Stack([list, acts])
+$picked = ""
+people = [{name: "Ana", age: 31}, {name: "Ben", age: 27}, {name: "Cy", age: 40}]
+list = List(@Each(@Sort(people, "age"), "p", Row(p.name, "age " + p.age, p.name == $picked ? "picked" : "", "accent")))
+acts = Actions(@Each(people, "p", Button("Pick " + p.name, Action([@Set($picked, p.name), @ToAssistant("Tell me about " + p.name, {age: p.age})]))))

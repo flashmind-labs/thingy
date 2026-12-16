@@ -1,0 +1,10 @@
+root = Stack([head, show, mail, acts])
+$unread = false
+head = Heading("Inbox", "2 need a reply")
+show = Toggle("unread", "Unread only", "", $unread)
+mail = List($unread ? [m1] : [m1, m2])
+m1 = Row("Ana Example", "Dinner on Saturday?", "new", "accent")
+m2 = Row("Example Air", "Check-in opens at 14:00", "today")
+acts = Actions([a1, a2])
+a1 = Button("Reply to Ana", @ToAssistant("Draft a reply to Ana saying yes"), "primary")
+a2 = Button("Archive both", @ToAssistant("Archive both emails"))

@@ -1,0 +1,4 @@
+root = Stack([head, rows])
+head = Heading("Tickets")
+data = Query("list_tickets", {}, {rows: []})
+rows = List(@Each(data.rows, "t", Row(t.title)))

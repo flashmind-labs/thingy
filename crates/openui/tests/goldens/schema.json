@@ -1,0 +1,710 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "type": "object",
+ "properties": {
+  "Stack": {
+   "$ref": "#/$defs/Stack"
+  },
+  "Grid": {
+   "$ref": "#/$defs/Grid"
+  },
+  "Card": {
+   "$ref": "#/$defs/Card"
+  },
+  "Divider": {
+   "$ref": "#/$defs/Divider"
+  },
+  "Tabs": {
+   "$ref": "#/$defs/Tabs"
+  },
+  "Tab": {
+   "$ref": "#/$defs/Tab"
+  },
+  "Heading": {
+   "$ref": "#/$defs/Heading"
+  },
+  "Text": {
+   "$ref": "#/$defs/Text"
+  },
+  "Badge": {
+   "$ref": "#/$defs/Badge"
+  },
+  "Callout": {
+   "$ref": "#/$defs/Callout"
+  },
+  "Stat": {
+   "$ref": "#/$defs/Stat"
+  },
+  "List": {
+   "$ref": "#/$defs/List"
+  },
+  "Row": {
+   "$ref": "#/$defs/Row"
+  },
+  "KV": {
+   "$ref": "#/$defs/KV"
+  },
+  "Table": {
+   "$ref": "#/$defs/Table"
+  },
+  "BarChart": {
+   "$ref": "#/$defs/BarChart"
+  },
+  "Bar": {
+   "$ref": "#/$defs/Bar"
+  },
+  "Actions": {
+   "$ref": "#/$defs/Actions"
+  },
+  "Button": {
+   "$ref": "#/$defs/Button"
+  },
+  "Link": {
+   "$ref": "#/$defs/Link"
+  },
+  "Form": {
+   "$ref": "#/$defs/Form"
+  },
+  "Input": {
+   "$ref": "#/$defs/Input"
+  },
+  "TextArea": {
+   "$ref": "#/$defs/TextArea"
+  },
+  "Select": {
+   "$ref": "#/$defs/Select"
+  },
+  "Toggle": {
+   "$ref": "#/$defs/Toggle"
+  }
+ },
+ "required": [
+  "Stack",
+  "Grid",
+  "Card",
+  "Divider",
+  "Tabs",
+  "Tab",
+  "Heading",
+  "Text",
+  "Badge",
+  "Callout",
+  "Stat",
+  "List",
+  "Row",
+  "KV",
+  "Table",
+  "BarChart",
+  "Bar",
+  "Actions",
+  "Button",
+  "Link",
+  "Form",
+  "Input",
+  "TextArea",
+  "Select",
+  "Toggle"
+ ],
+ "additionalProperties": false,
+ "$defs": {
+  "Stack": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "type": "array",
+     "items": {}
+    },
+    "direction": {
+     "type": "string",
+     "enum": [
+      "column",
+      "row"
+     ]
+    },
+    "gap": {
+     "type": "string",
+     "enum": [
+      "s",
+      "m",
+      "l"
+     ]
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false,
+   "description": "Layout, a column unless direction is \"row\""
+  },
+  "Grid": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "type": "array",
+     "items": {}
+    },
+    "columns": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false,
+   "description": "Side by side, 1 to 4 columns"
+  },
+  "Card": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "type": "array",
+     "items": {}
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false,
+   "description": "A group that belongs together"
+  },
+  "Divider": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "Tabs": {
+   "type": "object",
+   "properties": {
+    "tabs": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Tab"
+     }
+    }
+   },
+   "required": [
+    "tabs"
+   ],
+   "additionalProperties": false,
+   "description": "Views to switch between"
+  },
+  "Tab": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "children": {
+     "type": "array",
+     "items": {}
+    }
+   },
+   "required": [
+    "label",
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Heading": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "subtitle": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "title"
+   ],
+   "additionalProperties": false
+  },
+  "Text": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": [
+      "string",
+      "number"
+     ]
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Tone": {
+   "type": "string",
+   "enum": [
+    "ok",
+    "warn",
+    "err",
+    "accent",
+    "muted"
+   ]
+  },
+  "Badge": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": [
+      "string",
+      "number"
+     ]
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Callout": {
+   "type": "object",
+   "properties": {
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    },
+    "text": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tone",
+    "text"
+   ],
+   "additionalProperties": false,
+   "description": "A notice"
+  },
+  "Stat": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "type": [
+      "string",
+      "number"
+     ]
+    },
+    "detail": {
+     "type": "string"
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "label",
+    "value"
+   ],
+   "additionalProperties": false,
+   "description": "One number; put several in a Grid"
+  },
+  "List": {
+   "type": "object",
+   "properties": {
+    "rows": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/Row"
+       },
+       {
+        "$ref": "#/$defs/KV"
+       }
+      ]
+     }
+    }
+   },
+   "required": [
+    "rows"
+   ],
+   "additionalProperties": false
+  },
+  "Row": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "subtitle": {
+     "type": "string"
+    },
+    "badge": {
+     "type": [
+      "string",
+      "number"
+     ]
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "title"
+   ],
+   "additionalProperties": false,
+   "description": "An item with a short badge"
+  },
+  "KV": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "type": [
+      "string",
+      "number"
+     ]
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "label",
+    "value"
+   ],
+   "additionalProperties": false,
+   "description": "A detail line"
+  },
+  "Table": {
+   "type": "object",
+   "properties": {
+    "columns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "rows": {
+     "type": "array",
+     "items": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "$ref": "#/$defs/Badge"
+        }
+       ]
+      }
+     }
+    }
+   },
+   "required": [
+    "columns",
+    "rows"
+   ],
+   "additionalProperties": false
+  },
+  "BarChart": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "bars": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Bar"
+     }
+    }
+   },
+   "required": [
+    "title",
+    "bars"
+   ],
+   "additionalProperties": false
+  },
+  "Bar": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "type": "number"
+    },
+    "after": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "$ref": "#/$defs/Tone"
+      }
+     ]
+    },
+    "tone": {
+     "$ref": "#/$defs/Tone"
+    }
+   },
+   "required": [
+    "label",
+    "value"
+   ],
+   "additionalProperties": false,
+   "description": "Bar(label, value, tone), or Bar(label, before, after, tone) to compare"
+  },
+  "Actions": {
+   "type": "object",
+   "properties": {
+    "buttons": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/Button"
+       },
+       {
+        "$ref": "#/$defs/Link"
+       }
+      ]
+     }
+    }
+   },
+   "required": [
+    "buttons"
+   ],
+   "additionalProperties": false,
+   "description": "A row of buttons"
+  },
+  "Button": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "action": {
+     "$ref": "#/$defs/ActionExpression"
+    },
+    "variant": {
+     "type": "string",
+     "enum": [
+      "primary",
+      "secondary",
+      "quiet",
+      "danger"
+     ]
+    }
+   },
+   "required": [
+    "label"
+   ],
+   "additionalProperties": false,
+   "description": "\"primary\" for the one you recommend"
+  },
+  "ActionExpression": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "const": "open_url"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "type",
+      "url"
+     ],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "const": "continue_conversation"
+      },
+      "context": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string"
+      },
+      "params": {
+       "type": "object",
+       "propertyNames": {
+        "type": "string"
+       },
+       "additionalProperties": {}
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "additionalProperties": false
+    }
+   ]
+  },
+  "Link": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "label",
+    "url"
+   ],
+   "additionalProperties": false,
+   "description": "Opens a web page"
+  },
+  "Form": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "fields": {
+     "type": "array",
+     "items": {}
+    },
+    "submitLabel": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "fields"
+   ],
+   "additionalProperties": false,
+   "description": "Its button sends the fields to you"
+  },
+  "Input": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "type": "string"
+    },
+    "placeholder": {
+     "type": "string"
+    },
+    "required": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "name",
+    "label"
+   ],
+   "additionalProperties": false
+  },
+  "TextArea": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "type": "string"
+    },
+    "placeholder": {
+     "type": "string"
+    },
+    "rows": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "name",
+    "label"
+   ],
+   "additionalProperties": false
+  },
+  "Select": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "value": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "label",
+    "options"
+   ],
+   "additionalProperties": false
+  },
+  "Toggle": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "on": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "name",
+    "label"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

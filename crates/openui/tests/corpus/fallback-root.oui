@@ -1,0 +1,3 @@
+head = Heading("No root here")
+main = Stack([head, Text("body")])
+other = Stack([Text("second")])

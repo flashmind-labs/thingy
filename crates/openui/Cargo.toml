@@ -1,0 +1,13 @@
+[package]
+name = "thingy-openui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "OpenUI Lang for the desktop: the parser, its streaming form, Thingy's component library and the evaluator"
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strum = { version = "0.28", features = ["derive"] }

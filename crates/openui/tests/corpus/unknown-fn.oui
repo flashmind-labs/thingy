@@ -1,0 +1,6 @@
+root = Stack([a, b])
+a = Text(@Nope(1, 2))
+b = Button("Go", @Bogus("x"))
+x = Query("tool", {q: $search}, {items: []})
+m = Mutation("save", {id: 1})
+c = Text(Query("inline"))

@@ -1,0 +1,3 @@
+root = Stack([head, form])
+head = Heading("Pick a seat")
+form = Form("seat", [Input("row", "Row", "12")], "Choose")
