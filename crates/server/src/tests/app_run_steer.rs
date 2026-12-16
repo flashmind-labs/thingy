@@ -231,3 +231,137 @@ async fn a_run_that_takes_no_messages_answers_ended() {
     assert_eq!(left.await.expect("answered"), Steered::Ended {});
     assert!(!live.has_steers());
 }
+
+/// Its first answer writes a line, then waits for a permit before it ends;
+/// the next ones answer. It keeps the roles and texts each request was sent.
+struct Writer {
+    started: Arc<Semaphore>,
+    go: Arc<Semaphore>,
+    requests: Mutex<Vec<Vec<(Role, String)>>>,
+}
+
+#[async_trait]
+impl LlmProvider for Writer {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+        let first = main && {
+            let mut requests = self.requests.lock().expect("the requests are available");
+            let sent = request
+                .messages
+                .iter()
+                .map(|message| (message.role, message.content.clone()));
+            requests.push(sent.collect());
+            requests.len() == 1
+        };
+        let (started, go) = (self.started.clone(), self.go.clone());
+        Box::pin(async_stream::stream! {
+            if first {
+                yield Ok(StreamEvent::ContentDelta("Mail, calendar and GitHub.".into()));
+                started.add_permits(1);
+                let _permit = go.acquire().await;
+            } else {
+                yield Ok(StreamEvent::ContentDelta(if main { "Mail wakes me." } else { "{}" }.into()));
+            }
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_message_sent_as_the_model_ends_keeps_the_turn_going() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let provider = Arc::new(Writer {
+        started: started.clone(),
+        go: go.clone(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let CreateRun::Created(run) = app.submit(&user, message(chat)).await.expect("submitted") else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    let _ = timeout(Duration::from_secs(30), started.acquire())
+        .await
+        .expect("the model writes");
+
+    // The model has no tool calls left: the message keeps the turn going.
+    let taken = live.steer(STEERED.into());
+    go.add_permits(1);
+    let taken = timeout(Duration::from_secs(30), taken)
+        .await
+        .expect("the run takes the message")
+        .expect("the run answers");
+    assert_eq!(taken, Steered::Taken {});
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+
+    let requests = provider
+        .requests
+        .lock()
+        .expect("the requests are available")
+        .clone();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the model answers the message: {requests:?}"
+    );
+    let second = &requests[1];
+    assert_eq!(
+        second.last(),
+        Some(&(Role::User, STEERED.to_owned())),
+        "{second:?}"
+    );
+    assert!(
+        second
+            .iter()
+            .any(|(role, content)| *role == Role::Assistant
+                && content == "Mail, calendar and GitHub."),
+        "the first answer comes before it: {second:?}"
+    );
+
+    let kept = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's");
+    let said: Vec<&str> = kept
+        .iter()
+        .filter_map(|message| match &message.body {
+            StoredBody::User { content, .. } | StoredBody::Assistant { content } => {
+                Some(content.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ASKED,
+            "Mail, calendar and GitHub.",
+            STEERED,
+            "Mail wakes me."
+        ]
+    );
+}

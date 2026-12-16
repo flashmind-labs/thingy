@@ -63,9 +63,11 @@ export async function steer(text: string) {
   const q = queueOf(id), at = q.sending.indexOf(text);
   if (at >= 0) q.sending.splice(at, 1);
   if (outcome === "unsupported") steerable = false;
-  // A reply that took it shows it in the transcript; one that did not, or
-  // whose turn is no longer drawn, leaves it to go out with the queue.
-  if (requeued(outcome) || !steered(id, runId, text)) q.list.push(text);
+  // A reply that took it shows it in the transcript, or the chat's history
+  // does once the reply is no longer drawn here; one that did not leaves it
+  // to go out with the queue.
+  if (requeued(outcome)) q.list.push(text);
+  else steered(id, runId, text);
   tidy(id);
   if (id === S.session) { drawQueue(); refreshHints(); }
   // The reply ended while this waited: the queue goes now.

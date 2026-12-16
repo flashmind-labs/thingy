@@ -67,6 +67,23 @@ test("a prompt typed during a reply goes into it and shows before the rest of th
   delete answers.steer_run;
 });
 
+test("a prompt the reply took as it ended is not sent again", async () => {
+  const { emit } = running("Find a recipe");
+  let answer: (value: string) => void = () => {};
+  answers.steer_run = new Promise<string>(resolve => { answer = resolve; });
+  calls.length = 0;
+  const steering = send("Vegetarian please");
+  await settle();
+  assert.equal(calls.filter(call => call.cmd === "steer_run").length, 1);
+  emit({ kind: "finished", status: "completed" });
+  answer("taken");
+  await steering;
+  await later();
+  assert.deepEqual(sent(), [], "the server already has it");
+  assert.equal(queued.has(SESSION), false);
+  delete answers.steer_run;
+});
+
 test("prompts the reply did not take go out together once it ends", async () => {
   const { emit } = running("Summarise my inbox");
   answers.steer_run = "ended";
