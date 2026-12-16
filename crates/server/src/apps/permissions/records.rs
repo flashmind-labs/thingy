@@ -204,13 +204,12 @@ pub(super) fn group_fields(
         .collect();
 
     for ((call, mut about), item) in group.iter().zip(named).zip(1..) {
-        about.extend(fields(&call.arguments));
-
-        // With nothing else to tell it by, an item shows the start of the ID it names.
+        // With no record found to tell it by, an item shows the start of the ID it names.
         if about.is_empty() {
             about = id_fields(&call.arguments);
         }
 
+        about.extend(fields(&call.arguments));
         shown.extend(in_item(about, item));
     }
 
@@ -839,7 +838,10 @@ pub(crate) fn field_label(key: &str) -> String {
 
 /// An argument that only names a record, such as `message_id`; label IDs are shown.
 pub(crate) fn is_id(key: &str) -> bool {
-    if key.to_ascii_lowercase().contains("label") {
+    // Labels and where mail goes are names the user knows, such as `TRASH` or `archive`.
+    let lower = key.to_ascii_lowercase();
+
+    if lower.contains("label") || lower.contains("destination") {
         return false;
     }
 

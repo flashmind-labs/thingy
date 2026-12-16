@@ -1794,11 +1794,13 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
             ("Warning", "Deletes or moves to the bin", None),
             ("Subject", "Your receipt", Some(1)),
             ("From", "shop@example.com", Some(1)),
+            ("Destination id", "archive", Some(1)),
             ("Subject", "Weekly digest", Some(2)),
             ("From", "news@example.com", Some(2)),
-            // An email no result named shows what the call names.
-            ("Destination id", "archive", Some(3)),
+            ("Destination id", "deleteditems", Some(2)),
+            // An email no result named shows the ID the call gives.
             ("Message id", "m3", Some(3)),
+            ("Destination id", "archive", Some(3)),
         ]
     );
 
