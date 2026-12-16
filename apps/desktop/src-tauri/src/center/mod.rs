@@ -4,7 +4,7 @@
 pub(crate) mod app_menu;
 pub(crate) mod shown;
 pub(crate) mod targets;
-pub(crate) mod view_cache;
+pub(crate) use thingy_desktop_core::center::view_cache;
 pub(crate) mod window;
 
 pub(crate) use shown::{Chat, Seen, Showing, Shown, on_screen, remember_for};

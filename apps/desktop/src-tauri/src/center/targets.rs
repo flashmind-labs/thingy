@@ -3,39 +3,10 @@
 
 use super::window::{LABEL, open};
 use crate::error::{CommandError, Result};
-use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Runtime, State};
-use uuid::Uuid;
 
-/// A view of the window that the bar, the tray or another window can hand
-/// over to. `Chat { session: None }` is a new chat.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CenterTarget {
-    Chat {
-        session: Option<Uuid>,
-    },
-    Chats,
-    Memories,
-    Routines,
-    Skills,
-    Apps,
-    Settings,
-    Group {
-        id: String,
-    },
-    /// The notifications pane, with alert `session` opened when there is one.
-    Notice {
-        session: Option<Uuid>,
-    },
-    /// A new chat that starts with `prompt`.
-    Ask {
-        prompt: String,
-    },
-    /// The Report a problem sheet, over the page on screen.
-    Report,
-}
+pub(crate) use thingy_desktop_core::center::CenterTarget;
 
 /// The view the window goes to next. It is read once, so a reload does not
 /// go back to it.

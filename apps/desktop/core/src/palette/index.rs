@@ -1,14 +1,11 @@
 //! The palette's index: what each thing is called on screen and the
 //! lowercase texts it is found by, group by group. `palette-rank.ts` ranks
-//! it. Entry points: `build_index` and the `center_find_text` command.
+//! it. Entry points: `build_index` and `find_text`.
 
 use super::lists::PaletteLists;
-use crate::{
-    error::{Result, section},
-    thingy::Service,
-};
+use crate::{error::section, thingy::Thingy};
 use serde::Serialize;
-use std::cmp::Reverse;
+use std::{cmp::Reverse, sync::Arc};
 use strum::IntoEnumIterator;
 use thingy_proto::{Session, SessionMatch};
 
@@ -18,7 +15,7 @@ const MIN_TEXT_QUERY: usize = 2;
 /// A view the palette can go to without a search.
 #[derive(Clone, Copy, strum::EnumIter, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
-pub(crate) enum PaletteAction {
+pub enum PaletteAction {
     NewChat,
     AllChats,
     Memories,
@@ -58,7 +55,7 @@ impl PaletteAction {
 /// The groups of hits, in the order the palette lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum HitKind {
+pub enum HitKind {
     Action,
     Setting,
     Chat,
@@ -110,13 +107,13 @@ fn settings() -> impl Iterator<Item = (String, SettingsSection)> {
 
 /// One thing the palette can find.
 #[derive(Debug, Serialize)]
-pub(crate) struct Entry {
-    pub(super) kind: HitKind,
-    pub(super) id: String,
-    pub(super) title: String,
-    pub(super) detail: String,
+pub struct Entry {
+    pub kind: HitKind,
+    pub id: String,
+    pub title: String,
+    pub detail: String,
     /// The lowercase texts it is found by.
-    pub(super) keys: Vec<String>,
+    pub keys: Vec<String>,
 }
 
 impl Entry {
@@ -140,7 +137,7 @@ impl Entry {
 /// Everything the palette finds, a list per group, each in the order its
 /// ties list.
 #[derive(Debug, Serialize)]
-pub(crate) struct Index {
+pub struct Index {
     actions: Vec<Entry>,
     settings: Vec<Entry>,
     /// Newest first.
@@ -181,7 +178,7 @@ fn text_entry(found: SessionMatch) -> Entry {
 }
 
 /// The index of `lists`.
-pub(crate) fn build_index(lists: &PaletteLists) -> Index {
+pub fn build_index(lists: &PaletteLists) -> Index {
     let mut chats: Vec<&Session> = lists.chats.iter().flatten().collect();
     chats.sort_by_key(|s| Reverse(s.updated_at));
     let memories = lists.memories.iter().flatten().map(|m| {
@@ -219,16 +216,15 @@ pub(crate) fn build_index(lists: &PaletteLists) -> Index {
 }
 
 /// The chats whose messages hold `query`. The window asks one at a time.
-#[tauri::command]
-pub async fn center_find_text(thingy: Service<'_>, query: String) -> Result<Vec<Entry>> {
+pub async fn find_text(thingy: &Arc<Thingy>, query: &str) -> Vec<Entry> {
     let query = query.trim().to_owned();
 
     if query.chars().count() < MIN_TEXT_QUERY {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     let found = section("chat text", thingy.search(query).await).unwrap_or_default();
-    Ok(found.into_iter().map(text_entry).collect())
+    found.into_iter().map(text_entry).collect()
 }
 
 #[cfg(test)]

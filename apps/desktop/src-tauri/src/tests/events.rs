@@ -142,3 +142,13 @@ fn app_sign_ins_go_to_the_bar_as_they_did() {
         )
     );
 }
+
+/// The palette's page reads the index again on this, as it did when the
+/// event came with `()`.
+#[test]
+fn a_changed_palette_tells_every_window_with_null() {
+    assert_eq!(
+        heard(CoreEvent::PaletteChanged),
+        (To::Every, "palette-changed", "null".into())
+    );
+}

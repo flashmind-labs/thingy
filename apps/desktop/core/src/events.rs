@@ -46,6 +46,8 @@ pub enum CoreEvent {
     /// An MCP server's sign-in came back: None when it connected, or why it
     /// did not.
     McpSignedIn(Option<String>),
+    /// The palette's index changed: the windows read it again.
+    PaletteChanged,
 }
 
 /// The bus. Clones send on the same one.

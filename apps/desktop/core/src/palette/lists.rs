@@ -7,19 +7,18 @@ use super::index::build_index;
 use crate::{
     center::view_cache::{View, ViewCache, cache_view},
     error::section,
-    thingy::{Thingy, state::LinkState},
+    events::{CoreEvent, Events},
+    state::LinkState,
+    thingy::Thingy,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager, State, ipc::Response};
 use thingy_proto::{Cron, ListCrons, ListMemories, Memory, Session};
 use tokio::{join, select, sync::Notify, time::sleep};
 
-/// Tells the windows to read the index again.
-const PALETTE_CHANGED: &str = "palette-changed";
 /// The lists are read again this often, and whenever the palette opens.
 const READ_EVERY: Duration = Duration::from_secs(300);
 /// The least time between two reads of the lists, however often it opens.
@@ -29,7 +28,7 @@ const CHATS_GAP: Duration = Duration::from_secs(2);
 /// The lists the index is built from. A list stays `None` until it was read
 /// once; after that the last answer stays when a read fails.
 #[derive(Default, Serialize, Deserialize)]
-pub(crate) struct PaletteLists {
+pub struct PaletteLists {
     pub(super) memories: Option<Vec<Memory>>,
     pub(super) routines: Option<Vec<Cron>>,
     /// From the local copy of the chats, which has its own file.
@@ -47,8 +46,12 @@ struct Held {
 }
 
 /// The lists and their index.
-pub(crate) struct PaletteCache {
+pub struct PaletteCache {
     held: Mutex<Held>,
+    /// Where the lists are kept for the next launch.
+    views: Arc<ViewCache>,
+    /// Where the windows hear that the index changed.
+    events: Events,
     read_lists: Notify,
     read_chats: Notify,
 }
@@ -58,8 +61,9 @@ fn index_json(lists: &PaletteLists) -> anyhow::Result<String> {
 }
 
 impl PaletteCache {
-    /// Starts from the lists saved in `views`, if it holds them.
-    pub(crate) fn load(views: &ViewCache) -> anyhow::Result<Self> {
+    /// Starts from the lists saved in `views`, if it holds them. With no
+    /// `server`, the index leaves out what is the assistant's.
+    pub fn load(views: Arc<ViewCache>, events: Events, server: bool) -> anyhow::Result<Self> {
         let mut lists: PaletteLists = match views.get(View::Palette).map(serde_json::from_value) {
             Some(Ok(lists)) => lists,
             Some(Err(e)) => {
@@ -69,10 +73,12 @@ impl PaletteCache {
             }
             None => PaletteLists::default(),
         };
-        lists.without_subscription = !crate::thingy::SERVER_ENABLED;
+        lists.without_subscription = !server;
         let index = index_json(&lists)?;
         Ok(Self {
             held: Mutex::new(Held { lists, index }),
+            views,
+            events,
             read_lists: Notify::new(),
             read_chats: Notify::new(),
         })
@@ -83,23 +89,23 @@ impl PaletteCache {
     }
 
     /// The chats in the local copy changed: read them for the index, soon.
-    pub(crate) fn chats_changed(&self) {
+    pub fn chats_changed(&self) {
         self.read_chats.notify_one();
     }
 
     /// Signing in or out changed what the server lists: read everything again, soon.
-    pub(crate) fn link_changed(&self) {
+    pub fn link_changed(&self) {
         self.read_lists.notify_one();
         self.read_chats.notify_one();
     }
 
     /// Changes the lists and rebuilds the index. The windows hear of it only
     /// when the index came out different.
-    fn update(&self, app: &AppHandle, change: impl FnOnce(&mut PaletteLists)) {
+    fn update(&self, change: impl FnOnce(&mut PaletteLists)) {
         let changed = {
             let mut held = self.held();
             change(&mut held.lists);
-            cache_view(&app.state::<Arc<ViewCache>>(), View::Palette, &held.lists);
+            cache_view(&self.views, View::Palette, &held.lists);
 
             match index_json(&held.lists) {
                 Ok(index) if index != held.index => {
@@ -114,36 +120,32 @@ impl PaletteCache {
             }
         };
 
-        if changed && let Err(e) = app.emit(PALETTE_CHANGED, ()) {
-            log::warn!("telling the windows the palette changed: {e}");
+        if changed {
+            self.events.send(CoreEvent::PaletteChanged);
         }
+    }
+
+    /// The index as JSON, as the windows read it.
+    pub fn index(&self) -> String {
+        self.held().index.clone()
+    }
+
+    /// The palette opened: read the lists again, without anyone waiting for it.
+    pub fn refresh(&self) {
+        self.read_lists.notify_one();
     }
 }
 
-/// The index as JSON.
-#[tauri::command]
-pub fn center_palette_index(cache: State<'_, PaletteCache>) -> Response {
-    Response::new(cache.held().index.clone())
+/// Keeps `cache`'s index current for the app's life.
+pub async fn follow(cache: Arc<PaletteCache>, thingy: Arc<Thingy>) {
+    join!(follow_lists(&cache, &thingy), follow_chats(&cache, &thingy));
 }
 
-/// The palette opened: read the lists again, without anyone waiting for it.
-#[tauri::command]
-pub fn center_palette_refresh(cache: State<'_, PaletteCache>) {
-    cache.read_lists.notify_one();
-}
-
-/// Keeps the index current for the app's life.
-pub(crate) async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
-    join!(follow_lists(&app, &thingy), follow_chats(&app, &thingy));
-}
-
-async fn follow_lists(app: &AppHandle, thingy: &Arc<Thingy>) {
-    let cache = app.state::<PaletteCache>();
-
+async fn follow_lists(cache: &PaletteCache, thingy: &Arc<Thingy>) {
     loop {
         let without = thingy.link_state() != LinkState::Linked;
-        cache.update(app, |lists| lists.without_subscription = without);
-        read_server_lists(app, thingy).await;
+        cache.update(|lists| lists.without_subscription = without);
+        read_server_lists(cache, thingy).await;
         sleep(READ_GAP).await;
         select! {
             () = sleep(READ_EVERY) => {}
@@ -152,13 +154,11 @@ async fn follow_lists(app: &AppHandle, thingy: &Arc<Thingy>) {
     }
 }
 
-async fn follow_chats(app: &AppHandle, thingy: &Arc<Thingy>) {
-    let cache = app.state::<PaletteCache>();
-
+async fn follow_chats(cache: &PaletteCache, thingy: &Arc<Thingy>) {
     loop {
         // Walks every chat's messages, so off the async workers.
         let reader = Arc::clone(thingy);
-        let copy = tauri::async_runtime::spawn_blocking(move || reader.chats().sessions()).await;
+        let copy = tokio::task::spawn_blocking(move || reader.chats().sessions()).await;
         let chats = match copy {
             // The chats are the assistant's: none without a subscription.
             Ok(_) if thingy.link_state() != LinkState::Linked => Some(Vec::new()),
@@ -173,14 +173,14 @@ async fn follow_chats(app: &AppHandle, thingy: &Arc<Thingy>) {
             }
         };
         if chats.is_some() {
-            cache.update(app, |lists| lists.chats = chats);
+            cache.update(|lists| lists.chats = chats);
         }
         sleep(CHATS_GAP).await;
         cache.read_chats.notified().await;
     }
 }
 
-async fn read_server_lists(app: &AppHandle, thingy: &Thingy) {
+async fn read_server_lists(cache: &PaletteCache, thingy: &Thingy) {
     if thingy.link_state() != LinkState::Linked {
         return;
     }
@@ -188,7 +188,7 @@ async fn read_server_lists(app: &AppHandle, thingy: &Thingy) {
     let (memories, routines) = join!(thingy.call(ListMemories {}), thingy.call(ListCrons {}));
     let memories = section("memories", memories);
     let routines = section("routines", routines);
-    app.state::<PaletteCache>().update(app, |lists| {
+    cache.update(|lists| {
         lists.memories = memories.or(lists.memories.take());
         lists.routines = routines.or(lists.routines.take());
     });

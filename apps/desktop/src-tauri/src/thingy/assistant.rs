@@ -107,7 +107,7 @@ async fn connect(app: &AppHandle, thingy: &Thingy, address: &str) -> Result<()> 
         app.state::<Arc<ViewCache>>().clear();
     }
 
-    app.state::<PaletteCache>().link_changed();
+    app.state::<Arc<PaletteCache>>().link_changed();
     let events = app.state::<Events>();
     events.send(CoreEvent::SignedOut(false));
     events.send(CoreEvent::AssistantConnected(moved));

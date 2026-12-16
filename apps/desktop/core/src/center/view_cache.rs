@@ -194,8 +194,8 @@ fn read(path: &Path) -> anyhow::Result<BTreeMap<View, Value>> {
 
 /// Keeps `value` as the latest `view` for the next launch. The
 /// file is written `WRITE_AFTER` later on a blocking thread, one write at a
-/// time, and on quitting.
-pub(crate) fn cache_view<T: Serialize>(cache: &Arc<ViewCache>, view: View, value: &T) {
+/// time, and on quitting. It runs on the Tokio runtime.
+pub fn cache_view<T: Serialize>(cache: &Arc<ViewCache>, view: View, value: &T) {
     let value = match serde_json::to_value(value) {
         Ok(value) => value,
         Err(e) => {
@@ -205,7 +205,7 @@ pub(crate) fn cache_view<T: Serialize>(cache: &Arc<ViewCache>, view: View, value
     };
 
     if cache.put(view, value) {
-        tauri::async_runtime::spawn(write_later(cache.clone()));
+        tokio::spawn(write_later(cache.clone()));
     }
 }
 

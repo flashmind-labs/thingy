@@ -225,9 +225,9 @@ pub fn run() {
             chat::sessions::session_sources,
             chat::sessions::stock_chart,
             notices::work::answer_work,
-            palette::index::center_find_text,
-            palette::lists::center_palette_index,
-            palette::lists::center_palette_refresh,
+            palette::center_find_text,
+            palette::center_palette_index,
+            palette::center_palette_refresh,
             platform::logfile::log_webview,
             platform::metrics::desktop_timings,
             platform::metrics::desktop_trace_enabled,
@@ -383,7 +383,16 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         chats.clear();
     }
 
-    app.manage(palette::PaletteCache::load(&views)?);
+    // Subscribed before anything can send, so the windows miss nothing.
+    let events = Events::new();
+    tauri::async_runtime::spawn(events::bridge(handle.clone(), events.subscribe()));
+    app.manage(events.clone());
+    let palette = Arc::new(palette::PaletteCache::load(
+        views.clone(),
+        events.clone(),
+        thingy::SERVER_ENABLED,
+    )?);
+    app.manage(palette.clone());
     app.manage(views);
 
     match platform::metrics::Metrics::start(&dir.join("metrics")) {
@@ -397,10 +406,6 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         Err(e) => log::warn!("metrics unavailable: {e:#}"),
     }
 
-    // Subscribed before anything can send, so the windows miss nothing.
-    let events = Events::new();
-    tauri::async_runtime::spawn(events::bridge(handle.clone(), events.subscribe()));
-    app.manage(events.clone());
     let (thingy, notices) = Thingy::start(Setup {
         identity,
         server: thingy::SERVER_ENABLED,
@@ -449,7 +454,10 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         notices,
     ));
     tauri::async_runtime::spawn(thingy_desktop_core::thingy::follow(thingy.clone()));
-    tauri::async_runtime::spawn(palette::lists::follow(handle.clone(), thingy.clone()));
+    tauri::async_runtime::spawn(thingy_desktop_core::palette::follow(
+        palette,
+        thingy.clone(),
+    ));
     tauri::async_runtime::spawn(platform::update::follow(handle.clone()));
     app.manage(voice::avatar::Avatar::default());
     voice::avatar::start(&handle);

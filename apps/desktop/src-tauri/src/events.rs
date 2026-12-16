@@ -3,6 +3,7 @@
 
 use crate::{bar, palette::PaletteCache, voice::avatar};
 use serde_json::Value;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use thingy_desktop_core::events::CoreEvent;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -54,7 +55,7 @@ pub(crate) async fn bridge(app: AppHandle, mut events: Receiver<CoreEvent>) {
 /// The chats changed: the palette reads them again, and so does the tray's
 /// Recent.
 fn chats_synced(app: &AppHandle) {
-    app.state::<PaletteCache>().chats_changed();
+    app.state::<Arc<PaletteCache>>().chats_changed();
     tauri::async_runtime::spawn(crate::tray::refresh_recent(app.clone()));
 }
 
@@ -80,6 +81,7 @@ fn message(event: CoreEvent) -> Option<Message> {
         ),
         CoreEvent::GroupChanged(id) => (To::Every, "group-changed", Value::String(id.to_string())),
         CoreEvent::Alerts(alerts) => (To::Every, "alerts", json(alerts)),
+        CoreEvent::PaletteChanged => (To::Every, "palette-changed", Value::Null),
         CoreEvent::ChatsSynced => return None,
         CoreEvent::AppConnected(slug) => (
             To::Only(&[bar::LABEL]),

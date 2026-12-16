@@ -26,7 +26,7 @@ fn cached_lists_are_searchable_before_the_server_answers() -> anyhow::Result<()>
     views.put(View::Palette, serde_json::to_value(lists)?);
     views.write_unsaved();
     let upgraded = ViewCache::load(path, "0.2.1");
-    let cache = PaletteCache::load(&upgraded)?;
+    let cache = PaletteCache::load(Arc::new(upgraded), Events::new(), true)?;
     let index: serde_json::Value = serde_json::from_str(&cache.held().index)?;
     assert_eq!(index["memories"][0]["title"], "likes tea");
     assert_eq!(index["memories"][0]["keys"][0], "likes tea");

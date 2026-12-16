@@ -24,7 +24,7 @@ pub async fn sign_out(app: AppHandle, thingy: Service<'_>) -> Result<()> {
         voice.leave_live();
     }
 
-    app.state::<PaletteCache>().link_changed();
+    app.state::<Arc<PaletteCache>>().link_changed();
     let events = app.state::<Events>();
     events.send(CoreEvent::SignedOut(true));
     events.send(CoreEvent::LinkState(thingy.link_state()));
@@ -61,7 +61,7 @@ pub(super) async fn resume(app: &AppHandle, thingy: &Thingy) -> Result<()> {
     }
 
     app.state::<Events>().send(CoreEvent::SignedOut(false));
-    app.state::<PaletteCache>().link_changed();
+    app.state::<Arc<PaletteCache>>().link_changed();
     tray::became_linked(app);
     Ok(())
 }

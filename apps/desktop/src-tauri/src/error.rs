@@ -1,6 +1,5 @@
 use serde::{Serialize, Serializer};
 use std::fmt;
-use thingy_proto::ApiError;
 
 pub use thingy_desktop_core::error::{DesktopError, Result, unknown_op};
 
@@ -41,28 +40,6 @@ impl fmt::Display for Chain<'_> {
         }
 
         Ok(())
-    }
-}
-
-/// Whether the server or this account cannot make the request at all.
-pub(crate) fn is_unsupported(e: &DesktopError) -> bool {
-    matches!(
-        e,
-        DesktopError::Api(ApiError::BadRequest { .. } | ApiError::Unauthorized {})
-    )
-}
-
-/// A list the window shows a section of, or `None` when it could not be
-/// read; a failure that is not a plain "not here" goes to the log.
-pub(crate) fn section<T>(what: &str, result: Result<T>) -> Option<T> {
-    match result {
-        Ok(listed) => Some(listed),
-        Err(DesktopError::NoServer | DesktopError::Unlinked) => None,
-        Err(e) if is_unsupported(&e) => None,
-        Err(e) => {
-            log::warn!("listing {what} for the command center: {e}");
-            None
-        }
     }
 }
 

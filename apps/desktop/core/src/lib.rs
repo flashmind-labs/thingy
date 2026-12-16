@@ -9,12 +9,14 @@
 
 pub mod address;
 pub mod approvals;
+pub mod center;
 pub mod chat;
 pub mod desktop;
 pub mod error;
 pub mod events;
 pub mod identity;
 pub mod link;
+pub mod palette;
 pub mod platform;
 pub mod report;
 pub mod settings;
