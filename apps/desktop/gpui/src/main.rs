@@ -5,6 +5,7 @@
 mod assets;
 mod gallery;
 mod link;
+mod markdown;
 mod openui;
 mod prefs;
 mod shell;
@@ -22,11 +23,17 @@ use thingy_desktop_core::state::{self, Saved};
 
 fn main() -> anyhow::Result<()> {
     env_logger_init();
-    // `--gallery` shows the base pieces instead and `--openui` the OpenUI
-    // blocks; neither needs an assistant.
+    // `--gallery` shows the base pieces instead, `--openui` the OpenUI
+    // blocks and `--markdown` the reply renderer; none needs an assistant.
     let has = |flag: &str| std::env::args().any(|arg| arg == flag);
-    let openui = has("--openui");
-    let (link, prefs) = match has("--gallery") || openui {
+    let showcase = if has("--markdown") {
+        Showcase::Markdown
+    } else if has("--openui") {
+        Showcase::OpenUi
+    } else {
+        Showcase::Pieces
+    };
+    let (link, prefs) = match has("--gallery") || showcase != Showcase::Pieces {
         true => (None, Prefs::in_memory()),
         false => (Some(Link::start()?), Prefs::load(&link::data_dir()?)),
     };
@@ -36,13 +43,21 @@ fn main() -> anyhow::Result<()> {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             cx.set_global(prefs);
-            setup(cx, link, openui);
+            setup(cx, link, showcase);
         });
 
     Ok(())
 }
 
-fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
+/// What a window that needs no assistant shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Showcase {
+    Pieces,
+    OpenUi,
+    Markdown,
+}
+
+fn setup(cx: &mut App, link: Option<Link>, showcase: Showcase) {
     let fonts = assets::FONTS
         .iter()
         .map(|font| Cow::Borrowed(*font))
@@ -92,10 +107,16 @@ fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
             })
             .detach_and_log_err(cx);
         }
-        None if openui => gpui_kit::open_window(options, cx, |window, cx| {
+        None if showcase == Showcase::OpenUi => gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| openui::OpenUiGallery::new(window, cx))
         })
         .detach_and_log_err(cx),
+        None if showcase == Showcase::Markdown => {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| markdown::MarkdownGallery::new(window, cx))
+            })
+            .detach_and_log_err(cx)
+        }
         None => gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Gallery::new(window, cx))
         })

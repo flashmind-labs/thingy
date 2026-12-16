@@ -20,6 +20,10 @@ anyhow = "1"
 gpui-kit = "1.0.0"
 indexmap = "2"
 log = "0.4"
+ratex-layout = "0.1"
+ratex-parser = "0.1"
+ratex-types = "0.1"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
 serde_json = "1"
 strum = { version = "0.28", features = ["derive"] }
 thingy-desktop-core = { path = "../core" }

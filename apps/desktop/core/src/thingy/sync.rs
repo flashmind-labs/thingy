@@ -484,6 +484,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 open.think_before(message.id);
                 open.steps.push(ReplyStep::Text {
                     html: markdown::to_html(content),
+                    text: content.clone(),
                 });
             }
             MessageBody::Tool { name, output, .. } if name == history::SUGGEST_REPLIES => {

@@ -68,7 +68,7 @@ fn steps_of(turn: &Turn) -> Vec<String> {
         .iter()
         .map(|step| match step {
             ReplyStep::Thinking { text } => format!("thinking {text}"),
-            ReplyStep::Text { html } => format!("text {html}").trim().to_owned(),
+            ReplyStep::Text { html, .. } => format!("text {html}").trim().to_owned(),
             ReplyStep::Tool(tool) => format!("tool {}", tool.name),
         })
         .collect()

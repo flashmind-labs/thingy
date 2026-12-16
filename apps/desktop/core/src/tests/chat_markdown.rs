@@ -229,3 +229,63 @@ fn a_prompt_leaves_reply_fences_as_code_and_drops_scripts() {
     assert!(!html.contains("openui-streaming"), "{html}");
     assert!(!html.contains("<script"), "{html}");
 }
+
+#[test]
+fn native_reply_reads_math_and_prices() {
+    assert_eq!(native_reply(r"so \(x\) holds"), "so $x$ holds");
+    assert_eq!(
+        native_reply("it costs $5 and $10"),
+        r"it costs \$5 and \$10"
+    );
+    assert_eq!(native_reply("\\[\ns \\ne x\n\\]"), "$$\ns \\ne x\n$$");
+    assert_eq!(native_reply("$$x = 1$$\nnext"), "$$\nx = 1\n$$\nnext");
+    // A formula inside a line, or inside code, stays where it is.
+    assert_eq!(native_reply("a $$x$$ b"), "a $$x$$ b");
+    assert_eq!(native_reply("```\n$$x$$\n```"), "```\n$$x$$\n```");
+}
+
+#[test]
+fn native_reply_joins_product_rows() {
+    let a = r#"{"title":"Kettle","url":"https://shop.example/k"}"#;
+    let b = r#"{"title":"Toaster","url":"https://shop.example/t"}"#;
+    let joined = native_reply(&format!(
+        "Two picks:\n\n```product\n{a}\n```\n\n```product\n{b}\n```\n\nDone."
+    ));
+    assert_eq!(
+        joined,
+        format!("Two picks:\n\n```product\n{a}\n{b}\n```\n\nDone.")
+    );
+
+    let apart = format!("```product\n{a}\n```\nand\n```product\n{b}\n```");
+    assert_eq!(native_reply(&apart), apart);
+    let quoted = format!("> ```product\n> {a}\n> ```\n\n> ```product\n> {b}\n> ```");
+    assert_eq!(native_reply(&quoted), quoted);
+    // A block still streaming in after a whole one joins it too.
+    let streaming = native_reply(&format!("```product\n{a}\n```\n\n```product\n{{\"ti"));
+    assert_eq!(streaming, format!("```product\n{a}\n{{\"ti"));
+}
+
+#[test]
+fn native_reply_links_an_address_in_inline_code() {
+    let url = "http://[2001:db8::1]:8791/desktop/index.html#board";
+    assert_eq!(
+        native_reply(&format!("Open `{url}`.")),
+        format!("Open [`{url}`](<{url}>).")
+    );
+    let linked = "[`https://a.com`](https://b.com) and `see https://b.com`";
+    assert_eq!(native_reply(linked), linked);
+    assert_eq!(code_block_link("text", &format!("{url}\n")), Some(url));
+    assert_eq!(code_block_link("sh", url), None);
+    assert_eq!(code_block_link("", &format!("{url}\n{url}")), None);
+}
+
+#[test]
+fn native_prompt_keeps_its_line_breaks() {
+    assert_eq!(
+        native_prompt("first line\nsecond line  \nthird\n\n```rust\nfn main() {}\n```"),
+        // Two spaces already end a line with a break.
+        "first line\\\nsecond line  \nthird\n\n```rust\nfn main() {}\n```"
+    );
+    let products = "```product\n{}\n```\n\n```product\n{}\n```";
+    assert_eq!(native_prompt(products), products);
+}

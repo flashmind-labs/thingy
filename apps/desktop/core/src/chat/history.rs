@@ -91,6 +91,10 @@ pub enum ReplyStep {
     },
     Text {
         html: String,
+        /// The Markdown as written, for a shell that draws it natively.
+        /// Left out of the JSON, which carries `html`.
+        #[serde(skip)]
+        text: String,
     },
     /// Boxed, as a tool step is much larger than the others.
     Tool(Box<ToolStep>),
@@ -368,6 +372,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
                 (!reasoning.trim().is_empty()).then_some(ReplyStep::Thinking { text: reasoning });
             let text = (!content.trim().is_empty()).then(|| ReplyStep::Text {
                 html: markdown::to_html(&content),
+                text: content.clone(),
             });
             Turn::Assistant {
                 steps: thinking

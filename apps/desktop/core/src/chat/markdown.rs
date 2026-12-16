@@ -2,6 +2,10 @@
 //! anything that could run. Math in `$x$`, `$$x$$`, `\(x\)` or `\[x\]`
 //! becomes MathML, which WebKit draws natively. ```product blocks become
 //! product cards.
+//!
+//! The GPUI app parses the Markdown itself. [`native_reply`] and
+//! [`native_prompt`] rewrite it first, so its parser reads math, prices,
+//! rows of product cards and linked addresses the way [`to_html`] does.
 
 use std::ops::Range;
 
@@ -95,11 +99,7 @@ pub fn prompt_html(markdown: &str) -> String {
 }
 
 fn render(markdown: &str, author: Author) -> String {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_GFM
-        | Options::ENABLE_MATH;
+    let options = parse_options();
     let source = dollar_delimiters(&markdown.replace(ROW_MARK, ""));
     let mut rows = Vec::new();
     let parsed = Parser::new_ext(&source, options)
@@ -182,7 +182,7 @@ fn render(markdown: &str, author: Author) -> String {
 }
 
 /// Whether a fence's info string names OpenUI Lang.
-fn is_openui(lang: &str) -> bool {
+pub fn is_openui(lang: &str) -> bool {
     matches!(
         lang.trim().to_ascii_lowercase().as_str(),
         "openui" | "openui-lang"
@@ -281,9 +281,7 @@ fn autolink<'a>(events: impl Iterator<Item = Event<'a>>) -> Vec<Event<'a>> {
                 in_code = true;
                 in_plain_code = match kind {
                     CodeBlockKind::Indented => true,
-                    CodeBlockKind::Fenced(lang) => {
-                        matches!(lang.trim(), "" | "text" | "txt" | "plain" | "url")
-                    }
+                    CodeBlockKind::Fenced(lang) => plain_lang(lang),
                 };
             }
             Event::End(TagEnd::CodeBlock) => {
@@ -421,8 +419,20 @@ fn find_url(text: &str) -> Option<Range<usize>> {
     Some(start..start + url.len())
 }
 
+/// Whether a code block's info string names no language, or plain text.
+fn plain_lang(lang: &str) -> bool {
+    matches!(lang.trim(), "" | "text" | "txt" | "plain" | "url")
+}
+
+/// The address a code block links to: one in no language or plain text
+/// that holds a single web address and nothing else.
+pub fn code_block_link<'a>(lang: &str, code: &'a str) -> Option<&'a str> {
+    let code = code.trim();
+    (plain_lang(lang) && find_url(code) == Some(0..code.len())).then_some(code)
+}
+
 /// Whether a fenced block's source ends with its closing fence.
-fn closed(block: &str) -> bool {
+pub fn closed(block: &str) -> bool {
     let mut lines = block.trim_end().lines();
     let Some(open) = lines.next().and_then(Fence::open) else {
         return false;
@@ -490,6 +500,189 @@ fn code_span_end(text: &str, ticks: usize) -> Option<usize> {
     }
 
     None
+}
+
+/// A reply's Markdown rewritten for a renderer that parses it itself, so it
+/// reads the reply as [`to_html`] does: `\(x\)` and `\[x\]` as math, prices
+/// as text, a formula alone on a line as display math, ```product blocks in
+/// a row as one block of several products, and inline code that is one
+/// address as a link around that code.
+pub fn native_reply(markdown: &str) -> String {
+    let source = display_math_lines(&dollar_delimiters(markdown));
+    link_code_addresses(&join_product_rows(&source))
+}
+
+/// What the user sent, rewritten as [`native_reply`] does but keeping its
+/// line breaks, as [`prompt_html`] does. Its fences all stay code, so
+/// product blocks stay apart.
+pub fn native_prompt(markdown: &str) -> String {
+    let source = display_math_lines(&dollar_delimiters(markdown));
+    hard_breaks(&link_code_addresses(&source))
+}
+
+fn parse_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_MATH
+}
+
+/// Puts a formula that fills its line, `$$x$$`, on lines of its own between
+/// its delimiters, where every Markdown parser reads it as display math.
+fn display_math_lines(markdown: &str) -> String {
+    if !markdown.contains("$$") {
+        return markdown.to_owned();
+    }
+
+    let mut out = String::with_capacity(markdown.len() + 8);
+    let mut fenced: Option<Fence> = None;
+
+    for line in markdown.split_inclusive('\n') {
+        if let Some(fence) = &fenced {
+            if fence.closed_by(line) {
+                fenced = None;
+            }
+
+            out.push_str(line);
+            continue;
+        }
+
+        if let Some(fence) = Fence::open(line) {
+            fenced = Some(fence);
+            out.push_str(line);
+            continue;
+        }
+
+        let body = line.trim();
+        let formula = body
+            .strip_prefix("$$")
+            .and_then(|rest| rest.strip_suffix("$$"))
+            .filter(|inner| !inner.trim().is_empty() && !inner.contains("$$"));
+        let indent = &line[..line.len() - line.trim_start().len()];
+
+        match formula {
+            Some(inner) if !indent.contains('>') && indent.len() < 4 => {
+                out.push_str(&format!("{indent}$$\n{indent}{inner}\n{indent}$$\n"));
+            }
+            _ => out.push_str(line),
+        }
+    }
+
+    out
+}
+
+/// Joins ```product blocks with only blank lines between them into one
+/// block holding each product's JSON in turn, as they share one row of
+/// cards. Only blocks at the top level join, as [`to_html`] rows them.
+fn join_product_rows(markdown: &str) -> String {
+    if !markdown.contains("product") {
+        return markdown.to_owned();
+    }
+
+    let lines: Vec<&str> = markdown.split_inclusive('\n').collect();
+    // Each fenced block's opening and closing line, and its fence.
+    let mut blocks: Vec<(usize, Option<usize>, Fence, bool)> = Vec::new();
+    let mut open: Option<(usize, Fence)> = None;
+
+    for (i, line) in lines.iter().enumerate() {
+        match open.take() {
+            Some((start, fence)) if fence.closed_by(line) => {
+                let product = product_fence(lines[start], &fence);
+                blocks.push((start, Some(i), fence, product));
+            }
+            Some(still) => open = Some(still),
+            None => open = Fence::open(line).map(|fence| (i, fence)),
+        }
+    }
+
+    if let Some((start, fence)) = open {
+        let product = product_fence(lines[start], &fence);
+        blocks.push((start, None, fence, product));
+    }
+
+    let mut skip = vec![false; lines.len()];
+
+    for pair in blocks.windows(2) {
+        let [(_, Some(close), first, true), (next, _, second, true)] = pair else {
+            continue;
+        };
+        let apart = lines[close + 1..*next].iter().all(|l| l.trim().is_empty());
+
+        // The second block's closing fence has to close the first's.
+        if apart && first.mark == second.mark && second.len >= first.len {
+            skip[*close..=*next].fill(true);
+        }
+    }
+
+    lines
+        .iter()
+        .zip(skip)
+        .filter(|(_, skip)| !skip)
+        .map(|(line, _)| *line)
+        .collect()
+}
+
+/// Whether `line`, which opens `fence`, opens a top-level product block.
+fn product_fence(line: &str, fence: &Fence) -> bool {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    fence.info.trim() == "product" && indent < 4 && !line.trim_start().starts_with('>')
+}
+
+/// Wraps inline code that is one web address, outside links, in a link to
+/// that address, as [`autolink`] does.
+fn link_code_addresses(markdown: &str) -> String {
+    if !markdown.contains('`') || !markdown.contains("://") {
+        return markdown.to_owned();
+    }
+
+    let mut in_link = 0usize;
+    let mut found = Vec::new();
+
+    for (event, range) in Parser::new_ext(markdown, parse_options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { .. }) => in_link += 1,
+            Event::End(TagEnd::Link) => in_link = in_link.saturating_sub(1),
+            Event::Code(code) if in_link == 0 && find_url(&code) == Some(0..code.len()) => {
+                found.push((range, code.into_string()));
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = String::with_capacity(markdown.len() + found.len() * 16);
+    let mut last = 0;
+
+    for (range, url) in found {
+        out.push_str(&markdown[last..range.start]);
+        out.push('[');
+        out.push_str(&markdown[range.clone()]);
+        out.push_str(&format!("](<{url}>)"));
+        last = range.end;
+    }
+
+    out.push_str(&markdown[last..]);
+    out
+}
+
+/// Turns every soft line break into a hard one, a backslash before it.
+fn hard_breaks(markdown: &str) -> String {
+    let breaks: Vec<usize> = Parser::new_ext(markdown, parse_options())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::SoftBreak))
+        .filter_map(|(_, range)| markdown[range.clone()].find('\n').map(|i| range.start + i))
+        .collect();
+    let mut out = String::with_capacity(markdown.len() + breaks.len());
+    let mut last = 0;
+
+    for at in breaks {
+        out.push_str(markdown[last..at].trim_end_matches([' ', '\t']));
+        out.push('\\');
+        last = at;
+    }
+
+    out.push_str(&markdown[last..]);
+    out
 }
 
 fn safe_style(style: &str) -> bool {

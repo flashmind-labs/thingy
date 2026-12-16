@@ -12,6 +12,7 @@ fn with_labels_prefers_the_live_description() {
             ))),
             ReplyStep::Text {
                 html: "<p>Saved.</p>".into(),
+                text: "Saved.".into(),
             },
             ReplyStep::Tool(Box::new(tool_step(
                 "memory",
