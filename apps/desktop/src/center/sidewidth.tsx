@@ -1,13 +1,11 @@
 // The command center's sidebar width: dragged on its right edge, moved with
 // the arrow keys there, reset by a double-click, and kept between launches.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, clampWidth } from "../ui/appearance-state.ts";
 import { dragHandle } from "../ui/drag.ts";
+import { setSideWidth as save, sideWidth as load } from "../ui/skin.ts";
 
-const SIDE_MIN = 180;
-const SIDE_MAX = 420;
-const SIDE_DEFAULT = 224;
 const SIDE_STEP = 16;
-const KEY = "thingy.sideWidth";
 
 /// The grip on the sidebar's right edge. It sets `--side-w` on the window it sits in.
 export function SideGrip() {
@@ -43,19 +41,4 @@ export function SideGrip() {
       e.stopPropagation();
       set(clampWidth(width + step));
     }} />;
-}
-
-/// `w` as a width the sidebar may take; anything unreadable is the default.
-function clampWidth(w: number | string | null): number {
-  const n = Number(w);
-  if (w === null || w === "" || !Number.isFinite(n)) return SIDE_DEFAULT;
-  return Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, n)));
-}
-
-function load() {
-  try { return clampWidth(localStorage.getItem(KEY)); } catch { return SIDE_DEFAULT; }
-}
-
-function save(w: number) {
-  try { localStorage.setItem(KEY, String(w)); } catch { /* kept for this launch only */ }
 }

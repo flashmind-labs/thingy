@@ -4,14 +4,15 @@
 //! its result on the foreground, where it updates its state.
 //!
 //! This app reads the Tauri app's key and saved state and never writes
-//! them, so the two can run side by side while this one is built.
+//! them, so the two can run side by side while this one is built. The saved
+//! state is read once, at launch.
 
 use gpui_kit::{App, Global};
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 use thingy_desktop_core::{
     identity,
     link::{self, LOCAL_SERVER},
-    state::StateFile,
+    state::{Saved, StateFile},
 };
 use thingy_proto::{Session, client::Client};
 use tokio::runtime::Runtime;
@@ -48,6 +49,7 @@ pub enum Unavailable {
 pub struct Link {
     runtime: Runtime,
     client: Result<Arc<Client>, Unavailable>,
+    saved: Saved,
 }
 
 impl Global for Link {}
@@ -61,12 +63,23 @@ impl Link {
             .thread_name("thingy-link")
             .enable_all()
             .build()?;
+        let dir = identity::data_dir(APP_ID)?;
+        let saved = StateFile::new(dir.join("state.json")).load();
         let client = {
             let _inside = runtime.enter();
-            client(&identity::data_dir(APP_ID)?)?
+            client(&dir, &saved)?
         };
 
-        Ok(Self { runtime, client })
+        Ok(Self {
+            runtime,
+            client,
+            saved,
+        })
+    }
+
+    /// The Tauri app's saved state, as it was at launch.
+    pub fn saved(&self) -> &Saved {
+        &self.saved
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -116,12 +129,10 @@ impl Link {
 }
 
 /// The client for the saved address, or why there is none.
-fn client(dir: &Path) -> Result<Result<Arc<Client>, Unavailable>, anyhow::Error> {
+fn client(dir: &Path, saved: &Saved) -> Result<Result<Arc<Client>, Unavailable>, anyhow::Error> {
     let Some(identity) = identity::load(&dir.join("identity.key"))? else {
         return Ok(Err(Unavailable::NotSetUp));
     };
-
-    let saved = StateFile::new(dir.join("state.json")).load();
 
     if saved.signed_out {
         return Ok(Err(Unavailable::SignedOut));

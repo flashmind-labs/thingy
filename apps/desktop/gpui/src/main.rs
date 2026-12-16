@@ -13,6 +13,7 @@ use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelud
 use link::Link;
 use std::borrow::Cow;
 use theme::{Detail, SkinId, Tokens};
+use thingy_desktop_core::state::{self, Saved};
 
 /// The main window's first size and its smallest (`center/window.rs`).
 const OPEN_SIZE: (f32, f32) = (1200., 800.);
@@ -43,7 +44,8 @@ fn setup(cx: &mut App, link: Link) {
     }
 
     let installed = cx.text_system().all_font_names();
-    Tokens::resolve(skin(), Detail::default(), &installed).install(cx);
+    let (skin, detail) = appearance(link.saved());
+    Tokens::resolve(skin, detail, &installed).install(cx);
     cx.set_global(link);
 
     let options = WindowOptions {
@@ -66,14 +68,21 @@ fn setup(cx: &mut App, link: Link) {
     cx.activate(true);
 }
 
-/// The skin `THINGY_SKIN` names, else the default. The Tauri app keeps the
-/// pick in its web storage, which this app cannot read; it moves to the
-/// saved state with the settings.
-fn skin() -> SkinId {
-    std::env::var("THINGY_SKIN")
-        .ok()
-        .and_then(|id| id.parse().ok())
-        .unwrap_or_default()
+/// The skin and detail the Tauri app saved, the defaults for what it has
+/// not or names a skin this app does not know.
+fn appearance(saved: &Saved) -> (SkinId, Detail) {
+    let appearance = &saved.appearance;
+    let skin = appearance
+        .skin
+        .as_ref()
+        .and_then(|id| id.as_ref().parse().ok())
+        .unwrap_or_default();
+    let detail = match appearance.detail.unwrap_or_default() {
+        state::Detail::Simple => Detail::Simple,
+        state::Detail::Full => Detail::Full,
+    };
+
+    (skin, detail)
 }
 
 /// Logs to stderr at `RUST_LOG`, warnings by default.

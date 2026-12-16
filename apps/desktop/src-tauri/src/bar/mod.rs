@@ -2,6 +2,7 @@
 //! commands its page and the orb's call. Only the user opens it.
 
 pub(crate) mod app;
+pub(crate) mod appearance;
 pub(crate) mod live;
 pub(crate) mod pasted_image;
 pub(crate) mod window;

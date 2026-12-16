@@ -1,5 +1,5 @@
 //! The main window, as `src/center` lays it out in the simple layout: a
-//! 224px sidebar (Thingy's face and name, Search, New chat, Pinned, the
+//! sidebar at its saved width (Thingy's face and name, Search, New chat, Pinned, the
 //! newest chats and Thingy's own views) beside the pane. The pane is empty
 //! until the chat is ported.
 
@@ -14,8 +14,6 @@ use gpui_kit::{
 };
 use thingy_proto::Session;
 
-/// The sidebar's width (`--side-w`).
-const SIDE_WIDTH: f32 = 224.;
 /// The title bar's height, which the traffic lights sit in (`.cc-head`).
 const HEAD_HEIGHT: f32 = 38.;
 /// How many unpinned chats the sidebar lists (`SIDE_CHATS`).
@@ -41,11 +39,20 @@ pub struct Center {
     chats: Chats,
     /// The open chat's id, for the sidebar's highlight.
     open: Option<String>,
+    /// The sidebar's width (`--side-w`), as the Tauri app saved it.
+    side_width: f32,
 }
 
 impl Center {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let chats = Link::global(cx).chats();
+        let link = Link::global(cx);
+        let chats = link.chats();
+        let side_width = link
+            .saved()
+            .appearance
+            .side_width
+            .unwrap_or_default()
+            .pixels();
 
         cx.spawn(async move |this, cx| {
             let chats = match chats.await {
@@ -62,6 +69,7 @@ impl Center {
         Self {
             chats: Chats::Loading,
             open: None,
+            side_width: f32::from(side_width),
         }
     }
 
@@ -71,7 +79,7 @@ impl Center {
         div()
             .flex()
             .flex_col()
-            .w(px(SIDE_WIDTH))
+            .w(px(self.side_width))
             .flex_none()
             .h_full()
             .min_h_0()

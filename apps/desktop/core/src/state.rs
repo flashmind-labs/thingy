@@ -120,6 +120,86 @@ pub struct AvatarPoint {
     pub y: f64,
 }
 
+/// A skin's id, as `data-skin` names it: `classic`, `paper` and so on. Each
+/// app knows its own skins and draws its default for an id it does not.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SkinId(String);
+
+impl From<String> for SkinId {
+    fn from(id: String) -> Self {
+        Self(id)
+    }
+}
+
+impl AsRef<str> for SkinId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Everything shows in the windows, or only what a chat needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Detail {
+    #[default]
+    Simple,
+    Full,
+}
+
+/// The main window's sidebar width in logical pixels, from 180 to 420.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SideWidth(u16);
+
+impl SideWidth {
+    const MIN: u16 = 180;
+    const MAX: u16 = 420;
+
+    /// `pixels`, brought into range.
+    pub fn new(pixels: u16) -> Self {
+        Self(pixels.clamp(Self::MIN, Self::MAX))
+    }
+
+    /// In range even when a hand-edited file says otherwise.
+    pub fn pixels(self) -> u16 {
+        self.0.clamp(Self::MIN, Self::MAX)
+    }
+}
+
+impl Default for SideWidth {
+    fn default() -> Self {
+        Self(224)
+    }
+}
+
+/// How the windows look: each part is none until the user picks it, so
+/// the web pages can hand over what they kept before it was saved here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    #[serde(default)]
+    pub skin: Option<SkinId>,
+    #[serde(default, deserialize_with = "detail_or_none")]
+    pub detail: Option<Detail>,
+    #[serde(default)]
+    pub side_width: Option<SideWidth>,
+}
+
+impl Appearance {
+    /// Takes the parts `change` sets, and keeps the rest.
+    pub fn apply(&mut self, change: Appearance) {
+        if change.skin.is_some() {
+            self.skin = change.skin;
+        }
+        if change.detail.is_some() {
+            self.detail = change.detail;
+        }
+        if change.side_width.is_some() {
+            self.side_width = change.side_width;
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
@@ -184,6 +264,9 @@ pub struct Saved {
     /// Where the avatar was put, and whether it is tucked into the edge.
     #[serde(default)]
     pub avatar: AvatarSpot,
+    /// The skin, how much the windows show and the sidebar's width.
+    #[serde(default)]
+    pub appearance: Appearance,
 }
 
 fn on() -> bool {
@@ -197,6 +280,12 @@ fn address_or_none<'de, D: Deserializer<'de>>(
 ) -> Result<Option<AssistantAddress>, D::Error> {
     let text = Option::<String>::deserialize(deserializer)?;
     Ok(text.and_then(|text| text.parse().ok()))
+}
+
+/// A detail level this app does not know is none, as if never picked.
+fn detail_or_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Detail>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Saved {
@@ -242,6 +331,7 @@ impl Default for Saved {
             window: None,
             show_avatar: true,
             avatar: AvatarSpot::default(),
+            appearance: Appearance::default(),
         }
     }
 }

@@ -118,3 +118,33 @@ fn the_window_frame_is_kept_across_launches() {
     file.save(&saved);
     assert_eq!(file.load().window, Some(frame));
 }
+
+#[test]
+fn appearance_is_unset_until_picked_and_a_change_keeps_what_it_leaves_out() {
+    assert_eq!(parse("{}").appearance, Appearance::default());
+
+    let saved = parse(r#"{"appearance":{"skin":"paper","detail":"full","side_width":900}}"#);
+    assert_eq!(
+        saved.appearance.skin,
+        Some(SkinId::from("paper".to_owned()))
+    );
+    assert_eq!(saved.appearance.detail, Some(Detail::Full));
+    assert_eq!(
+        saved.appearance.side_width.map(SideWidth::pixels),
+        Some(420)
+    );
+    assert_eq!(
+        parse(r#"{"appearance":{"detail":"most"}}"#)
+            .appearance
+            .detail,
+        None
+    );
+
+    let mut appearance = saved.appearance;
+    appearance.apply(Appearance {
+        side_width: Some(SideWidth::new(10)),
+        ..Appearance::default()
+    });
+    assert_eq!(appearance.skin, Some(SkinId::from("paper".to_owned())));
+    assert_eq!(appearance.side_width, Some(SideWidth::new(180)));
+}

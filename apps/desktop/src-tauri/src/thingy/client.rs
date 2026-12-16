@@ -7,7 +7,8 @@ use crate::{
     thingy::address::{AddressSource, AssistantAddress, ServerChoice},
     thingy::identity::{Identity, secret_key},
     thingy::state::{
-        AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame, Zoom,
+        Appearance, AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame,
+        Zoom,
     },
     thingy::sync::Chats,
     voice::audio::Mics,
@@ -458,6 +459,23 @@ impl Thingy {
 
     pub fn set_zoom(&self, zoom: Zoom) {
         self.update_saved(|s| s.zoom = zoom);
+    }
+
+    /// The skin, detail and sidebar width, each none until picked.
+    pub fn appearance(&self) -> Appearance {
+        self.saved().appearance.clone()
+    }
+
+    /// Saves the parts `change` sets and returns the whole appearance.
+    pub fn change_appearance(&self, change: Appearance) -> Appearance {
+        let mut appearance = self.appearance();
+        appearance.apply(change);
+
+        if self.saved().appearance != appearance {
+            self.update_saved(|s| s.appearance = appearance.clone());
+        }
+
+        appearance
     }
 
     /// Chats live mode talked in, newest last.

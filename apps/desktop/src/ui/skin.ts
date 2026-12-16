@@ -1,7 +1,10 @@
 // The skin every window draws in: a set of color, corner, font and label
-// tokens (dist/skins.css). The pick is kept in localStorage, which all of
-// the app's windows share, so a change in one shows in the others at once.
-// Also the layout picked for Home and a project's front page.
+// tokens (dist/skins.css), and how much the windows show. The app saves
+// them with its state; localStorage, which all of the app's windows share,
+// keeps a copy for each window's first paint.
+
+import { type Appearance, UNSET, clampWidth, importChange, readAppearance, readDetail } from "./appearance-state.ts";
+import { invoke, listen } from "./tauri.ts";
 
 export interface Skin {
   id: string;
@@ -34,25 +37,27 @@ export const SKINS: readonly Skin[] = [
 export const DEFAULT_SKIN = "classic";
 const KEY = "thingy.skin";
 
+const DETAIL = "thingy.detail";
+const SIDE_WIDTH = "thingy.sideWidth";
+
 /// The picked skin's id, the default when none or an unknown one is kept.
 export function skinId(): string {
-  let kept: string | null = null;
-  try { kept = localStorage.getItem(KEY); } catch {}
-  return SKINS.some(s => s.id === kept) ? kept! : DEFAULT_SKIN;
+  return knownSkin(stored(KEY)) ?? DEFAULT_SKIN;
 }
 
-const DETAIL = "thingy.detail";
+function knownSkin(id: string | null): string | null {
+  return SKINS.find(s => s.id === id)?.id ?? null;
+}
 
 /// Whether the windows show everything: shortcuts, how long a reply
 /// took. Off unless the user asked for it, so the app starts simple.
 export function detailed(): boolean {
-  try { return localStorage.getItem(DETAIL) === "full"; } catch { return false; }
+  return stored(DETAIL) === "full";
 }
 
 /// Shows everything, or only what a chat needs, in every window.
 export function setDetailed(on: boolean) {
-  try { localStorage.setItem(DETAIL, on ? "full" : "simple"); } catch {}
-  apply();
+  save({ ...UNSET, detail: on ? "full" : "simple" });
 }
 
 function apply() {
@@ -62,12 +67,59 @@ function apply() {
 
 /// Picks skin `id` for every window.
 export function setSkin(id: string) {
-  try { localStorage.setItem(KEY, id); } catch {}
-  apply();
+  save({ ...UNSET, skin: id });
+}
+
+/// The sidebar width this window kept, the default when none.
+export function sideWidth(): number {
+  return clampWidth(stored(SIDE_WIDTH));
+}
+
+/// Keeps `width` as the sidebar's for every window and the next launch.
+export function setSideWidth(width: number) {
+  save({ ...UNSET, side_width: clampWidth(width) });
 }
 
 /// Draws this window in the picked skin, and follows picks made in others.
 export function followSkin() {
   apply();
   addEventListener("storage", e => { if (e.key === KEY || e.key === DETAIL) apply(); });
+  void listen<unknown>("appearance", e => { const saved = readAppearance(e.payload); if (saved) keep(saved); }).catch(() => {});
+  void loadSaved();
+}
+
+/// Takes the saved appearance, handing over what this window kept from
+/// before it was saved.
+async function loadSaved() {
+  const saved = readAppearance(await invoke("appearance").catch(() => null));
+  if (!saved) return;
+  const change = importChange(saved, kept());
+  const now = change ? readAppearance(await invoke("set_appearance", { change }).catch(() => null)) : saved;
+  if (now) keep(now);
+}
+
+/// Saves the parts `change` sets, drawing them here at once.
+function save(change: Appearance) {
+  keep(change);
+  invoke("set_appearance", { change }).catch(() => {});
+}
+
+/// The appearance this window's copy holds.
+function kept(): Appearance {
+  const width = stored(SIDE_WIDTH);
+  return { skin: knownSkin(stored(KEY)), detail: readDetail(stored(DETAIL)), side_width: width === null ? null : clampWidth(width) };
+}
+
+/// Copies the parts `appearance` sets into this window's copy and draws them.
+function keep(appearance: Appearance) {
+  try {
+    if (appearance.skin !== null) localStorage.setItem(KEY, appearance.skin);
+    if (appearance.detail !== null) localStorage.setItem(DETAIL, appearance.detail);
+    if (appearance.side_width !== null) localStorage.setItem(SIDE_WIDTH, String(appearance.side_width));
+  } catch { /* kept for this launch only */ }
+  apply();
+}
+
+function stored(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
