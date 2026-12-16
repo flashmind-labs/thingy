@@ -88,7 +88,7 @@ impl ReportSheet {
     }
 
     /// Esc, the scrim and Cancel: nothing while collecting or sending.
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
         if !self.state.busy() {
             self.close(cx);
         }

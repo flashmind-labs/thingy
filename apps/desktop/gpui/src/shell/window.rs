@@ -12,8 +12,10 @@ use super::{
     sidebar::{SIDE_DEFAULT, SIDE_STEP, Sidebar},
 };
 use crate::{
+    connect::{ConnectEvent, ConnectScreen},
     link::Link,
     prefs::Prefs,
+    report::{ReportClosed, ReportSheet},
     theme::{Detail, Tokens},
     ui::{Button, Icon, Sheet, cubic_bezier, icon, px, zoom},
 };
@@ -55,6 +57,10 @@ pub struct Center {
     /// (`:focus-visible`).
     grip_keyed: bool,
     frame_save: Option<Task<()>>,
+    /// The Report a problem sheet while the router has it open.
+    report: Option<(Entity<ReportSheet>, Subscription)>,
+    /// The connect screen over the whole window, while it shows.
+    connect: Option<(Entity<ConnectScreen>, Subscription)>,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
 }
@@ -75,7 +81,7 @@ impl Center {
                 center.save_frame_later(window, cx);
             }),
         ];
-        let events = Self::follow_core(router.clone(), sidebar.clone(), cx);
+        let events = Self::follow_core(router.clone(), sidebar.clone(), window, cx);
         router.update(cx, |router, cx| router.go_home(cx));
 
         let mut center = Self {
@@ -89,11 +95,20 @@ impl Center {
             drag: None,
             grip_keyed: false,
             frame_save: None,
+            report: None,
+            connect: None,
             _subscriptions: subscriptions,
             _events: events,
         };
 
         center.route_changed(window, cx);
+
+        // With no assistant there is nothing to talk to: the connect
+        // screen comes first (`needs_address`).
+        if Link::global(cx).address().is_none() {
+            center.show_connect(None, window, cx);
+        }
+
         center
     }
 
@@ -102,20 +117,33 @@ impl Center {
     fn follow_core(
         router: Entity<Router>,
         sidebar: Entity<Sidebar>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<()> {
         let Some(mut events) = Link::global(cx).events() else {
             return Task::ready(());
         };
 
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |center, cx| {
             loop {
                 let event = match events.recv().await {
                     Ok(event) => event,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
-                cx.update(|cx| match event {
+                // A `thingy://assistant` link that failed shows the
+                // connect screen with why.
+                if let CoreEvent::AssistantFailed(why) = &event {
+                    let why = why.clone();
+                    center
+                        .update_in(cx, |center, window, cx| {
+                            center.show_connect(Some(why), window, cx);
+                        })
+                        .ok();
+                    continue;
+                }
+
+                cx.update(|_, cx| match event {
                     CoreEvent::LinkState(_) | CoreEvent::SignedOut(_) => {
                         let status = Link::global(cx).status();
                         router.update(cx, |router, cx| router.set_status(status, cx));
@@ -126,13 +154,58 @@ impl Center {
                         sidebar.update(cx, |sidebar, cx| sidebar.reload_soon(cx));
                     }
                     _ => {}
-                });
+                })
+                .ok();
             }
         })
     }
 
+    /// Shows the connect screen over the window, with why a link failed
+    /// when one did; a second call only updates why.
+    fn show_connect(&mut self, why: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = cx.new(|cx| ConnectScreen::new(why, window, cx));
+        let done = cx.subscribe_in(&screen, window, |center, _, event, window, cx| {
+            center.connect = None;
+            window.focus(&center.focus, cx);
+
+            if let ConnectEvent::Connected { .. } = event {
+                let status = Link::global(cx).status();
+                center.router(cx, |router, cx| {
+                    router.set_status(status, cx);
+                    router.go_home(cx);
+                });
+            }
+
+            cx.notify();
+        });
+
+        self.connect = Some((screen, done));
+        cx.notify();
+    }
+
+    /// Opens the report sheet when the router opens it and drops it when
+    /// it closes, so each opening starts on the form.
+    fn sync_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.router.read(cx).overlay() == Some(Overlay::Report);
+
+        match (wanted, self.report.is_some()) {
+            (true, false) => {
+                let sheet = cx.new(|cx| ReportSheet::new(window, cx));
+                let closed =
+                    cx.subscribe_in(&sheet, window, |center, _, _: &ReportClosed, window, cx| {
+                        window.focus(&center.focus, cx);
+                        center.router(cx, |router, cx| router.close(cx));
+                    });
+                self.report = Some((sheet, closed));
+            }
+            (false, true) => self.report = None,
+            _ => {}
+        }
+    }
+
     /// Opens the page the router moved to, fading it in.
     fn route_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_report(window, cx);
         let current = self.router.read(cx).current().cloned();
 
         if current != self.shown {
@@ -188,6 +261,16 @@ impl Center {
 
     /// Esc closes a sheet, the sidebar's first.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        // The connect screen and the report sheet keep their own Esc: one
+        // stays while busy, the other on first run.
+        if self.connect.is_some() {
+            return;
+        }
+
+        if let Some((report, _)) = &self.report {
+            return report.update(cx, |report, cx| report.cancel(cx));
+        }
+
         if self.sidebar.read(cx).has_sheet() {
             return self
                 .sidebar
@@ -404,6 +487,10 @@ impl Center {
             return Some(sheet);
         }
 
+        if let Some((report, _)) = &self.report {
+            return Some(report.clone().into_any_element());
+        }
+
         let overlay = self.router.read(cx).overlay()?;
         let router = self.router.clone();
 
@@ -435,7 +522,11 @@ impl Render for Center {
 
         div()
             .id("center")
-            .key_context(keys::CONTEXT)
+            // While the connect screen shows, the window's keys stay off,
+            // as the web screen keeps them from the window behind it.
+            .when(self.connect.is_none(), |root| {
+                root.key_context(keys::CONTEXT)
+            })
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -504,5 +595,6 @@ impl Render for Center {
             )
             .when(!folded, |root| root.child(self.grip(window, cx)))
             .children(self.overlay(cx))
+            .children(self.connect.as_ref().map(|(screen, _)| screen.clone()))
     }
 }

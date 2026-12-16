@@ -1,5 +1,5 @@
 //! `--report` and `--connect`: one view alone in the window, for checking
-//! it against the Tauri app before the window shell mounts it. Closing it
+//! it against the Tauri app without the window around it. Closing it
 //! leaves a button that shows it again.
 
 use crate::{
