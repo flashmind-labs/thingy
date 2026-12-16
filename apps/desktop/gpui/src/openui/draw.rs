@@ -121,8 +121,11 @@ impl Render for OpenUiBlock {
                     .test_support(),
             );
 
+        // `.oui-source`: long lines scroll sideways inside the box.
         let source = self.show_source.then(|| {
             div()
+                .id("oui-source-view")
+                .overflow_x_scroll()
                 .p(px(10.))
                 .px(px(12.))
                 .bg(t.surface)
