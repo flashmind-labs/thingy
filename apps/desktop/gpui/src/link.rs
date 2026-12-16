@@ -39,8 +39,9 @@ pub enum Unavailable {
     NoServer,
     #[error("Signed out")]
     SignedOut,
-    #[error("{0}")]
-    Failed(String),
+    /// The call failed; the log has why.
+    #[error("Could not reach your assistant")]
+    Failed,
 }
 
 /// The Tokio runtime and the server's client, made once at launch.
@@ -92,9 +93,18 @@ impl Link {
         async move {
             match task?.await {
                 Ok(Ok(Ok(done))) => Ok(done),
-                Ok(Ok(Err(e))) => Err(Unavailable::Failed(format!("{e:#}"))),
-                Ok(Err(_)) => Err(Unavailable::Failed("The server did not answer".to_owned())),
-                Err(e) => Err(Unavailable::Failed(e.to_string())),
+                Ok(Ok(Err(e))) => {
+                    log::warn!("a call to the server failed: {e:#}");
+                    Err(Unavailable::Failed)
+                }
+                Ok(Err(_)) => {
+                    log::warn!("the server did not answer in {CALL_TIMEOUT:?}");
+                    Err(Unavailable::Failed)
+                }
+                Err(e) => {
+                    log::warn!("a call to the server stopped: {e}");
+                    Err(Unavailable::Failed)
+                }
             }
         }
     }
