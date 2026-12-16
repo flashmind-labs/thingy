@@ -62,7 +62,7 @@ pub async fn run_on_this_mac(app: AppHandle, key: Option<String>) -> Result<()> 
         save_key(LocalKey::Openrouter, Some(SecretString::from(key))).await?;
     }
 
-    let keys = saved_keys()
+    let keys = saved_keys(None)
         .await
         .ok_or_else(|| DesktopError::BadRequest("Add your OpenRouter key first.".into()))?;
     start(&app, &keys).await
@@ -79,12 +79,9 @@ pub async fn set_local_key(app: AppHandle, key: String) -> Result<()> {
         ));
     }
 
-    save_key(
-        LocalKey::Openrouter,
-        Some(SecretString::from(key.to_owned())),
-    )
-    .await?;
-    restart_if_here(&app).await
+    let key = SecretString::from(key.to_owned());
+    save_key(LocalKey::Openrouter, Some(key.clone())).await?;
+    restart_if_here(&app, Some(key)).await
 }
 
 /// Saves an optional key, or removes it when `value` is blank, and starts
@@ -100,17 +97,18 @@ pub async fn set_local_optional_key(app: AppHandle, key: LocalKey, value: String
     let value = value.trim();
     let value = (!value.is_empty()).then(|| SecretString::from(value.to_owned()));
     save_key(key, value).await?;
-    restart_if_here(&app).await
+    restart_if_here(&app, None).await
 }
 
 /// Starts the server here again on the saved keys, when the app runs it and
-/// a model key is saved.
-async fn restart_if_here(app: &AppHandle) -> Result<()> {
+/// a model key is saved; `provider` is the model key just saved, used in
+/// place of reading it back.
+async fn restart_if_here(app: &AppHandle, provider: Option<SecretString>) -> Result<()> {
     if app.state::<Arc<Thingy>>().server_mode() != ServerMode::ThisMac {
         return Ok(());
     }
 
-    match saved_keys().await {
+    match saved_keys(provider).await {
         Some(keys) => start(app, &keys).await,
         None => Ok(()),
     }
@@ -148,7 +146,7 @@ pub fn start_at_launch(app: &AppHandle) {
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(keys) = saved_keys().await else {
+        let Some(keys) = saved_keys(None).await else {
             local.needs_key();
             return;
         };
@@ -189,12 +187,13 @@ async fn start(app: &AppHandle, keys: &LocalKeys) -> Result<()> {
     Ok(())
 }
 
-/// The saved keys, None without a model key; a Keychain that cannot be read
-/// counts as no key. The Keychain may ask the user first, so it is read off
-/// the async workers.
-async fn saved_keys() -> Option<LocalKeys> {
-    let read = tauri::async_runtime::spawn_blocking(|| {
-        let provider = load_key(LocalKey::Openrouter)?;
+/// The saved keys, with `provider` in place of the saved model key when
+/// given; None without a model key. A Keychain that cannot be read counts as
+/// no key. The Keychain may ask the user first, so it is read off the async
+/// workers.
+async fn saved_keys(provider: Option<SecretString>) -> Option<LocalKeys> {
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        let provider = provider.or_else(|| load_key(LocalKey::Openrouter))?;
         Some(LocalKeys {
             provider,
             composio: load_key(LocalKey::Composio),
