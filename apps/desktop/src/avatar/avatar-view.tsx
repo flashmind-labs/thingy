@@ -217,9 +217,10 @@ export function Avatar() {
   }, [settled, held, reply, shownFor]);
 
 
-  // A press that stays put is a click and talks; one that moves drags the window, natively, so it follows the
-  // pointer smoothly. Rust keeps where it is let go, or throws it on when it is let go moving (`onThrown`).
-  // The press opens the microphone, so the live mode its click starts hears from the first word.
+  // A press that stays put is a click; one that moves drags the window, natively, so it follows the pointer
+  // smoothly. Rust keeps where it is let go, or throws it on when it is let go moving (`onThrown`). Rust also counts
+  // the clicks: one opens the bar with the robot beside it, a double click starts live mode, and the press of that
+  // second click opens the microphone, so live mode hears from the first word.
   const down = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
     prime();
@@ -258,7 +259,7 @@ export function Avatar() {
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
   const pill = lines && pillView && top ? { mode: lines.mode, island: top, holdOnly: pillView.hold_only } : null;
-  const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Talk to Thingy"}
+  const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Ask Thingy, or double click to talk"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>
     <Robot mood={shown.mood} />

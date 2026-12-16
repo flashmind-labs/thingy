@@ -102,16 +102,19 @@ impl Voice {
         }
     }
 
-    /// A click on the avatar: starts live mode with the bar hidden, the
-    /// avatar as its face; in live mode it acts as a tap of Option.
-    pub fn talk(self: &Arc<Self>) {
+    /// A click on the avatar: opens the bar with the avatar beside it, or
+    /// closes it; a double click starts live mode with the bar hidden, the
+    /// avatar as its face. In live mode a click acts as a tap of Option.
+    pub fn talk(self: &Arc<Self>, clicked: avatar::Clicked) {
         let can_talk = LIVE_ENABLED && self.thingy.linked();
 
-        match hotkey::on_click(self.voice(), can_talk) {
+        match hotkey::on_click(self.voice(), can_talk, clicked) {
             hotkey::Click::StartLive => self.start(Start::Live, None),
             hotkey::Click::Tap => self.input_now(Input::Tap),
             hotkey::Click::EndNote => self.leave_live(),
-            hotkey::Click::OpenBar => bar::show(&self.app, None),
+            hotkey::Click::OpenBar => bar::show_for_avatar(&self.app),
+            hotkey::Click::CloseBar => bar::dismiss(&self.app),
+            hotkey::Click::Ignore => {}
         }
     }
 

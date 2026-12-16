@@ -75,7 +75,7 @@ fn track<R: Runtime>(
         let mut place = state.place();
         place.suppress_click = false;
 
-        if place.tab || place.docked.is_some() || place.glide.is_some() {
+        if place.held() {
             return;
         }
 
@@ -263,7 +263,7 @@ impl Desktop {
         let origin = NSPoint::new(at.x - offset.x, self.top - at.y - offset.y);
         let state = app.state::<Avatar>();
         let mut place = state.place();
-        if place.tab || place.docked.is_some() || place.glide.is_some() {
+        if place.held() {
             return false;
         }
         let turned = place.corner != corner;

@@ -331,3 +331,73 @@ fn the_docked_window_centres_on_the_notch_and_stays_on_screen() {
     };
     assert_eq!(dock_left(off_centre, 430.0), 0.0);
 }
+
+#[test]
+fn a_second_click_soon_after_makes_a_double_click() {
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    let interval = ms(500);
+    let mut run = ClickRun::default();
+
+    assert_eq!(run.at(now, interval), Clicks::Single);
+    assert_eq!(run.click(now, now + ms(80), interval), Clicks::Single);
+    // The press of the second click already knows, so the microphone can
+    // open for the live mode it starts.
+    assert_eq!(run.at(now + ms(300), interval), Clicks::Double);
+    assert_eq!(
+        run.click(now + ms(300), now + ms(380), interval),
+        Clicks::Double
+    );
+    // A third click starts over.
+    assert_eq!(
+        run.click(now + ms(500), now + ms(580), interval),
+        Clicks::Single
+    );
+}
+
+#[test]
+fn clicks_far_apart_or_a_drag_between_are_single() {
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    let interval = ms(500);
+    let mut run = ClickRun::default();
+
+    run.click(now, now + ms(80), interval);
+    assert_eq!(
+        run.click(now + ms(700), now + ms(780), interval),
+        Clicks::Single
+    );
+
+    run.break_off();
+    assert_eq!(
+        run.click(now + ms(900), now + ms(980), interval),
+        Clicks::Single
+    );
+}
+
+#[test]
+fn beside_the_bar_the_robot_sits_left_of_its_field() {
+    let at = beside_bar(PhysicalPosition::new(400.0, 200.0), 2.0);
+    assert_eq!(
+        at,
+        point(400.0 - (BAR_GAP + CELL / 2.0) * 2.0, 200.0 + 64.0)
+    );
+
+    // The robot's square ends the gap short of the bar, level with its field.
+    let robot = frame(
+        at,
+        PhysicalSize::new(CELL * 2.0, CELL * 2.0),
+        2.0,
+        SCREEN_2X,
+        false,
+    );
+    assert_eq!(robot.x + CELL * 2.0, 400.0 - BAR_GAP * 2.0);
+    assert_eq!(robot.y + CELL, 200.0 + BAR_FIELD);
+}
+
+const SCREEN_2X: Area = Area {
+    x: 0.0,
+    y: 50.0,
+    width: 2880.0,
+    height: 1750.0,
+};

@@ -13,6 +13,7 @@
 //! Option-click. The same monitor drives both, through `Hold`, and
 //! `on_two`, `on_three`, `on_single` and `on_held` decide.
 
+use super::avatar::{Clicked, Clicks};
 use std::{
     sync::{
         OnceLock,
@@ -362,18 +363,27 @@ pub enum Click {
     Tap,
     /// Stop the voice note.
     EndNote,
-    /// Talking needs a server: open the bar instead.
+    /// Open the bar, the avatar beside it.
     OpenBar,
+    /// Close the bar the avatar opened, or one already up.
+    CloseBar,
+    /// Nothing more: the first click of the double click did it all.
+    Ignore,
 }
 
-/// A click on the avatar. A click has no key to hold, so it starts live
-/// mode rather than push to talk, and a second click acts as a tap.
-pub fn on_click(voice: Voice, can_talk: bool) -> Click {
-    match voice {
-        Voice::Off if can_talk => Click::StartLive,
-        Voice::Off => Click::OpenBar,
-        Voice::Live => Click::Tap,
-        Voice::Note => Click::EndNote,
+/// A click on the avatar. One opens the bar, or closes it when it was up
+/// as the click was pressed. A double click starts live mode: a click has
+/// no key to hold, so live mode rather than push to talk. The first click
+/// of it already opened or closed the bar; starting live mode puts the bar
+/// away. In live mode every click acts as a tap.
+pub fn on_click(voice: Voice, can_talk: bool, clicked: Clicked) -> Click {
+    match (voice, clicked.clicks) {
+        (Voice::Off, Clicks::Double) if can_talk => Click::StartLive,
+        (Voice::Off, Clicks::Double) => Click::Ignore,
+        (Voice::Off, Clicks::Single) if clicked.bar => Click::CloseBar,
+        (Voice::Off, Clicks::Single) => Click::OpenBar,
+        (Voice::Live, _) => Click::Tap,
+        (Voice::Note, _) => Click::EndNote,
     }
 }
 

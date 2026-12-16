@@ -2,6 +2,7 @@
 //! the page, and handing focus back when it hides.
 
 use crate::{error::Result, thingy::Service, voice::avatar};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -26,16 +27,28 @@ pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the bar. Live mode stays in the avatar's pill at the top of the
-/// screen. `view` asks the page to open a view, such as "link".
+/// Shows the bar, with the avatar beside it. Live mode stays in the
+/// avatar's pill at the top of the screen. `view` asks the page to open a
+/// view, such as "link".
 pub fn show<R: Runtime>(app: &AppHandle<R>, view: Option<&str>) {
+    show_with(app, view, Duration::ZERO);
+}
+
+/// Shows the bar for a click on the avatar. The avatar joins it once a
+/// second click, which would make a double click, can no longer come.
+pub fn show_for_avatar<R: Runtime>(app: &AppHandle<R>) {
+    show_with(app, None, avatar::double_click_interval());
+}
+
+fn show_with<R: Runtime>(app: &AppHandle<R>, view: Option<&str>, join_after: Duration) {
     let Some(bar) = window(app) else { return };
 
-    if let Err(e) = place(app, &bar) {
+    let at = place(app, &bar).unwrap_or_else(|e| {
         log::warn!("placing the bar: {e}");
-    }
+        None
+    });
 
-    avatar::bar_shown(app, true);
+    avatar::bar_opened(app, at, join_after);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
@@ -81,22 +94,56 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
     if let Some(bar) = window(app) {
         let _ = bar.hide();
         let _ = app.emit_to(LABEL, "bar-hidden", ());
-        avatar::bar_shown(app, false);
+        avatar::bar_hidden(app);
+    }
+}
+
+/// How the bar the user is done with hands focus back to the app they were
+/// in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HandBack {
+    /// The bar did not have it, or another of Thingy's windows is up.
+    Keep,
+    /// Hide Thingy, so the app before comes to the front.
+    HideApp,
+    /// Only stop being the active app: hiding Thingy would hide the avatar
+    /// too.
+    Deactivate,
+}
+
+/// How focus goes back from the bar: `focused` when it had it, `others`
+/// when another of Thingy's windows is up, `avatar` when the avatar is.
+fn hand_back(focused: bool, others: bool, avatar: bool) -> HandBack {
+    if !focused || others {
+        HandBack::Keep
+    } else if avatar {
+        HandBack::Deactivate
+    } else {
+        HandBack::HideApp
     }
 }
 
 /// Hides the bar the user is done with. It took focus when it opened, so
 /// focus goes back to the app the user was in, unless another window is
-/// still up.
-fn dismiss<R: Runtime>(app: &AppHandle<R>) {
+/// still up. The avatar stays up.
+pub(crate) fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     let focused = window(app).is_some_and(|bar| bar.is_focused().unwrap_or(false));
     hide(app);
-    let others = app
-        .webview_windows()
-        .into_values()
-        .any(|w| ![LABEL, avatar::LABEL].contains(&w.label()) && w.is_visible().unwrap_or(false));
-    if focused && !others {
-        give_back_focus(app);
+    let shown = |w: &WebviewWindow<R>| w.is_visible().unwrap_or(false);
+    let windows = app.webview_windows();
+    let others = windows
+        .values()
+        .any(|w| ![LABEL, avatar::LABEL].contains(&w.label()) && shown(w));
+    let avatar = windows.get(avatar::LABEL).is_some_and(shown);
+
+    match hand_back(focused, others, avatar) {
+        HandBack::Keep => {}
+        HandBack::HideApp => give_back_focus(app),
+        HandBack::Deactivate => {
+            if let Err(e) = app.run_on_main_thread(deactivate) {
+                log::warn!("handing focus back: {e}");
+            }
+        }
     }
 }
 
@@ -135,23 +182,27 @@ fn give_back_focus<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(not(target_os = "macos"))]
 fn give_back_focus<R: Runtime>(_: &AppHandle<R>) {}
 
-fn place<R: Runtime>(app: &AppHandle<R>, bar: &WebviewWindow<R>) -> tauri::Result<()> {
+fn place<R: Runtime>(
+    app: &AppHandle<R>,
+    bar: &WebviewWindow<R>,
+) -> tauri::Result<Option<PhysicalPosition<i32>>> {
     place_at_top(app, bar, WIDTH)
 }
 
 /// Puts `window`, `width` logical pixels wide, where the bar opens: centred
-/// on the screen under the mouse, near its top.
+/// on the screen under the mouse, near its top. Returns where its top left
+/// corner went, in physical pixels.
 fn place_at_top<R: Runtime>(
     app: &AppHandle<R>,
     window: &WebviewWindow<R>,
     width: f64,
-) -> tauri::Result<()> {
+) -> tauri::Result<Option<PhysicalPosition<i32>>> {
     let cursor = app.cursor_position()?;
     let monitor = match app.monitor_from_point(cursor.x, cursor.y)? {
         Some(monitor) => monitor,
         None => match window.primary_monitor()? {
             Some(monitor) => monitor,
-            None => return Ok(()),
+            None => return Ok(None),
         },
     };
     let area = monitor.work_area();
@@ -159,7 +210,9 @@ fn place_at_top<R: Runtime>(
     let width = width * scale;
     let x = f64::from(area.position.x) + (f64::from(area.size.width) - width) / 2.0;
     let y = f64::from(area.position.y) + f64::from(area.size.height) * TOP;
-    window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+    let at = PhysicalPosition::new(x.round() as i32, y.round() as i32);
+    window.set_position(at)?;
+    Ok(Some(at))
 }
 
 /// Sets the bar's height to fit the page, within the screen.
@@ -186,3 +239,7 @@ pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()
 pub fn hide_bar(app: AppHandle) {
     dismiss(&app);
 }
+
+#[cfg(test)]
+#[path = "../tests/bar_window.rs"]
+mod tests;

@@ -92,29 +92,31 @@ pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
 }
 
 /// A press on the avatar let go: when it was a click, not a drag, a throw
-/// or a catch, it starts live mode, or acts as a tap in it.
+/// or a catch, it opens the bar, or starts live mode when it was a double
+/// click, or acts as a tap in it.
 #[tauri::command]
 pub fn avatar_talk(app: AppHandle, voice: Live<'_>) -> Result<()> {
-    if avatar::released(&app)? {
+    if let Some(clicked) = avatar::released(&app)? {
         // A click Thingy posted while using the Mac can land on the robot.
         if voice.is_live() && hotkey::posted_just_now() {
             log::info!("a click by Thingy reached the avatar; live mode goes on");
             return Ok(());
         }
 
-        voice.talk();
+        voice.talk(clicked);
     }
 
     Ok(())
 }
 
-/// The avatar is pressed, which may be a click: the microphone opens, so
-/// the live mode its click starts hears from the first word.
+/// The avatar is pressed, which may be a click. When it would be the
+/// second of a double click the microphone opens, so the live mode it
+/// starts hears from the first word.
 #[tauri::command]
 pub fn avatar_warm(app: AppHandle, voice: Live<'_>, warm: bool) -> Result<()> {
-    avatar::pressed(&app)?;
+    let second = avatar::pressed(&app)?;
 
-    if warm {
+    if warm && second {
         voice.warm_for_click();
     }
 

@@ -19,6 +19,12 @@
 //! When live mode ends it glides back to its spot, which docking never
 //! changes.
 //!
+//! While the quick bar is up the robot sits just left of it, level with its
+//! field, as if the two were one, and glides back to its spot when the bar
+//! goes. A click on the robot opens the bar and a double click starts live
+//! mode: the bar opens on the first click at once, and the robot only joins
+//! it once a second click can no longer come, so that click still finds it.
+//!
 //! On macOS, motion tracks the pointer and coasts on the main run loop.
 //! Without native tracking, a drag let go with speed throws it: the drag stays native, so it follows
 //! the pointer smoothly, and its moves are kept. When the mouse button comes
@@ -86,6 +92,16 @@ const CLICK_FOR: Duration = Duration::from_millis(300);
 const CLICK_SLOP: f64 = 4.0;
 /// A press this soon after a frame of a throw caught the robot in flight.
 const CATCH: Duration = Duration::from_millis(150);
+/// The gap between the robot's square and the bar beside it, in logical
+/// pixels.
+const BAR_GAP: f64 = 4.0;
+/// The height of the bar's field, in logical pixels: the robot sits level
+/// with it, so it stays put while the bar grows under the field.
+const BAR_FIELD: f64 = 64.0;
+/// Where the system cannot say, the longest wait between two clicks of a
+/// double click.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
@@ -318,6 +334,75 @@ pub fn is_click(press: Press, release: Release, scale: f64) -> bool {
     short && still && release.moves == press.moves && !caught
 }
 
+/// How many clicks in a row a click on the robot makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clicks {
+    Single,
+    Double,
+}
+
+/// Clicks on the robot in a row: when the last single click was let go,
+/// which a second one soon after makes a double click.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClickRun {
+    last: Option<Instant>,
+}
+
+impl ClickRun {
+    /// What a click pressed at `press` would make: the second of a double
+    /// click when the single click before it was let go at most `interval`
+    /// earlier.
+    pub fn at(self, press: Instant, interval: Duration) -> Clicks {
+        match self.last {
+            Some(last) if press.saturating_duration_since(last) <= interval => Clicks::Double,
+            _ => Clicks::Single,
+        }
+    }
+
+    /// A click pressed at `press` and let go at `release`. A third click
+    /// starts over rather than making a second double click.
+    pub fn click(&mut self, press: Instant, release: Instant, interval: Duration) -> Clicks {
+        let clicks = self.at(press, interval);
+        self.last = (clicks == Clicks::Single).then_some(release);
+        clicks
+    }
+
+    /// A press that was no click, a drag or a throw, ends the run.
+    pub fn break_off(&mut self) {
+        self.last = None;
+    }
+}
+
+/// A click on the robot: how many in a row, and whether the bar was up when
+/// it was pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clicked {
+    pub clicks: Clicks,
+    pub bar: bool,
+}
+
+/// The longest wait between the two clicks of a double click, as the user
+/// set it for the system.
+#[cfg(target_os = "macos")]
+pub fn double_click_interval() -> Duration {
+    let seconds = objc2_app_kit::NSEvent::doubleClickInterval();
+    Duration::try_from_secs_f64(seconds).unwrap_or(DOUBLE_CLICK)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn double_click_interval() -> Duration {
+    DOUBLE_CLICK
+}
+
+/// The robot's centre beside a bar whose window's top left corner is at
+/// `bar`, on a screen of `scale`: just left of it, level with its field.
+pub fn beside_bar(bar: PhysicalPosition<f64>, scale: f64) -> AvatarPoint {
+    AvatarPoint {
+        x: bar.x - (BAR_GAP + CELL / 2.0) * scale,
+        y: bar.y + BAR_FIELD / 2.0 * scale,
+    }
+}
+
 /// Where the avatar goes while live mode is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LivePlace {
@@ -374,6 +459,17 @@ struct Place {
     thrown_at: Option<Instant>,
     /// The press on the robot not let go yet.
     press: Option<Press>,
+    /// Whether the bar was up when the robot was pressed. A press may take
+    /// the bar's focus, which hides it, before the click is let go.
+    bar_at_press: bool,
+    /// The clicks on the robot in a row.
+    clicks: ClickRun,
+    /// Where the robot sits beside the bar while it is up: its centre, in
+    /// physical pixels. The spot stays as it was, to go back to.
+    beside: Option<AvatarPoint>,
+    /// Counts the bar's showings and hidings, so the robot joins only the
+    /// bar still up.
+    bar_turns: u64,
     #[cfg(target_os = "macos")]
     motion_id: u64,
     native: bool,
@@ -383,6 +479,14 @@ struct Place {
 impl Avatar {
     fn place(&self) -> MutexGuard<'_, Place> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Place {
+    /// Whether Thingy holds the robot where it is, so the user cannot drag
+    /// or throw it: tucked, docked, beside the bar or gliding.
+    fn held(&self) -> bool {
+        self.tab || self.docked.is_some() || self.beside.is_some() || self.glide.is_some()
     }
 }
 
@@ -693,8 +797,8 @@ pub fn moved<R: Runtime>(window: &Window<R>, at: PhysicalPosition<i32>) {
             f64::from((p.x - at.x).abs()) <= SLOP && f64::from((p.y - at.y).abs()) <= SLOP
         });
 
-        // Docked or gliding, every move is Thingy's.
-        if own || place.tab || place.docked.is_some() || place.glide.is_some() {
+        // Docked, beside the bar or gliding, every move is Thingy's.
+        if own || place.held() {
             return;
         }
 
@@ -773,7 +877,7 @@ fn watch_release<R: Runtime>(app: &AppHandle<R>) {
             place.watching = false;
             let moves = std::mem::take(&mut place.drag);
 
-            if place.tab || place.docked.is_some() || place.glide.is_some() {
+            if place.held() {
                 return;
             }
 
@@ -835,7 +939,7 @@ pub fn throw_to<R: Runtime>(
     let (to, turned) = {
         let mut place = state.place();
 
-        if place.tab || place.docked.is_some() || place.glide.is_some() {
+        if place.held() {
             place.thrown = false;
             let spot = place.spot;
             drop(place);
@@ -873,34 +977,38 @@ pub fn throw_to<R: Runtime>(
     Ok(true)
 }
 
-/// The robot was pressed: a click may follow.
-pub fn pressed<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
-    else {
-        return Ok(());
-    };
-    let window = avatar.outer_position()?;
-    let mut place = state.place();
-    place.press = Some(Press {
-        at: Instant::now(),
-        window,
-        moves: place.moves,
-    });
-    Ok(())
-}
-
-/// The press on the robot was let go: whether it was a click, not a drag,
-/// a throw or a catch.
-pub fn released<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
+/// The robot was pressed: a click may follow. Returns whether it would be
+/// the second click of a double click, which starts live mode.
+pub fn pressed<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
     let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
     else {
         return Ok(false);
+    };
+    let window = avatar.outer_position()?;
+    let bar = crate::bar::is_open(app);
+    let at = Instant::now();
+    let mut place = state.place();
+    place.press = Some(Press {
+        at,
+        window,
+        moves: place.moves,
+    });
+    place.bar_at_press = bar;
+    Ok(place.clicks.at(at, double_click_interval()) == Clicks::Double)
+}
+
+/// The press on the robot was let go: the click it made, or None for a
+/// drag, a throw or a catch.
+pub fn released<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Clicked>> {
+    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
+    else {
+        return Ok(None);
     };
     let window = avatar.outer_position()?;
     let scale = avatar.scale_factor()?;
     let mut place = state.place();
     let Some(press) = place.press.take() else {
-        return Ok(false);
+        return Ok(None);
     };
     let release = Release {
         at: Instant::now(),
@@ -908,7 +1016,19 @@ pub fn released<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
         moves: place.moves,
         thrown: place.thrown_at,
     };
-    Ok(!place.suppress_click && is_click(press, release, scale))
+
+    if place.suppress_click || !is_click(press, release, scale) {
+        place.clicks.break_off();
+        return Ok(None);
+    }
+
+    let clicks = place
+        .clicks
+        .click(press.at, release.at, double_click_interval());
+    Ok(Some(Clicked {
+        clicks,
+        bar: place.bar_at_press,
+    }))
 }
 
 /// Writes `at` down as the robot's spot.
@@ -935,13 +1055,175 @@ pub fn tuck<R: Runtime>(app: &AppHandle<R>, tucked: bool) {
     }
 }
 
-/// The bar opened or hid: while it is up it shows the approval and notice
-/// cards; live mode stays in the avatar's pill.
-pub fn bar_shown<R: Runtime>(app: &AppHandle<R>, open: bool) {
+/// Tells the page whether the bar is up: while it is, the bar shows the
+/// approval and notice cards; live mode stays in the avatar's pill.
+fn tell_bar<R: Runtime>(app: &AppHandle<R>, open: bool) {
     if app.get_webview_window(LABEL).is_some()
         && let Err(e) = app.emit_to(LABEL, BAR_EVENT, open)
     {
         log::debug!("telling the avatar about the bar: {e}");
+    }
+}
+
+/// Counts a showing or hiding of the bar; returns its number and whether a
+/// single click on the robot was let go just now, so a second one may come.
+fn bar_turn<R: Runtime>(app: &AppHandle<R>) -> Option<(u64, bool)> {
+    let state = app.try_state::<Avatar>()?;
+    let mut place = state.place();
+    place.bar_turns += 1;
+    let clicked = place.clicks.at(Instant::now(), double_click_interval()) == Clicks::Double;
+    Some((place.bar_turns, clicked))
+}
+
+/// The bar opened with its window's top left corner at `at`, in physical
+/// pixels, when known. The robot joins it `after` that long.
+pub fn bar_opened<R: Runtime>(
+    app: &AppHandle<R>,
+    at: Option<PhysicalPosition<i32>>,
+    after: Duration,
+) {
+    tell_bar(app, true);
+    let Some((turn, _)) = bar_turn(app) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
+
+        if let Err(e) = join_bar(&app, turn, at) {
+            log::warn!("putting the avatar beside the bar: {e}");
+        }
+    });
+}
+
+/// The bar hid: a robot beside it glides back to its spot. When a click on
+/// the robot closed it, it waits until a second click can no longer come,
+/// so that click still finds it.
+pub fn bar_hidden<R: Runtime>(app: &AppHandle<R>) {
+    tell_bar(app, false);
+    let Some((turn, clicked)) = bar_turn(app) else {
+        return;
+    };
+
+    if !clicked {
+        if let Err(e) = leave_bar(app, turn) {
+            log::warn!("taking the avatar back from the bar: {e}");
+        }
+        return;
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(double_click_interval()).await;
+
+        if let Err(e) = leave_bar(&app, turn) {
+            log::warn!("taking the avatar back from the bar: {e}");
+        }
+    });
+}
+
+/// Glides the robot beside the bar at `at`, or where the bar's window is,
+/// unless the bar went or changed since `turn`, or the robot is away:
+/// hidden, tucked, docked or in flight.
+fn join_bar<R: Runtime>(
+    app: &AppHandle<R>,
+    turn: u64,
+    at: Option<PhysicalPosition<i32>>,
+) -> tauri::Result<()> {
+    let (Some(avatar), Some(bar), Some(state)) = (
+        app.get_webview_window(LABEL),
+        app.get_webview_window(crate::bar::LABEL),
+        app.try_state::<Avatar>(),
+    ) else {
+        return Ok(());
+    };
+
+    if !avatar.is_visible()? || !bar.is_visible()? {
+        return Ok(());
+    }
+
+    let corner = match at {
+        Some(at) => at,
+        None => bar.outer_position()?,
+    };
+    let from = AvatarPoint {
+        x: f64::from(corner.x),
+        y: f64::from(corner.y),
+    };
+    let Some(screen) = screen_at(from, screens(app)?) else {
+        return Ok(());
+    };
+    let at = beside_bar(corner.cast(), screen.scale);
+    // On a narrow screen the robot keeps to its edge, over the bar's.
+    let half = CELL / 2.0 * screen.scale;
+    let at = AvatarPoint {
+        x: at.x.max(screen.area.x + half),
+        y: at.y,
+    };
+    let before = {
+        let mut place = state.place();
+
+        if place.bar_turns != turn || place.tab || place.docked.is_some() || place.thrown {
+            return Ok(());
+        }
+
+        place.beside = Some(at);
+        place.corner
+    };
+    let size = avatar.inner_size()?.cast();
+
+    if let Some(to) = target(app, size, false)? {
+        glide(app, &avatar, to)?;
+    }
+
+    tell_turned(app, before);
+    Ok(())
+}
+
+/// A robot beside the bar glides back to its spot, unless the bar showed
+/// again since it hid at `turn`.
+fn leave_bar<R: Runtime>(app: &AppHandle<R>, turn: u64) -> tauri::Result<()> {
+    let (Some(avatar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Avatar>())
+    else {
+        return Ok(());
+    };
+    let (was, before, tab) = {
+        let mut place = state.place();
+
+        if place.bar_turns != turn {
+            return Ok(());
+        }
+
+        (place.beside.take(), place.corner, place.tab)
+    };
+
+    // Docked, live mode's pill stays where it is.
+    if was.is_none() || is_docked(app) || !avatar.is_visible()? {
+        return Ok(());
+    }
+
+    let size = avatar.inner_size()?.cast();
+
+    if let Some(to) = target(app, size, tab)? {
+        glide(app, &avatar, to)?;
+    }
+
+    tell_turned(app, before);
+    Ok(())
+}
+
+/// Tells the page the robot's corner when it is no longer `before`.
+fn tell_turned<R: Runtime>(app: &AppHandle<R>, before: Corner) {
+    let Some(corner) = app.try_state::<Avatar>().map(|a| a.place().corner) else {
+        return;
+    };
+
+    if corner != before
+        && let Err(e) = app.emit_to(LABEL, CORNER_EVENT, corner)
+    {
+        log::debug!("telling the avatar its corner: {e}");
     }
 }
 
@@ -994,8 +1276,12 @@ fn on_menu<R: Runtime>(window: &Window<R>, event: MenuEvent) {
 
     match event.id().as_ref() {
         TALK => {
+            // Talk asks for what a double click does: live mode.
             if let Some(voice) = app.try_state::<Arc<super::Voice>>() {
-                voice.talk();
+                voice.talk(Clicked {
+                    clicks: Clicks::Double,
+                    bar: false,
+                });
             }
         }
         HIDE => tuck(app, !spot(app).tucked),
@@ -1108,6 +1394,24 @@ fn target<R: Runtime>(
 
     if let Some(area) = docked {
         return Ok(Some(dock_frame(size, area).cast()));
+    }
+
+    let beside = app.try_state::<Avatar>().and_then(|a| a.place().beside);
+
+    // Beside the bar the spot stays as it was, to go back to.
+    if !tab
+        && let Some(at) = beside
+        && let Some(screen) = screen_at(at, screens(app)?)
+    {
+        if let Some(state) = app.try_state::<Avatar>() {
+            let mut place = state.place();
+            place.tab = false;
+            place.corner = corner_at(at, screen.area);
+        }
+
+        return Ok(Some(
+            frame(at, size, screen.scale, screen.area, false).cast(),
+        ));
     }
 
     let Some((at, area, scale)) = spot_on_screen(app)? else {

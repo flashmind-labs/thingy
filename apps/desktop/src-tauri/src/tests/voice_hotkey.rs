@@ -542,12 +542,38 @@ fn a_hold_is_not_a_tap() {
 }
 
 #[test]
-fn a_click_on_the_avatar_starts_live_mode_then_acts_as_a_tap() {
-    assert_eq!(on_click(Voice::Off, true), Click::StartLive);
-    assert_eq!(on_click(Voice::Off, false), Click::OpenBar);
-    assert_eq!(on_click(Voice::Live, true), Click::Tap);
-    assert_eq!(on_click(Voice::Live, false), Click::Tap);
-    assert_eq!(on_click(Voice::Note, true), Click::EndNote);
+fn a_click_on_the_avatar_opens_the_bar_and_a_double_click_starts_live_mode() {
+    let click = |clicks, bar| Clicked { clicks, bar };
+    let single = click(Clicks::Single, false);
+    let double = click(Clicks::Double, false);
+
+    assert_eq!(on_click(Voice::Off, true, single), Click::OpenBar);
+    assert_eq!(on_click(Voice::Off, false, single), Click::OpenBar);
+    // A click with the bar up closes it.
+    assert_eq!(
+        on_click(Voice::Off, true, click(Clicks::Single, true)),
+        Click::CloseBar
+    );
+    // The second click starts live mode, whatever the first did to the bar.
+    assert_eq!(on_click(Voice::Off, true, double), Click::StartLive);
+    assert_eq!(
+        on_click(Voice::Off, true, click(Clicks::Double, true)),
+        Click::StartLive
+    );
+    // Without a server the bar the first click opened stays.
+    assert_eq!(on_click(Voice::Off, false, double), Click::Ignore);
+}
+
+#[test]
+fn in_live_mode_every_click_on_the_avatar_is_a_tap() {
+    for clicks in [Clicks::Single, Clicks::Double] {
+        for bar in [false, true] {
+            let clicked = Clicked { clicks, bar };
+            assert_eq!(on_click(Voice::Live, true, clicked), Click::Tap);
+            assert_eq!(on_click(Voice::Live, false, clicked), Click::Tap);
+            assert_eq!(on_click(Voice::Note, true, clicked), Click::EndNote);
+        }
+    }
 }
 
 #[test]

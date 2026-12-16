@@ -8,6 +8,7 @@ declare global {
     __avatarEvent(name: string, payload: unknown): void;
     __moves: unknown[];
     __reply(): void;
+    __calls: string[];
   }
 }
 
@@ -23,7 +24,9 @@ async function openAvatar(page: Page) {
     const handlers = new Map<string, (event: { payload: unknown }) => void>();
     const listen = async (name: string, handler: (event: { payload: unknown }) => void) => { handlers.set(name, handler); return () => handlers.delete(name); };
     window.__moves = [];
+    window.__calls = [];
     const invoke = async (command: string, args: unknown) => {
+      window.__calls.push(command);
       if (command === "throw_avatar") {
         window.__moves.push(args);
         return new Promise(resolve => { window.__reply = () => resolve(true); });
@@ -98,4 +101,30 @@ test("reduced motion keeps the robot where it was released", async ({ page }) =>
   await page.evaluate(payload => window.__avatarEvent("avatar-thrown", payload), toss);
   await page.clock.runFor(2500);
   expect(await page.evaluate(() => window.__moves)).toEqual([]);
+});
+
+const pressCalls = (page: Page) => page.evaluate(() => window.__calls.filter(command => command === "avatar_warm" || command === "avatar_talk"));
+
+test("a click on the robot hands each press and release to the native side, which counts the clicks", async ({ page }) => {
+  await openAvatar(page);
+  const robot = page.locator("#robot");
+  await expect(robot).toHaveAttribute("aria-label", "Ask Thingy, or double click to talk");
+  await robot.click();
+  await expect.poll(() => pressCalls(page)).toEqual(["avatar_warm", "avatar_talk"]);
+  // A double click: Rust tells the second click from the first by its time.
+  await robot.dblclick();
+  await expect.poll(() => pressCalls(page)).toEqual(["avatar_warm", "avatar_talk", "avatar_warm", "avatar_talk", "avatar_warm", "avatar_talk"]);
+});
+
+test("dragging the robot is never a click", async ({ page }) => {
+  await openAvatar(page);
+  const box = await page.locator("#robot").boundingBox();
+  if (!box) throw new Error("no robot");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y + 10, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  expect(await pressCalls(page)).toEqual(["avatar_warm"]);
 });
