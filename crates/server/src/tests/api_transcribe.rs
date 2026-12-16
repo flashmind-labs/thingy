@@ -180,3 +180,24 @@ async fn speech_comes_through_as_the_provider_heard_it() {
         ]
     );
 }
+
+#[tokio::test]
+async fn quiet_speech_from_a_headset_comes_through() {
+    // A Bluetooth headset kept speech under the old -30 dBFS bar, and every
+    // word heard was dropped.
+    let said = Said::default();
+    let speech = vec![tone(600, 8000), tone(600, 8000)];
+    let session = hearing(&["Abre", " Safari"]);
+    let speaks = Languages::named_in("Speaks Spanish and English");
+    relay(session, &speaks, &mut List(speech), &said, IDLE)
+        .await
+        .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [
+            Heard::Delta("Abre".into()),
+            Heard::Delta(" Safari".into()),
+            Heard::Done("Abre Safari".into())
+        ]
+    );
+}

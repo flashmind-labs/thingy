@@ -23,8 +23,9 @@ const IDLE: Duration = Duration::from_secs(30);
 /// as at `MAX_TRANSCRIBE_BYTES`, and live mode opens the next one at once.
 const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
 /// The RMS level of a chunk that holds sound, such as speech, rather than
-/// a quiet room: about -30 dBFS.
-const LOUD_RMS: f64 = 1000.0;
+/// a quiet room: about -40 dBFS. A Bluetooth headset can keep speech under
+/// -30 dBFS, and a quiet room sits near -60 dBFS.
+const LOUD_RMS: f64 = 300.0;
 /// How much loud audio a transcription needs before its words count, a
 /// fifth of a second: less is a quiet room, where a provider can hear words
 /// that nobody said.
