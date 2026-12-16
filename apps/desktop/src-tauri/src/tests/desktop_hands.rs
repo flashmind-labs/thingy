@@ -199,3 +199,44 @@ fn text_in_a_web_page_gets_a_real_click_first() {
     assert!(!real_click_first(Some("AXLink"), true));
     assert!(!real_click_first(None, true));
 }
+
+#[test]
+fn an_app_behind_thingys_bar_comes_to_the_front_before_acting() {
+    // The bar in front: keys would go to it.
+    assert!(needs_front(Some(9), 42, 9));
+    assert!(needs_front(None, 42, 9));
+    assert!(needs_front(Some(31), 42, 9));
+}
+
+#[test]
+fn an_app_in_front_already_or_thingy_is_not_brought_forward() {
+    assert!(!needs_front(Some(42), 42, 9));
+    assert!(!needs_front(Some(42), 9, 9));
+    assert!(!needs_front(Some(42), 0, 9));
+}
+
+#[test]
+fn a_web_form_field_gets_real_keys_before_a_value_set_through_accessibility() {
+    // A React input shows a value set through accessibility without
+    // taking it as typed.
+    assert_eq!(
+        typing_ways(true, false, "1 Main Street"),
+        [Way::RealKeys, Way::PostedKeys, Way::Accessibility]
+    );
+}
+
+#[test]
+fn a_native_field_takes_text_through_accessibility_first() {
+    assert_eq!(
+        typing_ways(false, false, "hello"),
+        [Way::Accessibility, Way::PostedKeys, Way::RealKeys]
+    );
+}
+
+#[test]
+fn an_address_bar_or_a_line_break_gets_keys_only() {
+    let keys = [Way::RealKeys, Way::PostedKeys];
+    assert_eq!(typing_ways(false, true, "https://x.com"), keys);
+    assert_eq!(typing_ways(true, false, "one\ntwo"), keys);
+    assert_eq!(typing_ways(false, false, "one\ntwo"), keys);
+}

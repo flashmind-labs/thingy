@@ -6,13 +6,15 @@
 //! number, which leave the user's pointer alone. Each try is checked
 //! against the screen; when none changed anything, as Chrome's pages often
 //! drop events posted to their process alone, a real click follows and the
-//! pointer goes back. Scrolls go the same way. Typing sets the focused
-//! field's text and checks it landed, else types keys to the app, then
-//! real keys, checking each.
+//! pointer goes back. Scrolls go the same way. Each action first brings
+//! the app it is for to the front, so keys never go to Thingy's bar.
+//! Typing sets a native field's text and checks it landed, else types keys
+//! to the app, then real keys, checking each; a web page's field gets real
+//! keys first, as pages do not take text set through accessibility as typed.
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
-    hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot},
+    hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot, Way},
     keys,
     overlay::TITLE,
     tables::{self, Frame, Seen, Tables},
@@ -21,7 +23,8 @@ use super::{
 use block2::RcBlock;
 use objc2::{AnyThread, runtime::AnyObject};
 use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSImageCompressionFactor, NSWorkspace,
+    NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep,
+    NSImageCompressionFactor, NSRunningApplication, NSWorkspace,
 };
 use objc2_application_services::{
     AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType,
@@ -84,6 +87,10 @@ const TYPE_CHECK: Duration = Duration::from_millis(200);
 const TYPE_CHECK_EVERY: Duration = Duration::from_millis(10);
 /// How long typed keys get to show in the field.
 const KEYS_CHECK: Duration = Duration::from_millis(400);
+/// How long an app brought to the front gets to come there, and how often
+/// it is checked.
+const FRONT_WAIT: Duration = Duration::from_secs(1);
+const FRONT_CHECK_EVERY: Duration = Duration::from_millis(20);
 /// How long a scroll gets to move what is under it.
 const SCROLL_CHECK: Duration = Duration::from_millis(400);
 /// Elements of a clicked element's own subtree a check reads.
@@ -317,6 +324,11 @@ impl Session {
             };
             let label = element.label.clone();
             let center = element.center;
+
+            if let Some(pid) = element_pid(&element.ax) {
+                bring_front(pid, window_of_element(&element.ax).as_deref());
+            }
+
             log::info!(
                 "click [{index}] {} {label}, frame {}, at {}",
                 element.seen.role,
@@ -402,6 +414,7 @@ impl Session {
         };
         let what = format!("at {:.0},{:.0} points", point.x, point.y);
         let hit = element_at(pid, point);
+        bring_front(pid, hit.as_deref().and_then(window_of_element).as_deref());
         log::info!(
             "click {what}, on {}",
             hit.as_deref()
@@ -459,6 +472,7 @@ impl Session {
             return failed("No app's window is there to scroll.").into();
         };
         let hit = element_at(pid, point);
+        bring_front(pid, hit.as_deref().and_then(window_of_element).as_deref());
         let marks = || scroll_marks(pid, point, hit.as_deref());
 
         let probe = Probe::take(None, marks);
@@ -1756,7 +1770,18 @@ fn focus_field(element: &AXUIElement) -> bool {
 
     let name = CFString::from_str("AXFocused");
     // SAFETY: the element, the name and the value are live CF objects.
-    unsafe { element.set_attribute_value(&name, CFBoolean::new(true)) == AXError::Success }
+    let set = unsafe { element.set_attribute_value(&name, CFBoolean::new(true)) };
+
+    // A field that took the focus only in name gets a click instead.
+    match (set, bool_attr(element, "AXFocused")) {
+        (AXError::Success, Some(true)) => true,
+        (set, focused) => {
+            log::info!(
+                "focusing the field did not take ({set:?}, focused {focused:?}): clicking it"
+            );
+            false
+        }
+    }
 }
 
 /// Whether `name` can be set on `element`.
@@ -1781,6 +1806,135 @@ fn is_own(element: &AXUIElement) -> bool {
     element_pid(element).is_some_and(own_pid)
 }
 
+/// Thingy's own process.
+fn own() -> i32 {
+    i32::try_from(std::process::id()).unwrap_or(-1)
+}
+
+/// The process of the app the assistant works on; see [`front_app`].
+fn working_pid() -> Option<i32> {
+    front_app().and_then(|(app, _)| element_pid(&app))
+}
+
+/// The process of the app in front, Thingy included.
+fn frontmost_pid() -> Option<i32> {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+}
+
+/// The window `element` is in.
+fn window_of_element(element: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
+    match string_attr(element, "AXRole").as_deref() {
+        Some("AXWindow") => Some(element.retain()),
+        _ => attr(element, "AXWindow").and_then(as_element),
+    }
+}
+
+/// Makes app `pid` the frontmost, with `window` raised as its main window
+/// when given, so clicks focus it and keys go to it rather than to
+/// Thingy's bar, which stays up but no longer has the keyboard. Chrome
+/// also drops keys posted to it while it is behind.
+fn bring_front(pid: i32, window: Option<&AXUIElement>) {
+    let own = own();
+    let front = frontmost_pid();
+
+    if own_pid(pid) {
+        return;
+    }
+
+    if !hands::needs_front(front, pid, own) {
+        if let Some(window) = window {
+            raise(window);
+        }
+
+        return;
+    }
+
+    let activated =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|app| {
+            // macOS 14 and later ignore IgnoringOtherApps; 13 needs it.
+            #[allow(deprecated)]
+            app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps)
+        });
+
+    if let Some(window) = window {
+        raise(window);
+    }
+
+    // macOS may refuse or ignore the activation, as when Thingy is not
+    // active itself: the app is then asked through accessibility.
+    let now = match activated {
+        true => wait_front(pid, FRONT_WAIT / 2),
+        false => frontmost_pid(),
+    };
+    let now = match now == Some(pid) {
+        true => now,
+        false => {
+            // SAFETY: making an element for a pid has no preconditions.
+            let app = unsafe { AXUIElement::new_application(pid) };
+            // SAFETY: `app` is a live element.
+            unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+            let name = CFString::from_static_str("AXFrontmost");
+            // SAFETY: the element, the name and the value are live CF objects.
+            let set = unsafe { app.set_attribute_value(&name, CFBoolean::new(true)) };
+            log::info!(
+                "macOS did not activate app {pid} (activated {activated}); asked through \
+                 accessibility: {set:?}"
+            );
+            wait_front(pid, FRONT_WAIT / 2)
+        }
+    };
+
+    match now == Some(pid) {
+        true => log::info!(
+            "brought app {pid} to the front, from {}",
+            front_name(front, own)
+        ),
+        false => log::info!(
+            "could not bring app {pid} to the front: {} stayed there",
+            front_name(now, own)
+        ),
+    }
+}
+
+/// Waits up to `wait` for app `pid` to be the frontmost, then says which
+/// app is.
+fn wait_front(pid: i32, wait: Duration) -> Option<i32> {
+    let until = Instant::now() + wait;
+
+    loop {
+        let now = frontmost_pid();
+
+        if now == Some(pid) || Instant::now() >= until {
+            return now;
+        }
+
+        sleep(FRONT_CHECK_EVERY);
+    }
+}
+
+/// How the log names the app in front: Thingy, or by its process.
+fn front_name(front: Option<i32>, own: i32) -> String {
+    match front {
+        Some(pid) if pid == own => "Thingy".to_owned(),
+        Some(pid) => format!("app {pid}"),
+        None => "no app".to_owned(),
+    }
+}
+
+/// Raises `window` above its app's others and makes it the main one.
+fn raise(window: &AXUIElement) {
+    if bool_attr(window, "AXMain") != Some(true) {
+        let name = CFString::from_static_str("AXMain");
+        // SAFETY: the element, the name and the value are live CF objects.
+        unsafe { window.set_attribute_value(&name, CFBoolean::new(true)) };
+        let action = CFString::from_static_str("AXRaise");
+        // SAFETY: the element and the action name are live CF objects.
+        unsafe { window.perform_action(&action) };
+    }
+}
+
 /// The process `element` belongs to.
 pub(super) fn element_pid(element: &AXUIElement) -> Option<i32> {
     let mut pid: i32 = 0;
@@ -1789,52 +1943,41 @@ pub(super) fn element_pid(element: &AXUIElement) -> Option<i32> {
     (error == AXError::Success && pid > 0).then_some(pid)
 }
 
-/// Types `text` by setting the focused element's selected text, which puts
-/// it at the caret, when the element allows it. False otherwise; a line
-/// break is left to the keyboard, since Return may submit.
-fn type_through_accessibility(text: &str) -> bool {
-    if text.contains('\n') {
-        return false;
+/// Types `text` into `field`, which holds `before`, by setting its
+/// selected text, which puts it at the caret, else its whole value, when
+/// the field allows it. Says how it went, logging why it did not.
+fn type_through_accessibility(field: &AXUIElement, text: &str, before: &str) -> Landing {
+    if !settable(field, "AXSelectedText") && !settable(field, "AXValue") {
+        log::info!("typing through accessibility: the field's text cannot be set");
+        return Landing::Nothing;
     }
-
-    let front = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier());
-    if front.is_some_and(own_pid) {
-        return false;
-    }
-
-    let Some(focused) = focused_element() else {
-        return false;
-    };
-
-    // A browser's address bar takes text set this way without treating
-    // it as typed, so Return then opens nothing: it gets keys.
-    if is_own(&focused) || address_bar(&focused) {
-        return false;
-    }
-
-    // A field whose text cannot be read back, such as a password field,
-    // is trusted to take it.
-    let before = string_attr(&focused, "AXValue");
-    let Some(before) = before else {
-        return set_text(&focused, "AXSelectedText", text);
-    };
 
     // As the selection, so it goes in at the caret, then as the whole value.
-    if set_text(&focused, "AXSelectedText", text) && shows(&focused, text, &before) {
-        return true;
+    if set_text(field, "AXSelectedText", text) && shows(field, text, before) {
+        return Landing::Landed;
     }
 
-    let now = string_attr(&focused, "AXValue").unwrap_or_default();
+    let now = string_attr(field, "AXValue").unwrap_or_default();
 
-    // It went in after all, only late: typing it again would double it.
+    // It went in after all, only late, or some other way: typing it again
+    // would double it.
     if now != before {
-        return hands::typed(text, &before, &now);
+        return hands::landing(text, before, &now);
     }
 
-    let whole = hands::with_typed(&before, text);
-    set_text(&focused, "AXValue", &whole) && shows(&focused, text, &before)
+    let whole = hands::with_typed(before, text);
+
+    if set_text(field, "AXValue", &whole) && shows(field, text, before) {
+        return Landing::Landed;
+    }
+
+    let now = string_attr(field, "AXValue").unwrap_or_default();
+
+    if now == before {
+        log::info!("typing through accessibility: the field refused the text or kept its own");
+    }
+
+    hands::landing(text, before, &now)
 }
 
 /// Sets `name` on `element` to `text`, when it can be set.
@@ -1945,6 +2088,20 @@ fn key(press: &KeyPress) -> Reply {
         return failed(format!("{:?} is not a key this Mac knows.", press.key));
     };
 
+    // Keys go to the app in front, which must be the one worked on: with
+    // Thingy's bar in front, they would go to the bar.
+    if let Some(pid) = working_pid() {
+        bring_front(pid, None);
+    }
+
+    if frontmost_pid().is_some_and(own_pid) {
+        log::info!("did not press {press}: Thingy stayed in front");
+        return failed(format!(
+            "Did not press {press}: Thingy stayed in front of the app, so the key would have \
+             gone to Thingy."
+        ));
+    }
+
     if let Some(action) = key_action(press) {
         return done(format!("Pressed {press} ({action})."));
     }
@@ -1994,69 +2151,105 @@ fn key_action(press: &KeyPress) -> Option<&'static str> {
 
 fn type_text(text: &str) -> Reply {
     let count = text.chars().count();
+    let field = focused_element().filter(|field| !is_own(field));
 
-    if type_through_accessibility(text) {
-        log::info!("typed through accessibility");
-        return done(format!("Typed {count} characters."));
+    // Keys go to the app in front: the field's app comes there first.
+    let pid = field.as_deref().and_then(element_pid).or_else(working_pid);
+
+    if let Some(pid) = pid {
+        bring_front(pid, None);
     }
 
-    // A field whose text can be read is checked after each way of typing.
-    let field = focused_element()
-        .filter(|field| !is_own(field))
-        .and_then(|field| {
-            let before = string_attr(&field, "AXValue")?;
-            Some((field, before))
-        });
-    let Some((field, before)) = field else {
+    let front = frontmost_pid();
+    let thingy_front = front.is_some_and(own_pid);
+    let Some(field) = field else {
+        if thingy_front {
+            log::info!("typing failed: no field has the focus, and Thingy stayed in front");
+            return failed(
+                "Nothing has the keyboard focus to type into, and Thingy stayed in front. Click \
+                 the field first.",
+            );
+        }
+
         keys(text, post);
-        log::info!("typed as keys into a field that cannot be read back");
+        log::info!("typed as real keys with no focused field to read back");
         return done(format!("Typed {count} characters."));
     };
-    let pid = element_pid(&field);
+    let role = string_attr(&field, "AXRole").unwrap_or_default();
+    let web = in_web_page(&field);
 
-    // Keys sent to the field's app alone, then keys as the keyboard types
-    // them, for whatever app is taking keys.
-    if let Some(pid) = pid {
-        keys(text, |event| post_to(pid, None, event));
+    // A field whose text cannot be read, such as a password field, is
+    // trusted to take it.
+    let Some(before) = string_attr(&field, "AXValue") else {
+        if !web && !text.contains('\n') && set_text(&field, "AXSelectedText", text) {
+            log::info!("typed through accessibility into a {role} that cannot be read back");
+            return done(format!("Typed {count} characters."));
+        }
 
-        match keys_landed(&field, text, &before) {
+        if thingy_front {
+            log::info!("typing failed: a {role} that cannot be read back, and Thingy in front");
+            return failed(format!(
+                "Did not type {count} characters: Thingy stayed in front of the app, so the keys \
+                 would have gone to Thingy."
+            ));
+        }
+
+        keys(text, post);
+        log::info!("typed as real keys into a {role} that cannot be read back");
+        return done(format!("Typed {count} characters."));
+    };
+
+    let mut tried = Vec::new();
+
+    for way in hands::typing_ways(web, address_bar(&field), text) {
+        let landing = match way {
+            Way::Accessibility => type_through_accessibility(&field, text, &before),
+            Way::PostedKeys => match pid {
+                Some(pid) => {
+                    keys(text, |event| post_to(pid, None, event));
+                    keys_landed(&field, text, &before)
+                }
+                None => {
+                    tried.push(format!("{way}: the field has no app"));
+                    continue;
+                }
+            },
+            Way::RealKeys if thingy_front || front != pid => {
+                tried.push(format!("{way}: {} is in front", front_name(front, own())));
+                continue;
+            }
+            Way::RealKeys => {
+                keys(text, post);
+                keys_landed(&field, text, &before)
+            }
+        };
+
+        match landing {
             Landing::Landed => {
-                log::info!("typed as keys sent to the app");
+                log::info!("typed as {way} into a {role} (web page: {web})");
                 return done(format!("Typed {count} characters."));
             }
-            Landing::Other => return typed_wrong(&field, count),
-            Landing::Nothing => {}
+            Landing::Other => {
+                log::info!("typing as {way} changed the {role}, not as typed");
+                return typed_wrong(&field, count);
+            }
+            Landing::Nothing => tried.push(format!("{way}: the field did not change")),
         }
     }
 
-    // Real keys go to the app in front, which must not be Thingy.
-    let front = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier());
-
-    if front.is_some_and(own_pid) {
-        return failed(format!(
-            "Typed {count} characters, but the focused field still shows {before:?}: the text \
-             did not go in, and Thingy is in front. Click the field first."
-        ));
-    }
-
-    keys(text, post);
-
-    match keys_landed(&field, text, &before) {
-        Landing::Landed => {
-            log::info!("typed as real keys");
-            done(format!("Typed {count} characters."))
-        }
-        Landing::Other => typed_wrong(&field, count),
-        Landing::Nothing => {
-            log::info!("typed keys did not go into the field");
-            failed(format!(
-                "Typed {count} characters, but the focused field still shows {before:?}: the \
-                 text did not go in. Click the field first, or open a web address with open."
-            ))
-        }
-    }
+    log::info!(
+        "typing failed into a {role} (web page: {web}, {} characters before): {}",
+        before.chars().count(),
+        tried.join("; ")
+    );
+    let why = match thingy_front {
+        true => " Thingy stayed in front of the app, so real keys were not sent.",
+        false => " Click the field to focus it, or open a web address with open.",
+    };
+    failed(format!(
+        "Typed {count} characters, but the focused field still shows {before:?}: the text did \
+         not go in.{why}"
+    ))
 }
 
 /// Waits up to `KEYS_CHECK` for `field`, which held `before`, to show

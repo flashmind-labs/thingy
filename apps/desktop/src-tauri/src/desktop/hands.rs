@@ -311,6 +311,45 @@ pub(crate) fn with_typed(before: &str, text: &str) -> String {
     }
 }
 
+/// Whether app `target` must be made the frontmost before acting on it:
+/// keys go to the app in front, and Chrome drops keys posted to it while
+/// it is behind. Never Thingy (`own`), and not when it is in front already.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn needs_front(front: Option<i32>, target: i32, own: i32) -> bool {
+    target > 0 && target != own && front != Some(target)
+}
+
+/// A way of typing into a field.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub(crate) enum Way {
+    /// Setting the field's selected text or value through accessibility.
+    #[strum(serialize = "accessibility")]
+    Accessibility,
+    /// Key events posted to the field's app alone.
+    #[strum(serialize = "keys sent to the app")]
+    PostedKeys,
+    /// Key events as the keyboard types them, for the app in front.
+    #[strum(serialize = "real keys")]
+    RealKeys,
+}
+
+/// The ways to try, in order, to type `text` into a readable field.
+/// A web page's field gets keys first: a value set through accessibility
+/// shows in the page, but pages such as React forms do not take it as
+/// typed. An address bar takes keys only, as only typed text opens the
+/// page on Return, and so does a line break, which Return types.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn typing_ways(in_web_page: bool, address_bar: bool, text: &str) -> Vec<Way> {
+    let keys_only = address_bar || text.contains('\n');
+
+    match (keys_only, in_web_page) {
+        (true, _) => vec![Way::RealKeys, Way::PostedKeys],
+        (false, true) => vec![Way::RealKeys, Way::PostedKeys, Way::Accessibility],
+        (false, false) => vec![Way::Accessibility, Way::PostedKeys, Way::RealKeys],
+    }
+}
+
 /// The process the assistant reads and acts on: the frontmost app `front`,
 /// unless it is this app (`own`), then the first owner in `windows`
 /// (frontmost first) that is not. Thingy never reads its own windows: their
