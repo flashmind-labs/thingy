@@ -5,6 +5,10 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { writeClipboard } from "../ui/parts.ts";
 import { invoke } from "../ui/tauri.ts";
 import { BAD_ADDRESS, canChange, readAddress, readAssistant, type Assistant } from "./connect-state.ts";
+import { LocalStart, useLocalServer } from "./local-view.tsx";
+
+/// The two ways to have an assistant: a server it connects to, the default, or one on this Mac.
+type Way = "server" | "this-mac";
 
 /// A Copy button that says so for a moment.
 function CopyButton({ text, id, label }: { text: string; id: string; label: string }) {
@@ -28,6 +32,7 @@ interface ConnectProps {
 
 export function ConnectView({ linkError, back, connected }: ConnectProps) {
   const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false), [opened, setOpened] = useState(false);
+  const [local] = useLocalServer(), [way, setWay] = useState<Way>("server");
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => { setError(linkError); }, [linkError]);
@@ -53,16 +58,22 @@ export function ConnectView({ linkError, back, connected }: ConnectProps) {
     <div className="dconnect-in">
       <AvatarFace mood="idle" />
       <h1 id="connectTitle">Set up your assistant</h1>
-      <p>Create your assistant in the browser. It takes a minute, and you only do it once.</p>
-      <button type="button" className="dbtn pri dconnect-create" id="createAssistant" autoFocus onClick={create}>Create my assistant</button>
-      {opened && <p className="dconnect-note" id="connectOpened">Your browser is open. When your assistant is ready it shows its address: paste it below.</p>}
-      <form className="dconnect-paste" onSubmit={connect}>
-        <label className={error ? "dfield err" : "dfield"}>Paste your assistant's address
-          <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
-        </label>
-        <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
-      </form>
-      <div className="derr" id="connectErr" role="alert">{error}</div>
+      {local?.available && <div className="dconnect-ways" role="group" aria-label="Where your assistant runs">
+        <button type="button" className="dbtn" id="wayServer" aria-pressed={way === "server"} onClick={() => setWay("server")}>Connect to my server</button>
+        <button type="button" className="dbtn" id="wayThisMac" aria-pressed={way === "this-mac"} onClick={() => setWay("this-mac")}>Run on this Mac</button>
+      </div>}
+      {way === "this-mac" && local ? <LocalStart local={local} connected={connected} /> : <>
+        <p>Create your assistant in the browser. It takes a minute, and you only do it once.</p>
+        <button type="button" className="dbtn pri dconnect-create" id="createAssistant" autoFocus onClick={create}>Create my assistant</button>
+        {opened && <p className="dconnect-note" id="connectOpened">Your browser is open. When your assistant is ready it shows its address: paste it below.</p>}
+        <form className="dconnect-paste" onSubmit={connect}>
+          <label className={error ? "dfield err" : "dfield"}>Paste your assistant's address
+            <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
+          </label>
+          <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
+        </form>
+        <div className="derr" id="connectErr" role="alert">{error}</div>
+      </>}
       {back && <button type="button" className="dbtn quiet" id="connectBack" onClick={back}>Back</button>}
     </div>
   </div>;
@@ -79,8 +90,9 @@ export function AssistantRows({ change }: { change: (() => void) | null }) {
   }, []);
   if (!assistant) return null;
   const fixed = !canChange(assistant);
+  const here = assistant.source === "this-mac";
   return <div className="dcard dassistant" id="assistantRows">
-    <div className="dtoggle"><span><b>Your assistant</b><small className="dkey" id="assistantNow">{assistant.address ?? "Not connected yet"}</small>{fixed && <small>Set by THINGY_SERVER_URL when the app started, so it cannot be changed here.</small>}</span>{change && !fixed && <button type="button" className="dbtn" id="changeAssistant" onClick={change}>Change…</button>}</div>
+    <div className="dtoggle"><span><b>Your assistant</b><small className="dkey" id="assistantNow">{here ? "The server on this Mac" : assistant.address ?? "Not connected yet"}</small>{fixed && <small>Set by THINGY_SERVER_URL when the app started, so it cannot be changed here.</small>}</span>{change && !fixed && !here && <button type="button" className="dbtn" id="changeAssistant" onClick={change}>Change…</button>}</div>
     <div className="dtoggle"><span><b>This app's key</b><small className="dkey" id="settingsKey">{assistant.key}</small></span><CopyButton text={assistant.key} id="copySettingsKey" label="Copy this app's key" /></div>
   </div>;
 }

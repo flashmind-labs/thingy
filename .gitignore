@@ -24,6 +24,8 @@ admin.sock
 /apps/desktop/dist/diagrams/
 
 /apps/desktop/src-tauri/sparkle/
+/apps/desktop/src-tauri/binaries/
+/apps/desktop/src-tauri/local-server/
 !/apps/desktop/src-tauri/.cargo/
 !/apps/desktop/src-tauri/.cargo/config.toml
 /apps/site/node_modules/

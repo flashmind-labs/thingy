@@ -2,17 +2,18 @@
 // connect screen takes for an address. Pure; connect-view.tsx draws it.
 
 /// Where the address in use came from: the one the app was started with is fixed.
-export type AddressSource = "started" | "saved" | "built" | "local";
+export type AddressSource = "started" | "this-mac" | "saved" | "built" | "local";
 
 export interface Assistant {
-  /// `iroh:<endpoint id>` or a URL, null while the app has no address.
+  /// `iroh:<endpoint id>`, with where it answers for the server on this Mac, or a URL;
+  /// null while the app has no address.
   address: string | null;
   source: AddressSource | null;
   /// This app's public key, which its assistant is made for.
   key: string;
 }
 
-const SOURCES: readonly AddressSource[] = ["started", "saved", "built", "local"];
+const SOURCES: readonly AddressSource[] = ["started", "this-mac", "saved", "built", "local"];
 
 /// What `assistant` answered, null when it is not an assistant.
 export function readAssistant(value: unknown): Assistant | null {

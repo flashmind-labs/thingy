@@ -111,6 +111,13 @@ jobs:
       - name: Sign the native updater helpers
         run: bash scripts/sign-sparkle.sh
 
+      # thingy-server and its Postgres, for "Run on this Mac". The Postgres
+      # binaries are signed here; Tauri signs the server as a sidecar.
+      - name: Build the local server
+        env:
+          APPLE_SIGNING_IDENTITY: Developer ID Application
+        run: bash scripts/build-local-server.sh
+
       - name: Build the app
         working-directory: apps/desktop/src-tauri
         env:
@@ -128,6 +135,7 @@ jobs:
           # ad hoc cannot load Sparkle.framework under the hardened runtime.
           PATH="/usr/bin:$PATH" ../node_modules/.bin/tauri build --bundles app \
             --features sparkle --config tauri.sparkle.conf.json \
+            --config tauri.local.conf.json \
             --config '{"bundle":{"createUpdaterArtifacts":true}}'
           app="$CARGO_TARGET_DIR/release/bundle/macos/Thingy.app"
           codesign --verify --deep --strict "$app"

@@ -13,10 +13,14 @@ desktop-dev:
     cd apps/desktop && npm ci --silent
     cd apps/desktop/src-tauri && cargo tauri dev
 
-# Build the desktop DMG.
-desktop-build:
+# Build the local server the app can run, for the desktop bundle.
+desktop-local-server:
+    bash scripts/build-local-server.sh
+
+# Build the desktop DMG, with the local server.
+desktop-build: desktop-local-server
     cd apps/desktop && npm ci --silent
-    cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app
+    cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app --config tauri.local.conf.json
     bash scripts/package-macos-dmg.sh "${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Thingy.app" target/thingy-macos.dmg
 
 # Build the desktop DMG signed with a Developer ID from the keychain, with
@@ -32,8 +36,9 @@ desktop-build-signed:
 
     bash scripts/download-sparkle.sh
     bash scripts/sign-sparkle.sh
+    bash scripts/build-local-server.sh
     (cd apps/desktop && npm ci --silent)
-    (cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app --features sparkle --config tauri.sparkle.conf.json)
+    (cd apps/desktop/src-tauri && PATH="/usr/bin:$PATH" cargo tauri build --bundles app --features sparkle --config tauri.sparkle.conf.json --config tauri.local.conf.json)
 
     app="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/release/bundle/macos/Thingy.app"
     codesign --verify --deep --strict "$app"

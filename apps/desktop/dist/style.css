@@ -1836,6 +1836,22 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect-paste .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12px }
 .dconnect-paste .dbtn { min-height: 36px; padding: 0 12px; font-size: 14px }
 .dconnect .derr { min-height: 18px; font-size: 14px; line-height: 20px; text-wrap: pretty }
+.dconnect-ways { display: flex; gap: 4px; width: 100%; padding: 3px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border) }
+.dconnect-ways .dbtn { flex: 1; justify-content: center; min-height: 32px; border-color: transparent; background: transparent; color: var(--muted) }
+.dconnect-ways .dbtn[aria-pressed="true"] { background: var(--elev); color: var(--fg) }
+.dlocal-start { display: flex; flex-direction: column; gap: 12px; width: 100%; text-align: left }
+.dlocal-start p { text-align: center }
+.dlocal-start .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12px }
+.dlocal-status { justify-content: flex-start }
+.dlocal-failed { display: grid; gap: 6px; min-width: 0 }
+.dlocal-log { margin: 0; max-height: 160px; overflow: auto; padding: 8px; border-radius: var(--radius-sm); background: var(--ink); border: 1px solid var(--border); font: 11px/16px var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; text-align: left }
+.dlocal { margin-bottom: 12px }
+.dlocal .dtoggle { padding: 10px 12px }
+.dlocal .dtoggle + .dtoggle { border-top: 1px solid var(--border) }
+.dlocal .dtoggle > span { min-width: 0 }
+.dlocal-key { flex: 1; min-width: 0 }
+.dlocal-key input { font-family: var(--mono); font-size: 12px }
+.dlocal > .derr { padding: 0 12px 12px }
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }

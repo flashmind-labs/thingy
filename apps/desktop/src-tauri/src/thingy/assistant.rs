@@ -15,7 +15,10 @@ use crate::{
 use serde::Serialize;
 use std::{env, sync::Arc};
 use tauri::{AppHandle, Manager};
-use thingy_desktop_core::events::{CoreEvent, Events};
+use thingy_desktop_core::{
+    events::{CoreEvent, Events},
+    local::LocalServer,
+};
 use url::Url;
 
 /// The website that makes a person's assistant and shows its address.
@@ -101,7 +104,15 @@ async fn connect(app: &AppHandle, thingy: &Thingy, address: &str) -> Result<()> 
         .parse::<AssistantAddress>()
         .map_err(|e| DesktopError::BadRequest(e.to_string()))?;
     let moved = thingy.connect_assistant(address).await?;
+    // A server of its own is no longer needed.
+    app.state::<Arc<LocalServer>>().stop().await;
+    connected(app, moved);
+    Ok(())
+}
 
+/// Tells the windows the app talks to another assistant now, or the same
+/// one again: `moved` when its chats are another server's.
+pub(crate) fn connected(app: &AppHandle, moved: bool) {
     if moved {
         // What the lists kept is the other server's.
         app.state::<Arc<ViewCache>>().clear();
@@ -112,7 +123,6 @@ async fn connect(app: &AppHandle, thingy: &Thingy, address: &str) -> Result<()> 
     events.send(CoreEvent::SignedOut(false));
     events.send(CoreEvent::AssistantConnected(moved));
     tray::became_linked(app);
-    Ok(())
 }
 
 #[cfg(test)]

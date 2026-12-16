@@ -28,5 +28,5 @@ test("what Rust answers is read as an assistant or not at all", () => {
 
 test("only the address the app was started with cannot be changed", () => {
   assert.equal(canChange({ address: "https://example.com", source: "started", key: ID }), false);
-  for (const source of ["saved", "built", "local", null] as const) assert.equal(canChange({ address: source ? "https://example.com" : null, source, key: ID }), true);
+  for (const source of ["this-mac", "saved", "built", "local", null] as const) assert.equal(canChange({ address: source ? "https://example.com" : null, source, key: ID }), true);
 });

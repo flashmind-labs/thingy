@@ -23,14 +23,17 @@ pub const SITE_VARIABLE: &str = "THINGY_SITE_URL";
 
 /// Where the server answers: `THINGY_SERVER_URL` as the app was started with
 /// it, so a built app is pointed at a server without building it again, else
-/// the address the user saved, else the one built in, else `local`. None
-/// when the app has none and must ask.
+/// the server on this Mac when the app runs one, else the address the user
+/// saved, else the one built in, else `local`. None when the app has none and
+/// must ask.
 pub fn server_choice(
+    this_mac: Option<&str>,
     saved: Option<&AssistantAddress>,
     local: Option<&str>,
 ) -> Option<ServerChoice> {
     chosen_server(Candidates {
         started_with: env::var(SERVER_VARIABLE).ok(),
+        this_mac,
         saved,
         built_with: option_env!("THINGY_SERVER_URL"),
         local,

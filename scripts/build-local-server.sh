@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds what "Run on this Mac" needs into the desktop bundle: thingy-server as
 # a Tauri sidecar and a small Postgres 17 with pgvector and pg_trgm. The
-# desktop recipes run it and add tauri.local.conf.json, which bundles them.
+# desktop recipes run it and add tauri.local.conf.json, which bundles them;
+# a build without that config has no local server and says so in the app.
 #
 # Postgres and pgvector are built from source, pinned and checked, into
 # target/local-server; a second run reuses them. APPLE_SIGNING_IDENTITY signs
@@ -67,8 +68,9 @@ if [[ ! -x $full/bin/postgres ]]; then
     rm -rf "$build"
 fi
 
-# Only what initdb and the server use, with libpq found beside the binaries.
-out="$work/postgres"
+# Only what initdb and the server use, with libpq found beside the binaries,
+# where tauri.local.conf.json takes it from.
+out="$tauri/local-server/postgres"
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/lib" "$out/share"
 cp "$full/bin/postgres" "$full/bin/initdb" "$full/bin/pg_ctl" "$out/bin/"

@@ -200,6 +200,17 @@ impl Appearance {
     }
 }
 
+/// Where the assistant runs: on a server the app connects to, or on this Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerMode {
+    /// The server at `assistant`, such as the hosted one.
+    #[default]
+    Remote,
+    /// The server the app runs on this Mac (`crate::local`).
+    ThisMac,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
@@ -250,6 +261,10 @@ pub struct Saved {
     /// `thingy://assistant` link. None until the user gives one.
     #[serde(default, deserialize_with = "address_or_none")]
     pub assistant: Option<AssistantAddress>,
+    /// Whether the app uses `assistant` or the server on this Mac. The
+    /// address stays saved while it runs locally, for switching back.
+    #[serde(default)]
+    pub server_mode: ServerMode,
     /// Let Thingy use this Mac: off, the app never dials the desktop link,
     /// so the assistant has no Mac and no tools for it.
     #[serde(default = "on")]
@@ -327,6 +342,7 @@ impl Default for Saved {
             signed_out: false,
             zoom: Zoom::default(),
             assistant: None,
+            server_mode: ServerMode::Remote,
             use_mac: true,
             window: None,
             show_avatar: true,

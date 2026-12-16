@@ -19,10 +19,15 @@ async fn app(dir: &TempDir, server: bool) -> Arc<Thingy> {
         chats: Chats::load(dir.path().join("sync")),
         events: Events::new(),
         local: Some(LOCAL_SERVER),
+        this_mac: Some(THIS_MAC.to_owned()),
         version: "0.1.0",
     });
     thingy
 }
+
+/// Where a server on this Mac would answer; nothing dials it here.
+const THIS_MAC: &str =
+    "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29@127.0.0.1:4433";
 
 #[tokio::test]
 async fn a_request_only_a_server_answers_says_there_is_none() {
@@ -249,7 +254,7 @@ fn a_saved_address_is_used_unless_the_app_was_started_with_one() {
         .parse::<AssistantAddress>()
         .expect("an address");
     let choice =
-        link::server_choice(Some(&saved), Some(LOCAL_SERVER)).expect("an address is chosen");
+        link::server_choice(None, Some(&saved), Some(LOCAL_SERVER)).expect("an address is chosen");
 
     match std::env::var(SERVER_VARIABLE)
         .ok()
@@ -261,4 +266,65 @@ fn a_saved_address_is_used_unless_the_app_was_started_with_one() {
             assert_eq!(choice.source, AddressSource::Saved);
         }
     }
+}
+
+#[tokio::test]
+async fn the_server_on_this_mac_is_used_only_in_its_mode() {
+    let dir = TempDir::new().expect("a temp dir");
+    let started = std::env::var(SERVER_VARIABLE)
+        .ok()
+        .filter(|a| !a.trim().is_empty());
+
+    if started.is_some() {
+        return;
+    }
+
+    let saved = SecretKey::generate().public();
+    fs::write(
+        dir.path().join("state.json"),
+        format!(r#"{{"link":"linked","assistant":"iroh:{saved}"}}"#),
+    )
+    .expect("the state is written");
+    let remote = app(&dir, true).await;
+    let choice = remote.address().expect("the saved address");
+    assert_eq!(choice.source, AddressSource::Saved);
+    assert_eq!(remote.server_mode(), ServerMode::Remote);
+    drop(remote);
+
+    fs::write(
+        dir.path().join("state.json"),
+        format!(r#"{{"link":"linked","server_mode":"this-mac","assistant":"iroh:{saved}"}}"#),
+    )
+    .expect("the state is written");
+    let local = app(&dir, true).await;
+    let choice = local.address().expect("the server on this Mac");
+    assert_eq!(choice.source, AddressSource::ThisMac);
+    assert_eq!(choice.address, THIS_MAC);
+
+    // Back to the saved address, which stayed while it ran here.
+    assert!(local.use_remote().expect("it switches"));
+    let choice = local.address().expect("the saved address again");
+    assert_eq!(choice.source, AddressSource::Saved);
+    let saved = StateFile::new(dir.path().join("state.json")).load();
+    assert_eq!(saved.server_mode, ServerMode::Remote);
+}
+
+#[tokio::test]
+async fn going_back_to_a_server_with_no_saved_address_asks_for_one() {
+    let dir = TempDir::new().expect("a temp dir");
+
+    if std::env::var(SERVER_VARIABLE).is_ok_and(|a| !a.trim().is_empty()) {
+        return;
+    }
+
+    fs::write(
+        dir.path().join("state.json"),
+        r#"{"link":"linked","server_mode":"this-mac"}"#,
+    )
+    .expect("the state is written");
+    let thingy = app(&dir, true).await;
+    assert!(thingy.use_remote().expect("it switches"));
+    // The development build's own server stands in only at launch.
+    assert_eq!(thingy.address(), None);
+    assert_eq!(thingy.server_mode(), ServerMode::Remote);
 }

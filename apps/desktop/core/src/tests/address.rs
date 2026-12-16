@@ -72,10 +72,13 @@ fn a_saved_address_is_text_and_a_bad_one_does_not_load() {
 }
 
 #[test]
-fn the_address_started_with_wins_then_saved_built_and_local() {
+fn the_address_started_with_wins_then_this_mac_saved_built_and_local() {
     let saved = address();
+    let this_mac =
+        "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29@127.0.0.1:4433";
     let all = || Candidates {
         started_with: Some("https://started.example".to_owned()),
+        this_mac: Some(this_mac),
         saved: Some(&saved),
         built_with: Some("https://built.example"),
         local: Some("http://127.0.0.1:1"),
@@ -91,11 +94,20 @@ fn the_address_started_with_wins_then_saved_built_and_local() {
             started_with: Some("  ".to_owned()),
             ..all()
         }),
+        Some((this_mac.to_owned(), AddressSource::ThisMac))
+    );
+    assert_eq!(
+        chosen(Candidates {
+            started_with: None,
+            this_mac: None,
+            ..all()
+        }),
         Some((saved.to_string(), AddressSource::Saved))
     );
     assert_eq!(
         chosen(Candidates {
             started_with: None,
+            this_mac: None,
             saved: None,
             ..all()
         }),

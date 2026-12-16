@@ -7,6 +7,7 @@ import { signInWay } from "./subscription.ts";
 import type { Device, MacSettings } from "./settings.ts";
 import type { LinkState } from "../bar/core.ts";
 import { AssistantRows } from "../connect/connect-view.tsx";
+import { LocalServerRows } from "../connect/local-view.tsx";
 
 // Actions still running, by key; they outlive a remount of the view.
 const pendingStore = createStore<ReadonlySet<string>>()(() => new Set());
@@ -67,7 +68,7 @@ export function ServerView(p: Props) {
   const remove = (id: string) => void run(`remove:${id}`, async () => { try { await invoke("remove_device", { id }); } catch (e) { console.warn(e); } safe(p.refresh); });
   const asking = confirm === "signout" && view.actions.includes("sign-out"), devices = p.devices;
   const owner = devices?.some(device => device.this_device && device.primary) ?? false;
-  return <><AssistantRows change={p.change} /><div className="dtoggle"><span><b>{view.title}</b><small>{view.note}</small></span>{!asking && view.actions.map(action => {
+  return <><LocalServerRows change={p.change} /><AssistantRows change={p.change} /><div className="dtoggle"><span><b>{view.title}</b><small>{view.note}</small></span>{!asking && view.actions.map(action => {
     const id = action === "sign-in" ? kind === "no-account" ? "subscribe" : "signIn" : action === "sign-out" ? "signOut" : "serverRetry";
     return <button className={`dbtn${action === "sign-in" ? " pri" : ""}`} id={id} key={action} disabled={action === "sign-in" && (started || pending.has(kind === "no-account" ? "subscribe" : "sign-in"))} onClick={action === "sign-in" ? kind === "no-account" ? subscribeAccount : signIn : action === "sign-out" ? () => { setError(""); setConfirm("signout"); } : p.refresh}>{ACTION_LABEL[action]}</button>;
   })}</div>
