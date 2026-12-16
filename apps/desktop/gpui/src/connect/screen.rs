@@ -206,9 +206,10 @@ impl Render for ConnectScreen {
                     .px(px(10.))
                     .rounded(t.radius_sm)
                     .border_1()
+                    // `.dfield.err input` comes after `:focus` in the CSS.
                     .border_color(match () {
-                        _ if field_focused => t.accent,
                         _ if failed => t.err,
+                        _ if field_focused => t.accent,
                         _ => t.border,
                     })
                     .bg(t.surface)
