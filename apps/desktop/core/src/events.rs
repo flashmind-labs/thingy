@@ -3,6 +3,7 @@
 
 use crate::{
     chat::alerts::AlertView,
+    local::LocalStatus,
     state::LinkState,
     voice::{LiveEvent, NoticeCard},
 };
@@ -48,6 +49,8 @@ pub enum CoreEvent {
     McpSignedIn(Option<String>),
     /// The palette's index changed: the windows read it again.
     PaletteChanged,
+    /// The server on this Mac started, stopped or failed.
+    LocalServer(LocalStatus),
 }
 
 /// The bus. Clones send on the same one.

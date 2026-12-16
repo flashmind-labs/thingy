@@ -38,7 +38,9 @@ fetch() {
     echo "$sum  $file" | shasum -a 256 -c - >/dev/null || { rm -f "$file"; echo "$file does not match its checksum" >&2; exit 1; }
 }
 
-full="$work/postgres-full-$PG_VERSION-$PGVECTOR_VERSION"
+# A prefix without "postgres" in it, so files go to lib/postgresql and
+# share/postgresql, where the trimmed copy below has them.
+full="$work/pg-$PG_VERSION-vector-$PGVECTOR_VERSION"
 if [[ ! -x $full/bin/postgres ]]; then
     fetch "https://ftp.postgresql.org/pub/source/v$PG_VERSION/postgresql-$PG_VERSION.tar.bz2" \
         "$work/src/postgresql-$PG_VERSION.tar.bz2" "$PG_SHA256"
