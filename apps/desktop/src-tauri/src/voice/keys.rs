@@ -7,7 +7,6 @@ use super::{
     hotkey::{self, Act, Bar, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
     session::{Start, open_audio},
 };
-use crate::bar;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -88,18 +87,18 @@ impl Voice {
 
         match two {
             // A notice card up: two taps open its chat, as Open does.
-            hotkey::Two::Toggle if !bar::is_open(&self.app) && self.open_any_card() => {
+            hotkey::Two::Toggle if !self.shell.bar_open() && self.open_any_card() => {
                 self.cool(None);
             }
             hotkey::Two::Toggle => {
                 self.cool(None);
-                bar::toggle(&self.app);
+                self.shell.toggle_bar();
             }
             // The microphone warmed by the second tap hears from the start.
             hotkey::Two::StartLive => self.start(Start::Live, None),
             hotkey::Two::ShowBar => {
                 self.cool(None);
-                bar::show(&self.app, None);
+                self.shell.show_bar(None);
             }
             hotkey::Two::Leave => {
                 log::info!("two taps of Option leave live mode");
@@ -107,7 +106,7 @@ impl Voice {
                 self.leave_live();
 
                 if !self.is_live() {
-                    bar::show(&self.app, None);
+                    self.shell.show_bar(None);
                 }
             }
         }
@@ -229,9 +228,9 @@ impl Voice {
 
     /// Where the bar is, for the Option keys.
     fn bar(&self) -> Bar {
-        if bar::is_focused(&self.app) {
+        if self.shell.bar_focused() {
             Bar::Focused
-        } else if bar::is_open(&self.app) {
+        } else if self.shell.bar_open() {
             Bar::Open
         } else {
             Bar::Hidden

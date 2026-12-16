@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 anyhow = "1"
 dirs = "7"
+# Positions and sizes in pixels, the same types Tauri uses.
+dpi = "0.1"
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
 log = "0.4"
 secrecy = "0.10"
@@ -29,14 +31,21 @@ tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The assistant using this Mac: screenshots, the accessibility tree, and
-# the mouse and keyboard.
+# The assistant using this Mac (screenshots, the accessibility tree, the
+# mouse and keyboard), and live voice and the avatar.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "libc", "AXUIElement", "AXValue", "AXError"] }
+# Live mode: which microphone is in use, and whether a call has it.
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFData", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFURL", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDataProvider", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGError", "CGImage", "CGRemoteOperation", "CGSession", "CGWindow", "libc"] }
+# Live mode: asking for the microphone before the engine opens it.
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+# Live mode: microphone with echo cancellation, and the player, in one engine.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioBuffer", "AVAudioEngine", "AVAudioFile", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSString", "NSValue", "NSData", "NSNotification", "NSOperation", "NSURL", "NSUserDefaults", "block2"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "objc2-core-graphics", "SCShareableContent", "SCStream", "SCScreenshotManager"] }

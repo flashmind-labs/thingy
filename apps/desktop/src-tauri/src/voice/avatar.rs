@@ -32,9 +32,6 @@
 //! off the edges and onto another screen, until it settles
 //! (`throw-state.ts`), moving the window every frame with `throw_to`.
 
-#[cfg(target_os = "macos")]
-mod motion;
-
 use super::event::LiveEvent;
 use crate::{
     center,
@@ -47,7 +44,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tauri::{
@@ -55,13 +52,14 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, Window,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
+pub use thingy_desktop_core::voice::avatar::{
+    Area, Avatar, CELL, Clicked, Clicks, Corner, DockScreen, LivePlace, MARGIN, Notch, Press,
+    Release, Screen, beside_bar, corner_at, default_spot, dock_frame, dock_left,
+    double_click_interval, frame, glide_step, is_click, live_place, reduce_motion, screen_at,
+    spot_of,
+};
 
 pub const LABEL: &str = "avatar";
-/// The robot's square, in logical pixels: the 56 px robot and room for its
-/// bob, its antenna's ping and its shadow.
-const CELL: f64 = 72.0;
-/// Gap between the robot's square and the screen's corner it starts in.
-const MARGIN: f64 = 12.0;
 /// How far, in physical pixels, a move may land from where Thingy put the
 /// window and still be Thingy's own.
 const SLOP: f64 = 2.0;
@@ -85,189 +83,12 @@ const FRAME: Duration = Duration::from_millis(16);
 const THROWN_EVENT: &str = "avatar-thrown";
 /// How far back a drag's moves are kept for the speed it is let go with.
 const KEPT_MOVES: Duration = Duration::from_millis(200);
-/// The longest press that is still a click.
-const CLICK_FOR: Duration = Duration::from_millis(300);
-/// How far, in logical pixels, the window may move under a press that is
-/// still a click.
-const CLICK_SLOP: f64 = 4.0;
-/// A press this soon after a frame of a throw caught the robot in flight.
-const CATCH: Duration = Duration::from_millis(150);
-/// The gap between the robot's square and the bar beside it, in logical
-/// pixels.
-const BAR_GAP: f64 = 4.0;
-/// The height of the bar's field, in logical pixels: the robot sits level
-/// with it, so it stays put while the bar grows under the field.
-const BAR_FIELD: f64 = 64.0;
-/// Where the system cannot say, the longest wait between two clicks of a
-/// double click.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// What every window hears when the setting changes.
 pub(crate) const SHOWN_EVENT: &str = "avatar-shown";
 
 const TALK: &str = "avatar-talk";
 const HIDE: &str = "avatar-hide";
 const OPEN: &str = "avatar-open";
-
-/// The side of the screen the robot is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Side {
-    Left,
-    #[default]
-    Right,
-}
-
-/// The half of the screen, top or bottom, the robot is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Edge {
-    Top,
-    #[default]
-    Bottom,
-}
-
-/// The window's corner that holds the robot: the one nearest the screen's
-/// own corner, so what grows beside it grows towards the middle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct Corner {
-    pub side: Side,
-    pub edge: Edge,
-}
-
-/// A screen's work area, in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Area {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl Area {
-    fn contains(self, at: AvatarPoint) -> bool {
-        (self.x..self.x + self.width).contains(&at.x)
-            && (self.y..self.y + self.height).contains(&at.y)
-    }
-}
-
-/// The notch at the top of a screen, in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Notch {
-    pub width: f64,
-    pub height: f64,
-}
-
-/// A screen: its work area and its scale.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Screen {
-    pub area: Area,
-    pub scale: f64,
-}
-
-/// The screen whose work area holds `at`, both in physical pixels. Tauri's
-/// own lookup by point takes points, not pixels, on the Mac, so on a Retina
-/// screen it missed every spot right of or below the screen's logical size.
-pub fn screen_at(at: AvatarPoint, screens: impl IntoIterator<Item = Screen>) -> Option<Screen> {
-    screens.into_iter().find(|screen| screen.area.contains(at))
-}
-
-/// The corner of the window the robot takes with its centre at `at`.
-pub fn corner_at(at: AvatarPoint, area: Area) -> Corner {
-    let side = if at.x < area.x + area.width / 2.0 {
-        Side::Left
-    } else {
-        Side::Right
-    };
-    let edge = if at.y < area.y + area.height / 2.0 {
-        Edge::Top
-    } else {
-        Edge::Bottom
-    };
-    Corner { side, edge }
-}
-
-/// Where the robot starts: the bottom right corner of `area`.
-pub fn default_spot(area: Area, scale: f64) -> AvatarPoint {
-    let inset = (MARGIN + CELL / 2.0) * scale;
-    AvatarPoint {
-        x: area.x + area.width - inset,
-        y: area.y + area.height - inset,
-    }
-}
-
-/// The window's top left corner for a window `size` big with the robot's
-/// centre at `at`, kept inside `area`. Tucked, it is a tab on the side of
-/// `area` the robot is on, level with it.
-pub fn frame(
-    at: AvatarPoint,
-    size: PhysicalSize<f64>,
-    scale: f64,
-    area: Area,
-    tab: bool,
-) -> PhysicalPosition<f64> {
-    let corner = corner_at(at, area);
-    let half = CELL / 2.0 * scale;
-    let x = match (tab, corner.side) {
-        (true, Side::Left) => area.x,
-        (true, Side::Right) => area.x + area.width - size.width,
-        (false, Side::Left) => at.x - half,
-        (false, Side::Right) => at.x + half - size.width,
-    };
-    let y = match (tab, corner.edge) {
-        (true, _) => at.y - size.height / 2.0,
-        (false, Edge::Top) => at.y - half,
-        (false, Edge::Bottom) => at.y + half - size.height,
-    };
-    let clamp = |v: f64, lo: f64, span: f64| v.min(lo + span).max(lo);
-    PhysicalPosition::new(
-        clamp(x, area.x, area.width - size.width).round(),
-        clamp(y, area.y, area.height - size.height).round(),
-    )
-}
-
-/// The window's top left corner for a window `size` big docked in `area`:
-/// centred, at its top edge, around the notch.
-pub fn dock_frame(size: PhysicalSize<f64>, area: Area) -> PhysicalPosition<f64> {
-    let x = area.x + ((area.width - size.width) / 2.0).max(0.0);
-    PhysicalPosition::new(x.round(), area.y.round())
-}
-
-/// Where a glide from `from` to `to` is after `t` of it, from 0 to 1, eased
-/// out so it settles softly.
-pub fn glide_step(
-    from: PhysicalPosition<f64>,
-    to: PhysicalPosition<f64>,
-    t: f64,
-) -> PhysicalPosition<f64> {
-    let t = t.clamp(0.0, 1.0);
-    let eased = 1.0 - (1.0 - t).powi(3);
-    PhysicalPosition::new(
-        (from.x + (to.x - from.x) * eased).round(),
-        (from.y + (to.y - from.y) * eased).round(),
-    )
-}
-
-/// The robot's centre for a window at `at`, `size` big, with the robot in
-/// `corner`: the inverse of `frame` for a robot that is not tucked.
-pub fn spot_of(
-    at: PhysicalPosition<f64>,
-    size: PhysicalSize<f64>,
-    scale: f64,
-    corner: Corner,
-) -> AvatarPoint {
-    let half = CELL / 2.0 * scale;
-    AvatarPoint {
-        x: match corner.side {
-            Side::Left => at.x + half,
-            Side::Right => at.x + size.width - half,
-        },
-        y: match corner.edge {
-            Edge::Top => at.y + half,
-            Edge::Bottom => at.y + size.height - half,
-        },
-    }
-}
 
 /// A move of a drag: where the robot was, `ms` before it was let go.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -301,195 +122,6 @@ fn samples(moves: &VecDeque<(Instant, AvatarPoint)>, now: Instant) -> Vec<Sample
         .collect()
 }
 
-/// The robot pressed: when, where its window was, and how many of the
-/// user's moves it had had.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Press {
-    pub at: Instant,
-    pub window: PhysicalPosition<i32>,
-    pub moves: u64,
-}
-
-/// The press let go: when, where the window is, how many of the user's
-/// moves it has had, and the last frame of a throw.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Release {
-    pub at: Instant,
-    pub window: PhysicalPosition<i32>,
-    pub moves: u64,
-    pub thrown: Option<Instant>,
-}
-
-/// Whether a press let go is a click, which talks: short, with the window
-/// left where it was, no drag in between and no throw it caught. `scale`
-/// turns `CLICK_SLOP` into physical pixels.
-pub fn is_click(press: Press, release: Release, scale: f64) -> bool {
-    let short = release.at.saturating_duration_since(press.at) <= CLICK_FOR;
-    let slop = CLICK_SLOP * scale;
-    let still = f64::from(release.window.x - press.window.x).abs() <= slop
-        && f64::from(release.window.y - press.window.y).abs() <= slop;
-    let caught = release
-        .thrown
-        .is_some_and(|frame| frame + CATCH >= press.at);
-    short && still && release.moves == press.moves && !caught
-}
-
-/// How many clicks in a row a click on the robot makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Clicks {
-    Single,
-    Double,
-}
-
-/// Clicks on the robot in a row: when the last single click was let go,
-/// which a second one soon after makes a double click.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ClickRun {
-    last: Option<Instant>,
-}
-
-impl ClickRun {
-    /// What a click pressed at `press` would make: the second of a double
-    /// click when the single click before it was let go at most `interval`
-    /// earlier.
-    pub fn at(self, press: Instant, interval: Duration) -> Clicks {
-        match self.last {
-            Some(last) if press.saturating_duration_since(last) <= interval => Clicks::Double,
-            _ => Clicks::Single,
-        }
-    }
-
-    /// A click pressed at `press` and let go at `release`. A third click
-    /// starts over rather than making a second double click.
-    pub fn click(&mut self, press: Instant, release: Instant, interval: Duration) -> Clicks {
-        let clicks = self.at(press, interval);
-        self.last = (clicks == Clicks::Single).then_some(release);
-        clicks
-    }
-
-    /// A press that was no click, a drag or a throw, ends the run.
-    pub fn break_off(&mut self) {
-        self.last = None;
-    }
-}
-
-/// A click on the robot: how many in a row, and whether the bar was up when
-/// it was pressed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Clicked {
-    pub clicks: Clicks,
-    pub bar: bool,
-}
-
-/// The longest wait between the two clicks of a double click, as the user
-/// set it for the system.
-#[cfg(target_os = "macos")]
-pub fn double_click_interval() -> Duration {
-    let seconds = objc2_app_kit::NSEvent::doubleClickInterval();
-    Duration::try_from_secs_f64(seconds).unwrap_or(DOUBLE_CLICK)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn double_click_interval() -> Duration {
-    DOUBLE_CLICK
-}
-
-/// The robot's centre beside a bar whose window's top left corner is at
-/// `bar`, on a screen of `scale`: just left of it, level with its field.
-pub fn beside_bar(bar: PhysicalPosition<f64>, scale: f64) -> AvatarPoint {
-    AvatarPoint {
-        x: bar.x - (BAR_GAP + CELL / 2.0) * scale,
-        y: bar.y + BAR_FIELD / 2.0 * scale,
-    }
-}
-
-/// Where the avatar goes while live mode is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LivePlace {
-    /// Docked at the top of the screen as the pill with the dialogue.
-    Dock,
-    /// At its spot, as the robot.
-    Spot,
-}
-
-/// Where the avatar goes for live mode: always the dock, whether the bar is
-/// up or not, except for a voice note, which only plays by the robot.
-pub fn live_place(note: bool) -> LivePlace {
-    if note {
-        LivePlace::Spot
-    } else {
-        LivePlace::Dock
-    }
-}
-
-/// Where the avatar is, between moves.
-#[derive(Default)]
-pub struct Avatar(Mutex<Place>);
-
-#[derive(Default)]
-struct Place {
-    /// Where Thingy last put the window, so its own moves are told from the
-    /// user's.
-    placed: Option<PhysicalPosition<i32>>,
-    /// The robot's spot now, ahead of the saved one while a drag goes on.
-    spot: Option<AvatarPoint>,
-    /// The page's shape, which `fit` last placed.
-    tab: bool,
-    corner: Corner,
-    /// Counts the user's moves, so only the last one of a drag is saved.
-    moves: u64,
-    /// The screen it is docked at the top of, in live mode: all of it, the
-    /// menu bar too.
-    docked: Option<Area>,
-    /// That screen's notch.
-    notch: Option<Notch>,
-    /// The glide under way: its number, and where it lands, which a new
-    /// size moves while it goes.
-    glide: Option<(u64, PhysicalPosition<i32>)>,
-    /// Counts glides, so a newer one stops the one before.
-    glides: u64,
-    /// The drag's last moves, newest last.
-    drag: VecDeque<(Instant, AvatarPoint)>,
-    /// Something waits for the mouse button to come up after a drag.
-    watching: bool,
-    /// The page is throwing it: a late move of the window from a frame
-    /// before is not the user's.
-    thrown: bool,
-    /// When the page last moved it in a throw.
-    thrown_at: Option<Instant>,
-    /// The press on the robot not let go yet.
-    press: Option<Press>,
-    /// Whether the bar was up when the robot was pressed. A press may take
-    /// the bar's focus, which hides it, before the click is let go.
-    bar_at_press: bool,
-    /// The clicks on the robot in a row.
-    clicks: ClickRun,
-    /// Where the robot sits beside the bar while it is up: its centre, in
-    /// physical pixels. The spot stays as it was, to go back to.
-    beside: Option<AvatarPoint>,
-    /// Counts the bar's showings and hidings, so the robot joins only the
-    /// bar still up.
-    bar_turns: u64,
-    #[cfg(target_os = "macos")]
-    motion_id: u64,
-    native: bool,
-    suppress_click: bool,
-}
-
-impl Avatar {
-    fn place(&self) -> MutexGuard<'_, Place> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl Place {
-    /// Whether Thingy holds the robot where it is, so the user cannot drag
-    /// or throw it: tucked, docked, beside the bar or gliding.
-    fn held(&self) -> bool {
-        self.tab || self.docked.is_some() || self.beside.is_some() || self.glide.is_some()
-    }
-}
-
 /// What the page needs when it loads.
 #[derive(Debug, Clone, Serialize)]
 pub struct AvatarState {
@@ -510,7 +142,7 @@ pub struct AvatarState {
 }
 
 /// The page's state at load.
-pub(super) fn state<R: Runtime>(
+pub fn state<R: Runtime>(
     app: &AppHandle<R>,
     goal: Option<String>,
     live: Option<LiveEvent>,
@@ -724,17 +356,6 @@ fn glide<R: Runtime>(
         }
     });
     Ok(())
-}
-
-/// Whether the user asked the system for less motion.
-#[cfg(target_os = "macos")]
-fn reduce_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn reduce_motion() -> bool {
-    false
 }
 
 /// Sizes the window to `width` by `height` of its page, in logical
@@ -1315,9 +936,42 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     .on_menu_event(on_menu)
     .build()?;
     #[cfg(target_os = "macos")]
-    motion::install(&avatar)?;
+    install_motion(&avatar)?;
     over_full_screen(&avatar);
     Ok(avatar)
+}
+
+/// Lets AppKit drag and throw the avatar, keeping its spot and turning
+/// its page through `app`.
+#[cfg(target_os = "macos")]
+fn install_motion<R: Runtime>(avatar: &WebviewWindow<R>) -> tauri::Result<()> {
+    use thingy_desktop_core::voice::avatar::motion;
+
+    struct Host<R: Runtime>(AppHandle<R>);
+
+    impl<R: Runtime> motion::Host for Host<R> {
+        fn avatar(&self) -> &Avatar {
+            self.0.state::<Avatar>().inner()
+        }
+
+        fn keep_spot(&self, at: AvatarPoint) {
+            keep_spot(&self.0, at);
+        }
+
+        fn turned(&self, corner: Corner) {
+            if let Err(error) = self.0.emit_to(LABEL, CORNER_EVENT, corner) {
+                log::debug!("turning the avatar: {error}");
+            }
+        }
+    }
+
+    let web = avatar.clone();
+    avatar.run_on_main_thread(move || {
+        let Ok(raw) = web.ns_window() else { return };
+        // SAFETY: Tauri owns this live window on the main thread.
+        let window = unsafe { &*raw.cast::<objc2_app_kit::NSWindow>() };
+        motion::install(window, Arc::new(Host(web.app_handle().clone())));
+    })
 }
 
 /// Lets the avatar show on every Space and over
@@ -1452,28 +1106,6 @@ fn screen_under_mouse<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Option<Ar
     }
 
     Ok(app.primary_monitor()?.map(|monitor| full(&monitor)))
-}
-
-/// The top of a screen live mode docks on, in AppKit's points: where its
-/// left edge is, how wide it is, the height of its top edge, and its notch.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DockScreen {
-    pub x: f64,
-    pub width: f64,
-    pub top: f64,
-    /// The notch's left edge from the screen's, and its size.
-    pub notch: Option<(f64, Notch)>,
-}
-
-/// The left edge of a docked window `width` wide on `screen`: centred on
-/// the notch, or on the screen without one, and never past either side.
-pub fn dock_left(screen: DockScreen, width: f64) -> f64 {
-    let centre = match screen.notch {
-        Some((left, notch)) => screen.x + left + notch.width / 2.0,
-        None => screen.x + screen.width / 2.0,
-    };
-    let most = (screen.x + screen.width - width).max(screen.x);
-    (centre - width / 2.0).clamp(screen.x, most).round()
 }
 
 /// Sizes the docked window to `size` and puts it at the top of the screen

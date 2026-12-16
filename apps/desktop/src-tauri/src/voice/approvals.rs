@@ -2,84 +2,18 @@
 //! quiet, and answered from the bar or the orb.
 
 use super::{
-    Voice,
+    Answered, Voice, Waiting,
     event::LiveEvent,
     news::{self, Teller},
 };
-use crate::{
-    bar,
-    thingy::{Asking, Decision, Field},
-};
+use crate::thingy::Asking;
 use anyhow::Context;
-use serde::Serialize;
 use std::sync::Arc;
 use thingy_live::{Input, Phase};
 use thingy_proto::{Notice, Say};
 
 /// What a toast says when an approval comes while live mode is on.
 const NEEDS_OK: &str = "Thingy needs your OK";
-
-/// An approval the user answered, and the run the answer resumed.
-pub struct Answered {
-    pub session: String,
-    pub query_id: String,
-    pub run: String,
-    pub decision: Decision,
-}
-
-/// An action waiting for the user's OK while live mode is on, and the chat
-/// it is in: the live reply's, or one from background work or another chat.
-#[derive(Debug, Clone, Serialize)]
-pub struct Waiting {
-    pub(super) session: String,
-    pub(super) approval: Asking,
-    /// Background work asked it: answered with `answer_work`, and no run
-    /// resumes.
-    pub(super) work: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("the notice does not contain a pending individual approval")]
-pub struct NotWaitingApproval;
-
-impl TryFrom<&Notice> for Waiting {
-    type Error = NotWaitingApproval;
-
-    /// The approval `notice` asks for, unless it asks none, is news that
-    /// one was resolved, or comes from a group.
-    fn try_from(notice: &Notice) -> Result<Self, Self::Error> {
-        let pending = notice.approval.as_ref().ok_or(NotWaitingApproval)?;
-
-        if notice.changed || notice.group {
-            return Err(NotWaitingApproval);
-        }
-
-        Ok(Self {
-            session: notice.session_id.clone(),
-            approval: Asking {
-                query_id: pending.query_id.clone(),
-                app: pending.approval.app.clone(),
-                action: pending.approval.action.clone(),
-                fields: pending
-                    .approval
-                    .fields
-                    .iter()
-                    .cloned()
-                    .map(Field::from)
-                    .collect(),
-            },
-            work: pending.run_id.is_empty(),
-        })
-    }
-}
-
-impl Waiting {
-    /// What live mode says when it asks.
-    fn spoken(&self) -> String {
-        let action = self.approval.action.trim().to_lowercase();
-        format!("I need your OK to {action} in {}.", self.approval.app)
-    }
-}
 
 impl Voice {
     /// The approvals waiting while live mode is on, oldest first.
@@ -100,7 +34,7 @@ impl Voice {
             return Some(notice);
         };
 
-        if bar::is_open(&self.app) {
+        if self.shell.bar_open() {
             return Some(notice);
         }
 

@@ -7,7 +7,7 @@ use super::{
     reader::{Ready, Voiced},
     session::Start,
 };
-use crate::{bar, thingy::state::NoticeVoice};
+use crate::thingy::state::NoticeVoice;
 use std::sync::Arc;
 use thingy_live::Input;
 use thingy_proto::{Notice, SpeakNotice, VoiceNote};
@@ -23,7 +23,7 @@ impl Voice {
             && notice.approval.is_none()
             && notice.app.is_none()
             && !(notice.title.trim().is_empty() && notice.body.trim().is_empty())
-            && !bar::is_open(&self.app)
+            && !self.shell.bar_open()
             && !self.is_live()
             && Presence::now().can_speak();
         if fits { choice } else { NoticeVoice::Off }
@@ -42,13 +42,13 @@ impl Voice {
             Ok(note) => note,
             Err(e) => {
                 log::warn!("speaking a notice: {e}");
-                crate::notices::notify::notice(&self.app, &notice);
+                self.shell.notify(&notice);
                 return;
             }
         };
 
-        if self.is_live() || bar::is_open(&self.app) {
-            crate::notices::notify::notice(&self.app, &notice);
+        if self.is_live() || self.shell.bar_open() {
+            self.shell.notify(&notice);
             return;
         }
 

@@ -1,14 +1,17 @@
 //! What the core tells the windows: one bus each shell listens to and turns
 //! into its own updates.
 
-use crate::state::LinkState;
+use crate::{
+    state::LinkState,
+    voice::{LiveEvent, NoticeCard},
+};
 use tokio::sync::broadcast;
 
 /// How many events a slow listener may fall behind before it misses some.
 const BACKLOG: usize = 256;
 
 /// Something the windows show changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
     /// The link to the server changed.
     LinkState(LinkState),
@@ -21,6 +24,10 @@ pub enum CoreEvent {
     AssistantFailed(String),
     /// A `thingy://login` link did not sign in, and why.
     LoginFailed(String),
+    /// Live mode changed, for the bar and the orb.
+    Live(Box<LiveEvent>),
+    /// The orb's card for a new notice came up, or went (None).
+    NoticeCard(Option<NoticeCard>),
 }
 
 /// The bus. Clones send on the same one.

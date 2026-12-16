@@ -5,19 +5,18 @@ use super::{
     Voice,
     asks::Asks,
     audio::{Audio, MicChunk, MicDenied, Mics, Played},
-    avatar, card,
+    card,
     event::LiveEvent,
     hotkey,
     news::Heard,
     reader::Reader,
     rows::{Progress, Row},
 };
-use crate::bar;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use tauri::{Manager, async_runtime::JoinHandle};
+use tauri::async_runtime::JoinHandle;
 use thingy_live::{Input, Instants, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
@@ -355,8 +354,8 @@ impl Voice {
         self.apply(id, effects);
         // Live mode shows in the avatar's pill, however it started: a bar
         // that is up goes, so it never shows live mode twice.
-        if bar::is_open(&self.app) {
-            bar::put_away(&self.app);
+        if self.shell.bar_open() {
+            self.shell.put_away_bar();
         }
 
         self.minimize();
@@ -364,11 +363,11 @@ impl Voice {
 
     fn watch_escape(self: &Arc<Self>) {
         let me = self.clone();
-        let watched = self.app.run_on_main_thread(move || {
+        let watched = self.shell.run_on_main(Box::new(move || {
             // Only in the bar: Escape in another app or window is not meant
             // for live mode.
             hotkey::watch_escape(move || {
-                let focused = bar::is_focused(&me.app);
+                let focused = me.shell.bar_focused();
 
                 if focused {
                     me.cancel();
@@ -376,7 +375,7 @@ impl Voice {
 
                 focused
             });
-        });
+        }));
 
         if let Err(e) = watched {
             log::warn!("watching Escape: {e}");
@@ -384,7 +383,7 @@ impl Voice {
     }
 
     fn unwatch_escape(&self) {
-        if let Err(e) = self.app.run_on_main_thread(hotkey::unwatch_escape) {
+        if let Err(e) = self.shell.run_on_main(Box::new(hotkey::unwatch_escape)) {
             log::warn!("no longer watching Escape: {e}");
         }
     }
@@ -402,7 +401,7 @@ impl Voice {
     /// While `on`, a linked Mac pushes its screen to the server as it
     /// changes, so live mode's turns see what each step did.
     fn watch_screen(&self, on: bool) {
-        if let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() {
+        if let Some(desktop) = self.shell.desktop() {
             desktop.set_live(on);
         }
     }
@@ -410,7 +409,7 @@ impl Voice {
     /// Tells live session `id` when the task on the Mac pauses for the user
     /// and goes on, so "go on" lets it go on rather than talking over it.
     fn follow_pause(self: &Arc<Self>, id: u64) {
-        let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() else {
+        let Some(desktop) = self.shell.desktop() else {
             return;
         };
         let mut held = desktop.held();
@@ -451,9 +450,9 @@ impl Voice {
         }
         // The bar stays on the chat when the user has it up. From the orb,
         // a draft waits in the chat's box for the next time it opens.
-        let reopen = bar::is_open(&self.app);
-        avatar::undock(&self.app);
-        avatar::rest(&self.app);
+        let reopen = self.shell.bar_open();
+        self.shell.undock_avatar();
+        self.shell.rest_avatar();
         let failure = session.failure.take();
 
         if !reopen {
@@ -475,12 +474,12 @@ impl Voice {
 
         for notice in asks.into_notices() {
             if shown.as_deref() != Some(notice.session_id.as_str()) {
-                crate::notices::notify::notice(&self.app, &notice);
+                self.shell.notify(&notice);
             }
         }
 
         if reopen {
-            bar::show(&self.app, None);
+            self.shell.show_bar(None);
         }
     }
 
@@ -488,7 +487,7 @@ impl Voice {
     /// orb is gone. A voice note that could not play shows as its banner.
     fn notify_left(&self, session: &Session, failure: Option<&str>, why: Leaving, kept: bool) {
         if let (Some(notice), Some(_)) = (session.notice.as_deref(), failure) {
-            return crate::notices::notify::notice(&self.app, notice);
+            return self.shell.notify(notice);
         }
 
         let said = match (failure, why) {
@@ -501,7 +500,7 @@ impl Voice {
         } else {
             said.to_owned()
         };
-        crate::notices::notify::text(&self.app, "Live mode", &body);
+        self.shell.notify_text("Live mode", &body);
     }
 
     /// The engine of session `id`, once it opened.

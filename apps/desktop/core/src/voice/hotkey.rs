@@ -14,14 +14,14 @@
 //! `on_two`, `on_three`, `on_single` and `on_held` decide.
 
 use super::avatar::{Clicked, Clicks};
-use std::time::{Duration, Instant};
 #[cfg(any(target_os = "macos", test))]
-use thingy_desktop_core::desktop::presses::own_modifier;
-pub use thingy_desktop_core::desktop::presses::posted_just_now;
+use crate::desktop::presses::own_modifier;
+pub use crate::desktop::presses::posted_just_now;
 #[cfg(test)]
-use thingy_desktop_core::desktop::presses::posting_press;
+use crate::desktop::presses::posting_press;
 #[cfg(target_os = "macos")]
-use thingy_desktop_core::desktop::presses::since_own_press;
+use crate::desktop::presses::since_own_press;
+use std::time::{Duration, Instant};
 
 /// Longest a tap may be held.
 pub const TAP: Duration = Duration::from_millis(220);
@@ -571,5 +571,5 @@ pub fn watch_escape(_: impl Fn() -> bool + 'static) {}
 pub fn unwatch_escape() {}
 
 #[cfg(test)]
-#[path = "../tests/voice_hotkey.rs"]
+#[path = "../tests/voice/hotkey.rs"]
 mod tests;

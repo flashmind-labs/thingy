@@ -16,7 +16,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
-use tauri::Manager;
 use thingy_live::{Filler, Fillers, Input, Phase, Reading};
 use thingy_proto::{Filler as FillerLine, Say};
 use tokio::{
@@ -558,7 +557,7 @@ impl Voice {
     }
 
     pub(super) fn line_path(&self) -> anyhow::Result<PathBuf> {
-        let dir = self.app.path().app_cache_dir()?;
+        let dir = self.shell.cache_dir()?;
         std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
         let n = self.files.fetch_add(1, Ordering::Relaxed);
         Ok(dir.join(format!("live-{n}.mp3")))

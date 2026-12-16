@@ -1,8 +1,9 @@
-//! AppKit delivers the whole gesture in screen points. Convert to the
-//! saved physical coordinates only when updating the avatar's placement.
+//! Dragging and throwing the avatar on the Mac. AppKit delivers the whole
+//! gesture in screen points. Convert to the saved physical coordinates only
+//! when updating the avatar's placement.
 use super::{
-    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, CORNER_EVENT, Corner, Edge, LABEL, MARGIN, Side,
-    corner_at, keep_spot, reduce_motion,
+    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, Corner, Edge, MARGIN, Side, corner_at,
+    reduce_motion,
 };
 use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound, run_on_main};
@@ -12,43 +13,48 @@ use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSScreen, NSWindow};
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::NSPoint;
 use std::time::Duration;
-use std::{cell::RefCell, collections::VecDeque, ptr::NonNull, time::Instant};
-use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
+use std::{cell::RefCell, collections::VecDeque, ptr::NonNull, sync::Arc, time::Instant};
 
 const HALF: f64 = CELL / 2.0;
 const FRICTION: f64 = 3.2;
 type Point = AvatarPoint;
 
-pub(super) fn install<R: Runtime>(avatar: &WebviewWindow<R>) -> tauri::Result<()> {
-    let web = avatar.clone();
-    avatar.run_on_main_thread(move || {
-        let Ok(raw) = web.ns_window() else { return };
-        // SAFETY: Tauri owns this live window on the main thread.
-        let number = unsafe { &*raw.cast::<NSWindow>() }.windowNumber();
-        let app = web.app_handle().clone();
-        let drag = RefCell::new(None);
-        let handler = RcBlock::new(move |ptr: NonNull<NSEvent>| {
-            // SAFETY: AppKit keeps the event alive throughout the local callback.
-            let event = unsafe { ptr.as_ref() };
+/// What the shell does for the avatar's motion: holds where it is, keeps
+/// the spot it settles on, and tells its page when the robot's corner turns.
+pub trait Host: Send + Sync + 'static {
+    fn avatar(&self) -> &Avatar;
+    /// Writes `at` down as the robot's spot.
+    fn keep_spot(&self, at: AvatarPoint);
+    /// The robot moved to another corner of its window.
+    fn turned(&self, corner: Corner);
+}
 
-            if event.windowNumber() == number
-                && let Some(mtm) = MainThreadMarker::new()
-                && let Some(window) = event.window(mtm)
-                && let Ok(mut current) = drag.try_borrow_mut()
-            {
-                track(&app, &window, event, mtm, &mut current);
-            }
+/// Tracks drags and throws of the avatar's `window` natively, on the main
+/// thread.
+pub fn install(window: &NSWindow, host: Arc<dyn Host>) {
+    let number = window.windowNumber();
+    let monitor_host = host.clone();
+    let drag = RefCell::new(None);
+    let handler = RcBlock::new(move |ptr: NonNull<NSEvent>| {
+        // SAFETY: AppKit keeps the event alive throughout the local callback.
+        let event = unsafe { ptr.as_ref() };
 
-            ptr.as_ptr()
-        });
-        let mask =
-            NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
-        // SAFETY: AppKit copies the block and calls it on the main thread.
-        // The avatar is built once and hidden between uses.
-        let monitor =
-            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) };
-        web.state::<Avatar>().place().native = monitor.is_some();
-    })
+        if event.windowNumber() == number
+            && let Some(mtm) = MainThreadMarker::new()
+            && let Some(window) = event.window(mtm)
+            && let Ok(mut current) = drag.try_borrow_mut()
+        {
+            track(&monitor_host, &window, event, mtm, &mut current);
+        }
+
+        ptr.as_ptr()
+    });
+    let mask =
+        NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+    // SAFETY: AppKit copies the block and calls it on the main thread.
+    // The avatar is built once and hidden between uses.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) };
+    host.avatar().place().native = monitor.is_some();
 }
 
 struct Drag {
@@ -59,14 +65,14 @@ struct Drag {
     moved: bool,
 }
 
-fn track<R: Runtime>(
-    app: &AppHandle<R>,
+fn track(
+    host: &Arc<dyn Host>,
     window: &NSWindow,
     event: &NSEvent,
     mtm: MainThreadMarker,
     current: &mut Option<Drag>,
 ) {
-    let state = app.state::<Avatar>();
+    let state = host.avatar();
     let location = window.convertPointToScreen(event.locationInWindow());
     let time = event.timestamp();
 
@@ -98,7 +104,7 @@ fn track<R: Runtime>(
         drop(place);
 
         if caught && let Some(at) = spot {
-            keep_spot(app, at);
+            host.keep_spot(at);
         }
 
         let Some(desktop) = Desktop::read(mtm) else {
@@ -142,14 +148,14 @@ fn track<R: Runtime>(
     drag.samples.retain(|(t, _)| time - t <= 0.072);
     drag.samples.push_back((time, pointer));
     let at = drag.desktop.limit(pointer);
-    if !drag.desktop.place(app, window, at) {
+    if !drag.desktop.place(host.as_ref(), window, at) {
         *current = None;
         return;
     }
 
     if up && let Some(drag) = current.take() {
         let velocity = velocity(&drag.samples);
-        coast(app.clone(), window, drag.desktop, at, velocity);
+        coast(host.clone(), window, drag.desktop, at, velocity);
     }
 }
 
@@ -255,14 +261,13 @@ impl Desktop {
         }
     }
 
-    fn place<R: Runtime>(&self, app: &AppHandle<R>, window: &NSWindow, at: Point) -> bool {
+    fn place(&self, host: &dyn Host, window: &NSWindow, at: Point) -> bool {
         let (area, scale) = self.nearest(at);
         let corner = corner_at(at, area);
         let size = window.frame().size;
         let offset = anchor(corner, size.width, size.height);
         let origin = NSPoint::new(at.x - offset.x, self.top - at.y - offset.y);
-        let state = app.state::<Avatar>();
-        let mut place = state.place();
+        let mut place = host.avatar().place();
         if place.held() {
             return false;
         }
@@ -276,8 +281,8 @@ impl Desktop {
         drop(place);
 
         window.setFrameOrigin(origin);
-        if turned && let Err(error) = app.emit_to(LABEL, CORNER_EVENT, corner) {
-            log::debug!("turning the avatar: {error}");
+        if turned {
+            host.turned(corner);
         }
         true
     }
@@ -349,18 +354,17 @@ impl Flight {
     }
 }
 
-fn coast<R: Runtime>(app: AppHandle<R>, window: &NSWindow, desktop: Desktop, at: Point, v: Point) {
-    let state = app.state::<Avatar>();
+fn coast(host: Arc<dyn Host>, window: &NSWindow, desktop: Desktop, at: Point, v: Point) {
     if reduce_motion() {
-        let spot = state.place().spot;
+        let spot = host.avatar().place().spot;
         if let Some(p) = spot {
-            keep_spot(&app, p);
+            host.keep_spot(p);
         }
         return;
     }
 
     let id = {
-        let mut place = state.place();
+        let mut place = host.avatar().place();
         place.thrown = true;
         place.motion_id
     };
@@ -382,7 +386,7 @@ fn coast<R: Runtime>(app: AppHandle<R>, window: &NSWindow, desktop: Desktop, at:
         loop {
             std::thread::sleep(interval.saturating_sub(previous.elapsed()));
             let finished = run_on_main(|mtm| {
-                let state = app.state::<Avatar>();
+                let state = host.avatar();
                 if state.place().motion_id != id {
                     return true;
                 }
@@ -391,7 +395,7 @@ fn coast<R: Runtime>(app: AppHandle<R>, window: &NSWindow, desktop: Desktop, at:
                 let dt = now.duration_since(previous).min(Duration::from_millis(20));
                 previous = now;
                 let done = reduce_motion() || flight.step(&desktop, dt.as_secs_f64());
-                if desktop.place(&app, window.get(mtm), flight.at) && !done {
+                if desktop.place(host.as_ref(), window.get(mtm), flight.at) && !done {
                     return false;
                 }
 
@@ -400,7 +404,7 @@ fn coast<R: Runtime>(app: AppHandle<R>, window: &NSWindow, desktop: Desktop, at:
                 let spot = place.spot;
                 drop(place);
                 if let Some(p) = spot {
-                    keep_spot(&app, p);
+                    host.keep_spot(p);
                 }
                 true
             });
@@ -412,5 +416,5 @@ fn coast<R: Runtime>(app: AppHandle<R>, window: &NSWindow, desktop: Desktop, at:
 }
 
 #[cfg(test)]
-#[path = "../../tests/avatar_motion.rs"]
+#[path = "../../tests/voice/motion.rs"]
 mod tests;

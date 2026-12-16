@@ -87,8 +87,8 @@ pub fn fit_avatar(
 
 /// What the avatar's page needs when it loads.
 #[tauri::command]
-pub fn avatar_state(voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
-    voice.avatar_state(screen.goal())
+pub fn avatar_state(app: AppHandle, voice: Live<'_>, screen: Screen<'_>) -> AvatarState {
+    avatar::state(&app, screen.goal(), voice.live_view())
 }
 
 /// A press on the avatar let go: when it was a click, not a drag, a throw

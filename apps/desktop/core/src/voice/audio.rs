@@ -3,10 +3,10 @@
 //! one `AVAudioEngine`, which echo cancellation needs, on a thread of its
 //! own since the engine stays where it was made.
 
+pub use crate::state::DeviceUid;
 #[cfg(not(target_os = "macos"))]
 use std::path::Path;
 use std::{collections::BTreeSet, time::Duration};
-pub use thingy_desktop_core::state::DeviceUid;
 #[cfg(not(target_os = "macos"))]
 use tokio::sync::{mpsc::Sender, oneshot::Receiver};
 
@@ -894,5 +894,5 @@ pub fn mic_allowed() -> bool {
 pub fn allow_mic() {}
 
 #[cfg(test)]
-#[path = "../tests/voice_audio.rs"]
+#[path = "../tests/voice/audio.rs"]
 mod tests;

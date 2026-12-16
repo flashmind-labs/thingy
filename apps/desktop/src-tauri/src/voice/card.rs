@@ -4,14 +4,12 @@
 //! the card or two taps of Option open its chat in the bar. Left alone for
 //! `CARD_FOR` it goes, and the notice shows as its banner instead.
 
-use super::Voice;
-use crate::{bar, voice::avatar};
-use serde::Serialize;
+use super::{NoticeCard, Voice};
 use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
-use tauri::Emitter;
+use thingy_desktop_core::events::CoreEvent;
 use thingy_proto::Notice;
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -19,8 +17,6 @@ use uuid::Uuid;
 /// How long the card stays untouched, counted again when the pointer
 /// leaves it.
 const CARD_FOR: Duration = Duration::from_secs(20);
-/// The most of the notice's text the card is sent; it shows two lines.
-const SNIPPET: usize = 200;
 
 /// A notice the card offers.
 pub(super) struct Pending {
@@ -29,30 +25,6 @@ pub(super) struct Pending {
     /// When it goes, unless the pointer is on it.
     until: Instant,
     held: bool,
-}
-
-/// What the orb's card shows, as the `notice-card` event.
-#[derive(Debug, Clone, Serialize)]
-pub struct NoticeCard {
-    id: u64,
-    title: String,
-    snippet: String,
-}
-
-impl NoticeCard {
-    fn of(id: u64, notice: &Notice) -> Self {
-        let title = notice.title.trim();
-        let body = notice.body.split_whitespace().collect::<Vec<_>>().join(" ");
-        let snippet = match body.char_indices().nth(SNIPPET) {
-            Some((end, _)) => format!("{}…", body[..end].trim_end()),
-            None => body,
-        };
-        Self {
-            id,
-            title: if title.is_empty() { "Thingy" } else { title }.to_owned(),
-            snippet,
-        }
-    }
 }
 
 impl Voice {
@@ -69,10 +41,10 @@ impl Voice {
         });
 
         if let Some(before) = before {
-            crate::notices::notify::notice(&self.app, &before.notice);
+            self.shell.notify(&before.notice);
         }
 
-        if let Err(e) = avatar::show(&self.app) {
+        if let Err(e) = self.shell.show_avatar() {
             log::warn!("showing the avatar for a notice: {e}");
         }
 
@@ -98,7 +70,7 @@ impl Voice {
             me.clone().speak_notice(card.notice).await;
             // It did not start, and its banner shows instead.
             if !me.is_live() {
-                avatar::rest(&me.app);
+                me.shell.rest_avatar();
             }
         });
     }
@@ -143,10 +115,10 @@ impl Voice {
     /// banner, unless the bar already shows its chat.
     pub(super) fn card_gone(&self, card: Pending) {
         self.emit_card(None);
-        let shown = bar::is_open(&self.app)
+        let shown = self.shell.bar_open()
             && self.thingy.session().as_deref() == Some(card.notice.session_id.as_str());
         if !shown {
-            crate::notices::notify::notice(&self.app, &card.notice);
+            self.shell.notify(&card.notice);
         }
     }
 
@@ -204,22 +176,16 @@ impl Voice {
                 .set_session(Some(card.notice.session_id.clone()));
         }
 
-        bar::show(&self.app, Some("open"));
+        self.shell.show_bar(Some("open"));
     }
 
     fn rest_avatar_unless_live(&self) {
         if !self.is_live() {
-            avatar::rest(&self.app);
+            self.shell.rest_avatar();
         }
     }
 
     fn emit_card(&self, card: Option<NoticeCard>) {
-        if let Err(e) = self.app.emit_to(avatar::LABEL, "notice-card", &card) {
-            log::debug!("telling the avatar about a notice: {e}");
-        }
+        self.events.send(CoreEvent::NoticeCard(card));
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice_card.rs"]
-mod tests;

@@ -399,7 +399,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     // Subscribed before anything can send, so the windows miss nothing.
     let events = Events::new();
     tauri::async_runtime::spawn(events::bridge(handle.clone(), events.subscribe()));
-    app.manage(events);
+    app.manage(events.clone());
     let (thingy, notices) = Thingy::start(identity, thingy::SERVER_ENABLED, file, chats);
     app.manage(thingy.clone());
     bar::zoom::apply_saved(&handle, &thingy);
@@ -410,7 +410,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::OnScreen::default());
     app.manage(center::window::FrameSave::default());
     app.manage(center::Pending::default());
-    let voice = Voice::new(handle.clone(), thingy.clone());
+    let voice = Voice::new(events.clone(), Arc::new(handle.clone()), thingy.clone());
     app.manage(voice.clone());
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());

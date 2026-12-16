@@ -3,42 +3,40 @@
 //! effects, with sound from `audio` and words from the server.
 
 mod approvals;
-mod asks;
-pub(crate) mod audio;
 pub(crate) mod avatar;
 mod card;
 mod control;
 mod early;
-mod event;
-pub(crate) mod hotkey;
 mod instant;
 mod keys;
 pub(crate) mod news;
 mod note;
-pub(crate) mod presence;
 mod reader;
 mod reply;
 pub(crate) mod rows;
 mod session;
+mod shell;
 pub(crate) mod steps;
 mod talk;
 mod transcribe;
 
-use crate::{bar, thingy::Thingy};
+use crate::thingy::Thingy;
 use event::LiveEvent;
 use session::State;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
-use tauri::{AppHandle, Emitter};
+use thingy_desktop_core::events::{CoreEvent, Events};
+pub(crate) use thingy_desktop_core::voice::{asks, audio, event, hotkey, presence};
 
 /// Whether live mode, push to talk and the orb exist. Off, Option never
 /// starts live mode and the orb window never opens.
 pub(crate) const LIVE_ENABLED: bool = true;
 
-pub use approvals::{Answered, Waiting};
-pub use card::NoticeCard;
+pub use shell::Shell;
+pub use thingy_desktop_core::voice::{Answered, NoticeCard, Waiting};
 
 pub struct Voice {
-    app: AppHandle,
+    events: Events,
+    shell: Arc<dyn Shell>,
     thingy: Arc<Thingy>,
     state: Mutex<State>,
     /// Counts live sessions.
@@ -48,9 +46,10 @@ pub struct Voice {
 }
 
 impl Voice {
-    pub fn new(app: AppHandle, thingy: Arc<Thingy>) -> Arc<Self> {
+    pub fn new(events: Events, shell: Arc<dyn Shell>, thingy: Arc<Thingy>) -> Arc<Self> {
         Arc::new(Self {
-            app,
+            events,
+            shell,
             thingy,
             state: Mutex::new(State::default()),
             lives: AtomicU64::new(0),
@@ -64,11 +63,7 @@ impl Voice {
 
     /// Tells the bar and the orb about live mode.
     fn emit(&self, event: LiveEvent) {
-        for label in [bar::LABEL, avatar::LABEL] {
-            if let Err(e) = self.app.emit_to(label, "live", &event) {
-                log::debug!("telling the {label} about live mode: {e}");
-            }
-        }
+        self.events.send(CoreEvent::Live(Box::new(event)));
     }
 
     fn toast(&self, text: &str) {

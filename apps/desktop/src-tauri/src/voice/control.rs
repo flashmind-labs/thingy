@@ -4,12 +4,11 @@
 use super::{
     LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
 };
-use crate::bar;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tauri::{Manager, async_runtime::JoinHandle};
+use tauri::async_runtime::JoinHandle;
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
 use thingy_proto::CancelRun;
 use tokio::{
@@ -93,8 +92,8 @@ impl Voice {
     /// up; a voice note only plays, by the avatar at its spot.
     pub(super) fn put_avatar(&self, note: bool) {
         let shown = match avatar::live_place(note) {
-            avatar::LivePlace::Dock => avatar::dock(&self.app),
-            avatar::LivePlace::Spot => avatar::show(&self.app),
+            avatar::LivePlace::Dock => self.shell.dock_avatar(),
+            avatar::LivePlace::Spot => self.shell.show_avatar(),
         };
 
         if let Err(e) = shown {
@@ -112,16 +111,15 @@ impl Voice {
             hotkey::Click::StartLive => self.start(Start::Live, None),
             hotkey::Click::Tap => self.input_now(Input::Tap),
             hotkey::Click::EndNote => self.leave_live(),
-            hotkey::Click::OpenBar => bar::show_for_avatar(&self.app),
-            hotkey::Click::CloseBar => bar::dismiss(&self.app),
+            hotkey::Click::OpenBar => self.shell.show_bar_for_avatar(),
+            hotkey::Click::CloseBar => self.shell.dismiss_bar(),
             hotkey::Click::Ignore => {}
         }
     }
 
-    /// What the avatar's page needs when it loads, with live mode's view
-    /// now.
-    pub fn avatar_state(&self, goal: Option<String>) -> avatar::AvatarState {
-        avatar::state(&self.app, goal, self.view(None))
+    /// Live mode's view now, for a page that loads after it started.
+    pub fn live_view(&self) -> Option<LiveEvent> {
+        self.view(None)
     }
 
     /// Whether the avatar is needed whatever its setting says: live mode
@@ -203,7 +201,7 @@ impl Voice {
 
     /// The task on the Mac paused for the user goes on.
     fn go_on(&self) {
-        if let Some(desktop) = self.app.try_state::<Arc<crate::desktop::Desktop>>() {
+        if let Some(desktop) = self.shell.desktop() {
             desktop.go_on();
         }
     }
@@ -252,7 +250,7 @@ impl Voice {
 
     /// The chat open in the bar, when the user has it up.
     pub(super) fn open_chat(&self) -> Option<Uuid> {
-        if !bar::is_open(&self.app) {
+        if !self.shell.bar_open() {
             return None;
         }
 

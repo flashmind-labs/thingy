@@ -20,10 +20,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use tauri::ipc::Channel;
+pub use thingy_desktop_core::approvals::{Asking, Decision, Field};
 use thingy_proto::{
-    ActiveRun, AnswerApproval, ApprovalDecision, ApprovalField, Chart, Chat, DeleteTurnsFrom,
-    DeviceAnswer, DeviceQuery, DeviceResult, Event, GetEvents, GetSession, HistoryEntry,
-    MAX_UPLOAD, Platform, RunEvent, Upload, WebSource, client::Replies,
+    ActiveRun, AnswerApproval, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
+    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, RunEvent,
+    Upload, WebSource, client::Replies,
 };
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -210,61 +211,6 @@ pub enum Failure {
     Told(String),
     /// The request or its stream broke; the message is for the log.
     Lost(String),
-}
-
-/// The user's answer to an approval card.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Decision {
-    Allow,
-    Always,
-    Deny,
-    /// Allow, and the same action for the rest of the chat.
-    Session,
-}
-
-impl Decision {
-    /// Whether it also allows the action for the rest of the chat.
-    pub fn for_session(self) -> bool {
-        matches!(self, Self::Session)
-    }
-}
-
-impl From<Decision> for ApprovalDecision {
-    fn from(d: Decision) -> Self {
-        match d {
-            Decision::Allow | Decision::Session => Self::Allow {},
-            Decision::Always => Self::Always {},
-            Decision::Deny => Self::Deny {},
-        }
-    }
-}
-
-/// An action waiting for the user's OK, as the orb shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Asking {
-    pub query_id: String,
-    pub app: String,
-    pub action: String,
-    pub fields: Vec<Field>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Field {
-    pub label: String,
-    pub value: String,
-    /// Which of the action's items this field describes, from 1; `None` for the card.
-    pub item: Option<u32>,
-}
-
-impl From<ApprovalField> for Field {
-    fn from(f: ApprovalField) -> Self {
-        Self {
-            label: f.label,
-            value: f.value,
-            item: f.item,
-        }
-    }
 }
 
 /// The files as `Chat` takes them, or an error past `MAX_UPLOAD` in all.

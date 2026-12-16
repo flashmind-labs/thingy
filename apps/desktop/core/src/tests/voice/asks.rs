@@ -1,5 +1,5 @@
 use super::*;
-use crate::thingy::Asking;
+use crate::approvals::Asking;
 
 fn waiting(session: &str, query_id: &str, work: bool) -> Waiting {
     Waiting {

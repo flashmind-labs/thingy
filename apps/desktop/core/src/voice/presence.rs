@@ -87,7 +87,7 @@ mod mac {
     }
 
     /// The default input device: its UID and whether it is Bluetooth.
-    pub(in crate::voice) fn default_input() -> InputDevice {
+    pub fn default_input() -> InputDevice {
         let Some(device) = default_input_id() else {
             return InputDevice::default();
         };
@@ -168,7 +168,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use mac::default_input;
+pub use mac::default_input;
 
 #[cfg(not(target_os = "macos"))]
 impl Presence {
@@ -182,5 +182,5 @@ impl Presence {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_presence.rs"]
+#[path = "../tests/voice/presence.rs"]
 mod tests;

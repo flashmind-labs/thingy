@@ -13,12 +13,12 @@ struct Ask {
 }
 
 #[derive(Default)]
-pub(super) struct Asks(Vec<Ask>);
+pub struct Asks(Vec<Ask>);
 
 impl Asks {
     /// Adds `waiting`, or gives the one already there its notice. True when
     /// it is new, so the orb should hear of it.
-    pub(super) fn add(&mut self, waiting: Waiting, notice: Option<Notice>) -> bool {
+    pub fn add(&mut self, waiting: Waiting, notice: Option<Notice>) -> bool {
         match self.find(&waiting.approval.query_id) {
             Some(at) => {
                 let ask = &mut self.0[at];
@@ -35,14 +35,14 @@ impl Asks {
     }
 
     /// Takes approval `query_id` away, answered or no longer waiting.
-    pub(super) fn remove(&mut self, query_id: &str) -> Option<Waiting> {
+    pub fn remove(&mut self, query_id: &str) -> Option<Waiting> {
         let at = self.find(query_id)?;
         Some(self.0.remove(at).waiting)
     }
 
     /// Takes away the approvals the turns of chat `session` wait on: a new
     /// message there leaves them unanswered. Background work still waits.
-    pub(super) fn drop_turns_of(&mut self, session: &str) -> Vec<String> {
+    pub fn drop_turns_of(&mut self, session: &str) -> Vec<String> {
         let (dropped, kept) = std::mem::take(&mut self.0)
             .into_iter()
             .partition(|a| !a.waiting.work && a.waiting.session == session);
@@ -54,12 +54,12 @@ impl Asks {
     }
 
     /// Every approval waiting, oldest first.
-    pub(super) fn all(&self) -> Vec<Waiting> {
+    pub fn all(&self) -> Vec<Waiting> {
         self.0.iter().map(|a| a.waiting.clone()).collect()
     }
 
     /// The notices of the approvals still waiting, for when live mode ends.
-    pub(super) fn into_notices(self) -> Vec<Notice> {
+    pub fn into_notices(self) -> Vec<Notice> {
         self.0.into_iter().filter_map(|a| a.notice).collect()
     }
 
@@ -71,5 +71,5 @@ impl Asks {
 }
 
 #[cfg(test)]
-#[path = "../tests/voice_asks.rs"]
+#[path = "../tests/voice/asks.rs"]
 mod tests;
