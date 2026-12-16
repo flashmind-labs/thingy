@@ -6,13 +6,15 @@ use crate::{
         FILE_CONCURRENCY, FILE_QUESTION, FILING, MAX_FILED, file_question_for, languages, profile,
     },
     memory::starters::background_paused,
-    protocol::Memory,
+    protocol::{LanguageChoice, Memory, SpeakingLanguages},
     store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillOwner, SkillPatch, SkillRow},
+    voice::stt::{Languages, SPEAKING_CHOICES},
 };
 use anyhow::Result;
 use futures::{StreamExt, stream};
 use std::fmt::Write;
 use uuid::Uuid;
+use whatlang::Lang;
 
 impl User {
     /// Stores a new memory, filed by Jev unless it has a category, and returns its id.
@@ -134,10 +136,88 @@ impl User {
         Ok(profile(&self.memory_rows().await?, self.today().await))
     }
 
-    /// The memory saying which languages the user speaks, if there is one.
+    /// What to tell the model about the languages the user speaks: the ones
+    /// they picked in Settings, else the memory saying so, if there is one.
     pub async fn spoken_languages(&self) -> Result<Option<String>> {
+        let picked = self.picked_languages().await?;
+
+        if !picked.is_empty() {
+            return Ok(Some(only_speaks(&picked)));
+        }
+
+        self.remembered_languages().await
+    }
+
+    /// The memory saying which languages the user speaks, if there is one.
+    pub async fn remembered_languages(&self) -> Result<Option<String>> {
         let rows = self.memory_rows().await?;
         Ok(languages(&rows, self.today().await).map(str::to_owned))
+    }
+
+    /// The languages transcription listens for: the ones the user picked,
+    /// else those their memory names.
+    pub async fn heard_languages(&self) -> Result<Languages> {
+        let picked = self.picked_languages().await?;
+
+        if !picked.is_empty() {
+            return Ok(picked);
+        }
+
+        let remembered = self.remembered_languages().await?;
+        Ok(remembered
+            .as_deref()
+            .map(Languages::named_in)
+            .unwrap_or_default())
+    }
+
+    /// The languages the user picked in Settings; empty for automatic.
+    pub async fn picked_languages(&self) -> Result<Languages> {
+        let codes = self.store.speaking_languages(&self.key).await?;
+
+        // Codes were checked when saved; one no longer offered goes back to automatic.
+        Ok(
+            Languages::try_from(codes.as_slice()).unwrap_or_else(|error| {
+                log::warn!("ignoring the user's languages: {error}; user={self}");
+                Languages::default()
+            }),
+        )
+    }
+
+    /// The languages setting as Settings shows it.
+    pub async fn speaking_languages(&self) -> Result<SpeakingLanguages> {
+        let named = |langs: &[Lang]| -> Vec<LanguageChoice> {
+            langs
+                .iter()
+                .map(|lang| LanguageChoice {
+                    code: lang.code().to_owned(),
+                    name: lang.eng_name().to_owned(),
+                })
+                .collect()
+        };
+        let picked = self.picked_languages().await?;
+        let remembered = self.remembered_languages().await?;
+        let automatic = remembered
+            .as_deref()
+            .map(Languages::named_in)
+            .unwrap_or_default();
+
+        Ok(SpeakingLanguages {
+            languages: picked
+                .all()
+                .iter()
+                .map(|lang| lang.code().to_owned())
+                .collect(),
+            automatic: named(automatic.all()),
+            choices: named(SPEAKING_CHOICES),
+        })
+    }
+
+    /// The user speaks only `languages` from now on; none goes back to automatic.
+    pub async fn set_speaking_languages(&self, languages: &Languages) -> Result<()> {
+        let codes: Vec<&str> = languages.all().iter().map(|lang| lang.code()).collect();
+        self.store.set_speaking_languages(&self.key, &codes).await?;
+        log::info!("the user picked their languages; user={self} languages={languages}");
+        Ok(())
     }
 
     /// Deletes a memory; `false` when the user has no memory with `id`.
@@ -178,4 +258,16 @@ impl User {
     pub async fn list_memories(&self) -> Result<Vec<Memory>> {
         self.store.list_memories(&self.key).await
     }
+}
+
+/// What the model reads when the user picked their languages, such as
+/// "Speaks only English and Spanish (their setting).".
+fn only_speaks(languages: &Languages) -> String {
+    let names: Vec<&str> = languages.all().iter().map(|lang| lang.eng_name()).collect();
+    let names = match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    format!("Speaks only {names} (their setting).")
 }

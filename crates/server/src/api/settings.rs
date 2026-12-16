@@ -4,7 +4,7 @@ use super::Reply;
 use crate::app::TurnKind;
 use crate::{
     api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::feeds,
-    apps::permissions, memory::profile, protocol::*, store::Feed,
+    apps::permissions, memory::profile, protocol::*, store::Feed, voice::stt::Languages,
 };
 
 pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>> {
@@ -77,6 +77,25 @@ pub(super) async fn set_owner_model(
     cx.app
         .set_owner_model(&cx.user, kind, model.as_deref())
         .await
+}
+
+/// The languages the caller speaks to Thingy.
+pub(super) async fn get_speaking_languages(
+    cx: Cx,
+    _: GetSpeakingLanguages,
+) -> Reply<SpeakingLanguages> {
+    Ok(cx.user.speaking_languages().await?)
+}
+
+/// The caller speaks only the languages picked, or none for automatic.
+pub(super) async fn set_speaking_languages(
+    cx: Cx,
+    SetSpeakingLanguages { languages }: SetSpeakingLanguages,
+) -> Reply<SpeakingLanguages> {
+    let languages = Languages::try_from(languages.as_slice())
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    cx.user.set_speaking_languages(&languages).await?;
+    Ok(cx.user.speaking_languages().await?)
 }
 
 /// Accepted and ignored: the server picks the model.

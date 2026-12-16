@@ -73,11 +73,8 @@ async fn open(
         )));
     }
 
-    let languages = match cx.user.spoken_languages().await {
-        Ok(memory) => memory
-            .as_deref()
-            .map(Languages::named_in)
-            .unwrap_or_default(),
+    let languages = match cx.user.heard_languages().await {
+        Ok(languages) => languages,
         Err(error) => {
             log::warn!("unable to read the user's languages: {error}");
             Languages::default()

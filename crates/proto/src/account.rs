@@ -128,6 +128,26 @@ ffi_structs! {
         pub first_token_ms: Option<u32>,
     }
 
+    /// The languages the caller speaks to Thingy, which voice transcription
+    /// listens for and replies follow.
+    pub struct SpeakingLanguages {
+        /// The ISO 639-3 codes the caller picked, such as `eng`, first one
+        /// first. Empty for automatic: what Thingy remembers about them.
+        pub languages: Vec<String>,
+        /// The languages automatic hears now, from the caller's memories.
+        pub automatic: Vec<LanguageChoice>,
+        /// The languages the caller may pick, in the order to show them.
+        pub choices: Vec<LanguageChoice>,
+    }
+
+    /// A language, as Settings names it.
+    pub struct LanguageChoice {
+        /// The ISO 639-3 code, such as `eng`.
+        pub code: String,
+        /// Its English name, such as `English`.
+        pub name: String,
+    }
+
     /// How a one-token test of a model went.
     pub struct ModelTest {
         pub ok: bool,

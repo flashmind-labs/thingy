@@ -1,4 +1,4 @@
-//! The phone's last position, and the user's timezone.
+//! The phone's last position, the user's timezone and the languages they speak.
 
 use super::Store;
 use crate::account::user::UserKey;
@@ -87,6 +87,31 @@ impl Store {
             .await?
             .flatten();
         Ok(timezone.unwrap_or_else(|| "UTC".into()))
+    }
+
+    /// The language codes the user picked to speak to Thingy, first one
+    /// first; empty for automatic or an unknown user.
+    pub(crate) async fn speaking_languages(&self, user: &UserKey) -> Result<Vec<String>> {
+        let codes: Option<Vec<String>> =
+            sqlx::query_scalar("SELECT speaking_languages FROM users WHERE id=$1")
+                .bind(user.as_ref())
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(codes.unwrap_or_default())
+    }
+
+    /// Saves the language codes the user speaks to Thingy; empty for automatic.
+    pub(crate) async fn set_speaking_languages(
+        &self,
+        user: &UserKey,
+        codes: &[&str],
+    ) -> Result<()> {
+        sqlx::query("UPDATE users SET speaking_languages=$2 WHERE id=$1")
+            .bind(user.as_ref())
+            .bind(codes)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 }
 

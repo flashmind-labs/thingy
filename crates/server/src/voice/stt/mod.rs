@@ -41,10 +41,68 @@ pub enum SttError {
     Provider,
 }
 
-/// The languages the user speaks, in the order their memory names them.
-/// Empty when it does not say, which leaves the provider to tell.
+/// The languages the user speaks, in the order they picked them or their
+/// memory names them. Empty when neither says, which leaves the provider to tell.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Languages(Vec<Lang>);
+
+/// The languages a user may pick to speak to Thingy, in the order Settings
+/// shows them.
+pub const SPEAKING_CHOICES: &[Lang] = &[
+    Lang::Eng,
+    Lang::Spa,
+    Lang::Cat,
+    Lang::Nld,
+    Lang::Fra,
+    Lang::Deu,
+    Lang::Ita,
+    Lang::Por,
+    Lang::Pol,
+    Lang::Swe,
+    Lang::Dan,
+    Lang::Fin,
+    Lang::Ces,
+    Lang::Ron,
+    Lang::Hun,
+    Lang::Ell,
+    Lang::Tur,
+    Lang::Rus,
+    Lang::Ukr,
+    Lang::Ara,
+    Lang::Heb,
+    Lang::Hin,
+    Lang::Jpn,
+    Lang::Kor,
+    Lang::Cmn,
+];
+
+/// A language code that is not among `SPEAKING_CHOICES`.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("{0} is not a language Thingy can listen for")]
+pub struct UnknownLanguage(pub String);
+
+/// Picked codes, such as `eng`, each one of `SPEAKING_CHOICES`; a code
+/// picked twice counts once.
+impl<S: AsRef<str>> TryFrom<&[S]> for Languages {
+    type Error = UnknownLanguage;
+
+    fn try_from(codes: &[S]) -> Result<Self, Self::Error> {
+        let mut picked = Vec::with_capacity(codes.len());
+
+        for code in codes {
+            let code = code.as_ref();
+            let lang = Lang::from_code(code)
+                .filter(|lang| SPEAKING_CHOICES.contains(lang))
+                .ok_or_else(|| UnknownLanguage(code.to_owned()))?;
+
+            if !picked.contains(&lang) {
+                picked.push(lang);
+            }
+        }
+
+        Ok(Self(picked))
+    }
+}
 
 /// Their codes, first one first, such as `spa,eng`.
 impl std::fmt::Display for Languages {
@@ -74,6 +132,11 @@ impl Languages {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Every language, first one first.
+    pub fn all(&self) -> &[Lang] {
+        &self.0
     }
 
     /// The language named first.

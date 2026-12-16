@@ -337,6 +337,16 @@ fn the_users_languages_go_in_the_query() {
     assert!(!unknown.as_str().contains("language"));
 }
 
+#[test]
+fn one_picked_language_is_the_only_one_asked_for() {
+    let base = Url::parse("wss://example.test").expect("a valid URL");
+    let english = Languages::try_from(["eng"].as_slice()).expect("offered");
+    let url = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &english);
+    let query = url.query().expect("has a query");
+    assert!(query.ends_with("&language_code=eng"), "{query}");
+    assert!(!query.contains("secondary_languages"), "{query}");
+}
+
 #[tokio::test]
 async fn a_language_elevenlabs_refuses_opens_again_without_it() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");

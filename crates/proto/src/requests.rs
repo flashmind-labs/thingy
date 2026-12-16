@@ -1354,6 +1354,14 @@ requests! {
     /// The owner tries the OpenRouter model `model` with a one-token request
     /// routed as turns are; `Unauthorized` for anyone but the owner.
     434 TestOwnerModel { model: String } => Call<ModelTest>
+    /// The languages the caller speaks to Thingy. Servers from before it do
+    /// not answer it, and the app shows no language setting.
+    435 GetSpeakingLanguages {} => Call<SpeakingLanguages>
+    /// The caller speaks only `languages`, ISO 639-3 codes from
+    /// `SpeakingLanguages::choices`, or with none goes back to automatic.
+    /// Transcription then listens for those alone, and with one it hears
+    /// only that one. `BadRequest` for a code it does not offer.
+    436 SetSpeakingLanguages { languages: Vec<String> } => Call<SpeakingLanguages>
 }
 
 #[cfg(test)]

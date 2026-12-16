@@ -8,6 +8,7 @@ import { GeneralView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
+import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -104,7 +105,9 @@ export const SET: {
   models: OwnerModels | null;
   /// OpenRouter's models the owner may pick, sorted; null until listed, or when the server does not list them.
   modelChoices: ListedModel[] | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null };
+  /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
+  speaking: SpeakingLanguages | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -167,6 +170,10 @@ function loadServerParts(alive: () => boolean) {
   invoke<OwnerModelChoices | null>("owner_model_choices").then(c => {
     // The server sends them sorted: the suggested ones first, then by name.
     SET.modelChoices = c && c.models;
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
+    if (l !== STALE) SET.speaking = l;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
@@ -419,6 +426,8 @@ function localView(kind: LocalView): ReactNode {
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
+      speaking: SET.speaking, speakingBusy, speakingError,
+      languages: (picked: LanguageCode[]) => void pickLanguages(picked),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
       macAccess: windowHooks ? windowHooks.openMacAccess : null,
@@ -455,6 +464,19 @@ async function changeGeneral(key: string, command: string, args: Record<string, 
   }
 }
 
+// A pick of languages makes a read before or during it stale; the server answers with what it saved.
+let speakingBusy = false, speakingError: string | null = null;
+const speakingRead = latest();
+async function pickLanguages(languages: LanguageCode[]) {
+  if (speakingBusy) return;
+  speakingBusy = true; speakingError = null; speakingRead.cancel();
+  redrawSettings();
+  try {
+    SET.speaking = await invoke<SpeakingLanguages>("set_speaking_languages", { languages });
+  } catch (error) { speakingError = String(error); }
+  finally { speakingBusy = false; redrawSettings(); }
+}
+
 // A pick makes a list of models read before or during it stale.
 // The pick the server is checking (none when going back to the server's own), and why it refused one.
 let modelTesting: ModelTesting | null = null;
@@ -487,7 +509,7 @@ async function testModel(use: ModelUse) {
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto", "sub"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "lang", "allow", "goto", "sub"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.
