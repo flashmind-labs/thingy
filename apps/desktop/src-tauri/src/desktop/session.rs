@@ -151,6 +151,13 @@ impl Desktop {
         resumed
     }
 
+    /// The person typed `text` in the chat while a task runs: when it only
+    /// says to go on, as "go on" or "continue" does, a paused task goes on.
+    /// Says whether it did, so the chat sends nothing more.
+    pub(crate) fn go_on_if_said(&self, text: &str) -> bool {
+        thingy_live::goes_on(text) && self.go_on()
+    }
+
     /// Follows why the next action waits for the person.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn held(&self) -> watch::Receiver<Option<Held>> {

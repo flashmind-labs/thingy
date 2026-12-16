@@ -23,7 +23,14 @@ use flashmind::types::{
     tool::{Tool, ToolContext, ToolResult},
 };
 use serde_json::{Value, json};
-use std::{collections::HashSet, fmt::Write, sync::Arc};
+use std::{
+    collections::HashSet,
+    fmt::Write,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// Most elements a look lists.
 const MAX_ELEMENTS: u32 = 300;
@@ -65,6 +72,9 @@ pub(crate) struct Mac {
     pub(crate) describer: Option<Describer>,
     /// The acting tools that run without asking, as the user's rules say.
     pub(crate) free: HashSet<MacTool>,
+    /// Set once the model was told to tell the user how to let Thingy read
+    /// Chrome's pages, so it says so once a turn.
+    pub(crate) told_chrome_setting: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
@@ -457,7 +467,7 @@ impl Tool for MacCall {
                     ToolResult::success(id, "Done.")
                 }
                 Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
-                Ok(reply) => other(id, reply),
+                Ok(reply) => other(mac, id, reply),
                 Err(e) => failed(id, e),
             },
         })
@@ -764,7 +774,7 @@ async fn chrome(mac: &Mac, id: &str, request: &Request) -> ToolResult {
         Ok(Reply::Page(page)) => ToolResult::success(id, page_text(&page)),
         Ok(Reply::Done { detail }) if detail.trim().is_empty() => ToolResult::success(id, "Done."),
         Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
-        Ok(reply) => other(id, reply),
+        Ok(reply) => other(mac, id, reply),
         Err(MacError::Lost(reason)) => ToolResult::failure(
             id,
             format!(
@@ -824,13 +834,13 @@ async fn look(mac: &Mac, id: &str) -> ToolResult {
         .await
     {
         Ok(Reply::Tree(tree)) => tree_text(&tree),
-        Ok(reply) => return other(id, reply),
+        Ok(reply) => return other(mac, id, reply),
         Err(e) => return failed(id, e),
     };
     let windows = match mac.session.ask(&Request::Windows {}).await {
         Ok(Reply::Windows { windows }) => windows_text(&windows),
         Ok(Reply::Failed { reason, .. }) => format!("The windows could not be listed: {reason}"),
-        Ok(reply) => return other(id, reply),
+        Ok(reply) => return other(mac, id, reply),
         Err(e) => return failed(id, e),
     };
     ToolResult::success(id, format!("{tree}\n\n{windows}"))
@@ -897,7 +907,7 @@ async fn screenshot(mac: &Mac, id: &str, focus: Option<&str>) -> ToolResult {
         .await
     {
         Ok(Reply::Screenshot(shot)) => shot,
-        Ok(reply) => return other(id, reply),
+        Ok(reply) => return other(mac, id, reply),
         Err(e) => return failed(id, e),
     };
 
@@ -926,8 +936,15 @@ async fn screenshot(mac: &Mac, id: &str, focus: Option<&str>) -> ToolResult {
 }
 
 /// The result for a reply the call did not expect: a failure says why.
-fn other(id: &str, reply: Reply) -> ToolResult {
+fn other(mac: &Mac, id: &str, reply: Reply) -> ToolResult {
     match reply {
+        Reply::Failed {
+            reason,
+            missing: Some(Permission::ChromeJavaScript),
+        } => {
+            let told = mac.told_chrome_setting.swap(true, Ordering::Relaxed);
+            ToolResult::failure(id, format!("{reason}\n{}", chrome_setting_text(told)))
+        }
         Reply::Failed {
             reason,
             missing: Some(missing),
@@ -937,15 +954,26 @@ fn other(id: &str, reply: Reply) -> ToolResult {
     }
 }
 
+/// What the model does when Chrome's pages cannot be read: tell the user
+/// how to turn reading on, once, and do the task with the Mac tools anyway.
+/// `told` says it was told before in this turn.
+fn chrome_setting_text(told: bool) -> &'static str {
+    if told {
+        "Chrome's pages still cannot be read. You already told the user how to turn it on: \
+         do not say it again. Do the task with mac_look, mac_screenshot, mac_click and \
+         mac_type."
+    } else {
+        "Chrome does not let Thingy read its pages. In your reply, tell the user once that \
+         they can turn it on in Chrome's menu bar with View > Developer > Allow JavaScript \
+         from Apple Events. Do not wait for them: do the task now with mac_look, \
+         mac_screenshot, mac_click and mac_type, which work without it."
+    }
+}
+
 fn missing_text(missing: Permission) -> String {
     let name: &'static str = missing.into();
 
     match missing {
-        Permission::ChromeJavaScript => "Chrome does not let Thingy read its pages yet. Ask the \
-             user to choose View > Developer > Allow JavaScript from Apple Events in Chrome's \
-             menu bar once (Thingy's Mac access sheet shows how), then try again. Use mac_look \
-             meanwhile."
-            .to_owned(),
         Permission::Automation => "macOS does not let Thingy control Chrome. Ask the user to \
              turn on Google Chrome under Thingy in System Settings, Privacy & Security, \
              Automation, then try again. Use mac_look meanwhile."

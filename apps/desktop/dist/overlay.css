@@ -30,5 +30,6 @@ html, .wbody { background: transparent; margin: 0; overflow: hidden; user-select
 .whint { display: flex; gap: 3px; flex: none; color: var(--dim) }
 .whint kbd { font: 10px var(--mono); padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev) }
 .wstop { flex: none; min-height: 32px; padding: 0 16px; border-radius: 999px; font-weight: 600 }
+.wgo { flex: none; min-height: 32px; padding: 0 16px; border-radius: 999px; font-weight: 600 }
 .wstop:hover { background: color-mix(in srgb, var(--err) 18%, var(--elev)); border-color: var(--err) }
 :root[data-hidden] :is(.wedge, .wface) { animation-play-state: paused }

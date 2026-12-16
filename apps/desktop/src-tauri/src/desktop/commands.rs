@@ -29,6 +29,19 @@ pub(crate) fn desktop_stop(desktop: State<'_, Arc<Desktop>>) {
     desktop.stop();
 }
 
+/// Continue in the overlay: a task paused for the user goes on.
+#[tauri::command]
+pub(crate) fn desktop_go_on(desktop: State<'_, Arc<Desktop>>) {
+    desktop.go_on();
+}
+
+/// The user sent `text` in the chat while a reply runs: when it says to go
+/// on, a paused task goes on. True when it did, so the chat sends nothing.
+#[tauri::command]
+pub(crate) fn desktop_go_on_said(desktop: State<'_, Arc<Desktop>>, text: String) -> bool {
+    desktop.go_on_if_said(&text)
+}
+
 /// What the assistant is working on, for an overlay page that just loaded;
 /// `None` when it is not at work.
 #[tauri::command]

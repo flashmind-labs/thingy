@@ -20,8 +20,11 @@ export type Shown =
   | { kind: "idle" }
   | { kind: "working"; goal: string; spot: Spot | null; pointed: number; paused: boolean };
 
-/// What the strip and the avatar say while the work waits for the user.
+/// What the avatar says while the work waits for the user, in live mode.
 export const PAUSED_LINE = "Paused · say “go on” to continue";
+
+/// What the strip says then: it has Continue, and a typed chat goes on with “go on” too.
+export const STRIP_PAUSED_LINE = "Paused · say or type “go on”";
 
 export const IDLE: Shown = { kind: "idle" };
 

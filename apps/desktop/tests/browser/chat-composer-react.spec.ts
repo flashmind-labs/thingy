@@ -79,6 +79,33 @@ test("chat queue updates keep the prompt and running controls mounted", async ({
   await expect(first).toBeVisible();
 });
 
+test("go on typed while a paused reply runs lets it go on instead of queueing", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke, said: string[] = [];
+    Reflect.set(window, "goOnSaid", said);
+    // The Mac takes "go on" as going on; anything else is not.
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt") return new Promise<T>(() => {});
+      if (command === "desktop_go_on_said") { const text = String(args?.text); said.push(text); return (text === "go on") as T; }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  const ask = page.locator("#ask");
+  await ask.fill("Fill in the form");
+  await ask.press("Enter");
+  await expect(page.locator("#stopRun")).toBeVisible();
+  await ask.fill("go on");
+  await ask.press("Enter");
+  await expect(ask).toHaveValue("");
+  await expect(page.locator("#queue .it")).toHaveCount(0);
+  await ask.fill("And then the next one");
+  await ask.press("Enter");
+  await expect(page.locator("#queue .it").filter({ hasText: "And then the next one" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "goOnSaid"))).toEqual(["go on", "And then the next one"]);
+});
+
 test("attachment updates keep the chat draft and focus", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));

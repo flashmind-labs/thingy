@@ -346,6 +346,7 @@ impl App {
                     approved: approved.0.clone(),
                     describer: self.describer(user, &model, sees_images),
                     free: free.unwrap_or_default(),
+                    told_chrome_setting: Default::default(),
                 });
                 tools::mac::register(&mut registry, &mac, act);
                 registry.register(Arc::new(tools::BrewSearchTool {

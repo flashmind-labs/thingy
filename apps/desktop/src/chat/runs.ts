@@ -19,7 +19,7 @@ import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
 import { endTool, startTool, stopTools } from "./turn-steps-state.ts";
 import { approvalCard, type Asking } from "./approval-cards.ts";
-import { enqueue, sendQueued } from "./queue.ts";
+import { enqueue, sendQueued, setAsk } from "./queue.ts";
 import { cancelDictation } from "./dictation.ts";
 
 /// What a run streams into the bar (`BarEvent`).
@@ -177,6 +177,8 @@ export async function send(message: string) {
   cancelDictation();
   const busy = here();
   if (n && (busy?.run || busy?.approval)) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
+  // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
+  if (busy?.run && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
   if (busy?.run || busy?.approval) return enqueue(message.trim());
   message = message.trim() || (n > 1 ? "What are these?" : "What is this?");
   attached.pics = [];

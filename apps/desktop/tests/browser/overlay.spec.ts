@@ -50,6 +50,20 @@ test("the strip shows the goal and Stop stops the assistant", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("a paused strip has Continue, which lets the work go on", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openOverlay(page, "strip", "Fill in the form");
+  await expect(page.locator("#go-on")).toHaveCount(0);
+  await page.evaluate(() => window.__overlay.emit("desktop-work", { kind: "paused" }));
+  await expect(page.locator("#strip")).toContainText("type “go on”");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect.poll(() => page.evaluate(() => window.__overlay.calls)).toContain("desktop_go_on");
+  await page.evaluate(() => window.__overlay.emit("desktop-work", { kind: "begin", goal: "Fill in the form" }));
+  await expect(page.locator("#go-on")).toHaveCount(0);
+  await expect(page.locator("#stop")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a strip that loads while the assistant works catches up", async ({ page }) => {
   await openOverlay(page, "strip", "Tidy the inbox");
   await expect(page.locator("#strip")).toContainText("Tidy the inbox");

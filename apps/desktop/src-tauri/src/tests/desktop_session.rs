@@ -532,6 +532,22 @@ async fn a_paused_task_reads_but_acts_only_once_told_to_go_on() {
     session.finish().await;
 }
 
+#[test]
+fn typing_go_on_in_the_chat_lets_a_paused_task_go_on() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay);
+
+    // Nothing is paused: the words go to the chat.
+    assert!(!desktop.go_on_if_said("go on"));
+
+    desktop.pause();
+    // Another request is not a go on.
+    assert!(!desktop.go_on_if_said("open my mail"));
+    assert_eq!(*desktop.held().borrow(), Some(Held::Paused));
+    assert!(desktop.go_on_if_said("OK, continue please"));
+    assert_eq!(*desktop.held().borrow(), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_ends_a_paused_task() {
     let overlay = Arc::new(Recorded::default());

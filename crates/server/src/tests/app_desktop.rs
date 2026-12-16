@@ -177,6 +177,7 @@ fn turn_freeing(
         approved: approved.map(str::to_owned),
         describer: None,
         free,
+        told_chrome_setting: Default::default(),
     });
     let mut registry = ToolRegistry::new();
     mac::register(&mut registry, &mac, true);
@@ -700,6 +701,19 @@ async fn chrome_says_how_to_turn_on_its_javascript_setting() {
         "{}",
         read.output()
     );
+    // It still clicks and types on the page meanwhile.
+    assert!(read.output().contains("mac_click"), "{}", read.output());
+    assert!(read.output().contains("Do not wait"), "{}", read.output());
+
+    // Told once: a second failure does not ask for the setting again.
+    let again = run(&registry, "read-2", "chrome_read", json!({})).await;
+    assert!(!again.is_success());
+    assert!(
+        !again.output().contains("View > Developer"),
+        "{}",
+        again.output()
+    );
+    assert!(again.output().contains("mac_click"), "{}", again.output());
 }
 
 #[tokio::test]

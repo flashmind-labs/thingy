@@ -10,6 +10,7 @@ mod live;
 mod reading;
 mod turn;
 
+pub use command::goes_on;
 pub use instant::{AGAIN_WITHIN, Action, Instants};
 pub use level::pcm16_level;
 pub use live::{
