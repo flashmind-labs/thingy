@@ -4,8 +4,8 @@ use super::User;
 use crate::{
     apps::permissions::{self, ToolSlug},
     apps::{
-        CATALOG, Composio, TOOLS_TIMEOUT, catalog_app, connect_url, connected_slugs, internal,
-        mcp_app,
+        CATALOG, Composio, TOOLS_TIMEOUT, catalog_app, connect_url, connected_slugs, custom_mcp,
+        internal, mcp_app,
     },
     protocol::{ApiError, AppAccount, AppIntegration, AppKind, ConnectLink},
     store::Feed,
@@ -19,7 +19,11 @@ use secrecy::ExposeSecret;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::Duration,
 };
+
+/// How long live mode waits for Composio to list the user's connected apps.
+const CONNECTED_WAIT: Duration = Duration::from_millis(1500);
 
 /// The Composio tools of a user's connected apps.
 #[derive(Default)]
@@ -112,6 +116,55 @@ impl User {
             .into_iter()
             .filter(|feed| connected.contains(feed.as_ref()))
             .collect()
+    }
+
+    /// The names of the apps and servers the user connected, such as
+    /// Fastmail, for live mode to send their work to them. Composio gets
+    /// `CONNECTED_WAIT` to answer; an outage leaves its apps out.
+    pub async fn connected_app_names(&self) -> Vec<String> {
+        let composio = async {
+            let client = self.composio_client()?;
+
+            match tokio::time::timeout(CONNECTED_WAIT, connected_slugs(&client, self.external_id()))
+                .await
+            {
+                Ok(Ok(slugs)) => Some(slugs),
+                Ok(Err(error)) => {
+                    log::warn!("apps: unable to list connected accounts: {error:#}");
+                    None
+                }
+                Err(_) => {
+                    log::warn!("apps: listing connected accounts took too long");
+                    None
+                }
+            }
+        };
+        let (composio, catalog_mcp, rows) =
+            tokio::join!(composio, self.mcp_connected(), self.mcp_servers());
+        let mut connected = composio.unwrap_or_default();
+
+        match catalog_mcp {
+            Ok(servers) => connected.extend(servers),
+            Err(error) => log::warn!("apps: unable to list MCP servers: {error:#}"),
+        }
+
+        let mut names: Vec<String> = CATALOG
+            .iter()
+            .filter(|app| connected.contains(app.slug))
+            .map(|app| app.name.to_owned())
+            .collect();
+
+        match rows {
+            Ok(rows) => names.extend(
+                rows.iter()
+                    .filter(|row| custom_mcp::ready(row))
+                    .filter_map(|row| row.custom.as_ref())
+                    .map(|custom| custom.label.clone()),
+            ),
+            Err(error) => log::warn!("apps: unable to list added MCP servers: {error:#}"),
+        }
+
+        names
     }
 
     /// The app catalog with what the user connected.

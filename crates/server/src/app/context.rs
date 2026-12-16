@@ -252,7 +252,8 @@ const SPOKEN: &str = "The user spoke this message and it was transcribed, so a w
 const DRIVE: &str = "The user may be driving their Mac by voice, without looking at a chat \
     window. When they ask for something on the Mac, such as opening, clicking, finding, typing \
     or scrolling, do it right away with the mac tools instead of explaining how, and go on until \
-    it is done. Work silently: write nothing before or between tool calls, and never say what \
+    it is done. Mail, calendar, contacts and anything else a connected app's tools can do is done \
+    with those tools, never on the screen, even when that app is open there. Work silently: write nothing before or between tool calls, and never say what \
     you are about to do, check or look at. Use as few steps as you can: open a web page with \
     mac_open and its address, and trust a step that says it was done instead of looking again. \
     When it is done, write one line of at most two short sentences saying what you did or \

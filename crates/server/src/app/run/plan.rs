@@ -86,7 +86,8 @@ impl App {
         let mut earlier = earlier(&conversation);
         let stopped = stopped_note(&conversation, Utc::now());
         earlier.extend(stopped.clone());
-        let languages = match user.spoken_languages().await {
+        let (languages, apps) = tokio::join!(user.spoken_languages(), user.connected_app_names());
+        let languages = match languages {
             Ok(languages) => languages.map(|languages| languages_line(&languages)),
             Err(error) => {
                 log::warn!("unable to read the user's languages: {error}; user={user}");
@@ -114,6 +115,7 @@ impl App {
             languages: languages.as_deref(),
             screen: message.screen.as_ref(),
             closed_before: closed_a_tab(&conversation),
+            apps: &apps,
         };
         let turn_started = Utc::now();
         let outcome = planner::plan(
@@ -127,17 +129,27 @@ impl App {
         .await;
         session.end().await;
         log::info!(
-            "planner turn: {:?}, {} steps in {} ms; run_id={}",
+            "planner turn: {:?}, {} steps in {} ms, {} connected apps{}; run_id={}",
             outcome.end,
             outcome.steps.len(),
             (Utc::now() - turn_started).num_milliseconds(),
+            apps.len(),
+            outcome
+                .routed
+                .as_deref()
+                .map(|why| format!(", routed to the apps: {why}"))
+                .unwrap_or_default(),
             run.id
         );
 
         let nothing_done = outcome.steps.is_empty() && outcome.said.trim().is_empty();
         let (status, closing) = match &outcome.end {
-            End::Task(_) => {
-                let notes = [stopped, handed_note(&outcome.steps)];
+            End::Task(goal) => {
+                let notes = [
+                    stopped,
+                    task_note(&message.message, goal, outcome.routed.as_deref(), &apps),
+                    handed_note(&outcome.steps),
+                ];
                 return Ok(Planned::Handed(join_notes(notes)));
             }
             // The model or the screen failed before anything happened: the full turn tries.
@@ -361,7 +373,35 @@ fn stopped_note(conversation: &Conversation, now: chrono::DateTime<Utc>) -> Opti
     ))
 }
 
-fn join_notes(notes: [Option<String>; 2]) -> Option<String> {
+/// What the full assistant is told of a request live mode handed on: the
+/// job as the planner wrote it, when it differs from the user's words, and,
+/// for one routed to the connected apps, to do it with their tools.
+fn task_note(said: &str, goal: &str, routed: Option<&str>, apps: &[String]) -> Option<String> {
+    let mut notes = Vec::new();
+    let goal = goal.trim();
+
+    if !goal.is_empty() && goal != said.trim() {
+        notes.push(format!("Live mode handed this request on as: {goal}"));
+    }
+
+    if let Some(why) = routed {
+        let apps = if apps.is_empty() {
+            "your tools".to_owned()
+        } else {
+            format!("their tools ({})", apps.join(", "))
+        };
+        notes.push(format!(
+            "Live mode sent this request to you because the user's connected apps or your \
+             tools can do it ({why}). Do it with {apps}, not by operating the Mac, even when \
+             that app is open on the screen. Read the earlier turns for what the request \
+             refers to."
+        ));
+    }
+
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+fn join_notes<const N: usize>(notes: [Option<String>; N]) -> Option<String> {
     let notes: Vec<String> = notes.into_iter().flatten().collect();
     (!notes.is_empty()).then(|| notes.join("\n"))
 }

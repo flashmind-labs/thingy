@@ -7,6 +7,7 @@ use super::{
     guard::{self, Closing},
     instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
+    route::{self, ROUTE_WAIT, Route, Routing},
     screen::{self, Action, Retry, Screens, Seen},
     table,
 };
@@ -144,6 +145,9 @@ pub(crate) struct Outcome {
     /// Everything shown to the user.
     pub said: String,
     pub steps: Vec<Step>,
+    /// Why the request went to the full assistant before the planner used
+    /// the screen, when it was routed to the connected apps.
+    pub routed: Option<String>,
 }
 
 /// The model a planner turn runs on.
@@ -169,6 +173,8 @@ pub(crate) struct Ask<'a> {
     pub screen: Option<&'a Tree>,
     /// Whether the turn before closed a tab, so a bare "close it" asks.
     pub closed_before: bool,
+    /// The names of the user's connected apps, such as Fastmail.
+    pub apps: &'a [String],
 }
 
 /// Runs one planner turn.
@@ -206,11 +212,32 @@ pub(crate) async fn plan(
         unseen: false,
         pushed: 0,
         steps: Vec::new(),
+        routed: None,
         tabs: Tabs::Checked {
             closed: 0,
             closed_before: ask.closed_before,
         },
     };
+    // A request for the tools goes to them at once; anything else is judged
+    // beside the screen read and the first reply, before a line uses the Mac.
+    if let Some(word) = route::names_tools(ask.message) {
+        let route = Route::Named(word);
+        log::info!("planner route: {route}");
+        state.routed = route.apps_why();
+        return state.outcome(End::Task(ask.message.to_owned()));
+    }
+
+    let judge = Decider {
+        provider: brain.provider,
+        model: brain.model.clone(),
+        routing: brain.routing.clone(),
+        user: brain.user.clone(),
+        sees_images: false,
+    };
+    let mut routing = Routing::new(route::judge(
+        judge,
+        route::state(ask.message, ask.earlier, ask.apps),
+    ));
     let reading = Instant::now();
     // The screen the Mac pushed last is the freshest; the one sent with the
     // message saves reading it before the first reply.
@@ -226,8 +253,8 @@ pub(crate) async fn plan(
             (Some(Ok(Ok(()))), "sent with the message")
         }
         (None, None) => {
-            let read = cancel
-                .run_until_cancelled(timeout(TREE_WAIT, state.read_tree()))
+            let read = routing
+                .beside(cancel.run_until_cancelled(timeout(TREE_WAIT, state.read_tree())))
                 .await;
             (read, "read")
         }
@@ -243,6 +270,11 @@ pub(crate) async fn plan(
         Some(Ok(Err(MacError::Lost(reason)))) => format!("The screen could not be read: {reason}"),
         Some(Err(_)) => "The screen took too long to read; write look to try again.".to_owned(),
     };
+
+    if let Some(why) = routing.landed().and_then(Route::apps_why) {
+        state.routed = Some(why);
+        return state.outcome(End::Task(ask.message.to_owned()));
+    }
 
     // Common requests run with no model; one that does not work goes to it
     // with what happened.
@@ -264,6 +296,7 @@ pub(crate) async fn plan(
         match took {
             Took::Finished(end) => return state.outcome(end),
             Took::Tried(results) => {
+                routing.close();
                 let now = state.seen_screen().unwrap_or_else(|| state.tree_text());
                 screen = format!("{results}\n\n{now}");
             }
@@ -278,7 +311,7 @@ pub(crate) async fn plan(
     loop {
         // A cancel stops the turn between steps, never inside one, so what
         // it did is kept whole.
-        let pass = state.pass(brain, &messages).await;
+        let pass = state.pass(brain, &messages, &mut routing).await;
 
         if cancel.is_cancelled() {
             return state.outcome(End::Cancelled);
@@ -346,6 +379,10 @@ fn first_message(ask: &Ask<'_>, screen: &str) -> String {
 
     if let Some(languages) = ask.languages {
         let _ = writeln!(text, "{languages}");
+    }
+
+    if let Some(apps) = route::apps_line(ask.apps) {
+        let _ = writeln!(text, "{apps}");
     }
 
     if !ask.earlier.is_empty() {
@@ -510,6 +547,8 @@ struct State<'a> {
     /// The newest pushed screen the model was shown, by its version.
     pushed: u64,
     steps: Vec<Step>,
+    /// Why the request was routed to the connected apps, when it was.
+    routed: Option<String>,
     /// How `cmd+w` is checked against the user's words.
     tabs: Tabs,
 }
@@ -572,11 +611,17 @@ impl<'a> State<'a> {
             end,
             said,
             steps: self.steps,
+            routed: self.routed,
         }
     }
 
     /// Streams one reply, running each line as it completes.
-    async fn pass(&mut self, brain: &Brain<'_>, messages: &[Message]) -> Pass {
+    async fn pass(
+        &mut self,
+        brain: &Brain<'_>,
+        messages: &[Message],
+        routing: &mut Routing<'_>,
+    ) -> Pass {
         let request = CompletionRequest {
             model: brain.model.clone(),
             messages: messages.to_vec(),
@@ -662,7 +707,21 @@ impl<'a> State<'a> {
             let mut feedback = String::new();
             let mut end = None;
 
-            while let Some((raw, line)) = queue.recv().await {
+            loop {
+                // Until a line uses the Mac, a judgment that lands on the
+                // apps hands the request on without waiting for one.
+                let next = match routing.until_apps(queue.recv()).await {
+                    Ok(next) => next,
+                    Err(why) => {
+                        self.routed = Some(why);
+                        end = Some(End::Task(self.goal.to_owned()));
+                        cut.cancel();
+                        break;
+                    }
+                };
+                let Some((raw, line)) = next else {
+                    break;
+                };
                 let line = match line {
                     Ok(line) => line,
                     Err(reason) => {
@@ -675,6 +734,20 @@ impl<'a> State<'a> {
                     line.ends_pass() && !(matches!(line, Line::Open(_)) && self.tables());
 
                 if cancel.is_cancelled() {
+                    cut.cancel();
+                    break;
+                }
+
+                // The first line that would use the Mac waits for the route.
+                if !matches!(line, Line::Say(_) | Line::Task(_))
+                    && let Some(why) = routing
+                        .settle(ROUTE_WAIT)
+                        .await
+                        .as_ref()
+                        .and_then(Route::apps_why)
+                {
+                    self.routed = Some(why);
+                    end = Some(End::Task(self.goal.to_owned()));
                     cut.cancel();
                     break;
                 }
@@ -2048,6 +2121,7 @@ impl<'a> Driver<'a> {
                 unseen: false,
                 pushed: 0,
                 steps: Vec::new(),
+                routed: None,
                 tabs: Tabs::Unchecked,
             },
         }

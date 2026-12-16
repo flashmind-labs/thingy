@@ -5,6 +5,7 @@ pub(crate) mod decide;
 mod guard;
 mod instant;
 pub(crate) mod lines;
+mod route;
 mod run;
 pub(crate) mod screen;
 mod table;

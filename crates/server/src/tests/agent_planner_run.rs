@@ -60,6 +60,10 @@ struct Model {
     /// is stale; and what each was asked.
     judgments: Mutex<VecDeque<&'static str>>,
     judged: Mutex<Vec<String>>,
+    /// What the route judgments say, in turn, then that the screen is
+    /// meant; and what each was asked.
+    routes: Mutex<VecDeque<&'static str>>,
+    routed: Mutex<Vec<String>>,
 }
 
 impl Model {
@@ -71,7 +75,18 @@ impl Model {
             images: Mutex::default(),
             judgments: Mutex::default(),
             judged: Mutex::default(),
+            routes: Mutex::default(),
+            routed: Mutex::default(),
         }
+    }
+
+    fn routing(self, routes: Vec<&'static str>) -> Self {
+        *self.routes.lock().unwrap() = routes.into();
+        self
+    }
+
+    fn routed(&self) -> Vec<String> {
+        self.routed.lock().unwrap().clone()
     }
 
     fn judging(self, judgments: Vec<&'static str>) -> Self {
@@ -104,6 +119,24 @@ impl LlmProvider for Model {
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         // A judgment is answered apart from the planner's replies.
+        // Where a request goes is answered apart from the other judgments.
+        if request.messages[0].content.contains("\n- apps:") {
+            self.routed
+                .lock()
+                .unwrap()
+                .push(request.messages[1].content.clone());
+            let answer = self
+                .routes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or("{\"apps\": 0, \"why\": \"about the screen\"}");
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(answer.to_owned()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
         if request.messages[0].content.starts_with("You judge") {
             self.judged
                 .lock()
@@ -308,6 +341,7 @@ async fn run(model: &Model, mac: &Mac, screen: &Screen, said: &str) -> Outcome {
         languages: None,
         screen: None,
         closed_before: false,
+        apps: &[],
     };
     plan(
         &brain(model),
@@ -510,6 +544,7 @@ async fn a_cancelled_turn_stops_at_once() {
         languages: None,
         screen: None,
         closed_before: false,
+        apps: &[],
     };
     let brain = brain(&model);
     let planning = plan(&brain, &mac, None, &screen, &ask, &cancel);
@@ -576,6 +611,7 @@ async fn see_shows_the_model_a_picture_once() {
         languages: None,
         screen: None,
         closed_before: false,
+        apps: &[],
     };
     let brain = Brain {
         sees_images: true,
@@ -725,6 +761,7 @@ async fn run_on(
         languages: None,
         screen: Some(sent),
         closed_before: false,
+        apps: &[],
     };
     plan(
         &brain(model),
@@ -899,6 +936,7 @@ async fn close_it_right_after_a_close_presses_nothing() {
         languages: None,
         screen: None,
         closed_before: true,
+        apps: &[],
     };
     let outcome = plan(
         &brain(&model),
@@ -1178,6 +1216,7 @@ async fn return_that_opens_no_page_is_retried_and_the_model_hears_what_happened(
         languages: None,
         screen: Some(&tabled()),
         closed_before: false,
+        apps: &[],
     };
     let outcome = plan(
         &brain(&model),
@@ -1240,6 +1279,7 @@ async fn a_click_that_changes_nothing_says_so() {
             languages: None,
             screen: None,
             closed_before: false,
+            apps: &[],
         },
         &CancellationToken::new(),
     )
@@ -1303,6 +1343,7 @@ async fn a_click_that_only_changed_the_picture_skips_the_done_after_it() {
             languages: None,
             screen: None,
             closed_before: false,
+            apps: &[],
         },
         &CancellationToken::new(),
     )
@@ -1348,6 +1389,7 @@ async fn every_reply_sees_the_newest_picture_of_the_screen() {
             languages: None,
             screen: None,
             closed_before: false,
+            apps: &[],
         },
         &CancellationToken::new(),
     )
@@ -1408,6 +1450,7 @@ async fn a_model_that_cannot_see_gets_only_the_list() {
             languages: None,
             screen: None,
             closed_before: false,
+            apps: &[],
         },
         &CancellationToken::new(),
     )
@@ -1444,6 +1487,7 @@ async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
             languages: None,
             screen: None,
             closed_before: false,
+            apps: &[],
         },
         &CancellationToken::new(),
     )
@@ -1673,6 +1717,7 @@ async fn a_line_written_for_a_screen_that_moved_on_waits_for_the_model() {
         languages: None,
         screen: None,
         closed_before: false,
+        apps: &[],
     };
     // The user brings Mail to the front once the turn read the screen.
     let cancel = CancellationToken::new();
@@ -1703,4 +1748,102 @@ async fn a_line_written_for_a_screen_that_moved_on_waits_for_the_model() {
         "{told}"
     );
     assert!(told.contains("Frontmost app: Mail"), "{told}");
+}
+
+async fn run_with_apps(
+    model: &Model,
+    mac: &Mac,
+    screen: &Screen,
+    said: &str,
+    earlier: &[String],
+) -> Outcome {
+    let apps = ["Fastmail".to_owned(), "Gmail".to_owned()];
+    let ask = Ask {
+        message: said,
+        earlier,
+        languages: None,
+        screen: None,
+        closed_before: false,
+        apps: &apps,
+    };
+    plan(
+        &brain(model),
+        mac,
+        None,
+        screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_request_for_the_tools_goes_to_the_full_assistant_with_no_model() {
+    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let earlier = ["User: Move the ether.fi emails to the folder of the same name.".to_owned()];
+    let outcome = run_with_apps(&model, &mac, &screen, "just use the MCP tools", &earlier).await;
+
+    assert_eq!(outcome.end, End::Task("just use the MCP tools".into()));
+    assert!(outcome.routed.unwrap().contains("mcp"));
+    assert!(mac.actions().is_empty());
+    assert!(model.asked().is_empty());
+    assert!(model.routed().is_empty());
+}
+
+#[tokio::test]
+async fn work_the_apps_can_do_goes_to_them_before_a_line_uses_the_mac() {
+    let model = Model::with(vec![Script::Fixed(vec![
+        "open \"Google Chrome\"\nclick #2\ndone\n",
+    ])])
+    .routing(vec![
+        "{\"apps\": 0.93, \"why\": \"moving mail is a Fastmail job\"}",
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let earlier = ["User: The folder is named ether.fi.".to_owned()];
+    let outcome = run_with_apps(
+        &model,
+        &mac,
+        &screen,
+        "move the ether.fi emails to that folder",
+        &earlier,
+    )
+    .await;
+
+    assert_eq!(
+        outcome.end,
+        End::Task("move the ether.fi emails to that folder".into())
+    );
+    assert_eq!(
+        outcome.routed.as_deref(),
+        Some("moving mail is a Fastmail job")
+    );
+    assert!(mac.actions().is_empty());
+    assert!(outcome.steps.is_empty());
+    // The judgment read the apps and the chat before the request.
+    let routed = model.routed();
+    assert_eq!(routed.len(), 1);
+    assert!(routed[0].contains("Connected apps: Fastmail, Gmail."));
+    assert!(routed[0].contains("The folder is named ether.fi."));
+    assert!(routed[0].ends_with("The user said now: move the ether.fi emails to that folder"));
+}
+
+#[tokio::test]
+async fn a_screen_request_runs_as_written_and_the_planner_reads_the_apps() {
+    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])])
+        .routing(vec!["{\"apps\": 0.1, \"why\": \"a button on the screen\"}"]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_with_apps(&model, &mac, &screen, "click new note", &[]).await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.routed, None);
+    assert_eq!(mac.actions(), vec![click(1)]);
+    assert_eq!(model.routed().len(), 1);
+    assert!(model.asked()[0][1].contains(
+        "Connected apps: Fastmail, Gmail. Anything they can do goes to task, even when that app \
+         is open on the screen."
+    ));
 }

@@ -78,6 +78,36 @@ fn joins_the_notes_there_are() {
 }
 
 /// A planner turn that pressed `keys` for `said`.
+#[test]
+fn a_routed_task_tells_the_assistant_to_use_the_apps_not_the_mac() {
+    let apps = ["Fastmail".to_owned()];
+    assert_eq!(task_note("open notes", "open notes", None, &apps), None);
+
+    let note = task_note(
+        "just use the mcp tools",
+        "just use the mcp tools",
+        Some("the user asked for the tools (\"mcp\")"),
+        &apps,
+    )
+    .unwrap();
+    assert!(note.contains("their tools (Fastmail), not by operating the Mac"));
+    assert!(note.contains("Read the earlier turns"));
+    assert!(!note.contains("handed this request on as"));
+
+    // The planner's own words for the job carry what earlier lines added.
+    let note = task_note(
+        "move them there",
+        "Move the ether.fi emails to the folder named ether.fi",
+        None,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        note,
+        "Live mode handed this request on as: Move the ether.fi emails to the folder named ether.fi"
+    );
+}
+
 fn pressed(conversation: &mut Conversation, said: &str, keys: &[&str], reply: &str) {
     conversation.add(ConversationEntry::user(said));
     let steps: Vec<Step> = keys
