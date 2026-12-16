@@ -95,7 +95,7 @@ function askPlaceholder({ pics, files }: Attachments, followUp: boolean) {
 
 /// The bar's recent chats under a new chat's prompt, each with the key that opens it.
 function RecentChats({ rows, open }: { rows: readonly ChatRow[]; open(id: string): void }) {
-  return <div className="drecent" id="recent" role="list" aria-label="Recent chats">{rows.map((row, index) => <button type="button" className="dchat" role="listitem" key={row.id} data-id={row.id} onClick={() => open(row.id)}><kbd>⌘{index + 1}</kbd>{LIVE_CHATS.has(row.id) && <span className="grp vmic" aria-label="Spoken" dangerouslySetInnerHTML={{ __html: VOICE_ICON.mic }} />}<span className="t"><span>{row.title}</span></span><span className="w">{formatAgo(row.updated_at, "chat")}</span></button>)}</div>;
+  return <div className="drecent" id="recent" role="group" aria-label="Recent chats">{rows.map((row, index) => <button type="button" className="dchat" key={row.id} data-id={row.id} onClick={() => open(row.id)}><kbd>⌘{index + 1}</kbd>{LIVE_CHATS.has(row.id) && <span className="grp vmic" aria-label="Spoken" dangerouslySetInnerHTML={{ __html: VOICE_ICON.mic }} />}<span className="t"><span>{row.title}</span></span><span className="w">{formatAgo(row.updated_at, "chat")}</span></button>)}</div>;
 }
 
 export function ChatShell({ body, hints, running, followUp, queue, attachments, dock, recent, unattach, edit, remove, send, openRecent }: { body: ChatBody; hints: HintViewModel; running: boolean; followUp: boolean; queue: Queue | null; attachments: Attachments; dock: LiveView | null; recent: readonly ChatRow[]; unattach(index: number): void; edit(index: number): void; remove(index: number): void; send(): void; openRecent(id: string): void }) {
