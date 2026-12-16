@@ -67,6 +67,8 @@ impl Reply {
         let state = cx.new(|cx| {
             TextViewState::markdown(&source, cx)
                 .selectable(true)
+                // So the pointer finds the code block whose copy button shows.
+                .hit_testable(true)
                 .motion(style::stream_fade())
         });
         let blocks = match author {

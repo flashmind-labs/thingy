@@ -132,11 +132,17 @@ fn typeset(list: &DisplayList, em: f32, color: &str, scale: f32) -> Typeset {
         body.replace("rgba(0,0,0,1)", color),
     );
 
+    // Layout rounds the image to device pixels, and the text view drops a
+    // formula whose baseline falls below its box, so both are whole device
+    // pixels with the baseline inside.
+    let device = |length: f32| (length * scale).round().max(1.) / scale;
+    let height = device(height);
+
     Typeset {
         image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
-        width: px(width),
+        width: px(device(width)),
         height: px(height),
-        baseline: px(list.height as f32 * em),
+        baseline: px(device(list.height as f32 * em).min(height)),
     }
 }
 
