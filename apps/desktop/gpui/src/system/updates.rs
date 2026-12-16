@@ -48,13 +48,14 @@ pub(super) fn check(cx: &mut App) {
 /// controller, if the bundle has the framework and a feed.
 fn controller() -> Option<Retained<AnyObject>> {
     let main = NSBundle::mainBundle();
-    // SAFETY: reading a key of the bundle's own Info.plist.
-    unsafe { main.objectForInfoDictionaryKey(ns_string!("SUFeedURL")) }?;
+    main.objectForInfoDictionaryKey(ns_string!("SUFeedURL"))?;
     let frameworks = main.privateFrameworksPath()?;
     let path = NSString::from_str(&format!("{frameworks}/Sparkle.framework"));
     let sparkle = NSBundle::bundleWithPath(&path)?;
 
-    if !sparkle.load() {
+    // SAFETY: loading runs the framework's initializers; Sparkle's are
+    // safe to run on the main thread, where this is.
+    if !unsafe { sparkle.load() } {
         log::warn!("Sparkle.framework would not load");
         return None;
     }
