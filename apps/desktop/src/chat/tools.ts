@@ -56,6 +56,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_route: "Planning a route",
   send_image: "Sending pictures",
   image_gen: "Making an image",
+  attach_file: "Sending a file",
   video_gen: "Making a video",
   "3d_gen": "Making a 3D model",
   chat_search: "Searching this chat",

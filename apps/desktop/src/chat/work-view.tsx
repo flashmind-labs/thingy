@@ -15,7 +15,7 @@ import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ChartView } from "./chart-view.tsx";
-import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
+import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { chatAsk } from "./chat-shell.tsx";
@@ -249,7 +249,9 @@ function SentFileCard({ file }: { file: SentFile }) {
     setStatus({ kind: "busy" });
     void invoke("open_file", { id: file.id, name: file.name }).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: String(e) })).finally(() => { busy.current = false; });
   };
-  return <button className={`dfile${gone ? " gone" : ""}`} onClick={open}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
+  const card = <button className={`dfile${gone ? " gone" : ""}`} onClick={open}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
+  if (gone) return card;
+  return <span className="dfilerow">{card}<button className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} /></span>;
 }
 function Picture({ image }: { image: PicRef }) {
   const id = "id" in image ? image.id : null;

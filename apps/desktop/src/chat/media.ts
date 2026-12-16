@@ -174,6 +174,17 @@ export async function savePic(file: PicFile) {
   }
 }
 
+/// Saves a file Thingy sent to Downloads and says where it went, with a
+/// button that shows it in Finder.
+export async function saveSentFile(file: SentFile) {
+  try {
+    const path = await invoke<string>("save_file", { id: file.id, name: file.name });
+    notice(`Saved ${path.split("/").pop()} to Downloads`, { path });
+  } catch (e) {
+    notice(String(e) === GONE ? GONE : `Could not save it. ${e}`, { bad: true });
+  }
+}
+
 /// Saves a picture held as a data URL to Downloads and says where it went.
 export async function saveUrl(url: string, name: string) {
   try {

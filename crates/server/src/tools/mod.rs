@@ -2,6 +2,7 @@
 
 mod alarm;
 pub(crate) mod args;
+pub(crate) mod attach_file;
 pub(crate) mod blocked;
 mod brew;
 mod cards;
@@ -33,6 +34,7 @@ pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
 
+pub(crate) use attach_file::AttachFileTool;
 pub(crate) use brew::{BrewInstallTool, BrewSearchTool};
 pub(crate) use connect::ConnectAppTool;
 pub(crate) use file::SendFileTool;

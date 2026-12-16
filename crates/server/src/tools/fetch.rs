@@ -23,22 +23,6 @@ pub(crate) struct Followed {
     pub(crate) url: Url,
 }
 
-/// Fetches `url`, and checks the answer is a file of at most `MAX_DOWNLOAD`.
-pub(crate) async fn follow(url: &str) -> Result<Followed> {
-    let followed = follow_public(url).await?;
-    let response = &followed.response;
-
-    if response.status() != StatusCode::OK {
-        bail!("the server answered {}", response.status());
-    }
-
-    if response.content_length().is_some_and(|n| n > MAX_DOWNLOAD) {
-        bail!("the file is larger than {} MiB", MAX_DOWNLOAD >> 20);
-    }
-
-    Ok(followed)
-}
-
 /// Fetches `url`, following up to `MAX_REDIRECTS` public redirects; the body is left unread.
 pub(crate) async fn follow_public(url: &str) -> Result<Followed> {
     let mut url = Url::parse(url).context("not a valid URL")?;
@@ -88,12 +72,22 @@ pub(crate) async fn fetch_public(url: &str) -> Result<Fetched> {
 
 /// Fetches at most `max` bytes (and never past `MAX_DOWNLOAD`) from a public URL.
 pub(crate) async fn fetch_up_to(url: &str, max: u64) -> Result<Fetched> {
-    let max = max.min(MAX_DOWNLOAD);
+    fetch_at_most(url, max.min(MAX_DOWNLOAD)).await
+}
+
+/// Fetches at most `max` bytes from a public URL, which may be more than
+/// `MAX_DOWNLOAD` for a caller that keeps larger files.
+pub(crate) async fn fetch_at_most(url: &str, max: u64) -> Result<Fetched> {
     let too_large = || match max >> 20 {
         0 => format!("the file is larger than {} KiB", max >> 10),
         mib => format!("the file is larger than {mib} MiB"),
     };
-    let Followed { response, url } = follow(url).await?;
+    let Followed { response, url } = follow_public(url).await?;
+
+    if response.status() != StatusCode::OK {
+        bail!("the server answered {}", response.status());
+    }
+
     ensure!(
         response.content_length().is_none_or(|n| n <= max),
         too_large()

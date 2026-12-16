@@ -28,6 +28,9 @@ const SEND_FILE: &str = "send_file";
 const SEND_IMAGE: &str = "send_image";
 /// Its result lists the picture it made, the same as `send_image`'s.
 const IMAGE_GEN: &str = "image_gen";
+/// Its result is a picture, listed the same as `send_image`'s, or any other
+/// file, named the same as `send_file`'s.
+const ATTACH_FILE: &str = "attach_file";
 /// Their results name the video or 3D model they made, the same as
 /// `send_file`'s.
 const MADE_FILES: [&str; 2] = ["video_gen", "3d_gen"];
@@ -263,7 +266,7 @@ struct FileOutput {
 /// The file a `send_file`, `video_gen` or `3d_gen` result names, or `None`
 /// for any other tool.
 fn sent_file(name: &str, output: &str) -> Option<SentFile> {
-    if name != SEND_FILE && !MADE_FILES.contains(&name) {
+    if name != SEND_FILE && name != ATTACH_FILE && !MADE_FILES.contains(&name) {
         return None;
     }
 
@@ -277,10 +280,10 @@ struct ImagesOutput {
     images: Vec<SentImage>,
 }
 
-/// The pictures a `send_image` or `image_gen` result lists, or none for any
-/// other tool.
+/// The pictures a `send_image`, `image_gen` or `attach_file` result lists,
+/// or none for any other tool.
 fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
-    if name != SEND_IMAGE && name != IMAGE_GEN {
+    if ![SEND_IMAGE, IMAGE_GEN, ATTACH_FILE].contains(&name) {
         return Vec::new();
     }
 

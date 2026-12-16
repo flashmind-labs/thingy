@@ -65,6 +65,21 @@ fn sent_images_reads_urls_and_kept_files() {
 }
 
 #[test]
+fn attached_files_show_as_pictures_or_file_cards() {
+    let picture = r#"{"action":"send_image","images":[{"file":{"id":"f5","name":"qr.png","mime":"image/png","size":120},"caption":"Scan to log in"}]}"#;
+    let images = sent_images("attach_file", picture);
+    assert_eq!(images.len(), 1);
+    assert!(matches!(&images[0].source, ImageSource::File(file) if file.id == "f5"));
+    assert_eq!(images[0].caption, "Scan to log in");
+    assert!(sent_file("attach_file", picture).is_none());
+
+    let zip = r#"{"action":"send_file","file":{"id":"f6","name":"backup.zip","mime":"application/zip","size":4096},"caption":""}"#;
+    let file = sent_file("attach_file", zip).expect("a file card");
+    assert_eq!(file.name, "backup.zip");
+    assert!(sent_images("attach_file", zip).is_empty());
+}
+
+#[test]
 fn made_media_shows_like_sent_media() {
     let image = r#"{"action":"send_image","images":[{"file":{"id":"f3","name":"cat.png","mime":"image/png","size":900},"caption":""}],"provider":"OpenAI","model":"gpt-image-2","path":"cat.png"}"#;
     let images = sent_images("image_gen", image);

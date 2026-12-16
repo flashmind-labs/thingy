@@ -225,7 +225,7 @@ pub(super) fn clean_name(name: &str) -> String {
 }
 
 /// The MIME type for a file with no usable one, from its extension or PDF magic bytes.
-fn mime_for(name: &str, data: &[u8]) -> &'static str {
+pub(super) fn mime_for(name: &str, data: &[u8]) -> &'static str {
     if data.starts_with(b"%PDF") {
         return "application/pdf";
     }

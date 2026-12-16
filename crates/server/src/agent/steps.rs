@@ -175,6 +175,7 @@ fn place(out: &mut Steps, thought: &mut String) {
 /// Tools whose results the apps show as what Thingy sent.
 const SENT_TOOLS: &[&str] = &[
     tools::SEND_IMAGE,
+    tools::attach_file::NAME,
     tools::file::NAME,
     "image_gen",
     "video_gen",

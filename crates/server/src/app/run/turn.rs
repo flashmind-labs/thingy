@@ -249,6 +249,10 @@ impl App {
             session_id: chat,
         });
         registry.register(Arc::new(tools::SendImageTool));
+        registry.register(Arc::new(tools::AttachFileTool {
+            user: user.clone(),
+            session_id: chat,
+        }));
         let notify = Arc::new(AtomicBool::new(message.always_sent));
 
         if background {

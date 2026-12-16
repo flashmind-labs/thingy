@@ -62,6 +62,8 @@ test("reply files stay mounted during refresh and open on request", async ({ pag
   expect(await card.evaluate(el => el === Reflect.get(window, "replyFile") && document.activeElement === el)).toBe(true);
   await card.click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "open_file" && call.args.id === "result-1"))).toBe(true);
+  await page.getByRole("button", { name: "Save result.txt" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "save_file" && call.args.id === "result-1"))).toBe(true);
 });
 
 test("reply pictures keep their viewer actions after a history refresh", async ({ page }) => {
