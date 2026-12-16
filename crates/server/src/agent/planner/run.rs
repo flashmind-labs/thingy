@@ -739,12 +739,14 @@ impl<'a> State<'a> {
                 }
 
                 // The first line that would use the Mac waits for the route.
-                if !matches!(line, Line::Say(_) | Line::Task(_))
-                    && let Some(why) = routing
-                        .settle(ROUTE_WAIT)
-                        .await
-                        .as_ref()
-                        .and_then(Route::apps_why)
+                if !matches!(
+                    line,
+                    Line::Say(_) | Line::Task(_) | Line::Done(_) | Line::Wait(_)
+                ) && let Some(why) = routing
+                    .settle(ROUTE_WAIT)
+                    .await
+                    .as_ref()
+                    .and_then(Route::apps_why)
                 {
                     self.routed = Some(why);
                     end = Some(End::Task(self.goal.to_owned()));

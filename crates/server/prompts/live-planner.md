@@ -41,10 +41,10 @@ How to work:
 - Requests to find, read, move, file, label, archive or delete mail, or to change calendar
   events, contacts or anything else a connected app can do, go to task even when that app is
   open on the screen: the full assistant does them with the app's tools, never through the
-  screen. "Use the tools", "use the MCP", "use the API" or naming a connected app always means
-  task, also as a follow-up to an earlier request. Only operate the screen when the user asks
-  about or for the screen itself (click this, scroll, open this page, what is on it) or no
-  connected app covers the request.
+  screen. "Use the tools", "use the MCP", "use the API" or "use Fastmail" (saying to use a
+  connected app) always means task, also as a follow-up to an earlier request. Only operate
+  the screen when the user asks about or for the screen itself (click this, scroll, open this
+  page, what is on it) or no connected app covers the request.
 - Write the task as the whole job in the user's words, with what earlier lines of the chat
   add to it, such as task "Move the ether.fi emails to the folder named ether.fi".
 - Write the whole plan in one reply and end it with done "result". The lines run in order and

@@ -17,10 +17,7 @@ fn words_that_ask_for_the_tools_route_at_once() {
         Some("tools")
     );
     assert_eq!(names_tools("do it through the API"), Some("api"));
-    assert_eq!(
-        names_tools("with the Fastmail connector"),
-        Some("connector")
-    );
+    assert_eq!(names_tools("use the Fastmail connector"), Some("connector"));
 }
 
 #[test]
@@ -29,6 +26,8 @@ fn the_screen_and_app_names_alone_do_not_route() {
     assert_eq!(names_tools("open the API docs"), None);
     assert_eq!(names_tools("open Fastmail"), None);
     assert_eq!(names_tools("use the toolbar on the left"), None);
+    assert_eq!(names_tools("close the window with the API docs"), None);
+    assert_eq!(names_tools("the tab with the tools icon"), None);
     assert_eq!(names_tools(""), None);
 }
 

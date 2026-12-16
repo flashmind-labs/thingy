@@ -27,7 +27,7 @@ const TOOL_WORDS: &[&str] = &["mcp"];
 /// Words that do when a verb of using comes shortly before them, as in
 /// "use the tools" or "through the API", unlike "open the tools menu".
 const USED_WORDS: &[&str] = &["tool", "tools", "api", "apis", "connector", "connectors"];
-const USING: &[&str] = &["use", "using", "with", "through", "via", "over"];
+const USING: &[&str] = &["use", "using", "through", "via"];
 /// How many words before a used word the verb may come.
 const USING_REACH: usize = 3;
 
