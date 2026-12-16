@@ -18,7 +18,7 @@ import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
-import { sendNow, setAsk } from "./queue.ts";
+import { canSteer, sendNow, setAsk } from "./queue.ts";
 import { openSession } from "./history.ts";
 
 const retiringBodies = new WeakSet<ChatBody>();
@@ -114,14 +114,14 @@ export function drawQueue() {
     const current = queued.get(S.session);
     if (!current) return;
     const [text] = current.list.splice(index, 1);
-    if (!current.list.length) queued.delete(S.session);
+    if (!current.list.length && !current.sending.length) queued.delete(S.session);
     if (edit) setAsk([text, chatAsk.current?.value ?? ""].filter(value => value.trim()).join("\n\n"));
     drawQueue();
     refreshHints();
     focusAsk();
   };
   flushSync(() => shell.page.show({ view: "chat", props: {
-    body: shell.body, hints: currentChatHints(), running: !!here()?.run, followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
+    body: shell.body, hints: currentChatHints(), running: !!here()?.run, steerable: canSteer(), followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
     recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },

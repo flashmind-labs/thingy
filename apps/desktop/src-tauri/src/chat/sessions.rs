@@ -11,7 +11,7 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
     GetSessionSources, ListActiveRuns, PinSession, RenameSession, RouteCard, SentFiles, Session,
-    SessionMatch, StockChart, TurnAgent, TurnSources,
+    SessionMatch, SteerRun, Steered, StockChart, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -95,6 +95,29 @@ pub async fn follow_run(
 #[tauri::command]
 pub async fn cancel_run(thingy: Service<'_>, run_id: String) -> Result<()> {
     thingy.call(CancelRun { id: run_id }).await
+}
+
+/// What became of a message sent into a running reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Steer {
+    /// The reply reads it at its next step.
+    Taken,
+    /// The reply ended first: the bar sends it as a prompt.
+    Ended,
+    /// The server is older than sending into a reply.
+    Unsupported,
+}
+
+/// Sends `message` into run `run_id`, answering once the run takes it.
+#[tauri::command]
+pub async fn steer_run(thingy: Service<'_>, run_id: String, message: String) -> Result<Steer> {
+    match thingy.call(SteerRun { run_id, message }).await {
+        Ok(Steered::Taken {}) => Ok(Steer::Taken),
+        Ok(Steered::Ended {}) => Ok(Steer::Ended),
+        Err(e) if unknown_op(&e) => Ok(Steer::Unsupported),
+        Err(e) => Err(e),
+    }
 }
 
 #[tauri::command]

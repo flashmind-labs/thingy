@@ -45,6 +45,7 @@ pub fn router() -> Router {
         .call(get_run)
         .call(active_run)
         .call(cancel_run)
+        .call(steer_run)
         .stream(get_events)
         .call(device_result)
         .call(list_sessions)

@@ -2,7 +2,7 @@
 // watching another device's run and stopping.
 import { chatAsk } from "./chat-shell.tsx";
 import { turnState } from "./turn-state.ts";
-import { invalidateTranscript, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { invalidateTranscript, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { attached, attachError, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
@@ -16,10 +16,11 @@ import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
-import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, type ToolOutput } from "./turns.ts";
+import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
 import { endTool, startTool, stopTools } from "./turn-steps-state.ts";
 import { approvalCard, type Asking } from "./approval-cards.ts";
-import { enqueue, sendQueued, setAsk } from "./queue.ts";
+import { canSteer, enqueue, sendQueued, setAsk, steer } from "./queue.ts";
+import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 
 /// What a run streams into the bar (`BarEvent`).
@@ -65,7 +66,7 @@ export function finish(id: string | null, turn: Turn) {
 
   if (q) {
     const data = turnState(turn);
-    // Stopping by hand sends the next queued prompt at once; a reply that failed holds it.
+    // Stopping by hand sends the queue at once, as one message; a reply that failed holds it.
     q.held ||= !data.stopped && !!(data.failed || (data.status && !["completed", "waiting"].includes(data.status)));
 
     // An approval still waiting keeps the queue until it is answered.
@@ -77,10 +78,38 @@ export function finish(id: string | null, turn: Turn) {
 /// Whether `turn` is on screen, so its chat follows it down.
 const followed = (turn: Turn) => turn.body.isConnected && turn.body === body() && shownTurn(turn);
 
+/// What moves a following run on to a new turn for a prompt the user sent
+/// into it, by the turn the run draws into now.
+const steerers = new WeakMap<Turn, (text: string) => void>();
+/// The turn a run moved on to from each turn it drew into before.
+const movedTo = new WeakMap<Turn, Turn>();
+
+/// The turn run `runId` of chat `id` draws into now, ended where it stands,
+/// and a new turn for `text`, sent into it, that the rest of the run draws
+/// into. False when the run is no longer followed here.
+export function steered(id: string | null, runId: string, text: string) {
+  const run = live.get(id)?.run, move = run?.id === runId ? steerers.get(run.turn) : null;
+  if (!move) return false;
+  move(text);
+  return true;
+}
+
+/// The turn a run started in `turn` draws into now.
+export function latest(turn: Turn): Turn {
+  let current = turn;
+  for (let next = movedTo.get(current); next; next = movedTo.get(current)) current = next;
+  return current;
+}
+
 /// A channel that draws one run's events into `turn`, which stays in its
-/// chat's body while the bar shows another chat.
-export function follow(id: string | null, turn: Turn) {
+/// chat's body while the bar shows another chat. A prompt sent into the run
+/// moves it on to a new turn after it.
+export function follow(id: string | null, first: Turn) {
   const channel = new Channel<BarEvent>();
+  let turn = first;
+  // The text so far, and where the run moved on: a piece of text that goes
+  // on past that point draws only what came after.
+  let written: { segment: number; html: string } | null = null, cut: { segment: number; html: string } | null = null;
   // Text and thoughts arrive many times a frame: the newest text and the
   // work are drawn once per frame, and before any other event.
   let text: { segment: number; html: string } | null = null, work = false, frame = 0;
@@ -92,6 +121,31 @@ export function follow(id: string | null, turn: Turn) {
     if (followed(turn)) keepDown();
   };
   const later = () => { frame ||= requestAnimationFrame(flush); };
+  const moveOn = (text: string) => {
+    flush();
+    const was = turn, next = turnIn(was.body, text);
+    turnState(was).done = true;
+    turnState(was).ended = Date.now();
+    endThought(was);
+    turnState(was).folded = true;
+    drawWork(was);
+    replyActs(was);
+
+    turnState(next).user = true;
+    turnState(next).begun = Date.now();
+    setView(next, { steered: true });
+    drawWork(next);
+    cut = written;
+    turn = next;
+    movedTo.set(was, next);
+    steerers.delete(was);
+    steerers.set(next, moveOn);
+    const run = live.get(id)?.run;
+    if (run?.turn === was) run.turn = next;
+    invalidateTranscript(next.body);
+    if (followed(next)) keepDown();
+  };
+  steerers.set(turn, moveOn);
   channel.onmessage = ev => {
     // A stopped turn only needs its run's id, to stop it.
     if (turnState(turn).stopped) return ev.kind === "started" && turnState(turn).started?.(ev.run_id);
@@ -104,10 +158,13 @@ export function follow(id: string | null, turn: Turn) {
         entry(id).run = { id: ev.run_id, turn };
         if (id === S.session) refreshHints();
         break;
-      case "text":
-        text = { segment: ev.segment, html: ev.html };
+      case "text": {
+        written = { segment: ev.segment, html: ev.html };
+        const before = cut?.segment === ev.segment && ev.html.startsWith(cut.html) ? cut.html.length : 0;
+        text = { segment: ev.segment, html: ev.html.slice(before) };
         later();
         return;
+      }
       case "reasoning":
         addThought(turn, ev.delta);
         work = true;
@@ -159,14 +216,18 @@ export function startRun(id: string | null, turn: Turn, runId: string | null) {
 
 /// Waits out the command streaming `turn`'s run, then finishes the turn.
 /// A failure shows unless the turn was stopped.
-export async function runTurn(id: string | null, turn: Turn, run: Promise<unknown>) {
+export async function runTurn(id: string | null, first: Turn, run: Promise<unknown>) {
+  let failure: string | null = null;
+
   try {
     await run;
   } catch (err) {
-    if (!turnState(turn).stopped) failed(turn, String(err));
+    failure = String(err);
   }
 
-  turnState(turn).started?.(null);
+  turnState(first).started?.(null);
+  const turn = latest(first);
+  if (failure !== null && !turnState(turn).stopped) failed(turn, failure);
   if (!turnState(turn).done) finish(id, turn);
 }
 
@@ -180,7 +241,14 @@ export async function send(message: string) {
   if (n && (busy?.run || busy?.approval)) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
   // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
   if (busy?.run && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
-  if (busy?.run || busy?.approval) return enqueue(message.trim());
+  const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval: !!busy?.approval, attached: n > 0, steerable: canSteer() };
+
+  switch (route(typed)) {
+    case "steer": return steer(message.trim());
+    case "queue": return enqueue(message.trim());
+    case "send": break;
+  }
+
   message = message.trim() || (n > 1 ? "What are these?" : "What is this?");
   attached.pics = [];
   attached.files = [];

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+async-stream = "0.3"
 async-trait = "0.1"
 # The apps' HTTP; TLS is the proxy's in front.
 axum = { version = "0.8", features = ["http2"] }
@@ -61,7 +62,6 @@ qrcode = { version = "0.14", default-features = false }
 whatlang = "0.18.0"
 
 [dev-dependencies]
-async-stream = "0.3"
 # The network tests make the TLS connections the server's endpoint sets up for.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tempfile = "3"

@@ -11,6 +11,7 @@ import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import type { HintViewModel } from "./hints-view.tsx";
 import { chatAsk } from "../chat/chat-shell.tsx";
+import { canSteer } from "../chat/queue.ts";
 
 // ---------- Hints ----------
 
@@ -51,7 +52,7 @@ export function chatHints() {
   }
 
   const editQueued: Hint[] = queued.get(S.session)?.list.length ? [["↑", "edit queued"]] : [];
-  if (e?.run) return make([[ICON.ret, "queue"], ...(editQueued.length ? [[`⌘${ICON.ret}`, "send now"] as Hint] : []), ...editQueued, ["⌘.", "stop"], ["⌘K", "chats"], ["esc", "to hide"]]);
+  if (e?.run) return make([[ICON.ret, canSteer() ? "send to the reply" : "queue"], ...(editQueued.length ? [[`⌘${ICON.ret}`, "send now"] as Hint] : []), ...editQueued, ["⌘.", "stop"], ["⌘K", "chats"], ["esc", "to hide"]]);
   if (queued.get(S.session)?.held) return make([[`⌘${ICON.ret}`, "send queued"], ...editQueued, newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
   if (attachedCount()) return make([[ICON.ret, "send"], ["⌘V", "paste"], ["⌫", "remove last"], ["esc", "to hide"]]);
   const typed = chatAsk.current?.value;

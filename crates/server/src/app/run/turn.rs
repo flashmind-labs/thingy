@@ -15,6 +15,7 @@ use super::{
     ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
     RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped,
     languages_line, linked, register_web_tools,
+    steer::{self, Pass},
 };
 use crate::app::TurnKind;
 use crate::{
@@ -125,7 +126,7 @@ impl App {
             }
         };
         let Some(auto) = cancel.run_until_cancelled(picking).await else {
-            return self.stopped_early(user, run, live).await;
+            return self.stopped_early(user, run, message, live).await;
         };
 
         // The user's Mac, when one is linked now. A routine's or an event's turn has nobody
@@ -322,7 +323,7 @@ impl App {
 
         let loading = async { tokio::join!(user.app_tools(), user.mcp_tools(), user.apps()) };
         let Some((composio, mcp, apps)) = cancel.run_until_cancelled(loading).await else {
-            return self.stopped_early(user, run, live).await;
+            return self.stopped_early(user, run, message, live).await;
         };
         let mut rules = user.app_rules().await.unwrap_or_else(|error| {
             log::warn!("permissions: unable to load, asking for everything: {error:#}");
@@ -520,7 +521,7 @@ impl App {
         };
         let preparing = async { tokio::join!(building_context, reading_linked) };
         let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
-            return self.stopped_early(user, run, live).await;
+            return self.stopped_early(user, run, message, live).await;
         };
 
         timer.context_built(building.elapsed());
@@ -556,7 +557,7 @@ impl App {
                     let abort = task.abort_handle();
                     let Some(described) = cancel.run_until_cancelled(task).await else {
                         abort.abort();
-                        return self.stopped_early(user, run, live).await;
+                        return self.stopped_early(user, run, message, live).await;
                     };
                     described.unwrap_or_default()
                 }
@@ -644,6 +645,8 @@ impl App {
 
         // The reply the memory extractor reads once the run completes.
         let mut reply = String::new();
+        // What the user sent into the run while it ran, in order.
+        let mut steered: Vec<String> = Vec::new();
         // Prompt size of the last model call, which decides later compaction.
         let mut prompt_tokens = 0;
         let mut was_compacted = false;
@@ -666,6 +669,11 @@ impl App {
             // phone and out of the transcript; this is when that pass began.
             let mut quiet_since = None;
 
+            // Someone watches a chat turn, so it takes what they send while it runs.
+            if !background {
+                live.open_steering();
+            }
+
             loop {
                 // Flashmind removes memory entries after each agent pass.
                 memory_context::restore(&mut conversation, &recalled, false);
@@ -674,11 +682,12 @@ impl App {
                 let mut said = String::new();
                 let mut thought = String::new();
                 let status = {
-                    let stream = agent.start(
+                    let stream = steer::run(
+                        &mut agent,
                         &mut conversation,
                         cancel.clone(),
                         mem::take(&mut input),
-                        None,
+                        live,
                     );
                     tokio::pin!(stream);
 
@@ -704,6 +713,19 @@ impl App {
                                 // Nothing from the model or a tool for this long: the stream is stuck.
                                 Err(_) => { cancel.cancel(); break RunStatus::Stalled; }
                             },
+                        };
+                        let event = match event {
+                            Some(Pass::Agent(event)) => Some(event),
+                            // What came before is already in the conversation;
+                            // the reply goes on in a new paragraph.
+                            Some(Pass::Steered(taken)) => {
+                                said.clear();
+                                thought.clear();
+                                after_tool = true;
+                                steered.extend(taken);
+                                continue;
+                            }
+                            None => None,
                         };
 
                         let data = match event {
@@ -862,6 +884,11 @@ impl App {
                     drop_text_since(&mut conversation, since);
                 }
 
+                // A message sent after the model's last step gets its own pass.
+                if status == RunStatus::Completed && parked.is_none() && live.has_steers() {
+                    continue;
+                }
+
                 if checks_left == 0 || status != RunStatus::Completed || parked.is_some() {
                     break status;
                 }
@@ -870,8 +897,9 @@ impl App {
                     break status;
                 };
                 let scheduled = self.scheduled_tasks(user, message.cron_id.as_deref()).await;
+                let asked = asked_with(&message.message, &steered);
                 let draft = gates::Draft {
-                    asked: &message.message,
+                    asked: &asked,
                     reply: &reply[checked_to..],
                     calls: &calls,
                     scheduled: &scheduled,
@@ -897,6 +925,8 @@ impl App {
             }
         };
 
+        // A message sent from here on goes as a prompt of its own.
+        live.close_steering();
         timer.streamed();
 
         // The Mac stops showing that Thingy works as soon as the model is done.
@@ -982,9 +1012,9 @@ impl App {
                 today: user.today().await,
                 earlier: earlier_turns(&conversation, turn_from),
                 latest: Turn {
-                    message: asked.map_or_else(
-                        || message.message.clone(),
-                        |entry| entry.content().to_owned(),
+                    message: asked_with(
+                        asked.map_or(message.message.as_str(), |entry| entry.content()),
+                        &steered,
                     ),
                     reply: reply.clone(),
                     actions,
@@ -1104,10 +1134,12 @@ impl App {
             descriptions: live.tool_descriptions(),
         };
 
+        // A resumed turn's first message here is one sent into it, not its opener.
         if let Some(asked) = conversation
             .entries()
             .iter()
             .find(|entry| entry.timestamp >= turn_started && entry.is_user())
+            .filter(|_| !resuming)
         {
             turns.insert(asked.timestamp.timestamp_millis(), record);
         }
@@ -1350,13 +1382,53 @@ impl App {
         Ok(())
     }
 
-    /// Ends a run stopped before the model started, saving nothing of the turn.
-    pub(super) async fn stopped_early(&self, user: &User, run: &Run, live: &LiveRun) -> Result<()> {
+    /// Ends a run stopped before the model started. A prompt the user
+    /// stopped stays in the chat with the note, like any stopped turn, so
+    /// the chat still shows what was asked; nothing else is saved.
+    pub(super) async fn stopped_early(
+        &self,
+        user: &User,
+        run: &Run,
+        message: &Message,
+        live: &LiveRun,
+    ) -> Result<()> {
         let status = self.stopped();
-        user.finish(run, None, status).await?;
+        let kept = status == RunStatus::Cancelled
+            && message.is_prompt()
+            && !message.message.trim().is_empty();
+
+        let finished = if !kept {
+            user.finish(run, None, status).await?
+        } else {
+            let chat = Uuid::parse_str(&run.session_id)?;
+            let mut conversation = user
+                .context(chat)
+                .await?
+                .map_or_else(Conversation::new, |context| context.conversation);
+            drop_follow_ups(&mut conversation);
+            let turn_started = Utc::now();
+            conversation.add(ConversationEntry::user(message.message.clone()));
+            keep_stopped(&mut conversation, String::new(), String::new(), false);
+            let saved = steps::steps(
+                conversation.entries(),
+                Some(turn_started),
+                &steps::CallNotes::default(),
+                &TurnsByTime::new(),
+            );
+            let turn = FinishedTurn {
+                context: &conversation,
+                prompt_tokens: None,
+                steps: &saved.steps,
+                stands_alone: false,
+                carried: TurnRecord::default(),
+                thoughts: &saved.thoughts,
+            };
+            user.finish(run, Some(turn), status).await?
+        };
+
         live.push(RunEvent::RunFinished {
             status: status.as_ref().to_owned(),
-            updated_at: None,
+            updated_at: finished.map(|saved| SystemTime::from(saved.updated_at)),
         });
         Ok(())
     }
@@ -1499,6 +1571,14 @@ fn resumed_batches(registry: &ToolRegistry, open: Vec<ToolCall>) -> Vec<Vec<Tool
     }
 
     batches
+}
+
+/// What the user asked in a turn: its message, then each one sent into it.
+fn asked_with(message: &str, steered: &[String]) -> String {
+    std::iter::once(message)
+        .chain(steered.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 #[cfg(test)]

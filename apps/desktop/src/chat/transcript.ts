@@ -61,6 +61,8 @@ export interface TurnView {
   system: string | null;
   /// The prompt, as HTML.
   prompt: string | null;
+  /// Whether the user sent the prompt into the reply before it, while it ran.
+  steered: boolean;
   pictures: readonly PicRef[] | null;
   files: readonly AskFile[] | null;
   /// What the turn did and wrote, in order.
@@ -130,7 +132,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, at: null, system: null, prompt: null, pictures: null, files: null, work: null,
+    turn, at: null, system: null, prompt: null, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

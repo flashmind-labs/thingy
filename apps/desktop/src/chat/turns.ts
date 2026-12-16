@@ -35,6 +35,11 @@ export interface ToolOutput {
 export function newTurn(question: string, images?: PicRef[], files?: AskFile[]) {
   const owner = body();
   if (!owner) throw new Error("Cannot create a chat turn without a body");
+  return turnIn(owner, question, images, files);
+}
+
+/// A turn for `question` at the end of chat body `owner`, which need not be on screen.
+export function turnIn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
   const turn = makeTurn(owner, question, images, files);
   appendTurn(turn);
   if (question) void drawPrompt(turn, question);

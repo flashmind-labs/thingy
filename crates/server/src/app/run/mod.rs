@@ -2,6 +2,7 @@
 
 mod linked;
 mod plan;
+mod steer;
 mod turn;
 
 use crate::apps::permissions;

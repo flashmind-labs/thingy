@@ -39,6 +39,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem">{view.system}</div>}
     {view.prompt !== null && <Prompt html={view.prompt} />}
+    {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.work && <WorkFlow value={view.work} />}

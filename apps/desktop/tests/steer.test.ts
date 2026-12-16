@@ -1,0 +1,133 @@
+import { answers, bar, calls, runFrames } from "./chat-dom-env.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { turnState } from "../src/chat/turn-state.ts";
+import { newTurn } from "../src/chat/turns.ts";
+import { turnElement, turnsOf, viewOf, type Turn } from "../src/chat/transcript.ts";
+import { body, renderChat } from "../src/chat/chat.ts";
+import { follow, send, startRun, stop, type BarEvent } from "../src/chat/runs.ts";
+import { queued, S } from "../src/bar/core.ts";
+
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+
+const SESSION = "00000000-0000-4000-8000-000000000003";
+const settle = () => new Promise(resolve => setImmediate(resolve));
+/// Past the bar's next turn of the event loop, where the queue goes out.
+const later = () => new Promise(resolve => setTimeout(resolve, 5));
+
+/// A reply running in the open chat, and a way to stream its events.
+function running(prompt: string) {
+  for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
+  S.link = "linked";
+  S.view = "chat";
+  S.session = SESSION;
+  queued.clear();
+  renderChat();
+  const turn = newTurn(prompt);
+  turnState(turn).user = true;
+  startRun(SESSION, turn, null);
+  const events = follow(SESSION, turn);
+  const emit = (ev: BarEvent) => events.onmessage(ev);
+  emit({ kind: "started", run_id: "run-1", session_id: SESSION });
+  return { turn, emit };
+}
+
+const said = (turn: Turn) => turnElement(turn)?.textContent ?? "";
+const sent = () => calls.filter(call => call.cmd === "send_prompt").map(call => (call.args as { message: string }).message);
+
+test("a prompt typed during a reply goes into it and shows before the rest of the reply", async () => {
+  const { turn, emit } = running("Plan my trip");
+  emit({ kind: "text", segment: 0, html: "<p>Looking at trains.</p>" });
+  runFrames();
+
+  answers.steer_run = "taken";
+  calls.length = 0;
+  await send("Only after 9am");
+  await settle();
+  assert.deepEqual(calls.find(call => call.cmd === "steer_run")?.args, { runId: "run-1", message: "Only after 9am" });
+  assert.deepEqual(sent(), [], "nothing is sent as a prompt of its own");
+  assert.equal(turnState(turn).stopped, false, "the reply was not stopped");
+
+  const turns = turnsOf(body()!);
+  const next = turns.at(-1)!;
+  assert.notEqual(next, turn);
+  assert.equal(viewOf(next).steered, true);
+  assert.match(said(next), /Only after 9am/);
+  assert.match(said(next), /Sent during the reply/);
+
+  // The model goes on in the same piece of text: only what came after shows.
+  emit({ kind: "text", segment: 0, html: "<p>Looking at trains.</p>\n<p>The 9:40 works.</p>" });
+  emit({ kind: "finished", status: "completed" });
+  runFrames();
+  assert.match(said(turn), /Looking at trains\./);
+  assert.doesNotMatch(said(turn), /9:40/);
+  assert.match(said(next), /The 9:40 works\./);
+  assert.doesNotMatch(said(next), /Looking at trains/);
+  assert.equal(turnState(next).done, true);
+  delete answers.steer_run;
+});
+
+test("prompts the reply did not take go out together once it ends", async () => {
+  const { emit } = running("Summarise my inbox");
+  answers.steer_run = "ended";
+  calls.length = 0;
+  await send("Skip newsletters");
+  await send("And flag anything from my boss");
+  await settle();
+  assert.deepEqual(queued.get(SESSION)?.list, ["Skip newsletters", "And flag anything from my boss"]);
+  assert.deepEqual(sent(), []);
+
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(sent(), ["Skip newsletters\n\nAnd flag anything from my boss"], "one message, not one by one");
+  assert.equal(queued.has(SESSION), false);
+  delete answers.steer_run;
+});
+
+test("stopping by hand sends the whole queue at once", async () => {
+  running("Book a table");
+  queued.set(SESSION, { list: ["for four", "near the office"], sending: [], held: false });
+  calls.length = 0;
+  stop();
+  await later();
+  await settle();
+  assert.deepEqual(sent(), ["for four\n\nnear the office"]);
+});
+
+test("a stopped reply keeps what it did: its steps, folded, and its text", async () => {
+  const { turn, emit } = running("Check the weather");
+  emit({ kind: "reasoning", delta: "Looking it up" });
+  emit({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Searching" });
+  emit({ kind: "tool_result", call_id: "call-1", name: "web_search", success: true } as BarEvent);
+  emit({ kind: "text", segment: 0, html: "<p>So far it looks</p>" });
+  stop();
+  runFrames();
+  const element = turnElement(turn)!;
+  assert.match(element.querySelector(".dcoderturn")?.textContent ?? "", /1 tool call/);
+  assert.match(element.textContent ?? "", /So far it looks/);
+  assert.match(element.querySelector(".dstopped")?.textContent ?? "", /Stopped/);
+  // It opens like a finished turn's.
+  (element.querySelector(".dcoderturn button") as HTMLButtonElement).click();
+  assert.ok(turnElement(turn)!.querySelector(".tool.step"), "the steps open");
+});
+
+// Last: an older server is remembered for the rest of the run of the app.
+test("with an older server, prompts wait in the queue and go out as one", async () => {
+  const { emit } = running("Find a flight");
+  answers.steer_run = "unsupported";
+  calls.length = 0;
+  await send("Direct only");
+  await settle();
+  await send("Under 300 euros");
+  await settle();
+  assert.equal(calls.filter(call => call.cmd === "steer_run").length, 1, "it asks only once");
+  assert.deepEqual(queued.get(SESSION)?.list, ["Direct only", "Under 300 euros"]);
+  assert.match(bar.querySelector(".dhints")!.textContent!, /queue/);
+
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(sent(), ["Direct only\n\nUnder 300 euros"]);
+  delete answers.steer_run;
+});

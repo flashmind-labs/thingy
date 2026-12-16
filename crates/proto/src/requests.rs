@@ -1362,6 +1362,13 @@ requests! {
     /// Transcription then listens for those alone, and with one it hears
     /// only that one. `BadRequest` for a code it does not offer.
     436 SetSpeakingLanguages { languages: Vec<String> } => Call<SpeakingLanguages>
+    /// Sends `message` into the caller's running run `run_id`, as the user's
+    /// next message. The model reads it at its next step, once the tool
+    /// calls running now finish, and the chat keeps it as a user message
+    /// there. The answer waits until the run takes it: `Ended` when the run
+    /// ended or stopped before it could, so the app sends it as a prompt.
+    /// Servers from before it do not answer it.
+    437 SteerRun { run_id: String, message: String } => Call<Steered>
 }
 
 #[cfg(test)]

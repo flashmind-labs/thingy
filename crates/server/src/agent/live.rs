@@ -1,12 +1,13 @@
 //! Event feed of a running run, kept in memory only while it is active.
 
-use crate::protocol::{Event, RunEvent};
+use crate::protocol::{Event, RunEvent, Steered};
 use flashmind::core::CancellationToken;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
+    mem,
     sync::{Mutex, MutexGuard, PoisonError},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 pub struct LiveRun {
     pub cancel: CancellationToken,
@@ -14,6 +15,32 @@ pub struct LiveRun {
     pub done: CancellationToken,
     events: Mutex<Vec<Event>>,
     tx: broadcast::Sender<Event>,
+    steering: Mutex<Steering>,
+}
+
+/// Messages the user sent into a running turn, waiting for the model's next
+/// step. Only a turn's model loop takes them, and only while it is `open`.
+#[derive(Default)]
+struct Steering {
+    open: bool,
+    waiting: VecDeque<Steer>,
+}
+
+/// A message sent into a running turn, answered once the run takes it.
+pub struct Steer {
+    pub message: String,
+    answer: oneshot::Sender<Steered>,
+}
+
+impl Steer {
+    /// Tells the sender the model will read it on its next step.
+    pub fn taken(self) {
+        let _ = self.answer.send(Steered::Taken {});
+    }
+
+    fn ended(self) {
+        let _ = self.answer.send(Steered::Ended {});
+    }
 }
 
 /// Events a subscriber missed, plus a receiver for the ones that follow.
@@ -30,6 +57,67 @@ impl LiveRun {
             done: CancellationToken::new(),
             events: Mutex::new(Vec::new()),
             tx,
+            steering: Mutex::default(),
+        }
+    }
+
+    /// Hands `message` to the running turn. The answer comes once the turn
+    /// takes it before its next model step, or `Ended` when the run does not
+    /// take messages or ends first.
+    pub fn steer(&self, message: String) -> oneshot::Receiver<Steered> {
+        let (answer, taken) = oneshot::channel();
+        let steer = Steer { message, answer };
+        let mut steering = self.steering();
+
+        if steering.open && !self.cancel.is_cancelled() {
+            steering.waiting.push_back(steer);
+        } else {
+            steer.ended();
+        }
+
+        taken
+    }
+
+    /// Starts taking messages sent into the run.
+    pub fn open_steering(&self) {
+        self.steering().open = true;
+    }
+
+    /// The messages sent into the run since it last looked, oldest first.
+    /// One whose sender stopped waiting is dropped: its app sends it again
+    /// as a prompt.
+    pub fn take_steers(&self) -> Vec<Steer> {
+        let mut steering = self.steering();
+        if !steering.open {
+            return Vec::new();
+        }
+        mem::take(&mut steering.waiting)
+            .into_iter()
+            .filter(|steer| !steer.answer.is_closed())
+            .collect()
+    }
+
+    /// Whether a message sent into the run waits to be taken.
+    pub fn has_steers(&self) -> bool {
+        let steering = self.steering();
+        steering.open
+            && steering
+                .waiting
+                .iter()
+                .any(|steer| !steer.answer.is_closed())
+    }
+
+    /// Stops taking messages; any still waiting are answered `Ended`, so the
+    /// app sends them as a prompt.
+    pub fn close_steering(&self) {
+        let waiting = {
+            let mut steering = self.steering();
+            steering.open = false;
+            mem::take(&mut steering.waiting)
+        };
+
+        for steer in waiting {
+            steer.ended();
         }
     }
 
@@ -77,6 +165,10 @@ impl LiveRun {
     fn after(events: &[Event], after: i64) -> Vec<Event> {
         let start = usize::try_from(after).unwrap_or(0).min(events.len());
         events[start..].to_vec()
+    }
+
+    fn steering(&self) -> MutexGuard<'_, Steering> {
+        self.steering.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn events(&self) -> MutexGuard<'_, Vec<Event>> {

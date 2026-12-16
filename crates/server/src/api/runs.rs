@@ -195,6 +195,21 @@ pub(super) async fn cancel_run(cx: Cx, CancelRun { id }: CancelRun) -> Reply<()>
     Ok(())
 }
 
+/// Sends a message into a running run; answers once the run takes it, or
+/// `Ended` when it ended first.
+pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) -> Reply<Steered> {
+    if message.trim().is_empty() || message.len() > 32768 {
+        return Err(ApiError::bad_request("message must be 1-32768 bytes"));
+    }
+
+    owned_run(&cx, &run_id).await?;
+    let Some(live) = cx.app.live(&run_id).await else {
+        return Ok(Steered::Ended {});
+    };
+
+    Ok(live.steer(message).await.unwrap_or(Steered::Ended {}))
+}
+
 /// Resumes a run's events after `after`, the last `seq` the client saw.
 pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Reply<()> {
     let GetEvents { run_id, after } = req;

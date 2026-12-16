@@ -162,6 +162,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dmuted { font-size: 12.5px; color: var(--muted); display: flex; gap: 8px; align-items: center; line-height: 18px }
 .derr { font-size: 12.5px; color: var(--err) }
 .dmuted.dstopped { color: var(--err); gap: 10px }
+.dmuted.dsteered { align-self: flex-end; font-size: 11.5px; margin-top: -4px }
 /* A turn the server started, such as an agent reporting back or a routine. */
 .dsystem { align-self: center; text-align: center; font-size: 12px; line-height: 18px; color: var(--muted) }
 .dcodercard { flex: none }

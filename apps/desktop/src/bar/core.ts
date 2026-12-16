@@ -1,6 +1,7 @@
 // The bar's page, and the pane the command center window shows it in.
 
 
+import type { ChatQueue } from "../chat/queue-state.ts";
 import type { PanePage } from "./pane.ts";
 import type { GroupState } from "../chat/groups.ts";
 import type { ChatBody } from "../ui/turn.ts";
@@ -143,10 +144,11 @@ export const live = new Map<string | null, LiveEntry>();
 // The chat's next prompt waits for that, so the server has the stop first.
 export const stopping = new Map<string | null, Promise<unknown>>();
 export const here = () => live.get(S.session);
-// Prompts typed while a chat's reply runs, by session id, oldest first. Each
-// sends as its own turn once the reply before it finishes cleanly; a stopped
-// or failed reply holds them until the user sends them with Cmd-Return.
-export const queued = new Map<string | null, { list: string[]; held: boolean }>();
+// Prompts typed while a chat's reply runs, by session id, oldest first. They
+// go into the reply when the server takes them; the rest go out together as
+// one message once it ends. A failed reply holds them until the user sends
+// them with Cmd-Return.
+export const queued = new Map<string | null, ChatQueue>();
 export function entry(id: string | null): LiveEntry {
   let e = live.get(id);
   if (!e) live.set(id, e = { run: null, approval: null, body: null });

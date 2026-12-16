@@ -505,6 +505,46 @@ async fn a_stopped_turn_keeps_what_it_said() {
     );
 }
 
+#[tokio::test]
+async fn a_prompt_stopped_at_once_stays_in_the_chat() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Stalls {
+        go: Arc::new(Semaphore::new(0)),
+        turns: Mutex::new(Vec::new()),
+    });
+    let app = app_on(store, provider).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let crate::store::CreateRun::Created(run) =
+        app.submit(&user, message(chat)).await.expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    app.cancel(&run.id).await;
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run stops");
+
+    let kept = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's");
+    assert!(
+        matches!(kept.first().map(|message| &message.body), Some(StoredBody::User { content, .. }) if content == "Halloween events today in Tokyo"),
+        "the prompt stays: {kept:?}"
+    );
+    assert!(
+        matches!(kept.last().map(|message| &message.body), Some(StoredBody::Assistant { content }) if content.ends_with(super::STOPPED)),
+        "it says it was stopped: {kept:?}"
+    );
+}
+
 #[test]
 fn a_provider_refusal_says_what_to_fix() {
     let cases = [

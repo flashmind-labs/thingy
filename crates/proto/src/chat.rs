@@ -255,6 +255,17 @@ ffi_structs! {
 }
 
 ffi_enum! {
+    /// What became of a `SteerRun` message: `Taken` once it is in the run,
+    /// before the model's next step; `Ended` when the run ended first or
+    /// takes no messages, so the app sends it as a prompt.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Steered {
+        0 Taken {}
+        1 Ended {}
+    }
+}
+
+ffi_enum! {
     /// The user's answer to an `Approval`. `Always` also stops asking for
     /// that action.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
