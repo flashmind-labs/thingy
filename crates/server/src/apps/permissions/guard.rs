@@ -2,7 +2,8 @@
 
 use super::{
     Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, action_name,
-    append_fields, approval_for, call_fields, lookup, lookup_in, reads_by_hint, records, row,
+    append_fields, approval_for, call_fields, describe_call, group_fields, group_records, lookup,
+    lookup_in, named_count, read_back, reads_by_hint, records, records::MAX_FETCHED, row,
     went_through,
 };
 use crate::{
@@ -231,18 +232,46 @@ pub(crate) fn close_open_calls(conversation: &mut Conversation, output: &str) {
     }
 }
 
+/// The open calls one answer to `answered` covers, in order: it and the other open calls of the
+/// same app tool, which its card lists. The Mac's tools and tools outside the rules are
+/// answered alone.
+pub(crate) fn approval_group<'a>(open: &'a [ToolCall], answered: &str) -> Vec<&'a ToolCall> {
+    let Some(call) = open.iter().find(|call| call.id == answered) else {
+        return Vec::new();
+    };
+    let grouped = matches!(
+        lookup(&call.name),
+        Some((
+            ToolApp::Catalog(_) | ToolApp::Added { .. } | ToolApp::Media,
+            _
+        ))
+    );
+
+    if !grouped {
+        return vec![call];
+    }
+
+    let slug = ToolSlug::new(&call.name);
+    open.iter()
+        .filter(|other| ToolSlug::new(&other.name) == slug)
+        .collect()
+}
+
 /// The card for the first open call, the one an answer resumes.
 pub(crate) fn waiting_approval(
     conversation: &Conversation,
     is_project: bool,
 ) -> Option<HistoryEntry> {
-    let call = open_calls(conversation).into_iter().next()?;
+    let open = open_calls(conversation);
+    let call = open.first()?.clone();
     let (app, _) = lookup_in(&call.name, is_project)?;
+    let group = approval_group(&open, &call.id);
     let fields = match app {
         ToolApp::Mac => {
             let goal = crate::app::desktop::goal("", conversation);
             crate::tools::mac::approval_fields(&goal, &call.name, &call.arguments)
         }
+        _ if group.len() > 1 => group_fields(&app, &group, group_records(&group, conversation)),
         _ => {
             let mut fields = call_fields(&app, &call.name, &call.arguments);
             append_fields(&mut fields, records(&call, conversation));
@@ -257,6 +286,41 @@ pub(crate) fn waiting_approval(
         },
         query_id: call.id,
     })
+}
+
+/// Fills in the card of the parked call `call_id`: what its records are or, when the reply
+/// made several calls of its tool, each of them as an item, so one answer covers them all.
+pub(crate) async fn describe_parked(
+    user: &User,
+    approval: &mut Approval,
+    call_id: &str,
+    conversation: &Conversation,
+) {
+    let open = open_calls(conversation);
+    let group = approval_group(&open, call_id);
+
+    if group.len() > 1
+        && let Some((app, _)) = lookup(&group[0].name)
+    {
+        let mut named = group_records(&group, conversation);
+        // The first few the chat has not named are read back, as for one call.
+        let mut fetched = 0;
+
+        for (found, call) in named.iter_mut().zip(&group) {
+            if found.is_empty() && fetched < MAX_FETCHED {
+                fetched += 1;
+                *found = read_back(user, call).await;
+            }
+        }
+
+        approval.fields = group_fields(&app, &group, named);
+        return;
+    }
+
+    append_fields(
+        &mut approval.fields,
+        describe_call(user, call_id, conversation).await,
+    );
 }
 
 /// [`allow_always`] in a chat that may be a project's.
@@ -330,7 +394,7 @@ impl Tool for Guarded {
         match check(&self.shared.rules, &self.app, self.slug.as_ref(), &ctx.args) {
             Check::Run => self.tool.execute(ctx).await,
             Check::Refuse(reason) => Ok(ToolResult::success(ctx.tool_call_id, reason)),
-            Check::Ask(_) if self.shared.approved.0.as_deref() == Some(ctx.tool_call_id) => {
+            Check::Ask(_) if self.shared.approved.0.contains(ctx.tool_call_id) => {
                 self.tool.execute(ctx).await
             }
             Check::Ask(approval) => {
@@ -369,8 +433,12 @@ impl Tool for Guarded {
         self.tool.max_output_lines()
     }
 
+    /// "20 items" for a batch, which the chat shows after the tool's name.
     fn humanize(&self, args: &Value) -> String {
-        self.tool.humanize(args)
+        match named_count(args) {
+            Some(count) if count > 1 => format!("{count} items"),
+            _ => self.tool.humanize(args),
+        }
     }
 
     fn concurrent(&self) -> bool {

@@ -52,6 +52,7 @@ pub(super) const DELETES: &[&str] = &[
 pub(super) const MOVES: &[&str] = &[
     "GMAIL_BATCH_MODIFY_MESSAGES",
     "OUTLOOK_MOVE_MESSAGE",
+    "OUTLOOK_BATCH_MOVE_MESSAGES",
     "FASTMAIL_UPDATE_EMAIL",
 ];
 
@@ -189,6 +190,63 @@ pub(super) fn records(call: &ToolCall, conversation: &Conversation) -> Vec<Appro
     shown
 }
 
+/// The card of several calls of one tool that one answer covers: a warning when one of them
+/// has one, then each call as an item, named by `named`, its records, where those were found.
+pub(super) fn group_fields(
+    app: &ToolApp,
+    group: &[&ToolCall],
+    named: Vec<Vec<ApprovalField>>,
+) -> Vec<ApprovalField> {
+    let mut shown: Vec<ApprovalField> = group
+        .iter()
+        .find_map(|call| warning(app, &ToolSlug::new(&call.name), &call.arguments))
+        .into_iter()
+        .collect();
+
+    for ((call, mut about), item) in group.iter().zip(named).zip(1..) {
+        about.extend(fields(&call.arguments));
+
+        // With nothing else to tell it by, an item shows the start of the ID it names.
+        if about.is_empty() {
+            about = id_fields(&call.arguments);
+        }
+
+        shown.extend(in_item(about, item));
+    }
+
+    shown
+}
+
+/// The records each call of `group` names, from earlier results in `conversation`.
+pub(super) fn group_records(
+    group: &[&ToolCall],
+    conversation: &Conversation,
+) -> Vec<Vec<ApprovalField>> {
+    group
+        .iter()
+        .map(|call| records(call, conversation))
+        .collect()
+}
+
+/// The IDs `args` names, cut short, for a record nothing else describes.
+fn id_fields(args: &Value) -> Vec<ApprovalField> {
+    const ID_CHARS: usize = 24;
+    let Value::Object(args) = args else {
+        return Vec::new();
+    };
+    args.iter()
+        .filter(|(key, _)| is_id(key))
+        .filter_map(|(key, value)| {
+            Some(ApprovalField {
+                label: field_label(key),
+                value: shorten(value.as_str()?.trim(), ID_CHARS),
+                item: None,
+            })
+        })
+        .filter(|field| !field.value.is_empty())
+        .collect()
+}
+
 /// `fields` as the fields of the card's `item`th item.
 fn in_item(fields: Vec<ApprovalField>, item: u32) -> impl Iterator<Item = ApprovalField> {
     fields.into_iter().map(move |field| ApprovalField {
@@ -210,15 +268,19 @@ pub(crate) fn append_fields(fields: &mut Vec<ApprovalField>, more: Vec<ApprovalF
     }));
 }
 
-/// "37 more" after the records a batch names, when the card lists only `listed` of them.
-fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
-    let named = args
-        .as_object()?
+/// How many records a call names in its longest list of IDs, as when a batch moves 20 emails.
+pub(crate) fn named_count(args: &Value) -> Option<usize> {
+    args.as_object()?
         .iter()
         .filter(|(key, _)| is_id(key))
         .filter_map(|(_, value)| value.as_array())
         .map(Vec::len)
-        .max()?;
+        .max()
+}
+
+/// "37 more" after the records a batch names, when the card lists only `listed` of them.
+fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
+    let named = named_count(args)?;
     (listed > 0 && named > listed).then(|| ApprovalField {
         label: "And".to_owned(),
         value: format!("{} more", named - listed),
@@ -279,6 +341,11 @@ pub(super) const LOOKUPS: &[Lookup] = &[
         tools: &["OUTLOOK_REPLY_EMAIL", "OUTLOOK_MOVE_MESSAGE"],
         read: "OUTLOOK_GET_MESSAGE",
         args: &[("message_id", "message_id")],
+    },
+    Lookup {
+        tools: &["OUTLOOK_BATCH_MOVE_MESSAGES"],
+        read: "OUTLOOK_GET_MESSAGE",
+        args: &[("message_ids", "message_id")],
     },
     Lookup {
         tools: &[

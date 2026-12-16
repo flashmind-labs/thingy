@@ -336,7 +336,7 @@ impl Fixture {
         let tool = permissions::guard(
             vec![Arc::new(Reply(self.sent.clone()))],
             rules,
-            Approved(None),
+            Approved::default(),
             &HashSet::new(),
             &ServerHints::new(),
             Some(grants.clone()),

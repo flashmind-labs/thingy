@@ -13,6 +13,7 @@ pub mod feeds;
 pub mod grants;
 pub mod permissions;
 
+pub(crate) mod bound;
 pub(crate) mod custom_mcp;
 pub(crate) mod markdown;
 pub mod mcp;

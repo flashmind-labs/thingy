@@ -31,8 +31,8 @@ use crate::{
     agent::tool_attachments,
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
-    apps::markdown,
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
+    apps::{bound, markdown},
     memory::memories::{Exchange, Turn, clip},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, Usage, desktop::Request},
     routines::cron,
@@ -46,7 +46,7 @@ use chrono::Utc;
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
     types::{
-        AgentEvent, AgentInput, ContentPart,
+        AgentEvent, AgentInput, ContentPart, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
     },
 };
@@ -62,6 +62,7 @@ use std::{
     time::SystemTime,
 };
 use tokio::time::{Instant, sleep, timeout};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 impl App {
@@ -290,11 +291,26 @@ impl App {
             );
         }
 
-        let approved = Approved(
-            answer
-                .filter(|answer| answer.decision != (ApprovalDecision::Deny {}))
-                .map(|answer| answer.call_id.clone()),
-        );
+        // The calls an answer covers: the one asked about and the other calls of its tool its
+        // card listed. Allowed, they run without asking again; denied, none of them runs.
+        let answered: HashSet<String> = answer
+            .map(|answer| {
+                permissions::approval_group(&open, &answer.call_id)
+                    .into_iter()
+                    .map(|call| call.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let allowed = answer.is_some_and(|answer| answer.decision != (ApprovalDecision::Deny {}));
+        // Tools outside the app rules allow only the call asked about.
+        let allowed_once = answer
+            .filter(|_| allowed)
+            .map(|answer| answer.call_id.clone());
+        let approved = Approved(if allowed {
+            answered.clone()
+        } else {
+            HashSet::new()
+        });
         // A routine's run may act without asking where a grant of the
         // routine lets the call through.
         let routine_grants = message
@@ -331,7 +347,7 @@ impl App {
             registry.register(Arc::new(tools::InstallSkillTool {
                 store: self.store.clone(),
                 owner: user.skill_owner(),
-                approved: approved.0.clone(),
+                approved: allowed_once.clone(),
             }));
         }
 
@@ -353,7 +369,7 @@ impl App {
                 let act = free.is_some();
                 let mac = Arc::new(Mac {
                     session: MacSession::new(connection.clone(), goal),
-                    approved: approved.0.clone(),
+                    approved: allowed_once.clone(),
                     describer: self.describer(user, &model, sees_images),
                     free: free.unwrap_or_default(),
                     told_chrome_setting: Default::default(),
@@ -367,7 +383,7 @@ impl App {
                 if act {
                     registry.register(Arc::new(tools::BrewInstallTool {
                         desktop: connection.clone(),
-                        approved: approved.0.clone(),
+                        approved: allowed_once.clone(),
                     }));
                 }
                 // Commands run without asking (`shell::ASKS_BEFORE_RUNNING`), so
@@ -375,7 +391,7 @@ impl App {
                 if act && !untrusted {
                     registry.register(Arc::new(tools::RunCommandTool {
                         desktop: connection,
-                        approved: approved.0.clone(),
+                        approved: allowed_once.clone(),
                     }));
                 }
                 Some(mac)
@@ -390,7 +406,7 @@ impl App {
         } else {
             app_tools
         };
-        let mut tools = markdown::wrap(app_tools);
+        let mut tools = bound::wrap(markdown::wrap(app_tools));
         tools.push(send_file);
         // Media made with the user's own keys spends their money, so it
         // asks first, and a turn on untrusted text never gets it.
@@ -402,7 +418,7 @@ impl App {
         if !is_cron && !untrusted && registry.contains("cron_create") {
             registry.register(Arc::new(RequestGrantTool {
                 user: user.clone(),
-                approved: approved.0.clone(),
+                approved: allowed_once.clone(),
             }));
         }
 
@@ -435,39 +451,29 @@ impl App {
         let turn_started = Utc::now();
         // Conversation entries do not record whether a tool failed; the apps need it.
         let mut failed_tools = HashSet::new();
-        // The guarded call the run stops on to ask the user, if any.
-        let mut parked = None;
         // The turn's calls, which the gates read with the reply. An approved
         // call that ran on resuming counts, so "sent" after Allow holds.
         let mut calls = Vec::new();
         // The web pages the reply used, shown under it.
         let mut sources = ReplySources::default();
 
-        // Close the open calls first: an answer runs them in order, a new message leaves them undone.
-        for call in open {
-            let result = match answer {
-                None => ToolResult::success(&call.id, permissions::SKIPPED),
-                Some(answer)
-                    if answer.call_id == call.id
-                        && answer.decision == (ApprovalDecision::Deny {}) =>
-                {
-                    ToolResult::success(&call.id, permissions::DENIED)
-                }
-                Some(_) => {
-                    live.push(RunEvent::ToolStarted {
-                        name: call.name.clone(),
-                        call_id: call.id.clone(),
-                        description: registry.humanize(&call),
-                    });
-                    registry.execute(&call, None, cancel).await
-                }
-            };
+        // Close the open calls first: an answer runs them, a new message leaves them undone.
+        let resume = match answer {
+            None => Resume::Skipped,
+            Some(_) if allowed => Resume::Allowed,
+            Some(_) => Resume::Denied(&answered),
+        };
+        let started = |call: &ToolCall| {
+            live.push(RunEvent::ToolStarted {
+                name: call.name.clone(),
+                call_id: call.id.clone(),
+                description: registry.humanize(call),
+            });
+        };
+        // The guarded call the run stops on to ask the user, if any.
+        let (closed, mut parked) = run_open_calls(&registry, open, resume, cancel, started).await;
 
-            if let Some(stop) = Parked::from(&call.id, &result) {
-                parked = Some(stop);
-                break;
-            }
-
+        for (call, result) in closed {
             conversation.add(ConversationEntry::tool(&call.id, result.output()));
 
             if answer.is_some() {
@@ -1135,8 +1141,13 @@ impl App {
         // A call that only names its records, such as a message ID, says what
         // they are, so the user knows what it acts on.
         if let Some(parked) = &mut parked {
-            let described = permissions::describe_call(user, &parked.call_id, &conversation).await;
-            permissions::append_fields(&mut parked.approval.fields, described);
+            permissions::describe_parked(
+                user,
+                &mut parked.approval,
+                &parked.call_id,
+                &conversation,
+            )
+            .await;
             saved.steps.push(Step {
                 sent_at: Utc::now(),
                 body: StepBody::Approval {
@@ -1401,3 +1412,95 @@ impl App {
         }
     }
 }
+
+/// How the user answered the card a resumed turn stopped on.
+#[derive(Clone, Copy)]
+enum Resume<'a> {
+    /// They wrote again instead, so no open call runs.
+    Skipped,
+    /// The calls the card covered do not run; the others do.
+    Denied(&'a HashSet<String>),
+    Allowed,
+}
+
+/// Runs the open calls of a resumed turn as `resume` says, in batches as the agent runs a
+/// reply's calls, at most [`bound::AT_ONCE`] at a time; `started` hears of each that runs.
+/// Returns the calls closed, with their results in call order, and the first call that asked
+/// again: it stays open, and no later batch runs.
+async fn run_open_calls(
+    registry: &ToolRegistry,
+    open: Vec<ToolCall>,
+    resume: Resume<'_>,
+    cancel: &CancellationToken,
+    started: impl Fn(&ToolCall),
+) -> (Vec<(ToolCall, ToolResult)>, Option<Parked>) {
+    let mut closed = Vec::with_capacity(open.len());
+    let mut parked = None;
+
+    for batch in resumed_batches(registry, open) {
+        if parked.is_some() {
+            break;
+        }
+
+        let runs: Vec<_> = batch
+            .iter()
+            .map(|call| async {
+                match resume {
+                    Resume::Skipped => ToolResult::success(&call.id, permissions::SKIPPED),
+                    Resume::Denied(covered) if covered.contains(&call.id) => {
+                        ToolResult::success(&call.id, permissions::DENIED)
+                    }
+                    Resume::Denied(_) | Resume::Allowed => {
+                        started(call);
+                        registry.execute(call, None, cancel).await
+                    }
+                }
+            })
+            .collect();
+        let results: Vec<ToolResult> = futures::stream::iter(runs)
+            .buffered(bound::AT_ONCE)
+            .collect()
+            .await;
+
+        for (call, result) in batch.into_iter().zip(results) {
+            if let Some(stop) = Parked::from(&call.id, &result) {
+                parked.get_or_insert(stop);
+                continue;
+            }
+
+            closed.push((call, result));
+        }
+    }
+
+    (closed, parked)
+}
+
+/// The open calls in batches, as the agent runs a reply's calls: consecutive calls that may run
+/// together, and each call that must run alone by itself.
+fn resumed_batches(registry: &ToolRegistry, open: Vec<ToolCall>) -> Vec<Vec<ToolCall>> {
+    let mut batches = Vec::new();
+    let mut together = Vec::new();
+
+    for call in open {
+        if registry.is_concurrent(&call) {
+            together.push(call);
+            continue;
+        }
+
+        if !together.is_empty() {
+            batches.push(mem::take(&mut together));
+        }
+
+        batches.push(vec![call]);
+    }
+
+    if !together.is_empty() {
+        batches.push(together);
+    }
+
+    batches
+}
+
+#[cfg(test)]
+#[path = "../../tests/app_run_turn.rs"]
+mod tests;

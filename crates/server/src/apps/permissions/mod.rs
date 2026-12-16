@@ -6,11 +6,16 @@ mod guard;
 mod records;
 pub(crate) use actions::{actions_since, went_through};
 pub(crate) use guard::{
-    ApprovalPayload, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, close_open_calls,
-    guard, open_calls, read_tool_app, read_tools_only, waiting_approval,
+    ApprovalPayload, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat, approval_group,
+    close_open_calls, describe_parked, guard, open_calls, read_tool_app, read_tools_only,
+    waiting_approval,
 };
-use records::{DELETES, SENDS, fields, moves_mail, parse_output, records, warning};
-pub(crate) use records::{append_fields, describe_call, field_label, is_id, read_back, shorten};
+use records::{
+    DELETES, SENDS, fields, group_fields, group_records, moves_mail, parse_output, records, warning,
+};
+pub(crate) use records::{
+    append_fields, describe_call, field_label, is_id, named_count, read_back, shorten,
+};
 
 use crate::{
     apps::{
@@ -662,8 +667,10 @@ pub(crate) fn added_actions(tools: &[ServerTool]) -> Vec<String> {
         .collect()
 }
 
-/// The tool call the user just allowed once, which runs without asking.
-pub(crate) struct Approved(pub(crate) Option<String>);
+/// The tool calls the user just allowed once, which run without asking: the call answered and
+/// the other calls of its tool that its card listed ([`approval_group`]).
+#[derive(Debug, Default)]
+pub(crate) struct Approved(pub(crate) HashSet<String>);
 
 #[cfg(test)]
 #[path = "../../tests/apps_permissions.rs"]

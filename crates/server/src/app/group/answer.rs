@@ -297,7 +297,7 @@ impl App {
                 let guarded = permissions::guard(
                     tools,
                     rules,
-                    Approved(None),
+                    Approved::default(),
                     &composio.hinted,
                     &mcp.said,
                     None,

@@ -1,7 +1,7 @@
 // A chat's turns: the prompt, the work before the answer, the answer and
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
-import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 import { endThinking, layout, think, toolSteps, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
@@ -85,6 +85,16 @@ function stepRow(step: Step, index: number): WorkStep {
   return { key: step.id || `step:${index}`, kind: stepKind(step.name), verb, target, label, state: step.state };
 }
 
+/// Repeated calls of one tool as one row: running while one runs, stopped
+/// when one stopped, failed only when every one failed.
+function stepsRow(steps: readonly Step[], index: number): WorkStepGroup {
+  const rows = steps.map((step, at) => ({ ...stepRow(step, index), key: step.id || `step:${index}:${at}` }));
+  const first = rows[0];
+  const failed = rows.filter(row => row.state === "bad").length;
+  const state = rows.some(row => row.state === "run") ? "run" : rows.some(row => row.state === "stop") ? "stop" : failed === rows.length ? "bad" : "ok";
+  return { key: `steps:${first.key}`, kind: first.kind, label: first.label, count: rows.length, failed, state, steps: rows };
+}
+
 /// Turns drawn so far, so each turn's thoughts have their own keys.
 let turnCount = 0;
 
@@ -99,9 +109,13 @@ export function drawWork(turn: Turn) {
   const firstText = steps.findIndex(step => step.kind === "text");
   const blocks = layout(steps, running, opened).map((block): WorkBlock => block.kind === "text"
     ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
-    : { kind: "work", key: block.key, rows: block.rows.map((row): WorkRow => row.kind === "tool"
-      ? { kind: "tool", step: stepRow(row.step, row.index) }
-      : { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) }) });
+    : { kind: "work", key: block.key, rows: block.rows.map((row): WorkRow => {
+      switch (row.kind) {
+        case "tool": return { kind: "tool", step: stepRow(row.step, row.index) };
+        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index) };
+        case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
+      }
+    }) });
 
   // Text written last says the turn is alive.
   const last = steps.at(-1);

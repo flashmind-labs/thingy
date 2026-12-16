@@ -126,6 +126,17 @@ export function doneLabel(label: string) {
   return past ? past + text.slice(head.length) : text;
 }
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/// What a step of tool `name` says, from the server's `description` of the
+/// call: its own words for the tools it describes; for an app tool, its name
+/// with the count of items a batch acts on ("Outlook: batch move messages,
+/// 20 items"). Live and saved steps read the same.
+export function stepLabel(name: string, description: string | null): string {
+  if (description && DESCRIBED.has(name)) return description;
+  const label = toolLabel(name);
+  const items = description?.match(/^(\d+) items$/);
+  if (label && items) return `${label}, ${items[1]} items`;
+  return label || description || "Using a tool";
+}
 export function toolLabel(name: string) {
   if (TOOL_LABELS[name]) return TOOL_LABELS[name];
   const words = name.split(/[_.-]/).filter(w => w.trim()).map(w => w.toLowerCase());

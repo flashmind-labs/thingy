@@ -19,7 +19,13 @@ function streamed(): TurnStep[] {
 }
 
 /// What the blocks show, one word per row.
-const shown = (blocks: TurnBlock[]) => blocks.map(block => block.kind === "text" ? `text ${block.html}` : `${block.key}: ${block.rows.map(row => row.kind === "thinking" ? `thinking ${row.thought.text}` : `tool ${row.step.id}`).join(", ")}`);
+const shown = (blocks: TurnBlock[]) => blocks.map(block => block.kind === "text" ? `text ${block.html}` : `${block.key}: ${block.rows.map(row => {
+  switch (row.kind) {
+    case "thinking": return `thinking ${row.thought.text}`;
+    case "tool": return `tool ${row.step.id}`;
+    case "tools": return `tools ${row.steps.map(step => step.id).join(" ")}`;
+  }
+}).join(", ")}`);
 
 test("a live turn keeps each step where it happened", () => {
   const steps = streamed();
@@ -63,7 +69,8 @@ test("a running turn keeps every call where it ran between its thoughts", () => 
 test("a running turn shows the calls before and after its texts", () => {
   const steps = streamed().slice(0, 3);
   startTool(steps, tool("b"), 2500);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tool a, tool b"]);
+  startTool(steps, { ...tool("c"), name: "read_mail", label: "Read mail" }, 2600);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tools a b, tool c"]);
 });
 
 test("a finished turn without tools keeps its thoughts", () => {
@@ -105,4 +112,37 @@ test("the server's copy keeps what the reader did to a thought", () => {
   const merged = mergeSteps(live, fresh);
   assert.deepEqual(merged[0], { kind: "thinking", thought: { text: "First look.", start: 0, ms: 1000, touched: false, open: true, ended: false } });
   assert.equal(merged[1], fresh[1]);
+});
+
+test("repeated calls of one tool share a row that counts them", () => {
+  const move = (id: string) => ({ id, name: "outlook_move_message", label: "Outlook move message", state: "run" as const });
+  const steps: TurnStep[] = [];
+  think(steps, "Clean up.", 0);
+  for (let n = 0; n < 22; n++) startTool(steps, move(`m${n}`), 1000 + n);
+  endTool(steps, "m3", false);
+  // A batch says how many items it acts on, so it is a row of its own.
+  startTool(steps, { id: "batch", name: "outlook_batch_move_messages", label: "Outlook batch move messages, 20 items", state: "run" }, 2000);
+  think(steps, "Again.", 3000);
+  startTool(steps, move("later"), 4000);
+
+  const box = layout(steps, true, false)[0];
+  if (box.kind !== "work") throw new Error("the turn starts with its work");
+  const rows = box.rows;
+  assert.deepEqual(shown([{ kind: "work", key: "start", rows }]), [
+    `start: thinking Clean up., tools ${Array.from({ length: 22 }, (_, n) => `m${n}`).join(" ")}, tool batch, thinking Again., tool later`,
+  ]);
+  // The row sits where the first call ran and keeps each call to open.
+  const group = rows[1];
+  assert.equal(group.kind, "tools");
+  if (group.kind !== "tools") return;
+  assert.equal(group.index, 1);
+  assert.equal(group.steps.length, 22);
+  assert.equal(group.steps[3].state, "bad");
+});
+
+test("calls that read differently keep their own rows", () => {
+  const steps: TurnStep[] = [];
+  startTool(steps, { id: "a", name: "attach", label: "Reading lease.pdf", state: "run" }, 0);
+  startTool(steps, { id: "b", name: "attach", label: "Reading notes.txt", state: "run" }, 1);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: tool a, tool b"]);
 });

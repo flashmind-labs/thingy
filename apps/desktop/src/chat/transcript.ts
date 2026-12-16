@@ -27,7 +27,10 @@ export interface WorkStep { key: string; kind: ToolKind; verb: string; target: s
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export interface WorkLive { thinking: boolean; start: number | null }
-export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "tool"; step: WorkStep };
+/// Calls of one tool that read the same, one after another, as one row
+/// that counts them and opens to each. `failed` counts the calls that failed.
+export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }
+export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup };
 /// A box of thoughts and tool calls, or a text the turn wrote between them.
 /// `face` marks the turn's first text, which Thingy's face sits beside.
 export type WorkBlock = { kind: "work"; key: string; rows: WorkRow[] } | { kind: "text"; key: string; html: string; face: boolean };

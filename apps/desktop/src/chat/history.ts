@@ -13,7 +13,7 @@ import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
 import { replyActs } from "./rerun.ts";
-import { QUIET_TOOLS, toolLabel } from "./tools.ts";
+import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -225,7 +225,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" ? { kind: "text", html: answerHtml(x.html) } : x);
-      turnState(turn).steps.push(...savedSteps(steps, (x): Step | null => QUIET_TOOLS.has(x.name) ? null : { id: "", name: x.name, label: x.label || toolLabel(x.name) || "Using a tool", state: x.success ? "ok" : "bad" }));
+      turnState(turn).steps.push(...savedSteps(steps, (x): Step | null => QUIET_TOOLS.has(x.name) ? null : { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad" }));
       for (const x of t.steps) if (x.kind === "tool") toolOutput(turn, x, x.route);
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;

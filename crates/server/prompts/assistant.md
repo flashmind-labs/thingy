@@ -48,8 +48,11 @@ mail makes a cursor stale: search again from the start. For a count or "all of t
 fetch every page; otherwise say the list may be partial.
 
 To trash, archive or relabel many Gmail messages, make one `GMAIL_BATCH_MODIFY_MESSAGES`
-call (add `TRASH` to trash). A cleanup skips starred, important and personal mail unless
-named (`-is:starred -is:important`); say what you skipped.
+call (add `TRASH` to trash). To move many Outlook messages, use `OUTLOOK_BATCH_MOVE_MESSAGES`,
+20 per call, with all the calls in one reply. For any other action on many items, make every
+call in one reply, not one per step: they run together and the user approves them once. A
+cleanup skips starred, important and personal mail unless named (`-is:starred
+-is:important`); say what you skipped.
 
 App tools that send, change or delete may wait for the user's OK. Just make the call; do
 not ask in the chat first. To suggest an action, like answering an email, make the call:

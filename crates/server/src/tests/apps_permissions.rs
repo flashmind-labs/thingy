@@ -168,7 +168,7 @@ async fn making_media_asks_first_with_its_service_and_model() {
         let guarded = guard(
             vec![Arc::new(Named(tool))],
             Rules::default(),
-            Approved(None),
+            Approved::default(),
             &HashSet::new(),
             &ServerHints::new(),
             None,
@@ -202,7 +202,7 @@ async fn making_media_asks_first_with_its_service_and_model() {
     let guarded = guard(
         vec![Arc::new(Named("image_gen"))],
         Rules::default(),
-        Approved(Some("call".into())),
+        Approved(HashSet::from(["call".to_owned()])),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -544,6 +544,7 @@ const CLASSES: &[(&str, Acts)] = &[
     ("OUTLOOK_SEND_EMAIL", WRITES),
     ("OUTLOOK_REPLY_EMAIL", WRITES),
     ("OUTLOOK_MOVE_MESSAGE", WRITES),
+    ("OUTLOOK_BATCH_MOVE_MESSAGES", WRITES),
     ("OUTLOOK_CALENDAR_CREATE_EVENT", WRITES),
     ("OUTLOOK_ACCEPT_EVENT", WRITES),
     ("OUTLOOK_DECLINE_EVENT", WRITES),
@@ -654,7 +655,7 @@ async fn decide_with(
     let guarded = guard(
         vec![Arc::new(Named(tool))],
         rules,
-        Approved(approved.map(str::to_owned)),
+        Approved(approved.into_iter().map(str::to_owned).collect()),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -783,7 +784,7 @@ async fn a_composio_tag_makes_a_listed_read_ask() {
         let guarded = guard(
             vec![Arc::new(Named(tool))],
             Rules::default(),
-            Approved(None),
+            Approved::default(),
             &hinted,
             &ServerHints::new(),
             None,
@@ -1049,7 +1050,7 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
     let guarded = guard(
         vec![Arc::new(Named(FASTMAIL))],
         Rules::default(),
-        Approved(None),
+        Approved::default(),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -1116,7 +1117,7 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
     let guarded = guard(
         vec![Arc::new(Named(GMAIL))],
         Rules::default(),
-        Approved(None),
+        Approved::default(),
         &hinted,
         &ServerHints::new(),
         None,
@@ -1485,7 +1486,7 @@ async fn an_added_servers_word_decides_what_its_tool_does() {
         let guarded = guard(
             vec![Arc::new(Named(tool))],
             level_of(app.as_ref(), level, &[]),
-            Approved(None),
+            Approved::default(),
             &HashSet::new(),
             &said,
             None,
@@ -1696,4 +1697,176 @@ fn the_mac_runs_without_asking_until_the_user_says_to_ask() {
         &mac_actions(),
     )]);
     assert!(mac_free(&off).is_none());
+}
+
+fn move_call(id: &str, message: &str, to: &str) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: "outlook_move_message".into(),
+        arguments: json!({"message_id": message, "destination_id": to}),
+    }
+}
+
+#[test]
+fn one_answer_covers_the_open_calls_of_its_tool() {
+    let send = ToolCall {
+        id: "send".into(),
+        name: "OUTLOOK_SEND_EMAIL".into(),
+        arguments: json!({}),
+    };
+    let click = ToolCall {
+        id: "click".into(),
+        name: "mac_click".into(),
+        arguments: json!({}),
+    };
+    let open = vec![
+        move_call("a", "m1", "archive"),
+        send.clone(),
+        move_call("b", "m2", "archive"),
+        click.clone(),
+        ToolCall {
+            name: "OUTLOOK_MOVE_MESSAGE".into(),
+            ..move_call("c", "m3", "archive")
+        },
+    ];
+    let ids = |answered: &str| -> Vec<String> {
+        approval_group(&open, answered)
+            .into_iter()
+            .map(|call| call.id.clone())
+            .collect()
+    };
+
+    // Names differ only in case between Composio's wrappers and the rules.
+    assert_eq!(ids("b"), ["a", "b", "c"]);
+    assert_eq!(ids("send"), ["send"]);
+    // The Mac asks once per action, outside the app rules.
+    assert_eq!(ids("click"), ["click"]);
+    assert!(ids("gone").is_empty());
+}
+
+#[test]
+fn a_card_for_many_moves_lists_each_email_as_an_item() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "find".into(),
+            name: "outlook_query_emails".into(),
+            arguments: json!({"folder": "inbox"}),
+        }],
+        None,
+    ));
+    let found = json!({"data": {"value": [
+        {"id": "m1", "subject": "Your receipt", "from": "shop@example.com"},
+        {"id": "m2", "subject": "Weekly digest", "from": "news@example.com"},
+    ]}});
+    conversation.add(ConversationEntry::tool("find", found.to_string()));
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            move_call("a", "m1", "archive"),
+            move_call("b", "m2", "deleteditems"),
+            move_call("c", "m3", "archive"),
+        ],
+        None,
+    ));
+
+    let Some(HistoryEntry::Approval { approval, query_id }) =
+        waiting_approval(&conversation, false)
+    else {
+        panic!("expected one card for the moves");
+    };
+
+    assert_eq!(query_id, "a");
+    assert_eq!(
+        (approval.app.as_str(), approval.action.as_str()),
+        ("Outlook", "move message")
+    );
+    let shown: Vec<_> = approval
+        .fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str(), f.item))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            // One of them bins its email, so the card says so first.
+            ("Warning", "Deletes or moves to the bin", None),
+            ("Subject", "Your receipt", Some(1)),
+            ("From", "shop@example.com", Some(1)),
+            ("Subject", "Weekly digest", Some(2)),
+            ("From", "news@example.com", Some(2)),
+            // An email no result named shows what the call names.
+            ("Destination id", "archive", Some(3)),
+            ("Message id", "m3", Some(3)),
+        ]
+    );
+
+    // A move answered leaves the card to the rest.
+    conversation.add(ConversationEntry::tool("a", "moved"));
+    let Some(HistoryEntry::Approval { approval, query_id }) =
+        waiting_approval(&conversation, false)
+    else {
+        panic!("expected the card for the rest");
+    };
+    assert_eq!(query_id, "b");
+    assert_eq!(approval.fields.iter().filter_map(|f| f.item).max(), Some(2));
+}
+
+#[tokio::test]
+async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
+    let token = tokio_util::sync::CancellationToken::new();
+    let guarded = guard(
+        vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
+        Rules::default(),
+        Approved(HashSet::from(["a".to_owned(), "b".to_owned()])),
+        &HashSet::new(),
+        &ServerHints::new(),
+        None,
+    );
+    let tool = guarded.first().unwrap();
+
+    for (id, asks) in [("a", false), ("b", false), ("c", true)] {
+        let args = json!({"message_id": "m1", "destination_id": "archive"});
+        let result = tool
+            .execute(ToolContext::new(id, args, None, &token))
+            .await
+            .unwrap();
+        assert_eq!(result.is_interrupt(), asks, "{id}");
+    }
+}
+
+#[test]
+fn a_batch_says_how_many_items_it_acts_on() {
+    let guarded = guard(
+        vec![Arc::new(Named("OUTLOOK_BATCH_MOVE_MESSAGES"))],
+        Rules::default(),
+        Approved::default(),
+        &HashSet::new(),
+        &ServerHints::new(),
+        None,
+    );
+    let tool = guarded.first().unwrap();
+    let ids: Vec<String> = (1..=20).map(|n| format!("m{n}")).collect();
+
+    assert_eq!(
+        tool.humanize(&json!({"message_ids": ids, "destination_id": "archive"})),
+        "20 items"
+    );
+    // One email is not a batch.
+    assert_ne!(
+        tool.humanize(&json!({"message_ids": ["m1"], "destination_id": "archive"})),
+        "1 items"
+    );
+    // Its warning holds when it bins mail.
+    let (app, acts) = lookup("OUTLOOK_BATCH_MOVE_MESSAGES").unwrap();
+    assert_eq!(acts, Acts::Always);
+    assert_eq!(
+        risk(
+            &app,
+            &ToolSlug::new("OUTLOOK_BATCH_MOVE_MESSAGES"),
+            &json!({"message_ids": ["m1", "m2"], "destination_id": "deleteditems"})
+        ),
+        Some(Risk::Deletes)
+    );
 }

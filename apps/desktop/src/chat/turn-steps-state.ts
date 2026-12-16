@@ -98,9 +98,27 @@ export function mergeSteps(shown: readonly TurnStep[], fresh: readonly TurnStep[
 }
 
 /// A row of a work box: a thought or a tool call, by its place in the steps.
+/// Calls of one tool that read the same, one after another, share a row
+/// that counts them, placed where the first ran.
 export type WorkRowAt =
   | { kind: "thinking"; index: number; thought: TurnThought }
-  | { kind: "tool"; index: number; step: Step };
+  | { kind: "tool"; index: number; step: Step }
+  | { kind: "tools"; index: number; steps: Step[] };
+
+/// Whether `step` joins the calls of `row`: the same tool, reading the same.
+function joins(row: WorkRowAt | undefined, step: Step): row is Extract<WorkRowAt, { kind: "tool" | "tools" }> {
+  const first = row?.kind === "tool" ? row.step : row?.kind === "tools" ? row.steps[0] : null;
+  return first !== null && first.name === step.name && first.label === step.label;
+}
+
+/// Adds the call `step` at `index` to the rows of a box, in the row of the
+/// calls before it when it repeats them.
+function addTool(rows: WorkRowAt[], index: number, step: Step) {
+  const last = rows.at(-1);
+  if (!joins(last, step)) { rows.push({ kind: "tool", index, step }); return; }
+  if (last.kind === "tools") last.steps.push(step);
+  else rows[rows.length - 1] = { kind: "tools", index: last.index, steps: [last.step, step] };
+}
 
 /// What a turn shows, in order: boxes of work rows between its texts. A text
 /// is named by its count among the texts and a box by the text before it,
@@ -129,9 +147,10 @@ export function layout(steps: readonly TurnStep[], running: boolean, opened: boo
 
     const shown = opened || running || (step.kind === "thinking" && !tools);
     if (!shown) return;
-    const row: WorkRowAt = step.kind === "thinking" ? { kind: "thinking", index, thought: step.thought } : { kind: "tool", index, step: step.step };
-    if (box?.kind === "work") box.rows.push(row);
-    else blocks.push({ kind: "work", key: `after:${box?.key ?? "start"}`, rows: [row] });
+    const work = box?.kind === "work" ? box : { kind: "work" as const, key: `after:${box?.key ?? "start"}`, rows: [] };
+    if (work !== box) blocks.push(work);
+    if (step.kind === "thinking") work.rows.push({ kind: "thinking", index, thought: step.thought });
+    else addTool(work.rows, index, step.step);
   });
 
   return blocks;

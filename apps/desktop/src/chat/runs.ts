@@ -11,7 +11,7 @@ import { loadTurnAgent, sourceRow } from "./history.ts";
 import type { WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
-import { DESCRIBED, QUIET_TOOLS, toolLabel } from "./tools.ts";
+import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { answerHtml } from "./turnrows.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
@@ -115,7 +115,7 @@ export function follow(id: string | null, turn: Turn) {
         return;
       case "tool_started":
         if (QUIET_TOOLS.has(ev.name)) break;
-        startTool(turnState(turn).steps, { id: ev.call_id, name: ev.name, label: (DESCRIBED.has(ev.name) && ev.description) || toolLabel(ev.name) || ev.description || "Using a tool", state: "run" }, Date.now());
+        startTool(turnState(turn).steps, { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run" }, Date.now());
         drawWork(turn);
         break;
       case "tool_result": {

@@ -22,7 +22,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeTurnElement, type ApprovalView, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, type ApprovalView, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -163,9 +163,13 @@ function WorkBox({ work, ...value }: WorkBoxValue & { work: WorkView }) {
   if (!shown.heading && !shown.rows.length && !shown.live) return null;
   return <div className="tools dcoderlog" data-key={work.key} ref={box}>
     {shown.heading && <AgentTurnHeading value={shown.heading} onToggle={work.toggleSteps} />}
-    {shown.rows.map(row => row.kind === "thinking"
-      ? <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />
-      : <WorkStepRow key={row.step.key} step={row.step} />)}
+    {shown.rows.map(row => {
+      switch (row.kind) {
+        case "thinking": return <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />;
+        case "tool": return <WorkStepRow key={row.step.key} step={row.step} />;
+        case "tools": return <WorkStepsRow key={row.group.key} group={row.group} />;
+      }
+    })}
     {shown.live && <LiveLine value={shown.live} />}
   </div>;
 }
@@ -316,6 +320,15 @@ const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
   const [full, setFull] = useState(false);
   const toggle = () => { if (!window.getSelection()?.toString()) setFull(open => !open); };
   return <div className={`dcoderen tool row step${full ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={full} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setFull(open => !open); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>;
+});
+/// Repeated calls of one tool as one line with their count, which opens to each call.
+const WorkStepsRow = memo(function WorkStepsRow({ group }: { group: WorkStepGroup }) {
+  const [open, setOpen] = useState(false);
+  const status = group.state === "run" ? "running" : group.state === "stop" ? "stopped" : group.failed ? `${group.failed} failed` : "";
+  return <div className={`dtrun${open ? " open" : ""}`}>
+    <button aria-expanded={open} aria-label={`${group.label}, ${group.count} calls${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[group.kind] }} /><span>{group.label} ×{group.count}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
+    <div className="bd"><div><div className="in">{group.steps.map(step => <WorkStepRow key={step.key} step={step} />)}</div></div></div>
+  </div>;
 });
 function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boolean): void }) {
   const box = useRef<HTMLDivElement>(null), ended = useRef<HTMLDivElement>(null);
