@@ -315,4 +315,25 @@ mod blocks {
             ["Form order:\n- name: Grace\n- notes: \n- size: M\n- gift: no"]
         );
     }
+
+    #[gpui_kit::test]
+    fn only_the_open_tab_has_fields(cx: &mut TestAppContext) {
+        let source = "root = Stack([Tabs([Tab(\"A\", [Input(\"a\", \"A\")]), Tab(\"B\", [Input(\"b\", \"B\")])])])";
+        let (window, _) = open(source, false, cx);
+
+        window
+            .update(cx, |block, window, cx| {
+                let names = |block: &OpenUiBlock| -> Vec<String> {
+                    block
+                        .seen
+                        .iter()
+                        .map(|field| field.key.name.to_string())
+                        .collect()
+                };
+                assert_eq!(names(block), ["a"]);
+                block.pick_tab("root.children.0".into(), 1, window, cx);
+                assert_eq!(names(block), ["b"]);
+            })
+            .expect("the window");
+    }
 }

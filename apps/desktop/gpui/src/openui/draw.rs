@@ -895,7 +895,8 @@ impl Paint<'_> {
                     div()
                         .relative()
                         .flex_1()
-                        .min_w_0()
+                        // A chart sized by its content in a row keeps a short track.
+                        .min_w(px(if width.is_finite() { 0. } else { 40. }))
                         .h(px(12.))
                         .rounded_full()
                         .bg(self.soft())
