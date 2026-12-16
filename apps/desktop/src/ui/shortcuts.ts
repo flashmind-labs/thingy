@@ -30,9 +30,8 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
   { title: "Anywhere", rows: [
     { keys: "⌥ ⌥", does: "Open Thingy" },
     { keys: "⌘1-9", does: "Go to one of the nine latest chats, listed while the key is held", needs: "server" },
-    { keys: "hold ⌥", does: "Talk while held, in the bar", needs: "live" },
-    { keys: "⌥ ⌥", does: "Start or leave live mode, in the bar", needs: "live" },
-    { keys: "⌥⌥⌥", does: "Start or leave live mode", needs: "live" },
+    { keys: "double click", does: "Start live mode, on the avatar", needs: "live" },
+    { keys: "⌥⌥⌥", does: "Leave live mode", needs: "live" },
   ] },
   { title: "General", rows: [
     { keys: "⌘= ⌘-", does: "Zoom in, out" },

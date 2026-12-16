@@ -119,48 +119,22 @@ fn a_key_or_modifier_before_the_third_tap_resets() {
 }
 
 #[test]
-fn three_taps_start_live_mode_after_two_opened_the_bar() {
-    assert_eq!(
-        on_three(on_two(Voice::Off, Bar::Hidden), true),
-        Three::StartLive
-    );
-    // Two taps hid a bar behind another app; the third starts live mode anyway.
-    assert_eq!(
-        on_three(on_two(Voice::Off, Bar::Open), true),
-        Three::StartLive
-    );
-    // Two taps in the focused bar already started it.
-    assert_eq!(
-        on_three(on_two(Voice::Off, Bar::Focused), true),
-        Three::Nothing
-    );
-    // Without a server live mode cannot start.
-    assert_eq!(
-        on_three(on_two(Voice::Off, Bar::Hidden), false),
-        Three::Nothing
-    );
+fn three_taps_never_start_live_mode() {
+    assert_eq!(on_three(on_two(Voice::Off, Bar::Hidden)), Three::Nothing);
+    assert_eq!(on_three(on_two(Voice::Off, Bar::Open)), Three::Nothing);
+    assert_eq!(on_three(on_two(Voice::Off, Bar::Focused)), Three::Nothing);
+    // Two taps brought the bar back over the orb; the third leaves live mode.
+    assert_eq!(on_three(on_two(Voice::Live, Bar::Hidden)), Three::Leave);
 }
 
 #[test]
 fn three_taps_leave_live_mode() {
     // Over the orb two taps bring the bar back and the third leaves.
-    assert_eq!(
-        on_three(on_two(Voice::Live, Bar::Hidden), true),
-        Three::Leave
-    );
+    assert_eq!(on_three(on_two(Voice::Live, Bar::Hidden)), Three::Leave);
     // In the bar two taps already left; the third must not start it again.
-    assert_eq!(
-        on_three(on_two(Voice::Live, Bar::Open), true),
-        Three::Nothing
-    );
-    assert_eq!(
-        on_three(on_two(Voice::Live, Bar::Focused), true),
-        Three::Nothing
-    );
-    assert_eq!(
-        on_three(on_two(Voice::Note, Bar::Hidden), true),
-        Three::Nothing
-    );
+    assert_eq!(on_three(on_two(Voice::Live, Bar::Open)), Three::Nothing);
+    assert_eq!(on_three(on_two(Voice::Live, Bar::Focused)), Three::Nothing);
+    assert_eq!(on_three(on_two(Voice::Note, Bar::Hidden)), Three::Nothing);
 }
 
 #[test]
@@ -419,9 +393,9 @@ fn option_held_to_type_or_jump_words_is_not_a_hold() {
 
 #[test]
 fn option_alone_talks_only_in_the_focused_bar() {
-    assert_eq!(on_held(Voice::Off, Bar::Hidden), Act::Nothing);
-    assert_eq!(on_held(Voice::Off, Bar::Open), Act::Nothing);
-    assert_eq!(on_held(Voice::Off, Bar::Focused), Act::Start);
+    assert_eq!(on_held(Voice::Off), Act::Nothing);
+    assert_eq!(on_held(Voice::Off), Act::Nothing);
+    assert_eq!(on_held(Voice::Off), Act::Nothing);
 }
 
 #[test]
@@ -432,21 +406,21 @@ fn a_lone_tap_never_starts_listening() {
 #[test]
 fn live_mode_takes_taps_and_holds_with_the_bar_hidden() {
     assert_eq!(on_single(Voice::Live), Act::Live);
-    assert_eq!(on_held(Voice::Live, Bar::Hidden), Act::Live);
+    assert_eq!(on_held(Voice::Live), Act::Live);
 }
 
 #[test]
 fn a_voice_note_never_starts_listening() {
     assert_eq!(on_single(Voice::Note), Act::EndNote);
-    assert_eq!(on_held(Voice::Note, Bar::Hidden), Act::Nothing);
-    assert_eq!(on_held(Voice::Note, Bar::Focused), Act::Nothing);
+    assert_eq!(on_held(Voice::Note), Act::Nothing);
+    assert_eq!(on_held(Voice::Note), Act::Nothing);
 }
 
 #[test]
-fn two_taps_open_the_bar_and_toggle_live_mode_in_it() {
+fn two_taps_toggle_the_bar_and_never_start_live_mode() {
     assert_eq!(on_two(Voice::Off, Bar::Hidden), Two::Toggle);
     assert_eq!(on_two(Voice::Off, Bar::Open), Two::Toggle);
-    assert_eq!(on_two(Voice::Off, Bar::Focused), Two::StartLive);
+    assert_eq!(on_two(Voice::Off, Bar::Focused), Two::Toggle);
     assert_eq!(on_two(Voice::Live, Bar::Hidden), Two::ShowBar);
     assert_eq!(on_two(Voice::Live, Bar::Focused), Two::Leave);
     assert_eq!(on_two(Voice::Live, Bar::Open), Two::Leave);

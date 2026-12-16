@@ -38,10 +38,8 @@ pub(super) const HEARD_NOTHING: &str = "Thingy heard nothing. Check the micropho
 
 /// How live mode starts.
 pub(super) enum Start {
-    /// From two taps of Option in the bar: listens until it ends.
+    /// From a double click on the avatar: listens until it ends.
     Live,
-    /// From holding Option in the bar: push to talk.
-    Hold,
     Note {
         note: VoiceNote,
         title: String,
@@ -238,7 +236,6 @@ impl Voice {
         let id = self.lives.fetch_add(1, Ordering::Relaxed) + 1;
         let ((mut live, effects), note) = match how {
             Start::Live => (Live::listening(mode, now), None),
-            Start::Hold => (Live::hold_to_talk(mode, now), None),
             Start::Note {
                 note,
                 title,

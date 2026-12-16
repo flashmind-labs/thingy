@@ -265,8 +265,6 @@ pub enum Voice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     Nothing,
-    /// Talk while Option is held, in the chat the bar shows.
-    Start,
     /// Hand the key to live mode: a tap interrupts or leaves, a hold talks.
     Live,
     /// Stop the voice note.
@@ -278,8 +276,6 @@ pub enum Act {
 pub enum Two {
     /// Open the bar, or hide it when it is up behind another app.
     Toggle,
-    /// Start live mode in a new chat from the focused bar.
-    StartLive,
     /// Bring the bar back over the orb, live mode still running.
     ShowBar,
     /// Leave live mode, or stop the voice note, and open the bar on the chat.
@@ -290,8 +286,6 @@ pub enum Two {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Three {
     Nothing,
-    /// Start live mode in a new chat.
-    StartLive,
     /// Leave live mode.
     Leave,
 }
@@ -317,7 +311,7 @@ pub fn on_two(voice: Voice, bar: Bar) -> Two {
     let bar_open = bar.open();
 
     match voice {
-        Voice::Off if bar == Bar::Focused => Two::StartLive,
+        // Option never starts voice: only a double click on the avatar does.
         Voice::Off => Two::Toggle,
         Voice::Live if !bar_open => Two::ShowBar,
         Voice::Live | Voice::Note => Two::Leave,
@@ -325,13 +319,12 @@ pub fn on_two(voice: Voice, bar: Bar) -> Two {
 }
 
 /// A third tap, given what the two before it did, `after`, so it never
-/// undoes them: two taps that started or left live mode leave nothing to
-/// do. `can_talk` says whether live mode can start.
-pub fn on_three(after: Two, can_talk: bool) -> Three {
+/// undoes them. It only leaves live mode after two taps brought the bar back
+/// over the orb: Option never starts voice.
+pub fn on_three(after: Two) -> Three {
     match after {
-        Two::Toggle if can_talk => Three::StartLive,
         Two::ShowBar => Three::Leave,
-        Two::Toggle | Two::StartLive | Two::Leave => Three::Nothing,
+        Two::Toggle | Two::Leave => Three::Nothing,
     }
 }
 
@@ -345,10 +338,10 @@ pub fn on_single(voice: Voice) -> Act {
     }
 }
 
-/// Option held alone. Outside live mode it only talks in the focused bar.
-pub fn on_held(voice: Voice, bar: Bar) -> Act {
+/// Option held alone. Outside live mode it does nothing: Option never starts
+/// voice, only a double click on the avatar does.
+pub fn on_held(voice: Voice) -> Act {
     match voice {
-        Voice::Off if bar == Bar::Focused => Act::Start,
         Voice::Live => Act::Live,
         // A note never starts listening on its own.
         Voice::Off | Voice::Note => Act::Nothing,

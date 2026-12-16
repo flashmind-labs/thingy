@@ -97,7 +97,7 @@ function SetupSheet() {
   const done = allGranted(now.granted);
   return <>
     <div className="am-head"><b>Let Thingy use this Mac</b><kbd>esc</kbd></div>
-    <p className="am-sub">{done ? "Thingy has all three. When you ask, the assistant can see the screen and use the mouse and keyboard, and Thingy hears you while you hold Option." : "macOS needs three switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
+    <p className="am-sub">{done ? "Thingy has all three. When you ask, the assistant can see the screen and use the mouse and keyboard, and Thingy hears you in live mode." : "macOS needs three switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
     <ol className="ma-steps">
       {STEPS.map((permission, index) => <Step key={permission} permission={permission} number={index + 1} state={stepState(now, permission)} />)}
       <ChromeStep number={STEPS.length + 1} state={now.chrome} />
@@ -110,7 +110,7 @@ function SetupSheet() {
   </>;
 }
 
-const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", Microphone: "Lets Thingy hear you while you hold Option." };
+const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", Microphone: "Lets Thingy hear you in live mode." };
 
 /// Allow on a step: the microphone is asked for by macOS's own prompt the first time.
 const allow = (permission: Permission) => permission === "Microphone"

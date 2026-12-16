@@ -5,7 +5,7 @@
 use super::{
     LIVE_ENABLED, Voice, audio,
     hotkey::{self, Act, Bar, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
-    session::{Start, open_audio},
+    session::open_audio,
 };
 use std::{
     sync::Arc,
@@ -49,10 +49,6 @@ impl Voice {
 
         match hold {
             HoldStep::Wait(press) => {
-                if self.voice() == hotkey::Voice::Off {
-                    self.warm_up(press);
-                }
-
                 let me = self.clone();
                 self.runtime.spawn(async move {
                     sleep(HOLD).await;
@@ -94,8 +90,6 @@ impl Voice {
                 self.cool(None);
                 self.shell.toggle_bar();
             }
-            // The microphone warmed by the second tap hears from the start.
-            hotkey::Two::StartLive => self.start(Start::Live, None),
             hotkey::Two::ShowBar => {
                 self.cool(None);
                 self.shell.show_bar(None);
@@ -120,11 +114,7 @@ impl Voice {
             return;
         };
 
-        match hotkey::on_three(two, LIVE_ENABLED && self.thingy.linked()) {
-            // Live mode starts in a new chat, whether the two taps opened
-            // the bar or hid it; it shows in the avatar's pill and the bar
-            // goes.
-            hotkey::Three::StartLive => self.start(Start::Live, None),
+        match hotkey::on_three(two) {
             hotkey::Three::Leave => self.leave_live(),
             hotkey::Three::Nothing => {}
         }
@@ -132,7 +122,7 @@ impl Voice {
 
     /// `HOLD` after Option went down: talk while it stays down.
     fn on_hold_timer(self: &Arc<Self>, press: u64) {
-        let act = hotkey::on_held(self.voice(), self.bar());
+        let act = hotkey::on_held(self.voice());
         let (step, tapped) = {
             let mut state = self.state();
             let step = state
@@ -153,10 +143,6 @@ impl Voice {
 
         match act {
             Act::Live => self.input_now(Input::HoldStart),
-            Act::Start => {
-                let chat = self.open_chat();
-                self.start(Start::Hold, chat);
-            }
             Act::EndNote | Act::Nothing => self.cool(Some(press)),
         }
     }
@@ -176,31 +162,8 @@ impl Voice {
             Act::Live => self.input_now(Input::Tap),
             Act::EndNote => self.leave_live(),
             // A lone tap never listens.
-            Act::Start | Act::Nothing => self.cool(Some(press)),
+            Act::Nothing => self.cool(Some(press)),
         }
-    }
-
-    /// Opens the microphone as Option goes down in the focused bar, so a
-    /// hold or two taps that follow hear from the start. Only once the user
-    /// has allowed the microphone: asking belongs to starting live mode.
-    fn warm_up(self: &Arc<Self>, press: u64) {
-        if self.bar() != Bar::Focused || !audio::mic_allowed() {
-            return;
-        }
-        {
-            let mut state = self.state();
-
-            if state.live.is_some() || state.warm.is_some() {
-                return;
-            }
-
-            state.warm = Some((press, open_audio(&self.runtime, true, self.thingy.mics())));
-        }
-        let me = self.clone();
-        self.runtime.spawn(async move {
-            sleep(WARM_FOR).await;
-            me.cool(Some(press));
-        });
     }
 
     /// Opens the microphone as the avatar is pressed, so the live mode its
