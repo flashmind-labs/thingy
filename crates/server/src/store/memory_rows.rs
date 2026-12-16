@@ -2,7 +2,7 @@
 
 use super::Scope;
 use crate::protocol::MemorySource;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 
 /// The categories Jev files a memory under, with what each holds.
 pub(crate) const MEMORY_CATEGORIES: &[&str] = &[
@@ -40,6 +40,46 @@ pub struct Origin {
     pub quote: Option<String>,
 }
 
+/// What a memory records, besides the category it is filed under.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    strum::EnumString,
+    strum::AsRefStr,
+    strum::Display,
+    strum::VariantNames,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum MemoryKind {
+    #[default]
+    Fact,
+    Preference,
+    Person,
+    Plan,
+    Event,
+    Action,
+    Decision,
+}
+
+impl MemoryKind {
+    /// Kinds that record what happened at a time, which curation leaves alone.
+    pub fn is_record(self) -> bool {
+        matches!(
+            self,
+            MemoryKind::Event | MemoryKind::Action | MemoryKind::Decision
+        )
+    }
+
+    /// Whether the store deletes it a while after its days end; records and plans stay as history.
+    pub fn expires(self) -> bool {
+        !self.is_record() && self != MemoryKind::Plan
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MemoryRow {
     pub id: String,
@@ -53,6 +93,9 @@ pub struct MemoryRow {
     /// Picked by curation as part of the profile every chat starts with.
     pub core: bool,
     pub scope: Scope,
+    /// When it happened or was said, to the hour; the creation time for older memories.
+    pub at: DateTime<Utc>,
+    pub kind: MemoryKind,
 }
 
 impl MemoryRow {

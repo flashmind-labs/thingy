@@ -1,7 +1,7 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { mark } from "../chat/chats.ts";
-import { MEM_SOURCE, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
+import { MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
 import { ICON, Icon } from "../ui/icons.tsx";
 
 interface Filter { key: string; label: string; about?: string; ids?: Set<string>; read?: boolean }
@@ -50,7 +50,7 @@ function MemoryRows({ memories, selected, mode, scopes, query, today, picked, ac
   const limit = typeof IntersectionObserver === "undefined" ? memories.length : count;
   return <>{memories.slice(0, limit).map((memory, index) => {
     const on = index === selected, cat = memory.category || "Other", scope = scopes.get(memory.id);
-    const meta = [MEM_SOURCE[memory.source] ?? "", shortDate(memory.updated)].filter(Boolean).join(" · ") + (memory.valid_from || memory.valid_until ? ` · ${memory.valid_from ? shortDate(memory.valid_from) : ""} to ${memory.valid_until ? shortDate(memory.valid_until) : ""}` : "");
+    const meta = [memoryWhen(memory), MEM_SOURCE[memory.source] ?? "", memory.at ? "" : shortDate(memory.updated)].filter(Boolean).join(" · ") + (memory.valid_from || memory.valid_until ? ` · ${memory.valid_from ? shortDate(memory.valid_from) : ""} to ${memory.valid_until ? shortDate(memory.valid_until) : ""}` : "");
     return <Fragment key={memory.id}>{(!index || cat !== (memories[index - 1].category || "Other")) && <div className="dsec bare">{cat}</div>}
       <div ref={element => { if (!index) first.current = element; if (on) active.current = element; }} className={`dmem${memory.valid_until && memory.valid_until < today && !(on && mode === "edit") ? " ended" : ""}`} role={on && mode === "edit" ? undefined : "option"} aria-selected={on} data-i={index} onClick={() => { if (mode !== "edit") pick(index); }} onContextMenu={event => { if (mode !== "edit") menu(event.nativeEvent, index); }}>
         <div className="top">{on && mode === "edit" ? <><textarea ref={edit} id="medit" rows={2} aria-label="Memory" defaultValue={memory.content} /><span className="dfine dsave"><span dangerouslySetInnerHTML={{ __html: ICON.ret }} /> save</span></> : <><span className="c" dangerouslySetInnerHTML={{ __html: mark(memory.content, query) }} />{on && <span className="acts"><button className="dbtn" onClick={event => { event.stopPropagation(); act("edit"); }}>Edit</button><button className="dbtn warn" onClick={event => { event.stopPropagation(); act("forget"); }}>Forget<kbd>⌘⌫</kbd></button></span>}</>}</div>

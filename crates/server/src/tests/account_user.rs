@@ -50,6 +50,8 @@ async fn picked_languages_win_over_the_memory_until_set_back_to_automatic() {
         valid: None,
         origin: None,
         scope: None,
+        at: None,
+        kind: None,
     })
     .await
     .unwrap();

@@ -1,24 +1,39 @@
 //! The metadata stored with a memory, and rows read from it.
 
 use super::{
-    super::{MemoryRow, Origin, UNFILED, Validity, format_date, parse_date},
-    CATEGORY, CORE, ENDED_KEPT_DAYS, MAX_QUOTE_CHARS, ORIGIN, QUOTE, SCOPE, SOURCE, Scope, Scored,
-    UPDATED, USER, VALID_FROM, VALID_UNTIL,
+    super::{MemoryKind, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date},
+    AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, ORIGIN, QUOTE, SCOPE, SOURCE,
+    Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
 };
 use crate::{account::user::UserKey, protocol::MemorySource};
 use anyhow::{Error, anyhow};
-use chrono::{Days, Utc};
+use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use flashmind::memory::{MemoryRecord, MemorySearchResult};
 use std::collections::HashMap;
 
 pub(super) const UPDATED_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 pub(super) fn now_text() -> String {
-    Utc::now().format(UPDATED_FORMAT).to_string()
+    time_text(Utc::now())
 }
 
-/// When the store may delete a memory: a while after its days are over.
-pub(super) fn expiry(valid: &Validity) -> Option<i64> {
+/// `UPDATED_FORMAT` text of `time`, which sorts like the time itself.
+pub(crate) fn time_text(time: DateTime<Utc>) -> String {
+    time.format(UPDATED_FORMAT).to_string()
+}
+
+pub(super) fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+    NaiveDateTime::parse_from_str(text, UPDATED_FORMAT)
+        .ok()
+        .map(|time| time.and_utc())
+}
+
+/// When the store may delete a memory: a while after its days are over, never for records and plans.
+pub(super) fn expiry(valid: &Validity, kind: MemoryKind) -> Option<i64> {
+    if !kind.expires() {
+        return None;
+    }
+
     let kept = valid
         .until?
         .checked_add_days(Days::new(ENDED_KEPT_DAYS + 1))?;
@@ -35,6 +50,8 @@ pub(super) struct Meta<'a> {
     pub(super) core: bool,
     pub(super) updated: &'a str,
     pub(super) scope: &'a Scope,
+    pub(super) at: DateTime<Utc>,
+    pub(super) kind: MemoryKind,
 }
 
 impl<'a> Meta<'a> {
@@ -49,6 +66,8 @@ impl<'a> Meta<'a> {
             core: row.core,
             updated,
             scope: &row.scope,
+            at: row.at,
+            kind: row.kind,
         }
     }
 
@@ -58,6 +77,8 @@ impl<'a> Meta<'a> {
             (CATEGORY, self.category.to_owned()),
             (SOURCE, self.source.as_ref().to_owned()),
             (UPDATED, self.updated.to_owned()),
+            (AT, time_text(self.at)),
+            (KIND, self.kind.as_ref().to_owned()),
         ];
         if let Some(from) = format_date(self.valid.from) {
             pairs.push((VALID_FROM, from));
@@ -90,6 +111,13 @@ pub(super) fn meta_map(meta: &[(String, String)]) -> HashMap<&str, &str> {
 pub(super) fn row_from(id: String, content: String, meta: &[(String, String)]) -> MemoryRow {
     let meta = meta_map(meta);
     let date = |key| parse_date(meta.get(key).copied());
+    let updated_at = meta.get(UPDATED).unwrap_or(&"").to_string();
+    // Memories older than `at` count from their last change.
+    let at = meta
+        .get(AT)
+        .and_then(|at| parse_time(at))
+        .or_else(|| parse_time(&updated_at))
+        .unwrap_or(DateTime::UNIX_EPOCH);
     MemoryRow {
         id,
         content,
@@ -100,7 +128,7 @@ pub(super) fn row_from(id: String, content: String, meta: &[(String, String)]) -
             .unwrap_or("user")
             .parse::<MemorySource>()
             .unwrap_or(MemorySource::Learned {}),
-        updated_at: meta.get(UPDATED).unwrap_or(&"").to_string(),
+        updated_at,
         valid: Validity {
             from: date(VALID_FROM),
             until: date(VALID_UNTIL),
@@ -111,6 +139,11 @@ pub(super) fn row_from(id: String, content: String, meta: &[(String, String)]) -
         }),
         core: meta.get(CORE) == Some(&"1"),
         scope: Scope::from(meta.get(SCOPE).copied()),
+        at,
+        kind: meta
+            .get(KIND)
+            .and_then(|kind| kind.parse().ok())
+            .unwrap_or_default(),
     }
 }
 

@@ -7,12 +7,14 @@ pub(crate) use curation::{
     CurateOp, LearnKind, LearnOp, Step, core_ids, languages, parse_curation, parse_learn_ops,
     plan_curation, profile, profile_facts,
 };
-pub(crate) use prompts::{
-    LEARN_RULES, LEARN_SYSTEM, curate_prompt, curate_system, learn_prompt, reading_prompt,
-};
+pub(crate) use prompts::{LEARN_RULES, curate_prompt, curate_system, reading_prompt};
 pub use prompts::{Reading, ReadingKind};
 
 mod needs;
+
+pub(crate) mod keeper;
+mod when;
+pub(crate) use when::{local_hour, mentioned_span};
 
 #[cfg(test)]
 pub(crate) use needs::ScopeNeed;
@@ -24,10 +26,11 @@ use crate::{
     app::App,
     config::Config,
     protocol::MemorySource,
-    store::{MemoryRow, Scope, Validity},
+    store::{MemoryKind, MemoryRow, Scope, Validity},
 };
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding, OpenRouterEmbedding};
 use serde_json::{Value, json};
 use std::{
@@ -58,8 +61,6 @@ pub fn embedder(config: &Config) -> Result<Arc<dyn EmbeddingProvider>> {
         )?),
     })
 }
-/// The run stays open while learning, so it gets little time.
-pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Mail and Slack sync run in the background, so a slow model can take its time.
 pub(crate) const READING_LEARN_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) const CURATE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -73,7 +74,6 @@ const MAX_LEARN_OPS: usize = 5;
 const MAX_TURN_CHARS: usize = 1500;
 /// Earlier turns the extractor sees to resolve "she" or "that place".
 pub const LEARN_CONTEXT_TURNS: usize = 3;
-const MAX_CONTEXT_CHARS: usize = 600;
 /// How often each user's memories are filed into categories.
 pub(crate) const FILE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// How often each user's memories are checked for curation needs.
@@ -145,14 +145,19 @@ pub struct Hit {
     /// The words it was learned from, when known.
     pub quote: Option<String>,
     pub scope: Scope,
+    /// When it happened or was said, to the hour.
+    pub at: DateTime<Utc>,
+    pub kind: MemoryKind,
 }
 
 impl Hit {
-    /// What a `memory` recall returns for this memory.
-    pub fn to_json(&self, scope: Option<&str>) -> Value {
+    /// What a `memory` recall returns for this memory, its time in `zone`.
+    pub fn to_json(&self, scope: Option<&str>, zone: Tz) -> Value {
         let mut value = json!({
             "id": self.id,
             "content": self.content,
+            "kind": self.kind.as_ref(),
+            "at": local_hour(self.at, zone),
             "category": self.category,
             "source": self.source.as_ref(),
             "updated": self.date,
@@ -214,12 +219,15 @@ fn write_actions(out: &mut impl fmt::Write, actions: &[String]) -> fmt::Result {
     Ok(())
 }
 
-/// What the extractor reads after a chat.
+/// What the memory keeper reads after a turn.
 pub struct Exchange {
     /// The chat it happened in, kept as the origin of what it teaches.
     pub session_id: String,
-    /// The user's date, for resolving "next Friday".
-    pub today: NaiveDate,
+    /// When the turn started and ended, for resolving "yesterday at 6".
+    pub started: DateTime<Utc>,
+    pub ended: DateTime<Utc>,
+    /// The user's time zone, UTC when unknown.
+    pub zone: Tz,
     /// Turns before the latest, oldest first, only for context.
     pub earlier: Vec<Turn>,
     pub latest: Turn,
@@ -333,6 +341,8 @@ pub(crate) fn hit(row: MemoryRow) -> Hit {
         valid: row.valid,
         quote: row.origin.and_then(|origin| origin.quote),
         scope: row.scope,
+        at: row.at,
+        kind: row.kind,
     }
 }
 

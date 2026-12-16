@@ -194,6 +194,8 @@ async fn repeated_prompts_do_not_duplicate_recalled_memories() {
             valid: None,
             origin: None,
             scope: None,
+            at: None,
+            kind: None,
         })
         .await
         .expect("memory saved");

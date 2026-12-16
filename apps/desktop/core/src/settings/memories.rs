@@ -16,6 +16,10 @@ pub struct MemoryView {
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
     pub quote: Option<String>,
+    /// RFC 3339 of when it happened or was said; `None` from servers before it.
+    pub at: Option<String>,
+    /// fact, preference, person, plan, event, action or decision.
+    pub kind: Option<String>,
 }
 
 impl From<Memory> for MemoryView {
@@ -29,6 +33,8 @@ impl From<Memory> for MemoryView {
             valid_from: m.valid_from,
             valid_until: m.valid_until,
             quote: m.quote,
+            at: m.at,
+            kind: m.kind,
         }
     }
 }

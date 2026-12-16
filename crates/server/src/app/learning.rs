@@ -2,22 +2,26 @@
 
 use super::App;
 use crate::{
+    account::user::User,
     agent::decision::Criteria,
     agent::followups,
     agent::live::LiveRun,
-    memory::memories::{self, Exchange, Hit, Turn},
+    agent::subagents::{Ended, Pool, Spec, Watch},
+    memory::memories::{self, Exchange, Hit, Turn, keeper},
     protocol::RunEvent,
     tools,
 };
 use chrono::{DateTime, Utc};
+use flashmind::{core::CancellationToken, types::AgentEvent};
 use flashmind::{
     core::{Conversation, ConversationEntry, EntryKind},
     types::ToolCall,
 };
-use std::{collections::HashSet, fmt};
+use std::{collections::HashSet, fmt, sync::Arc, time::Instant};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Above this Jev score the learner reads the turn; below it nothing is stored.
+/// Above this Jev score a group message is read for memories.
 pub(super) const MEMORY_THRESHOLD: f64 = 0.6;
 const MEMORY_QUESTION: &str = "Does the latest turn reveal something about the user worth remembering for future chats that is not already remembered?";
 const MEMORY_CRITERIA: Criteria = Criteria {
@@ -122,6 +126,81 @@ impl App {
                 .is_some_and(|probability| *probability >= CORRECTION_THRESHOLD),
             follow_up,
         }
+    }
+}
+
+impl App {
+    /// Starts the memory keeper on a finished turn, off the turn's path; it logs what it did and used.
+    pub(super) fn keep_memories(self: &Arc<Self>, user: &Arc<User>, exchange: Exchange) {
+        let app = self.clone();
+        let user = user.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            // Waits for a free slot rather than drop the turn.
+            let Ok(_held) = app
+                .subagents
+                .hold(Pool::Memory, user.id(), &CancellationToken::new())
+                .await
+            else {
+                return;
+            };
+            let known = user
+                .related_memories(&exchange)
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!(
+                        "memory keeper: unable to find related memories: {error}; user={user}"
+                    );
+                    Vec::new()
+                });
+            let (tools, changes) =
+                keeper::tools(&user, exchange.zone, &exchange.session_id, &known);
+            let (events, mut received) = mpsc::unbounded_channel();
+            let usage = tokio::spawn(async move {
+                let (mut prompt, mut completion) = (0u64, 0u64);
+
+                while let Some(event) = received.recv().await {
+                    if let AgentEvent::Usage(usage) = event {
+                        prompt += u64::from(usage.prompt_tokens);
+                        completion += u64::from(usage.completion_tokens);
+                    }
+                }
+
+                (prompt, completion)
+            });
+            let model = app.memory_model.clone();
+            let name = model.model.to_string();
+            let spec: Spec<()> = Spec {
+                kind: &keeper::KIND,
+                routing: app.models.routing(&model.model).cloned(),
+                model,
+                tools,
+                decisions: Vec::new(),
+                task: keeper::task(&exchange, &known),
+                context: None,
+                watch: Some(Watch {
+                    cancel: CancellationToken::new(),
+                    events: Some(events),
+                }),
+                // Its two tools only write the user's own memories.
+                gate: None,
+            };
+            let ended = app.subagents.run_or_reply(user.id(), spec).await;
+            let (prompt, completion) = usage.await.unwrap_or_default();
+            let changes = changes();
+            let outcome = match ended {
+                Ok(Ended::Replied(_) | Ended::Decided(())) => "done".to_owned(),
+                Err(failure) => failure.to_string(),
+            };
+            log::info!(
+                "memory keeper {outcome} in {:.1}s: stored {}, replaced {}, forgot {}; \
+                 {prompt} prompt and {completion} completion tokens on {name}; user={user}",
+                started.elapsed().as_secs_f32(),
+                changes.stored,
+                changes.replaced,
+                changes.forgotten,
+            );
+        });
     }
 }
 

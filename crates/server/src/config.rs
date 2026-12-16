@@ -100,6 +100,9 @@ pub struct Config {
     /// The model account events are triaged on.
     #[serde(default)]
     pub events: EventsConfig,
+    /// The model the memory keeper reads each finished turn on; a cheap fast one fits.
+    #[serde(default = "default_memory_model")]
+    pub memory_model: RoleModel,
     /// How long a stopping server lets running turns and routines finish
     /// before it cuts them off, in seconds. Keep the container's stop grace
     /// period above it.
@@ -160,6 +163,19 @@ pub struct RoleModel {
     pub model: Model,
     #[serde(default = "default_thinking")]
     pub thinking: ReasoningLevel,
+}
+
+fn default_memory_model() -> RoleModel {
+    RoleModel {
+        model: Model {
+            provider: flashmind::types::Provider::OpenRouter,
+            model: flashmind::types::AliasedModel {
+                name: "anthropic/claude-haiku-5.5".to_owned(),
+                real_name: None,
+            },
+        },
+        thinking: ReasoningLevel::Off,
+    }
 }
 
 fn default_thinking() -> ReasoningLevel {

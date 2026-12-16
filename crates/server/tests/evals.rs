@@ -640,6 +640,8 @@ async fn seed(user: &User, memory: &Memory, today: NaiveDate) {
         valid,
         origin: None,
         scope: None,
+        at: None,
+        kind: None,
     })
     .await
     .expect("the memory saves");

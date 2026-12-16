@@ -135,6 +135,8 @@ pub(super) async fn condense(
             valid: Some(valid),
             origin: Some(origin),
             scope: Some(Scope::User),
+            at: None,
+            kind: None,
         };
 
         match user.remember(fact).await {

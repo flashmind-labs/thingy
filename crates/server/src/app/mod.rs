@@ -47,6 +47,7 @@ use crate::{
     agent::titles,
     agent::tool_attachments::RecentAttachments,
     apps::{Composio, ComposioSettings},
+    config::RoleModel,
     memory::starters::Generator,
     protocol::DeviceKind,
     store::{Account, SessionRef, Store},
@@ -129,6 +130,8 @@ pub struct App {
     pub watchers: crate::memory::watchers::Hub,
     /// Seals and opens users' credentials.
     pub credential_key: CredentialKey,
+    /// The model the memory keeper runs on after each turn.
+    memory_model: RoleModel,
 }
 
 /// Optional server-credentialed tools and single-user settings, as `App::new` takes them.
@@ -160,6 +163,8 @@ pub struct ServerTools {
     pub credential_key: Option<CredentialKey>,
     /// The realtime live engines; none by default.
     pub brains: Brains,
+    /// The memory keeper's model (`memory_model`); without it, the assistant's model without thinking.
+    pub memory_model: Option<RoleModel>,
 }
 
 /// The part of `ServerTools` a run registers itself.
@@ -222,6 +227,7 @@ impl App {
             login,
             credential_key,
             brains,
+            memory_model,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -238,6 +244,10 @@ impl App {
             None => voice,
         };
         let subagents = crate::agent::subagents::Subagents::new(provider.clone(), llm.clone());
+        let memory_model = memory_model.unwrap_or_else(|| RoleModel {
+            model: llm.model.clone(),
+            thinking: ReasoningLevel::Off,
+        });
         Arc::new(Self {
             store,
             notifications,
@@ -273,6 +283,7 @@ impl App {
             login,
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
+            memory_model,
         })
     }
 

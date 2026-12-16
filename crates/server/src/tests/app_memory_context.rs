@@ -17,6 +17,8 @@ fn row(id: &str, text: &str) -> MemoryRow {
         origin: None,
         core: false,
         scope: Scope::User,
+        at: chrono::DateTime::UNIX_EPOCH,
+        kind: crate::store::MemoryKind::Fact,
     }
 }
 
@@ -32,20 +34,20 @@ fn repeated_recall_is_kept_once_until_compaction() {
     let today = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
     let row = row("a", "Maya manages the design team.");
     let mut chat = Conversation::new();
-    let first = select(vec![score(&row)], &[]);
+    let first = select(vec![score(&row)], &[], Tz::UTC);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].role(), "developer");
     restore(&mut chat, &first, true);
     let json = serde_json::to_string(&chat).unwrap();
     let mut chat: Conversation = serde_json::from_str(&json).unwrap();
-    let active = activate(&mut chat, slice::from_ref(&row), today);
+    let active = activate(&mut chat, slice::from_ref(&row), today, Tz::UTC);
     assert_eq!(active.len(), 1);
-    assert!(select(vec![score(&row)], &active).is_empty());
+    assert!(select(vec![score(&row)], &active, Tz::UTC).is_empty());
     chat.strip_memories();
     restore(&mut chat, &active, true);
     assert_eq!(chat.entries().len(), 1);
     discard_saved(&mut chat);
-    assert_eq!(select(vec![score(&row)], &[]).len(), 1);
+    assert_eq!(select(vec![score(&row)], &[], Tz::UTC).len(), 1);
 }
 
 #[test]
@@ -53,25 +55,25 @@ fn changed_forgotten_and_expired_memories_leave_context() {
     let today = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
     let old = row("a", "Maya manages the design team.");
     let mut chat = Conversation::new();
-    restore(&mut chat, &select(vec![score(&old)], &[]), true);
+    restore(&mut chat, &select(vec![score(&old)], &[], Tz::UTC), true);
     let changed = row("a", "Maya manages the product team.");
-    assert!(activate(&mut chat, slice::from_ref(&changed), today).is_empty());
+    assert!(activate(&mut chat, slice::from_ref(&changed), today, Tz::UTC).is_empty());
     assert!(chat.entries().is_empty());
-    let fresh = select(vec![score(&changed)], &[]);
+    let fresh = select(vec![score(&changed)], &[], Tz::UTC);
     assert_eq!(fresh.len(), 1);
     restore(&mut chat, &fresh, true);
-    assert!(activate(&mut chat, &[], today).is_empty());
+    assert!(activate(&mut chat, &[], today, Tz::UTC).is_empty());
     restore(&mut chat, &fresh, true);
     let mut expired = changed.clone();
     expired.valid.until = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
-    assert!(activate(&mut chat, &[expired], today).is_empty());
+    assert!(activate(&mut chat, &[expired], today, Tz::UTC).is_empty());
 }
 
 #[test]
 fn restored_memory_keeps_its_place_in_the_history() {
     let today = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
     let row = row("a", "Maya manages the design team.");
-    let memory = select(vec![score(&row)], &[]);
+    let memory = select(vec![score(&row)], &[], Tz::UTC);
     let mut before = ConversationEntry::user("Earlier question");
     before.timestamp = memory[0].timestamp - Duration::seconds(1);
     let mut after = ConversationEntry::user("Later question");
@@ -80,7 +82,7 @@ fn restored_memory_keeps_its_place_in_the_history() {
     chat.add(before);
     restore(&mut chat, &memory, true);
     chat.add(after);
-    let active = activate(&mut chat, &[row], today);
+    let active = activate(&mut chat, &[row], today, Tz::UTC);
     chat.strip_memories();
     restore(&mut chat, &active, true);
     assert_eq!(chat.entries()[0].content(), "Earlier question");

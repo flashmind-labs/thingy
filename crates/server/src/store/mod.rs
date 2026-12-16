@@ -3,7 +3,7 @@
 mod memory_rows;
 mod migrations;
 pub(crate) use memory_rows::{MEMORY_CATEGORIES, UNFILED};
-pub use memory_rows::{MemoryRow, Origin, Validity};
+pub use memory_rows::{MemoryKind, MemoryRow, Origin, Validity};
 use migrations::{MIGRATIONS, migrate};
 
 use anyhow::Result;
@@ -139,6 +139,7 @@ impl Store {
     pub async fn with_pool(pool: PgPool, embedder: Arc<dyn EmbeddingProvider>) -> Result<Self> {
         migrate(&pool).await?;
         let memories = MemoryStore::connect_postgres(pool.clone(), embedder).await?;
+        memories::backfill_times(&pool).await?;
         Ok(Self {
             blobs: Arc::new(PgBlobs::new(pool.clone())),
             pool,

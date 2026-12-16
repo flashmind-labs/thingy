@@ -1,4 +1,4 @@
-//! Sub-agents: event triage outside the user's turns, with a token budget, a time limit and a
+//! Sub-agents: event triage and the memory keeper outside the user's turns, with a token budget, a time limit and a
 //! typed decision, and the agents a chat turn spawns for parallel parts of its work.
 
 mod decision;
@@ -27,6 +27,8 @@ pub enum Pool {
     Triage,
     /// Agents a chat turn spawns.
     Chat,
+    /// The memory keeper after each turn.
+    Memory,
 }
 
 impl Pool {
@@ -35,6 +37,7 @@ impl Pool {
         match self {
             Pool::Triage => 2,
             Pool::Chat => 16,
+            Pool::Memory => 4,
         }
     }
 
@@ -43,6 +46,7 @@ impl Pool {
         match self {
             Pool::Triage => 8,
             Pool::Chat => 64,
+            Pool::Memory => 32,
         }
     }
 }

@@ -135,6 +135,7 @@ async fn main() -> Result<()> {
             login: config.login.clone(),
             credential_key: Some(CredentialKey::derive(&secret_key)),
             brains: Brains::from_config(&config.live),
+            memory_model: Some(config.memory_model.clone()),
         },
         models,
     );

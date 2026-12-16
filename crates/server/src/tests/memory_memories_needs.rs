@@ -13,6 +13,8 @@ fn row(id: usize, scope: &Scope) -> MemoryRow {
         origin: None,
         core: false,
         scope: scope.clone(),
+        at: chrono::DateTime::UNIX_EPOCH,
+        kind: crate::store::MemoryKind::Fact,
     }
 }
 

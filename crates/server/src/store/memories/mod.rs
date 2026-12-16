@@ -2,6 +2,7 @@
 
 mod meta;
 mod scope;
+pub(crate) use meta::time_text;
 use meta::{Meta, expiry, meta_map, now_text, owned_by, row_from};
 pub use scope::Scope;
 
@@ -12,14 +13,19 @@ mod history;
 
 pub use history::Superseded;
 
-use super::{MEMORY_CATEGORIES, MemoryRow, Origin, Store, UNFILED, Validity, format_date};
+use super::{
+    MEMORY_CATEGORIES, MemoryKind, MemoryRow, Origin, Store, UNFILED, Validity, format_date,
+    format_time,
+};
 use crate::{
     account::user::UserKey,
     protocol::{Memory, MemorySource},
 };
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use flashmind::memory::{EmbeddingProvider, MemoryRecord};
+use sqlx::PgPool;
 
 /// Memories whose days are over are kept this long, then deleted.
 const ENDED_KEPT_DAYS: u64 = 30;
@@ -39,6 +45,10 @@ const QUOTE: &str = "quote";
 const MAX_QUOTE_CHARS: usize = 200;
 /// `YYYY-MM-DD HH:MM:SS` in UTC of the last change.
 const UPDATED: &str = "updated";
+/// `YYYY-MM-DD HH:MM:SS` in UTC of when it happened or was said.
+const AT: &str = "at";
+/// `MemoryKind`, snake case.
+const KIND: &str = "kind";
 /// `Scope::stored`; missing for a memory about the user.
 const SCOPE: &str = "scope";
 /// How many close memories are read to find the closest in one scope.
@@ -59,6 +69,10 @@ pub struct Fact<'a> {
     pub origin: Option<Origin>,
     /// `None` keeps the scope on update, or means the user on create.
     pub scope: Option<Scope>,
+    /// When it happened or was said; `None` keeps it on update, or means now on create.
+    pub at: Option<DateTime<Utc>>,
+    /// `None` keeps the kind on update, or means a fact on create.
+    pub kind: Option<MemoryKind>,
 }
 
 /// A memory found by a search, with its relevance.
@@ -129,6 +143,7 @@ impl Store {
         let valid = fact.valid.unwrap_or_default();
         let updated = now_text();
         let scope = fact.scope.unwrap_or_default();
+        let kind = fact.kind.unwrap_or_default();
         let meta = Meta {
             user: user.as_ref(),
             category: &category,
@@ -138,11 +153,13 @@ impl Store {
             core: false,
             updated: &updated,
             scope: &scope,
+            at: fact.at.unwrap_or_else(Utc::now),
+            kind,
         };
         let mut builder = self
             .memories
             .store(fact.content)
-            .expires_at_opt(expiry(&valid));
+            .expires_at_opt(expiry(&valid, kind));
         for (key, value) in meta.pairs() {
             builder = builder.meta(key, &value);
         }
@@ -182,7 +199,7 @@ impl Store {
                 &row.id,
                 Some(content),
                 Some(&pairs),
-                Some(expiry(&row.valid)),
+                Some(expiry(&row.valid, row.kind)),
             )
             .await?;
         Ok(Some(before))
@@ -219,6 +236,12 @@ impl Store {
             }
             if let Some(scope) = fact.scope {
                 row.scope = scope;
+            }
+            if let Some(at) = fact.at {
+                row.at = at;
+            }
+            if let Some(kind) = fact.kind {
+                row.kind = kind;
             }
         })
         .await
@@ -342,6 +365,8 @@ impl Store {
                 valid_from: format_date(row.valid.from),
                 valid_until: format_date(row.valid.until),
                 quote: row.origin.and_then(|origin| origin.quote),
+                at: Some(format_time(row.at)),
+                kind: Some(row.kind.to_string()),
             })
             .collect())
     }
@@ -350,6 +375,39 @@ impl Store {
     pub async fn purge_ended_memories(&self) -> Result<u64> {
         Ok(self.memories.delete_expired().await? as u64)
     }
+}
+
+/// Gives memories stored before `at` and `kind` existed their creation time and `fact`; a no-op once done.
+/// Runs after the memory store makes its tables, which a new database has none of before.
+pub(super) async fn backfill_times(pool: &PgPool) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let owned = "m.id IN (SELECT memory_id FROM memory_meta WHERE key IN ('user', 'history_of'))";
+    let at = sqlx::query(&format!(
+        "INSERT INTO memory_meta (memory_id, key, value)
+         SELECT m.id, 'at', to_char(to_timestamp(m.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+         FROM memories m
+         WHERE {owned}
+           AND NOT EXISTS (SELECT 1 FROM memory_meta a WHERE a.memory_id = m.id AND a.key = 'at')"
+    ))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query(&format!(
+        "INSERT INTO memory_meta (memory_id, key, value)
+         SELECT m.id, 'kind', 'fact'
+         FROM memories m
+         WHERE {owned}
+           AND NOT EXISTS (SELECT 1 FROM memory_meta k WHERE k.memory_id = m.id AND k.key = 'kind')"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    if at > 0 {
+        log::info!("gave {at} older memories the time they were made");
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

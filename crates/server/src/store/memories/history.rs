@@ -1,4 +1,5 @@
 //! Superseded memory versions, owned via `history_of` (not `user`) so lookups never see them; capped by age and `MAX_VERSIONS`.
+//! A memory marked no longer true becomes its own history entry, with the reason and no expiry.
 
 use super::{CORE, Fact, Meta, USER, meta_map, now_text, row_from};
 use crate::{
@@ -15,10 +16,14 @@ const HISTORY_OF: &str = "history_of";
 const SUPERSEDED_BY: &str = "superseded_by";
 /// `YYYY-MM-DD HH:MM:SS` in UTC of when an entry was replaced.
 const SUPERSEDED_AT: &str = "superseded_at";
+/// Why a memory was marked no longer true, on the entry it became.
+const FORGOTTEN: &str = "forgotten";
 /// How long a superseded entry is kept.
 const HISTORY_KEPT_DAYS: i64 = 180;
 /// Most superseded entries kept per memory; older ones go first.
 const MAX_VERSIONS: usize = 5;
+/// Longest reason kept with a forgotten memory, in characters.
+const MAX_REASON_CHARS: usize = 300;
 
 /// An earlier version of a memory.
 #[derive(Debug)]
@@ -27,6 +32,8 @@ pub struct Superseded {
     pub row: MemoryRow,
     /// `YYYY-MM-DD HH:MM:SS` in UTC of when it was replaced.
     pub superseded_at: String,
+    /// Why it was marked no longer true; `None` when a newer version replaced it.
+    pub forgotten: Option<String>,
 }
 
 fn history_expiry() -> i64 {
@@ -52,13 +59,13 @@ fn history_pairs(
 }
 
 fn superseded_from(record: MemoryRecord) -> Superseded {
-    let superseded_at = meta_map(&record.meta)
-        .get(SUPERSEDED_AT)
-        .unwrap_or(&"")
-        .to_string();
+    let meta = meta_map(&record.meta);
+    let superseded_at = meta.get(SUPERSEDED_AT).unwrap_or(&"").to_string();
+    let forgotten = meta.get(FORGOTTEN).map(|reason| reason.to_string());
     Superseded {
         row: MemoryRow::from(record),
         superseded_at,
+        forgotten,
     }
 }
 
@@ -119,6 +126,29 @@ impl Store {
         }
 
         self.trim_history(user, by).await?;
+        Ok(true)
+    }
+
+    /// Marks memory `id` no longer true, keeping it and its versions as its own history; returns whether it existed.
+    pub(crate) async fn retract_memory(
+        &self,
+        user: &UserKey,
+        id: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        let Some(record) = self.owned_memory(user, id).await? else {
+            return Ok(false);
+        };
+        let row = MemoryRow::from(record);
+        let mut pairs = history_pairs(user, &row, id, &now_text());
+        pairs.push((
+            FORGOTTEN,
+            reason.trim().chars().take(MAX_REASON_CHARS).collect(),
+        ));
+        let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.memories
+            .update(&row.id, None, Some(&pairs), Some(None))
+            .await?;
         Ok(true)
     }
 

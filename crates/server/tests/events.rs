@@ -50,7 +50,9 @@ impl LlmProvider for Brain {
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         let system = &request.messages[0].content;
 
-        if system.starts_with("You keep the long-term memory") {
+        if system.starts_with("You keep the long-term memory")
+            || system.starts_with("You keep the memory")
+        {
             return text(r#"{"ops":[]}"#);
         }
 

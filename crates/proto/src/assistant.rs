@@ -15,6 +15,12 @@ ffi_structs! {
         /// The words in the chat, email or Slack message the memory came from.
         #[serde(default)]
         pub quote: Option<String>,
+        /// RFC 3339 in UTC of when it happened or was said, to the hour.
+        #[serde(default)]
+        pub at: Option<String>,
+        /// What it records: fact, preference, person, plan, event, action or decision.
+        #[serde(default)]
+        pub kind: Option<String>,
     }
 
     /// One read of a mailbox or calendar, and the memories it added or

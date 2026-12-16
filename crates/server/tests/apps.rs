@@ -67,10 +67,12 @@ impl LlmProvider for ProviderStub {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        // Memory learning and chat titles run in the background; they are not counted.
+        // Memory keeping and chat titles run in the background; they are not counted.
         let system = &request.messages[0].content;
 
-        if system.starts_with("You keep the long-term memory") {
+        if system.starts_with("You keep the long-term memory")
+            || system.starts_with("You keep the memory")
+        {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta(r#"{"ops":[]}"#.into()));
                 yield Ok(StreamEvent::Finished(FinishReason::Stop));
@@ -551,6 +553,8 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
         valid: None,
         origin: None,
         scope: None,
+        at: None,
+        kind: None,
     };
     let coffee = User::for_test(store.clone(), "alice")
         .add_memory(memory("coffee"))

@@ -160,6 +160,11 @@ impl User {
         }
     }
 
+    /// The user's time zone, UTC when unknown.
+    pub(crate) async fn zone(&self) -> Tz {
+        self.timezone().await.unwrap_or(Tz::UTC)
+    }
+
     /// The user's saved timezone; `None` when it does not read.
     pub(crate) async fn timezone(&self) -> Option<Tz> {
         match self.get_timezone().await {

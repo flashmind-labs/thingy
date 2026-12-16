@@ -41,6 +41,8 @@ fn fact(content: &str) -> Fact<'_> {
         valid: None,
         origin: None,
         scope: None,
+        at: None,
+        kind: None,
     }
 }
 
@@ -178,12 +180,12 @@ async fn automatic_recall_uses_cosine_threshold_and_current_owned_memories() {
         .await
         .unwrap();
     let found = alice
-        .prompt_memories("alpha bravo echo foxtrot")
+        .prompt_memories("alpha bravo echo foxtrot", None)
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].row.id, high);
-    assert!(alice.prompt_memories("  ").await.unwrap().is_empty());
+    assert!(alice.prompt_memories("  ", None).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -203,6 +205,8 @@ async fn curation_splits_a_memory_and_preserves_its_metadata() {
             valid: None,
             origin: Some(origin.clone()),
             scope: Some(scope.clone()),
+            at: None,
+            kind: None,
         })
         .await
         .unwrap()

@@ -40,7 +40,7 @@ pub(crate) use connect::ConnectAppTool;
 pub(crate) use file::SendFileTool;
 pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
 pub(crate) use install_skill::InstallSkillTool;
-pub(crate) use memory::{NAME as MEMORY, recall_tool};
+pub(crate) use memory::recall_tool;
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
 pub(crate) use route::GetRouteTool;
 pub use route::Transitous;

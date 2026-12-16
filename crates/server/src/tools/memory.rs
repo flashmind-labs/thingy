@@ -1,12 +1,13 @@
 use crate::{
     account::user::User,
-    memory::memories::hit,
+    memory::memories::{Hit, hit, keeper::parse_at},
     protocol::MemorySource,
     store::{Fact, MEMORY_CATEGORIES, NodeRow, Origin, Scope, Validity},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono_tz::Tz;
 use flashmind::types::{
     ToolRegistry,
     tool::{Tool, ToolContext, ToolResult},
@@ -215,6 +216,8 @@ pub(super) fn fact(args: &Value, source: MemorySource, origin: Option<Origin>) -
         valid: (valid != Validity::default()).then_some(valid),
         origin,
         scope: None,
+        at: None,
+        kind: None,
     })
 }
 
@@ -244,9 +247,12 @@ impl Tool for MemoryTool {
     fn description(&self) -> &str {
         match self.writer {
             Some(_) => {
-                "The user's memories. `recall` searches them by meaning, best first; an empty query lists \
-                 the most recent. Each result has an id, a source (user, or learned from a chat, email or \
-                 slack), its last change date, days for temporary facts, a quote when known, and a scope \
+                "The user's memories, including what Thingy did for them and when. `recall` searches them by \
+                 meaning, best first; an empty query lists the most recent. With from and/or to it keeps \
+                 only what happened then, in the user's local time, so \"what did I do Tuesday at 3pm\" is \
+                 from and to on that hour. Each result has an id, its kind (fact, preference, person, plan, \
+                 event, action, decision), at (local date and hour it happened or was said), a source (user, \
+                 or learned from a chat, email or slack), its last change date, days for temporary facts, a quote when known, and a scope \
                  when it is about a machine, project or account. `store` remembers one short \
                  self-contained sentence for one independently useful fact, naming its subject; distinct \
                  facts belong in separate memories. Identical text in the same scope is reused; \
@@ -257,7 +263,8 @@ impl Tool for MemoryTool {
             }
             None => {
                 "The user's memories, read only. `recall` searches them by meaning, best first; an empty \
-                 query lists the most recent. Each result has an id, a source, its last change date, days \
+                 query lists the most recent; from and/or to (local YYYY-MM-DD or YYYY-MM-DD HH) keep only \
+                 what happened then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
                  for temporary facts and a scope when it is about a machine, project or account. \
                  `history` lists a memory's earlier versions by id, newest first."
             }
@@ -269,6 +276,8 @@ impl Tool for MemoryTool {
             "action": {"type": "string", "enum": actions},
             "query": {"type": "string", "description": "recall: what to look for."},
             "category": {"type": "string", "enum": MEMORY_CATEGORIES, "description": "recall: puts this category first."},
+            "from": {"type": "string", "description": "recall: only memories from this local date or date and hour on, YYYY-MM-DD or YYYY-MM-DD HH."},
+            "to": {"type": "string", "description": "recall: only memories up to and including this local date or date and hour."},
             "id": {"type": "string", "description": "The id recall gave."},
             "scope": {"type": "string", "description": format!("{SCOPE_HELP} For recall, only memories in that scope; leave out to search them all.")}
         });
@@ -321,6 +330,25 @@ impl Tool for MemoryTool {
     }
 }
 
+/// A `from` or `to` bound in the user's `zone`; a `to` date or hour counts whole.
+fn bound(args: &Value, name: &str, zone: Tz, end: bool) -> Result<Option<DateTime<Utc>>> {
+    let Some(text) = opt_arg(args, name).map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let day_only = NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok();
+    let at =
+        parse_at(text, zone).map_err(|_| anyhow!("{name} must be YYYY-MM-DD or YYYY-MM-DD HH"))?;
+    let at = match (end, day_only) {
+        (false, _) => at,
+        (true, true) => parse_at(
+            &(NaiveDate::parse_from_str(text, "%Y-%m-%d")? + Duration::days(1)).to_string(),
+            zone,
+        )?,
+        (true, false) => at + Duration::hours(1),
+    };
+    Ok(Some(at))
+}
+
 fn action(args: &Value) -> Result<Action> {
     let name = arg(args, "action")?;
     name.parse().map_err(|_| {
@@ -355,6 +383,20 @@ impl MemoryTool {
         let names = ScopeNames::load(&self.user).await?;
         let scope = names.arg(&ctx.args)?;
         let scope = scope.as_ref();
+        let zone = self.user.zone().await;
+        let from = bound(&ctx.args, "from", zone, false)?;
+        let to = bound(&ctx.args, "to", zone, true)?;
+
+        if from.is_some() || to.is_some() {
+            let hits = self.recall_between(query, scope, from, to).await?;
+            return reply(
+                ctx,
+                hits.iter()
+                    .map(|h| h.to_json(names.name(&h.scope).as_deref(), zone))
+                    .collect(),
+            );
+        }
+
         let mut hits = self
             .user
             .search_memories(query, category, scope, limit)
@@ -375,9 +417,44 @@ impl MemoryTool {
         reply(
             ctx,
             hits.iter()
-                .map(|h| h.to_json(names.name(&h.scope).as_deref()))
+                .map(|h| h.to_json(names.name(&h.scope).as_deref(), zone))
                 .collect(),
         )
+    }
+
+    /// Memories from `from..to`, those matching `query` first, then the newest.
+    async fn recall_between(
+        &self,
+        query: &str,
+        scope: Option<&Scope>,
+        from: Option<DateTime<Utc>>,
+        to: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Hit>> {
+        const LIMIT: usize = 100;
+        let from = from.unwrap_or(DateTime::UNIX_EPOCH);
+        let to = to.unwrap_or_else(|| Utc::now() + Duration::days(366 * 100));
+        let mut hits: Vec<Hit> = self
+            .user
+            .memories_between(from, to, LIMIT * 4)
+            .await?
+            .into_iter()
+            .filter(|h| scope.is_none_or(|scope| h.scope == *scope))
+            .collect();
+
+        if !query.trim().is_empty() {
+            let matching = self.user.search_memories(query, None, scope, LIMIT).await?;
+            let rank = |h: &Hit| {
+                matching
+                    .iter()
+                    .position(|m| m.id == h.id)
+                    .unwrap_or(usize::MAX)
+            };
+            // Stable, so memories the query misses keep newest first.
+            hits.sort_by_key(rank);
+        }
+
+        hits.truncate(LIMIT);
+        Ok(hits)
     }
 
     async fn update(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
@@ -391,13 +468,19 @@ impl MemoryTool {
 
     async fn history(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
         let history = self.user.memory_history(arg(&ctx.args, "id")?).await?;
+        let zone = self.user.zone().await;
         reply(
             ctx,
             history
                 .into_iter()
                 .map(|old| {
-                    let mut value = hit(old.row).to_json(None);
+                    let mut value = hit(old.row).to_json(None, zone);
                     value["replaced"] = json!(old.superseded_at);
+
+                    if let Some(reason) = old.forgotten {
+                        value["forgotten"] = json!(reason);
+                    }
+
                     value
                 })
                 .collect(),

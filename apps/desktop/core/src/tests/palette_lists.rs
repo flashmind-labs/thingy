@@ -11,6 +11,8 @@ fn memory(content: &str) -> Memory {
         valid_from: None,
         valid_until: None,
         quote: None,
+        at: None,
+        kind: None,
     }
 }
 

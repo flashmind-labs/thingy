@@ -3,25 +3,35 @@
 use super::User;
 use crate::{
     memory::memories::{
-        CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES, LEARN_SYSTEM,
-        LEARN_TIMEOUT, LearnKind, LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR,
-        READING_LEARN_TIMEOUT, RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids,
-        crowded_scopes, curate_prompt, curate_system, curation_needs, hit, learn_prompt,
-        parse_curation, parse_learn_ops, plan_curation, reading_prompt, settle,
+        CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES, LearnKind,
+        LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR, READING_LEARN_TIMEOUT,
+        RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids, crowded_scopes,
+        curate_prompt, curate_system, curation_needs, hit, parse_curation, parse_learn_ops,
+        plan_curation, reading_prompt, settle,
     },
     memory::starters::{Generator, background_paused},
     protocol::MemorySource,
     store::{Fact, MAX_MEMORY_ROWS, MemoryRow, Origin, Scope, Scored, Superseded},
 };
 use anyhow::{Result, ensure};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::{collections::HashMap, time::Instant};
 
 impl User {
     /// Memories for prompt context; the score is 1 - L2 distance / 2 over unit vectors.
-    pub(crate) async fn prompt_memories(&self, query: &str) -> Result<Vec<Scored>> {
+    /// With a `span` the message named, what happened then comes first, ended or not,
+    /// those that also match the query leading.
+    pub(crate) async fn prompt_memories(
+        &self,
+        query: &str,
+        span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    ) -> Result<Vec<Scored>> {
         const MIN_COSINE: f32 = 0.7;
         const CANDIDATES: usize = 32;
+        /// Memories from a named span read; the prompt budget picks among them.
+        const SPAN_CANDIDATES: usize = 40;
+        /// The score a memory from the span gets when the query does not match it.
+        const SPAN_SCORE: f32 = 0.5;
         let query = query.trim();
 
         if query.is_empty() {
@@ -30,16 +40,46 @@ impl User {
 
         let threshold = 1.0 - ((1.0 - MIN_COSINE) / 2.0).sqrt();
         let today = self.today().await;
-        Ok(self
+        let similar = self
             .store
-            .similar_memories(&self.key, query, threshold, CANDIDATES)
-            .await?
+            .similar_memories(&self.key, query, threshold, CANDIDATES);
+        let between = async {
+            match span {
+                Some((from, to)) => {
+                    self.store
+                        .memories_between(&self.key, from, to, SPAN_CANDIDATES)
+                        .await
+                }
+                None => Ok(Vec::new()),
+            }
+        };
+        let (similar, between) = tokio::try_join!(similar, between)?;
+        let similar: Vec<Scored> = similar
             .into_iter()
             .filter(|found| {
                 !found.row.valid.ended(today)
                     && found.row.valid.from.is_none_or(|from| from <= today)
             })
-            .collect())
+            .collect();
+        let mut then: Vec<Scored> = between
+            .into_iter()
+            .map(|row| Scored {
+                score: similar
+                    .iter()
+                    .find(|found| found.row.id == row.id)
+                    .map_or(SPAN_SCORE, |found| found.score),
+                row,
+            })
+            .collect();
+        then.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let shown: std::collections::HashSet<String> =
+            then.iter().map(|found| found.row.id.clone()).collect();
+        then.extend(
+            similar
+                .into_iter()
+                .filter(|found| !shown.contains(&found.row.id)),
+        );
+        Ok(then)
     }
 
     /// Memories that still hold, ranked against `query`; an empty query lists the newest.
@@ -127,12 +167,33 @@ impl User {
     }
 
     /// `update_memory` that keeps what the memory said before as history.
-    async fn replace_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
+    pub(crate) async fn replace_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
         let fact = Fact {
             category: self.category_of(&fact).await,
             ..fact
         };
         self.store.replace_memory(&self.key, id, fact).await
+    }
+
+    /// Marks the memory `id` no longer true, keeping it as history with `reason`; returns whether it existed.
+    pub(crate) async fn retract_memory(&self, id: &str, reason: &str) -> Result<bool> {
+        self.store.retract_memory(&self.key, id, reason).await
+    }
+
+    /// Memories that happened in `from..to`, newest first, ended ones included.
+    pub(crate) async fn memories_between(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<Hit>> {
+        Ok(self
+            .store
+            .memories_between(&self.key, from, to, limit)
+            .await?
+            .into_iter()
+            .map(hit)
+            .collect())
     }
 
     /// The earlier versions of the memory `id`, newest first.
@@ -147,7 +208,7 @@ impl User {
         }
     }
 
-    /// The memories closest to the latest exchange, so a known fact is not stored again.
+    /// The memories closest to the latest exchange and those from the hours it names, so a known fact is not stored again.
     pub async fn related_memories(&self, exchange: &Exchange) -> Result<Vec<Hit>> {
         let query = format!(
             "{}\n{}",
@@ -157,39 +218,7 @@ impl User {
         self.search_memories(&query, None, None, 15).await
     }
 
-    /// Updates memory from a finished exchange and returns the changes; failures are logged.
-    pub async fn learn(
-        &self,
-        generator: Generator<'_>,
-        exchange: Exchange,
-        known: &[Hit],
-    ) -> Vec<Learned> {
-        let attempt = async {
-            if exchange.latest.message.split_whitespace().count() < 3 {
-                return Ok(Vec::new());
-            }
-
-            let prompt = learn_prompt(known, &exchange);
-            let answer = generator.text(LEARN_SYSTEM, prompt).await?;
-            let ops = parse_learn_ops(&answer)?;
-            anyhow::Ok(
-                self.apply_all(
-                    known,
-                    ops,
-                    MemorySource::Learned {},
-                    &exchange.session_id,
-                    &|_| None,
-                )
-                .await,
-            )
-        };
-        settle(
-            self.id(),
-            tokio::time::timeout(LEARN_TIMEOUT, attempt).await,
-        )
-    }
-
-    /// Like `learn`, for an email or a Slack conversation.
+    /// Updates memory from an email or a Slack conversation and returns the changes; failures are logged.
     pub async fn learn_reading(&self, generator: Generator<'_>, reading: &Reading) -> Vec<Learned> {
         let started = Instant::now();
         let attempt = async {
@@ -303,6 +332,8 @@ impl User {
             valid: op.validity(),
             origin: Some(origin),
             scope,
+            at: None,
+            kind: None,
         };
         // An update of a memory it was not shown is a new fact.
         if let Some(hit) = shown
@@ -331,10 +362,20 @@ impl User {
         }))
     }
 
+    /// The memories curation tidies: records of what happened stay as they are.
+    async fn curated_rows(&self) -> Result<Vec<MemoryRow>> {
+        Ok(self
+            .memory_rows()
+            .await?
+            .into_iter()
+            .filter(|row| !row.kind.is_record())
+            .collect())
+    }
+
     /// Curates one scope, keeping what it replaces as history; returns how many changed.
     pub async fn curate_scope(&self, generator: Generator<'_>, scope: &Scope) -> Result<usize> {
         let rows: Vec<MemoryRow> = self
-            .memory_rows()
+            .curated_rows()
             .await?
             .into_iter()
             .filter(|row| row.scope == *scope)
@@ -345,7 +386,7 @@ impl User {
 
     /// Reviews every existing memory in bounded batches, applying only splits.
     pub(crate) async fn split_existing_memories(&self, generator: Generator<'_>) -> Result<usize> {
-        let rows = self.memory_rows().await?;
+        let rows = self.curated_rows().await?;
         ensure!(
             rows.len() < MAX_MEMORY_ROWS,
             "too many memories for a complete split pass"
@@ -430,6 +471,8 @@ impl User {
                                     valid: Some(row.valid),
                                     origin: origin.clone(),
                                     scope: Some(row.scope.clone()),
+                                    at: Some(row.at),
+                                    kind: Some(row.kind),
                                 },
                             )
                             .await?;
@@ -443,12 +486,15 @@ impl User {
                         valid: Some(row.valid),
                         origin,
                         scope: Some(row.scope.clone()),
+                        at: None,
+                        kind: None,
                     };
                     // No combined history, so deleting one split fact leaves no trace of it.
                     changed += usize::from(self.store.update_memory(&self.key, &id, fact).await?);
                 }
+                // Kept as history, so curation never loses what Thingy knew.
                 Step::Forget(id) => {
-                    changed += usize::from(self.forget(&id).await?);
+                    changed += usize::from(self.retract_memory(&id, "tidied away").await?);
                 }
                 Step::Supersede { id, by } => {
                     changed += usize::from(self.store.retire_memory(&self.key, &id, &by).await?);
@@ -461,6 +507,8 @@ impl User {
                         valid: fact.valid,
                         origin: None,
                         scope: None,
+                        at: None,
+                        kind: None,
                     };
 
                     if !self.replace_memory(&keep, fact).await? {
@@ -488,7 +536,7 @@ impl User {
     /// The scopes whose memories need curating now, most pressing first.
     #[cfg(test)]
     pub(crate) async fn curation_needs(&self) -> Result<Vec<crate::memory::memories::ScopeNeed>> {
-        let rows = self.memory_rows().await?;
+        let rows = self.curated_rows().await?;
         let states = self.store.curation_states(&self.key).await?;
         Ok(curation_needs(&rows, &states, Utc::now().naive_utc()))
     }
@@ -499,7 +547,7 @@ impl User {
             return;
         }
 
-        let read = tokio::try_join!(self.memory_rows(), self.store.curation_states(&self.key));
+        let read = tokio::try_join!(self.curated_rows(), self.store.curation_states(&self.key));
         let (rows, states) = match read {
             Ok(read) => read,
             Err(error) => {
@@ -529,7 +577,7 @@ impl User {
             return;
         }
         // Marked even after a failure, so a bad answer does not come back every sweep.
-        let rows = match self.memory_rows().await {
+        let rows = match self.curated_rows().await {
             Ok(rows) => rows,
             Err(error) => {
                 log::warn!("unable to mark memories curated: {error}; user={self}");

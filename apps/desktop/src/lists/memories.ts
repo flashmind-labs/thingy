@@ -61,6 +61,9 @@ export const dayMonth = (at: Date) => `${at.getDate()} ${MONTHS[at.getMonth()]}`
 
 // ---------- Memories ----------
 
+/// What a memory records, as the server names it.
+export type MemoryKind = "fact" | "preference" | "person" | "plan" | "event" | "action" | "decision";
+
 /// A memory as `list_memories` sends it.
 export interface Memory {
   id: string;
@@ -72,6 +75,10 @@ export interface Memory {
   valid_from: string | null;
   valid_until: string | null;
   quote: string | null;
+  /// RFC 3339 of when it happened or was said; null from servers before it.
+  at: string | null;
+  /// A kind this app does not know reads as null.
+  kind: MemoryKind | null;
 }
 
 /// What a memory is about when it is not the user.
@@ -159,6 +166,21 @@ export function memFilters(): MemFilter[] {
   return [{ key: "all", label: "Everything" }, { key: "you", label: "You", about: "What Thingy knows about you.", ids: you }, ...scoped, ...reads];
 }
 
+const KINDS: readonly MemoryKind[] = ["fact", "preference", "person", "plan", "event", "action", "decision"];
+
+/// The kind the server sent, null for one this app does not know.
+export function memoryKind(kind: string | null): MemoryKind | null {
+  return KINDS.find(k => k === kind) ?? null;
+}
+
+/// "Action · 2 Sep, 15:00" from a memory's kind and time, in local time.
+export function memoryWhen(m: Pick<Memory, "at" | "kind">): string {
+  const kind = m.kind ? cap(m.kind) : "";
+  const at = m.at ? new Date(m.at) : null;
+  const when = at && !Number.isNaN(at.getTime()) ? `${dayMonth(at)}, ${clock(at.getHours(), 0)}` : "";
+  return [kind, when].filter(Boolean).join(" · ");
+}
+
 /// "2 Sep" from `YYYY-MM-DD`.
 export function shortDate(day: string | null | undefined) {
   const [, m, d] = String(day ?? "").split("-").map(Number);
@@ -179,11 +201,11 @@ export async function loadMemories() {
   try {
     // Subjects and reads only add the chips; a server without them still lists memories.
     const [all, scopes, reads] = await Promise.all([
-      invoke<Memory[]>("list_memories"),
+      invoke<(Omit<Memory, "kind" | "at"> & { kind?: string | null; at?: string | null })[]>("list_memories"),
       invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
       invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
     ]);
-    M.all = all;
+    M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null) }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;
     M.loaded = true;
@@ -202,7 +224,7 @@ export function drawMemories() {
   // A search looks through everything, so the chips go while it is on.
   const filters = q ? [] : memFilters(), picked = filters.find(f => f.key === M.filter) ?? filters[0];
   if (!picked || picked.key === "all") M.filter = "all";
-  M.list = M.all.filter(m => (!q || [m.content, m.category, m.quote].some(t => t?.toLowerCase().includes(q))) && (!picked?.ids || picked.ids.has(m.id)));
+  M.list = M.all.filter(m => (!q || [m.content, m.category, m.quote, m.kind].some(t => t?.toLowerCase().includes(q))) && (!picked?.ids || picked.ids.has(m.id)));
   // Grouped by category; the server lists newest first, so each group keeps that order.
   const byCategory = new Map<string, Memory[]>();
 

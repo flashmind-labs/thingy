@@ -40,3 +40,52 @@ async fn stores_then_recalls_and_a_reader_cannot_write() {
     let recalled = call(reader.as_ref(), json!({"action": "recall", "query": ""})).await;
     assert!(!recalled.output().contains("coffee"));
 }
+
+#[tokio::test]
+async fn recall_keeps_to_the_hours_asked_for() {
+    use chrono::TimeZone;
+
+    let db = TestDb::new().await.expect("test database");
+    let user = User::for_test(db.store().await.expect("store"), "alice");
+
+    for (content, hour) in [
+        ("Thingy booked a table at Lume.", 15),
+        ("The user had lunch with Ana.", 13),
+    ] {
+        user.remember(Fact {
+            content,
+            category: None,
+            source: MemorySource::Learned {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: Some(Utc.with_ymd_and_hms(2026, 12, 15, hour, 0, 0).unwrap()),
+            kind: Some(crate::store::MemoryKind::Action),
+        })
+        .await
+        .unwrap();
+    }
+
+    let reader = recall_tool(&user);
+    let found = call(
+        reader.as_ref(),
+        json!({"action": "recall", "query": "", "from": "2026-12-15 15", "to": "2026-12-15 15"}),
+    )
+    .await;
+    assert!(found.is_success(), "{}", found.output());
+    let found: Value = serde_json::from_str(&found.output()).unwrap();
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["content"], "Thingy booked a table at Lume.");
+    assert_eq!(found[0]["at"], "2026-12-15 15:00");
+    assert_eq!(found[0]["kind"], "action");
+
+    let day = call(
+        reader.as_ref(),
+        json!({"action": "recall", "query": "lunch Ana", "from": "2026-12-15", "to": "2026-12-15"}),
+    )
+    .await;
+    let day: Value = serde_json::from_str(&day.output()).unwrap();
+    assert_eq!(day.as_array().unwrap().len(), 2);
+    assert_eq!(day[0]["content"], "The user had lunch with Ana.");
+}

@@ -47,6 +47,12 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # phones it cannot reach over iroh, sealed so Google cannot read them.
 # fcm_credentials = ".dev/fcm-service-account.json"
 
+# After every finished turn a small agent stores what it taught as separate
+# memories, each with the hour it happened. It runs on `memory_model`, by
+# default Claude Haiku through OpenRouter with no thinking; set it to the
+# main `model` to keep everything on one model.
+# memory_model = { model = "openrouter:anthropic/claude-haiku-5.5", thinking = "off" }
+
 # Agents that read admins' chats once they go quiet or a task in them ends:
 # memories, skills, and findings on where Thingy failed (ListFindings).
 # [watchers]

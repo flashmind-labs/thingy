@@ -7,8 +7,8 @@ use super::{
         desktop::{self, MacSession},
         device::Parked,
         learning::{
-            MEMORY_THRESHOLD, ServerCall, TurnState, add_server_calls, drop_follow_ups,
-            drop_text_since, earlier_turns,
+            ServerCall, TurnState, add_server_calls, drop_follow_ups, drop_text_since,
+            earlier_turns,
         },
         memory_context,
     },
@@ -35,7 +35,7 @@ use crate::{
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
     apps::{bound, markdown},
     config::RoleModel,
-    memory::memories::{Exchange, Turn, clip},
+    memory::memories::{self, Exchange, Turn},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
@@ -655,10 +655,11 @@ impl App {
 
         parts.extend(linked_page);
 
+        let zone = user.zone().await;
         let mut recalled = if memory_context::has_saved(&conversation) {
             match timeout(MEMORY_RECALL_TIMEOUT, user.memory_rows()).await {
                 Ok(Ok(rows)) => {
-                    memory_context::activate(&mut conversation, &rows, user.today().await)
+                    memory_context::activate(&mut conversation, &rows, user.today().await, zone)
                 }
                 _ => {
                     log::warn!("unable to check recalled memories; user={user}");
@@ -683,11 +684,19 @@ impl App {
         };
 
         if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
-            let query = clip(query, memory_context::MAX_CHARS);
+            let span = memories::mentioned_span(query, Utc::now(), zone);
+            // The last turn gives a short follow-up like "and her address?" its subject.
+            let query = memory_context::recall_query(query, &conversation);
+            let started = std::time::Instant::now();
 
-            match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&query)).await {
+            match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&query, span)).await {
                 Ok(Ok(found)) => {
-                    let fresh = memory_context::select(found, &recalled);
+                    let fresh = memory_context::select(found, &recalled, zone);
+                    log::debug!(
+                        "automatic memory recall took {}ms, {} added; user={user}",
+                        started.elapsed().as_millis(),
+                        fresh.len()
+                    );
                     recalled.extend(fresh);
                 }
                 Ok(Err(_)) => {
@@ -1078,17 +1087,20 @@ impl App {
             user.forget_starters().await;
         }
 
-        // Learn while the run is still open, so saved memories show as chips under the reply.
-        // Scheduled prompts are written once, not said in conversation.
+        // Memory is kept by a background agent once the turn ends; a routine's turn only when the
+        // user answered it, and never a turn on untrusted text.
         let mut memory_score = None;
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
+        let keeps_memory =
+            status == RunStatus::Completed && !untrusted && (!background || answer.is_some());
 
-        if status == RunStatus::Completed && !background {
-            let generator = self.generator(user.id());
+        if status == RunStatus::Completed && (keeps_memory || !background) {
             let exchange = Exchange {
                 session_id: run.session_id.clone(),
-                today: user.today().await,
+                started: turn_from,
+                ended: Utc::now(),
+                zone,
                 earlier: earlier_turns(&conversation, turn_from),
                 latest: Turn {
                     message: asked_with(
@@ -1099,83 +1111,71 @@ impl App {
                     actions,
                 },
             };
-            let follow_up = followups::Input::new(
-                &conversation,
-                turn_from,
-                &exchange.earlier,
-                &exchange.latest,
-            );
-            let kind = followups::Kind::of(&exchange.latest.reply);
-            let known = user
-                .related_memories(&exchange)
-                .await
-                .unwrap_or_else(|error| {
-                    log::warn!(
-                        "unable to find related memories: {error}; run_id={}",
-                        run.id
-                    );
-                    Vec::new()
-                });
-            let scores = self
-                .score_turn(&TurnState {
-                    known: &known,
-                    exchange: &exchange,
-                    follow_up: &follow_up,
-                    kind,
-                })
-                .await;
-            if let Some(probability) = scores.memory {
-                live.push(RunEvent::MemoryScore { probability });
-            }
 
-            let follow_up = follow_up.to_string();
-            let replied = exchange.latest.reply.clone();
-            // Follow-ups are written only with Jev set up.
-            let follow_up = async {
-                self.decision()?;
-                followups::write(generator, follow_up, kind, &replied, scores.follow_up).await
-            };
-            // Without a score (Jev not configured or failing) every turn is read,
-            // and so is one that acted, since it may finish what a memory plans.
-            let acted = !exchange.latest.actions.is_empty();
-            let learning = async {
-                let learned = match scores.memory {
-                    Some(probability) if probability < MEMORY_THRESHOLD && !acted => Vec::new(),
-                    _ => user.learn(generator, exchange, &known).await,
-                };
-
+            if !background {
+                let generator = self.generator(user.id());
+                let follow_up = followups::Input::new(
+                    &conversation,
+                    turn_from,
+                    &exchange.earlier,
+                    &exchange.latest,
+                );
+                let kind = followups::Kind::of(&exchange.latest.reply);
+                let known = user
+                    .related_memories(&exchange)
+                    .await
+                    .unwrap_or_else(|error| {
+                        log::warn!(
+                            "unable to find related memories: {error}; run_id={}",
+                            run.id
+                        );
+                        Vec::new()
+                    });
+                let scores = self
+                    .score_turn(&TurnState {
+                        known: &known,
+                        exchange: &exchange,
+                        follow_up: &follow_up,
+                        kind,
+                    })
+                    .await;
                 if let Some(probability) = scores.memory {
-                    log::info!(
-                        "memory score {probability:.2}, {} change(s); run_id={}",
-                        learned.len(),
-                        run.id
-                    );
+                    live.push(RunEvent::MemoryScore { probability });
                 }
 
-                learned
-            };
-            let (learned, follow_up) = tokio::join!(learning, follow_up);
-            memory_score = scores.memory;
-            corrected = scores.corrected;
-            let mut calls: Vec<ServerCall> = learned
-                .iter()
-                .map(|change| ServerCall {
-                    name: tools::MEMORY.to_owned(),
-                    arguments: change.arguments(),
-                    description: change.content.clone(),
-                    output: change.output(),
-                })
-                .collect();
-            if let Some(output) = follow_up {
-                calls.push(ServerCall {
-                    name: tools::SUGGEST_REPLIES.to_owned(),
-                    arguments: serde_json::json!({}),
-                    description: tools::SUGGESTING_REPLIES.to_owned(),
-                    output,
-                });
+                let follow_up = follow_up.to_string();
+                // Follow-ups are written only with Jev set up.
+                let follow_up = async {
+                    self.decision()?;
+                    followups::write(
+                        generator,
+                        follow_up,
+                        kind,
+                        &exchange.latest.reply,
+                        scores.follow_up,
+                    )
+                    .await
+                };
+                memory_score = scores.memory;
+                corrected = scores.corrected;
+
+                if let Some(output) = follow_up.await {
+                    add_server_calls(
+                        &mut conversation,
+                        live,
+                        vec![ServerCall {
+                            name: tools::SUGGEST_REPLIES.to_owned(),
+                            arguments: serde_json::json!({}),
+                            description: tools::SUGGESTING_REPLIES.to_owned(),
+                            output,
+                        }],
+                    );
+                }
             }
 
-            add_server_calls(&mut conversation, live, calls);
+            if keeps_memory {
+                self.keep_memories(user, exchange);
+            }
         }
 
         // Save the turn before clients see the run finish, so they can load it.
@@ -1310,7 +1310,12 @@ impl App {
         if !was_compacted && !recalled.is_empty() {
             match timeout(MEMORY_RECALL_TIMEOUT, user.memory_rows()).await {
                 Ok(Ok(rows)) => {
-                    memory_context::retain_current(&mut recalled, &rows, user.today().await);
+                    memory_context::retain_current(
+                        &mut recalled,
+                        &rows,
+                        user.today().await,
+                        user.zone().await,
+                    );
                     memory_context::restore(&mut conversation, &recalled, true);
                 }
                 _ => log::warn!("unable to save recalled memories; user={user}"),

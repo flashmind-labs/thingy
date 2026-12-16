@@ -1,8 +1,12 @@
 //! Finding memories by meaning: search, similar and closest.
 
-use super::{super::Store, CATEGORY, CLOSEST_CANDIDATES, SCOPE, Scope, Scored, USER};
-use crate::account::user::UserKey;
+use super::{
+    super::Store, AT, CATEGORY, CLOSEST_CANDIDATES, SCOPE, Scope, Scored, USER, row_from, time_text,
+};
+use crate::{account::user::UserKey, store::MemoryRow};
 use anyhow::Result;
+use chrono::{DateTime, Utc};
+use sqlx::Row;
 
 impl Store {
     /// The user's memories best matching `query` by meaning and words, in `scope` when given.
@@ -88,5 +92,48 @@ impl Store {
             .into_iter()
             .filter_map(|result| Scored::try_from(result).ok())
             .find(|found| found.row.scope == *scope))
+    }
+
+    /// The user's memories that happened in `from..to`, newest first, at most `limit`.
+    /// `at` is metadata text that sorts like the time, so the range is read in SQL.
+    pub(crate) async fn memories_between(
+        &self,
+        user: &UserKey,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<MemoryRow>> {
+        let rows = sqlx::query(
+            "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
+             FROM memories m
+             JOIN memory_meta mm ON mm.memory_id = m.id
+             WHERE m.id IN (
+                 SELECT a.memory_id FROM memory_meta a
+                 JOIN memory_meta u ON u.memory_id = a.memory_id AND u.key = $1 AND u.value = $2
+                 WHERE a.key = $3 AND a.value >= $4 AND a.value < $5
+             )
+               AND (m.expires_at IS NULL OR m.expires_at > $6)
+             GROUP BY m.id, m.content",
+        )
+        .bind(USER)
+        .bind(user.as_ref())
+        .bind(AT)
+        .bind(time_text(from))
+        .bind(time_text(to))
+        .bind(Utc::now().timestamp())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut found = Vec::with_capacity(rows.len());
+
+        for row in rows {
+            let keys: Vec<String> = row.try_get("keys")?;
+            let values: Vec<String> = row.try_get("vals")?;
+            let meta: Vec<(String, String)> = keys.into_iter().zip(values).collect();
+            found.push(row_from(row.try_get("id")?, row.try_get("content")?, &meta));
+        }
+
+        found.sort_by_key(|row| std::cmp::Reverse(row.at));
+        found.truncate(limit);
+        Ok(found)
     }
 }

@@ -1,44 +1,12 @@
-//! The prompts that learn memories from a chat or a reading and curate them.
+//! The prompts that learn memories from a reading and curate them.
 
-use super::{Exchange, Hit, MAX_CONTEXT_CHARS, MAX_TURN_CHARS, clip, days, write_actions};
+use super::{Hit, days};
 use crate::{
     protocol::MemorySource,
     store::{MemoryRow, Scope},
 };
 use chrono::{NaiveDate, Utc};
 use std::fmt::Write;
-
-pub(crate) const LEARN_SYSTEM: &str = "You keep the long-term memory of Thingy, a personal assistant app. \
-Read the latest exchange and decide what it teaches about the user that is worth remembering. \
-Earlier turns are only there to explain the latest one; do not learn from them again.
-First triage it: casual chatter, a one-off task, or something personal. Small talk, thanks and questions about \
-the world teach nothing; then reply {\"ops\": []}. A task often does teach something in passing: a request for \
-gluten-free restaurants says the user wants gluten-free food, pulling their Amex statements says they have an \
-American Express card, a reminder to write docs for a project says they work on that project. Keep that fact, \
-not the task.
-Worth keeping: the user's name, the people and pets in their life and how they relate (a person the user asks \
-about by name is someone in their life), where they live and work, \
-their job and ongoing projects, stable likes, dislikes and dietary needs, routines, important dates, goals, \
-plans such as trips, visits and appointments, and how they want Thingy to answer. Only what the user said or clearly \
-confirmed, or what Thingy found about the user in their own data (calendar, mail, notes) at their request, such as \
-upcoming trips, events and appointments. Never guesses, general knowledge, Thingy's own suggestions, the task itself \
-(what to search, which reminder to set), or secrets such as passwords, codes, tokens, card or account numbers.
-Known memories are listed with their ids. If a fact is already known, do nothing. If the exchange corrects or \
-extends one, update it by id with the full new text. If the user says something is no longer true or asks \
-Thingy to forget it, forget it by id. Otherwise add it.
-\"Thingy did\" lists what Thingy did in the user's apps during the latest exchange, such as sending an email or \
-creating an event. When that finishes a task, plan or follow-up a known memory still describes as ahead, forget \
-that memory by id, or update it to the lasting fact if one remains. An action alone is not a new fact to add.
-A fact that only holds for a while (a trip, a visit, a stay, an appointment, a temporary job) gets valid_from \
-and/or valid_until as YYYY-MM-DD, worked out from today's date. Lasting facts leave both out.
-Write each memory as one short self-contained sentence about one independently useful fact, in third person \
-that names its subject. Store distinct facts separately, even when they have the same subject, \
-like \"Has a dog named Rex.\" or \"Is in Lisbon at the Harbour Hotel.\", in the language of the user's \
-latest message. Never translate a known memory.
-Reply with only JSON: {\"ops\": [{\"op\": \"add\" | \"update\" | \"forget\", \"id\": string, \"content\": string, \
-\"valid_from\": string, \"valid_until\": string, \"quote\": string}]}. \
-id only for update and forget; content only for add and update. quote, for add and update, is the \
-few words of the text that show the fact, copied exactly, at most 20 words. At most 5 ops.";
 
 /// The memories shown to a learner, with ids it can update or forget.
 pub(super) fn write_known(text: &mut String, known: &[Hit]) {
@@ -60,32 +28,6 @@ pub(super) fn write_known(text: &mut String, known: &[Hit]) {
             h.content
         );
     }
-}
-
-pub(crate) fn learn_prompt(known: &[Hit], exchange: &Exchange) -> String {
-    let mut text = String::new();
-    let _ = writeln!(text, "Today: {}", exchange.today.format("%A %Y-%m-%d"));
-    write_known(&mut text, known);
-
-    if !exchange.earlier.is_empty() {
-        let _ = writeln!(text, "\nEarlier in the chat:");
-
-        for turn in &exchange.earlier {
-            let _ = writeln!(text, "User: {}", clip(&turn.message, MAX_CONTEXT_CHARS));
-            let _ = writeln!(text, "Thingy: {}", clip(&turn.reply, MAX_CONTEXT_CHARS));
-        }
-    }
-
-    let latest = &exchange.latest;
-    let _ = writeln!(
-        text,
-        "\nLatest exchange:\nUser: {}",
-        clip(&latest.message, MAX_TURN_CHARS)
-    );
-    let _ = write!(text, "Thingy: {}", clip(&latest.reply, MAX_TURN_CHARS));
-    let _ = write_actions(&mut text, &latest.actions);
-    text.push('\n');
-    text
 }
 
 /// What the learner reads besides chats.
