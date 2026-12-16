@@ -57,10 +57,9 @@ test("a live turn shows each step where it happened", async ({ page }) => {
   const texts = page.locator("#body .turn .dcoderen.agent");
   await expect(texts).toHaveCount(2);
   await expect(texts.nth(1)).toHaveText("Second pass done.");
-  // Folded while running, the call that text followed hides in the heading.
-  await expect.poll(() => order(page)).toEqual([interleaved[0], interleaved[1], interleaved[3], interleaved[4]]);
-  await page.locator("#body .tools .hd[data-turn]").click();
+  // While it runs, the call stays where it ran, even after text follows it.
   await expect.poll(() => order(page)).toEqual(interleaved);
+  await expect(page.locator("#body .tools .hd[data-turn]")).toHaveCount(0);
 
   await send({ kind: "finished", status: "completed" });
   await expect(page.locator("#body .tools .hd[data-turn]")).toHaveAttribute("aria-expanded", "false");
@@ -68,6 +67,48 @@ test("a live turn shows each step where it happened", async ({ page }) => {
   await page.locator("#body .tools .hd[data-turn]").click();
   await expect.poll(() => order(page)).toEqual(interleaved);
   await expect(page.locator(".dthink.dstep.open")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a running turn keeps each finished call between its thoughts", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "turnEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.locator("#ask").fill("Read three pages");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "turnEvent"))).toBe("function");
+  const send = (event: unknown) => page.evaluate(value => Reflect.get(window, "turnEvent")(value), event);
+  const result = { name: "web_search", success: true, file: null, images: [], products: null, cards: null, chart: null };
+
+  for (const [n, word] of ["One", "Two", "Three"].entries()) {
+    await send({ kind: "reasoning", delta: `${word}.` });
+    await send({ kind: "tool_started", call_id: `call-${n}`, name: "web_search", description: `Search ${word}` });
+    if (n < 2) await send({ kind: "tool_result", call_id: `call-${n}`, ...result });
+  }
+
+  const steps = ["thinking One.", "tool", "thinking Two.", "tool", "thinking Three.", "tool"];
+  await expect.poll(() => order(page)).toEqual(steps);
+  const rows = page.locator("#body .turn").last().locator(".tool.row");
+  await expect(rows.locator(".dok")).toHaveCount(2);
+  await expect(rows.nth(2).locator(".dspin")).toHaveCount(1);
+
+  await send({ kind: "tool_result", call_id: "call-2", ...result });
+  await send({ kind: "text", segment: 0, html: "<p>Read them.</p>" });
+  await send({ kind: "finished", status: "completed" });
+  await expect.poll(() => order(page)).toEqual(["text Read them."]);
+  await page.locator("#body .tools .hd[data-turn]").click();
+  await expect.poll(() => order(page)).toEqual([...steps, "text Read them."]);
   expect(errors).toEqual([]);
 });
 

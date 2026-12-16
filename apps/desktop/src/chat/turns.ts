@@ -115,7 +115,7 @@ export function drawWork(turn: Turn) {
   };
   const work: WorkView = {
     key,
-    heading: turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length ? key : null, opened }),
+    heading: turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length && !running ? key : null, opened }),
     blocks,
     live: live ? { thinking, start: data.begun } : null,
     toggleThought: (index, open) => {

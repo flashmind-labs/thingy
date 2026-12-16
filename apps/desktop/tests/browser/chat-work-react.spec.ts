@@ -399,15 +399,20 @@ test("thought and steps toggle through React handlers and keep their rows", asyn
   await expect(box).not.toHaveClass(/open/);
   expect(await thought.evaluate(el => el === Reflect.get(window, "thoughtButton"))).toBe(true);
 
+  // Running, every call shows; the steps fold once the turn ends.
   const steps = page.locator(".tools .hd[data-turn]");
   const rows = page.locator(".tools .tool.row");
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(2);
+  await expect(steps).toHaveCount(0);
+  await page.evaluate(() => Reflect.get(window, "workEvent")({ kind: "finished", status: "completed" }));
+  await expect(steps).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveCount(0);
   await steps.click();
   await expect(steps).toHaveAttribute("aria-expanded", "true");
   await expect(rows).toHaveCount(2);
   await steps.click();
   await expect(steps).toHaveAttribute("aria-expanded", "false");
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(0);
 });
 
 const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

@@ -109,14 +109,11 @@ export type TurnBlock =
   | { kind: "work"; key: string; rows: WorkRowAt[] }
   | { kind: "text"; key: string; index: number; html: string };
 
-/// The blocks of a turn. Open, it shows every step. Running and folded, it
-/// shows its thoughts and its newest tool call, while no text came after
-/// that call. Done and folded, it shows its texts, and its thoughts when it
-/// called no tool.
+/// The blocks of a turn. Running or open, it shows every step, so each call
+/// stays where it ran between the thoughts. Done and folded, it shows its
+/// texts, and its thoughts when it called no tool.
 export function layout(steps: readonly TurnStep[], running: boolean, opened: boolean): TurnBlock[] {
-  const lastTool = steps.findLastIndex(step => step.kind === "tool");
-  const textAfter = steps.findLastIndex(step => step.kind === "text") > lastTool;
-  const tools = lastTool >= 0;
+  const tools = steps.some(step => step.kind === "tool");
   const blocks: TurnBlock[] = [{ kind: "work", key: "start", rows: [] }];
   // Texts are named by their count, so a thought the server's copy lacks
   // does not draw a text again.
@@ -130,9 +127,7 @@ export function layout(steps: readonly TurnStep[], running: boolean, opened: boo
       return;
     }
 
-    const shown = step.kind === "thinking"
-      ? opened || running || !tools
-      : opened || (running && index === lastTool && !textAfter);
+    const shown = opened || running || (step.kind === "thinking" && !tools);
     if (!shown) return;
     const row: WorkRowAt = step.kind === "thinking" ? { kind: "thinking", index, thought: step.thought } : { kind: "tool", index, step: step.step };
     if (box?.kind === "work") box.rows.push(row);

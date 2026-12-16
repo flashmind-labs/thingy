@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endTool, layout, mergeSteps, replyHtml, savedSteps, startTool, stopTools, think, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { endTool, layout, mergeSteps, replyHtml, savedSteps, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const });
 
@@ -41,12 +41,29 @@ test("a folded finished turn shows its texts apart", () => {
   assert.deepEqual(shown(layout(streamed(), false, false)), ["start: ", "text <p>Progress so far.</p>", "text <p>Second pass done.</p>"]);
 });
 
-test("a running turn shows its thoughts and its newest call until text follows it", () => {
+test("a running turn keeps every call where it ran between its thoughts", () => {
+  const steps: TurnStep[] = [];
+  think(steps, "One.", 0);
+  startTool(steps, tool("a"), 1000);
+  endTool(steps, "a", true);
+  think(steps, "Two.", 2000);
+  startTool(steps, tool("b"), 3000);
+  endTool(steps, "b", false);
+  think(steps, "Three.", 4000);
+  startTool(steps, tool("c"), 5000);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c"]);
+  assert.deepEqual(toolSteps(steps).map(step => step.state), ["ok", "bad", "run"]);
+
+  write(steps, 0, "<p>Done.</p>", 6000);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, false, false)), ["start: ", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, false, true)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c", "text <p>Done.</p>"]);
+});
+
+test("a running turn shows the calls before and after its texts", () => {
   const steps = streamed().slice(0, 3);
   startTool(steps, tool("b"), 2500);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tool b"]);
-  write(steps, 1, "<p>Done.</p>", 3000);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tool a, tool b"]);
 });
 
 test("a finished turn without tools keeps its thoughts", () => {
