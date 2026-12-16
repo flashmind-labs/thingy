@@ -21,8 +21,6 @@ use std::{collections::HashSet, fmt, sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Above this Jev score a group message is read for memories.
-pub(super) const MEMORY_THRESHOLD: f64 = 0.6;
 const MEMORY_QUESTION: &str = "Does the latest turn reveal something about the user worth remembering for future chats that is not already remembered?";
 const MEMORY_CRITERIA: Criteria = Criteria {
     yes: "Anything lasting about the user, even mentioned in passing inside a request: plans and goals \
