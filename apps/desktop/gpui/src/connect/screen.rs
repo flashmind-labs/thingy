@@ -255,6 +255,7 @@ impl Render for ConnectScreen {
             .gap(px(8.))
             .w_full()
             .mt(px(12.))
+            .text_left()
             .child(field)
             .child(connect);
 
