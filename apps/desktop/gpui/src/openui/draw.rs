@@ -12,8 +12,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, BoxShadow, ClickEvent, Context, Div, ElementId, Focusable, FontWeight, Hsla,
-    IntoElement, ParentElement, Render, Role, SharedString, Styled, TextRun, Window, anchored,
-    canvas,
+    IntoElement, ParentElement, Render, Role, SharedString, Styled, TestSupportExt, TextRun,
+    Window, anchored, canvas,
     component::input::{Input, Textarea},
     deferred, div, font,
     prelude::*,
@@ -112,11 +112,13 @@ impl Render for OpenUiBlock {
                         "Source"
                     },
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_source(cx))),
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_source(cx)))
+                .test_support(),
             )
             .child(
                 tool("oui-copy", if self.copied { "Copied" } else { "Copy" })
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy(cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy(cx)))
+                    .test_support(),
             );
 
         let source = self.show_source.then(|| {
@@ -543,6 +545,7 @@ impl Paint<'_> {
                         this.pick_tab(key.clone(), at, window, cx)
                     }))
                     .child(label)
+                    .test_support()
                     .into_any_element()
             })
             .collect();
@@ -960,6 +963,7 @@ impl Paint<'_> {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.press(&pressed, action.clone(), window, cx)
             }))
+            .test_support()
             .into_any_element()
     }
 
@@ -1036,6 +1040,7 @@ impl Paint<'_> {
                 cx.listener(move |this, _: &ClickEvent, window, cx| this.follow(&open, window, cx)),
             )
             .child(label)
+            .test_support()
             .into_any_element()
     }
 
@@ -1061,7 +1066,8 @@ impl Paint<'_> {
             )
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| this.submit(&name, window, cx)),
-            );
+            )
+            .test_support();
 
         let d = div().flex().flex_col().gap(px(12.));
         let d = match bare {
@@ -1247,7 +1253,8 @@ impl Paint<'_> {
                     this.set_open_select(next, cx)
                 }))
             })
-            .children(menu);
+            .children(menu)
+            .test_support();
 
         self.field(element, body).into_any_element()
     }
