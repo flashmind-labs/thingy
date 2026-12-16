@@ -6,7 +6,7 @@ use std::env::{self, VarError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thingy_proto::ApiError;
 use thingy_proto::report::{
-    KEY_HEADER, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, default_server, signed_message,
+    KEY_HEADER, PATH, Receipt, SIGNATURE_HEADER, TIME_HEADER, signed_message,
 };
 use thiserror::Error;
 use url::{ParseError, Url};
@@ -23,21 +23,24 @@ pub enum SendError {
     Unavailable,
     #[error("THINGY_REPORT_URL is not a URL: {0}")]
     Url(String),
+    /// Neither `THINGY_REPORT_URL` nor an http server address is set.
+    #[error("Set THINGY_REPORT_URL to the server that takes problem reports.")]
+    NoServer,
 }
 
 /// How long a report may take to post, the server's answer included.
 const SEND_LIMIT: Duration = Duration::from_secs(60);
 
 /// Where reports go: `THINGY_REPORT_URL` when set, else the server
-/// `THINGY_SERVER_URL` names, as the app was started or else as it was built,
-/// else the Thingy server.
+/// `THINGY_SERVER_URL` names, as the app was started or else as it was built.
+/// `NoServer` when none is set.
 pub fn server_url() -> Result<Url, SendError> {
     let url = match env::var("THINGY_REPORT_URL") {
         Ok(url) => url,
         Err(VarError::NotPresent) => {
             let started_with = env::var("THINGY_SERVER_URL").ok();
             named_server(started_with, option_env!("THINGY_SERVER_URL"))
-                .unwrap_or_else(default_server)
+                .ok_or(SendError::NoServer)?
         }
         Err(e) => return Err(SendError::Url(e.to_string())),
     };

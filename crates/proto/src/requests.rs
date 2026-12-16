@@ -292,11 +292,14 @@ requests! {
     /// The MCP servers the user added by URL.
     94 ListMcpServers {} => Call<Vec<McpServer>>
     /// Adds a remote MCP server by its https URL. One that needs no sign-in
-    /// connects at once; otherwise open `auth_url`, which comes back through
-    /// `mcp_callback_url()` with what `FinishMcpAuth` takes.
-    95 AddMcpServer { name: String, url: String } => Call<McpConnect>
-    /// Connects an added server again, signing in again when it needs to.
-    96 ConnectMcpServer { id: String } => Call<McpConnect>
+    /// connects at once; otherwise open `auth_url`, which comes back to
+    /// `redirect_uri` with what `FinishMcpAuth` takes. `redirect_uri` is an
+    /// `http://127.0.0.1:<port>/...` address the app listens on; apps from
+    /// before it send none and get `MCP_APP_CALLBACK`.
+    95 AddMcpServer { name: String, url: String, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
+    /// Connects an added server again, signing in again when it needs to,
+    /// back to `redirect_uri` as for `AddMcpServer`.
+    96 ConnectMcpServer { id: String, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
     /// Hands the sign-in redirect's `code`, `state` and `iss` to the server,
     /// which finds the server the flow was for by `state`.
     97 FinishMcpAuth { code: String, state: String, issuer: Option<String> } => Call<McpServer>

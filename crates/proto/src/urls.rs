@@ -1,15 +1,11 @@
-//! Group and OAuth callback links.
+//! Group links and the app's OAuth callback link.
 
-/// The web host invite links point at. The Cloudflare Worker in
-/// `deploy/links` serves it, and the Android manifest claims it for App Links.
+/// The web host group invite links point at.
 pub(crate) const LINK_HOST: &str = "thingy.flashmind.com";
 
-/// Where MCP sign-ins come back. The Worker hands it to the app: Android
-/// claims it as an App Link, and the page sends other apps on to
-/// `thingy://oauth?...`.
-pub fn mcp_callback_url() -> String {
-    format!("https://{LINK_HOST}/oauth/callback")
-}
+/// Where MCP sign-ins come back for apps that send no redirect of their
+/// own: macOS opens Thingy with the link, which `mcp_callback` reads.
+pub const MCP_APP_CALLBACK: &str = "thingy://oauth";
 
 /// What a sign-in redirect brought back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,13 +15,10 @@ pub struct McpCallback {
     pub issuer: Option<String>,
 }
 
-/// The sign-in result in `url`, if it is `mcp_callback_url()` or
-/// `thingy://oauth` with a `code` and a `state`.
+/// The sign-in result in `url`, if it is `MCP_APP_CALLBACK` with a `code`
+/// and a `state`.
 pub fn mcp_callback(url: &str) -> Option<McpCallback> {
-    let url = url.trim();
-    let query = url
-        .strip_prefix(&mcp_callback_url())
-        .or_else(|| url.strip_prefix("thingy://oauth"))?;
+    let query = url.trim().strip_prefix(MCP_APP_CALLBACK)?;
     let query = query.strip_prefix('/').unwrap_or(query).strip_prefix('?')?;
     let (mut code, mut state, mut issuer) = (None, None, None);
 

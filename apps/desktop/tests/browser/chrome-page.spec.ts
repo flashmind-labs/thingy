@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-const SCRIPT = readFileSync(join(import.meta.dirname, "../../src-tauri/src/desktop/page.js"), "utf8");
+const SCRIPT = readFileSync(join(import.meta.dirname, "../../core/src/desktop/page.js"), "utf8");
 
 interface Answer { title: string; url: string; text?: string; truncated?: boolean; detail?: string; error?: string }
 

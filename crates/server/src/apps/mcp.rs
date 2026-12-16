@@ -231,7 +231,8 @@ pub(crate) fn preset(name: &str) -> Option<McpServerConfig> {
     })
 }
 
-/// Accepts only `http://localhost:<port>/...` loopback redirects.
+/// Accepts only `http://` loopback redirects with a port, such as
+/// `http://127.0.0.1:<port>/...`.
 pub fn check_redirect(redirect_uri: &str) -> Result<()> {
     let url = Url::parse(redirect_uri)?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));

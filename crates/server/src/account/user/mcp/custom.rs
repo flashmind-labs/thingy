@@ -10,10 +10,10 @@ use crate::{
             tool_list,
         },
         internal,
-        mcp::lost_login,
+        mcp::{check_redirect, lost_login},
         permissions::ServerTool,
     },
-    protocol::{ApiError, McpConnect, McpServer, McpTools, Notice, mcp_callback_url},
+    protocol::{ApiError, MCP_APP_CALLBACK, McpConnect, McpServer, McpTools, Notice},
     store::{CustomMcp, McpServerRow},
 };
 use anyhow::Result;
@@ -30,8 +30,15 @@ impl User {
         Ok(rows.iter().filter_map(server_info).collect())
     }
 
-    /// Adds a server by URL and connects it, or starts its sign-in.
-    pub async fn add_custom_mcp(&self, label: &str, url: &str) -> Result<McpConnect, ApiError> {
+    /// Adds a server by URL and connects it, or starts its sign-in back to
+    /// `redirect_uri` (see `sign_in_redirect`).
+    pub async fn add_custom_mcp(
+        &self,
+        label: &str,
+        url: &str,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
+        let redirect_uri = sign_in_redirect(redirect_uri)?;
         let label = label.trim();
 
         if label.is_empty() || label.chars().count() > MAX_LABEL || url.len() > MAX_URL {
@@ -76,7 +83,7 @@ impl User {
             return Err(ApiError::bad_request("That name is taken."));
         }
 
-        let connect = self.connect_custom(&name, custom).await;
+        let connect = self.connect_custom(&name, custom, &redirect_uri).await;
 
         if connect.is_err() {
             // Nothing was saved worth keeping: the user fixes the URL and adds again.
@@ -86,8 +93,14 @@ impl User {
         connect
     }
 
-    /// Connects an added server again, starting a new sign-in if it needs one.
-    pub async fn reconnect_custom_mcp(&self, id: &str) -> Result<McpConnect, ApiError> {
+    /// Connects an added server again, starting a new sign-in back to
+    /// `redirect_uri` if it needs one.
+    pub async fn reconnect_custom_mcp(
+        &self,
+        id: &str,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
+        let redirect_uri = sign_in_redirect(redirect_uri)?;
         let row = self.custom_row(id).await?;
         let custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
 
@@ -97,7 +110,7 @@ impl User {
             registry.drain_pending_ops();
         }
 
-        self.connect_custom(id, custom).await
+        self.connect_custom(id, custom, &redirect_uri).await
     }
 
     /// Finishes the sign-in `state` names, which this user started.
@@ -214,11 +227,13 @@ impl User {
             .ok_or(ApiError::NotFound {})
     }
 
-    /// Connects `name`, or starts its sign-in when the server asks for one.
+    /// Connects `name`, or starts its sign-in back to `redirect_uri` when
+    /// the server asks for one.
     pub(super) async fn connect_custom(
         &self,
         name: &str,
         mut custom: CustomMcp,
+        redirect_uri: &str,
     ) -> Result<McpConnect, ApiError> {
         let busy =
             || ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label));
@@ -259,7 +274,7 @@ impl User {
             let _ = self.save_mcp_credentials(name, Value::Null).await;
         }
 
-        let started = registry.start_auth(name, &mcp_callback_url()).await;
+        let started = registry.start_auth(name, redirect_uri).await;
         let auth_url = match started {
             Ok(url) => url,
             Err(error) => {
@@ -329,4 +344,16 @@ impl User {
         // Nobody listening just means the phone is offline.
         let _ = self.notifications.send(notice);
     }
+}
+
+/// Where a sign-in comes back: the loopback address the app listens on, or
+/// `MCP_APP_CALLBACK` for apps from before they sent one. Each sign-in
+/// registers its own client with that address, so any port works.
+pub(super) fn sign_in_redirect(redirect_uri: Option<&str>) -> Result<String, ApiError> {
+    let Some(redirect_uri) = redirect_uri else {
+        return Ok(MCP_APP_CALLBACK.to_owned());
+    };
+
+    check_redirect(redirect_uri).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(redirect_uri.to_owned())
 }

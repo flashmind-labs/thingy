@@ -4,7 +4,7 @@ import { openDesktop, pageErrors } from "./harness.ts";
 const KEY = "ab".repeat(32);
 const fresh = { link: "unlinked", signed_out: false, server: true, live: false, session: null, needs_address: true };
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null, needs_address: false };
-const local = (mode: "remote" | "this-mac", status: Record<string, unknown>, hasKey = false) => ({ available: true, mode, status, has_key: hasKey });
+const local = (mode: "remote" | "this-mac", status: Record<string, unknown>, hasKey = false) => ({ available: true, mode, status, has_key: hasKey, saved_keys: [] });
 const called = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
 
 test("connecting to a server comes first, and Run on this Mac takes a key and starts it", async ({ page }) => {
@@ -50,7 +50,7 @@ test("Settings shows the server on this Mac and switches back to a server", asyn
   await expect(settings.getByRole("button", { name: "Change…" })).toHaveCount(0);
 
   await settings.getByLabel("OpenRouter key for this Mac").fill("sk-or-new");
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await settings.locator("#saveLocalKey").click();
   await expect.poll(() => called(page, "set_local_key")).toEqual([{ key: "sk-or-new" }]);
 
   // No saved server: switching shows the connect screen.

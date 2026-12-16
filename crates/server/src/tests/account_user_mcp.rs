@@ -4,7 +4,7 @@ use crate::{
         mcp::{CALL_TIMEOUT, NoAnswer},
         permissions::ServerHint,
     },
-    protocol::ApiError,
+    protocol::{ApiError, MCP_APP_CALLBACK},
     store::{CustomMcp, TestDb},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolContext};
@@ -184,7 +184,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     let user = User::for_test(db.store().await.unwrap(), "alice");
 
     let open = user
-        .add_custom_mcp("DeepWiki", "https://mcp.deepwiki.com/mcp")
+        .add_custom_mcp("DeepWiki", "https://mcp.deepwiki.com/mcp", None)
         .await
         .unwrap();
     assert!(open.auth_url.is_none(), "{open:?}");
@@ -220,18 +220,22 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     );
 
     let oauth = user
-        .add_custom_mcp("Linear", "https://mcp.linear.app/mcp")
+        .add_custom_mcp(
+            "Linear",
+            "https://mcp.linear.app/mcp",
+            Some("http://127.0.0.1:47123/mcp/callback"),
+        )
         .await
         .unwrap();
     let auth = oauth.auth_url.expect("Linear asks to sign in");
     assert!(!oauth.server.connected && oauth.server.sign_in);
     assert!(
-        auth.contains("redirect_uri=https%3A%2F%2Fthingy.flashmind.com%2Foauth%2Fcallback"),
+        auth.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A47123%2Fmcp%2Fcallback"),
         "{auth}"
     );
 
     let refused = user
-        .add_custom_mcp("Router", "http://192.168.1.1/mcp")
+        .add_custom_mcp("Router", "http://192.168.1.1/mcp", None)
         .await;
     assert!(refused.is_err());
 
@@ -314,4 +318,39 @@ async fn a_silent_fastmail_holds_up_nothing_else() {
     // Disconnecting does not wait on it either.
     user.disconnect_app(FASTMAIL).await.unwrap();
     assert!(user.app_accounts(FASTMAIL).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sign_ins_come_back_to_the_apps_loopback_or_its_link() {
+    assert_eq!(
+        custom::sign_in_redirect(Some("http://127.0.0.1:47123/mcp/callback")).unwrap(),
+        "http://127.0.0.1:47123/mcp/callback"
+    );
+    assert_eq!(custom::sign_in_redirect(None).unwrap(), MCP_APP_CALLBACK);
+    for refused in [
+        "https://example.com/oauth/callback",
+        "http://192.168.1.2:47123/mcp/callback",
+        "http://127.0.0.1/mcp/callback",
+    ] {
+        assert!(
+            custom::sign_in_redirect(Some(refused)).is_err(),
+            "{refused}"
+        );
+    }
+
+    // A bad redirect is refused before anything is saved.
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let added = user
+        .add_custom_mcp(
+            "Notes",
+            "https://example.com/mcp",
+            Some("https://example.com/cb"),
+        )
+        .await;
+    assert!(
+        matches!(added, Err(ApiError::BadRequest { .. })),
+        "{added:?}"
+    );
+    assert!(user.list_custom_mcp().await.unwrap().is_empty());
 }

@@ -94,12 +94,6 @@ release *apps:
     if [[ $# == 0 ]]; then set -- all; fi
     uv run --script scripts/release.py patch "$@"
 
-# Deploy the Cloudflare Worker behind https share and invite links. Needs
-# CLOUDFLARE_ACCOUNT_ID in .env: the account that holds flashmind.com.
-links-deploy:
-    test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "Set CLOUDFLARE_ACCOUNT_ID in .env"; exit 1; }
-    cd deploy/links && npx wrangler deploy
-
 # Format, lint and test the desktop app
 desktop-check:
     cd apps/desktop && npm ci --silent && npm run build && npm run check

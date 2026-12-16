@@ -15,7 +15,7 @@ crates/report/          Problem reports: redaction, the zip and sending it
 crates/projects/        Saved git credentials and repository names, for the server
 apps/desktop/           Tauri app: the macOS, Windows and Linux tray app
 apps/diagrams/          The Mermaid renderer the chat bundles
-deploy/                 Container entrypoint and the links worker
+deploy/                 Container entrypoint
 docker-compose.yml      Your own server and its Postgres
 scripts/                Build and release helpers
 ```

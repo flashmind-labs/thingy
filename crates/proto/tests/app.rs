@@ -114,9 +114,7 @@ mod urls {
     #[test]
     fn link_tokens_read_only_their_own_links() {
         assert_eq!(
-            mcp_callback(
-                "https://thingy.flashmind.com/oauth/callback?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"
-            ),
+            mcp_callback("thingy://oauth?code=a%2Fb&state=s1&iss=https%3A%2F%2Fid.example"),
             Some(McpCallback {
                 code: "a/b".to_owned(),
                 state: "s1".to_owned(),
@@ -131,12 +129,9 @@ mod urls {
                 issuer: None,
             })
         );
+        assert_eq!(mcp_callback("thingy://oauth?code=c"), None);
         assert_eq!(
-            mcp_callback("https://thingy.flashmind.com/oauth/callback?code=c"),
-            None
-        );
-        assert_eq!(
-            mcp_callback("https://thingy.flashmind.com.evil/oauth/callback?code=c&state=s"),
+            mcp_callback("https://example.com/oauth/callback?code=c&state=s"),
             None
         );
         assert_eq!(mcp_callback("thingy://oauth?code=%zz&state=s"), None);

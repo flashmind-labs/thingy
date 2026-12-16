@@ -221,16 +221,24 @@ pub(super) async fn list_mcp_servers(cx: Cx, _: ListMcpServers) -> Reply<Vec<Mcp
 
 pub(super) async fn add_mcp_server(
     cx: Cx,
-    AddMcpServer { name, url }: AddMcpServer,
+    AddMcpServer {
+        name,
+        url,
+        redirect_uri,
+    }: AddMcpServer,
 ) -> Reply<McpConnect> {
-    cx.user.add_custom_mcp(&name, &url).await
+    cx.user
+        .add_custom_mcp(&name, &url, redirect_uri.as_deref())
+        .await
 }
 
 pub(super) async fn connect_mcp_server(
     cx: Cx,
-    ConnectMcpServer { id }: ConnectMcpServer,
+    ConnectMcpServer { id, redirect_uri }: ConnectMcpServer,
 ) -> Reply<McpConnect> {
-    cx.user.reconnect_custom_mcp(&id).await
+    cx.user
+        .reconnect_custom_mcp(&id, redirect_uri.as_deref())
+        .await
 }
 
 pub(super) async fn finish_mcp_auth(cx: Cx, req: FinishMcpAuth) -> Reply<McpServer> {

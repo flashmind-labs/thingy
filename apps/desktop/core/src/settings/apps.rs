@@ -1,13 +1,13 @@
 //! The apps Thingy can use: connecting them, and what Thingy may do in each.
 //!
 //! Composio apps sign in on a web page the server hands out, and the bar
-//! looks again until the app shows as connected. Fastmail only redirects to
-//! `http://localhost`, so this Mac listens there for the one-time code and
-//! passes it to the server, which keeps the tokens.
+//! looks again until the app shows as connected.
 //!
-//! MCP servers the user adds by URL sign in through the web page at
-//! `mcp_callback_url()`, which hands the code to `thingy://oauth`; the app
-//! passes that link in (`mcp_link`) and its code on to the server.
+//! Fastmail and the MCP servers the user adds by URL sign in through the
+//! browser back to this Mac (RFC 8252): a one-time listener on a free
+//! loopback port (`Loopback`) takes the code, checks its state and passes it
+//! to the server, which keeps the tokens. Sign-ins started by apps from
+//! before that come back as `thingy://oauth` links instead (`mcp_link`).
 
 use crate::{
     desktop,
@@ -35,12 +35,17 @@ use tokio::{
 };
 use url::Url;
 
-/// How long a browser sign-in may take before the listener gives up.
-const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long a browser sign-in may take before the listener gives up: as
+/// long as the server keeps a sign-in it started.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long one browser request may take to arrive in full.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest request line and headers read from the browser.
 const REQUEST_LIMIT: usize = 16 * 1024;
+/// Where Fastmail sign-ins come back to.
+const APP_PATH: &str = "/callback";
+/// Where sign-ins to added MCP servers come back to.
+const MCP_PATH: &str = "/mcp/callback";
 
 /// How an app signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,13 +172,15 @@ impl From<AppTools> for ToolsView {
     }
 }
 
-/// Browser sign-ins to apps: one at a time, so Cancel can stop its
-/// listener. Clones share the one under way.
+/// Browser sign-ins: one to an app at a time, so Cancel can stop its
+/// listener, and one to an added MCP server, which a newer one replaces.
+/// Clones share the ones under way.
 #[derive(Clone)]
 pub struct SignIn {
     thingy: Arc<Thingy>,
     events: Events,
     task: Arc<Mutex<Option<AbortHandle>>>,
+    mcp_task: Arc<Mutex<Option<AbortHandle>>>,
 }
 
 impl SignIn {
@@ -182,6 +189,7 @@ impl SignIn {
             thingy,
             events,
             task: Arc::default(),
+            mcp_task: Arc::default(),
         }
     }
 
@@ -200,7 +208,73 @@ impl SignIn {
 
     /// Stops waiting for a browser sign-in.
     pub fn cancel(&self) {
-        self.replace(None);
+        replace(&self.task, None);
+    }
+
+    /// Adds a server by its URL. One that needs a sign-in opens it in the
+    /// browser and comes back not connected yet; `done` hears how the
+    /// sign-in ended: None when it connected, or why it did not.
+    pub async fn add_mcp_server(
+        &self,
+        name: String,
+        url: String,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let loopback = Loopback::bind(MCP_PATH).await?;
+        let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        let connect = self
+            .thingy
+            .call(AddMcpServer {
+                name,
+                url,
+                redirect_uri,
+            })
+            .await?;
+        self.follow_mcp(loopback, connect, done)
+    }
+
+    /// Connects server `id` again, signing in again when it has to, as
+    /// `add_mcp_server` does.
+    pub async fn connect_mcp_server(
+        &self,
+        id: String,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let loopback = Loopback::bind(MCP_PATH).await?;
+        let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        let connect = self
+            .thingy
+            .call(ConnectMcpServer { id, redirect_uri })
+            .await?;
+        self.follow_mcp(loopback, connect, done)
+    }
+
+    /// Opens the sign-in `connect` asks for, if any, and waits for it in
+    /// the background on `loopback`.
+    fn follow_mcp(
+        &self,
+        loopback: Loopback,
+        connect: McpConnect,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let Some(url) = connect.auth_url else {
+            return Ok(connect.server);
+        };
+
+        let state = state_of(&url);
+        open_url(&url)?;
+        let thingy = self.thingy.clone();
+        let task = tokio::spawn(async move {
+            let finished = loopback
+                .wait(state, SIGN_IN_TIMEOUT, |callback| async move {
+                    thingy.finish_mcp_sign_in(callback).await
+                })
+                .await;
+            done(finished.err().map(|e| e.to_string()));
+        });
+        replace(&self.mcp_task, Some(task.abort_handle()));
+
+        Ok(connect.server)
     }
 
     /// Signs in to `slug` through this computer when the assistant asks,
@@ -228,7 +302,7 @@ impl SignIn {
     /// Runs `sign_in_here` as the one sign-in under way, so Cancel stops it.
     async fn sign_in(&self, slug: String, add: bool) -> Result<()> {
         let task = tokio::spawn(sign_in_here(self.thingy.clone(), slug, add));
-        self.replace(Some(task.abort_handle()));
+        replace(&self.task, Some(task.abort_handle()));
 
         match task.await {
             Ok(done) => done,
@@ -236,16 +310,16 @@ impl SignIn {
             Err(e) => Err(anyhow::Error::from(e).into()),
         }
     }
+}
 
-    /// Stops the sign-in under way, if any, and keeps `task` instead.
-    fn replace(&self, task: Option<AbortHandle>) {
-        let mut slot = self.task.lock().unwrap_or_else(|e| e.into_inner());
+/// Stops the sign-in under way in `slot`, if any, and keeps `task` instead.
+fn replace(slot: &Mutex<Option<AbortHandle>>, task: Option<AbortHandle>) {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
 
-        if let Some(old) = slot.take() {
-            old.abort();
-        }
-        *slot = task;
+    if let Some(old) = slot.take() {
+        old.abort();
     }
+    *slot = task;
 }
 
 impl Thingy {
@@ -282,45 +356,25 @@ impl Thingy {
         .await
     }
 
-    /// Adds a server by its URL. One that needs a sign-in opens it in the
-    /// browser and comes back not connected yet; the link back finishes it.
-    pub async fn add_mcp_server(&self, name: String, url: String) -> Result<McpServer> {
-        open_sign_in(self.call(AddMcpServer { name, url }).await?)
-    }
-
-    /// Connects server `id` again, signing in again when it has to.
-    pub async fn connect_mcp_server(&self, id: String) -> Result<McpServer> {
-        open_sign_in(self.call(ConnectMcpServer { id }).await?)
-    }
-
-    /// Passes an MCP sign-in's code to the server. None when it connected,
-    /// or why it did not.
-    pub async fn finish_mcp_sign_in(&self, callback: McpCallback) -> Option<String> {
+    /// Passes an MCP sign-in's code to the server.
+    pub async fn finish_mcp_sign_in(&self, callback: McpCallback) -> Result<()> {
         let McpCallback {
             code,
             state,
             issuer,
         } = callback;
-        let finished = self
-            .call(FinishMcpAuth {
-                code,
-                state,
-                issuer,
-            })
-            .await;
-        finished.err().map(|e| e.to_string())
+        self.call(FinishMcpAuth {
+            code,
+            state,
+            issuer,
+        })
+        .await?;
+        Ok(())
     }
 }
 
-fn open_sign_in(connect: McpConnect) -> Result<McpServer> {
-    if let Some(url) = connect.auth_url {
-        open_url(&url)?;
-    }
-
-    Ok(connect.server)
-}
-
-/// What a `thingy://oauth` link brings back from an MCP sign-in.
+/// What a `thingy://oauth` link brings back from an MCP sign-in an older
+/// app started.
 pub enum McpLink {
     /// Cancelled on the page: nothing to finish.
     Cancelled,
@@ -339,25 +393,116 @@ pub fn mcp_link(url: &str) -> Option<McpLink> {
 /// What the browser brought back to the redirect.
 #[derive(Debug, PartialEq, Eq)]
 enum Redirect {
-    Code {
-        code: String,
-        state: String,
-        issuer: Option<String>,
+    Code(McpCallback),
+    /// The user cancelled, or the provider refused, with its reason and
+    /// the state it sent back, if any.
+    Refused {
+        why: String,
+        state: Option<String>,
     },
-    /// The user cancelled, or the provider refused, with its reason.
-    Refused(String),
     /// Some other request, such as the favicon.
     Other,
+}
+
+/// A one-time listener on a free port of 127.0.0.1 that a browser sign-in
+/// redirects to.
+struct Loopback {
+    listener: TcpListener,
+    path: &'static str,
+}
+
+impl Loopback {
+    async fn bind(path: &'static str) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(anyhow::Error::from)?;
+        Ok(Self { listener, path })
+    }
+
+    /// The redirect to give the server, naming this listener by `host`.
+    fn redirect_uri(&self, host: &str) -> Result<String> {
+        let port = self
+            .listener
+            .local_addr()
+            .map_err(anyhow::Error::from)?
+            .port();
+        Ok(format!("http://{host}:{port}{}", self.path))
+    }
+
+    /// Waits up to `limit` for the redirect that carries `state`, hands
+    /// its code to `finish` and tells the browser how that went. Requests
+    /// with another state are refused and it waits on; it closes once the
+    /// sign-in ends.
+    async fn wait<F, Fut>(self, state: Option<String>, limit: Duration, finish: F) -> Result<()>
+    where
+        F: FnOnce(McpCallback) -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let ours = |sent: Option<&str>| state.is_none() || sent == state.as_deref();
+        let waited = timeout(limit, async {
+            loop {
+                let (mut stream, _) = self.listener.accept().await.map_err(anyhow::Error::from)?;
+                let redirect = match timeout(REQUEST_TIMEOUT, read_target(&mut stream)).await {
+                    Ok(Some(target)) => redirect(&target, self.path),
+                    _ => continue,
+                };
+
+                match redirect {
+                    Redirect::Other => reply(&mut stream, 404, "Not found").await,
+                    Redirect::Code(callback) if !ours(Some(&callback.state)) => {
+                        reply(&mut stream, 400, NOT_OURS).await;
+                    }
+                    Redirect::Refused { state: Some(sent), .. } if !ours(Some(&sent)) => {
+                        reply(&mut stream, 400, NOT_OURS).await;
+                    }
+                    Redirect::Refused { why, .. } => {
+                        reply(
+                            &mut stream,
+                            400,
+                            "Sign-in was cancelled. You can close this tab and try again in Thingy.",
+                        )
+                        .await;
+                        return Err(DesktopError::BadRequest(why));
+                    }
+                    Redirect::Code(callback) => {
+                        let finished = finish(callback).await;
+                        let (status, text) = match finished {
+                            Ok(()) => (200, "Connected. You can close this tab and go back to Thingy."),
+                            Err(_) => (
+                                500,
+                                "Thingy could not finish connecting. Go back to Thingy and try again.",
+                            ),
+                        };
+                        reply(&mut stream, status, text).await;
+                        return finished;
+                    }
+                }
+            }
+        })
+        .await;
+
+        waited.map_err(|_| DesktopError::BadRequest("the sign-in took too long".into()))?
+    }
+}
+
+/// What the browser hears for a redirect from a sign-in Thingy did not start.
+const NOT_OURS: &str =
+    "This is not the sign-in Thingy started. Go back to Thingy and connect again.";
+
+/// The `state` of the sign-in at `url`.
+fn state_of(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    url.query_pairs()
+        .find(|(key, _)| key == "state")
+        .map(|(_, value)| value.into_owned())
 }
 
 /// Listens on a loopback port, starts the sign-in with it and passes the
 /// code that comes back to the server. `add` signs in another account.
 async fn sign_in_here(thingy: Arc<Thingy>, slug: String, add: bool) -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(anyhow::Error::from)?;
-    let port = listener.local_addr().map_err(anyhow::Error::from)?.port();
-    let redirect_uri = format!("http://localhost:{port}/callback");
+    let loopback = Loopback::bind(APP_PATH).await?;
+    // Fastmail was first registered with `localhost`; keep giving it that.
+    let redirect_uri = loopback.redirect_uri("localhost")?;
     let ConnectLink { url } = if add {
         thingy
             .call(AddAppAccount {
@@ -373,54 +518,25 @@ async fn sign_in_here(thingy: Arc<Thingy>, slug: String, add: bool) -> Result<()
             })
             .await?
     };
+    let state = state_of(&url);
     open_url(&url)?;
-    timeout(SIGN_IN_TIMEOUT, async {
-        loop {
-            let (mut stream, _) = listener.accept().await.map_err(anyhow::Error::from)?;
-            let redirect = match timeout(REQUEST_TIMEOUT, read_target(&mut stream)).await {
-                Ok(Some(target)) => redirect(&target),
-                _ => continue,
-            };
-
-            match redirect {
-                Redirect::Other => reply(&mut stream, 404, "Not found").await,
-                Redirect::Refused(why) => {
-                    reply(
-                        &mut stream,
-                        400,
-                        "Sign-in was cancelled. You can close this tab and try again in Thingy.",
-                    )
-                    .await;
-                    return Err(DesktopError::BadRequest(why));
-                }
-                Redirect::Code {
+    loopback
+        .wait(state, SIGN_IN_TIMEOUT, |callback| async move {
+            let McpCallback {
+                code,
+                state,
+                issuer,
+            } = callback;
+            thingy
+                .call(FinishAppAuth {
+                    slug,
                     code,
                     state,
                     issuer,
-                } => {
-                    let finished = thingy
-                        .call(FinishAppAuth {
-                            slug,
-                            code,
-                            state,
-                            issuer,
-                        })
-                        .await;
-                    let (status, text) = match finished {
-                        Ok(()) => (200, "Connected. You can go back to Thingy."),
-                        Err(_) => (
-                            500,
-                            "Thingy could not finish connecting. Go back to Thingy and try again.",
-                        ),
-                    };
-                    reply(&mut stream, status, text).await;
-                    return finished;
-                }
-            }
-        }
-    })
-    .await
-    .map_err(|_| DesktopError::BadRequest("the sign-in took too long".into()))?
+                })
+                .await
+        })
+        .await
 }
 
 /// The path and query of the request on `stream`.
@@ -444,12 +560,13 @@ async fn read_target(stream: &mut TcpStream) -> Option<String> {
     parts.next().map(str::to_owned)
 }
 
-fn redirect(target: &str) -> Redirect {
+/// What the request for `target` brought back, if it is for `path`.
+fn redirect(target: &str, path: &str) -> Redirect {
     let Ok(url) = Url::parse(&format!("http://localhost{target}")) else {
         return Redirect::Other;
     };
 
-    if url.path() != "/callback" {
+    if url.path() != path {
         return Redirect::Other;
     }
 
@@ -460,16 +577,17 @@ fn redirect(target: &str) -> Redirect {
     };
 
     match (get("code"), get("state")) {
-        (Some(code), Some(state)) => Redirect::Code {
+        (Some(code), Some(state)) => Redirect::Code(McpCallback {
             code,
             state,
             issuer: get("iss"),
-        },
-        _ => Redirect::Refused(
-            get("error_description")
+        }),
+        (_, state) => Redirect::Refused {
+            why: get("error_description")
                 .or_else(|| get("error"))
                 .unwrap_or_else(|| "sign-in was cancelled".into()),
-        ),
+            state,
+        },
     }
 }
 
