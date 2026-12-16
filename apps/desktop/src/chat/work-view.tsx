@@ -313,7 +313,9 @@ const Suggestions = memo(function Suggestions({ replies, send }: { replies: read
 });
 const STEP_MARKS = { run: "running", ok: "done", bad: "failed", stop: "stopped" } as const;
 const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
-  return <div className="dcoderen tool row"><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>;
+  const [full, setFull] = useState(false);
+  const toggle = () => { if (!window.getSelection()?.toString()) setFull(open => !open); };
+  return <div className={`dcoderen tool row step${full ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={full} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setFull(open => !open); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>;
 });
 function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boolean): void }) {
   const box = useRef<HTMLDivElement>(null), ended = useRef<HTMLDivElement>(null);

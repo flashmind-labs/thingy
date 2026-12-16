@@ -968,6 +968,10 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dcoderen.tool.row .rm.bad { color: var(--hot) }
 .dcoderen.tool .pl { color: var(--accent) } .dcoderen.tool .mi { color: var(--hot) }
 .dbody .dcoderen.tool.row.open .tt { white-space: nowrap }
+/* A plain step opens on click to show its whole target, such as a long command. */
+.dbody .dcoderen.tool.row.step { cursor: pointer }
+.dbody .dcoderen.tool.row.step.full { align-items: start }
+.dbody .dcoderen.tool.row.step.full .tt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; cursor: text; user-select: text }
 .dbody .dcoderen.tool.row .out.box { max-height: 260px; overflow: auto; white-space: pre; overflow-wrap: normal; margin-top: 5px; border: 1px solid var(--border); cursor: text; user-select: text }
 .dbody .dcoderen.tool .cmd { cursor: text; user-select: text }
 .ddiff { grid-column: 2 / -1; margin-top: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: auto; max-height: 320px; font: 11.5px/18px var(--mono); cursor: text; user-select: text }
