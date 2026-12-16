@@ -201,3 +201,77 @@ async fn quiet_speech_from_a_headset_comes_through() {
         ]
     );
 }
+
+/// A session that hears `lines` as settled words once the audio ended, so
+/// every chunk counts before it judges them.
+fn hearing_at_end(lines: &'static [&'static str]) -> Session {
+    use crate::voice::stt::{AUDIO_QUEUE, HEARD_QUEUE};
+    let (audio, mut chunks) = tokio::sync::mpsc::channel::<Vec<u8>>(AUDIO_QUEUE);
+    let (said, heard) = tokio::sync::mpsc::channel(HEARD_QUEUE);
+    tokio::spawn(async move {
+        while chunks.recv().await.is_some() {}
+        let mut all = String::new();
+
+        for line in lines {
+            all.push_str(line);
+            let _ = said.send(Ok(Heard::Delta((*line).to_owned()))).await;
+        }
+        let _ = said.send(Ok(Heard::Done(all))).await;
+    });
+    Session { audio, heard }
+}
+
+/// A chunk of the app's size, about 170 ms, with a soft voice at `value`
+/// for its second half and quiet before it.
+fn half_spoken(value: i16) -> ByteBuf {
+    let quiet = tone(20, 1365).into_vec();
+    let voice = tone(value, 1365).into_vec();
+    ByteBuf::from([quiet, voice].concat())
+}
+
+#[tokio::test]
+async fn a_short_soft_word_comes_through() {
+    // A short word from a headset filled half of each chunk, and the quiet
+    // around it pulled every chunk under the bar, so it was dropped.
+    let chunk = half_spoken(400);
+    let samples = chunk.as_chunks::<2>().0;
+    assert!(rms(samples) < LOUD_RMS);
+    let said = Said::default();
+    let speech = vec![chunk.clone(), chunk.clone(), chunk];
+    let session = hearing_at_end(&["Thingy"]);
+    let speaks = Languages::named_in("Speaks Spanish and English");
+    relay(session, &speaks, &mut List(speech), &said, IDLE)
+        .await
+        .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [Heard::Delta("Thingy".into()), Heard::Done("Thingy".into())]
+    );
+}
+
+#[tokio::test]
+async fn clicks_in_a_quiet_room_still_drop_its_words() {
+    let mut click = vec![0i16; 2730];
+    click[0] = 7168;
+    let click: Vec<u8> = click.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let quiet = vec![
+        ByteBuf::from(click.clone()),
+        tone(40, 2730),
+        ByteBuf::from(click),
+    ];
+    let said = Said::default();
+    let session = hearing_at_end(&["Hola"]);
+    relay(
+        session,
+        &Languages::default(),
+        &mut List(quiet),
+        &said,
+        IDLE,
+    )
+    .await
+    .expect("relays");
+    assert_eq!(
+        heard(&said),
+        [Heard::Partial(String::new()), Heard::Done(String::new())]
+    );
+}

@@ -22,10 +22,14 @@ const IDLE: Duration = Duration::from_secs(30);
 /// How long a live transcription takes audio. Then it ends with its words,
 /// as at `MAX_TRANSCRIBE_BYTES`, and live mode opens the next one at once.
 const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
-/// The RMS level of a chunk that holds sound, such as speech, rather than
+/// The RMS level of a frame that holds sound, such as speech, rather than
 /// a quiet room: about -40 dBFS. A Bluetooth headset can keep speech under
 /// -30 dBFS, and a quiet room sits near -60 dBFS.
 const LOUD_RMS: f64 = 300.0;
+/// The samples whose level is judged together, 20 ms. A chunk from the app
+/// holds about 170 ms, and a short word with quiet around it in the same
+/// chunk averaged below `LOUD_RMS`, so its words were dropped.
+const FRAME_SAMPLES: usize = TRANSCRIBE_RATE as usize / 50;
 /// How much loud audio a transcription needs before its words count, a
 /// fifth of a second: less is a quiet room, where a provider can hear words
 /// that nobody said.
@@ -157,7 +161,8 @@ pub(super) async fn relay(
 ) -> Reply<()> {
     let Session { audio, mut heard } = session;
     let mut audio = Some(audio);
-    let ends = Instant::now() + MAX_LENGTH;
+    let started = Instant::now();
+    let ends = started + MAX_LENGTH;
     let mut total = 0usize;
     // The loudest sample, and how much audio held sound, to tell silence
     // or a lone click from speech nobody understood.
@@ -166,6 +171,8 @@ pub(super) async fn relay(
     // The settled words passed on, and how many characters were dropped.
     let mut kept = String::new();
     let mut dropped = 0usize;
+    // Whether any words went on yet, to log how long the first took.
+    let mut passed_any = false;
 
     loop {
         let event = match audio.as_ref() {
@@ -184,9 +191,7 @@ pub(super) async fn relay(
                                 .map(|s| i16::from_le_bytes(*s).unsigned_abs())
                                 .fold(peak, u16::max);
 
-                            if rms(samples) >= LOUD_RMS {
-                                loud += chunk.len();
-                            }
+                            loud += loud_bytes(samples);
                             if total > MAX_TRANSCRIBE_BYTES {
                                 // Dropping the sender ends it with what it heard.
                                 audio = None;
@@ -241,9 +246,15 @@ pub(super) async fn relay(
                     } else {
                         text
                     };
+                    note_first(&mut passed_any, started, &text);
                     kept.push_str(&text);
                     words.say(Heard::Delta(text)).await?;
                 } else {
+                    log::info!(
+                        "live transcription dropped {} chars heard {} ms in: {loud} of {total} bytes loud, peak {peak}",
+                        text.chars().count(),
+                        started.elapsed().as_millis(),
+                    );
                     dropped += text.chars().count();
                     // Clears words that may still change, shown before.
                     words.say(Heard::Partial(String::new())).await?;
@@ -251,6 +262,7 @@ pub(super) async fn relay(
             }
             Some(Ok(Heard::Partial(text))) => {
                 if believable(&text) {
+                    note_first(&mut passed_any, started, &text);
                     words.say(Heard::Partial(text)).await?;
                 }
             }
@@ -264,6 +276,29 @@ pub(super) async fn relay(
             }
         }
     }
+}
+
+/// Logs how long the first words a transcription passed on took.
+fn note_first(passed_any: &mut bool, started: Instant, text: &str) {
+    if *passed_any || text.is_empty() {
+        return;
+    }
+
+    *passed_any = true;
+    log::info!(
+        "live transcription passed on its first words {} ms in",
+        started.elapsed().as_millis()
+    );
+}
+
+/// How many bytes of 16-bit little-endian `samples` are in frames at
+/// `LOUD_RMS` or above.
+fn loud_bytes(samples: &[[u8; 2]]) -> usize {
+    samples
+        .chunks(FRAME_SAMPLES)
+        .filter(|frame| rms(frame) >= LOUD_RMS)
+        .map(|frame| frame.len() * 2)
+        .sum()
 }
 
 /// The RMS level of 16-bit little-endian samples.
