@@ -38,8 +38,8 @@ export async function refreshStatus() {
   S.server = st.server;
   S.live = st.live;
   S.avatar = st.avatar;
-  // The bar's chat is not the window's.
-  if (S.session === null && !PANE) S.session = st.session;
+  // The bar's chat is not the window's, nor the one live mode last talked in: Rust's current chat opens only when
+  // asked for by name (`open`).
   return st;
 }
 
@@ -89,10 +89,9 @@ export async function show(view: string | null) {
   // Live mode runs in the bar until it ends.
   if (LV.on) return renderLive();
 
-  if (S.view !== "chat" || !chatAsk.current) {
-    if (S.session) return openSession(S.session);
-    return renderChat();
-  }
-
-  focusAsk();
+  // Words left unsent in the bar's chat stay there; otherwise a prompt typed now starts a new chat. An earlier
+  // chat goes on only when the user picks it (⌘K, the tray's Recent, a card).
+  if (S.view === "chat" && chatAsk.current?.value.trim()) return focusAsk();
+  if (S.view === "chat" && chatAsk.current && S.session === null) return focusAsk();
+  return newChat();
 }
