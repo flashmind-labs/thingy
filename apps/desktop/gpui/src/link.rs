@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 use thingy_desktop_core::{
+    address::ServerChoice,
     error::{DesktopError, Result as CoreResult, unknown_op},
     events::{CoreEvent, Events},
     identity,
@@ -225,6 +226,37 @@ impl Link {
 
             Ok(())
         })
+    }
+
+    /// Runs `work` with the connection on the Tokio runtime, with no time
+    /// limit of its own, and gives back its error as the user reads it, for
+    /// a view that shows why it failed as the Tauri app does.
+    pub fn call<W, F, T>(&self, work: W) -> impl Future<Output = Result<T, String>> + use<W, F, T>
+    where
+        W: FnOnce(Arc<Thingy>) -> F,
+        F: Future<Output = CoreResult<T>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let task = self
+            .thingy
+            .clone()
+            .map(|thingy| self.runtime.spawn(work(thingy)));
+
+        async move {
+            match task.map_err(|e| e.to_string())?.await {
+                Ok(done) => done.map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+    }
+
+    /// The address this app talks to and where it came from, None while it
+    /// has none or is not set up.
+    pub fn address(&self) -> Option<ServerChoice> {
+        self.thingy
+            .as_ref()
+            .ok()
+            .and_then(|thingy| thingy.address())
     }
 }
 

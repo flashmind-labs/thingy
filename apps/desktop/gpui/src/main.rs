@@ -3,11 +3,14 @@
 //! `docs/gpui-migration.md` on a dev machine has the plan.
 
 mod assets;
+mod connect;
 mod gallery;
 mod link;
 mod markdown;
 mod openui;
 mod prefs;
+mod preview;
+mod report;
 mod shell;
 mod theme;
 mod ui;
@@ -16,6 +19,7 @@ use gallery::Gallery;
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use link::Link;
 use prefs::Prefs;
+use preview::{Preview, Shown};
 use shell::Center;
 use std::borrow::Cow;
 use theme::{Detail, SkinId, Tokens};
@@ -102,10 +106,22 @@ fn setup(cx: &mut App, link: Option<Link>, showcase: Showcase) {
         Some(link) => {
             cx.set_global(link);
             shell::init(cx);
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Center::new(window, cx))
-            })
-            .detach_and_log_err(cx);
+            // `--report` and `--connect` show that view alone.
+            let shown = std::env::args().find_map(|arg| match arg.as_str() {
+                "--report" => Some(Shown::Report),
+                "--connect" => Some(Shown::Connect),
+                _ => None,
+            });
+            match shown {
+                Some(shown) => gpui_kit::open_window(options, cx, move |window, cx| {
+                    cx.new(|cx| Preview::new(shown, window, cx))
+                })
+                .detach_and_log_err(cx),
+                None => gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| Center::new(window, cx))
+                })
+                .detach_and_log_err(cx),
+            }
         }
         None if showcase == Showcase::OpenUi => gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| openui::OpenUiGallery::new(window, cx))

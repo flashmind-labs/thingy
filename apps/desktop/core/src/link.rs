@@ -2,10 +2,12 @@
 
 use crate::{
     address::{AssistantAddress, Candidates, ServerChoice, chosen_server},
+    error::{DesktopError, Result},
     identity::{Identity, secret_key},
 };
 use std::env;
 use thingy_proto::{ApiError, ListChats, ListSessions, Platform, Session, client::Client};
+use url::Url;
 
 /// The variable that names the server: a URL, or `iroh:<endpoint id>` for
 /// one reached by its iroh endpoint (see `ServerAddress`).
@@ -14,6 +16,10 @@ pub const SERVER_VARIABLE: &str = "THINGY_SERVER_URL";
 pub const LOCAL_SERVER: &str = "http://127.0.0.1:47122";
 /// What an old server answers a request it does not know.
 const UNKNOWN_OP: &str = "unknown op";
+/// The website that makes a person's assistant and shows its address.
+pub const SITE_URL: &str = "https://thingy.flashmind.com";
+/// Names another website, for testing.
+pub const SITE_VARIABLE: &str = "THINGY_SITE_URL";
 
 /// Where the server answers: `THINGY_SERVER_URL` as the app was started with
 /// it, so a built app is pointed at a server without building it again, else
@@ -51,3 +57,22 @@ pub async fn list_chats(client: &Client) -> anyhow::Result<Vec<Session>> {
 fn unknown_op(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<ApiError>(), Some(ApiError::BadRequest { message }) if message.starts_with(UNKNOWN_OP))
 }
+
+/// The website where the person creates an assistant and gets its address:
+/// `THINGY_SITE_URL` when it is set, else the real one.
+pub fn assistant_site() -> Result<Url> {
+    let site = env::var(SITE_VARIABLE).ok();
+    site_url(site.as_deref())
+}
+
+/// `site`, unless it is empty, else `SITE_URL`, checked to be a URL.
+pub fn site_url(site: Option<&str>) -> Result<Url> {
+    let site = site.map(str::trim).filter(|site| !site.is_empty());
+
+    Url::parse(site.unwrap_or(SITE_URL))
+        .map_err(|e| DesktopError::BadRequest(format!("{SITE_VARIABLE} is not a URL: {e}")))
+}
+
+#[cfg(test)]
+#[path = "tests/link.rs"]
+mod tests;
