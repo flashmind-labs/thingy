@@ -8928,9 +8928,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "indexmap 2.15.0",
  "log",
+ "serde_json",
  "strum",
  "thingy-desktop-core",
+ "thingy-openui",
  "thingy-proto",
  "thiserror 2.0.21",
  "tokio",
@@ -8943,6 +8946,16 @@ version = "0.1.0"
 dependencies = [
  "strum",
  "thingy-proto",
+]
+
+[[package]]
+name = "thingy-openui"
+version = "0.1.0"
+dependencies = [
+ "indexmap 2.15.0",
+ "serde",
+ "serde_json",
+ "strum",
 ]
 
 [[package]]

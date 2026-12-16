@@ -18,13 +18,19 @@ driver = ["gpui-kit/driver"]
 [dependencies]
 anyhow = "1"
 gpui-kit = "1.0.0"
+indexmap = "2"
 log = "0.4"
+serde_json = "1"
 strum = { version = "0.28", features = ["derive"] }
 thingy-desktop-core = { path = "../core" }
+thingy-openui = { path = "../../../crates/openui" }
 thingy-proto = { path = "../../../crates/proto", features = ["client"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+gpui-kit = { version = "1.0.0", features = ["test-support"] }
 
 [profile.release]
 strip = true

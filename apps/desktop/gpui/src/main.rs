@@ -6,6 +6,7 @@ mod assets;
 mod center;
 mod gallery;
 mod link;
+mod openui;
 mod theme;
 mod ui;
 
@@ -23,8 +24,11 @@ const MIN_SIZE: (f32, f32) = (720., 520.);
 
 fn main() -> anyhow::Result<()> {
     env_logger_init();
-    // `--gallery` shows the base pieces instead, and needs no assistant.
-    let link = match std::env::args().any(|arg| arg == "--gallery") {
+    // `--gallery` shows the base pieces instead and `--openui` the OpenUI
+    // blocks; neither needs an assistant.
+    let has = |flag: &str| std::env::args().any(|arg| arg == flag);
+    let openui = has("--openui");
+    let link = match has("--gallery") || openui {
         true => None,
         false => Some(Link::start()?),
     };
@@ -33,13 +37,13 @@ fn main() -> anyhow::Result<()> {
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
-            setup(cx, link);
+            setup(cx, link, openui);
         });
 
     Ok(())
 }
 
-fn setup(cx: &mut App, link: Option<Link>) {
+fn setup(cx: &mut App, link: Option<Link>, openui: bool) {
     let fonts = assets::FONTS
         .iter()
         .map(|font| Cow::Borrowed(*font))
@@ -83,6 +87,10 @@ fn setup(cx: &mut App, link: Option<Link>) {
             cx.set_global(link);
             gpui_kit::open_window(options, cx, |_, cx| cx.new(Center::new)).detach_and_log_err(cx);
         }
+        None if openui => gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| openui::OpenUiGallery::new(window, cx))
+        })
+        .detach_and_log_err(cx),
         None => gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Gallery::new(window, cx))
         })
