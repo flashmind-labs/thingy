@@ -24,6 +24,9 @@ done ["short line"]         the request is done
 run "command"               runs a shell command on the Mac (zsh, no input, at most 45 s), its
                             output given to you next; use it for anything a terminal does, and
                             never type commands into Terminal
+server "command"            runs a shell command on Thingy's own Linux server, not the Mac
+                            (bash as root, at most 45 s), its output given to you next; use
+                            run for the Mac
 task "the job"              hands the request to the full assistant, with the user's memory,
                             mail, calendar and other connected apps
 

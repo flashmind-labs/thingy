@@ -390,3 +390,14 @@ fn run_takes_a_shell_command_and_ends_the_pass() {
     assert!(run.ends_pass());
     assert!("run".parse::<Line>().is_err());
 }
+
+#[test]
+fn server_takes_a_command_for_thingys_own_server() {
+    let server = line("server \"agent-browser open https://example.com\"");
+    assert_eq!(
+        server,
+        Line::Server("agent-browser open https://example.com".into())
+    );
+    assert!(server.ends_pass());
+    assert!("server".parse::<Line>().is_err());
+}

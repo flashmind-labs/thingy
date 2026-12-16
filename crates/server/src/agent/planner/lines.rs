@@ -92,6 +92,8 @@ pub(crate) enum Line {
     Task(String),
     /// A shell command on the Mac, whose output goes back to the model.
     Run(String),
+    /// A shell command on Thingy's own server, whose output goes back to the model.
+    Server(String),
 }
 
 impl Line {
@@ -110,6 +112,7 @@ impl Line {
                 | Self::See(_)
                 | Self::Open(_)
                 | Self::Run(_)
+                | Self::Server(_)
         )
     }
 }
@@ -141,6 +144,7 @@ const VERBS: &[&str] = &[
     "finish",
     "task",
     "run",
+    "server",
 ];
 
 impl FromStr for Line {
@@ -257,6 +261,15 @@ impl FromStr for Line {
                 }
 
                 Ok(Self::Run(command))
+            }
+            "server" => {
+                let command = text(rest);
+
+                if command.is_empty() {
+                    return Err("server needs the command, in quotes".to_owned());
+                }
+
+                Ok(Self::Server(command))
             }
             _ => Err(format!("{verb:?} is not a command")),
         }
@@ -1034,6 +1047,7 @@ fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
             quote(&named(&["job", "task", "goal", "request", "text"])?)
         ),
         "run" => format!("run {}", quote(&named(&["command", "cmd", "text"])?)),
+        "server" => format!("server {}", quote(&named(&["command", "cmd", "text"])?)),
         _ => return None,
     };
     Some(line)

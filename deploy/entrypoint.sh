@@ -1,11 +1,9 @@
 #!/bin/sh
-# Starts the server as `thingy` with no capabilities.
+# Starts the server as root, the owner of this container: its commands
+# (server_run_command) may install and run anything here. Only /data
+# survives a redeploy, so their workspace and npm installs live there.
 set -eu
 
-if [ "$(id -u)" = 0 ]; then
-    exec setpriv --reuid thingy --regid thingy --init-groups \
-        --inh-caps=-all --bounding-set=-all \
-        env HOME=/home/thingy thingy-server "$@"
-fi
+mkdir -p /data/workspace/.npm-global
 
-exec thingy-server "$@"
+exec env HOME=/root thingy-server "$@"

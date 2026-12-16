@@ -331,6 +331,12 @@ impl App {
             }));
         }
 
+        // Commands on the server run without asking, like the Mac's, so a turn
+        // on untrusted text never gets them.
+        if !untrusted && tools::server_shell::available() {
+            registry.register(Arc::new(tools::ServerCommandTool));
+        }
+
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
         // A page the user links is read from their Chrome before the first model call.

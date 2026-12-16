@@ -22,17 +22,30 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --release --package thingy-server --bin thingy-server --bin thingy-admin \
     && cp target/release/thingy-server target/release/thingy-admin /usr/local/bin/
 
+FROM node:lts-trixie-slim AS node
+
 FROM debian:trixie-slim
+# The tools server_run_command offers: a shell with the usual tools, Node and
+# agent-browser with Debian's Chromium. tini reaps what commands leave behind.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates tini bash curl git python3 jq procps chromium fonts-liberation \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --create-home thingy \
-    && mkdir /data && chown thingy:thingy /data
+    && mkdir /data
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && npm install -g agent-browser@0.45.1 \
+    && npm cache clean --force \
+    && agent-browser --version \
+    && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:$PATH"' > /etc/profile.d/thingy.sh
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint
-# Starts as root, then runs the server as thingy with no capabilities.
+# Runs the server as root: it owns this container and its commands may
+# install and run anything in it.
 WORKDIR /data
-# The server shuts down cleanly on ctrl-c only.
+# The server shuts down cleanly on ctrl-c only; tini passes it on.
 STOPSIGNAL SIGINT
-ENTRYPOINT ["thingy-entrypoint"]
+ENTRYPOINT ["tini", "--", "thingy-entrypoint"]
 CMD ["/data/config.toml"]

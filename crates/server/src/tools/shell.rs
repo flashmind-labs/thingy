@@ -38,12 +38,12 @@ const REPLY_MARGIN: Duration = Duration::from_secs(30);
 pub(crate) const APP_NAME: &str = "Mac";
 pub(crate) const ACTION: &str = "run a command";
 
-/// One call's arguments.
+/// One call's arguments, for this tool and `server_run_command`.
 #[derive(Debug, PartialEq, Eq)]
-struct Call {
-    command: String,
-    cwd: Option<PathBuf>,
-    timeout_secs: u64,
+pub(crate) struct Call {
+    pub(crate) command: String,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) timeout_secs: u64,
 }
 
 impl TryFrom<&Value> for Call {

@@ -848,6 +848,7 @@ impl<'a> State<'a> {
             }
             Line::Task(goal) => Ran::End(End::Task(goal)),
             Line::Run(command) => self.run_command(command).await,
+            Line::Server(command) => self.server_command(command).await,
             Line::Wait(wait) => {
                 let _ = self
                     .cancel
@@ -1809,6 +1810,22 @@ impl<'a> State<'a> {
                 "the command did not run ({reason}); Thingy on the Mac may need an update. \
                  Never type it into Terminal instead"
             )),
+        }
+    }
+
+    /// Runs a shell command on Thingy's own server, without asking
+    /// (`tools::server_shell`), and gives the model how it ended.
+    async fn server_command(&mut self, command: String) -> Ran {
+        use crate::tools::server_shell::{self, Stopped};
+
+        if !server_shell::available() {
+            return Ran::Failed("this server cannot run commands".to_owned());
+        }
+
+        match server_shell::run(&command, None, COMMAND_SECS, &self.cancel).await {
+            Ok(run) => Ran::Saw(crate::tools::shell::report(&run)),
+            Err(Stopped::Cancelled) => Ran::Failed("the command was stopped".to_owned()),
+            Err(Stopped::Failed(reason)) => Ran::Failed(reason),
         }
     }
 
