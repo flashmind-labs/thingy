@@ -4,7 +4,7 @@
 //! is not one and goes to the assistant as before.
 //!
 //! ```text
-//! open Safari | open github.com     scroll down | scroll up 3 | scroll down a lot
+//! open Safari | open github.com | open twitter   scroll down | scroll up 3 | scroll down a lot
 //! next tab | previous tab           new tab | go back | go forward
 //! zoom in | zoom out                press cmd shift t | press return
 //! click | double click | right click   (where the pointer is)
@@ -16,7 +16,7 @@
 
 use crate::command::normalize;
 use std::time::{Duration, Instant};
-use thingy_proto::desktop::{KeyPress, MouseButton, Request, Target};
+use thingy_proto::desktop::{KeyPress, MouseButton, Request, SITES, Target};
 
 /// How long after a scroll "again" repeats it.
 pub const AGAIN_WITHIN: Duration = Duration::from_secs(15);
@@ -236,6 +236,14 @@ fn open(name: &str) -> Option<Fixed> {
         .or_else(|| name.strip_suffix(" application"))
         .unwrap_or(name)
         .trim();
+    // A site said by name is a page, never an app.
+    if let Some((_, address)) = SITES
+        .iter()
+        .find(|(site, _)| *site == name.strip_suffix(" website").unwrap_or(name))
+    {
+        return Some(Action::Open((*address).to_owned()).into());
+    }
+
     let words: Vec<&str> = name.split_whitespace().collect();
 
     if words.is_empty()

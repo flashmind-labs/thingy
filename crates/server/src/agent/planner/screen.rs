@@ -378,7 +378,10 @@ pub(crate) fn feedback(action: Action, before: Option<&Seen>, waited: &Waited) -
     let before = before.map(|seen| &seen.update);
     let changes = match &waited.after {
         Some(_) if waited.how == How::Pictured => {
-            vec!["the picture changed, the listed elements did not".to_owned()]
+            vec![format!(
+                "the picture changed, the listed elements did not{}",
+                pictured_only(action)
+            )]
         }
         Some(after) if waited.how != How::Nothing => changes(before, &after.update),
         _ => Vec::new(),
@@ -391,6 +394,29 @@ pub(crate) fn feedback(action: Action, before: Option<&Seen>, waited: &Waited) -
     }
 
     format!("after {ms} ms {}", changes.join("; "))
+}
+
+/// What a change of the picture alone means after `action`. A scroll or a
+/// click that worked moves or changes listed elements, whose places are
+/// listed too; a scrollbar flashing or a hover is only the picture.
+fn pictured_only(action: Action) -> &'static str {
+    match action {
+        Action::Scroll => ", so it did not scroll; never say it scrolled",
+        Action::Click => ", so the click may not have landed; look before clicking again",
+        _ => "",
+    }
+}
+
+/// Whether `action` changed nothing it should have, as `waited` saw: the
+/// lines after it, which counted on it, are skipped and the model asked
+/// again.
+pub(crate) fn unchanged(action: Action, how: How) -> bool {
+    match how {
+        How::Nothing => matches!(action, Action::Click | Action::Return | Action::Scroll),
+        // A click may change only pixels, as on a picture or a canvas.
+        How::Pictured => action == Action::Scroll,
+        How::Navigated | How::Changed | How::Loading => false,
+    }
 }
 
 /// The changes from `before` to `after`, as short phrases.
@@ -488,7 +514,7 @@ fn guess(action: Action, before: Option<&ScreenUpdate>) -> String {
         }
         Action::Type => "the text may not have gone into a field; click the field first".to_owned(),
         Action::Key => "the app may not use this key here".to_owned(),
-        Action::Scroll => "there may be nothing more to scroll there".to_owned(),
+        Action::Scroll => "it did not scroll; there may be nothing more to scroll there".to_owned(),
     }
 }
 

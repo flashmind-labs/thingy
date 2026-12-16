@@ -402,8 +402,16 @@ async fn an_update_without_a_picture_keeps_the_last_one_and_pixels_alone_are_a_c
     assert_eq!(waited.how, How::Pictured);
     assert_eq!(
         feedback(Action::Click, Some(&before), &waited),
-        "after 400 ms the picture changed, the listed elements did not"
+        "after 400 ms the picture changed, the listed elements did not, so the click may not \
+         have landed; look before clicking again"
     );
+    assert_eq!(
+        feedback(Action::Scroll, Some(&before), &waited),
+        "after 400 ms the picture changed, the listed elements did not, so it did not scroll; \
+         never say it scrolled"
+    );
+    assert!(unchanged(Action::Scroll, waited.how));
+    assert!(!unchanged(Action::Click, waited.how));
 
     // The same update again, with the same picture, is no change.
     let before = screens.newest().unwrap();
@@ -414,4 +422,14 @@ async fn an_update_without_a_picture_keeps_the_last_one_and_pixels_alone_are_a_c
     };
     let (waited, ()) = tokio::join!(waiting, pushing);
     assert_eq!(waited.how, How::Nothing);
+}
+
+#[test]
+fn a_scroll_or_click_that_changed_nothing_is_unchanged() {
+    assert!(unchanged(Action::Scroll, How::Nothing));
+    assert!(unchanged(Action::Click, How::Nothing));
+    assert!(unchanged(Action::Return, How::Nothing));
+    assert!(!unchanged(Action::Type, How::Nothing));
+    assert!(!unchanged(Action::Scroll, How::Changed));
+    assert!(!unchanged(Action::Click, How::Navigated));
 }

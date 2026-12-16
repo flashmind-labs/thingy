@@ -40,6 +40,22 @@ fn opens_a_site_by_its_address() {
 }
 
 #[test]
+fn opens_a_site_said_by_name_as_a_page() {
+    assert_eq!(
+        take("Open Twitter."),
+        Some(Action::Open("https://x.com".into()))
+    );
+    assert_eq!(
+        take("open youtube website"),
+        Some(Action::Open("https://www.youtube.com".into()))
+    );
+    assert_eq!(
+        take("open twitter").map(|a| a.label()),
+        Some("Opened x.com".into())
+    );
+}
+
+#[test]
 fn scrolls_by_how_much_was_said() {
     assert_eq!(take("scroll down"), Some(Action::Scroll { dx: 0, dy: 5 }));
     assert_eq!(

@@ -68,6 +68,27 @@ impl Rect {
     fn holds(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
+
+    fn same(&self, other: &Rect) -> bool {
+        [
+            (self.x, other.x),
+            (self.y, other.y),
+            (self.width, other.width),
+            (self.height, other.height),
+        ]
+        .iter()
+        .all(|(a, b)| (a - b).abs() < 1.0)
+    }
+}
+
+/// Whether one of `own` windows is over the point `x`, `y`, leaving out one
+/// as large as its `screen`: that is the overlay that lets every click
+/// through. A real click there would land on Thingy.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn covers(own: &[Rect], screen: Option<Rect>, x: f64, y: f64) -> bool {
+    own.iter()
+        .filter(|window| !screen.is_some_and(|screen| window.same(&screen)))
+        .any(|window| window.holds(x, y))
 }
 
 /// An app window on screen: its owner, its number and its frame.
@@ -117,6 +138,30 @@ pub(crate) fn typed(text: &str, before: &str, after: &str) -> bool {
     }
 
     !before.contains(&text) || after.matches(&text).count() > before.matches(&text).count()
+}
+
+/// How typed keys went into a field that held `before` and now holds `now`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// The field shows the text.
+    Landed,
+    /// The field is as it was: the keys went nowhere, so another way may
+    /// type them without doubling them.
+    Nothing,
+    /// The field changed some other way: typing again could double it.
+    Other,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn landing(text: &str, before: &str, now: &str) -> Landing {
+    if typed(text, before, now) {
+        Landing::Landed
+    } else if now == before {
+        Landing::Nothing
+    } else {
+        Landing::Other
+    }
 }
 
 /// A field's whole text with `text` typed at its end. An empty web field

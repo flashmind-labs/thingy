@@ -19,6 +19,26 @@ pub const DESKTOP_ALPN: &[u8] = b"thingy-desktop/1";
 /// The largest frame either side takes: a screenshot fits with room to spare.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+/// Sites said by name, and their addresses: "open twitter" opens a page,
+/// never an app.
+pub const SITES: &[(&str, &str)] = &[
+    ("youtube", "https://www.youtube.com"),
+    ("github", "https://github.com"),
+    ("gmail", "https://mail.google.com"),
+    ("google", "https://www.google.com"),
+    ("twitter", "https://x.com"),
+    ("x", "https://x.com"),
+    ("reddit", "https://www.reddit.com"),
+    ("wikipedia", "https://en.wikipedia.org"),
+    ("amazon", "https://www.amazon.com"),
+    ("linkedin", "https://www.linkedin.com"),
+    ("netflix", "https://www.netflix.com"),
+    ("hacker news", "https://news.ycombinator.com"),
+    ("google maps", "https://www.google.com/maps"),
+    ("google calendar", "https://calendar.google.com"),
+    ("google drive", "https://drive.google.com"),
+];
+
 /// Writes `value` as one frame: its length as 4 bytes big-endian, then named msgpack.
 pub async fn write_frame<T: Serialize>(
     out: &mut (impl AsyncWrite + Unpin),

@@ -6,7 +6,7 @@
 //! saves it one.
 
 use super::lines::Line;
-use crate::protocol::desktop::{KeyPress, Tree};
+use crate::protocol::desktop::{KeyPress, SITES, Tree};
 use url::Url;
 
 /// What a request asks for, decided from its words and the screen.
@@ -30,25 +30,6 @@ const BROWSERS: &[&str] = &[
     "Opera",
     "Vivaldi",
     "Dia",
-];
-
-/// Sites said by name, and their addresses.
-const SITES: &[(&str, &str)] = &[
-    ("youtube", "https://www.youtube.com"),
-    ("github", "https://github.com"),
-    ("gmail", "https://mail.google.com"),
-    ("google", "https://www.google.com"),
-    ("twitter", "https://x.com"),
-    ("x", "https://x.com"),
-    ("reddit", "https://www.reddit.com"),
-    ("wikipedia", "https://en.wikipedia.org"),
-    ("amazon", "https://www.amazon.com"),
-    ("linkedin", "https://www.linkedin.com"),
-    ("netflix", "https://www.netflix.com"),
-    ("hacker news", "https://news.ycombinator.com"),
-    ("google maps", "https://www.google.com/maps"),
-    ("google calendar", "https://calendar.google.com"),
-    ("google drive", "https://drive.google.com"),
 ];
 
 /// Sites whose search has an address, by host, with the query's parameter.

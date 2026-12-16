@@ -3,8 +3,9 @@
 //! (`Desktop::pause`) before its next action, and saying "go on" lets it go
 //! on (`thingy_live::Input::Paused`). A passive AppKit monitor sees the input without taking it from the
 //! app it is for; the events Thingy posts itself are left out, as is
-//! Escape, which has its own meaning. Mouse moves count only several in a
-//! short while, so a nudge does not pause.
+//! input right after one of them, which the system may pass on untagged,
+//! and Escape, which has its own meaning. Mouse moves count only several
+//! in a short while, so a nudge does not pause.
 
 use std::{
     collections::VecDeque,
@@ -32,8 +33,14 @@ pub(crate) struct Takeover {
 }
 
 impl Takeover {
-    /// The user gave `input` at `now`; whether that takes over.
-    pub(crate) fn input(&mut self, input: Input, now: Instant) -> bool {
+    /// The user gave `input` at `now`; whether that takes over. `echo`
+    /// says Thingy posted an event of its own just before: the input may
+    /// be that one, so it counts for nothing.
+    pub(crate) fn input(&mut self, input: Input, now: Instant, echo: bool) -> bool {
+        if echo {
+            return false;
+        }
+
         match input {
             Input::Click | Input::Key | Input::Scroll => true,
             Input::Escape => false,
@@ -71,7 +78,7 @@ pub(crate) fn unwatch() {}
 #[cfg(target_os = "macos")]
 mod monitor {
     use super::{Input, Takeover};
-    use crate::desktop::mac::OWN_EVENT;
+    use crate::{desktop::mac::OWN_EVENT, voice::hotkey::posted_just_now};
     use block2::RcBlock;
     use objc2::{rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
@@ -108,14 +115,19 @@ mod monitor {
                 _ => return,
             };
             // What Thingy posts itself is not the user taking over.
-            let ours = event.CGEvent().is_some_and(|cg| {
+            let source = event.CGEvent().map(|cg| {
                 let cg = Some(&*cg);
-                CGEvent::integer_value_field(cg, CGEventField::EventSourceUnixProcessID) == own
-                    || CGEvent::integer_value_field(cg, CGEventField::EventSourceUserData)
-                        == OWN_EVENT
+                (
+                    CGEvent::integer_value_field(cg, CGEventField::EventSourceUnixProcessID),
+                    CGEvent::integer_value_field(cg, CGEventField::EventSourceUserData),
+                )
             });
+            let ours = source.is_some_and(|(pid, data)| pid == own || data == OWN_EVENT);
+            let echo = posted_just_now();
 
-            if !ours && takeover.borrow_mut().input(input, Instant::now()) {
+            if !ours && takeover.borrow_mut().input(input, Instant::now(), echo) {
+                let (pid, data) = source.unwrap_or_default();
+                log::info!("the user took over with {input:?}, from process {pid}, tag {data:#x}");
                 on_takeover();
             }
         });

@@ -7,7 +7,7 @@ use super::{
     guard::{self, Closing},
     instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
-    screen::{self, Action, How, Retry, Screens, Seen},
+    screen::{self, Action, Retry, Screens, Seen},
     table,
 };
 use crate::{
@@ -1214,11 +1214,9 @@ impl<'a> State<'a> {
         }
 
         let _ = write!(detail, "; {feedback}");
-        // A click or Return that changed nothing skips the lines that
-        // counted on it.
-        let unchanged =
-            waited.how == How::Nothing && matches!(action, Action::Click | Action::Return);
-        let ran = if unchanged {
+        // A click, Return or scroll that changed nothing skips the lines
+        // that counted on it.
+        let ran = if screen::unchanged(action, waited.how) {
             Ran::Unchanged(detail.clone())
         } else {
             Ran::Worked(detail.clone())
