@@ -48,11 +48,12 @@ fn show_with<R: Runtime>(app: &AppHandle<R>, view: Option<&str>, join_after: Dur
         None
     });
 
-    avatar::bar_opened(app, at, join_after);
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
     let _ = app.emit_to(LABEL, "bar-shown", view);
+    // The robot joins a bar already up.
+    avatar::bar_opened(app, at, join_after);
 }
 
 /// Makes Thingy the active app, so the bar it shows gets the keyboard. A

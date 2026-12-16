@@ -2,7 +2,8 @@
 import { loadApps, renderApps } from "../settings/apps.ts";
 import { focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { renderChats } from "../chat/chats.ts";
-import { $, bar, GROUP_VIEWS, type LinkState, PANE, S } from "./core.ts";
+import { $, bar, GROUP_VIEWS, here, type LinkState, PANE, S } from "./core.ts";
+import { waitingQuestion } from "./work.ts";
 import { loadGroup } from "../chat/groups.ts";
 import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
@@ -89,9 +90,10 @@ export async function show(view: string | null) {
   // Live mode runs in the bar until it ends.
   if (LV.on) return renderLive();
 
-  // Words left unsent in the bar's chat stay there; otherwise a prompt typed now starts a new chat. An earlier
-  // chat goes on only when the user picks it (⌘K, the tray's Recent, a card).
-  if (S.view === "chat" && chatAsk.current?.value.trim()) return focusAsk();
-  if (S.view === "chat" && chatAsk.current && S.session === null) return focusAsk();
+  // The bar's chat stays while words are left unsent in it, or a reply or a question in it is under way; otherwise a
+  // prompt typed now starts a new chat. An earlier chat goes on only when the user picks it (⌘K, the tray's Recent,
+  // a card).
+  const busy = !!here()?.run || !!here()?.approval || !!waitingQuestion(S.session);
+  if (S.view === "chat" && chatAsk.current && (chatAsk.current.value.trim() || busy || S.session === null)) return focusAsk();
   return newChat();
 }
