@@ -9,6 +9,12 @@ publish = false
 # the server's builds.
 [workspace]
 
+[features]
+# gpui-kit's driver: in a debug build with GPUI_KIT_DRIVER=stdin, commands
+# such as `screenshot /tmp/window.png` or `click label:Search` drive the
+# real windows, for checking a view against the Tauri app.
+driver = ["gpui-kit/driver"]
+
 [dependencies]
 anyhow = "1"
 gpui-kit = "1.0.0"
