@@ -6,6 +6,14 @@ The desktop's privacy shield (`apps/desktop/core/src/desktop/privacy.rs`
 and its use in `apps/desktop/core/src/desktop/mac.rs`) follows the design
 and secret patterns of Benson's Local Privacy Shield.
 
+Live mode's instant commands, the undo journal, live dictation, the kill
+switches, steering a task mid-way and the safety gate for steps on the Mac
+follow Benson's design and behaviour (`crates/live`,
+`apps/desktop/core/src/desktop/instant.rs` and `journal.rs`,
+`crates/server/src/apps/permissions/safety.rs`).
+
+Source: https://github.com/kenveroworks/benson
+
 MIT License
 
 Copyright (c) 2026 Kenvero
