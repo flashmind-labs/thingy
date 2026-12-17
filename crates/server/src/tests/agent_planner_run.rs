@@ -64,6 +64,9 @@ struct Model {
     /// meant; and what each was asked.
     routes: Mutex<VecDeque<&'static str>>,
     routed: Mutex<Vec<String>>,
+    /// What the fast picks say, in turn, and how many were asked.
+    picks: Mutex<VecDeque<&'static str>>,
+    picked: Mutex<usize>,
 }
 
 impl Model {
@@ -77,7 +80,18 @@ impl Model {
             judged: Mutex::default(),
             routes: Mutex::default(),
             routed: Mutex::default(),
+            picks: Mutex::default(),
+            picked: Mutex::default(),
         }
+    }
+
+    fn picking(self, picks: Vec<&'static str>) -> Self {
+        *self.picks.lock().unwrap() = picks.into();
+        self
+    }
+
+    fn picked(&self) -> usize {
+        *self.picked.lock().unwrap()
     }
 
     fn routing(self, routes: Vec<&'static str>) -> Self {
@@ -118,6 +132,24 @@ impl LlmProvider for Model {
     }
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        // The fast pick is answered apart from the planner's replies.
+        if request.messages[0]
+            .content
+            .starts_with("You turn one spoken command")
+        {
+            *self.picked.lock().unwrap() += 1;
+            let answer = self
+                .picks
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or("{\"do\": \"none\", \"sure\": 0}");
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(answer.to_owned()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
         // A judgment is answered apart from the planner's replies.
         // Where a request goes is answered apart from the other judgments.
         if request.messages[0].content.contains("\n- apps:") {
@@ -330,6 +362,7 @@ fn brain(model: &Model) -> Brain<'_> {
         reasoning: ReasoningLevel::Off,
         user: "alice".into(),
         routing: None,
+        pick: None,
         sees_images: false,
     }
 }
@@ -1836,7 +1869,8 @@ async fn a_screen_request_runs_as_written_and_the_planner_reads_the_apps() {
         .routing(vec!["{\"apps\": 0.1, \"why\": \"a button on the screen\"}"]);
     let mac = Mac::default();
     let screen = Screen::default();
-    let outcome = run_with_apps(&model, &mac, &screen, "click new note", &[]).await;
+    // Not a name alone, which the fast path would click with no model.
+    let outcome = run_with_apps(&model, &mac, &screen, "start a new note", &[]).await;
 
     assert_eq!(outcome.end, End::Done);
     assert_eq!(outcome.routed, None);
@@ -2034,4 +2068,184 @@ async fn a_command_that_reads_secrets_never_runs() {
             .unwrap()
             .contains("Thingy never does this")
     );
+}
+
+fn picking_brain(model: &Model) -> Brain<'_> {
+    Brain {
+        pick: Some(PickModel {
+            model: "openai:pick".parse().unwrap(),
+            routing: None,
+        }),
+        ..brain(model)
+    }
+}
+
+async fn run_fast(model: &Model, mac: &Mac, screen: &Screen, said: &str) -> Outcome {
+    let ask = Ask {
+        message: said,
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: false,
+        apps: &[],
+    };
+    plan(
+        &picking_brain(model),
+        mac,
+        None,
+        screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_name_one_element_has_is_clicked_with_no_model() {
+    let model = Model::default();
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_fast(&model, &mac, &screen, "Click New Note.").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(mac.actions(), vec![click(1)]);
+    assert_eq!(model.picked(), 0);
+    assert!(model.asked().is_empty());
+    assert_eq!(outcome.said, "Clicked New Note.");
+}
+
+#[tokio::test]
+async fn a_sure_pick_runs_before_the_planner_writes() {
+    let model = Model::default().picking(vec![
+        r#"{"do": "click", "element": 1, "keys": "", "sure": 0.94}"#,
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_fast(&model, &mac, &screen, "make me a fresh note").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(mac.actions(), vec![click(1)]);
+    assert_eq!(model.picked(), 1);
+    // The planner's model was never asked.
+    assert!(model.asked().is_empty());
+}
+
+#[tokio::test]
+async fn an_unsure_pick_leaves_it_to_the_planner() {
+    let model = Model::with(vec![Script::Fixed(vec!["click #4\ndone\n"])])
+        .picking(vec![r#"{"do": "click", "element": 4, "sure": 0.5}"#]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_fast(&model, &mac, &screen, "keep what I wrote").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(model.picked(), 1);
+    assert_eq!(model.asked().len(), 1);
+    assert_eq!(mac.actions(), vec![click(4)]);
+}
+
+#[tokio::test]
+async fn a_pick_that_needs_the_users_ok_runs_nothing() {
+    let model = Model::default().picking(vec![r#"{"do": "click", "element": 1, "sure": 0.97}"#]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    // Elements whose names delete go to the full assistant, which asks.
+    let delete = Tree {
+        text: "window \"Notes\"\n  [1] button \"Delete\"".into(),
+        elements: 1,
+        ..tree()
+    };
+    let ask = Ask {
+        message: "get rid of this note",
+        earlier: &[],
+        languages: None,
+        screen: Some(&delete),
+        closed_before: false,
+        apps: &[],
+    };
+    let outcome = plan(
+        &picking_brain(&model),
+        &mac,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(matches!(outcome.end, End::Task(_)), "{:?}", outcome.end);
+    assert!(mac.actions().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_pick_model_only_names_go_fast() {
+    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run(&model, &mac, &screen, "make me a fresh note").await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(model.picked(), 0);
+    assert_eq!(model.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn a_pick_made_while_the_user_paused_is_taken_not_asked_again() {
+    let model =
+        Arc::new(Model::default().picking(vec![r#"{"do": "click", "element": 1, "sure": 0.95}"#]));
+    let pushing = Pushing::default();
+    pushing
+        .screens
+        .push(chrome_update("New Tab", "chrome://newtab/", None, 20));
+    *pushing.clicked.lock().unwrap() = Some(chrome_update(
+        "New Tab",
+        "chrome://newtab/",
+        Some("Address and search bar"),
+        21,
+    ));
+    let said = "put the cursor in the address bar";
+    super::fast::expect(
+        model.clone(),
+        PickModel {
+            model: "openai:pick".parse().unwrap(),
+            routing: None,
+        },
+        "alice".into(),
+        said.into(),
+        &pushing.screens,
+    );
+    // The same words again find the pick already asked for.
+    super::fast::expect(
+        model.clone(),
+        PickModel {
+            model: "openai:pick".parse().unwrap(),
+            routing: None,
+        },
+        "alice".into(),
+        "Put the cursor in the address bar.".into(),
+        &pushing.screens,
+    );
+    let screen = Screen::default();
+    let ask = Ask {
+        message: "Put the cursor in the address bar.",
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: false,
+        apps: &[],
+    };
+    let outcome = plan(
+        &picking_brain(&model),
+        &pushing,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(model.picked(), 1);
+    assert_eq!(pushing.mac.actions().len(), 1);
+    assert!(model.asked().is_empty());
 }

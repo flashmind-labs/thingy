@@ -1384,6 +1384,12 @@ requests! {
     /// replaced first. Servers from before it do not answer it, and the app
     /// shows no history.
     439 ListMemoryHistory {} => Call<Vec<MemoryVersion>>
+    /// `text`, what the user said in live mode before a pause that will
+    /// likely send it: the server picks the step it is on the screen the
+    /// caller's Mac pushed, so the turn that follows with the same words
+    /// acts at once. Answers at once; nothing happens when the Mac pushes
+    /// no screen. Servers from before it do not answer it.
+    440 ExpectTurn { text: String } => Call<()>
 }
 
 #[cfg(test)]

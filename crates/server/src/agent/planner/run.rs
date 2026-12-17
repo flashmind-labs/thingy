@@ -4,6 +4,7 @@
 
 use super::{
     decide::Decider,
+    fast::{self, PICK_WAIT, PickModel},
     guard::{self, Closing},
     instant::{Instant as Shortcut, instant},
     lines::{Line, LineReader, MAX_WAIT, Piece, Spot},
@@ -193,6 +194,9 @@ pub(crate) struct Brain<'a> {
     pub reasoning: ReasoningLevel,
     pub user: String,
     pub routing: Option<ProviderPreferences>,
+    /// The small fast model that picks a one-step request's element before
+    /// the planner's model writes; `None` leaves it to the planner's.
+    pub pick: Option<PickModel>,
     /// Whether the model reads pictures, so `see` shows it the screen
     /// rather than a description of it.
     pub sees_images: bool,
@@ -337,6 +341,23 @@ pub(crate) async fn plan(
                 let now = state.seen_screen().unwrap_or_else(|| state.tree_text());
                 screen = format!("{results}\n\n{now}");
             }
+        }
+    }
+
+    // A request one step does picks its element first, with no screenshot;
+    // when unsure or late, the model below decides.
+    if !earlier_turn_open(ask) && !routing.is_closed() {
+        match state.fast(brain, &mut routing).await {
+            Fast::Finished(end) => return state.outcome(end),
+            Fast::Apps(why) => {
+                state.routed = Some(why);
+                return state.outcome(End::Task(ask.message.to_owned()));
+            }
+            Fast::Tried(results) => {
+                let now = state.seen_screen().unwrap_or_else(|| state.tree_text());
+                screen = format!("{results}\n\n{now}");
+            }
+            Fast::Passed => {}
         }
     }
 
@@ -624,6 +645,18 @@ enum Took {
     Finished(End),
     /// What it did, for the model to go on from.
     Tried(String),
+}
+
+/// What the fast path came to.
+enum Fast {
+    /// Its step did the request, or the turn ended while it ran.
+    Finished(End),
+    /// The request goes to the connected apps, judged while it picked.
+    Apps(String),
+    /// Its step ran and did not do it: what happened, for the model.
+    Tried(String),
+    /// It picked nothing it was sure of, in time.
+    Passed,
 }
 
 /// What a line did, for the results.
@@ -993,6 +1026,98 @@ impl<'a> State<'a> {
 
         self.shown.finish(Some(&done));
         Took::Finished(End::Done)
+    }
+
+    /// The fast path: the one step the request is, picked from the element
+    /// list by name or by the pick model within `PICK_WAIT`, runs at once.
+    /// The route judgment goes on beside the pick; one that lands on the
+    /// apps first wins.
+    async fn fast(&mut self, brain: &Brain<'_>, routing: &mut Routing<'_>) -> Fast {
+        let started = Instant::now();
+        let screen = self.tree_text();
+        let (line, source) = match fast::by_name(self.goal, &screen) {
+            Some(line) => (line, "by name"),
+            None => {
+                let Some(model) = &brain.pick else {
+                    return Fast::Passed;
+                };
+                // A pick made while the user paused, on this same screen,
+                // is taken rather than asked again.
+                let ahead = self
+                    .hands
+                    .screens()
+                    .filter(|_| self.pushed > 0)
+                    .and_then(|screens| screens.expected(self.goal, self.pushed));
+                let reused = ahead.is_some();
+                let picking = async {
+                    match ahead {
+                        Some(ahead) => ahead
+                            .pick()
+                            .await
+                            .ok_or_else(|| anyhow::anyhow!("the pick made ahead failed")),
+                        None => {
+                            fast::pick(brain.provider, model, &brain.user, self.goal, &screen).await
+                        }
+                    }
+                };
+                let picked = routing.until_apps(timeout(PICK_WAIT, picking)).await;
+
+                if reused {
+                    log::info!(
+                        "planner fast: took the pick made ahead after {} ms",
+                        started.elapsed().as_millis()
+                    );
+                }
+                let took = started.elapsed().as_millis();
+                let pick = match picked {
+                    Err(why) => return Fast::Apps(why),
+                    Ok(Err(_)) => {
+                        log::info!("planner fast: no pick within {took} ms; the model goes on");
+                        return Fast::Passed;
+                    }
+                    Ok(Ok(Err(error))) => {
+                        log::info!("planner fast: the pick failed in {took} ms: {error:#}");
+                        return Fast::Passed;
+                    }
+                    Ok(Ok(Ok(pick))) => pick,
+                };
+                let sure = pick.sure;
+                let Some(line) = pick.sure_line() else {
+                    log::info!("planner fast: unsure ({sure:.2}) in {took} ms; the model goes on");
+                    return Fast::Passed;
+                };
+                (line, "by the pick model")
+            }
+        };
+        let picked = started.elapsed().as_millis();
+        let done = match &line {
+            Line::Click { at, .. } => match self.resolve(at) {
+                Ok(index) => format!("Clicked {}.", self.name_of(index).trim_matches('"')),
+                Err(_) => return Fast::Passed,
+            },
+            Line::Press(press) => format!("Pressed {press}."),
+            _ => return Fast::Passed,
+        };
+        let raw = line_text(&line);
+        // A line ran on the Mac: the route no longer counts.
+        routing.close();
+        let acting = Instant::now();
+        let ran = self.run(line).await;
+        log::info!(
+            "planner fast: {raw} picked {source} in {picked} ms, ran in {} ms",
+            acting.elapsed().as_millis()
+        );
+
+        match ran {
+            Ran::Worked(_) | Ran::Saw(_) | Ran::Quiet => {
+                self.shown.finish(Some(&done));
+                Fast::Finished(End::Done)
+            }
+            Ran::End(end) => Fast::Finished(end),
+            Ran::Unchanged(detail) | Ran::Failed(detail) => Fast::Tried(format!(
+                "Already tried for this request, without the model:\n- {raw}: {detail}"
+            )),
+        }
     }
 
     /// Whether the last step reported that the screen stayed as it was.
@@ -2083,26 +2208,10 @@ impl<'a> State<'a> {
     }
 
     fn tree_text_cut(&self, cut: bool) -> String {
-        let Some(tree) = &self.tree else {
-            return "The screen has not been read.".to_owned();
-        };
-        let mut text = format!("Frontmost app: {}", tree.app);
-
-        if let Some(window) = tree.window.as_deref().filter(|w| !w.is_empty()) {
-            let _ = write!(text, ", window \"{window}\"");
+        match &self.tree {
+            Some(tree) => screen_text(tree, self.goal, cut),
+            None => "The screen has not been read.".to_owned(),
         }
-
-        let elements = cut
-            .then(|| table::relevant(&tree.text, self.goal))
-            .flatten()
-            .unwrap_or_else(|| tree.text.trim_end().to_owned());
-        let _ = write!(text, "\nElements:\n{elements}");
-
-        if tree.truncated {
-            let _ = write!(text, "\n(More elements were left out; use find.)");
-        }
-
-        text
     }
 
     /// The listed elements whose names hold `words`, each with the few
@@ -2373,6 +2482,28 @@ impl<'a> Driver<'a> {
 
 /// Lines `at` of `lines`, the first `MAX_FOUND`, each with up to
 /// `FOLLOWING` lines after it, in list order.
+/// `tree` as the model reads it: its app, window and elements, only those
+/// that fit `goal` when `cut`.
+pub(super) fn screen_text(tree: &Tree, goal: &str, cut: bool) -> String {
+    let mut text = format!("Frontmost app: {}", tree.app);
+
+    if let Some(window) = tree.window.as_deref().filter(|w| !w.is_empty()) {
+        let _ = write!(text, ", window \"{window}\"");
+    }
+
+    let elements = cut
+        .then(|| table::relevant(&tree.text, goal))
+        .flatten()
+        .unwrap_or_else(|| tree.text.trim_end().to_owned());
+    let _ = write!(text, "\nElements:\n{elements}");
+
+    if tree.truncated {
+        let _ = write!(text, "\n(More elements were left out; use find.)");
+    }
+
+    text
+}
+
 fn with_following<'a>(lines: &[&'a str], at: &[usize]) -> Vec<&'a str> {
     let kept: std::collections::BTreeSet<usize> = at
         .iter()

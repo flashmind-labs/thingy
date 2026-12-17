@@ -96,6 +96,13 @@ pub struct VoiceConfig {
     /// which drives the Mac line by line on `turn_model`, before the full
     /// assistant.
     pub planner: bool,
+    /// The small fast model the planner asks first for a request one step
+    /// does, such as clicking one element, with no screenshot. Off when
+    /// `fast_pick` is false.
+    pub pick_model: Model,
+    /// The providers `pick_model` goes to, fastest first.
+    pub pick_providers: Vec<String>,
+    pub fast_pick: bool,
 }
 
 impl Default for VoiceConfig {
@@ -115,6 +122,11 @@ impl Default for VoiceConfig {
             turn_thinking: ReasoningLevel::Low,
             planner_thinking: ReasoningLevel::Off,
             planner: true,
+            // Picks right on recorded screens in about 0.4 s, at about a
+            // tenth of a cent each.
+            pick_model: openrouter("openai/gpt-oss-120b"),
+            pick_providers: vec!["Cerebras".to_owned(), "Groq".to_owned()],
+            fast_pick: true,
         }
     }
 }

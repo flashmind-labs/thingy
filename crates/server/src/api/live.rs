@@ -5,8 +5,8 @@ use crate::{
     api::router::{Cx, Sink, Uplink},
     app::TalkError,
     protocol::{
-        ApiError, CheckUtterance, Filler, ListLiveEngines, LiveEngineInfo, LiveTalk, LiveTalkEvent,
-        MAX_SAY_CHARS, Say, SpokenTurns, TRANSCRIBE_RATE, UtteranceCheck, VoiceNote,
+        ApiError, CheckUtterance, ExpectTurn, Filler, ListLiveEngines, LiveEngineInfo, LiveTalk,
+        LiveTalkEvent, MAX_SAY_CHARS, Say, SpokenTurns, TRANSCRIBE_RATE, UtteranceCheck, VoiceNote,
     },
     voice::filler,
 };
@@ -60,6 +60,15 @@ pub(super) async fn check_utterance(
     }
 
     Ok(cx.app.check_utterance(&cx.user, &text).await)
+}
+
+pub(super) async fn expect_turn(cx: Cx, ExpectTurn { text }: ExpectTurn) -> Reply<()> {
+    if text.len() > MAX_FILLER_INPUT {
+        return Err(ApiError::bad_request("too long"));
+    }
+
+    cx.app.expect_turn(&cx.user, text);
+    Ok(())
 }
 
 pub(super) async fn list_live_engines(cx: Cx, _: ListLiveEngines) -> Reply<Vec<LiveEngineInfo>> {

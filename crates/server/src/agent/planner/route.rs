@@ -233,6 +233,11 @@ impl<'a> Routing<'a> {
         }
     }
 
+    /// Whether a line already ran on the Mac, so the route no longer counts.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
     /// A line ran on the Mac without the route, as a shortcut's: it no
     /// longer counts.
     pub(crate) fn close(&mut self) {

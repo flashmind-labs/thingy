@@ -14,7 +14,7 @@ use super::{
 use crate::{
     account::user::User,
     agent::live::LiveRun,
-    agent::planner::{self, Ask, Brain, End, Show, Started, Step},
+    agent::planner::{self, Ask, Brain, End, Show, Started, Step, fast::PickModel},
     agent::steps::{self, TurnsByTime},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
     store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, TurnRecord},
@@ -23,7 +23,7 @@ use anyhow::Result;
 use chrono::Utc;
 use flashmind::{
     core::{Conversation, ConversationEntry, EntryKind},
-    types::ToolCall,
+    types::{ProviderPreferences, ToolCall},
 };
 use iroh::endpoint::Connection;
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
@@ -54,6 +54,37 @@ impl App {
         }
 
         self.execute(user, run, &message, live).await
+    }
+
+    /// Picks ahead the step `text` is on the user's Mac, while they pause
+    /// before it is sent, for the planner turn that follows.
+    pub fn expect_turn(&self, user: &User, text: String) {
+        let screens = self.screens_of(user.id());
+
+        if let (Some(model), Some(screens)) = (self.pick_model(), screens)
+            && self.voice.config().planner
+        {
+            planner::fast::expect(
+                self.provider.clone(),
+                model,
+                user.id().to_owned(),
+                text,
+                &screens,
+            );
+        }
+    }
+
+    /// The fast model the planner asks first for a one-step request.
+    fn pick_model(&self) -> Option<PickModel> {
+        let config = self.voice.config();
+        config.fast_pick.then(|| PickModel {
+            model: config.pick_model.clone(),
+            routing: Some(ProviderPreferences {
+                order: config.pick_providers.clone(),
+                allow_fallbacks: Some(true),
+                ..ProviderPreferences::default()
+            }),
+        })
     }
 
     /// The Mac a turn's planner drives, when it takes this message: said
@@ -101,6 +132,7 @@ impl App {
             reasoning: self.voice.config().planner_thinking,
             user: user.id().to_owned(),
             routing: self.models.routing(&model).cloned(),
+            pick: self.pick_model(),
             sees_images: self.provider.capabilities(&model).await.images,
         };
         let sees_images = brain.sees_images;

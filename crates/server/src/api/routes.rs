@@ -141,6 +141,7 @@ pub fn router() -> Router {
         .call(live::say)
         .call(live::filler)
         .call(live::check_utterance)
+        .call(live::expect_turn)
         .call(live::list_live_engines)
         .duplex(live::live_talk)
         .call(list_grants)

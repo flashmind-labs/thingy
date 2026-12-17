@@ -4,11 +4,12 @@
 //! for the push that shows what the action did, then tells the model what
 //! changed, or that nothing did.
 
+use super::fast::Expected;
 use crate::protocol::desktop::{Frame, KeyPress, ScreenUpdate};
 use std::{
     fmt::Write,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -47,6 +48,8 @@ pub(crate) struct Screens {
     newest: watch::Sender<Option<Seen>>,
     /// Counts updates across the Mac's streams, so a newer one is larger.
     count: AtomicU64,
+    /// A fast pick made while the user paused, for the turn that follows.
+    expected: Mutex<Option<Expected>>,
 }
 
 /// An update as the server got it.
@@ -73,6 +76,7 @@ impl Default for Screens {
         Self {
             newest: watch::Sender::new(None),
             count: AtomicU64::new(0),
+            expected: Mutex::new(None),
         }
     }
 }
@@ -91,6 +95,20 @@ impl Screens {
                 frame,
             });
         });
+    }
+
+    /// Keeps `expected` for the turn that follows, in place of the last.
+    pub(crate) fn expect(&self, expected: Expected) {
+        *self.expected.lock().unwrap_or_else(PoisonError::into_inner) = Some(expected);
+    }
+
+    /// The pick made ahead for `said` on screen `version`, when one was.
+    pub(crate) fn expected(&self, said: &str, version: u64) -> Option<Expected> {
+        self.expected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|expected| expected.fits(said, version))
     }
 
     /// The Mac stopped pushing: what it pushed last may be stale now.

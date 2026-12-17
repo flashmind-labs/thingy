@@ -2,6 +2,7 @@
 //! on the user's Mac as soon as it is whole, while the model keeps writing.
 
 pub(crate) mod decide;
+pub(crate) mod fast;
 mod guard;
 mod instant;
 pub(crate) mod lines;
