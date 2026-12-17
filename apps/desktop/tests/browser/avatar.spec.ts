@@ -90,8 +90,7 @@ test("a slow window move skips stale frames and still saves the landing", async 
   await page.evaluate(() => window.__reply());
   const moves = await page.evaluate(() => window.__moves);
   expect(moves).toHaveLength(2);
-  // 625 px of travel, 104 to the wall, then 40% of the remainder back.
-  expect(moves[1]).toEqual({ x: expect.closeTo(1195.6), y: 400, last: true });
+  expect(moves[1]).toEqual({ x: 1440 - toss.cell / 2 - toss.margin, y: 400, last: true });
 });
 
 test("reduced motion keeps the robot where it was released", async ({ page }) => {

@@ -2,7 +2,7 @@
 //! gesture in screen points. Convert to the saved physical coordinates only
 //! when updating the avatar's placement.
 use super::{
-    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, Corner, Edge, MARGIN, Side, corner_at,
+    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, Corner, Edge, MARGIN, Screen, Side, corner_at,
     reduce_motion,
 };
 use block2::RcBlock;
@@ -16,6 +16,7 @@ use std::time::Duration;
 use std::{cell::RefCell, collections::VecDeque, ptr::NonNull, sync::Arc, time::Instant};
 
 const HALF: f64 = CELL / 2.0;
+const INSET: f64 = HALF + MARGIN;
 const FRICTION: f64 = 3.2;
 type Point = AvatarPoint;
 
@@ -147,7 +148,7 @@ fn track(
     state.place().suppress_click = true;
     drag.samples.retain(|(t, _)| time - t <= 0.072);
     drag.samples.push_back((time, pointer));
-    let at = drag.desktop.limit(pointer);
+    let at = drag.desktop.limit(pointer, HALF);
     if !drag.desktop.place(host.as_ref(), window, at) {
         *current = None;
         return;
@@ -200,6 +201,28 @@ fn velocity(samples: &VecDeque<(f64, Point)>) -> Point {
     }
 }
 
+/// Give the page the same safe work areas when native tracking is unavailable.
+/// Its throw animation uses physical pixels.
+pub fn throw_screens() -> Option<Vec<Screen>> {
+    let desktop = run_on_main(Desktop::read)?;
+
+    Some(
+        desktop
+            .screens
+            .into_iter()
+            .map(|(area, scale)| Screen {
+                area: Area {
+                    x: area.x * scale,
+                    y: area.y * scale,
+                    width: area.width * scale,
+                    height: area.height * scale,
+                },
+                scale,
+            })
+            .collect(),
+    )
+}
+
 struct Desktop {
     top: f64,
     screens: Vec<(Area, f64)>,
@@ -213,12 +236,17 @@ impl Desktop {
             .iter()
             .map(|s| {
                 let f = s.visibleFrame();
+                let frame = s.frame();
+                // The menu bar can hide, but the camera housing still covers the top.
+                let safe_top = frame.origin.y + frame.size.height - s.safeAreaInsets().top;
+                let visible_top = (f.origin.y + f.size.height).min(safe_top);
+
                 (
                     Area {
                         x: f.origin.x,
-                        y: top - f.origin.y - f.size.height,
+                        y: top - visible_top,
                         width: f.size.width,
-                        height: f.size.height,
+                        height: visible_top - f.origin.y,
                     },
                     s.backingScaleFactor(),
                 )
@@ -238,22 +266,23 @@ impl Desktop {
             .expect("the primary display was present")
     }
 
-    fn limit(&self, at: Point) -> Point {
+    fn limit(&self, at: Point, inset: f64) -> Point {
         let (a, _) = self.nearest(at);
         let on = |x, y| {
             self.screens
                 .iter()
                 .any(|(area, _)| area.contains(Point { x, y }))
         };
-        let x = at.x.clamp(a.x + HALF, a.x + a.width - HALF);
-        let y = at.y.clamp(a.y + HALF, a.y + a.height - HALF);
+        let x = at.x.clamp(a.x + inset, a.x + a.width - inset);
+        let y = at.y.clamp(a.y + inset, a.y + a.height - inset);
+
         Point {
-            x: if x != at.x && on(at.x + (at.x - x).signum() * HALF, at.y) {
+            x: if x != at.x && on(at.x + (at.x - x).signum() * inset, at.y) {
                 at.x
             } else {
                 x
             },
-            y: if y != at.y && on(at.x, at.y + (at.y - y).signum() * HALF) {
+            y: if y != at.y && on(at.x, at.y + (at.y - y).signum() * inset) {
                 at.y
             } else {
                 y
@@ -303,17 +332,17 @@ impl Flight {
                 x: self.at.x + self.v.x * travel,
                 y: self.at.y + self.v.y * travel,
             };
-            let bound = desktop.limit(next);
-            let bounce = |p: f64, edge: f64, speed: &mut f64| {
-                *speed *= keep;
-                if p == edge {
-                    return p;
+            // Stop at the same margin we save, keeping motion along the edge.
+            self.at = desktop.limit(next, INSET);
+            let glide = |speed: f64, blocked: f64| {
+                if speed * blocked > 0.0 {
+                    0.0
+                } else {
+                    speed * keep
                 }
-                *speed *= -0.36;
-                edge + (edge - p) * 0.36
             };
-            self.at.x = bounce(next.x, bound.x, &mut self.v.x);
-            self.at.y = bounce(next.y, bound.y, &mut self.v.y);
+            self.v.x = glide(self.v.x, next.x - self.at.x);
+            self.v.y = glide(self.v.y, next.y - self.at.y);
 
             if self.v.x.hypot(self.v.y) > 12. {
                 return false;
@@ -321,11 +350,10 @@ impl Flight {
 
             let (a, _) = desktop.nearest(self.at);
             let snap = |p: f64, start: f64, len: f64| {
-                let inset = HALF + MARGIN;
-                if p - start < inset + 40. {
-                    start + inset
-                } else if start + len - p < inset + 40. {
-                    start + len - inset
+                if p - start < INSET + 40. {
+                    start + INSET
+                } else if start + len - p < INSET + 40. {
+                    start + len - INSET
                 } else {
                     p
                 }

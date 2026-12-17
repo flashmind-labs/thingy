@@ -76,7 +76,7 @@ export function animateThrow(payload: unknown, robot: HTMLElement, ended: () => 
 // A short squeeze normal to the wall. The cell's layout and native hit area stay fixed.
 function compress(robot: HTMLElement, before: Flight, after: Flight): Animation | null {
   const scale = screenFor(before.at, before.screens).scale;
-  const amount = (v: number, next: number) => v * next < 0 ? Math.min(0.09, Math.abs(v) / scale / 24000) : 0;
+  const amount = (v: number, next: number) => next === 0 ? Math.min(0.09, Math.abs(v) / scale / 24000) : 0;
   const x = amount(before.v.x, after.v.x);
   const y = amount(before.v.y, after.v.y);
 

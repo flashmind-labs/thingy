@@ -49,19 +49,62 @@ fn free_flight_slows_to_the_same_spot_at_both_refresh_rates() {
 }
 
 #[test]
-fn a_soft_impact_reverses_then_snaps_to_the_margin() {
+fn a_glancing_hit_slides_along_the_edge_to_the_corner() {
     let mut flight = Flight {
-        at: Point { x: 37.0, y: 200.0 },
-        v: Point { x: -200.0, y: 0.0 },
+        at: Point { x: 55.0, y: 200.0 },
+        v: Point {
+            x: -3000.0,
+            y: -1200.0,
+        },
         landing: None,
     };
     let screen = desktop();
     flight.step(&screen, 1.0 / 120.0);
-    assert!(flight.v.x > 0.0 && flight.v.x < 80.0);
+    assert!(flight.v.y < 0.0);
+
     for _ in 0..360 {
+        assert_eq!(flight.at.x, HALF + MARGIN);
+        assert_eq!(flight.v.x, 0.0);
+        assert!(flight.at.y >= HALF + MARGIN && flight.v.y <= 0.0);
+
         if flight.step(&screen, 1.0 / 120.0) {
             break;
         }
     }
-    assert_eq!(flight.at.x, HALF + MARGIN);
+
+    assert_eq!(flight.at, Point { x: INSET, y: INSET });
+    assert_eq!(flight.v, Point { x: 0.0, y: 0.0 });
+    assert_eq!(flight.landing, Some(flight.at));
+}
+
+#[test]
+fn a_throw_crosses_a_shared_edge_and_stops_at_the_far_edge() {
+    let mut screen = desktop();
+    screen.screens.push((
+        Area {
+            x: 1200.0,
+            y: 25.0,
+            width: 900.0,
+            height: 700.0,
+        },
+        1.0,
+    ));
+    let mut flight = Flight {
+        at: Point {
+            x: 1120.0,
+            y: 400.0,
+        },
+        v: Point { x: 4000.0, y: 0.0 },
+        landing: None,
+    };
+
+    for _ in 0..360 {
+        if flight.step(&screen, 1.0 / 120.0) {
+            break;
+        }
+        assert!(flight.v.x >= 0.0);
+    }
+
+    assert_eq!(flight.at.x, 2100.0 - INSET);
+    assert_eq!(flight.v.x, 0.0);
 }

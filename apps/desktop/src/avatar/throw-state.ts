@@ -1,7 +1,6 @@
-// Throwing the avatar: a drag let go with speed keeps going, slows down, bounces softly off the screen's edges and
-// settles, sticking to an edge it stops near. Everything is the robot's centre in physical pixels, on screens' work
-// areas (the menu bar and the Dock left out). The native side sends the drag's last moves (`Thrown`); the page steps
-// a `Flight` every frame and moves the window there.
+// A thrown avatar glides until it slows down or reaches a screen edge. It can slide along the edge
+// or cross onto another display. Positions are the robot's centre in physical pixels, within the
+// work area (excluding the menu bar and Dock).
 
 import { z } from "zod/v4";
 
@@ -37,7 +36,6 @@ const STALE_MS = 60;
 const MIN_THROW = 150;
 const MAX_SPEED = 4600;
 const FRICTION = 3.2;
-const BOUNCE = 0.4;
 const STOP = 36;
 export const SNAP = 40;
 const SNAP_RATE = 16;
@@ -114,23 +112,25 @@ export function advance(flight: Flight, seconds: number): Flight {
     next = fly(next, dt);
     remaining -= dt;
 
+    if (next.v.x === 0 && next.v.y === 0) return spring(settling(next), remaining);
     if (dt === untilStop) next = settling(next);
   }
 
   return next.phase === "settling" && remaining > 0 ? spring(next, remaining) : next;
 }
 
-/// Integrate exponential drag over the frame. Reflect the unused distance
-/// after contact by the same factor as the normal velocity.
+/// Stop at the landing margin so settling never pulls the robot back off the edge.
 export function fly(flight: Flight, dt: number): Flight {
   const keep = Math.exp(-FRICTION * dt);
   const travel = -Math.expm1(-FRICTION * dt) / FRICTION;
   const v = { x: flight.v.x * keep, y: flight.v.y * keep };
   const at = { x: flight.at.x + flight.v.x * travel, y: flight.at.y + flight.v.y * travel };
   const { area, scale } = screenFor(flight.at, flight.screens);
-  const half = flight.cell / 2 * scale;
-  const x = bounce(at.x, v.x, area.x + half, area.x + area.width - half, beyond => onScreen({ x: beyond ? area.x + area.width : area.x - 1, y: at.y }, flight.screens));
-  const y = bounce(at.y, v.y, area.y + half, area.y + area.height - half, beyond => onScreen({ x: at.x, y: beyond ? area.y + area.height : area.y - 1 }, flight.screens));
+  const inset = (flight.cell / 2 + flight.margin) * scale;
+  const x = stick(at.x, v.x, area.x + inset, area.x + area.width - inset,
+    high => onScreen({ x: high ? area.x + area.width : area.x - 1, y: at.y }, flight.screens));
+  const y = stick(at.y, v.y, area.y + inset, area.y + area.height - inset,
+    high => onScreen({ x: at.x, y: high ? area.y + area.height : area.y - 1 }, flight.screens));
 
   return { ...flight, at: { x: x.at, y: y.at }, v: { x: x.v, y: y.v } };
 }
@@ -200,11 +200,10 @@ function spring(flight: Flight & Landing, dt: number): Flight {
   return { ...flight, at: { x: x.at, y: y.at }, v: { x: x.v, y: y.v } };
 }
 
-/// `at` on one axis between `lo` and `hi`, its speed turned round and softened where it went past one. Past an
-/// edge with another screen beyond it (`open(true)` for the high edge), it carries on.
-function bounce(at: number, v: number, lo: number, hi: number, open: (high: boolean) => boolean): { at: number; v: number } {
-  if (at < lo && v < 0 && !open(false)) return { at: lo + Math.min(lo - at, hi - lo) * BOUNCE, v: -v * BOUNCE };
-  if (at > hi && v > 0 && !open(true)) return { at: hi - Math.min(at - hi, hi - lo) * BOUNCE, v: -v * BOUNCE };
+/// Only stop motion into a closed edge. A shared edge lets the throw through.
+function stick(at: number, v: number, lo: number, hi: number, open: (high: boolean) => boolean): { at: number; v: number } {
+  if (at <= lo && v < 0 && !open(false)) return { at: lo, v: 0 };
+  if (at >= hi && v > 0 && !open(true)) return { at: hi, v: 0 };
   return { at, v };
 }
 

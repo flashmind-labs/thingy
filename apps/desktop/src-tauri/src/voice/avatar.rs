@@ -29,7 +29,7 @@
 //! Without native tracking, a drag let go with speed throws it: the drag stays native, so it follows
 //! the pointer smoothly, and its moves are kept. When the mouse button comes
 //! up the page gets the last of them and flies the robot on, slowing down,
-//! off the edges and onto another screen, until it settles
+//! crossing shared edges and sticking to outer edges until it settles
 //! (`throw-state.ts`), moving the window every frame with `throw_to`.
 
 use super::event::LiveEvent;
@@ -52,6 +52,8 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, Window,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
+#[cfg(target_os = "macos")]
+use thingy_desktop_core::voice::avatar::motion;
 pub use thingy_desktop_core::voice::avatar::{
     Area, Avatar, CELL, Clicked, Clicks, Corner, DockScreen, MARGIN, Notch, Press, Release, Screen,
     beside_bar, corner_at, default_spot, dock_frame, dock_left, double_click_interval, frame,
@@ -508,17 +510,24 @@ fn watch_release<R: Runtime>(app: &AppHandle<R>) {
             return;
         }
 
-        let thrown = match screens(&app) {
-            Ok(screens) => Thrown {
-                samples: samples(&moves, Instant::now()),
-                screens,
-                cell: CELL,
-                margin: MARGIN,
-            },
+        #[cfg(target_os = "macos")]
+        let Some(screens) = motion::throw_screens() else {
+            return;
+        };
+        #[cfg(not(target_os = "macos"))]
+        let screens = match screens(&app) {
+            Ok(screens) => screens,
             Err(e) => {
                 log::debug!("reading the screens for a throw: {e}");
                 return;
             }
+        };
+
+        let thrown = Thrown {
+            samples: samples(&moves, Instant::now()),
+            screens,
+            cell: CELL,
+            margin: MARGIN,
         };
 
         if let Err(e) = app.emit_to(LABEL, THROWN_EVENT, thrown) {
@@ -944,8 +953,6 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
 /// its page through `app`.
 #[cfg(target_os = "macos")]
 fn install_motion<R: Runtime>(avatar: &WebviewWindow<R>) -> tauri::Result<()> {
-    use thingy_desktop_core::voice::avatar::motion;
-
     struct Host<R: Runtime>(AppHandle<R>);
 
     impl<R: Runtime> motion::Host for Host<R> {

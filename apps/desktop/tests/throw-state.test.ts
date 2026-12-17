@@ -50,20 +50,38 @@ test("friction slows a throw smoothly until it stops", () => {
   assert.ok(end.at.x > 440 + 100 && end.at.x < 1440 - 36);
 });
 
-test("a throw into an edge with no screen beyond bounces back softly", () => {
-  const flight: Flight = { at: { x: 1390, y: 400 }, v: { x: 3000, y: 0 }, phase: "flying", to: null, screens: [MAIN], cell: CELL, margin: MARGIN };
-  const next = fly(flight, 1 / 30);
-  assert.ok(next.v.x < 0 && Math.abs(next.v.x) < 3000 * 0.5);
-  assert.ok(next.at.x <= 1440 - 36);
-  const { flight: end, path } = land(flight);
-  for (const step of path) assert.ok(step.at.x <= 1440 - 36 + 0.001);
-  assert.equal(end.phase, "done");
+test("a throw stays at the first closed edge through landing", () => {
+  const inset = CELL / 2 + MARGIN;
+  const { area } = MAIN;
+  const cases = [
+    { start: flick(900, 3000), x: area.width - inset, y: 400 },
+    { start: flick(500, -3000), x: inset, y: 400 },
+    // The top centre is below the menu bar and camera housing.
+    { start: flick(720, 0, 400, -3000), x: 720, y: area.y + inset },
+    { start: flick(720, 0, 400, 3000), x: 720, y: area.y + area.height - inset },
+  ];
+
+  for (const { start, x, y } of cases) {
+    const { flight, path } = land(start);
+    const hit = path.findIndex(step => step.at.x === x && step.at.y === y);
+    assert.ok(hit > 0);
+    assert.ok(path.every(step => step.v.x * start.v.x >= 0 && step.v.y * start.v.y >= 0));
+    assert.equal(flight.phase, "done");
+
+    for (const step of path.slice(hit)) {
+      assert.deepEqual(step.at, { x, y });
+      assert.deepEqual(step.v, { x: 0, y: 0 });
+    }
+  }
 });
 
-test("the menu bar's edge bounces it too: the work area starts under it", () => {
-  const flight: Flight = { at: { x: 700, y: 80 }, v: { x: 0, y: -3000 }, phase: "flying", to: null, screens: [MAIN], cell: CELL, margin: MARGIN };
-  const { path } = land(flight);
-  for (const step of path) assert.ok(step.at.y >= 25 + 36 - 0.001);
+test("a throw stops above the Dock on a Retina display", () => {
+  const screen = { area: { x: 0, y: 64, width: 2880, height: 1800 - 64 - 120 }, scale: 2 };
+  const start = { ...flick(1440, 0, 1400, 3000), screens: [screen] };
+  const { flight, path } = land(start);
+  const bottom = 1800 - 120 - (CELL / 2 + MARGIN) * screen.scale;
+  assert.equal(flight.at.y, bottom);
+  assert.ok(path.every(step => step.at.y <= bottom && step.v.y >= 0));
 });
 
 test("thrown toward another screen it carries on onto it and stays there", () => {
@@ -72,6 +90,14 @@ test("thrown toward another screen it carries on onto it and stays there", () =>
   const { flight: end } = land(flight);
   assert.equal(screenFor(end.at, end.screens), SIDE);
   assert.ok(end.at.x >= 1440 + 36 && end.at.x <= 1440 + 1920 - 36);
+});
+
+test("the exposed part of a shared edge still stops the throw", () => {
+  const lower = { ...SIDE, area: { ...SIDE.area, y: 450 } };
+  const start = { ...flick(1300, 2400), screens: [MAIN, lower] };
+  const { flight, path } = land(start);
+  assert.deepEqual(flight.at, { x: 1440 - CELL / 2 - MARGIN, y: 400 });
+  assert.ok(path.every(step => step.at.x <= flight.at.x && step.v.x >= 0));
 });
 
 test("a robot that stops near an edge sticks to it, and one in the middle stays put", () => {
@@ -149,7 +175,7 @@ test("a strong flick crosses most of a screen and a gentle one drifts a short di
   close(land(flick(200, 200)).flight.at.x, 262.5);
 });
 
-test("the glide, bounce and spring agree at 60 and 120 Hz and after a missed frame", () => {
+test("the glide, impact and spring agree at 60 and 120 Hz and after a missed frame", () => {
   for (const start of [flick(200, 2400), flick(1300, 2600, 800, 900), flick(160, -256)]) {
     let slow = start, fast = start;
     for (let frame = 1; frame <= 150; frame++) {
@@ -169,14 +195,18 @@ test("the glide, bounce and spring agree at 60 and 120 Hz and after a missed fra
   }
 });
 
-test("only the normal velocity loses energy on impact, including travel after contact", () => {
+test("a glancing hit stops across the edge and keeps gliding along it", () => {
   const start = flick(1390, 2400, 400, 600);
   const free = fly({ ...start, screens: [MAIN, SIDE] }, 1 / 60);
   const hit = fly(start, 1 / 60);
-  close(hit.v.x, -0.4 * free.v.x);
-  close(hit.at.x, 1404 - 0.4 * (free.at.x - 1404));
+  assert.equal(hit.v.x, 0);
+  assert.equal(hit.at.x, 1440 - CELL / 2 - MARGIN);
   close(hit.v.y, free.v.y);
   close(hit.at.y, free.at.y);
+
+  const { path, flight } = land(hit);
+  assert.ok(path.every(step => step.at.x === hit.at.x && step.v.x === 0));
+  close(flight.at.y, 587.5);
 });
 
 test("projection picks an edge before entering snap range and leaves a near miss alone", () => {
@@ -190,12 +220,19 @@ test("projection picks an edge before entering snap range and leaves a near miss
   close(land(flick(170, -256)).flight.at.x, 90);
 });
 
-test("a low speed bounce settles exactly once without jitter at a corner", () => {
+test("a diagonal throw slides into the corner and stops on both axes", () => {
+  const { path, flight } = land(flick(100, -2000, 300, -1500));
+  assert.ok(path.some(step => step.at.x === 48 && step.v.x === 0 && step.v.y < 0));
+  assert.ok(path.every(step => step.at.x >= 48 && step.at.y >= 73 && step.v.x <= 0 && step.v.y <= 0));
+  assert.deepEqual(flight.at, { x: 48, y: 73 });
+  assert.deepEqual(flight.v, { x: 0, y: 0 });
+  assert.equal(flight.phase, "done");
+});
+
+test("a release already inside the corner margin settles without reversing", () => {
   const { path, flight } = land(flick(45, -160, 70, -160));
   assert.deepEqual(flight.at, { x: 48, y: 73 });
-  assert.equal(flight.phase, "done");
-  assert.ok(path.every(step => step.at.x >= 36 && step.at.y >= 61));
-  assert.equal(path.filter((step, i) => i > 0 && step.v.x * path[i - 1].v.x < 0).length, 1);
+  assert.ok(path.slice(1).every(step => step.v.x === 0 && step.v.y === 0));
 });
 
 test("a delayed frame crosses a shared edge into a differently scaled display", () => {
