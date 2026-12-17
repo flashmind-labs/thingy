@@ -6,7 +6,7 @@ use crate::{
     app::ServerTools,
     protocol::desktop::{
         DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, TableId, Target, Tree,
-        Window,
+        Window, Work,
     },
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool, STOPPED},
@@ -1105,4 +1105,45 @@ async fn a_click_that_deletes_asks_even_in_an_allowed_turn_once() {
     within("the fake Mac", fake)
         .await
         .expect("the fake Mac ran");
+}
+
+#[tokio::test]
+async fn the_planner_s_choice_of_where_to_work_goes_out_with_begin() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let session = MacSession::new(connection, "add milk to my shopping note".to_owned());
+
+    // Before the session opens, the choice waits for its Begin.
+    session.set_work(Work::Background).await.expect("noted");
+    session.ask(&Request::Windows {}).await.expect("an answer");
+    // Once open, a change goes out at once; the same choice again sends nothing.
+    session.set_work(Work::Foreground).await.expect("sent");
+    session
+        .set_work(Work::Foreground)
+        .await
+        .expect("nothing to send");
+
+    session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    let begin = |work| Request::Begin {
+        goal: "add milk to my shopping note".to_owned(),
+        holds: true,
+        work: Some(work),
+    };
+    assert_eq!(
+        sessions,
+        vec![vec![
+            begin(Work::Background),
+            Request::Windows {},
+            begin(Work::Foreground),
+            Request::End {},
+        ]]
+    );
 }

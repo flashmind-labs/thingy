@@ -16,7 +16,7 @@ use crate::{
     app::desktop::{MacError, MacSession},
     apps::permissions::safety::{self, Risk},
     protocol::desktop::{
-        ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree,
+        ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree, Work,
     },
     tools::mac::{MacTool, PAGE_CHARS},
 };
@@ -88,6 +88,12 @@ fn screenshot_side(detail: bool) -> u32 {
 pub(crate) trait Hands: Send + Sync {
     async fn ask(&self, request: &Request) -> Result<Reply, MacError>;
 
+    /// Where the task works on the Mac from now on.
+    async fn work(&self, work: Work) -> Result<(), MacError> {
+        let _ = work;
+        Ok(())
+    }
+
     /// What the Mac pushes of its screen as it changes, when it does.
     fn screens(&self) -> Option<&Screens> {
         None
@@ -98,6 +104,10 @@ pub(crate) trait Hands: Send + Sync {
 impl Hands for MacSession {
     async fn ask(&self, request: &Request) -> Result<Reply, MacError> {
         MacSession::ask(self, request).await
+    }
+
+    async fn work(&self, work: Work) -> Result<(), MacError> {
+        MacSession::set_work(self, work).await
     }
 
     fn screens(&self) -> Option<&Screens> {
@@ -1010,6 +1020,11 @@ impl<'a> State<'a> {
             Line::Task(goal) => Ran::End(End::Task(goal)),
             Line::Run(command) => self.run_command(command).await,
             Line::Server(command) => self.server_command(command).await,
+            Line::Work(work) => match self.hands.work(work).await {
+                Ok(()) => Ran::Worked(format!("Working in the {work} from now on.")),
+                Err(MacError::Stopped) => Ran::End(End::MacStopped),
+                Err(e) => Ran::Failed(format!("Could not work in the {work}: {e}")),
+            },
             Line::Wait(wait) => {
                 let _ = self
                     .cancel

@@ -13,6 +13,7 @@
 //! see ["what to read"]                       (a picture of the screen)
 //! say "short line"                            done ["short line"]
 //! task "a job for the full assistant"       run "shell command"
+//! background | foreground                     (where the task works)
 //! ```
 //!
 //! The reader takes what models write: bullets, numbering, backticks, code
@@ -21,7 +22,7 @@
 //! that names a command becomes that command line, and no markup reaches the
 //! user.
 
-use crate::protocol::desktop::{KeyPress, MouseButton};
+use crate::protocol::desktop::{KeyPress, MouseButton, Work};
 use std::{str::FromStr, time::Duration};
 
 /// The longest wait a line may ask for.
@@ -94,6 +95,9 @@ pub(crate) enum Line {
     Run(String),
     /// A shell command on Thingy's own server, whose output goes back to the model.
     Server(String),
+    /// Where the task works on the Mac from now on: beside the user, who
+    /// keeps their pointer, keyboard and window, or in front.
+    Work(Work),
 }
 
 impl Line {
@@ -145,6 +149,8 @@ const VERBS: &[&str] = &[
     "task",
     "run",
     "server",
+    "background",
+    "foreground",
 ];
 
 impl FromStr for Line {
@@ -240,6 +246,11 @@ impl FromStr for Line {
                 Ok(Self::Wait(Duration::from_millis(ms).min(MAX_WAIT)))
             }
             "say" => Ok(Self::Say(text(rest))),
+            "background" | "foreground" if !text(rest).is_empty() => {
+                Err(format!("{verb} takes nothing after it"))
+            }
+            "background" => Ok(Self::Work(Work::Background)),
+            "foreground" => Ok(Self::Work(Work::Foreground)),
             "done" | "finish" => {
                 let said = text(rest);
                 Ok(Self::Done((!said.is_empty()).then_some(said)))
@@ -1048,6 +1059,7 @@ fn command(name: &str, params: &[(Option<String>, String)]) -> Option<String> {
         ),
         "run" => format!("run {}", quote(&named(&["command", "cmd", "text"])?)),
         "server" => format!("server {}", quote(&named(&["command", "cmd", "text"])?)),
+        "background" | "foreground" => name.to_owned(),
         _ => return None,
     };
     Some(line)

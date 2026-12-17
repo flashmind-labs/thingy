@@ -401,3 +401,11 @@ fn server_takes_a_command_for_thingys_own_server() {
     assert!(server.ends_pass());
     assert!("server".parse::<Line>().is_err());
 }
+
+#[test]
+fn background_and_foreground_say_where_the_task_works() {
+    assert_eq!(line("background"), Line::Work(Work::Background));
+    assert_eq!(line("Foreground"), Line::Work(Work::Foreground));
+    assert!(!line("background").ends_pass());
+    assert!("background please".parse::<Line>().is_err());
+}

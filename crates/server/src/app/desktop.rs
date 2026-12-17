@@ -8,7 +8,7 @@ use super::App;
 use crate::{
     AsyncMutex,
     agent::planner::screen::Screens,
-    protocol::desktop::{Push, Reply, Request, read_frame, write_frame},
+    protocol::desktop::{Push, Reply, Request, Work, read_frame, write_frame},
     store::SignIn,
 };
 use anyhow::Result;
@@ -216,6 +216,9 @@ pub(crate) struct MacSession {
     /// Counts the times the Mac said it holds an action for the user.
     holdings: watch::Sender<u64>,
     reply_wait: Duration,
+    /// How the planner wants the task done on the Mac; `None` leaves it to
+    /// the user's setting there.
+    work: std::sync::Mutex<Option<Work>>,
 }
 
 enum State {
@@ -235,6 +238,39 @@ impl MacSession {
             screens: None,
             holdings: watch::Sender::new(0),
             reply_wait: REPLY_WAIT,
+            work: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The planner chose how the task works on the Mac: in front or in the
+    /// background. A session open already hears it at once, through
+    /// `Begin` again; one not open yet begins with it.
+    pub(crate) async fn set_work(&self, work: Work) -> Result<(), MacError> {
+        let was = self
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(work);
+        let open = matches!(*self.state.lock().await, State::Open(_));
+
+        if was == Some(work) || !open {
+            return Ok(());
+        }
+
+        match self.ask(&self.begin_request()).await? {
+            Reply::Failed { reason, .. } => Err(MacError::Lost(reason)),
+            _ => Ok(()),
+        }
+    }
+
+    fn begin_request(&self) -> Request {
+        Request::Begin {
+            goal: self.goal.clone(),
+            holds: true,
+            work: *self
+                .work
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         }
     }
 
@@ -384,11 +420,7 @@ impl MacSession {
             io: Some((send, recv)),
             in_flight: false,
         };
-        let begin = Request::Begin {
-            goal: self.goal.clone(),
-            holds: true,
-            work: None,
-        };
+        let begin = self.begin_request();
 
         match timeout(self.reply_wait, stream.exchange(&begin)).await {
             Ok(Ok(Reply::Stopped {})) => {
