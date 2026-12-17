@@ -263,6 +263,17 @@ impl MacSession {
         }
     }
 
+    /// A turn of a longer talk is over: the session ends, so the next
+    /// turn's first request begins a new one, the Mac picking its target
+    /// app afresh, and the planner's choice of where to work goes with it.
+    pub(crate) async fn end_turn(&self) {
+        *self
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.end().await;
+    }
+
     fn begin_request(&self) -> Request {
         Request::Begin {
             goal: self.goal.clone(),

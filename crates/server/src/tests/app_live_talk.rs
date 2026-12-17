@@ -175,3 +175,47 @@ async fn a_job_for_the_assistant_streams_its_answer_back() {
             .starts_with("Handed to the assistant")
     );
 }
+
+#[tokio::test]
+async fn each_turn_begins_its_own_session_on_the_mac() {
+    let brain = Arc::new(Scripted::new(vec![
+        Script::Audio,
+        call("c1", "act", serde_json::json!({ "lines": "press cmd+t" })),
+        Script::Result,
+        Script::Say(BrainEvent::ReplyDone),
+        call("c2", "act", serde_json::json!({ "lines": "press cmd+w" })),
+        Script::Result,
+        Script::Say(BrainEvent::ReplyDone),
+    ]));
+    let tools = ServerTools {
+        brains: Brains {
+            openai: Some(brain.clone()),
+        },
+        ..ServerTools::default()
+    };
+    let linked = linked(Arc::new(Model::default()), tools).await;
+    let (user, _mac, seen) = with_mac(&linked).await;
+    let replies = std::sync::atomic::AtomicUsize::new(0);
+    talk(&linked.app, &user, LiveEngine::OpenaiRealtime, |event| {
+        *event == LiveTalkEvent::ReplyDone {}
+            && replies.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
+
+    drop(linked);
+    let seen = seen.await.unwrap();
+    let kinds: Vec<&str> = seen
+        .iter()
+        .filter_map(|request| match request {
+            Request::Begin { .. } => Some("begin"),
+            Request::End {} => Some("end"),
+            Request::Key { .. } => Some("key"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["begin", "key", "end", "begin", "key", "end"],
+        "{seen:?}"
+    );
+}

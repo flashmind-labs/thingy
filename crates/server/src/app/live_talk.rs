@@ -106,7 +106,11 @@ impl App {
             exchanged: &exchanged,
             zone: user.zone().await,
         };
-        let ended = tokio::time::timeout(MAX_SESSION, talk.run(session, audio, &mut driver)).await;
+        let ended = tokio::time::timeout(
+            MAX_SESSION,
+            talk.run(session, audio, &mut driver, mac.as_ref()),
+        )
+        .await;
 
         if ended.is_err() {
             let _ = out.send(LiveTalkEvent::Failed {
@@ -142,6 +146,7 @@ impl Talk<'_> {
         session: BrainSession,
         mut audio: Receiver<Vec<u8>>,
         driver: &mut Driver<'_>,
+        mac: Option<&MacSession>,
     ) {
         let BrainSession {
             audio: up,
@@ -175,6 +180,12 @@ impl Talk<'_> {
                         BrainEvent::ReplyDone => {
                             self.remember();
                             self.tell(LiveTalkEvent::ReplyDone {});
+
+                            // The next turn works on the app the user means
+                            // then, not the one this turn used.
+                            if let Some(mac) = mac {
+                                mac.end_turn().await;
+                            }
                         }
                         BrainEvent::Failed(_) => {
                             self.tell(LiveTalkEvent::Failed {
