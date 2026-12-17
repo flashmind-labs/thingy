@@ -61,7 +61,7 @@ pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk>
     let slug = tool.as_ref();
 
     match app {
-        ToolApp::Media | ToolApp::Mac => None,
+        ToolApp::Mac => None,
         ToolApp::Added {
             destructive: true, ..
         } => Some(Risk::Destroys),

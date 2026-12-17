@@ -3,7 +3,7 @@
 //! Also the secret blanking every text the keeper reads goes through.
 
 use crate::{
-    apps::permissions::{self, DENIED, SKIPPED as SKIPPED_CALL, ToolApp, describe_action},
+    apps::permissions::{self, DENIED, SKIPPED as SKIPPED_CALL, describe_action},
     protocol::SPAWN_AGENT,
     tools::{self, mac::MacTool},
 };
@@ -128,7 +128,7 @@ fn line(call: &DoneCall<'_>) -> String {
             &Conversation::new(),
         );
         // An acting call's arguments say what it did; a read's result says what it found.
-        let chars = if acts.on(call.args) && !matches!(app, ToolApp::Media) {
+        let chars = if acts.on(call.args) {
             0
         } else {
             MAX_RESULT_CHARS

@@ -34,12 +34,4 @@ impl User {
     pub async fn remove_credential(&self, id: &str) -> Result<bool> {
         self.store.remove_credential(&self.key, id).await
     }
-
-    /// The user's API keys, opened.
-    pub(crate) async fn api_keys(
-        &self,
-        key: &crate::account::credentials::CredentialKey,
-    ) -> Result<Vec<crate::store::ApiKey>> {
-        self.store.api_keys(&self.key, key).await
-    }
 }

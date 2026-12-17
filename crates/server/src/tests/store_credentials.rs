@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::test_db::TestDb;
+use crate::{protocol::ApiProvider, store::test_db::TestDb};
 use secrecy::ExposeSecret;
 
 async fn save(
@@ -45,15 +45,17 @@ async fn a_secret_is_sealed_in_its_row_and_opens_back() {
             .windows(b"plaintext".len())
             .any(|w| w == b"plaintext")
     );
-    let opened = store.api_keys(&alice, &key).await.unwrap();
-    assert_eq!(opened.len(), 1);
-    assert_eq!(opened[0].secret.expose_secret(), "sk-plaintextvalue9f3c");
+    let owner = Owner {
+        user: alice.as_ref(),
+        slot: &slot,
+        id: &saved.id,
+    };
+    let opened = key.open(&owner, &sealed).unwrap();
+    assert_eq!(opened.expose_secret(), "sk-plaintextvalue9f3c");
     assert!(!store.credentials(&alice, &key).await.unwrap()[0].unreadable);
-    // Another key opens nothing; the row is skipped, not an error, and
-    // listed as unreadable.
+    // Another key opens nothing; the row is listed as unreadable, not an error.
     let other = CredentialKey::random();
     assert!(store.credentials(&alice, &other).await.unwrap()[0].unreadable);
-    assert!(store.api_keys(&alice, &other).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -81,14 +83,9 @@ async fn credentials_belong_to_their_owner() {
 
     assert!(store.credentials(&bob, &key).await.unwrap().is_empty());
     assert!(!store.remove_credential(&bob, &second.id).await.unwrap());
-    assert!(store.api_keys(&bob, &key).await.unwrap().is_empty());
 
     let listed = store.credentials(&alice, &key).await.unwrap();
     assert_eq!(listed.len(), 3);
-    // Only API keys open for the tools.
-    let opened = store.api_keys(&alice, &key).await.unwrap();
-    let secrets: Vec<&str> = opened.iter().map(|o| o.secret.expose_secret()).collect();
-    assert_eq!(secrets, ["sk-kept-here"]);
 
     assert!(store.remove_credential(&alice, &second.id).await.unwrap());
     assert_eq!(store.credentials(&alice, &key).await.unwrap().len(), 2);
@@ -121,5 +118,4 @@ async fn credentials_belong_to_their_owner() {
         }
     );
     assert!(listed[0].unreadable);
-    assert!(store.api_keys(&alice, &key).await.unwrap().is_empty());
 }

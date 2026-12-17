@@ -156,64 +156,6 @@ impl Tool for Named {
     }
 }
 
-#[tokio::test]
-async fn making_media_asks_first_with_its_service_and_model() {
-    let token = tokio_util::sync::CancellationToken::new();
-    let args = json!({ "prompt": "a red fox", "provider": "openai" });
-
-    for tool in ["image_gen", "video_gen", "3d_gen"] {
-        let (app, acts) = lookup(tool).unwrap();
-        assert_eq!(app.as_ref(), MEDIA_APP);
-        assert_eq!(acts, Acts::Always);
-        let guarded = guard(
-            vec![Arc::new(Named(tool))],
-            Rules::default(),
-            Approved::default(),
-            &HashSet::new(),
-            &ServerHints::new(),
-            None,
-        );
-        let result = guarded[0]
-            .execute(ToolContext::new("call", args.clone(), None, &token))
-            .await
-            .unwrap();
-        assert!(result.is_interrupt(), "{tool}");
-        // An untrusted turn never gets it.
-        assert!(read_tools_only(vec![Arc::new(Named(tool))], &HashSet::new()).is_empty());
-    }
-
-    let approval = approval_for(&ToolApp::Media, "image_gen", &args);
-    assert_eq!(approval.app, "Media generation");
-    assert_eq!(approval.action, "make an image");
-    let shown: Vec<(&str, &str)> = approval
-        .fields
-        .iter()
-        .map(|field| (field.label.as_str(), field.value.as_str()))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            ("Prompt", "a red fox"),
-            ("Provider", "OpenAI"),
-            ("Model", "gpt-image-2")
-        ]
-    );
-    // The user's yes runs it.
-    let guarded = guard(
-        vec![Arc::new(Named("image_gen"))],
-        Rules::default(),
-        Approved(HashSet::from(["call".to_owned()])),
-        &HashSet::new(),
-        &ServerHints::new(),
-        None,
-    );
-    let result = guarded[0]
-        .execute(ToolContext::new("call", args, None, &token))
-        .await
-        .unwrap();
-    assert!(!result.is_interrupt());
-}
-
 #[test]
 fn an_untrusted_turn_keeps_only_read_tools() {
     let tools: Vec<Arc<dyn Tool>> = vec![

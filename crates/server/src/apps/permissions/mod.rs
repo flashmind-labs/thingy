@@ -28,7 +28,6 @@ use crate::{
     },
     store::{AppPermissionRow, ChatAllow},
     tools::mac::{self, MacTool},
-    tools::media::{self, MediaKind},
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -149,14 +148,10 @@ pub(crate) enum ToolApp {
         /// Whether the server says the tool can destroy.
         destructive: bool,
     },
-    /// Thingy's media tools that spend the user's own API keys.
-    Media,
     /// The user's Mac, through its desktop app.
     Mac,
 }
 
-/// The rules' name for media made with the user's keys.
-const MEDIA_APP: &str = "media";
 /// The rules' name for the user's Mac, and the slug Settings asks for it by.
 pub(crate) const MAC_APP: &str = "mac";
 /// The one action the rules keep for the Mac: an allow covers all its actions.
@@ -167,7 +162,6 @@ impl AsRef<str> for ToolApp {
         match self {
             ToolApp::Catalog(app) => app.slug,
             ToolApp::Added { slug, .. } => slug,
-            ToolApp::Media => MEDIA_APP,
             ToolApp::Mac => MAC_APP,
         }
     }
@@ -181,7 +175,6 @@ impl ToolApp {
             ToolApp::Added { slug, .. } => {
                 capitalize(&slug.trim_start_matches(ADDED_PREFIX).replace('-', " "))
             }
-            ToolApp::Media => "Media generation".to_owned(),
             ToolApp::Mac => mac::APP_NAME.to_owned(),
         }
     }
@@ -193,10 +186,6 @@ impl ToolApp {
 pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
     let tool = ToolSlug::new(tool);
     let tool = tool.as_ref();
-
-    if tool.parse::<MediaKind>().is_ok() {
-        return Some((ToolApp::Media, Acts::Always));
-    }
 
     if let Ok(kind) = tool.parse::<MacTool>() {
         let acts = if kind.asks() {
@@ -294,7 +283,7 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
 pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
     match lookup(tool)? {
         (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
-        (ToolApp::Added { .. } | ToolApp::Media | ToolApp::Mac, _) => None,
+        (ToolApp::Added { .. } | ToolApp::Mac, _) => None,
     }
 }
 
@@ -308,12 +297,7 @@ pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval 
 }
 
 /// What a card shows of a call: a warning when it sends, deletes or is unknown, then its arguments.
-/// Media calls always show service and model.
 fn call_fields(app: &ToolApp, tool: &str, args: &Value) -> Vec<ApprovalField> {
-    if let (ToolApp::Media, Some(kind)) = (app, tool.parse::<MediaKind>().ok()) {
-        return media::approval_fields(kind, args);
-    }
-
     if let ToolApp::Mac = app {
         return mac::approval_fields("", tool, args);
     }
@@ -348,10 +332,6 @@ fn action_tools(app: &CatalogApp) -> Vec<String> {
 
 /// "send email" for `GMAIL_SEND_EMAIL`.
 pub(crate) fn action_name(app: &ToolApp, tool: &str) -> String {
-    if let (ToolApp::Media, Some(kind)) = (app, tool.parse::<MediaKind>().ok()) {
-        return kind.action().to_owned();
-    }
-
     if let ToolApp::Mac = app {
         return mac::ACTION.to_owned();
     }

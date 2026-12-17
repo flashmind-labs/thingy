@@ -41,7 +41,7 @@ use crate::{
     routines::events,
     routines::wake,
     store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody, TurnRecord},
-    tools::{self, mac::Mac, media},
+    tools::{self, mac::Mac},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -450,11 +450,6 @@ impl App {
                     .map(|key| (key.expose_secret().to_owned(), desktop_linked)),
             }
         });
-        // Media made with the user's own keys spends their money, so it
-        // asks first, and a turn on untrusted text never gets it.
-        if !untrusted {
-            tools.extend(self.media_tools(user, chat).await);
-        }
         // Grants are asked for where routines are set up. A routine's own
         // run and a turn on untrusted text never ask for one.
         if !is_cron && !untrusted && registry.contains("cron_create") {
@@ -1572,30 +1567,6 @@ impl App {
             updated_at: finished.map(|saved| SystemTime::from(saved.updated_at)),
         });
         Ok(())
-    }
-
-    /// The media tools `user`'s API keys enable; none when keys are missing or unreadable.
-    pub(super) async fn media_tools(&self, user: &Arc<User>, chat: Uuid) -> Vec<Arc<dyn Tool>> {
-        let keys = match user.api_keys(&self.credential_key).await {
-            Ok(keys) => media::Keys::new(keys),
-            Err(error) => {
-                log::warn!("media: unable to read the API keys; user={user} error={error:#}");
-                return Vec::new();
-            }
-        };
-        let endpoints = match media::Endpoints::public() {
-            Ok(endpoints) => endpoints,
-            Err(error) => {
-                log::warn!("media: bad endpoint; error={error:#}");
-                return Vec::new();
-            }
-        };
-        media::tools(media::Media {
-            user: user.clone(),
-            chat,
-            keys,
-            endpoints,
-        })
     }
 
     /// The tasks `user` has scheduled other than `running`, one line each.

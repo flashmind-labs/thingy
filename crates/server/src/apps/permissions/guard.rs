@@ -287,10 +287,7 @@ pub(crate) fn approval_group<'a>(open: &'a [ToolCall], answered: &str) -> Vec<&'
     };
     let grouped = matches!(
         lookup(&call.name),
-        Some((
-            ToolApp::Catalog(_) | ToolApp::Added { .. } | ToolApp::Media,
-            _
-        ))
+        Some((ToolApp::Catalog(_) | ToolApp::Added { .. }, _))
     );
 
     if !grouped {

@@ -177,6 +177,7 @@ const SENT_TOOLS: &[&str] = &[
     tools::SEND_IMAGE,
     tools::attach_file::NAME,
     tools::file::NAME,
+    // Media tools the server no longer has, still in older chats.
     "image_gen",
     "video_gen",
     "3d_gen",

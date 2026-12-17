@@ -1,5 +1,5 @@
 //! Sends the user a file from the server's own disk or the web, kept with
-//! the chat. A picture comes back in the shape `image_gen` uses and any
+//! the chat. A picture comes back in the shape `send_image` uses and any
 //! other file in the shape `send_file` uses, so the apps draw them the same
 //! way: a picture inline, anything else as a file card.
 
@@ -243,8 +243,8 @@ fn picture_name(name: &str, mime: &str) -> String {
     format!("{stem}.{extension}")
 }
 
-/// The result the apps draw: a picture as `send_image` and `image_gen`
-/// return one, any other file as `send_file` does.
+/// The result the apps draw: a picture as `send_image` returns one, any
+/// other file as `send_file` does.
 pub(super) fn output(id: &str, attachment: &Attachment, caption: &str) -> Value {
     let file = json!({
         "id": id,

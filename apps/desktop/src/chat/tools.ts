@@ -58,10 +58,7 @@ export const TOOL_LABELS: Record<string, string> = {
   desktop: "Using the Mac",
   get_route: "Planning a route",
   send_image: "Sending pictures",
-  image_gen: "Making an image",
   attach_file: "Sending a file",
-  video_gen: "Making a video",
-  "3d_gen": "Making a 3D model",
   chat_search: "Searching this chat",
   chat_read: "Reading this chat",
   place_save: "Saving a place",
@@ -97,6 +94,10 @@ export const TOOL_LABELS: Record<string, string> = {
   jobs: "Checking background work",
   wait_job: "Waiting for background work",
   cancel_job: "Stopping background work",
+  // Media tools the server no longer has, still in older chats.
+  image_gen: "Making an image",
+  video_gen: "Making a video",
+  "3d_gen": "Making a 3D model",
 };
 // Tools whose own description says more than their name, such as "Reading
 // lease.pdf" or which action of a folded tool runs.

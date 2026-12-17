@@ -63,7 +63,6 @@ pub use app_notices::{EVENTS_CHANNEL, LoggedNotice};
 pub(crate) use apps::AppPermissionRow;
 pub use apps::{CustomMcp, McpServerRow};
 pub use blobs::{Blobs, PgBlobs};
-pub(crate) use credentials::ApiKey;
 pub use credentials::{
     AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
 };

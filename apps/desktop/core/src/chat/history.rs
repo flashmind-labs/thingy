@@ -27,13 +27,14 @@ pub const SUGGEST_REPLIES: &str = "suggest_replies";
 const SEND_FILE: &str = "send_file";
 /// Its result lists pictures, from the web or kept with the chat.
 const SEND_IMAGE: &str = "send_image";
-/// Its result lists the picture it made, the same as `send_image`'s.
+/// Its result lists the picture it made, the same as `send_image`'s. The
+/// server no longer has it; older chats do.
 const IMAGE_GEN: &str = "image_gen";
 /// Its result is a picture, listed the same as `send_image`'s, or any other
 /// file, named the same as `send_file`'s.
 const ATTACH_FILE: &str = "attach_file";
 /// Their results name the video or 3D model they made, the same as
-/// `send_file`'s.
+/// `send_file`'s. The server no longer has them; older chats do.
 const MADE_FILES: [&str; 2] = ["video_gen", "3d_gen"];
 /// Their results hold a chart, drawn under the reply.
 const SHOW_CHART: &str = "show_chart";

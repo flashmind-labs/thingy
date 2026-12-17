@@ -11,7 +11,7 @@ use crate::{
         credentials::{CredentialKey, Owner},
         user::UserKey,
     },
-    protocol::{AgentAccount, ApiProvider, CredentialKind},
+    protocol::{AgentAccount, CredentialKind},
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -200,55 +200,6 @@ impl Store {
         tx.commit().await?;
         Ok(done.rows_affected() > 0)
     }
-}
-
-impl Store {
-    /// The user's API keys by provider, opened; unopenable or unknown ones are logged and skipped.
-    pub(crate) async fn api_keys(
-        &self,
-        user: &UserKey,
-        key: &CredentialKey,
-    ) -> Result<Vec<ApiKey>> {
-        let rows = sqlx::query(
-            "SELECT id, kind, provider, host_url, secret FROM credentials
-             WHERE user_id=$1 AND kind=$2 ORDER BY provider",
-        )
-        .bind(user.as_ref())
-        .bind(API_KEY)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut out = Vec::new();
-
-        for row in &rows {
-            let id: String = row.try_get("id")?;
-            let sealed: Vec<u8> = row.try_get("secret")?;
-            let opened = slot_from(row).and_then(|slot| {
-                let Slot::ApiKey(provider) = slot else {
-                    bail!("not an API key");
-                };
-                let owner = Owner {
-                    user: user.as_ref(),
-                    slot: &slot,
-                    id: &id,
-                };
-                let secret = key.open(&owner, &sealed)?;
-                Ok(ApiKey { provider, secret })
-            });
-
-            match opened {
-                Ok(opened) => out.push(opened),
-                Err(e) => log::warn!("credential {id} skipped: {e:#}"),
-            }
-        }
-
-        Ok(out)
-    }
-}
-
-/// One of the user's API keys, opened.
-pub(crate) struct ApiKey {
-    pub(crate) provider: ApiProvider,
-    pub(crate) secret: SecretString,
 }
 
 /// Reseals `source`'s credentials for `target` before a merge, since the seal names its user; unopenable ones stay as they are.

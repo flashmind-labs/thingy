@@ -41,20 +41,6 @@ macro_rules! forward_llm {
                 self.inner.list_voices(model).await
             }
 
-            fn generate_image(
-                &self,
-                request: flashmind::types::ImageGenRequest,
-            ) -> flashmind::types::CompletionStream {
-                self.inner.generate_image(request)
-            }
-
-            fn generate_video(
-                &self,
-                request: flashmind::types::VideoGenRequest,
-            ) -> flashmind::types::CompletionStream {
-                self.inner.generate_video(request)
-            }
-
             fn update_routing(&self, routing: &std::collections::HashMap<String, String>) {
                 self.inner.update_routing(routing)
             }
