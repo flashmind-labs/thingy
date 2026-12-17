@@ -304,3 +304,62 @@ async fn idle_sessions_are_summarized_on_the_model_their_chat_ran_on() {
     used.sort();
     assert_eq!(used, ["openai:default", "openai:other"]);
 }
+
+#[tokio::test]
+async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = long_chat();
+    let session = save_chat(&store, "unread", &chat, 150_000).await;
+    let model: Model = "openai:test".parse().unwrap();
+    // The keeper has read only up to the first turn: the next ones would be summarized unread.
+    let first_reply = chat.entries()[2].timestamp;
+    store
+        .advance_memory_watermark(&session, first_reply)
+        .await
+        .unwrap();
+
+    assert!(
+        !compact(&store, &SummaryStub::default(), &model, &session, 102_400)
+            .await
+            .unwrap()
+    );
+    let kept = store.session_context(&session).await.unwrap().unwrap();
+    assert!(
+        !kept
+            .conversation
+            .entries()
+            .iter()
+            .any(|entry| entry.is_summary())
+    );
+
+    // Once it has read everything, compaction goes ahead.
+    let last = chat.entries().last().unwrap().timestamp;
+    store
+        .advance_memory_watermark(&session, last + chrono::Duration::milliseconds(1))
+        .await
+        .unwrap();
+    assert!(
+        compact(&store, &SummaryStub::default(), &model, &session, 102_400)
+            .await
+            .unwrap()
+    );
+}
+
+#[test]
+fn unread_turns_inside_the_kept_window_do_not_hold_compaction_back() {
+    let chat = long_chat();
+    let last_user = chat.entries()[chat.entries().len() - 2].timestamp;
+
+    assert!(!unread_outside_recent(&chat, None, KEEP_RECENT_TOKENS));
+    assert!(!unread_outside_recent(
+        &chat,
+        Some(last_user),
+        KEEP_RECENT_TOKENS
+    ));
+    assert!(unread_outside_recent(
+        &chat,
+        Some(chat.entries()[1].timestamp),
+        KEEP_RECENT_TOKENS
+    ));
+}

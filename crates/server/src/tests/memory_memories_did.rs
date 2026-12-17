@@ -1,6 +1,5 @@
 use super::*;
 use chrono::TimeZone;
-use flashmind::core::ConversationEntry;
 use serde_json::json;
 
 fn madrid() -> Tz {
@@ -16,7 +15,6 @@ fn done<'a>(name: &'a str, args: &'a Value, output: &'a str) -> DoneCall<'a> {
         name,
         args,
         description: None,
-        action: None,
         output,
         success: true,
         at: at(5),
@@ -151,86 +149,6 @@ fn secrets_are_redacted() {
     assert_eq!(
         redact("Exit code 0. Moved 22 emails."),
         "Exit code 0. Moved 22 emails."
-    );
-}
-
-#[test]
-fn calls_since_pairs_each_result_with_its_call_and_its_outcome() {
-    let mut conversation = Conversation::new();
-    let call = |id: &str, name: &str| ToolCall {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        arguments: json!({"command": "uptime"}),
-    };
-    let before = Utc::now() - chrono::Duration::hours(1);
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![
-            call("a", tools::server_shell::NAME),
-            call("b", tools::server_shell::NAME),
-        ],
-        None,
-    ));
-    conversation.add(ConversationEntry::tool(
-        "a",
-        "Exit code 0.\nstdout:\nup 3 days",
-    ));
-    conversation.add(ConversationEntry::tool("b", "The command could not start."));
-    let descriptions = HashMap::from([("a".to_owned(), "Running uptime".to_owned())]);
-    let failed = HashSet::from(["b".to_owned()]);
-    let calls = calls_since(&conversation, before, &descriptions, &failed);
-
-    assert_eq!(calls.len(), 2);
-    assert!(calls[0].success);
-    assert_eq!(calls[0].description, Some("Running uptime"));
-    assert!(!calls[1].success);
-    assert!(
-        calls_since(
-            &conversation,
-            Utc::now() + chrono::Duration::hours(1),
-            &descriptions,
-            &failed
-        )
-        .is_empty()
-    );
-}
-
-#[test]
-fn an_app_action_names_the_records_an_earlier_read_found() {
-    let mut conversation = Conversation::new();
-    let before = Utc::now() - chrono::Duration::hours(1);
-    let read = ToolCall {
-        id: "read".to_owned(),
-        name: "GMAIL_FETCH_EMAILS".to_owned(),
-        arguments: json!({"query": "from:ana"}),
-    };
-    let trash = ToolCall {
-        id: "trash".to_owned(),
-        name: "GMAIL_MOVE_TO_TRASH".to_owned(),
-        arguments: json!({"message_id": "m1"}),
-    };
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![read],
-        None,
-    ));
-    conversation.add(ConversationEntry::tool(
-        "read",
-        r#"{"successful":true,"data":{"messages":[{"messageId":"m1","subject":"Quarterly numbers","sender":"ana@example.com"}]}}"#,
-    ));
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![trash],
-        None,
-    ));
-    conversation.add(ConversationEntry::tool("trash", r#"{"successful":true}"#));
-    let descriptions = HashMap::new();
-    let calls = calls_since(&conversation, before, &descriptions, &HashSet::new());
-    let log = log(&calls, madrid());
-
-    assert!(
-        log.iter().any(|line| line.contains("Quarterly numbers")),
-        "{log:?}"
     );
 }
 

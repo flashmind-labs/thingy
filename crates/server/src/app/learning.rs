@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::{
+    AsyncMutex,
     account::user::User,
     agent::decision::Criteria,
     agent::followups,
@@ -9,15 +10,20 @@ use crate::{
     agent::subagents::{Ended, Pool, Spec, Watch},
     memory::memories::{self, Exchange, Hit, Turn, keeper},
     protocol::RunEvent,
+    store::SessionRef,
     tools,
 };
 use chrono::{DateTime, Utc};
-use flashmind::{core::CancellationToken, types::AgentEvent};
 use flashmind::{
-    core::{Conversation, ConversationEntry, EntryKind},
-    types::ToolCall,
+    core::{CancellationToken, Conversation, ConversationEntry, EntryKind},
+    types::{AgentEvent, ToolCall},
 };
-use std::{collections::HashSet, fmt, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::Arc,
+    time::Instant,
+};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -127,13 +133,37 @@ impl App {
     }
 }
 
+/// One capture: the chat the memory keeper reads and where it came from.
+pub(crate) struct Capture {
+    pub(crate) chat: Uuid,
+    /// The chat's conversation with the turn's entries, tool results in full.
+    pub(crate) conversation: Conversation,
+    /// Where the turn started, the capture's start for a chat never captured before.
+    pub(crate) started: DateTime<Utc>,
+    /// The turn's tool descriptions by call id.
+    pub(crate) descriptions: HashMap<String, String>,
+    /// A live voice talk that is not in the conversation, as lines.
+    pub(crate) live: Vec<String>,
+}
+
+/// What one keeper run used and changed, for the log.
+#[derive(Debug, Default)]
+struct Tally {
+    prompt: u64,
+    completion: u64,
+    remembered: usize,
+    forgotten: usize,
+}
+
 impl App {
-    /// Starts the memory keeper on a finished turn, off the turn's path; it logs what it did and used.
-    pub(super) fn keep_memories(self: &Arc<Self>, user: &Arc<User>, exchange: Exchange) {
+    /// Starts the memory keeper on a chat off the turn's path: it reads what happened since the
+    /// chat's watermark and moves the watermark once it is done. Captures of one chat run in order.
+    pub(crate) fn capture_memories(self: &Arc<Self>, user: &Arc<User>, capture: Capture) {
         let app = self.clone();
         let user = user.clone();
         tokio::spawn(async move {
-            let started = Instant::now();
+            let lock = app.capture_lock(capture.chat);
+            let _in_order = lock.lock().await;
             // Waits for a free slot rather than drop the turn.
             let Ok(_held) = app
                 .subagents
@@ -142,63 +172,139 @@ impl App {
             else {
                 return;
             };
-            let known = user
-                .related_memories(&exchange)
-                .await
-                .unwrap_or_else(|error| {
-                    log::warn!(
-                        "memory keeper: unable to find related memories: {error}; user={user}"
-                    );
-                    Vec::new()
-                });
-            let (tools, changes) =
-                keeper::tools(&user, exchange.zone, &exchange.session_id, &known);
-            let (events, mut received) = mpsc::unbounded_channel();
-            let usage = tokio::spawn(async move {
-                let (mut prompt, mut completion) = (0u64, 0u64);
 
-                while let Some(event) = received.recv().await {
-                    if let AgentEvent::Usage(usage) = event {
-                        prompt += u64::from(usage.prompt_tokens);
-                        completion += u64::from(usage.completion_tokens);
-                    }
-                }
-
-                (prompt, completion)
-            });
-            let model = app.memory_model.clone();
-            let name = model.model.to_string();
-            let spec: Spec<()> = Spec {
-                kind: &keeper::KIND,
-                routing: app.models.routing(&model.model).cloned(),
-                model,
-                tools,
-                decisions: Vec::new(),
-                task: keeper::task(&exchange, &known),
-                context: None,
-                watch: Some(Watch {
-                    cancel: CancellationToken::new(),
-                    events: Some(events),
-                }),
-                // Its two tools only write the user's own memories.
-                gate: None,
-            };
-            let ended = app.subagents.run_or_reply(user.id(), spec).await;
-            let (prompt, completion) = usage.await.unwrap_or_default();
-            let changes = changes();
-            let outcome = match ended {
-                Ok(Ended::Replied(_) | Ended::Decided(())) => "done".to_owned(),
-                Err(failure) => failure.to_string(),
-            };
-            log::info!(
-                "memory keeper {outcome} in {:.1}s: stored {}, replaced {}, forgot {}; \
-                 {prompt} prompt and {completion} completion tokens on {name}; user={user}",
-                started.elapsed().as_secs_f32(),
-                changes.stored,
-                changes.replaced,
-                changes.forgotten,
-            );
+            if let Err(error) = app.capture(&user, capture).await {
+                log::warn!("memory keeper failed: {error:#}; user={user}");
+            }
         });
+    }
+
+    /// Moves a chat's watermark to `to` without storing anything, for a turn that must not
+    /// teach memory, such as one on untrusted text.
+    pub(crate) fn skip_capture(self: &Arc<Self>, user: &Arc<User>, chat: Uuid, to: DateTime<Utc>) {
+        let app = self.clone();
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: chat,
+        };
+        tokio::spawn(async move {
+            let lock = app.capture_lock(chat);
+            let _in_order = lock.lock().await;
+
+            if let Err(error) = app.store.advance_memory_watermark(&session, to).await {
+                log::warn!("unable to move the memory watermark: {error:#}");
+            }
+        });
+    }
+
+    fn capture_lock(&self, chat: Uuid) -> Arc<AsyncMutex<()>> {
+        let mut locks = crate::lock(&self.captures);
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks.entry(chat).or_default().clone()
+    }
+
+    async fn capture(&self, user: &Arc<User>, capture: Capture) -> anyhow::Result<()> {
+        let started = Instant::now();
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: capture.chat,
+        };
+        let since = self
+            .store
+            .memory_watermark(&session)
+            .await?
+            .unwrap_or(capture.started);
+        let zone = user.zone().await;
+        let view = Arc::new(keeper::ChatView::new(&keeper::Source {
+            conversation: &capture.conversation,
+            since,
+            descriptions: &capture.descriptions,
+            live: &capture.live,
+            live_at: capture.started,
+            zone,
+        }));
+
+        if view.is_empty() {
+            return Ok(());
+        }
+
+        let known = user
+            .memories_related_to(&view.query())
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("memory keeper: unable to find related memories: {error}; user={user}");
+                Vec::new()
+            });
+        let (events, mut received) = mpsc::unbounded_channel();
+        let tally = tokio::spawn(async move {
+            let mut tally = Tally::default();
+
+            while let Some(event) = received.recv().await {
+                match event {
+                    AgentEvent::Usage(usage) => {
+                        tally.prompt += u64::from(usage.prompt_tokens);
+                        tally.completion += u64::from(usage.completion_tokens);
+                    }
+                    AgentEvent::ToolResult {
+                        name,
+                        success: true,
+                        ..
+                    } if name == keeper::REMEMBER => tally.remembered += 1,
+                    AgentEvent::ToolResult {
+                        name,
+                        success: true,
+                        ..
+                    } if name == keeper::FORGET => tally.forgotten += 1,
+                    _ => {}
+                }
+            }
+
+            tally
+        });
+        let model = self.memory_model.clone();
+        let name = model.model.to_string();
+        let spec: Spec<()> = Spec {
+            kind: &keeper::KIND,
+            routing: self.models.routing(&model.model).cloned(),
+            model,
+            tools: keeper::tools(user, &capture.chat.to_string(), view.clone()),
+            decisions: Vec::new(),
+            task: keeper::task(zone, Utc::now(), &known),
+            context: None,
+            watch: Some(Watch {
+                cancel: CancellationToken::new(),
+                events: Some(events),
+            }),
+            // It reads one chat and writes only the user's own memories.
+            gate: None,
+        };
+        let ended = self.subagents.run_or_reply(user.id(), spec).await;
+        let tally = tally.await.unwrap_or_default();
+        let outcome = match &ended {
+            Ok(Ended::Replied(_) | Ended::Decided(())) => "done".to_owned(),
+            Err(failure) => failure.to_string(),
+        };
+
+        // Only a finished run moves the watermark; otherwise the next one reads these steps too.
+        if ended.is_ok()
+            && let Some(last) = view.last()
+        {
+            self.store
+                .advance_memory_watermark(&session, keeper::mark_after(last))
+                .await?;
+        }
+
+        log::info!(
+            "memory keeper {outcome} in {:.1}s: read {} step(s), remembered {}, forgot {}; \
+             {} prompt and {} completion tokens on {name}; user={user}",
+            started.elapsed().as_secs_f32(),
+            view.steps(),
+            tally.remembered,
+            tally.forgotten,
+            tally.prompt,
+            tally.completion,
+        );
+        Ok(())
     }
 }
 
@@ -341,7 +447,6 @@ pub(super) fn earlier_turns(conversation: &Conversation, turn_started: DateTime<
                 message: entry.content().to_owned(),
                 reply: String::new(),
                 actions: Vec::new(),
-                did: Vec::new(),
             });
         } else if entry.is_assistant()
             && !entry.content().is_empty()

@@ -8,6 +8,7 @@ use crate::{
     store::{SessionRef, Store},
 };
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Conversation, EntryKind},
     types::{LlmProvider, Model},
@@ -134,6 +135,18 @@ async fn compact(
         return Ok(false);
     }
 
+    // The memory keeper reads turns in full, so none it has not read yet is trimmed or
+    // summarized; a later sweep compacts once it has.
+    let watermark = store.memory_watermark(session).await?;
+
+    if unread_outside_recent(&before.conversation, watermark, KEEP_RECENT_TOKENS) {
+        log::info!(
+            "compaction: waiting for the memory keeper; session={}",
+            session.id
+        );
+        return Ok(false);
+    }
+
     let mut context = before.conversation.clone();
     // Recalled facts are not part of a summary; they can be found again.
     crate::app::memory_context::discard_saved(&mut context);
@@ -186,6 +199,31 @@ fn trim_tool_output(conversation: &mut Conversation, keep_recent_tokens: u32) ->
     }
 
     dropped
+}
+
+/// Whether an entry the memory keeper has not read, from `watermark` on, is older than the last
+/// `keep_recent_tokens`, where compaction would trim or summarize it. A chat never captured has
+/// no watermark and nothing to wait for.
+fn unread_outside_recent(
+    conversation: &Conversation,
+    watermark: Option<DateTime<Utc>>,
+    keep_recent_tokens: u32,
+) -> bool {
+    let Some(watermark) = watermark else {
+        return false;
+    };
+    let keep_chars = keep_recent_tokens as usize * CHARS_PER_TOKEN;
+    let mut seen = 0;
+
+    for entry in conversation.entries().iter().rev() {
+        if seen >= keep_chars && entry.timestamp >= watermark && !entry.is_system() {
+            return true;
+        }
+
+        seen += entry.content().len();
+    }
+
+    false
 }
 
 fn estimated_tokens(conversation: &Conversation) -> u32 {

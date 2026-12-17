@@ -58,6 +58,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 /// How long a stop waits for its run to save.
 const STOPPING_WAIT: Duration = Duration::from_secs(10);
@@ -117,6 +118,8 @@ pub struct App {
     pub credential_key: CredentialKey,
     /// The model the memory keeper runs on after each turn.
     memory_model: RoleModel,
+    /// One lock per chat, so its memory captures run in order.
+    captures: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
 }
 
 /// Optional server-credentialed tools and single-user settings, as `App::new` takes them.
@@ -262,6 +265,7 @@ impl App {
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
             memory_model,
+            captures: Mutex::default(),
         })
     }
 

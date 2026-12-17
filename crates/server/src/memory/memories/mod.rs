@@ -192,8 +192,6 @@ pub struct Turn {
     pub reply: String,
     /// What Thingy did in the user's apps during the turn, such as sending an email.
     pub actions: Vec<String>,
-    /// Every step of the turn with its outcome, from `did::log`, for the memory keeper.
-    pub did: Vec<String>,
 }
 
 /// The turn as Jev reads it, each side clipped to `MAX_TURN_CHARS`.
@@ -224,7 +222,7 @@ fn write_actions(out: &mut impl fmt::Write, actions: &[String]) -> fmt::Result {
     Ok(())
 }
 
-/// What the memory keeper reads after a turn.
+/// A finished turn, as Jev scores it and follow-ups read it.
 pub struct Exchange {
     /// The chat it happened in, kept as the origin of what it teaches.
     pub session_id: String,

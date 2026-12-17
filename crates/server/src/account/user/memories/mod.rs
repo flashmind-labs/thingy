@@ -246,7 +246,13 @@ impl User {
             exchange.latest.message,
             clip(&exchange.latest.reply, 300)
         );
-        self.search_memories(&query, None, None, 15).await
+        self.memories_related_to(&query).await
+    }
+
+    /// The memories closest to `text`, such as the new part of a chat.
+    pub async fn memories_related_to(&self, text: &str) -> Result<Vec<Hit>> {
+        self.search_memories(&clip(text, 2000), None, None, 15)
+            .await
     }
 
     /// Updates memory from an email or a Slack conversation and returns the changes; failures are logged.

@@ -1,10 +1,77 @@
 use super::*;
-use crate::{memory::memories::Turn, store::TestDb};
+use crate::store::TestDb;
 use chrono::{TimeZone, Utc};
-use flashmind::core::CancellationToken;
+use flashmind::core::{CancellationToken, ConversationEntry};
 
 fn madrid() -> Tz {
     "Europe/Madrid".parse().expect("a zone")
+}
+
+fn keeper_tools(user: &Arc<User>) -> Vec<Arc<dyn Tool>> {
+    let view = ChatView::new(&source(&Conversation::new(), at(0), &[]));
+    tools(user, "chat", Arc::new(view))
+}
+
+fn named<'a>(tools: &'a [Arc<dyn Tool>], name: &str) -> &'a dyn Tool {
+    tools
+        .iter()
+        .find(|tool| tool.name() == name)
+        .map(AsRef::as_ref)
+        .expect("the tool is offered")
+}
+
+fn at(minute: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 15, 13, 0, 0).unwrap() + chrono::Duration::minutes(minute)
+}
+
+fn source<'a>(
+    conversation: &'a Conversation,
+    since: DateTime<Utc>,
+    live: &'a [String],
+) -> Source<'a> {
+    static NO_DESCRIPTIONS: std::sync::LazyLock<HashMap<String, String>> =
+        std::sync::LazyLock::new(HashMap::new);
+    Source {
+        conversation,
+        since,
+        descriptions: &NO_DESCRIPTIONS,
+        live,
+        live_at: at(30),
+        zone: madrid(),
+    }
+}
+
+/// `entry` written at minute `minute` of the test hour.
+fn at_minute(mut entry: ConversationEntry, minute: i64) -> ConversationEntry {
+    entry.timestamp = at(minute);
+    entry
+}
+
+/// A chat with an earlier turn at minute 0 and a new one from minute 10: the user asks,
+/// Thingy sends an email whose result is long, and answers.
+fn chat(result: &str) -> Conversation {
+    let mut conversation = Conversation::with_system("You are Thingy.");
+    conversation.add(at_minute(ConversationEntry::user("My sister is Ana."), 0));
+    conversation.add(at_minute(ConversationEntry::assistant("Noted."), 1));
+    conversation.add(at_minute(
+        ConversationEntry::user("Email her that I will be late"),
+        10,
+    ));
+    conversation.add(at_minute(
+        ConversationEntry::assistant_with_tool_calls(
+            "",
+            vec![ToolCall {
+                id: "send".to_owned(),
+                name: "GMAIL_SEND_EMAIL".to_owned(),
+                arguments: json!({"to": "ana@example.com", "subject": "Running late"}),
+            }],
+            None,
+        ),
+        11,
+    ));
+    conversation.add(at_minute(ConversationEntry::tool("send", result), 11));
+    conversation.add(at_minute(ConversationEntry::assistant("Sent."), 12));
+    conversation
 }
 
 async fn call(tool: &dyn Tool, args: Value) -> ToolResult {
@@ -12,37 +79,6 @@ async fn call(tool: &dyn Tool, args: Value) -> ToolResult {
     tool.execute(ToolContext::new("call", args, None, &cancel))
         .await
         .expect("the store answers")
-}
-
-#[test]
-fn the_task_gives_local_times_and_the_zone() {
-    let exchange = Exchange {
-        session_id: "chat".to_owned(),
-        started: Utc.with_ymd_and_hms(2026, 12, 15, 13, 5, 0).unwrap(),
-        ended: Utc.with_ymd_and_hms(2026, 12, 15, 13, 7, 0).unwrap(),
-        zone: madrid(),
-        earlier: Vec::new(),
-        latest: Turn {
-            message: "Email Ana that I will be late".to_owned(),
-            reply: "Sent.".to_owned(),
-            actions: vec!["Sent an email to Ana: Running late".to_owned()],
-            did: Vec::new(),
-        },
-    };
-    let task = task(&exchange, &[]);
-    assert!(
-        task.contains("Turn started: Tuesday 2026-12-15 14:05"),
-        "{task}"
-    );
-    assert!(
-        task.contains("Turn ended: Tuesday 2026-12-15 14:07"),
-        "{task}"
-    );
-    assert!(task.contains("User's time zone: Europe/Madrid"), "{task}");
-    assert!(
-        task.contains("Thingy did:\n- Sent an email to Ana"),
-        "{task}"
-    );
 }
 
 #[test]
@@ -70,8 +106,8 @@ fn at_reads_the_local_hour() {
 async fn remembers_replaces_and_forgets_keeping_history() {
     let db = TestDb::new().await.expect("test database");
     let user = User::for_test(db.store().await.expect("store"), "alice");
-    let (tools, changes) = tools(&user, madrid(), "chat", &[]);
-    let (remember, forget) = (tools[0].as_ref(), tools[1].as_ref());
+    let tools = keeper_tools(&user);
+    let (remember, forget) = (named(&tools, REMEMBER), named(&tools, FORGET));
 
     let stored = call(
         remember,
@@ -150,21 +186,14 @@ async fn remembers_replaces_and_forgets_keeping_history() {
             .any(|old| old.forgotten.as_deref() == Some("Ana moved back")
                 && old.row.content == "Ana, the user's sister, moved to Lisbon.")
     );
-    assert_eq!(
-        changes(),
-        Changes {
-            stored: 1,
-            replaced: 1,
-            forgotten: 1
-        }
-    );
 }
 
 #[tokio::test]
 async fn records_stay_after_their_days_and_are_found_by_time() {
     let db = TestDb::new().await.expect("test database");
     let user = User::for_test(db.store().await.expect("store"), "alice");
-    let (tools, _) = tools(&user, madrid(), "chat", &[]);
+    let tools = keeper_tools(&user);
+    let remember = named(&tools, REMEMBER);
 
     for (text, at, kind) in [
         (
@@ -179,17 +208,13 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
             "preference",
         ),
     ] {
-        let stored = call(
-            tools[0].as_ref(),
-            json!({"text": text, "at": at, "kind": kind}),
-        )
-        .await;
+        let stored = call(remember, json!({"text": text, "at": at, "kind": kind})).await;
         assert!(stored.is_success(), "{}", stored.output());
     }
 
     // Done again on another day, it is a second record rather than an update.
     let again = call(
-        tools[0].as_ref(),
+        remember,
         json!({"text": "Thingy emailed Ana about the late arrival.", "at": "2026-12-16 09", "kind": "action"}),
     )
     .await;
@@ -229,24 +254,98 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
 }
 
 #[test]
-fn the_task_reads_every_step_when_the_turn_has_them() {
-    let exchange = Exchange {
-        session_id: "chat".to_owned(),
-        started: Utc.with_ymd_and_hms(2026, 12, 15, 13, 5, 0).unwrap(),
-        ended: Utc.with_ymd_and_hms(2026, 12, 15, 13, 7, 0).unwrap(),
-        zone: madrid(),
-        earlier: Vec::new(),
-        latest: Turn {
-            message: "Archive Ana's emails".to_owned(),
-            reply: "Done.".to_owned(),
-            actions: vec!["Gmail: add label".to_owned()],
-            did: vec!["14:06 22 times, all done: Gmail: add label to email".to_owned()],
-        },
-    };
-    let task = task(&exchange, &[]);
+fn the_new_part_reads_as_a_chat_between_the_user_and_thingy_with_local_times() {
+    let conversation = chat(r#"{"successful":true}"#);
+    let view = ChatView::new(&source(&conversation, at(10), &[]));
+    let page = view.read_new(1);
+
     assert!(
-        task.contains("Thingy did:\n- 14:06 22 times, all done: Gmail"),
-        "{task}"
+        page.contains("[s1] 2026-12-15 14:10 User: Email her that I will be late"),
+        "{page}"
     );
-    assert!(!task.contains("- Gmail: add label\n"), "{task}");
+    assert!(
+        page.contains("[s2] 2026-12-15 14:11 Thingy did: GMAIL_SEND_EMAIL with {"),
+        "{page}"
+    );
+    assert!(page.contains("ana@example.com"), "{page}");
+    assert!(
+        page.contains("[s3] 2026-12-15 14:12 Thingy: Sent."),
+        "{page}"
+    );
+    assert!(page.ends_with("[end of the chat]"), "{page}");
+    // The turn before the watermark is only context.
+    assert!(!page.contains("My sister"), "{page}");
+    let earlier = view.read_earlier(3);
+    assert!(earlier.contains("already remembered"), "{earlier}");
+    assert!(
+        earlier.contains("User: My sister is Ana.\nThingy: Noted."),
+        "{earlier}"
+    );
+    assert_eq!(view.last(), Some(at(12)));
+}
+
+#[test]
+fn a_long_result_is_cut_in_the_page_and_read_whole_by_its_step() {
+    let result = "lorem ipsum ".repeat(MAX_STEP_CHARS / 5);
+    let conversation = chat(&result);
+    let view = ChatView::new(&source(&conversation, at(10), &[]));
+    let page = view.read_new(1);
+
+    assert!(page.contains("read_step s2 shows them"), "cut note missing");
+    assert!(!page.contains(&result), "the page holds the whole result");
+    let whole = view.read_step("s2", 0).unwrap();
+    assert!(whole.contains(&result));
+    assert!(view.read_step("s9", 0).is_err());
+}
+
+#[test]
+fn a_long_chat_comes_in_pages() {
+    let mut conversation = Conversation::new();
+
+    for minute in 0..30 {
+        conversation.add(at_minute(
+            ConversationEntry::user("dolor sit ".repeat(MAX_STEP_CHARS / 10 - 10)),
+            minute,
+        ));
+    }
+
+    let view = ChatView::new(&source(&conversation, at(0), &[]));
+    let first = view.read_new(1);
+    let more = first.rsplit("from ").next().unwrap().trim_end_matches(']');
+    let next: usize = more.parse().expect("a step number");
+    assert!(next > 1 && next < 30, "{more}");
+    let second = view.read_new(next);
+    assert!(second.contains(&format!("[s{next}] ")));
+}
+
+#[test]
+fn secrets_are_blanked_out_and_live_talk_is_read_too() {
+    let conversation = chat(r#"{"successful":true,"password":"hunter2abc"}"#);
+    let live = vec!["The user said: call Ana tomorrow".to_owned()];
+    let view = ChatView::new(&source(&conversation, at(10), &live));
+    let page = view.read_new(1);
+
+    assert!(!page.contains("hunter2abc"), "{page}");
+    assert!(
+        page.contains("[s4] 2026-12-15 14:30 Live voice talk: The user said: call Ana tomorrow"),
+        "{page}"
+    );
+    // A talk alone moves no watermark past the chat's entries.
+    assert_eq!(view.last(), Some(at(12)));
+}
+
+#[test]
+fn nothing_new_after_the_watermark_is_nothing_to_read() {
+    let conversation = chat("{}");
+    let view = ChatView::new(&source(&conversation, mark_after(at(12)), &[]));
+    assert!(view.is_empty());
+    assert!(mark_after(at(12)) > at(12));
+}
+
+#[test]
+fn the_first_message_is_short_and_points_at_read_new() {
+    let text = task(madrid(), at(13), &[]);
+    assert!(text.contains("Now: Tuesday 2026-12-15 14:13"), "{text}");
+    assert!(text.contains("User's time zone: Europe/Madrid"), "{text}");
+    assert!(text.contains("read_new"), "{text}");
 }

@@ -7,7 +7,7 @@ use super::{
     super::{
         App, Message, TurnKind,
         desktop::{self, MacSession},
-        learning::{drop_follow_ups, earlier_turns},
+        learning::{Capture, drop_follow_ups},
     },
     STOPPED, languages_line,
 };
@@ -16,7 +16,6 @@ use crate::{
     agent::live::LiveRun,
     agent::planner::{self, Ask, Brain, End, Show, Started, Step},
     agent::steps::{self, TurnsByTime},
-    memory::memories::{Exchange, Turn, did},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
     store::{FinishedTurn, PicturesOf, RunStatus, TurnRecord},
 };
@@ -118,7 +117,6 @@ impl App {
             closed_before: closed_a_tab(&conversation),
             apps: &apps,
         };
-        let zone = user.zone().await;
         let turn_started = Utc::now();
         let outcome = planner::plan(
             &brain,
@@ -192,26 +190,16 @@ impl App {
             None if outcome.said.trim().is_empty() => "Done.".to_owned(),
             None => outcome.said.trim().to_owned(),
         };
-        let reply_said = reply.clone();
         conversation.add(ConversationEntry::assistant(reply));
 
         let descriptions = live.tool_descriptions();
         // The memory keeper reads the steps and the closing line like a full turn's.
-        let exchange = (status == RunStatus::Completed).then(|| {
-            let calls = did::calls_since(&conversation, turn_started, &descriptions, &failed);
-            Exchange {
-                session_id: run.session_id.clone(),
-                started: turn_started,
-                ended: Utc::now(),
-                zone,
-                earlier: earlier_turns(&conversation, turn_started),
-                latest: Turn {
-                    message: message.message.clone(),
-                    reply: reply_said.clone(),
-                    actions: Vec::new(),
-                    did: did::log(&calls, zone),
-                },
-            }
+        let capture = (status == RunStatus::Completed).then(|| Capture {
+            chat,
+            conversation: conversation.clone(),
+            started: turn_started,
+            descriptions: descriptions.clone(),
+            live: Vec::new(),
         });
         let calls = steps::CallNotes {
             failed,
@@ -244,8 +232,8 @@ impl App {
         };
         let finished = user.finish(run, Some(turn), status).await?;
 
-        if let Some(exchange) = exchange {
-            self.keep_memories(user, exchange);
+        if let Some(capture) = capture {
+            self.capture_memories(user, capture);
         }
 
         if let Some(opened) = finished.and_then(|saved| saved.opened) {

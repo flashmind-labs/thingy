@@ -335,3 +335,46 @@ async fn delete_turn_finds_the_turn_by_its_time() {
     );
     assert!(store.chat_messages(s1).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn the_memory_watermark_only_moves_forward_and_only_for_members() {
+    use crate::store::{TestDb, test_chat, test_turn};
+    use chrono::TimeZone;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = test_chat("watermark");
+    test_turn(&store, &UserKey::for_test("alice"), chat, "hi", 1000)
+        .await
+        .unwrap();
+    let alice = SessionRef {
+        user: "alice".into(),
+        id: chat,
+    };
+    let at = |hour| Utc.with_ymd_and_hms(2026, 12, 15, hour, 0, 0).unwrap();
+
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), None);
+    store
+        .advance_memory_watermark(&alice, at(14))
+        .await
+        .unwrap();
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(14)));
+    store
+        .advance_memory_watermark(&alice, at(13))
+        .await
+        .unwrap();
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(14)));
+    store
+        .advance_memory_watermark(&alice, at(15))
+        .await
+        .unwrap();
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(15)));
+
+    let bob = SessionRef {
+        user: "bob".into(),
+        id: chat,
+    };
+    store.advance_memory_watermark(&bob, at(18)).await.unwrap();
+    assert_eq!(store.memory_watermark(&bob).await.unwrap(), None);
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(15)));
+}

@@ -3,15 +3,12 @@
 //! calls run on the user's Mac through the planner's lines, without asking,
 //! and a longer job goes to the full assistant in the chat.
 
-use super::{App, DeviceKind, Draws, Message, desktop::MacSession};
+use super::{App, DeviceKind, Draws, Message, desktop::MacSession, learning::Capture};
 use crate::{
     account::user::User,
     agent::planner::{Driver, End, Hands, Show, Shown, Started, Step},
     app::desktop::MacError,
-    memory::memories::{
-        Exchange, Turn,
-        did::{self, DoneCall},
-    },
+    memory::memories::did::{self, DoneCall},
     protocol::{
         LiveEngine, LiveEngineInfo, LiveTalkEvent, RunEvent,
         desktop::{Reply, Request},
@@ -22,6 +19,7 @@ use crate::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
+use flashmind::core::Conversation;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -219,21 +217,33 @@ impl Talk<'_> {
             return;
         }
 
-        let ended = Utc::now();
-        let exchange = Exchange {
-            session_id: self.chat.to_string(),
-            started: exchanged.started.unwrap_or(ended),
-            ended,
-            zone: self.zone,
-            earlier: Vec::new(),
-            latest: Turn {
-                message: exchanged.heard.clone(),
-                reply: exchanged.said.trim().to_owned(),
-                actions: Vec::new(),
-                did: exchanged.did(self.zone),
-            },
-        };
-        self.app.keep_memories(self.user, exchange);
+        let app = self.app.clone();
+        let user = self.user.clone();
+        let chat = self.chat;
+        let started = exchanged.started.unwrap_or_else(Utc::now);
+        let live = exchanged.lines(self.zone);
+        // The talk is not in the chat, so the keeper reads it after the chat as saved.
+        tokio::spawn(async move {
+            let conversation = match user.context(chat).await {
+                Ok(context) => {
+                    context.map_or_else(Conversation::new, |context| context.conversation)
+                }
+                Err(error) => {
+                    log::warn!("live talk: unable to read the chat for memory: {error:#}");
+                    Conversation::new()
+                }
+            };
+            app.capture_memories(
+                &user,
+                Capture {
+                    chat,
+                    conversation,
+                    started,
+                    descriptions: HashMap::new(),
+                    live,
+                },
+            );
+        });
     }
 
     /// Runs one tool call; returns its output and how the Mac ended it.
@@ -352,8 +362,35 @@ pub(super) struct Exchanged {
 }
 
 impl Exchanged {
+    /// The talk as the memory keeper reads it: what was heard and said, and each step with its time.
+    pub(super) fn lines(&self, zone: Tz) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        if let Some(started) = self.started {
+            lines.push(format!(
+                "Started at {}.",
+                started.with_timezone(&zone).format("%H:%M")
+            ));
+        }
+
+        if !self.heard.trim().is_empty() {
+            lines.push(format!("The user said: {}", did::redact(self.heard.trim())));
+        }
+
+        if !self.said.trim().is_empty() {
+            lines.push(format!("Thingy said: {}", did::redact(self.said.trim())));
+        }
+
+        lines.extend(
+            self.did(zone)
+                .into_iter()
+                .map(|step| format!("Thingy did: {step}")),
+        );
+        lines
+    }
+
     /// The "Thingy did" log of its steps in `zone`.
-    pub(super) fn did(&self, zone: Tz) -> Vec<String> {
+    fn did(&self, zone: Tz) -> Vec<String> {
         let calls: Vec<DoneCall<'_>> = self
             .steps
             .iter()
@@ -361,7 +398,6 @@ impl Exchanged {
                 name: step.tool.into(),
                 args: &step.args,
                 description: self.descriptions.get(&step.id).map(String::as_str),
-                action: None,
                 output: &step.output,
                 success: step.success,
                 at: *at,

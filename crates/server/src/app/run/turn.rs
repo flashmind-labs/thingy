@@ -7,7 +7,7 @@ use super::{
         desktop::{self, MacSession},
         device::Parked,
         learning::{
-            ServerCall, TurnState, add_server_calls, drop_follow_ups, drop_text_since,
+            Capture, ServerCall, TurnState, add_server_calls, drop_follow_ups, drop_text_since,
             earlier_turns,
         },
         memory_context,
@@ -1089,35 +1089,45 @@ impl App {
             user.forget_starters().await;
         }
 
-        // Memory is kept by a background agent once the turn ends; a routine's turn only when the
-        // user answered it, and never a turn on untrusted text.
+        // Memory is kept by a background agent that reads the chat once the turn ends; a routine's turn only when the
+        // user answered it, and never a turn on untrusted text. A turn that did not complete is
+        // stored by the next capture of the chat.
         let mut memory_score = None;
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
-        let keeps_memory =
-            status == RunStatus::Completed && !untrusted && (!background || answer.is_some());
+        let keeps_memory = !untrusted && (!background || answer.is_some());
 
-        if status == RunStatus::Completed && (keeps_memory || !background) {
-            let descriptions = live.tool_descriptions();
-            let mut did = did::log(
-                &did::calls_since(&conversation, turn_from, &descriptions, &failed_tools),
-                zone,
-            );
-
+        // A routine waiting on the user is stored once they answer it.
+        if !keeps_memory && status != RunStatus::Waiting {
+            self.skip_capture(user, chat, Utc::now());
+        } else if status == RunStatus::Completed {
             // What live mode did on the Mac before it handed the request on.
-            if let Some(steps) = message.handed.as_deref().and_then(|note| {
-                note.lines()
-                    .find_map(|line| line.strip_prefix(super::plan::ALREADY_DID))
-            }) {
-                did.insert(
-                    0,
+            let handed = message
+                .handed
+                .as_deref()
+                .and_then(|note| {
+                    note.lines()
+                        .find_map(|line| line.strip_prefix(super::plan::ALREADY_DID))
+                })
+                .map(|steps| {
                     did::redact(&format!(
-                        "First, live mode on the Mac: {}",
+                        "Just before, live mode on the Mac: {}",
                         permissions::shorten(steps, 600)
-                    )),
-                );
-            }
+                    ))
+                });
+            self.capture_memories(
+                user,
+                Capture {
+                    chat,
+                    conversation: conversation.clone(),
+                    started: turn_from,
+                    descriptions: live.tool_descriptions(),
+                    live: handed.into_iter().collect(),
+                },
+            );
+        }
 
+        if status == RunStatus::Completed && !background {
             let exchange = Exchange {
                 session_id: run.session_id.clone(),
                 started: turn_from,
@@ -1131,7 +1141,6 @@ impl App {
                     ),
                     reply: reply.clone(),
                     actions,
-                    did,
                 },
             };
 
@@ -1194,10 +1203,6 @@ impl App {
                         }],
                     );
                 }
-            }
-
-            if keeps_memory {
-                self.keep_memories(user, exchange);
             }
         }
 

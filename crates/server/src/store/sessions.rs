@@ -548,6 +548,38 @@ impl Store {
         .transpose()
     }
 
+    /// The time of the last context entry `session`'s memories were captured from, if any.
+    pub async fn memory_watermark(&self, session: &SessionRef) -> Result<Option<DateTime<Utc>>> {
+        Ok(sqlx::query_scalar(
+            "SELECT s.memory_watermark FROM sessions s JOIN chat_members m ON m.chat_id = s.chat_id
+             WHERE s.chat_id = $1 AND m.user_id = $2",
+        )
+        .bind(session.id)
+        .bind(&session.user)
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten())
+    }
+
+    /// Moves `session`'s memory watermark to `to`, never back.
+    pub async fn advance_memory_watermark(
+        &self,
+        session: &SessionRef,
+        to: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET memory_watermark = GREATEST(memory_watermark, $3)
+             WHERE chat_id = $1
+               AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = $1 AND m.user_id = $2)",
+        )
+        .bind(session.id)
+        .bind(&session.user)
+        .bind(to)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Replaces the context with its compacted form unless changed since `before`; returns whether replaced.
     pub async fn save_compacted(
         &self,

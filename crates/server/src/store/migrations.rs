@@ -462,6 +462,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "speaking languages",
         include_str!("../../migrations/0107_speaking_languages.sql"),
     ),
+    (
+        108,
+        "memory watermark",
+        include_str!("../../migrations/0108_memory_watermark.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

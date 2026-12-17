@@ -1,25 +1,18 @@
-//! What Thingy did in a turn, as the memory keeper reads it: one short line per tool call with its
-//! outcome, repeated steps folded together, long outputs cut and secrets blanked out.
+//! What Thingy did in a live voice talk, as the memory keeper reads it: one short line per tool call
+//! with its outcome, repeated steps folded together, long outputs cut and secrets blanked out.
+//! Also the secret blanking every text the keeper reads goes through.
 
 use crate::{
-    apps::permissions::{
-        self, DENIED, SKIPPED as SKIPPED_CALL, ToolApp, describe_action, went_through,
-    },
+    apps::permissions::{self, DENIED, SKIPPED as SKIPPED_CALL, ToolApp, describe_action},
     protocol::SPAWN_AGENT,
     tools::{self, mac::MacTool},
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use flashmind::{
-    core::{Conversation, EntryKind},
-    types::ToolCall,
-};
+use flashmind::{core::Conversation, types::ToolCall};
 use regex::Regex;
 use serde_json::Value;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::LazyLock,
-};
+use std::sync::LazyLock;
 
 /// Most lines the log keeps; the rest are counted.
 const MAX_LINES: usize = 40;
@@ -48,56 +41,9 @@ pub(crate) struct DoneCall<'a> {
     pub(crate) args: &'a Value,
     /// What the call showed when it started, such as `On the Mac: click "Save"`.
     pub(crate) description: Option<&'a str>,
-    /// An app call as the actions log names it, with the records it touched from earlier reads.
-    pub(crate) action: Option<String>,
     pub(crate) output: &'a str,
     pub(crate) success: bool,
     pub(crate) at: DateTime<Utc>,
-}
-
-/// The calls made in `conversation` since `since`, each with its result, in order.
-/// `descriptions` and `failed` are by call id, from the run's events.
-pub(crate) fn calls_since<'a>(
-    conversation: &'a Conversation,
-    since: DateTime<Utc>,
-    descriptions: &'a HashMap<String, String>,
-    failed: &HashSet<String>,
-) -> Vec<DoneCall<'a>> {
-    let entries = conversation.entries();
-    let calls: HashMap<&str, &ToolCall> = entries
-        .iter()
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::Assistant {
-                tool_calls: Some(calls),
-                ..
-            } => Some(calls),
-            _ => None,
-        })
-        .flatten()
-        .map(|call| (call.id.as_str(), call))
-        .collect();
-    entries
-        .iter()
-        .filter(|entry| entry.timestamp >= since)
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::Tool {
-                call_id, output, ..
-            } => {
-                let call = calls.get(call_id.as_str())?;
-                Some(DoneCall {
-                    name: &call.name,
-                    args: &call.arguments,
-                    description: descriptions.get(call_id).map(String::as_str),
-                    action: permissions::lookup(&call.name)
-                        .map(|(app, _)| describe_action(&app, call, conversation)),
-                    output,
-                    success: !failed.contains(call_id) && went_through(output),
-                    at: entry.timestamp,
-                })
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// The "Thingy did" log of `calls`, each line led by its local time in `zone`.
@@ -172,14 +118,15 @@ fn line(call: &DoneCall<'_>) -> String {
     }
 
     if let Some((app, acts)) = permissions::lookup(call.name) {
-        let action = call.action.clone().unwrap_or_else(|| {
-            let call = ToolCall {
+        let action = describe_action(
+            &app,
+            &ToolCall {
                 id: String::new(),
                 name: call.name.to_owned(),
                 arguments: call.args.clone(),
-            };
-            describe_action(&app, &call, &Conversation::new())
-        });
+            },
+            &Conversation::new(),
+        );
         // An acting call's arguments say what it did; a read's result says what it found.
         let chars = if acts.on(call.args) && !matches!(app, ToolApp::Media) {
             0

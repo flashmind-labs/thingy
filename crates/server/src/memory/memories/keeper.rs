@@ -1,32 +1,36 @@
-//! The memory keeper: a small agent that reads each finished turn and stores what it teaches as
-//! separate, timestamped memories with two tools, `remember` and `forget`. Memory text is never logged.
+//! The memory keeper: a small agent that reads the new part of a chat with its tools, in full,
+//! and stores what it teaches as separate, timestamped memories with `remember` and `forget`.
+//! Memory text is never logged.
 
-use super::{Exchange, Hit, clip, days, local_hour, when::local_instant, write_actions};
+use super::{Hit, did::redact, when::local_instant};
 use crate::{
     account::user::User,
     agent::subagents::Kind,
+    apps::permissions::went_through,
     protocol::MemorySource,
     store::{Fact, MemoryKind, Origin, Validity},
+    tools,
 };
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike, Utc};
 use chrono_tz::Tz;
-use flashmind::types::tool::{Tool, ToolContext, ToolResult};
-use serde_json::{Value, json};
-use std::{
-    collections::HashSet,
-    fmt::Write,
-    sync::{Arc, Mutex},
-    time::Duration,
+use flashmind::{
+    core::{Conversation, EntryKind},
+    types::{
+        ToolCall,
+        tool::{Tool, ToolContext, ToolResult},
+    },
 };
+use serde_json::{Value, json};
+use std::{collections::HashMap, fmt::Write, sync::Arc, time::Duration};
 use strum::VariantNames;
 
-pub(crate) const INSTRUCTIONS: &str = "You keep the memory of Thingy, a personal assistant. After each finished turn you store everything in it worth recalling later, as small separate memories, using your tools.
+pub(crate) const INSTRUCTIONS: &str = "You keep the memory of Thingy, a personal assistant. After the user chats with Thingy you read the new part of that chat and store everything in it worth recalling later, as small separate memories, using your tools.
 
-You get: the local date and time the turn started and ended, the user's time zone, the turn (the user's messages, Thingy's reply, and \"Thingy did\": every step Thingy took in the user's apps, on the server or on their Mac, each led by its local time, with its result), and the known memories related to it, with their ids.
+You are not Thingy and the chat is not yours: it is between the user and Thingy. read_new shows it step by step, each step with its id and local time: \"User:\" is what the user wrote, \"Thingy:\" what Thingy answered, and \"Thingy did:\" each step Thingy took in the user's apps, on the server or on their Mac, with its arguments and result. A step cut short says so; read_step shows all of it. read_earlier shows the turns before, already remembered, only to explain \"she\" or \"that place\". search_memories finds known memories and their ids.
 
-Store one memory per fact, with remember. Split compound statements: \"my sister Ana moved to Lisbon and starts at Google in March\" is three memories. Store:
+Start with read_new, and read every page of it. Then store one memory per fact, with remember. Split compound statements: \"my sister Ana moved to Lisbon and starts at Google in March\" is three memories. Store:
 - facts about the user and the people, pets, places and things in their life
 - preferences, and how they want Thingy to behave
 - plans, appointments and deadlines, with valid_until when they end
@@ -36,16 +40,16 @@ Store one memory per fact, with remember. Split compound statements: \"my sister
 - information they looked up and then used
 - what Thingy did on their Mac that matters later: apps and pages opened, messages typed and sent, settings changed, files moved; not each click or look
 
-Read \"Thingy did\" as a log: fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
+Fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
 
 Skip only true noise: small talk, thanks, retries, and general knowledge they did not act on. When in doubt, store it: Thingy should be able to recall everything it did and everything it was told. Never store secrets: passwords, codes, tokens, full card or account numbers.
 
 Rules:
-- at is when it happened or was said, to the hour, in the user's local time. For something the user reports from the past (\"I met Ana yesterday at 6\"), use that time, not the turn's. Write every relative time as an absolute one.
-- Store only what the user said or confirmed, what Thingy really did, or what Thingy found in the user's own data at their request. Never guesses, and never Thingy's suggestions as if they were the user's.
+- at is when it happened or was said, to the hour, in the user's local time. For something the user reports from the past (\"I met Ana yesterday at 6\"), use that time, not the step's. Write every relative time as an absolute one.
+- Store only what the user said or confirmed, what Thingy really did, or what Thingy found in the user's own data at their request. Never guesses, and never Thingy's suggestions or offers as if they were the user's wishes or plans.
 - Each memory is one short sentence, third person, self-contained, naming its subject (\"Ana, the user's sister, moved to Lisbon.\"), in the user's language.
-- If a known memory already says it, store nothing. If the turn corrects or updates one, call remember with replaces set to its id and a short reason. If the user says something is no longer true or asks to forget it, call forget.
-- Make as many tool calls as the turn needs, then stop. Store nothing if the turn teaches nothing.";
+- If a known memory already says it, store nothing. If the chat corrects or updates one, call remember with replaces set to its id and a short reason. If the user says something is no longer true or asks to forget it, call forget.
+- Make as many tool calls as the chat needs, then stop. Store nothing if it teaches nothing.";
 
 /// One keeper run; the time limit only stops a stuck model.
 pub(crate) static KIND: Kind = Kind {
@@ -53,133 +57,535 @@ pub(crate) static KIND: Kind = Kind {
     instructions: INSTRUCTIONS,
     max_turns: None,
     max_tokens: None,
-    time_limit: Some(Duration::from_secs(180)),
+    time_limit: Some(Duration::from_secs(300)),
 };
-
-/// How much of the user's messages and of Thingy's reply the keeper reads.
-const MAX_SIDE_CHARS: usize = 6000;
-/// How much of each earlier turn it reads, only to resolve "she" or "that place".
-const MAX_EARLIER_CHARS: usize = 600;
 
 pub(crate) const REMEMBER: &str = "remember";
 pub(crate) const FORGET: &str = "forget";
+const READ_NEW: &str = "read_new";
+const READ_STEP: &str = "read_step";
+const READ_EARLIER: &str = "read_earlier";
+const SEARCH_MEMORIES: &str = "search_memories";
 
-/// What the keeper reads: the turn's times and zone, the related memories and the turn.
-pub(crate) fn task(exchange: &Exchange, known: &[Hit]) -> String {
-    let zone = exchange.zone;
-    let local = |at: chrono::DateTime<chrono::Utc>| {
-        at.with_timezone(&zone)
-            .format("%A %Y-%m-%d %H:%M")
-            .to_string()
-    };
+/// How much of one step `read_new` shows; `read_step` shows the rest.
+const MAX_STEP_CHARS: usize = 8000;
+/// How much one page of `read_new`, or one read of `read_step`, holds.
+const MAX_PAGE_CHARS: usize = 60_000;
+/// Most earlier turns `read_earlier` shows, and how much of each side.
+const MAX_EARLIER_TURNS: usize = 10;
+const MAX_EARLIER_CHARS: usize = 1500;
+/// Most known memories one search returns.
+const MAX_FOUND: usize = 15;
+
+/// The keeper's first message: the zone, the local time now and the related known memories.
+pub(crate) fn task(zone: Tz, now: DateTime<Utc>, known: &[Hit]) -> String {
     let mut text = String::new();
-    let _ = writeln!(text, "Turn started: {}", local(exchange.started));
-    let _ = writeln!(text, "Turn ended: {}", local(exchange.ended));
+    let _ = writeln!(
+        text,
+        "Now: {}",
+        now.with_timezone(&zone).format("%A %Y-%m-%d %H:%M")
+    );
     let _ = writeln!(text, "User's time zone: {}", zone.name());
-    let _ = writeln!(text, "\nKnown memories related to the turn:");
+    let _ = writeln!(text, "\nKnown memories related to the chat:");
 
     if known.is_empty() {
         let _ = writeln!(text, "(none)");
     }
 
     for hit in known {
-        let _ = writeln!(
-            text,
-            "- {} [{}, at {}]{}: {}",
-            hit.id,
-            hit.kind,
-            local_hour(hit.at, zone),
-            days(&hit.valid),
-            hit.content
-        );
+        let _ = writeln!(text, "- {}", known_line(hit, zone));
     }
 
-    if !exchange.earlier.is_empty() {
-        let _ = writeln!(
-            text,
-            "\nEarlier in the chat, only to explain the turn (already read):"
-        );
-
-        for turn in &exchange.earlier {
-            let _ = writeln!(text, "User: {}", clip(&turn.message, MAX_EARLIER_CHARS));
-            let _ = writeln!(text, "Thingy: {}", clip(&turn.reply, MAX_EARLIER_CHARS));
-        }
-    }
-
-    let latest = &exchange.latest;
-    let _ = writeln!(
+    let _ = write!(
         text,
-        "\nThe turn:\nUser: {}",
-        clip(&latest.message, MAX_SIDE_CHARS)
+        "\nRead the new part of the chat with read_new, then store what is worth remembering."
     );
-    let _ = write!(text, "Thingy: {}", clip(&latest.reply, MAX_SIDE_CHARS));
-    let did = if latest.did.is_empty() {
-        &latest.actions
-    } else {
-        &latest.did
-    };
-    let _ = write_actions(&mut text, did);
-    text.push('\n');
     text
 }
 
-/// What one run may touch and what it did, shared by its two tools.
+fn known_line(hit: &Hit, zone: Tz) -> String {
+    format!(
+        "{} [{}, at {}]{}: {}",
+        hit.id,
+        hit.kind,
+        super::local_hour(hit.at, zone),
+        super::days(&hit.valid),
+        hit.content
+    )
+}
+
+/// Where a capture that read up to the entry at `last` leaves off: just after it, so the next
+/// one starts at the first later entry even after the store rounds it to microseconds.
+pub(crate) fn mark_after(last: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp_micros(last.timestamp_micros().saturating_add(1)).unwrap_or(last)
+}
+
+/// One step of a chat's new part.
+#[derive(Debug, Clone)]
+struct Step {
+    at: DateTime<Utc>,
+    body: StepBody,
+}
+
+#[derive(Debug, Clone)]
+enum StepBody {
+    User(String),
+    Thingy(String),
+    Did {
+        name: String,
+        /// What the step showed when it ran, such as `On the Mac: click "Save"`.
+        description: Option<String>,
+        args: Value,
+        output: String,
+    },
+    /// A line of a live voice talk, which is not in the chat.
+    Live(String),
+}
+
+/// A chat as the keeper reads it: its new part as numbered steps, and the turns before.
+#[derive(Debug)]
+pub(crate) struct ChatView {
+    zone: Tz,
+    steps: Vec<Step>,
+    /// Earlier turns, oldest first: what the user wrote and what Thingy answered.
+    earlier: Vec<(String, String)>,
+    /// When the last chat entry read was written, where the watermark goes after the run.
+    last: Option<DateTime<Utc>>,
+}
+
+/// What a capture reads from.
+pub(crate) struct Source<'a> {
+    pub(crate) conversation: &'a Conversation,
+    /// Entries from here on are new.
+    pub(crate) since: DateTime<Utc>,
+    /// Tool descriptions by call id, when the turn had them.
+    pub(crate) descriptions: &'a HashMap<String, String>,
+    /// A live voice talk outside the chat, as lines, and when it started.
+    pub(crate) live: &'a [String],
+    pub(crate) live_at: DateTime<Utc>,
+    pub(crate) zone: Tz,
+}
+
+impl ChatView {
+    pub(crate) fn new(source: &Source<'_>) -> Self {
+        let entries = source.conversation.entries();
+        let calls: HashMap<&str, &ToolCall> = entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                EntryKind::Assistant {
+                    tool_calls: Some(calls),
+                    ..
+                } => Some(calls),
+                _ => None,
+            })
+            .flatten()
+            .map(|call| (call.id.as_str(), call))
+            .collect();
+        let mut steps = Vec::new();
+        let mut earlier: Vec<(String, String)> = Vec::new();
+        let mut last = None;
+
+        for entry in entries {
+            let new = entry.timestamp >= source.since;
+
+            if !new {
+                match &entry.kind {
+                    EntryKind::User { content, .. } => {
+                        earlier.push((content.clone(), String::new()));
+                    }
+                    EntryKind::Assistant { content, .. } if !content.trim().is_empty() => {
+                        if let Some((_, reply)) = earlier.last_mut() {
+                            if !reply.is_empty() {
+                                reply.push('\n');
+                            }
+                            reply.push_str(content);
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            let body = match &entry.kind {
+                EntryKind::User { content, .. } => StepBody::User(content.clone()),
+                EntryKind::Assistant { content, .. } if !content.trim().is_empty() => {
+                    StepBody::Thingy(content.clone())
+                }
+                EntryKind::Tool {
+                    call_id, output, ..
+                } => {
+                    let Some(call) = calls.get(call_id.as_str()) else {
+                        continue;
+                    };
+
+                    if call.name == tools::SUGGEST_REPLIES {
+                        continue;
+                    }
+
+                    StepBody::Did {
+                        name: call.name.clone(),
+                        description: source.descriptions.get(call_id).cloned(),
+                        args: call.arguments.clone(),
+                        output: output.clone(),
+                    }
+                }
+                _ => continue,
+            };
+            last = Some(entry.timestamp);
+            steps.push(Step {
+                at: entry.timestamp,
+                body,
+            });
+        }
+
+        steps.extend(source.live.iter().map(|line| Step {
+            at: source.live_at,
+            body: StepBody::Live(line.clone()),
+        }));
+        let skip = earlier.len().saturating_sub(MAX_EARLIER_TURNS);
+        earlier.drain(..skip);
+        Self {
+            zone: source.zone,
+            steps,
+            earlier,
+            last,
+        }
+    }
+
+    /// Whether there is nothing new to read.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    pub(crate) fn steps(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// When the last chat entry read was written.
+    pub(crate) fn last(&self) -> Option<DateTime<Utc>> {
+        self.last
+    }
+
+    /// What the user and Thingy wrote in the new part, to find related memories with.
+    pub(crate) fn query(&self) -> String {
+        self.steps
+            .iter()
+            .filter_map(|step| match &step.body {
+                StepBody::User(text) | StepBody::Thingy(text) | StepBody::Live(text) => {
+                    Some(text.as_str())
+                }
+                StepBody::Did { .. } => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// One step in full, secrets blanked out, led by its id and local time.
+    fn full(&self, index: usize) -> Option<String> {
+        let step = self.steps.get(index)?;
+        let time = step.at.with_timezone(&self.zone).format("%Y-%m-%d %H:%M");
+        let text = match &step.body {
+            StepBody::User(text) => format!("User: {text}"),
+            StepBody::Thingy(text) => format!("Thingy: {text}"),
+            StepBody::Live(text) => format!("Live voice talk: {text}"),
+            StepBody::Did {
+                name,
+                description,
+                args,
+                output,
+            } => {
+                let what = match description {
+                    Some(description) => format!("{name} ({})", description.trim()),
+                    None => name.clone(),
+                };
+                let outcome = if went_through(output) {
+                    "result"
+                } else {
+                    "failed or not done"
+                };
+                format!("Thingy did: {what} with {args}\n{outcome}: {output}")
+            }
+        };
+        Some(redact(&format!("[s{}] {time} {text}", index + 1)))
+    }
+
+    /// One step as `read_new` shows it, cut at `MAX_STEP_CHARS`.
+    fn shown(&self, index: usize) -> Option<String> {
+        let full = self.full(index)?;
+        let length = full.chars().count();
+
+        if length <= MAX_STEP_CHARS {
+            return Some(full);
+        }
+
+        let cut: String = full.chars().take(MAX_STEP_CHARS).collect();
+        Some(format!(
+            "{cut}\n[cut: {} more characters; read_step s{} shows them]",
+            length - MAX_STEP_CHARS,
+            index + 1
+        ))
+    }
+
+    /// The new part from step number `from` (1 first), a page at a time.
+    pub(crate) fn read_new(&self, from: usize) -> String {
+        if self.steps.is_empty() {
+            return "Nothing new in the chat.".to_owned();
+        }
+
+        let mut page = String::new();
+        let mut index = from.max(1) - 1;
+
+        while let Some(step) = self.shown(index) {
+            if !page.is_empty() && page.len() + step.len() > MAX_PAGE_CHARS {
+                break;
+            }
+
+            page.push_str(&step);
+            page.push_str("\n\n");
+            index += 1;
+        }
+
+        match index < self.steps.len() {
+            true => {
+                let _ = write!(
+                    page,
+                    "[more: steps s{} to s{} follow; call read_new with from {}]",
+                    index + 1,
+                    self.steps.len(),
+                    index + 1
+                );
+            }
+            false if page.is_empty() => {
+                page = format!("There are only {} steps.", self.steps.len());
+            }
+            false => page.push_str("[end of the chat]"),
+        }
+
+        page
+    }
+
+    /// Step `id` (`s3` or `3`) in full, from character `offset`, a page at a time.
+    pub(crate) fn read_step(&self, id: &str, offset: usize) -> Result<String> {
+        let number: usize = id
+            .trim()
+            .trim_start_matches(['s', 'S'])
+            .parse()
+            .map_err(|_| anyhow!("id must be a step id such as s3"))?;
+        let full = number
+            .checked_sub(1)
+            .and_then(|index| self.full(index))
+            .ok_or_else(|| anyhow!("there is no step {id}"))?;
+        let length = full.chars().count();
+        let part: String = full.chars().skip(offset).take(MAX_PAGE_CHARS).collect();
+        let end = offset.saturating_add(MAX_PAGE_CHARS);
+
+        if end < length {
+            return Ok(format!(
+                "{part}\n[more: {} characters left; call read_step with offset {end}]",
+                length - end
+            ));
+        }
+
+        Ok(part)
+    }
+
+    /// The last `count` turns before the new part, for context only.
+    pub(crate) fn read_earlier(&self, count: usize) -> String {
+        if self.earlier.is_empty() {
+            return "Nothing earlier in the chat.".to_owned();
+        }
+
+        let skip = self.earlier.len().saturating_sub(count.max(1));
+        let mut text =
+            "Earlier in the chat, already remembered; only to explain the new part:\n".to_owned();
+
+        for (message, reply) in &self.earlier[skip..] {
+            let _ = writeln!(text, "User: {}", super::clip(message, MAX_EARLIER_CHARS));
+            let _ = writeln!(text, "Thingy: {}\n", super::clip(reply, MAX_EARLIER_CHARS));
+        }
+
+        redact(&text)
+    }
+}
+
+/// Who the memory tools write for, and the chat that is the origin of every memory.
 struct Ledger {
     user: Arc<User>,
+    /// The user's zone, which `at` is written in.
     zone: Tz,
-    /// The chat the turn was in, the origin of every memory it stores.
     session_id: String,
-    /// Ids it was shown or stored; only these may be replaced or forgotten.
-    allowed: Mutex<HashSet<String>>,
-    /// How many memories it stored, replaced and forgot, for the log.
-    changes: Mutex<Changes>,
 }
 
-/// What one keeper run changed.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Changes {
-    pub(crate) stored: usize,
-    pub(crate) replaced: usize,
-    pub(crate) forgotten: usize,
-}
-
-/// The keeper's tools on `user`'s memories for one turn, and a way to read what they changed.
-pub(crate) fn tools(
-    user: &Arc<User>,
-    zone: Tz,
-    session_id: &str,
-    known: &[Hit],
-) -> (
-    Vec<Arc<dyn Tool>>,
-    impl Fn() -> Changes + Send + Sync + 'static,
-) {
+/// The keeper's tools on `user`'s memories, reading `view` of chat `session_id`.
+pub(crate) fn tools(user: &Arc<User>, session_id: &str, view: Arc<ChatView>) -> Vec<Arc<dyn Tool>> {
     let ledger = Arc::new(Ledger {
         user: user.clone(),
-        zone,
+        zone: view.zone,
         session_id: session_id.to_owned(),
-        allowed: Mutex::new(known.iter().map(|hit| hit.id.clone()).collect()),
-        changes: Mutex::default(),
     });
-    let read = ledger.clone();
-    let tools: Vec<Arc<dyn Tool>> = vec![
+    vec![
+        Arc::new(ReadNewTool(view.clone())),
+        Arc::new(ReadStepTool(view.clone())),
+        Arc::new(ReadEarlierTool(view.clone())),
+        Arc::new(SearchMemoriesTool {
+            user: user.clone(),
+            zone: view.zone,
+        }),
         Arc::new(RememberTool(ledger.clone())),
         Arc::new(ForgetTool(ledger)),
-    ];
-    (tools, move || *crate::lock(&read.changes))
+    ]
 }
 
-impl Ledger {
-    fn allowed(&self, id: &str) -> bool {
-        crate::lock(&self.allowed).contains(id)
+struct ReadNewTool(Arc<ChatView>);
+
+#[async_trait]
+impl Tool for ReadNewTool {
+    fn name(&self) -> &str {
+        READ_NEW
     }
 
-    fn allow(&self, id: &str) {
-        crate::lock(&self.allowed).insert(id.to_owned());
+    fn description(&self) -> &str {
+        "Reads the new part of the chat between the user and Thingy, step by step, a page at a time."
     }
 
-    fn count(&self, change: impl FnOnce(&mut Changes)) {
-        change(&mut crate::lock(&self.changes));
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "from": {"type": "integer", "description": "The step number to start at, for the next page; 1 by default."}
+            },
+            "additionalProperties": false
+        })
     }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let from = number_arg(&ctx.args, "from").unwrap_or(1);
+        Ok(ToolResult::success(ctx.tool_call_id, self.0.read_new(from)))
+    }
+}
+
+struct ReadStepTool(Arc<ChatView>);
+
+#[async_trait]
+impl Tool for ReadStepTool {
+    fn name(&self) -> &str {
+        READ_STEP
+    }
+
+    fn description(&self) -> &str {
+        "Reads one step of the new part in full, such as a long result read_new cut short."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "The step id, such as s3."},
+                "offset": {"type": "integer", "description": "The character to start at, for the rest of a very long step."}
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let Some(id) = text_arg(&ctx.args, "id") else {
+            return Ok(ToolResult::failure(ctx.tool_call_id, "id is required"));
+        };
+        let offset = number_arg(&ctx.args, "offset").unwrap_or(0);
+
+        match self.0.read_step(id, offset) {
+            Ok(text) => Ok(ToolResult::success(ctx.tool_call_id, text)),
+            Err(error) => Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        }
+    }
+}
+
+struct ReadEarlierTool(Arc<ChatView>);
+
+#[async_trait]
+impl Tool for ReadEarlierTool {
+    fn name(&self) -> &str {
+        READ_EARLIER
+    }
+
+    fn description(&self) -> &str {
+        "Reads the turns before the new part, already remembered, only to explain who or what it refers to."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "turns": {"type": "integer", "description": "How many earlier turns, up to 10; 3 by default."}
+            },
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let turns = number_arg(&ctx.args, "turns").unwrap_or(3);
+        Ok(ToolResult::success(
+            ctx.tool_call_id,
+            self.0.read_earlier(turns),
+        ))
+    }
+}
+
+struct SearchMemoriesTool {
+    user: Arc<User>,
+    zone: Tz,
+}
+
+#[async_trait]
+impl Tool for SearchMemoriesTool {
+    fn name(&self) -> &str {
+        SEARCH_MEMORIES
+    }
+
+    fn description(&self) -> &str {
+        "Finds known memories about the user with their ids, to update or forget them, or to see that something is already known."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to look for, in a few words."}
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let Some(query) = text_arg(&ctx.args, "query") else {
+            return Ok(ToolResult::failure(ctx.tool_call_id, "query is required"));
+        };
+        let found = self
+            .user
+            .search_memories(query, None, None, MAX_FOUND)
+            .await?;
+
+        if found.is_empty() {
+            return Ok(ToolResult::success(
+                ctx.tool_call_id,
+                "No known memory matches.",
+            ));
+        }
+
+        let lines: Vec<String> = found
+            .iter()
+            .map(|hit| format!("- {}", known_line(hit, self.zone)))
+            .collect();
+        Ok(ToolResult::success(ctx.tool_call_id, lines.join("\n")))
+    }
+}
+
+fn number_arg(args: &Value, name: &str) -> Option<usize> {
+    args.get(name)
+        .and_then(Value::as_u64)
+        .and_then(|number| usize::try_from(number).ok())
 }
 
 /// `at` as the keeper writes it: the local `YYYY-MM-DD HH`, with or without minutes, in `zone`.
@@ -246,7 +652,8 @@ impl Tool for RememberTool {
 impl RememberTool {
     async fn remember(&self, args: &Value) -> Result<Value> {
         let ledger = &self.0;
-        let text = text_arg(args, "text").ok_or_else(|| anyhow!("text is required"))?;
+        // A secret the model copied by mistake is blanked out before it is kept.
+        let text = redact(text_arg(args, "text").ok_or_else(|| anyhow!("text is required"))?);
         let at = parse_at(
             text_arg(args, "at").ok_or_else(|| anyhow!("at is required"))?,
             ledger.zone,
@@ -263,7 +670,7 @@ impl RememberTool {
             })
             .transpose()?;
         let fact = Fact {
-            content: text,
+            content: &text,
             category: None,
             source: MemorySource::Learned {},
             valid: Some(Validity { from: None, until }),
@@ -277,12 +684,6 @@ impl RememberTool {
         };
 
         if let Some(old) = text_arg(args, "replaces") {
-            if !ledger.allowed(old) {
-                return Err(anyhow!(
-                    "{old} is not one of the known memories; leave replaces out to store a new one"
-                ));
-            }
-
             let reason = text_arg(args, "reason");
 
             if ledger
@@ -290,27 +691,26 @@ impl RememberTool {
                 .replace_memory_because(old, fact.clone(), reason)
                 .await?
             {
-                ledger.count(|changes| changes.replaced += 1);
                 return Ok(json!({"replaced": true, "id": old}));
             }
+
+            return Err(anyhow!(
+                "{old} is not one of the user's memories; leave replaces out to store a new one"
+            ));
         }
 
         // The same thing done again is a new record, at its own hour.
         if kind.is_record() {
             let id = ledger.user.add_memory(fact).await?;
-            ledger.allow(&id);
-            ledger.count(|changes| changes.stored += 1);
             return Ok(json!({"stored": true, "id": id}));
         }
 
         let remembered = ledger.user.remember(fact).await?;
-        ledger.allow(&remembered.id);
 
         if remembered.replaced {
             return Ok(json!({"already_known": true, "id": remembered.id}));
         }
 
-        ledger.count(|changes| changes.stored += 1);
         Ok(json!({"stored": true, "id": remembered.id}))
     }
 }
@@ -349,22 +749,16 @@ impl Tool for ForgetTool {
             ));
         };
 
-        if !ledger.allowed(id) {
+        if !ledger.user.retract_memory(id, reason).await? {
             return Ok(ToolResult::failure(
                 ctx.tool_call_id,
-                format!("{id} is not one of the known memories"),
+                format!("{id} is not one of the user's memories"),
             ));
-        }
-
-        let forgotten = ledger.user.retract_memory(id, reason).await?;
-
-        if forgotten {
-            ledger.count(|changes| changes.forgotten += 1);
         }
 
         Ok(ToolResult::success(
             ctx.tool_call_id,
-            json!({"forgotten": forgotten}).to_string(),
+            json!({"forgotten": true}).to_string(),
         ))
     }
 }
