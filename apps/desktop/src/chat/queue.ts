@@ -1,20 +1,23 @@
 // Prompts typed while the open chat's reply runs: each goes into the reply at
-// once, which reads it after the tool calls running now. One the server does
-// not take waits in the queue, and the queue goes out as one message once the
-// reply ends.
+// once, which reads it after the tool calls running now. One typed while an
+// approval waits, or before the run says its id, waits in the queue and goes
+// into the run as soon as it starts; one the server does not take waits for
+// the next run, and the queue goes out as one message once the reply ends.
 import { chatAsk } from "./chat-shell.tsx";
 import { here, live, queued, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { drawQueue } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { send, steered, stop } from "./runs.ts";
-import { invoke } from "../ui/tauri.ts";
-import { joinQueued, requeued, type ChatQueue, type SteerOutcome } from "./queue-state.ts";
+import { invoke, listen } from "../ui/tauri.ts";
+import { drain, joinQueued, requeued, type ChatQueue, type SteerOutcome } from "./queue-state.ts";
 
 /// Whether the server takes prompts sent into a reply; an older one does not,
-/// and then prompts wait in the queue for the reply to end.
+/// and then prompts wait in the queue for the reply to end. Asked again once
+/// the app links to a server again, which may be another one.
 let steerable = true;
 export const canSteer = () => steerable;
+for (const name of ["link-state", "reconnected"]) void listen(name, () => { steerable = true; });
 
 /// Empties the prompt, or sets it to `text`, and sizes it to match.
 export function setAsk(text: string) {
@@ -53,10 +56,25 @@ export function enqueue(text: string) {
 export async function steer(text: string) {
   const id = S.session, runId = here()?.run?.id;
   if (!id || !runId || !steerable) return enqueue(text);
-  queueOf(id).sending.push(text);
   setAsk("");
-  drawQueue();
-  refreshHints();
+  await steerInto(id, runId, text);
+}
+
+/// Sends what waits in chat `id`'s queue into its run `runId`, which just
+/// started: the run an answered approval resumed, or one whose id was not
+/// known yet. Each run start is one more try for prompts an earlier run did
+/// not take; a held queue waits for the user.
+export function steerQueued(id: string | null, runId: string) {
+  const q = queued.get(id);
+  if (!id || !q || drain(q, { running: true, runId: true, approval: false, steerable }) !== "steer") return;
+  const text = joinQueued(q.list);
+  q.list = [];
+  void steerInto(id, runId, text);
+}
+
+async function steerInto(id: string, runId: string, text: string) {
+  queueOf(id).sending.push(text);
+  if (id === S.session) { drawQueue(); refreshHints(); }
 
   const answer: unknown = await invoke("steer_run", { runId, message: text }).catch(() => "failed");
   const outcome: SteerOutcome = answer === "taken" || answer === "ended" || answer === "unsupported" ? answer : "failed";
@@ -65,7 +83,7 @@ export async function steer(text: string) {
   if (outcome === "unsupported") steerable = false;
   // A reply that took it shows it in the transcript, or the chat's history
   // does once the reply is no longer drawn here; one that did not leaves it
-  // to go out with the queue.
+  // to go into the next run or out with the queue.
   if (requeued(outcome)) q.list.push(text);
   else steered(id, runId, text);
   tidy(id);

@@ -748,11 +748,6 @@ impl App {
             // phone and out of the transcript; this is when that pass began.
             let mut quiet_since = None;
 
-            // Someone watches a chat turn, so it takes what they send while it runs.
-            if !background {
-                live.open_steering();
-            }
-
             loop {
                 // Flashmind removes memory entries after each agent pass.
                 memory_context::restore(&mut conversation, &recalled, false);

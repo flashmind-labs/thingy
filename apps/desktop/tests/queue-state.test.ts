@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { joinQueued, requeued, route } from "../src/chat/queue-state.ts";
+import { drain, joinQueued, requeued, route, type ChatQueue } from "../src/chat/queue-state.ts";
 
 const idle = { running: false, runId: false, approval: false, attached: false, steerable: true };
 
@@ -22,4 +22,39 @@ test("the queue goes out as one message, oldest first", () => {
 test("only a prompt the reply took stays out of the queue", () => {
   assert.equal(requeued("taken"), false);
   for (const outcome of ["ended", "unsupported", "failed"] as const) assert.equal(requeued(outcome), true);
+});
+
+const queue = (list: string[], over: Partial<ChatQueue> = {}): ChatQueue => ({ list, sending: [], held: false, ...over });
+const reply = { running: false, runId: false, approval: false, steerable: true };
+
+test("a prompt typed while an approval waits goes into the run the answer resumes", () => {
+  const q = queue(["and the other mail too"]);
+  assert.equal(drain(q, { ...reply, approval: true }), "wait");
+  // Answered: the run runs again before it says its id.
+  assert.equal(drain(q, { ...reply, running: true }), "wait");
+  assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
+});
+
+test("a prompt the reply did not take tries again when the run carries on", () => {
+  const q = queue([]);
+  // Sent into the run, which answered `ended`: it goes back in the queue.
+  assert.equal(requeued("ended"), true);
+  q.list.push("also archive it");
+  assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
+  // An older server waits for the end of the reply instead.
+  assert.equal(drain(q, { ...reply, running: true, runId: true, steerable: false }), "wait");
+});
+
+test("the queue goes out as the next message once the run really ended", () => {
+  assert.equal(drain(queue(["one", "two"]), reply), "send");
+  assert.equal(drain(queue(["one"], { sending: ["two"] }), reply), "wait");
+  // A reply that failed holds it until the user sends it.
+  assert.equal(drain(queue(["one"], { held: true }), reply), "wait");
+  assert.equal(drain(queue(["one"], { held: true }), { ...reply, running: true, runId: true }), "wait");
+  assert.equal(drain(queue([]), reply), "wait");
+});
+
+test("a prompt with pictures or files waits for the reply to end", () => {
+  assert.equal(route({ ...idle, running: true, runId: true, attached: true }), "queue");
+  assert.equal(route({ ...idle, approval: true, attached: true }), "queue");
 });

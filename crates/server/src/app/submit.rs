@@ -52,6 +52,13 @@ impl App {
                 });
             }
 
+            // Someone watches a chat turn, so it takes what they send from the start: while it
+            // prepares, and while the calls an approval allowed run, the messages wait for
+            // the model's first step.
+            if message.cron_id.is_none() && message.woken.is_none() {
+                live.open_steering();
+            }
+
             runs.insert(run.id.clone(), live.clone());
             drop(runs);
 
@@ -102,6 +109,9 @@ impl App {
                     });
                 }
 
+                // A turn that stopped before its model loop never took them: the app sends them
+                // as a prompt.
+                live.close_steering();
                 app.runs.lock().await.remove(&run.id);
                 live.done.cancel();
                 // Node reports wait for the chat to be free.

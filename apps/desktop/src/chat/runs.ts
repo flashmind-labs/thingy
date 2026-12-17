@@ -20,7 +20,7 @@ import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestion
 import { endAgent, endTool, findCall, foldsWhenDone, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
-import { canSteer, enqueue, sendQueued, setAsk, steer } from "./queue.ts";
+import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 
@@ -180,6 +180,7 @@ export function follow(id: string | null, first: Turn) {
     switch (ev.kind) {
       case "started":
         entry(id).run = { id: ev.run_id, turn };
+        steerQueued(id, ev.run_id);
         if (id === S.session) refreshHints();
         break;
       case "text": {
@@ -244,6 +245,7 @@ export function startRun(id: string | null, turn: Turn, runId: string | null) {
   const e = entry(id);
   e.body = body();
   e.run = { id: runId, turn };
+  if (runId) steerQueued(id, runId);
   // The window's sidebar shows the chat answering.
   changed();
 }

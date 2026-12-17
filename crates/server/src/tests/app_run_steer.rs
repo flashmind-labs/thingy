@@ -195,6 +195,68 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
     );
 }
 
+/// A message sent as soon as the run starts, while it still prepares (or runs the
+/// calls an approval allowed), waits for the model's first step instead of ending.
+#[tokio::test]
+async fn a_message_sent_before_the_first_model_step_is_taken() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let provider = Arc::new(Lister {
+        started: started.clone(),
+        go: go.clone(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let CreateRun::Created(run) = app
+        .submit(&user, message(Uuid::new_v4()))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+
+    let taken = live.steer(STEERED.into());
+    let _ = timeout(Duration::from_secs(30), started.acquire())
+        .await
+        .expect("the model starts");
+    go.add_permits(1);
+    let taken = timeout(Duration::from_secs(30), taken)
+        .await
+        .expect("the run takes the message")
+        .expect("the run answers");
+    assert_eq!(taken, Steered::Taken {});
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+
+    // The model read it with the prompt, on its first step.
+    let requests = provider
+        .requests
+        .lock()
+        .expect("the requests are available")
+        .clone();
+    assert!(
+        requests[0]
+            .iter()
+            .any(|(role, content)| *role == Role::User && content == STEERED),
+        "{requests:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_run_that_takes_no_messages_answers_ended() {
     let live = crate::agent::live::LiveRun::new(Default::default());
