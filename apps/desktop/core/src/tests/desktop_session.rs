@@ -718,3 +718,25 @@ async fn a_stream_that_ends_while_an_action_is_held_ends_the_session() {
             .any(|seen| matches!(seen, Seen::End(_)))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_begin_does_not_undo_a_stop() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    let link = Link::open(desktop.clone()).await;
+    let mut session = link.session().await;
+    let begin = |work| Request::Begin {
+        goal: "Book a table".into(),
+        holds: false,
+        work,
+    };
+
+    let begun = session.ask(begin(None)).await;
+    assert!(matches!(begun, Reply::Done { .. }), "{begun:?}");
+    desktop.stop();
+    // The planner changes where it works: the task stays stopped.
+    let again = session
+        .ask(begin(Some(thingy_proto::desktop::Work::Background)))
+        .await;
+    assert_eq!(again, Reply::Stopped {});
+}

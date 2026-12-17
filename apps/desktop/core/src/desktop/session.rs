@@ -350,6 +350,8 @@ impl Desktop {
         let mut next = None;
         // Where the overlay says the work is, once shown.
         let mut place = None;
+        // Whether `Begin` came: a later one does not start the task over.
+        let mut begun = false;
 
         loop {
             let request = match next.take() {
@@ -359,8 +361,10 @@ impl Desktop {
                     None => break,
                 },
             };
-            // A Stop pressed before this task began was for another.
-            let begins = matches!(request, Request::Begin { .. });
+            // A Stop pressed before this task began was for another. A
+            // later Begin, as when the planner changes where it works, is
+            // part of the task and stops with it.
+            let begins = !begun && matches!(request, Request::Begin { .. });
 
             if !begins && self.stops() != started {
                 write_frame(&mut send, &Reply::Stopped {}).await?;
@@ -401,18 +405,15 @@ impl Desktop {
                     work,
                 } => {
                     // A Stop pressed before this task is not for it.
-                    started = self.stops();
-                    journal::journal().begin(hands::front_pid());
-                    let mode = background::begin(work);
-
-                    // The background works on the app the user was in
-                    // when the task began, until it opens or uses another.
-                    if background::working().is_some_and(|working| working.target.is_none())
-                        && let Some((pid, app)) = hands::working_app()
-                    {
-                        background::target(pid, Some(app));
+                    if !begun {
+                        started = self.stops();
+                        journal::journal().begin(hands::front_pid());
                     }
 
+                    begun = true;
+                    // The background's target is the app the first action
+                    // uses or opens; until then the task reads the app in front.
+                    let mode = background::begin(work);
                     log::info!("the assistant works {}", mode.work);
                     self.overlay.begin(id, &asked);
                     goal = asked;
@@ -502,7 +503,11 @@ impl Desktop {
         });
         let Handled { reply, at } = handled;
 
-        if let Some(at) = at {
+        // In the background the spot is in a window behind the user's: a
+        // ring there would sit on their own window.
+        if let Some(at) = at
+            && !background::mode().background()
+        {
             self.overlay.point(at);
         }
 

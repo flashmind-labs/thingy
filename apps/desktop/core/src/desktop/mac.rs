@@ -454,7 +454,13 @@ impl Session {
             Err(reason) => return failed(reason).into(),
         };
         let Some(pid) = app_for(point) else {
-            return failed("No app's window is at that point.").into();
+            return failed(match background::background_target() {
+                Some(_) => {
+                    "That point is outside the window of the app Thingy works on in the background."
+                }
+                None => "No app's window is at that point.",
+            })
+            .into();
         };
         let what = format!("at {:.0},{:.0} points", point.x, point.y);
         let hit = element_at(pid, point);
@@ -516,7 +522,13 @@ impl Session {
             },
         };
         let Some(pid) = app_for(point) else {
-            return failed("No app's window is there to scroll.").into();
+            return failed(match background::background_target() {
+                Some(_) => {
+                    "That spot is outside the window of the app Thingy works on in the background."
+                }
+                None => "No app's window is there to scroll.",
+            })
+            .into();
         };
         let window = window_of(pid, point);
         let hit = element_at(pid, point);
@@ -2271,21 +2283,6 @@ fn working_pid() -> Option<i32> {
     front_app().and_then(|(app, _)| element_pid(&app))
 }
 
-/// The app the user is in, by its process and name: in front, or behind
-/// Thingy when Thingy is in front.
-pub(super) fn working_app() -> Option<(i32, String)> {
-    let (app, name) = in_front()?;
-    let pid = element_pid(&app)?;
-    let name = name
-        .or_else(|| {
-            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-                .and_then(|app| app.localizedName())
-                .map(|name| name.to_string())
-        })
-        .unwrap_or_default();
-    Some((pid, name))
-}
-
 /// The process of the app in front, Thingy included.
 /// The process of the app in front, for the journal.
 pub(super) fn front_pid() -> Option<i32> {
@@ -2587,7 +2584,10 @@ pub(super) fn key(press: &KeyPress) -> Reply {
 
     // In the background the key goes to the target alone, as its own
     // action when it has one, else as events posted to it.
-    if let Some(pid) = background::background_target() {
+    if background::mode().background()
+        && let Some(pid) = background::background_target().or_else(working_pid)
+    {
+        bring_front(pid, None);
         return key_behind(pid, press, code);
     }
 
@@ -3108,17 +3108,18 @@ pub(super) fn app_window_at(point: CGPoint) -> Option<(i32, i64)> {
         .map(|window| (window.pid, window.number))
 }
 
-/// The app a point is for: a background task's target when its window is
-/// there, even under the user's own window, else the frontmost app's
-/// window there.
+/// The app a point is for: in the background, the target's when its window
+/// is there, even under the user's own window, and none elsewhere, so a
+/// point never reaches the user's own app; else the frontmost app's window
+/// there.
 fn app_for(point: CGPoint) -> Option<i32> {
-    let target = background::background_target().filter(|pid| {
-        app_windows()
+    match background::background_target() {
+        Some(pid) => app_windows()
             .iter()
-            .any(|window| window.pid == *pid && window.frame.holds(point.x, point.y))
-    });
-
-    target.or_else(|| app_window_at(point).map(|(pid, _)| pid))
+            .any(|window| window.pid == pid && window.frame.holds(point.x, point.y))
+            .then_some(pid),
+        None => app_window_at(point).map(|(pid, _)| pid),
+    }
 }
 
 /// The number of `pid`'s window an event at `point` is for.
