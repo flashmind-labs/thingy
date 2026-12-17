@@ -755,6 +755,12 @@ fn private_fields() -> Vec<Points> {
     let Some((app, _)) = front_app() else {
         return Vec::new();
     };
+
+    // A blocked app's windows are left out of the picture, and it is not read.
+    if element_pid(&app).and_then(blocked_app).is_some() {
+        return Vec::new();
+    }
+
     let mut found = Vec::new();
     let mut add = |element: &AXUIElement| {
         let role = string_attr(element, "AXRole").unwrap_or_default();

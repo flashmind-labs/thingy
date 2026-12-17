@@ -184,14 +184,17 @@ fn open(run: Run<'_>, url: &str, tab: Option<TabId>) -> Reply {
     }
 }
 
-/// A read or a find: the page with its numbered elements.
+/// A read or a find: the page with its numbered elements, secrets blanked
+/// by the privacy shield.
 fn page(run: Run<'_>, tab: Option<TabId>, request: &serde_json::Value) -> Reply {
+    let shown = |text: String| super::privacy::shown(&text).into_owned();
+
     match script(run, "js", tab.map(Probe::Tab), request) {
         Ok((tab, page)) => Reply::Page(Page {
             tab,
-            title: page.title,
-            url: page.url,
-            text: page.text,
+            title: shown(page.title),
+            url: shown(page.url),
+            text: shown(page.text),
             truncated: page.truncated,
         }),
         Err(failure) => reply_for(failure),
