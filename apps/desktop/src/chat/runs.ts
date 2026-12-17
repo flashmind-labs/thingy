@@ -17,7 +17,7 @@ import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, endTool, foldsWhenDone, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
+import { endAgent, endTool, findCall, foldsWhenDone, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer } from "./queue.ts";
@@ -49,6 +49,14 @@ export function finish(id: string | null, turn: Turn) {
   turnState(turn).ended = Date.now();
   endThought(turn);
   stopTools(turnState(turn).steps);
+
+  // A call shown before a prompt sent into the run that never ended does not finish either.
+  for (const earlier of runTurns.get(turn) ?? []) {
+    if (earlier === turn) continue;
+    stopTools(turnState(earlier).steps);
+    drawWork(earlier);
+  }
+
   turnState(turn).folded = foldsWhenDone(turnState(turn));
   drawWork(turn);
   replyActs(turn);
@@ -88,6 +96,8 @@ const followed = (turn: Turn) => turn.body.isConnected && turn.body === body() &
 const steerers = new WeakMap<Turn, (text: string) => void>();
 /// The turn a run moved on to from each turn it drew into before.
 const movedTo = new WeakMap<Turn, Turn>();
+/// Every turn a run drew into, oldest first, by each of them.
+const runTurns = new WeakMap<Turn, Turn[]>();
 
 /// The turn run `runId` of chat `id` draws into now, ended where it stands,
 /// and a new turn for `text`, sent into it, that the rest of the run draws
@@ -112,6 +122,12 @@ export function latest(turn: Turn): Turn {
 export function follow(id: string | null, first: Turn) {
   const channel = new Channel<BarEvent>();
   let turn = first;
+  const turns = [first];
+  runTurns.set(first, turns);
+  // A call ends, or its agent calls, in the turn that shows it: the server
+  // takes a prompt sent into the run once its calls end, but the answer can
+  // come before their results.
+  const holding = (call: string) => turns.findLast(at => findCall(turnState(at).steps, call) !== null) ?? turn;
   // The text so far, and where the run moved on: a piece of text that goes
   // on past that point draws only what came after.
   let written: { segment: number; html: string } | null = null, cut: { segment: number; html: string } | null = null;
@@ -143,6 +159,8 @@ export function follow(id: string | null, first: Turn) {
     drawWork(next);
     cut = written;
     turn = next;
+    turns.push(next);
+    runTurns.set(next, turns);
     movedTo.set(was, next);
     steerers.delete(was);
     steerers.set(next, moveOn);
@@ -181,15 +199,20 @@ export function follow(id: string | null, first: Turn) {
         const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { task: ev.description, summary: null, steps: [] } : null;
         const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent };
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
-        else startAgentCall(turnState(turn).steps, ev.parent, step, Date.now());
+        else {
+          const at = holding(ev.parent);
+          startAgentCall(turnState(at).steps, ev.parent, step, Date.now());
+          if (at !== turn) drawWork(at);
+        }
         drawWork(turn);
         break;
       }
       case "tool_result": {
-        endTool(turnState(turn).steps, ev.call_id, ev.success);
-        if (ev.agent) endAgent(turnState(turn).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
-        drawWork(turn);
-        toolOutput(turn, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
+        const at = holding(ev.call_id);
+        endTool(turnState(at).steps, ev.call_id, ev.success);
+        if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
+        drawWork(at);
+        toolOutput(at, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
         break;
       }
       case "sources": sourceRow(turn, ev.sources); break;

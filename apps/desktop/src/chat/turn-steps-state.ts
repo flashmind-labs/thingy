@@ -82,7 +82,7 @@ function allCalls(calls: readonly Step[]): Step[] {
 }
 
 /// Call `id`, of the turn or one of its agents.
-function findCall(steps: readonly TurnStep[], id: string): Step | null {
+export function findCall(steps: readonly TurnStep[], id: string): Step | null {
   return allCalls(toolSteps(steps)).find(call => call.id === id) ?? null;
 }
 

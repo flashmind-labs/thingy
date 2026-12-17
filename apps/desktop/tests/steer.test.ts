@@ -153,6 +153,67 @@ test("a stopped reply keeps what it showed: its steps, open, and its text", asyn
 });
 
 // Last: an older server is remembered for the rest of the run of the app.
+test("a call's result that comes after a prompt sent into the reply finishes the call where it shows", async () => {
+  const { turn, emit } = running("Find my employment contract");
+  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
+  runFrames();
+
+  // The server takes the prompt once the call ends, but its answer can come before the call's result.
+  answers.steer_run = "taken";
+  await send("Look in Downloads too");
+  await settle();
+  const next = turnsOf(body()!).at(-1)!;
+  assert.notEqual(next, turn);
+  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
+  runFrames();
+
+  const element = turnElement(turn)!;
+  assert.equal(!!element.querySelector(".dspin"), false, "the call no longer shows as running");
+  assert.ok(!!element.querySelector(".dok"), "the call shows as done");
+  assert.equal(!!turnElement(next)?.querySelector(".tool.step"), false, "the call stays with its own turn");
+  emit({ kind: "finished", status: "completed" });
+  delete answers.steer_run;
+});
+
+test("a call that never ended before a prompt sent into the reply stops with the reply", async () => {
+  const { turn, emit } = running("Find my employment contract");
+  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
+  answers.steer_run = "taken";
+  await send("Look in Downloads too");
+  await settle();
+  emit({ kind: "finished", status: "cancelled" });
+  runFrames();
+  assert.equal(!!turnElement(turn)!.querySelector(".dspin"), false, "nothing of the reply spins once it ended");
+  delete answers.steer_run;
+});
+
+test("two prompts sent into a reply at once leave no empty turn with a heading", async () => {
+  const { turn, emit } = running("Find my employment contract");
+  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
+  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
+  runFrames();
+
+  answers.steer_run = "taken";
+  await Promise.all([send("Look in Downloads too"), send("And on the Desktop")]);
+  await settle();
+  const turns = turnsOf(body()!);
+  const [first, second] = turns.slice(-2);
+  assert.notEqual(first, turn);
+  assert.match(said(first!), /Look in Downloads too/);
+  assert.match(said(second!), /And on the Desktop/);
+  emit({ kind: "tool_started", call_id: "call-2", name: "mac_run_command", description: "Searching Downloads", parent: null });
+  emit({ kind: "tool_result", call_id: "call-2", name: "mac_run_command", success: true } as BarEvent);
+  emit({ kind: "text", segment: 1, html: "<p>Found it.</p>" });
+  emit({ kind: "finished", status: "completed" });
+  runFrames();
+
+  assert.equal(!!turnElement(first!)?.querySelector(".dcoderturn"), false, "no heading over nothing done");
+  assert.doesNotMatch(said(first!), /Worked/);
+  assert.match(turnElement(second!)?.querySelector(".dcoderturn")?.textContent ?? "", /1 tool call/);
+  delete answers.steer_run;
+});
+
+
 test("with an older server, prompts wait in the queue and go out as one", async () => {
   const { emit } = running("Find a flight");
   answers.steer_run = "unsupported";

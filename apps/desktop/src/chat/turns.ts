@@ -141,7 +141,8 @@ export function drawWork(turn: Turn) {
   };
   const work: WorkView = {
     key,
-    heading: turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length && !running ? key : null, opened }),
+    // A turn that ended having done nothing, such as one a second prompt sent into the run cut at once, has nothing to head, as when read back.
+    heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length && !running ? key : null, opened }) : null,
     blocks,
     live: live ? { thinking, start: data.begun } : null,
     toggleThought: (index, open) => {
