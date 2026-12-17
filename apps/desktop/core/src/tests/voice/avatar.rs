@@ -340,3 +340,151 @@ const SCREEN_2X: Area = Area {
     width: 2880.0,
     height: 1750.0,
 };
+
+/// A MacBook Air's built-in screen, as AppKit reports it: 1470 by 956
+/// points, a 32 point housing with 640 points of menu bar left of it and
+/// 640 right, the menu bar shown and the Dock at the bottom.
+fn air() -> Display {
+    Display {
+        frame: Area {
+            x: 0.0,
+            y: 0.0,
+            width: 1470.0,
+            height: 956.0,
+        },
+        visible: Area {
+            x: 0.0,
+            y: 70.0,
+            width: 1470.0,
+            height: 956.0 - 70.0 - 32.0,
+        },
+        inset: 32.0,
+        left: 640.0,
+        right: 640.0,
+    }
+}
+
+/// A Mac Studio's display: no housing, no menu bar areas beside one.
+fn studio() -> Display {
+    Display {
+        frame: Area {
+            x: 0.0,
+            y: 0.0,
+            width: 2560.0,
+            height: 1440.0,
+        },
+        visible: Area {
+            x: 0.0,
+            y: 0.0,
+            width: 2560.0,
+            height: 1440.0 - 25.0,
+        },
+        inset: 0.0,
+        left: 0.0,
+        right: 0.0,
+    }
+}
+
+#[test]
+fn the_notch_is_found_on_a_screen_with_one_and_none_elsewhere() {
+    assert_eq!(
+        air().notch(),
+        Some((
+            640.0,
+            Notch {
+                width: 190.0,
+                height: 32.0,
+            },
+        ))
+    );
+    assert_eq!(studio().notch(), None);
+
+    // A screen in a mode that hides the housing reports areas but no inset.
+    let hidden = Display {
+        inset: 0.0,
+        ..air()
+    };
+    assert_eq!(hidden.notch(), None);
+}
+
+#[test]
+fn a_screen_without_a_notch_keeps_what_the_menu_bar_leaves() {
+    let studio = studio();
+    assert_eq!(studio.safe_top(), 1415.0);
+    assert_eq!(
+        studio.safe_area(1440.0),
+        Area {
+            x: 0.0,
+            y: 25.0,
+            width: 2560.0,
+            height: 1415.0,
+        }
+    );
+
+    // With the menu bar hidden it may reach the top: nothing covers it.
+    let hidden = Display {
+        visible: Area {
+            height: 1440.0,
+            ..studio.visible
+        },
+        ..studio
+    };
+    assert_eq!(hidden.safe_top(), 1440.0);
+    assert_eq!(hidden.safe_area(1440.0).y, 0.0);
+}
+
+#[test]
+fn a_notched_screen_keeps_below_the_housing_with_the_menu_bar_hidden() {
+    let air = air();
+    // The menu bar is as tall as the housing: nothing changes.
+    assert_eq!(air.safe_top(), 924.0);
+    assert_eq!(air.safe_area(956.0).y, 32.0);
+
+    // The menu bar hidden, or a full-screen app: the visible part reaches
+    // the top, but the housing still covers it.
+    let hidden = Display {
+        visible: Area {
+            height: 956.0 - 70.0,
+            ..air.visible
+        },
+        ..air
+    };
+    assert_eq!(hidden.safe_top(), 924.0);
+    assert_eq!(
+        hidden.safe_area(956.0),
+        Area {
+            x: 0.0,
+            y: 32.0,
+            width: 1470.0,
+            height: 924.0 - 70.0,
+        }
+    );
+}
+
+#[test]
+fn a_notched_screen_beside_the_main_one_keeps_below_its_own_housing() {
+    // The Air is to the left of a taller main display, its bottom level
+    // with the main one's, its menu bar hidden.
+    let air = Display {
+        frame: Area {
+            x: -1470.0,
+            ..air().frame
+        },
+        visible: Area {
+            x: -1470.0,
+            y: 0.0,
+            width: 1470.0,
+            height: 956.0,
+        },
+        ..air()
+    };
+    let area = air.safe_area(1440.0);
+    assert_eq!(area.x, -1470.0);
+    // From the main display's top: 1440 - 956 to the Air's top, then 32.
+    assert_eq!(area.y, 1440.0 - 956.0 + 32.0);
+    assert_eq!(area.height, 924.0);
+
+    let dock = air.dock();
+    assert_eq!(dock.top, 956.0);
+    assert_eq!(dock_left(dock, 430.0), -1470.0 + 520.0);
+}

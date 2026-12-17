@@ -9,9 +9,9 @@ mod link;
 mod overlay;
 
 pub(crate) use link::DesktopLink;
-#[cfg(target_os = "macos")]
-pub(crate) use overlay::make_windows;
 pub(crate) use overlay::{ACCESS_EVENT, STRIP, ScreenOverlay};
+#[cfg(target_os = "macos")]
+pub(crate) use overlay::{make_windows, screens_changed};
 pub(crate) use thingy_desktop_core::desktop::{Desktop, chrome, hands, serve, watch};
 #[cfg(target_os = "macos")]
 use thingy_desktop_core::desktop::{escape, takeover};

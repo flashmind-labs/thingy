@@ -2,8 +2,8 @@
 //! gesture in screen points. Convert to the saved physical coordinates only
 //! when updating the avatar's placement.
 use super::{
-    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, Corner, Edge, MARGIN, Screen, Side, corner_at,
-    reduce_motion,
+    Area, Avatar, AvatarPoint, CELL, CLICK_SLOP, Corner, Display, Edge, MARGIN, Screen, Side,
+    corner_at, reduce_motion,
 };
 use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound, run_on_main};
@@ -201,9 +201,10 @@ fn velocity(samples: &VecDeque<(f64, Point)>) -> Point {
     }
 }
 
-/// Give the page the same safe work areas when native tracking is unavailable.
-/// Its throw animation uses physical pixels.
-pub fn throw_screens() -> Option<Vec<Screen>> {
+/// The part of each screen a window may take, clear of the menu bar, the
+/// Dock and the notch, in the physical pixels Tauri places windows in, the
+/// main screen first. The page's throw and the robot's spot keep to it.
+pub fn safe_screens() -> Option<Vec<Screen>> {
     let desktop = run_on_main(Desktop::read)?;
 
     Some(
@@ -234,23 +235,7 @@ impl Desktop {
         let top = displays.firstObject()?.frame().size.height;
         let screens = displays
             .iter()
-            .map(|s| {
-                let f = s.visibleFrame();
-                let frame = s.frame();
-                // The menu bar can hide, but the camera housing still covers the top.
-                let safe_top = frame.origin.y + frame.size.height - s.safeAreaInsets().top;
-                let visible_top = (f.origin.y + f.size.height).min(safe_top);
-
-                (
-                    Area {
-                        x: f.origin.x,
-                        y: top - visible_top,
-                        width: f.size.width,
-                        height: visible_top - f.origin.y,
-                    },
-                    s.backingScaleFactor(),
-                )
-            })
+            .map(|s| (Display::read(&s).safe_area(top), s.backingScaleFactor()))
             .collect();
         Some(Self { top, screens })
     }

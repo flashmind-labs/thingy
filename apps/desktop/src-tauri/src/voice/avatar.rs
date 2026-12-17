@@ -52,13 +52,13 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, Window,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
-#[cfg(target_os = "macos")]
-use thingy_desktop_core::voice::avatar::motion;
 pub use thingy_desktop_core::voice::avatar::{
     Area, Avatar, CELL, Clicked, Clicks, Corner, DockScreen, MARGIN, Notch, Press, Release, Screen,
     beside_bar, corner_at, default_spot, dock_frame, dock_left, double_click_interval, frame,
     glide_step, is_click, reduce_motion, screen_at, spot_of,
 };
+#[cfg(target_os = "macos")]
+use thingy_desktop_core::voice::avatar::{Display, motion};
 
 pub const LABEL: &str = "avatar";
 /// How far, in physical pixels, a move may land from where Thingy put the
@@ -278,6 +278,57 @@ pub fn undock<R: Runtime>(app: &AppHandle<R>) {
 pub(crate) fn is_docked<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<Avatar>()
         .is_some_and(|a| a.place().docked.is_some())
+}
+
+/// Puts the avatar back on the screens there are now, after a display came
+/// or went or changed resolution: docked around the notch of the screen
+/// that has one, or at its spot.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn screens_changed<R: Runtime>(app: &AppHandle<R>) {
+    let Some(avatar) = app.get_webview_window(LABEL) else {
+        return;
+    };
+
+    if !avatar.is_visible().unwrap_or(false) {
+        return;
+    }
+
+    let tab = app.try_state::<Avatar>().is_some_and(|a| a.place().tab);
+    let placed = avatar
+        .inner_size()
+        .and_then(|size| put(app, &avatar, size.cast(), tab));
+
+    if let Err(e) = placed {
+        log::warn!("placing the avatar on the screens now: {e}");
+    }
+}
+
+/// Places the windows Thingy keeps near the top of a screen again whenever
+/// the screens change, so none is left under a notch or on a screen gone.
+/// Call once, on the main thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn watch_screens<R: Runtime>(app: &AppHandle<R>) {
+    use block2::RcBlock;
+    use objc2_app_kit::NSApplicationDidChangeScreenParametersNotification;
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    use std::ptr::NonNull;
+
+    let app = app.clone();
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+        screens_changed(&app);
+        crate::desktop::screens_changed(&app);
+    });
+    // SAFETY: with no object and no queue the block runs on the main thread,
+    // where AppKit posts the notification. It watches for the app's life.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidChangeScreenParametersNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    std::mem::forget(observer);
 }
 
 /// Shows or hides the strip that says what the assistant does on the Mac.
@@ -510,11 +561,6 @@ fn watch_release<R: Runtime>(app: &AppHandle<R>) {
             return;
         }
 
-        #[cfg(target_os = "macos")]
-        let Some(screens) = motion::throw_screens() else {
-            return;
-        };
-        #[cfg(not(target_os = "macos"))]
         let screens = match screens(&app) {
             Ok(screens) => screens,
             Err(e) => {
@@ -1180,21 +1226,7 @@ fn put_docked<R: Runtime>(
 fn dock_screen(mtm: objc2::MainThreadMarker) -> Option<DockScreen> {
     use objc2_app_kit::NSScreen;
 
-    let of = |screen: &NSScreen| {
-        let frame = screen.frame();
-        let height = screen.safeAreaInsets().top;
-        let left = screen.auxiliaryTopLeftArea().size.width;
-        let sides = left + screen.auxiliaryTopRightArea().size.width;
-        let width = frame.size.width - sides;
-        let notch =
-            (height > 0.0 && width > 0.0 && left > 0.0).then_some((left, Notch { width, height }));
-        DockScreen {
-            x: frame.origin.x,
-            width: frame.size.width,
-            top: frame.origin.y + frame.size.height,
-            notch,
-        }
-    };
+    let of = |screen: &NSScreen| Display::read(screen).dock();
     let screens: Vec<DockScreen> = NSScreen::screens(mtm).iter().map(|s| of(&s)).collect();
     screens
         .iter()
@@ -1244,7 +1276,22 @@ fn area_at<R: Runtime>(app: &AppHandle<R>, at: AvatarPoint) -> Option<Area> {
     screen_at(at, screens(app).ok()?).map(|screen| screen.area)
 }
 
+/// The work area of each screen. On the Mac it also keeps clear of the
+/// notch, which the work area reaches with the menu bar hidden.
+#[cfg(target_os = "macos")]
 fn screens<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<Screen>> {
+    match motion::safe_screens() {
+        Some(screens) => Ok(screens),
+        None => work_areas(app),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn screens<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<Screen>> {
+    work_areas(app)
+}
+
+fn work_areas<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<Screen>> {
     Ok(app
         .available_monitors()?
         .iter()

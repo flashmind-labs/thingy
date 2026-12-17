@@ -2,8 +2,8 @@
 //! display that never take focus. The ring window covers the display and
 //! lets every click through; it draws a glow where the assistant last
 //! clicked or scrolled. The strip window is small, at the top centre under
-//! the menu bar, and takes clicks: it says what the assistant is working on
-//! and has Stop. A window that lets clicks through gets no pointer events
+//! the menu bar and the notch, and takes clicks: it says what the assistant
+//! is working on and has Stop. A window that lets clicks through gets no pointer events
 //! at all, so Stop needs a window of its own.
 
 use super::hands::{self, Spot};
@@ -14,6 +14,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 use thingy_desktop_core::desktop::{Overlay, Place, SessionId, TITLE};
+use thingy_desktop_core::voice::avatar::Area;
 use thingy_proto::desktop::{Held, Permission};
 
 pub(crate) const RING: &str = "desktop-ring";
@@ -361,8 +362,25 @@ fn note_click_through<R: Runtime>(ring: &WebviewWindow<R>) {
 #[cfg(not(target_os = "macos"))]
 fn note_click_through<R: Runtime>(_: &WebviewWindow<R>) {}
 
+/// Places the overlay again on the screens there are now, if it is up.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn screens_changed<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(ring), Some(strip)) = (app.get_webview_window(RING), app.get_webview_window(STRIP))
+    else {
+        return;
+    };
+
+    if !ring.is_visible().unwrap_or(false) {
+        return;
+    }
+
+    if let Err(e) = place(app, &ring, &strip) {
+        log::warn!("placing the overlay on the screens now: {e}");
+    }
+}
+
 /// The ring window over the whole main display, the strip at the top
-/// centre of what the menu bar leaves.
+/// centre of what the menu bar and the notch leave.
 fn place<R: Runtime>(
     app: &AppHandle<R>,
     ring: &WebviewWindow<R>,
@@ -374,12 +392,37 @@ fn place<R: Runtime>(
     ring.set_position(*monitor.position())?;
     ring.set_size(*monitor.size())?;
 
-    let area = monitor.work_area();
     let scale = monitor.scale_factor();
     strip.set_size(LogicalSize::new(STRIP_WIDTH, STRIP_HEIGHT))?;
-    let x = f64::from(area.position.x) + (f64::from(area.size.width) - STRIP_WIDTH * scale) / 2.0;
-    let y = f64::from(area.position.y) + STRIP_GAP * scale;
-    strip.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+    strip.set_position(strip_at(main_area(&monitor), scale))
+}
+
+/// The strip's top left corner, centred at the top of `area`, the main
+/// display's free area in physical pixels, on a screen of `scale`.
+fn strip_at(area: Area, scale: f64) -> PhysicalPosition<i32> {
+    let x = area.x + (area.width - STRIP_WIDTH * scale) / 2.0;
+    let y = area.y + STRIP_GAP * scale;
+    PhysicalPosition::new(x.round() as i32, y.round() as i32)
+}
+
+/// The main display's free area. On the Mac it keeps clear of the notch,
+/// which the work area reaches with the menu bar hidden; AppKit lists the
+/// main display first.
+fn main_area(monitor: &tauri::Monitor) -> Area {
+    #[cfg(target_os = "macos")]
+    if let Some(screen) = thingy_desktop_core::voice::avatar::motion::safe_screens()
+        .and_then(|screens| screens.into_iter().next())
+    {
+        return screen.area;
+    }
+
+    let work = monitor.work_area();
+    Area {
+        x: f64::from(work.position.x),
+        y: f64::from(work.position.y),
+        width: f64::from(work.size.width),
+        height: f64::from(work.size.height),
+    }
 }
 
 #[cfg(test)]

@@ -445,6 +445,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     {
         desktop::make_windows(app)?;
+        voice::avatar::watch_screens(app.handle());
         let link = desktop::DesktopLink::new(thingy.clone(), desk);
 
         if thingy.use_mac() {

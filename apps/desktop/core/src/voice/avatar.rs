@@ -409,6 +409,86 @@ pub struct DockScreen {
     pub notch: Option<(f64, Notch)>,
 }
 
+/// What AppKit says of the top of a screen, in its points, with the origin
+/// at the bottom left of the main screen: the whole screen, the part the
+/// menu bar and the Dock leave, how far down the camera housing reaches,
+/// and how wide the menu bar is left and right of it. One reading serves
+/// every window Thingy puts near the top of a screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Display {
+    pub frame: Area,
+    pub visible: Area,
+    /// `safeAreaInsets().top`: the housing's height, or 0 without one.
+    pub inset: f64,
+    /// The widths of `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`.
+    pub left: f64,
+    pub right: f64,
+}
+
+impl Display {
+    /// Reads `screen`. Call on the main thread.
+    #[cfg(target_os = "macos")]
+    pub fn read(screen: &objc2_app_kit::NSScreen) -> Self {
+        let area = |r: objc2_core_foundation::CGRect| Area {
+            x: r.origin.x,
+            y: r.origin.y,
+            width: r.size.width,
+            height: r.size.height,
+        };
+        Self {
+            frame: area(screen.frame()),
+            visible: area(screen.visibleFrame()),
+            inset: screen.safeAreaInsets().top,
+            left: screen.auxiliaryTopLeftArea().size.width,
+            right: screen.auxiliaryTopRightArea().size.width,
+        }
+    }
+
+    /// The notch's left edge from the screen's, and its size; none on a
+    /// screen without one, such as an external display.
+    pub fn notch(&self) -> Option<(f64, Notch)> {
+        let width = self.frame.width - self.left - self.right;
+        (self.inset > 0.0 && width > 0.0 && self.left > 0.0).then_some((
+            self.left,
+            Notch {
+                width,
+                height: self.inset,
+            },
+        ))
+    }
+
+    /// The highest a window may reach: the top of what the menu bar
+    /// leaves, and never above the housing's bottom, even with the menu
+    /// bar hidden or a full-screen app, when the visible part reaches the
+    /// top.
+    pub fn safe_top(&self) -> f64 {
+        let top = self.frame.y + self.frame.height;
+        (self.visible.y + self.visible.height).min(top - self.inset)
+    }
+
+    /// The visible part clear of the notch, in points from the top left of
+    /// the main screen, which is `main_height` high.
+    pub fn safe_area(&self, main_height: f64) -> Area {
+        let top = self.safe_top();
+        Area {
+            x: self.visible.x,
+            y: main_height - top,
+            width: self.visible.width,
+            height: top - self.visible.y,
+        }
+    }
+
+    /// The top of the screen, for docking live mode around its notch.
+    pub fn dock(&self) -> DockScreen {
+        DockScreen {
+            x: self.frame.x,
+            width: self.frame.width,
+            top: self.frame.y + self.frame.height,
+            notch: self.notch(),
+        }
+    }
+}
+
 /// The left edge of a docked window `width` wide on `screen`: centred on
 /// the notch, or on the screen without one, and never past either side.
 pub fn dock_left(screen: DockScreen, width: f64) -> f64 {
