@@ -2161,20 +2161,20 @@ impl<'a> State<'a> {
     /// assistant, which asks the user first on the approval card.
     fn safety(&self, line: &Line) -> Option<Ran> {
         let app = self.tree.as_ref().map(|tree| tree.app.as_str());
-        // A name not on screen fails on its own, touching nothing.
-        let on_screen = |name: &str| {
-            self.tree.as_ref().is_some_and(|tree| {
-                tree.text
-                    .lines()
-                    .filter_map(element)
-                    .any(|(_, _, seen)| seen.eq_ignore_ascii_case(name))
-            })
-        };
-        let named = |at: &Spot, page: bool| match at {
-            Spot::Named(name) if page || on_screen(name) => name.clone(),
-            Spot::Named(_) => String::new(),
-            Spot::Element(index) if page => self.page_name_of(ElementRef(*index)),
-            Spot::Element(index) => self.name_of(*index),
+        // Judged on the element the click picks, as it picks it; one that
+        // matches nothing fails on its own, touching nothing.
+        let named = |at: &Spot, page: bool| match (at, page) {
+            (Spot::Named(name), true) => self
+                .page
+                .as_ref()
+                .and_then(|page| page_named(&page.text, name))
+                .map(|index| self.page_name_of(ElementRef(index)))
+                .unwrap_or_default(),
+            (Spot::Element(index), true) => self.page_name_of(ElementRef(*index)),
+            (at, false) => self
+                .resolve(at)
+                .map(|index| self.name_of(index))
+                .unwrap_or_default(),
         };
         let risk = match line {
             Line::Run(command) => safety::command(command),

@@ -391,7 +391,16 @@ impl Live {
                 }
 
                 self.phase = self.idle();
+                // Over new words still coming, they wait for the pause.
+                let talking = !self.turn.is_empty();
                 self.turn.restore(&text);
+
+                if talking {
+                    self.armed = true;
+                    out.extend([self.resume(), Effect::Show]);
+                    return out;
+                }
+
                 out.extend(self.send());
                 out
             }

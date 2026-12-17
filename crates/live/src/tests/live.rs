@@ -1035,3 +1035,18 @@ fn dictation_needs_the_mac_and_skips_tasks() {
     let out = live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
     assert_eq!(sends(&out), Some("type a reply to Anna"));
 }
+
+#[test]
+fn words_that_miss_the_turn_wait_for_a_phrase_begun_after_them() {
+    let t = Instant::now();
+    let mut live = acting(t);
+    says(&mut live, "and the other one", at(t, 2000));
+    live.input(Input::Tick, closes(t, 2000));
+    live.input(Input::SpeakDone, at(t, 3000));
+    says(&mut live, "in blue", at(t, 3200));
+    let out = live.input(Input::NotSteered("and the other one".into()), at(t, 3300));
+    assert_eq!(sends(&out), None);
+    assert_eq!(live.text(), "and the other one in blue");
+    let out = live.input(Input::Tick, at(t, 3200) + PAUSE_SEND);
+    assert_eq!(sends(&out), Some("and the other one in blue"));
+}

@@ -1970,7 +1970,8 @@ async fn words_said_before_the_first_reply_go_with_the_request() {
 
 #[tokio::test]
 async fn a_click_that_deletes_goes_to_the_assistant_to_ask_first() {
-    let model = Model::with(vec![Script::Fixed(vec!["click \"Delete account\"\n"])]);
+    // A near name picks the same button, and is judged on it.
+    let model = Model::with(vec![Script::Fixed(vec!["click \"delete\"\n"])]);
     let mac = Mac {
         screen: Some(Tree {
             text: "window \"Settings\"\n  [1] button \"Delete account\"".into(),

@@ -56,6 +56,14 @@ impl Voice {
                     me.toast(&action.label());
                     me.input(id, Input::SpeakDone);
                 }
+                // "Undo all of that" with nothing to undo: the assistant could
+                // only guess. A video off YouTube still goes to it, which can
+                // find the player's own button.
+                Reply::Failed { reason, .. } if action == Action::Rewind => {
+                    log::info!("live {id}: instant command did not run: {reason}");
+                    me.toast(&reason);
+                    me.input(id, Input::SpeakDone);
+                }
                 reply => {
                     log::info!("live {id}: instant command did not run, sending it: {reply:?}");
                     me.send(id, text, new_chat);
