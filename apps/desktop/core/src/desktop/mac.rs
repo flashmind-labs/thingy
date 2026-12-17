@@ -1288,7 +1288,7 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
         frame: frame.map(as_frame),
         handle: Element {
             center,
-            label: format!("{label:?}"),
+            label: format!("{:?}", privacy::shown(&label)),
             seen,
             ax,
         },
@@ -2512,6 +2512,7 @@ fn keys_landed(field: &AXUIElement, text: &str, before: &str) -> Landing {
 /// Typed keys changed `field`, but it does not show the text.
 fn typed_wrong(field: &AXUIElement, count: usize) -> Reply {
     let now = string_attr(field, "AXValue").unwrap_or_default();
+    let now = privacy::shown(&now);
     log::info!("typed keys changed the field, not as typed");
     failed(format!(
         "Typed {count} characters, but the focused field shows {now:?}; look before typing again."
