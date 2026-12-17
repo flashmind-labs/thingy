@@ -3,6 +3,7 @@
 //! server and plays the audio for each `Effect`.
 
 use crate::{
+    ahead::{Ahead, Correction, Heard},
     command::{Command, goes_on, stops_at_once, stops_turn},
     dictation::{Dictation, dictates},
     turn::{Closed, Turn},
@@ -72,6 +73,10 @@ pub enum Input {
     Engaged,
     /// More words from the transcript.
     Words(String),
+    /// The words after the last of `Words` that stayed the same as the
+    /// transcript went on, and so will likely settle as they are. Only
+    /// clauses that run ahead read them.
+    Steady(String),
     /// Time passed; checks pauses.
     Tick,
     /// The turn took a step, such as on the Mac: words said over it from
@@ -200,6 +205,16 @@ pub enum Effect {
         text: String,
         done: bool,
     },
+    /// Runs `text`, a whole clause of the turn and an instant command, now
+    /// while the user still talks, after the clauses sent ahead before it.
+    /// The `Send` that ends the turn carries all of it; what ran is left
+    /// out of the message with `rest`.
+    Ahead {
+        text: String,
+    },
+    /// The user corrected themselves: the clauses sent ahead that have not
+    /// run yet are dropped.
+    Retract(Correction),
 }
 
 #[derive(Debug)]
@@ -243,6 +258,13 @@ pub struct Live {
     dictates: bool,
     /// The dictation going on.
     dictation: Option<Dictation>,
+    /// Whether clauses that are instant commands run as they are heard,
+    /// which needs the Mac.
+    runs_ahead: bool,
+    /// The clauses of this turn sent ahead of its end.
+    ahead: Ahead,
+    /// The steady words after the settled ones.
+    steady: String,
 }
 
 impl Live {
@@ -268,6 +290,9 @@ impl Live {
             over: false,
             dictates: false,
             dictation: None,
+            runs_ahead: false,
+            ahead: Ahead::default(),
+            steady: String::new(),
         }
     }
 
@@ -325,6 +350,13 @@ impl Live {
         self.dictates = on;
     }
 
+    /// Whether whole clauses that are instant commands run as they are
+    /// heard, before the turn ends, which needs Thingy to be allowed to use
+    /// the Mac.
+    pub fn set_ahead(&mut self, on: bool) {
+        self.runs_ahead = on;
+    }
+
     /// How long a pause after speech waits before it sends.
     pub fn set_pause(&mut self, pause: Duration) {
         self.pause = pause.clamp(PAUSE_RANGE.0, PAUSE_RANGE.1);
@@ -352,6 +384,8 @@ impl Live {
             (_, Input::Cancel) => self.leave(Leaving::Asked),
             (Phase::Listening | Phase::Holding | Phase::Waiting, Input::Words(delta)) => {
                 self.turn.hear(&delta);
+                // The steady words just settled into these.
+                self.steady.clear();
                 self.active_at = now;
                 self.heard_at = now;
                 self.armed = true;
@@ -361,8 +395,17 @@ impl Live {
                     out.push(Effect::Dictate { text, done: false });
                 }
 
+                out.extend(self.run_ahead());
                 out.push(Effect::Show);
                 out
+            }
+            (Phase::Listening | Phase::Holding, Input::Steady(steady)) => {
+                if steady == self.steady {
+                    return Vec::new();
+                }
+
+                self.steady = steady;
+                self.run_ahead()
             }
             (Phase::Thinking | Phase::Speaking, Input::Words(delta)) => {
                 self.barge.hear(&delta);
@@ -381,6 +424,7 @@ impl Live {
             // The user is talking: the words wait in front of what they say.
             (Phase::Holding, Input::NotSteered(text)) => {
                 self.turn.restore(&text);
+                self.ahead.hold();
                 vec![Effect::Show]
             }
             (_, Input::NotSteered(text)) => {
@@ -394,6 +438,7 @@ impl Live {
                 // Over new words still coming, they wait for the pause.
                 let talking = !self.turn.is_empty();
                 self.turn.restore(&text);
+                self.ahead.hold();
 
                 if talking {
                     self.armed = true;
@@ -493,6 +538,7 @@ impl Live {
             (Phase::Holding, Input::HoldEnd) => self.hold_end(),
             (Phase::Holding, Input::HoldCancel) => {
                 self.turn.clear();
+                self.clear_ahead();
                 self.dictation = None;
                 self.phase = self.idle();
                 vec![self.resume(), Effect::Toast(Toast::Cancelled), Effect::Show]
@@ -595,6 +641,7 @@ impl Live {
         let sent = std::mem::take(&mut self.sent);
         if !sent.is_empty() {
             self.turn.restore(&sent);
+            self.ahead.hold();
             self.armed = false;
         }
     }
@@ -685,6 +732,7 @@ impl Live {
                 let mut out = self.interrupt(now);
                 // The message just sent and what followed it go again as one.
                 self.turn.restore(&heard);
+                self.ahead.hold();
                 self.restore();
                 self.armed = true;
                 self.active_at = last_word;
@@ -712,6 +760,7 @@ impl Live {
 
         if carried {
             self.turn.restore(&heard);
+            self.ahead.hold();
             self.armed = true;
         }
 
@@ -765,6 +814,30 @@ impl Live {
         self.dictation.get_or_insert_default().update(&said, last)
     }
 
+    /// Runs the clauses heard so far that are whole and instant commands,
+    /// or takes back those not run yet after a correction.
+    fn run_ahead(&mut self) -> Vec<Effect> {
+        if !self.runs_ahead || !matches!(self.phase, Phase::Listening | Phase::Holding) {
+            return Vec::new();
+        }
+
+        let said = format!("{} {}", self.turn.text(), self.steady);
+
+        match self.ahead.hear(said.trim()) {
+            Heard::Run(clauses) => clauses
+                .into_iter()
+                .map(|text| Effect::Ahead { text })
+                .collect(),
+            Heard::Retract(correction) => vec![Effect::Retract(correction)],
+        }
+    }
+
+    /// A new turn starts: no clause of it ran ahead yet.
+    fn clear_ahead(&mut self) {
+        self.ahead.clear();
+        self.steady.clear();
+    }
+
     fn send(&mut self) -> Vec<Effect> {
         let text = self.turn.text();
         let mut out = self.not_soon();
@@ -779,6 +852,7 @@ impl Live {
             let rest = self.dictate(true).unwrap_or_default();
             self.dictation = None;
             self.turn.clear();
+            self.clear_ahead();
             self.armed = false;
             out.extend([
                 Effect::Dictate {
@@ -793,6 +867,7 @@ impl Live {
         }
 
         self.turn.clear();
+        self.clear_ahead();
         self.phase = Phase::Thinking;
         // The conversation started: from here live mode listens between turns.
         self.hold_only = false;

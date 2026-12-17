@@ -1050,3 +1050,109 @@ fn words_that_miss_the_turn_wait_for_a_phrase_begun_after_them() {
     let out = live.input(Input::Tick, at(t, 3200) + PAUSE_SEND);
     assert_eq!(sends(&out), Some("and the other one in blue"));
 }
+
+fn aheads(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Ahead { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ahead_live(t: Instant) -> Live {
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_ahead(true);
+    live
+}
+
+#[test]
+fn whole_clauses_run_while_the_user_still_talks() {
+    let t = Instant::now();
+    let mut live = ahead_live(t);
+    // Steady words of the partial transcript, before any settle.
+    let out = live.input(
+        Input::Steady("open the calculator, then".into()),
+        at(t, 100),
+    );
+    assert_eq!(aheads(&out), vec!["open the calculator"]);
+    assert_eq!(live.phase(), Phase::Listening);
+
+    let out = live.input(
+        Input::Steady("open the calculator, then open Chess then".into()),
+        at(t, 600),
+    );
+    assert_eq!(aheads(&out), vec!["open Chess"]);
+
+    // The words settle as they were: nothing runs twice.
+    let out = live.input(
+        Input::Words("Open the calculator, then open Chess, then zoom in.".into()),
+        at(t, 1200),
+    );
+    assert_eq!(aheads(&out), vec!["zoom in."]);
+
+    // The pause still ends the turn as before, with all of it.
+    let out = live.input(Input::Tick, at(t, 1200) + PAUSE_SEND);
+    assert_eq!(
+        sends(&out),
+        Some("Open the calculator, then open Chess, then zoom in.")
+    );
+}
+
+#[test]
+fn a_correction_retracts_clauses_not_run_yet() {
+    let t = Instant::now();
+    let mut live = ahead_live(t);
+    live.input(Input::Steady("open the calculator then".into()), at(t, 100));
+    let out = live.input(
+        Input::Steady("open the calculator then open chess no wait".into()),
+        at(t, 300),
+    );
+    assert_eq!(out, vec![Effect::Retract(Correction::Replace)]);
+    let out = live.input(
+        Input::Words("Open the calculator, then open Chess, no wait, Notes instead, then".into()),
+        at(t, 900),
+    );
+    assert!(aheads(&out).is_empty());
+}
+
+#[test]
+fn nothing_runs_ahead_without_the_mac_or_while_waiting() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    let out = live.input(Input::Steady("open Safari, then".into()), at(t, 100));
+    assert!(aheads(&out).is_empty());
+
+    let mut live = ahead_live(t);
+    says(&mut live, "Book the flight", at(t, 100));
+    live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    live.input(Input::Approval, at(t, 2000));
+    assert_eq!(live.phase(), Phase::Waiting);
+    let out = live.input(Input::Steady("open Safari, then".into()), at(t, 2100));
+    assert!(aheads(&out).is_empty());
+}
+
+#[test]
+fn a_turn_that_carries_earlier_words_runs_nothing_ahead() {
+    let t = Instant::now();
+    let mut live = ahead_live(t);
+    says(&mut live, "open Safari. then", at(t, 100));
+    live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    // Cancelled: the message comes back into the words, already run once.
+    live.input(Input::Cancel, at(t, 2000));
+    let out = live.input(Input::Steady("open Notes, then".into()), at(t, 2100));
+    assert!(aheads(&out).is_empty());
+}
+
+#[test]
+fn each_turn_starts_clean() {
+    let t = Instant::now();
+    let mut live = ahead_live(t);
+    let out = live.input(Input::Words("open Safari, then".into()), at(t, 100));
+    assert_eq!(aheads(&out), vec!["open Safari"]);
+    live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    live.input(Input::SpeakDone, at(t, 2000));
+    let out = live.input(Input::Words("open Safari, then".into()), at(t, 2100));
+    assert_eq!(aheads(&out), vec!["open Safari"]);
+}

@@ -195,6 +195,15 @@ impl Instants {
     }
 }
 
+/// Whether `said` is an instant command that may run while the user
+/// still talks: any but typing, which a dictation does as it is heard.
+pub(crate) fn runs_ahead(said: &str) -> bool {
+    match phrase(said) {
+        Some(Phrase::Do(Action::Type(_))) | None => false,
+        Some(_) => true,
+    }
+}
+
 /// What a phrase asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Phrase {
@@ -240,8 +249,9 @@ fn phrase(said: &str) -> Option<Phrase> {
 
     let action = match (fixed(&words), verb) {
         (Some(fixed), _) => fixed,
-        (None, "open" | "launch") => open(rest)?,
+        (None, "open" | "launch" | "abre" | "abrir" | "ábreme" | "abreme") => open(rest)?,
         (None, "scroll") => scroll(rest)?,
+        (None, "desplázate" | "desplazate") => scroll(spanish_way(rest)?)?,
         (None, "press") => Action::Press(keys_from_words(rest)?).into(),
         (None, "quit" | "close") => close(verb, rest)?,
         (None, _) => open(
@@ -278,10 +288,26 @@ fn fixed(words: &str) -> Option<Fixed> {
             keys("ctrl+shift+tab")
         }
         "new tab" | "open a new tab" | "open new tab" => keys("cmd+t"),
-        "go back" => keys("cmd+["),
+        "siguiente pestaña" | "pestaña siguiente" => keys("ctrl+tab"),
+        "pestaña anterior" => keys("ctrl+shift+tab"),
+        "nueva pestaña" | "abre una pestaña nueva" | "abre una nueva pestaña" => keys("cmd+t"),
+        "go back" | "atrás" | "vuelve atrás" | "ve atrás" => keys("cmd+["),
         "go forward" => keys("cmd+]"),
         "zoom in" => keys("cmd+="),
         "zoom out" => keys("cmd+-"),
+        "baja" | "bájalo" | "desplázate hacia abajo" | "scroll hacia abajo" => {
+            Some(Action::Scroll {
+                dx: 0,
+                dy: SCROLL_LINES,
+            })
+        }
+        "sube" | "súbelo" | "desplázate hacia arriba" | "scroll hacia arriba" => {
+            Some(Action::Scroll {
+                dx: 0,
+                dy: -SCROLL_LINES,
+            })
+        }
+        "pantalla completa" => Some(Action::FullScreen),
         "click" | "click here" | "click there" | "click it" | "click that" => {
             click(MouseButton::Left, 1)
         }
@@ -498,8 +524,27 @@ fn seek(words: &str) -> Option<u8> {
     (percent % 10 == 0 && percent < 100).then_some(percent / 10)
 }
 
+/// Words that make a Spanish `abre` a task: "abre la pestaña de ajustes".
+const TAREA: &[&str] = &[
+    "y", "de", "del", "en", "con", "para", "a", "al", "que", "mi", "mis", "un", "una", "esta",
+    "este", "eso", "nueva", "nuevo", "pestaña", "ventana", "luego",
+];
+
+/// Words no app is named by: "open the other tab", "open it".
+const NOT_APPS: &[&str] = &[
+    "tab", "tabs", "window", "windows", "other", "one", "ones", "it", "them", "that", "page",
+];
+
+/// Words before an app's name that are not part of it: "open the
+/// calculator", "abre la calculadora".
+const ARTICLES: &[&str] = &["the ", "el ", "la ", "los ", "las "];
+
 /// `open <app>`: a short name that does not read like a task.
 fn open(name: &str) -> Option<Fixed> {
+    let name = ARTICLES
+        .iter()
+        .find_map(|article| name.strip_prefix(article))
+        .unwrap_or(name);
     let name = name
         .strip_suffix(" app")
         .or_else(|| name.strip_suffix(" application"))
@@ -521,8 +566,11 @@ fn open(name: &str) -> Option<Fixed> {
 
     if words.is_empty()
         || words.len() > MAX_OPEN_WORDS
-        || words.iter().any(|word| TASK_WORDS.contains(word))
-        || matches!(name, "tab" | "window" | "it" | "up")
+        || words
+            .iter()
+            .any(|word| TASK_WORDS.contains(word) || TAREA.contains(word))
+        || words.iter().any(|word| NOT_APPS.contains(word))
+        || matches!(name, "up")
     {
         return None;
     }
@@ -577,6 +625,17 @@ fn scroll(rest: &str) -> Option<Fixed> {
         _ => return None,
     };
     Some(Action::Scroll { dx, dy }.into())
+}
+
+/// "hacia abajo" and the like as the English way `scroll` takes.
+fn spanish_way(rest: &str) -> Option<&'static str> {
+    match rest {
+        "hacia abajo" | "abajo" => Some("down"),
+        "hacia arriba" | "arriba" => Some("up"),
+        "a la derecha" | "hacia la derecha" => Some("right"),
+        "a la izquierda" | "hacia la izquierda" => Some("left"),
+        _ => None,
+    }
 }
 
 fn number_word(word: &str) -> Option<i32> {
