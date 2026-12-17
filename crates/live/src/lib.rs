@@ -4,6 +4,7 @@
 //! out, and how loud the microphone is.
 
 mod command;
+mod dictation;
 mod instant;
 mod level;
 mod live;
@@ -11,6 +12,7 @@ mod reading;
 mod turn;
 
 pub use command::goes_on;
+pub use dictation::{Dictation, dictates};
 pub use instant::{AGAIN_WITHIN, Action, Instants, Tile, Video};
 pub use level::pcm16_level;
 pub use live::{

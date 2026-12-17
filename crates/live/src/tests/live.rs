@@ -982,3 +982,56 @@ fn a_kill_switch_stops_a_turn_and_does_nothing_otherwise() {
     assert!(live.input(Input::Stop, at(t, 2100)).is_empty());
     assert!(!live.is_over());
 }
+
+fn dictated(effects: &[Effect]) -> Vec<(String, bool)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Dictate { text, done } => Some((text.clone(), *done)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn dictation_types_as_it_is_heard_and_sends_nothing() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_dictation(true);
+    let out = live.input(Input::Words("Type hello".into()), at(t, 100));
+    assert!(dictated(&out).is_empty());
+    let out = live.input(Input::Words(" there, how are".into()), at(t, 400));
+    assert_eq!(dictated(&out), vec![("hello there, how".to_owned(), false)]);
+    let out = live.input(Input::Words(" you".into()), at(t, 700));
+    assert_eq!(dictated(&out), vec![(" are".to_owned(), false)]);
+
+    // The pause that would send types the rest instead.
+    let out = live.input(Input::Tick, at(t, 700) + PAUSE_SEND);
+    assert_eq!(dictated(&out), vec![(" you".to_owned(), true)]);
+    assert!(out.contains(&Effect::Toast(Toast::Typed)));
+    assert_eq!(sends(&out), None);
+    assert_eq!(live.phase(), Phase::Listening);
+    assert_eq!(live.text(), "");
+
+    // The next phrase is a message again.
+    says(&mut live, "What's on my calendar", at(t, 5000));
+    let out = live.input(Input::Tick, at(t, 5000) + PAUSE_SEND);
+    assert_eq!(sends(&out), Some("What's on my calendar"));
+}
+
+#[test]
+fn dictation_needs_the_mac_and_skips_tasks() {
+    let t = Instant::now();
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    // Off: "type" goes as a message, for the assistant.
+    says(&mut live, "type hello there friend", at(t, 100));
+    let out = live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    assert_eq!(sends(&out), Some("type hello there friend"));
+
+    let (mut live, _) = Live::listening(EndMode::Pause, t);
+    live.set_dictation(true);
+    let out = live.input(Input::Words("type a reply to Anna".into()), at(t, 100));
+    assert!(dictated(&out).is_empty());
+    let out = live.input(Input::Tick, at(t, 100) + PAUSE_SEND);
+    assert_eq!(sends(&out), Some("type a reply to Anna"));
+}

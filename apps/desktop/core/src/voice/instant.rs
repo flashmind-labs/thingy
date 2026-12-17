@@ -4,10 +4,11 @@
 //! decides). One that fails goes to the assistant as an ordinary message.
 
 use super::Voice;
-use crate::desktop;
+use crate::desktop::{self, journal::journal};
 use std::{sync::Arc, time::Instant};
 use thingy_live::{Action, Input};
-use thingy_proto::desktop::Reply;
+use thingy_proto::desktop::{Reply, Request};
+use tokio::sync::mpsc;
 
 impl Voice {
     /// Runs `text` as an instant command when it is one, sending it as a
@@ -62,5 +63,48 @@ impl Voice {
             }
         });
         true
+    }
+
+    /// Types `text` for live session `id`'s dictation, after what it typed
+    /// before; `done` ends it. The words are one task for "undo all of
+    /// that".
+    pub(super) fn dictate(self: &Arc<Self>, id: u64, text: String, done: bool) {
+        let mut state = self.state();
+        let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
+            return;
+        };
+
+        if s.dictating.is_none() {
+            let (words, mut typing) = mpsc::unbounded_channel::<String>();
+            let task = self.runtime.spawn(async move {
+                journal().begin(desktop::hands::front_pid());
+
+                while let Some(text) = typing.recv().await {
+                    let typed = tokio::task::spawn_blocking(move || {
+                        desktop::run_here(Request::Type { text })
+                    })
+                    .await;
+
+                    if let Ok(Reply::Failed { reason, .. }) = typed {
+                        log::info!("live {id}: dictation did not type: {reason}");
+                    }
+                }
+
+                journal().end();
+            });
+            s.tasks.push(task.abort_handle());
+            s.dictating = Some(words);
+        }
+
+        if !text.is_empty()
+            && let Some(words) = &s.dictating
+        {
+            let _ = words.send(text);
+        }
+
+        // The sender goes: the typing ends once the words are in.
+        if done {
+            s.dictating = None;
+        }
     }
 }

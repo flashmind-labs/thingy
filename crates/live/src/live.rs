@@ -4,6 +4,7 @@
 
 use crate::{
     command::{Command, goes_on, stops_at_once, stops_turn},
+    dictation::{Dictation, dictates},
     turn::{Closed, Turn},
 };
 use std::time::{Duration, Instant};
@@ -133,6 +134,9 @@ pub enum Toast {
     /// Words said over a turn went into it, to change what it does.
     #[strum(serialize = "Noted")]
     Noted,
+    /// A dictation ended: what was said is in the field.
+    #[strum(serialize = "Typed")]
+    Typed,
 }
 
 /// Why live mode ended.
@@ -190,6 +194,12 @@ pub enum Effect {
     Steer {
         text: String,
     },
+    /// Types `text` into the field that has the keyboard, for a dictation
+    /// as it is heard; `done` says it is the last of it.
+    Dictate {
+        text: String,
+        done: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -229,6 +239,10 @@ pub struct Live {
     /// Option is held over a paused turn, which goes on if the words say so.
     over_paused: bool,
     over: bool,
+    /// Whether "type ..." types as it is heard, which needs the Mac.
+    dictates: bool,
+    /// The dictation going on.
+    dictation: Option<Dictation>,
 }
 
 impl Live {
@@ -252,6 +266,8 @@ impl Live {
             paused: false,
             over_paused: false,
             over: false,
+            dictates: false,
+            dictation: None,
         }
     }
 
@@ -303,6 +319,12 @@ impl Live {
         self.mode = mode;
     }
 
+    /// Whether "type ..." and "dictate ..." type the words as they are
+    /// heard, which needs Thingy to be allowed to use the Mac.
+    pub fn set_dictation(&mut self, on: bool) {
+        self.dictates = on;
+    }
+
     /// How long a pause after speech waits before it sends.
     pub fn set_pause(&mut self, pause: Duration) {
         self.pause = pause.clamp(PAUSE_RANGE.0, PAUSE_RANGE.1);
@@ -334,6 +356,11 @@ impl Live {
                 self.heard_at = now;
                 self.armed = true;
                 let mut out = self.not_soon();
+
+                if let Some(text) = self.dictate(false) {
+                    out.push(Effect::Dictate { text, done: false });
+                }
+
                 out.push(Effect::Show);
                 out
             }
@@ -457,6 +484,7 @@ impl Live {
             (Phase::Holding, Input::HoldEnd) => self.hold_end(),
             (Phase::Holding, Input::HoldCancel) => {
                 self.turn.clear();
+                self.dictation = None;
                 self.phase = self.idle();
                 vec![self.resume(), Effect::Toast(Toast::Cancelled), Effect::Show]
             }
@@ -713,11 +741,45 @@ impl Live {
         }
     }
 
+    /// What a dictation types now, with the phrase over when `last`.
+    fn dictate(&mut self, last: bool) -> Option<String> {
+        if !self.dictates {
+            return None;
+        }
+
+        let said = self.turn.text();
+
+        if self.dictation.is_none() && !dictates(&said) {
+            return None;
+        }
+
+        self.dictation.get_or_insert_default().update(&said, last)
+    }
+
     fn send(&mut self) -> Vec<Effect> {
         let text = self.turn.text();
         let mut out = self.not_soon();
 
         if text.is_empty() {
+            return out;
+        }
+
+        // A dictation ends where a message would go: the rest is typed and
+        // nothing is sent.
+        if self.dictates && (self.dictation.is_some() || dictates(&text)) {
+            let rest = self.dictate(true).unwrap_or_default();
+            self.dictation = None;
+            self.turn.clear();
+            self.armed = false;
+            out.extend([
+                Effect::Dictate {
+                    text: rest,
+                    done: true,
+                },
+                self.resume(),
+                Effect::Toast(Toast::Typed),
+                Effect::Show,
+            ]);
             return out;
         }
 

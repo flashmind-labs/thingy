@@ -4,6 +4,7 @@
 
 - Desktop (Mac): new instant commands in live mode, run at once with no model: "quit Slack", "close YouTube" (closes its tabs), "tile left", "tile right", "maximize", "full screen", "pause the video", "skip ahead", "jump to halfway" on YouTube, "launch", "pull up" and "switch to" an app, and sites said aloud such as "open github dot com".
 - Desktop (Mac): "undo all of that" takes back what Thingy last did on the Mac, step by step: pages it opened close, text it typed is undone, windows it moved go back, apps it quit reopen, and the app you were in comes back. Saying it again goes a task further back. "Undo that" and "redo that" press Command-Z and Command-Shift-Z.
+- Desktop (Mac): live dictation. Say "type ..." or "dictate ..." in live mode and the words go into the field you are in as you speak; the pause at the end finishes it instead of sending a message. "Undo all of that" takes the whole dictation back.
 
 ### Changed
 

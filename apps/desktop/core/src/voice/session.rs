@@ -196,6 +196,8 @@ pub(super) struct Session {
     pub(super) tasks: Vec<AbortHandle>,
     /// Instant commands said in this session, for "again".
     pub(super) instants: Instants,
+    /// Types a dictation's words in order, while one goes on.
+    pub(super) dictating: Option<mpsc::UnboundedSender<String>>,
 }
 
 impl Session {
@@ -254,6 +256,8 @@ impl Voice {
             } => (Live::speaking(mode, now), Some((note, title, notice))),
         };
         live.set_pause(self.thingy.pause_length().into());
+        // "Type ..." types as it is heard only where Thingy may use the Mac.
+        live.set_dictation(self.thingy.use_mac());
         let card = {
             let mut state = self.state();
 
@@ -339,6 +343,7 @@ impl Voice {
                 early_end: None,
                 tasks,
                 instants: Instants::default(),
+                dictating: None,
             });
             card
         };

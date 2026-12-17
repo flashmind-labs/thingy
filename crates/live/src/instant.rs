@@ -206,7 +206,7 @@ enum Phrase {
 }
 
 /// Words that make a phrase a task for the assistant rather than a command.
-const TASK_WORDS: &[&str] = &[
+pub(crate) const TASK_WORDS: &[&str] = &[
     "and", "then", "in", "into", "on", "onto", "to", "with", "for", "from", "at", "about", "after",
     "before", "until", "so", "that", "which", "if", "a", "an", "the", "my", "some", "this", "new",
 ];

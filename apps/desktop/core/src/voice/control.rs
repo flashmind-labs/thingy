@@ -384,6 +384,7 @@ impl Voice {
                 }
                 Effect::GoOn => self.go_on(),
                 Effect::Steer { text } => self.steer(id, text),
+                Effect::Dictate { text, done } => self.dictate(id, text, done),
                 // The reader already plays the reply as it comes.
                 Effect::Speak => {}
                 Effect::Repeat => nothing_to_repeat = !self.repeat(id),
