@@ -6,6 +6,7 @@
 //! `audio` and words from the server. The windows around it are the
 //! shell's, through `Shell`.
 
+mod ahead;
 mod approvals;
 pub mod asks;
 pub mod audio;

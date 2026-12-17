@@ -3,6 +3,7 @@
 
 use super::{
     Voice,
+    ahead::Ahead,
     asks::Asks,
     audio::{Audio, MicChunk, MicDenied, Mics, Played},
     card,
@@ -198,6 +199,8 @@ pub(super) struct Session {
     pub(super) instants: Instants,
     /// Types a dictation's words in order, while one goes on.
     pub(super) dictating: Option<mpsc::UnboundedSender<String>>,
+    /// The clauses of this turn run before it ended.
+    pub(super) ahead: Ahead,
 }
 
 impl Session {
@@ -258,6 +261,8 @@ impl Voice {
         live.set_pause(self.thingy.pause_length().into());
         // "Type ..." types as it is heard only where Thingy may use the Mac.
         live.set_dictation(self.thingy.use_mac());
+        // So do instant commands heard whole before the turn ends.
+        live.set_ahead(self.thingy.use_mac());
         let card = {
             let mut state = self.state();
 
@@ -344,6 +349,7 @@ impl Voice {
                 tasks,
                 instants: Instants::default(),
                 dictating: None,
+                ahead: Ahead::default(),
             });
             card
         };

@@ -73,6 +73,8 @@ impl Voice {
                     && s.live.phase() == Phase::Holding
                     && s.early.is_none()
                     && !s.checking
+                    // Clauses already ran: the rest waits for the key.
+                    && !s.ahead.any()
             }) else {
                 return;
             };
@@ -133,9 +135,26 @@ impl Voice {
         }
     }
 
-    /// What live mode sends. A turn that started early goes on when
-    /// the words are the same, and is corrected when they are not.
+    /// What live mode sends, once the clauses that ran ahead of the end of
+    /// the turn are left out.
     pub(super) fn send_or_finish(self: &Arc<Self>, id: u64, text: String, new_chat: bool) {
+        if let Some(s) = self.state().live.as_ref().filter(|s| s.id == id) {
+            log::info!(
+                "live {id}: the turn ends {} ms after the last sound",
+                s.live.last_sound().elapsed().as_millis()
+            );
+        }
+
+        if self.finish_ahead(id, text.clone(), new_chat) {
+            return;
+        }
+
+        self.send_turn(id, text, new_chat);
+    }
+
+    /// Sends the turn: a turn that started early goes on when the words
+    /// are the same, and is corrected when they are not.
+    pub(super) fn send_turn(self: &Arc<Self>, id: u64, text: String, new_chat: bool) {
         let early = {
             let mut state = self.state();
             state

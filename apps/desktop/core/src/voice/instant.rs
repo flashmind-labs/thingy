@@ -14,42 +14,20 @@ impl Voice {
     /// Runs `text` as an instant command when it is one, sending it as a
     /// message if it fails. Returns whether it took it.
     pub(super) fn instant(self: &Arc<Self>, id: u64, text: &str, new_chat: bool) -> bool {
-        // "Let Thingy use this Mac" off: nothing acts on it.
-        if !self.thingy.use_mac() {
-            return false;
-        }
-
-        let action = {
-            let mut state = self.state();
-            let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
-                return false;
-            };
-            s.instants.take(text, Instant::now())
-        };
-        let Some(action) = action else {
+        let Some((action, request)) = self.instant_action(id, text) else {
             return false;
         };
-        // A click needs the pointer; with none, the assistant takes it.
-        let request = action.request(desktop::pointer());
-
-        if request.is_none() && matches!(action, Action::Click { .. }) {
-            return false;
-        }
 
         log::info!("live {id}: instant command: {}", action.label());
         let me = self.clone();
         let text = text.to_owned();
-        let run = action.clone();
         self.runtime.spawn(async move {
-            let reply = tokio::task::spawn_blocking(move || match request {
-                Some(request) => desktop::run_here(request),
-                None => desktop::instant::run(&run),
-            })
-            .await
-            .unwrap_or_else(|e| Reply::Failed {
-                reason: format!("the command stopped: {e}"),
-                missing: None,
-            });
+            let started = Instant::now();
+            let reply = run_instant(action.clone(), request).await;
+            log::info!(
+                "live {id}: instant command ran in {} ms",
+                started.elapsed().as_millis()
+            );
 
             match reply {
                 Reply::Done { .. } => {
@@ -71,6 +49,34 @@ impl Voice {
             }
         });
         true
+    }
+
+    /// The instant command `text` is, with the request that does it, when
+    /// this Mac may run it now. Takes it from the session's commands, so
+    /// "again" repeats it.
+    pub(super) fn instant_action(
+        self: &Arc<Self>,
+        id: u64,
+        text: &str,
+    ) -> Option<(Action, Option<Request>)> {
+        // "Let Thingy use this Mac" off: nothing acts on it.
+        if !self.thingy.use_mac() {
+            return None;
+        }
+
+        let action = {
+            let mut state = self.state();
+            let s = state.live.as_mut().filter(|s| s.id == id)?;
+            s.instants.take(text, Instant::now())?
+        };
+        // A click needs the pointer; with none, the assistant takes it.
+        let request = action.request(desktop::pointer());
+
+        if request.is_none() && matches!(action, Action::Click { .. }) {
+            return None;
+        }
+
+        Some((action, request))
     }
 
     /// Types `text` for live session `id`'s dictation, after what it typed
@@ -115,4 +121,18 @@ impl Voice {
             s.dictating = None;
         }
     }
+}
+
+/// Runs an instant command off the async workers: its request when it has
+/// one, else the desktop's own way of doing it.
+pub(super) async fn run_instant(action: Action, request: Option<Request>) -> Reply {
+    tokio::task::spawn_blocking(move || match request {
+        Some(request) => desktop::run_here(request),
+        None => desktop::instant::run(&action),
+    })
+    .await
+    .unwrap_or_else(|e| Reply::Failed {
+        reason: format!("the command stopped: {e}"),
+        missing: None,
+    })
 }

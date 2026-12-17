@@ -362,6 +362,12 @@ impl Live {
         self.pause = pause.clamp(PAUSE_RANGE.0, PAUSE_RANGE.1);
     }
 
+    /// When the user was last heard, by sound or words: where the quiet
+    /// that ends a turn starts.
+    pub fn last_sound(&self) -> Instant {
+        self.active_at
+    }
+
     /// The words of the turn so far, without commands.
     pub fn text(&self) -> String {
         self.turn.text()
