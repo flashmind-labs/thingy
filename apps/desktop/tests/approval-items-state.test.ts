@@ -62,3 +62,15 @@ test("the left and right arrows turn the page and other keys do nothing", () => 
   assert.equal(pageStep("ArrowDown"), 0);
   assert.equal(pageStep("Enter"), 0);
 });
+
+test("every item of a big batch can be paged to, with what is left said under the list", () => {
+  const six = itemPage(layoutFields(emails(6)).items, 1);
+  assert.ok(six.kind === "paged");
+  assert.equal(rangeLabel(six), "4-6 of 6");
+  const layout = layoutFields([field("Messages", "150"), ...emails(100), field("And", "50 more")]);
+  assert.equal(layout.items.length, 100);
+  assert.deepEqual(layout.tail.map(f => `${f.label} ${f.value}`), ["And 50 more"]);
+  const last = itemPage(layout.items, turnPage(0, 40, 100));
+  assert.ok(last.kind === "paged");
+  assert.equal(rangeLabel(last), "100 of 100");
+});

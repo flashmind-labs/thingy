@@ -3,8 +3,9 @@
 use super::{
     Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, action_name,
     append_fields, approval_for, call_fields, describe_call, group_fields, group_records, lookup,
-    lookup_in, named_count, read_back, reads_by_hint, records, records::MAX_FETCHED, row,
-    went_through,
+    lookup_in, named_count, reads_by_hint, records,
+    records::{chat_results, group_items},
+    row, went_through,
 };
 use crate::{
     account::user::User,
@@ -345,17 +346,7 @@ pub(crate) async fn describe_parked(
     if group.len() > 1
         && let Some((app, _)) = lookup(&group[0].name)
     {
-        let mut named = group_records(&group, conversation);
-        // The first few the chat has not named are read back, as for one call.
-        let mut fetched = 0;
-
-        for (found, call) in named.iter_mut().zip(&group) {
-            if found.is_empty() && fetched < MAX_FETCHED {
-                fetched += 1;
-                *found = read_back(user, call).await;
-            }
-        }
-
+        let named = group_items(user, &group, &chat_results(conversation)).await;
         approval.fields = group_fields(&app, &group, named);
         return;
     }

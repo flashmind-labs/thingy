@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 /// Most argument fields shown on an approval, and the longest value.
 const MAX_FIELDS: usize = 8;
 /// Most records an approval names, each with its own few fields.
-const MAX_RECORDS: usize = 12;
+const MAX_RECORDS: usize = 100;
 const MAX_VALUE_CHARS: usize = 600;
 
 /// Whether a tool call acts, rather than only reads.

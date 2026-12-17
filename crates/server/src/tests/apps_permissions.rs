@@ -351,7 +351,8 @@ fn a_card_says_which_email_an_id_names() {
             ("From", "alerts@example.com")
         ]
     );
-    assert_eq!(describe_records("trash", &conversation).len(), 2);
+    let call = find_call("trash", &conversation).unwrap();
+    assert_eq!(records(call, &conversation).len(), 2);
 }
 
 #[test]
@@ -1812,5 +1813,107 @@ fn a_batch_says_how_many_items_it_acts_on() {
             &json!({"message_ids": ["m1", "m2"], "destination_id": "deleteditems"})
         ),
         Some(Risk::Deletes)
+    );
+}
+
+fn batch_bin(ids: &[String]) -> ToolCall {
+    ToolCall {
+        id: "bin".into(),
+        name: "GMAIL_BATCH_MODIFY_MESSAGES".into(),
+        arguments: json!({"messageIds": ids, "addLabelIds": ["TRASH"]}),
+    }
+}
+
+fn batch_lookup() -> &'static Lookup {
+    LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"GMAIL_BATCH_MODIFY_MESSAGES"))
+        .unwrap()
+}
+
+/// Each item's first field, as the desktop shows it, in item order.
+fn item_lines(fields: &[ApprovalField]) -> Vec<(u32, String)> {
+    let mut seen = HashSet::new();
+    fields
+        .iter()
+        .filter_map(|f| Some((f.item?, f.value.clone())))
+        .filter(|(item, _)| seen.insert(*item))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_batch_card_lists_every_email_from_the_chat_or_read_back() {
+    let ids: Vec<String> = (1..=6).map(|n| format!("m{n}")).collect();
+    let known = vec![json!({"data": {"messages": [
+        {"messageId": "m2", "subject": "New listings", "sender": "alerts@example.com"},
+        {"messageId": "m5", "subject": "Renew example.com", "sender": "billing@example.com"},
+    ]}})];
+    let asked = std::sync::Mutex::new(Vec::new());
+    let shown = named_items(&batch_bin(&ids), batch_lookup(), &known, |args| {
+        let id = args["message_id"].as_str().unwrap().to_owned();
+        asked.lock().unwrap().push(id.clone());
+        async move {
+            if id == "m4" {
+                anyhow::bail!("not found");
+            }
+
+            Ok(json!({"messageId": id, "subject": format!("Read {id}")}))
+        }
+    })
+    .await;
+
+    // The chat's two and the read four, in the call's order; the one that failed still counts.
+    assert_eq!(
+        item_lines(&shown),
+        [
+            (1, "Read m1".to_owned()),
+            (2, "New listings".to_owned()),
+            (3, "Read m3".to_owned()),
+            (4, "Could not read this one".to_owned()),
+            (5, "Renew example.com".to_owned()),
+            (6, "Read m6".to_owned()),
+        ]
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|f| f.item == Some(4) && f.label == "ID" && f.value == "m4")
+    );
+    assert!(shown.iter().all(|f| f.label != "And"));
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
+    assert_eq!(asked, ["m1", "m3", "m4", "m6"]);
+}
+
+#[tokio::test]
+async fn reads_that_finish_out_of_order_keep_the_calls_order() {
+    let ids: Vec<String> = (1..=30).map(|n| format!("m{n}")).collect();
+    let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
+        let id = args["message_id"].as_str().unwrap().to_owned();
+        let n: u64 = id[1..].parse().unwrap();
+        async move {
+            // Earlier ones take longer, so they finish last.
+            tokio::time::sleep(std::time::Duration::from_millis(40 - n)).await;
+            Ok(json!({"messageId": id, "subject": format!("Read {id}")}))
+        }
+    })
+    .await;
+    let expected: Vec<(u32, String)> = (1..=30).map(|n| (n, format!("Read m{n}"))).collect();
+    assert_eq!(item_lines(&shown), expected);
+}
+
+#[tokio::test]
+async fn only_a_batch_past_the_cap_says_how_many_more() {
+    let ids: Vec<String> = (1..=150).map(|n| format!("m{n}")).collect();
+    let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
+        let id = args["message_id"].as_str().unwrap().to_owned();
+        async move { Ok(json!({"messageId": id, "subject": "Hi"})) }
+    })
+    .await;
+    assert_eq!(item_lines(&shown).len(), MAX_RECORDS);
+    let more = shown.last().unwrap();
+    assert_eq!(
+        (more.label.as_str(), more.value.as_str(), more.item),
+        ("And", "50 more", None)
     );
 }

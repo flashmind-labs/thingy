@@ -7,6 +7,7 @@ use flashmind::{
     core::{Conversation, EntryKind},
     types::ToolCall,
 };
+use futures::{StreamExt, stream};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use strum::Display;
@@ -128,13 +129,6 @@ fn names_bin(args: &Value) -> bool {
     })
 }
 
-/// What the records `call_id` names are, from earlier tool results in `conversation`.
-pub(crate) fn describe_records(call_id: &str, conversation: &Conversation) -> Vec<ApprovalField> {
-    find_call(call_id, conversation)
-        .map(|call| records(call, conversation))
-        .unwrap_or_default()
-}
-
 pub(super) fn find_call<'a>(call_id: &str, conversation: &'a Conversation) -> Option<&'a ToolCall> {
     conversation
         .entries()
@@ -161,13 +155,16 @@ pub(super) const RECORD_KEYS: &[(&str, &str)] = &[
 ];
 
 pub(super) fn records(call: &ToolCall, conversation: &Conversation) -> Vec<ApprovalField> {
-    let ids = record_ids(&call.arguments);
-
-    if ids.is_empty() {
+    if record_ids(&call.arguments).is_empty() {
         return Vec::new();
     }
 
-    let results: Vec<Value> = conversation
+    known_records(call, &chat_results(conversation))
+}
+
+/// The earlier tool results of `conversation` as JSON, newest first.
+pub(super) fn chat_results(conversation: &Conversation) -> Vec<Value> {
+    conversation
         .entries()
         .iter()
         .rev()
@@ -175,10 +172,14 @@ pub(super) fn records(call: &ToolCall, conversation: &Conversation) -> Vec<Appro
             EntryKind::Tool { output, .. } => parse_output(output),
             _ => None,
         })
-        .collect();
-    let found: Vec<&Value> = ids
+        .collect()
+}
+
+/// The records `call` names that `known` results have, then how many more it names.
+fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalField> {
+    let found: Vec<&Value> = record_ids(&call.arguments)
         .into_iter()
-        .filter_map(|id| results.iter().find_map(|result| find_record(result, id)))
+        .filter_map(|id| known.iter().find_map(|result| find_record(result, id)))
         .take(MAX_RECORDS)
         .collect();
     let mut shown: Vec<ApprovalField> = found
@@ -225,6 +226,21 @@ pub(super) fn group_records(
         .iter()
         .map(|call| records(call, conversation))
         .collect()
+}
+
+/// What each call of `group` names: from `known` results, else read back, a few calls at a
+/// time and kept in order.
+pub(super) async fn group_items(
+    user: &User,
+    group: &[&ToolCall],
+    known: &[Value],
+) -> Vec<Vec<ApprovalField>> {
+    // Made before they stream, so the stream holds no closure over borrows and stays `Send`.
+    let reads: Vec<_> = group
+        .iter()
+        .map(|call| describe_items(user, call, known))
+        .collect();
+    stream::iter(reads).buffered(READS_AT_ONCE).collect().await
 }
 
 /// The IDs `args` names, cut short, for a record nothing else describes.
@@ -288,7 +304,7 @@ fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
 }
 
 /// Most records a card reads for one call.
-pub(super) const MAX_FETCHED: usize = 3;
+pub(super) const MAX_FETCHED: usize = MAX_RECORDS;
 
 /// How to read what an acting call names, for a call that only gives IDs.
 pub(super) struct Lookup {
@@ -401,47 +417,136 @@ pub(crate) async fn describe_call(
     call_id: &str,
     conversation: &Conversation,
 ) -> Vec<ApprovalField> {
-    let shown = describe_records(call_id, conversation);
+    let Some(call) = find_call(call_id, conversation) else {
+        return Vec::new();
+    };
 
-    if !shown.is_empty() {
-        return shown;
-    }
-
-    match find_call(call_id, conversation) {
-        Some(call) => read_back(user, call).await,
-        None => Vec::new(),
-    }
+    describe_items(user, call, &chat_results(conversation)).await
 }
 
 /// What the records `call` names are, read back with the app's own tool.
 pub(crate) async fn read_back(user: &User, call: &ToolCall) -> Vec<ApprovalField> {
+    describe_items(user, call, &[]).await
+}
+
+/// Every record `call` names, in its order: from `known` results where one has it, else read
+/// back with the app's own tool.
+pub(super) async fn describe_items(
+    user: &User,
+    call: &ToolCall,
+    known: &[Value],
+) -> Vec<ApprovalField> {
     let tool = ToolSlug::new(&call.name);
     let Some(lookup) = LOOKUPS
         .iter()
         .find(|lookup| lookup.tools.contains(&tool.as_ref()))
     else {
-        return Vec::new();
+        return known_records(call, known);
     };
     // A Fastmail call reads back from the account it acts in.
     let account = call.arguments.get("account").and_then(Value::as_str);
-    let mut shown = Vec::new();
-    let mut listed: u32 = 0;
 
-    for args in read_args(lookup, &call.arguments) {
-        match read_record(user, lookup.read, account, args.clone()).await {
-            Ok(found) => {
-                listed += 1;
-                shown.extend(in_item(
-                    record_fields(read_record_of(&found, &args, call), call),
-                    listed,
-                ));
-            }
-            Err(error) => log::debug!("approval: unable to read {}: {error:#}", lookup.read),
-        }
+    named_items(call, lookup, known, |args| {
+        read_record(user, lookup.read, account, args)
+    })
+    .await
+}
+
+/// Most reads a card makes at once.
+const READS_AT_ONCE: usize = 8;
+
+/// Each record `call` names as an item: found in `known`, else read with `read`, a few at a
+/// time and kept in order. One that cannot be read is still listed, by its ID.
+pub(super) async fn named_items<F, Fut>(
+    call: &ToolCall,
+    lookup: &Lookup,
+    known: &[Value],
+    read: F,
+) -> Vec<ApprovalField>
+where
+    F: Fn(Map<String, Value>) -> Fut,
+    Fut: Future<Output = Result<Value>>,
+{
+    let reads = read_args(lookup, &call.arguments);
+
+    if reads.is_empty() {
+        return known_records(call, known);
     }
 
-    shown.extend(rest(&call.arguments, listed as usize));
+    let read = &read;
+    let reads: Vec<_> = reads
+        .into_iter()
+        .map(|args| async move {
+            let id = read_id(lookup, &args).map(str::to_owned);
+            let found = id
+                .as_deref()
+                .and_then(|id| known.iter().find_map(|result| find_record(result, id)));
+
+            let shown = match found {
+                Some(record) => record_fields(record, call),
+                None => match read(args.clone()).await {
+                    Ok(found) => record_fields(read_record_of(&found, &args, call), call),
+                    Err(error) => {
+                        log::debug!("approval: unable to read {}: {error:#}", lookup.read);
+                        return unread_fields(id.as_deref(), true);
+                    }
+                },
+            };
+
+            if shown.is_empty() {
+                unread_fields(id.as_deref(), false)
+            } else {
+                shown
+            }
+        })
+        .collect();
+    // Made before they stream, so the stream holds no closure over borrows and stays `Send`.
+    let described: Vec<Vec<ApprovalField>> =
+        stream::iter(reads).buffered(READS_AT_ONCE).collect().await;
+    let listed = described.len();
+    let mut shown: Vec<ApprovalField> = described
+        .into_iter()
+        .zip(1..)
+        .flat_map(|(fields, item)| in_item(fields, item))
+        .collect();
+    shown.extend(rest(&call.arguments, listed));
     shown
+}
+
+/// The ID a read is made by, such as a message ID rather than the calendar it is in.
+fn read_id<'a>(lookup: &Lookup, args: &'a Map<String, Value>) -> Option<&'a str> {
+    lookup
+        .args
+        .iter()
+        .filter(|(_, to)| is_id(to))
+        .find_map(|(_, to)| args.get(*to)?.as_str())
+}
+
+/// An item for a record with nothing to tell it by: that it could not be read, if so, and the
+/// start of its ID.
+fn unread_fields(id: Option<&str>, failed: bool) -> Vec<ApprovalField> {
+    const ID_CHARS: usize = 24;
+    let failed = failed.then(|| ApprovalField {
+        label: "Not read".to_owned(),
+        value: "Could not read this one".to_owned(),
+        item: None,
+    });
+    let id = id.map(|id| ApprovalField {
+        label: "ID".to_owned(),
+        value: shorten(id.trim(), ID_CHARS),
+        item: None,
+    });
+    let shown: Vec<ApprovalField> = failed.into_iter().chain(id).collect();
+
+    if shown.is_empty() {
+        vec![ApprovalField {
+            label: "Item".to_owned(),
+            value: "Could not read this one".to_owned(),
+            item: None,
+        }]
+    } else {
+        shown
+    }
 }
 
 /// The arguments for each read `lookup` makes, one per item for a list; none when something is missing.
