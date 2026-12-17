@@ -7,8 +7,8 @@
 
 use super::{Voice, instant::run_instant};
 use std::{sync::Arc, time::Instant};
-use thingy_live::{Correction, Input, Rest, Toast};
-use thingy_proto::desktop::Reply;
+use thingy_live::{Correction, Input, Rest, Toast, runs_ahead};
+use thingy_proto::{ExpectTurn, desktop::Reply};
 use tokio::sync::{mpsc, watch};
 
 /// A clause sent ahead: its number in the turn, its words, and when it was
@@ -143,6 +143,36 @@ impl Voice {
                 false
             }
         }
+    }
+
+    /// The user paused and the words may be sent soon: the server picks
+    /// the step they are on the screen now, so the turn acts at once when
+    /// it comes with the same words. Instant commands and turns whose
+    /// clauses already ran need no pick.
+    pub(super) fn expect_turn(self: &Arc<Self>, id: u64) {
+        if !self.thingy.use_mac() {
+            return;
+        }
+
+        let text = {
+            let state = self.state();
+            let Some(s) = state.live.as_ref().filter(|s| s.id == id && !s.ahead.any()) else {
+                return;
+            };
+            s.live.text()
+        };
+
+        if text.trim().is_empty() || runs_ahead(&text) {
+            return;
+        }
+
+        let thingy = self.thingy.clone();
+        self.runtime.spawn(async move {
+            // A server from before it does not answer it; the turn picks then.
+            if let Err(e) = thingy.call(ExpectTurn { text }).await {
+                log::debug!("asking the server to pick ahead: {e}");
+            }
+        });
     }
 
     /// The turn ended with `said`: once the clauses sent ahead are done

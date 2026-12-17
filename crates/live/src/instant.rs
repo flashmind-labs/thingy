@@ -197,7 +197,7 @@ impl Instants {
 
 /// Whether `said` is an instant command that may run while the user
 /// still talks: any but typing, which a dictation does as it is heard.
-pub(crate) fn runs_ahead(said: &str) -> bool {
+pub fn runs_ahead(said: &str) -> bool {
     match phrase(said) {
         Some(Phrase::Do(Action::Type(_))) | None => false,
         Some(_) => true,

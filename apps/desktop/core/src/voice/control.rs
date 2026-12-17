@@ -422,9 +422,15 @@ impl Voice {
                 }
                 Effect::Toast(LiveToast::Repeating) if nothing_to_repeat => {}
                 Effect::Toast(toast) => self.toast(toast.as_ref()),
-                Effect::Soon(after) => self.emit(LiveEvent::Soon {
-                    ms: after.map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
-                }),
+                Effect::Soon(after) => {
+                    if after.is_some() {
+                        self.expect_turn(id);
+                    }
+
+                    self.emit(LiveEvent::Soon {
+                        ms: after.map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                    });
+                }
                 Effect::Show => {}
             }
         }

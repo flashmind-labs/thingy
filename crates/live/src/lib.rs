@@ -16,7 +16,7 @@ mod turn;
 pub use ahead::{Clause, Correction, Rest, clauses, correction, rest};
 pub use command::goes_on;
 pub use dictation::{Dictation, dictates};
-pub use instant::{AGAIN_WITHIN, Action, Instants, Tile, Video};
+pub use instant::{AGAIN_WITHIN, Action, Instants, Tile, Video, runs_ahead};
 pub use level::pcm16_level;
 pub use live::{
     Effect, EndMode, Input, Leaving, Live, PAUSE_SEND, PHRASE_PAUSE, Phase, QUIET_LIMIT,
