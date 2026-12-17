@@ -2249,3 +2249,22 @@ async fn a_pick_made_while_the_user_paused_is_taken_not_asked_again() {
     assert_eq!(pushing.mac.actions().len(), 1);
     assert!(model.asked().is_empty());
 }
+
+#[tokio::test]
+async fn a_sure_pick_waits_for_the_route_and_the_apps_win() {
+    let model = Model::default()
+        .picking(vec![r#"{"do": "click", "element": 4, "sure": 0.9}"#])
+        .routing(vec![
+            r#"{"apps": 0.9, "why": "saving mail is a Gmail job"}"#,
+        ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let outcome = run_fast(&model, &mac, &screen, "keep this one for later").await;
+
+    assert!(matches!(outcome.end, End::Task(_)), "{:?}", outcome.end);
+    assert_eq!(
+        outcome.routed.as_deref(),
+        Some("saving mail is a Gmail job")
+    );
+    assert!(mac.actions().is_empty());
+}

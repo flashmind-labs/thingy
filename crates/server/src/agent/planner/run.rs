@@ -1086,6 +1086,20 @@ impl<'a> State<'a> {
                     log::info!("planner fast: unsure ({sure:.2}) in {took} ms; the model goes on");
                     return Fast::Passed;
                 };
+                // A request the connected apps can do goes to them even with
+                // a button for it on the screen: the route judgment gets what
+                // is left of the pick's time to say so.
+                let left = PICK_WAIT.saturating_sub(started.elapsed());
+
+                if let Some(why) = routing
+                    .settle(left)
+                    .await
+                    .as_ref()
+                    .and_then(Route::apps_why)
+                {
+                    return Fast::Apps(why);
+                }
+
                 (line, "by the pick model")
             }
         };
@@ -1099,7 +1113,7 @@ impl<'a> State<'a> {
             _ => return Fast::Passed,
         };
         let raw = line_text(&line);
-        // A line ran on the Mac: the route no longer counts.
+        // A line runs on the Mac: the route no longer counts.
         routing.close();
         let acting = Instant::now();
         let ran = self.run(line).await;

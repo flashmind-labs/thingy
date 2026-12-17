@@ -111,8 +111,11 @@ impl Expected {
         (expected, made)
     }
 
+    /// Whether it is for `said` on screen `version`, and made or on its
+    /// way: one that failed is asked again.
     pub(crate) fn fits(&self, said: &str, version: u64) -> bool {
-        self.version == version && self.said == words(said)
+        let failed = self.pick.borrow().is_none() && self.pick.has_changed().is_err();
+        self.version == version && self.said == words(said) && !failed
     }
 
     /// The pick, waiting for it while it is on its way. `None` when it
