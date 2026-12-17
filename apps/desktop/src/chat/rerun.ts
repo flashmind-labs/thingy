@@ -1,6 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { replyHtml } from "./turn-steps-state.ts";
-import { dropFrom, setView, turnsOf, type Turn } from "./transcript.ts";
+import { dropFrom, setView, type Turn } from "./transcript.ts";
 import { askText, newTurn } from "./turns.ts";
 import { scrollDown } from "./chat.ts";
 import { follow, runTurn, startRun } from "./runs.ts";
@@ -33,13 +33,12 @@ function replyText(html: string | null) {
 }
 
 /// Sends `turn`'s prompt again, dropping it and the turns after it first.
-/// The server picks the model, as for any prompt.
+/// The server finds the prompt by its time, once the chat has it from the
+/// server, else by its words. The server picks the model, as for any prompt.
 export async function rerun(turn: Turn) {
   const id = S.session, busy = here();
   if (!id || busy?.run || busy?.approval) return;
-  const index = turnsOf(turn.body).filter(t => turnState(t).user).indexOf(turn);
-  if (index < 0) return;
-  const question = askText(turn);
+  const at = turnState(turn).messageAt, question = askText(turn);
   dropFrom(turn);
   const fresh = newTurn(question);
   turnState(fresh).user = true;
@@ -47,5 +46,5 @@ export async function rerun(turn: Turn) {
   refreshHints();
   scrollDown();
   await stopping.get(id);
-  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, index, onEvent: follow(id, fresh) }));
+  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, onEvent: follow(id, fresh) }));
 }

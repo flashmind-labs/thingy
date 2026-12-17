@@ -180,6 +180,20 @@ pub struct Sent {
     pub screen: Option<thingy_proto::desktop::Tree>,
 }
 
+impl Sent {
+    /// Just words, as Retry sends a prompt again.
+    fn text(message: String) -> Self {
+        Self {
+            message,
+            images: Vec::new(),
+            files: Vec::new(),
+            voice: None,
+            spoken: false,
+            screen: None,
+        }
+    }
+}
+
 /// Where a followed run's events go: the bar draws them, and a listener,
 /// such as live mode reading the reply out, may hear the run too.
 pub struct RunSink<'a> {
@@ -345,43 +359,27 @@ impl Thingy {
         }
     }
 
-    /// Sends the session's `index`th prompt again, after removing
-    /// it and every turn after it. Pictures and files sent with it are not
-    /// resent.
-    pub async fn rerun(&self, session: String, index: usize, sink: RunSink<'_>) -> Result<()> {
+    /// Sends `prompt` of the session again, after removing it and every
+    /// turn after it. A prompt the server never kept is just sent. Pictures
+    /// and files sent with it are not resent.
+    pub async fn rerun(&self, session: String, prompt: Retried, sink: RunSink<'_>) -> Result<()> {
         let entries = self
             .call(GetSession {
                 id: session.clone(),
             })
             .await?;
-        let Some((timestamp, message)) = entries
-            .into_iter()
-            .filter_map(|entry| match entry {
-                HistoryEntry::User {
-                    content, timestamp, ..
-                } => Some((timestamp, content)),
-                _ => None,
-            })
-            .nth(index)
-        else {
-            return Err(DesktopError::BadRequest(
-                "that prompt is no longer in the chat".into(),
-            ));
+        let Some(timestamp) = retried_at(entries, &prompt) else {
+            self.post(chat_id(Some(&session)), Sent::text(prompt.text), sink)
+                .await?;
+            return Ok(());
         };
         self.call(DeleteTurnsFrom {
             session_id: session.clone(),
             timestamp,
         })
         .await?;
-        let sent = Sent {
-            message,
-            images: Vec::new(),
-            files: Vec::new(),
-            voice: None,
-            spoken: false,
-            screen: None,
-        };
-        self.post(chat_id(Some(&session)), sent, sink).await?;
+        self.post(chat_id(Some(&session)), Sent::text(prompt.text), sink)
+            .await?;
         Ok(())
     }
 
@@ -639,3 +637,44 @@ impl Thingy {
         text
     }
 }
+
+/// A prompt Retry sends again, as the chat shows it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Retried {
+    /// The server's time for the prompt, in milliseconds, once the chat
+    /// has it from the server; a prompt drawn as it was sent has none yet.
+    pub at: Option<i64>,
+    pub text: String,
+}
+
+/// The time of the user entry in `entries` that is `prompt`: the one at its
+/// time, else the newest with its words. `None` when the server has no such
+/// prompt, as for one whose turn could not be saved.
+fn retried_at(entries: Vec<HistoryEntry>, prompt: &Retried) -> Option<i64> {
+    let prompts: Vec<(i64, String)> = entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::User {
+                content, timestamp, ..
+            } => Some((timestamp, content)),
+            _ => None,
+        })
+        .collect();
+
+    if let Some(at) = prompt.at
+        && prompts.iter().any(|(timestamp, _)| *timestamp == at)
+    {
+        return Some(at);
+    }
+
+    let text = prompt.text.trim();
+    prompts
+        .iter()
+        .rev()
+        .find(|(_, content)| content.trim() == text)
+        .map(|(timestamp, _)| *timestamp)
+}
+
+#[cfg(test)]
+#[path = "../tests/thingy_run.rs"]
+mod tests;

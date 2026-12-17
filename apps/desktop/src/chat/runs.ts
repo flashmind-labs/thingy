@@ -17,7 +17,7 @@ import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, endTool, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
+import { endAgent, endTool, foldsWhenDone, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer } from "./queue.ts";
@@ -49,7 +49,7 @@ export function finish(id: string | null, turn: Turn) {
   turnState(turn).ended = Date.now();
   endThought(turn);
   stopTools(turnState(turn).steps);
-  turnState(turn).folded = true;
+  turnState(turn).folded = foldsWhenDone(turnState(turn));
   drawWork(turn);
   replyActs(turn);
   if (turnState(turn).user) loadTurnAgent(id, turn);
@@ -132,7 +132,8 @@ export function follow(id: string | null, first: Turn) {
     turnState(was).done = true;
     turnState(was).ended = Date.now();
     endThought(was);
-    turnState(was).folded = true;
+    // Cut short by the message sent into it: its steps stay as they showed.
+    turnState(was).folded = false;
     drawWork(was);
     replyActs(was);
 

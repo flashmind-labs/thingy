@@ -9,8 +9,8 @@ mod sync;
 pub use client::{Notices, Setup, Thingy};
 pub use phone::{LinkView, qr_svg};
 pub use run::{
-    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, RunSink, Sent,
-    chat_id, image_uris, session_uuid,
+    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, Retried, RunSink,
+    Sent, chat_id, image_uris, session_uuid,
 };
 pub use sync::{Changed, Chats, follow};
 

@@ -5,7 +5,7 @@ use crate::{
     center::{self, Shown},
     chat::markdown,
     error::{DesktopError, Result, unknown_op},
-    thingy::{BarEvent, DataImage, FileUpload, Sent, Service, Turn, chat_id, to_bar},
+    thingy::{BarEvent, DataImage, FileUpload, Retried, Sent, Service, Turn, chat_id, to_bar},
 };
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
@@ -42,18 +42,21 @@ pub async fn send_prompt(
     Ok(session_id.to_string())
 }
 
-/// Sends the chat's `index`th prompt again, dropping it and the turns after
-/// it first: Rerun and Retry. The server picks the model.
+/// Sends the chat's prompt again, the one at `at` (the server's time for
+/// it, once the chat has it) with words `text`, dropping it and the turns
+/// after it first: Retry. The server picks the model.
 #[tauri::command]
 pub async fn rerun_prompt(
     window: WebviewWindow,
     thingy: Service<'_>,
     session: String,
-    index: usize,
+    at: Option<i64>,
+    text: String,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Some(session.clone()));
-    thingy.rerun(session, index, to_bar(on_event, None)).await
+    let prompt = Retried { at, text };
+    thingy.rerun(session, prompt, to_bar(on_event, None)).await
 }
 
 /// A prompt the bar has just sent as cleaned HTML, drawn as a reply is but

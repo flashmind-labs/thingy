@@ -392,3 +392,35 @@ fn search_finds_the_latest_message_that_holds_the_words() {
     assert!(chats.search("k").unwrap().is_empty());
     chats.clear();
 }
+
+#[test]
+fn a_turn_cut_short_says_so_and_a_finished_one_does_not() {
+    // A prompt that started a run records its model; one sent into a
+    // running turn does not.
+    let started = |id, content| {
+        let mut message = user(id, content);
+        if let MessageBody::User { turn, .. } = &mut message.body {
+            turn.model = "model".into();
+        }
+        message
+    };
+    let messages = [
+        started(1, "Look"),
+        in_turn(1, tool(2, "mac_run_command", "ok")),
+        in_turn(1, reply(3, "_Stopped_")),
+        started(4, "Move it"),
+        in_turn(4, reply(5, "Looking first.")),
+        // Sent into the turn before, after its text.
+        user(6, "Into tech instead"),
+        in_turn(6, tool(7, "mac_run_command", "ok")),
+        in_turn(6, reply(8, "Done.")),
+    ];
+    let cut: Vec<bool> = turns(&messages)
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Assistant { cut_short, .. } => Some(*cut_short),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cut, [true, true, false]);
+}

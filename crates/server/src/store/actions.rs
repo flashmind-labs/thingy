@@ -1,6 +1,6 @@
 //! What Thingy did in the user's apps.
 
-use super::Store;
+use super::{Store, pg_text};
 use crate::account::user::UserKey;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -27,7 +27,7 @@ impl Store {
         for description in descriptions {
             sqlx::query("INSERT INTO actions (user_id, description) VALUES ($1, $2)")
                 .bind(user.as_ref())
-                .bind(description)
+                .bind(pg_text(description))
                 .execute(&mut *tx)
                 .await?;
         }

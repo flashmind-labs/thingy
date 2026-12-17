@@ -71,6 +71,10 @@ pub enum Turn {
         replies: Vec<String>,
         /// The model that wrote it, empty when the server did not say.
         model: String,
+        /// Whether it ended before its reply did: stopped, cut off by a
+        /// restart, failed or interrupted by a message sent into it. Its
+        /// steps then show as they did, not folded.
+        cut_short: bool,
     },
     Scheduled {
         label: String,
@@ -81,6 +85,23 @@ pub enum Turn {
         action: String,
         fields: Vec<Field>,
     },
+}
+
+/// The notes the server ends a turn with when the user stopped it or a
+/// restart cut it off.
+const CUT_SHORT_NOTES: [&str; 2] = ["_Stopped_", "_Cut off by a server restart_"];
+
+/// Whether a turn with `steps` ended before its reply did: it ends on a
+/// step other than text, or on the note of a stopped or cut off turn.
+pub fn cut_short(steps: &[ReplyStep]) -> bool {
+    match steps.last() {
+        Some(ReplyStep::Text { text, .. }) => {
+            let text = text.trim_end();
+            CUT_SHORT_NOTES.iter().any(|note| text.ends_with(note))
+        }
+        Some(_) => true,
+        None => false,
+    }
 }
 
 /// One step of a turn: a piece of thinking, text it wrote, or a tool call.
@@ -449,16 +470,18 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
                 html: markdown::to_html(&content),
                 text: content.clone(),
             });
+            let steps: Vec<ReplyStep> = thinking
+                .into_iter()
+                .chain(tools.iter().map(|t| {
+                    ReplyStep::Tool(Box::new(tool_step(
+                        &t.name, &t.call_id, &t.output, t.success,
+                    )))
+                }))
+                .chain(text)
+                .collect();
             Turn::Assistant {
-                steps: thinking
-                    .into_iter()
-                    .chain(tools.iter().map(|t| {
-                        ReplyStep::Tool(Box::new(tool_step(
-                            &t.name, &t.call_id, &t.output, t.success,
-                        )))
-                    }))
-                    .chain(text)
-                    .collect(),
+                cut_short: cut_short(&steps),
+                steps,
                 replies: suggest
                     .iter()
                     .find_map(|t| suggested_replies(&t.output))

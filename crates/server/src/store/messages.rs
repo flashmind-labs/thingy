@@ -1,7 +1,7 @@
 //! Chat steps as apps show them, one row each; a turn's steps point at its opening message, which holds `turns`.
 
 use super::{
-    Store,
+    Store, pg_text,
     updates::{Bumped, Readers, UpdateOp, log_messages},
 };
 use crate::protocol::{
@@ -11,8 +11,8 @@ use crate::protocol::{
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
 use flashmind::types::ReasoningLevel;
-use sqlx::{PgConnection, Row, postgres::PgRow};
-use std::collections::HashMap;
+use sqlx::{Connection, PgConnection, Row, postgres::PgRow};
+use std::{borrow::Cow, collections::HashMap};
 use uuid::Uuid;
 
 /// What a message is, as `messages.role` names it.
@@ -114,6 +114,51 @@ pub enum StepBody {
         query_id: String,
         approval: Approval,
     },
+}
+
+/// What a tool step keeps when its output could not be saved.
+const UNSAVED_OUTPUT: &str = "(The output could not be saved.)";
+
+impl Step {
+    /// The step without what it ran with or returned, for when Postgres refuses it.
+    fn bare(&self) -> Self {
+        let body = match &self.body {
+            StepBody::User { content, .. } => StepBody::User {
+                content: content.clone(),
+                turn: TurnRecord::default(),
+            },
+            StepBody::Scheduled { label, .. } => StepBody::Scheduled {
+                label: label.clone(),
+                turn: TurnRecord::default(),
+            },
+            StepBody::Assistant { content } => StepBody::Assistant {
+                content: content.clone(),
+            },
+            StepBody::Tool {
+                call_id,
+                name,
+                success,
+                ..
+            } => StepBody::Tool {
+                call_id: call_id.clone(),
+                name: name.clone(),
+                output: UNSAVED_OUTPUT.to_owned(),
+                success: *success,
+                description: String::new(),
+            },
+            StepBody::Approval { query_id, approval } => StepBody::Approval {
+                query_id: query_id.clone(),
+                approval: Approval {
+                    fields: Vec::new(),
+                    ..approval.clone()
+                },
+            },
+        };
+        Self {
+            sent_at: self.sent_at,
+            body,
+        }
+    }
 }
 
 impl StepBody {
@@ -312,6 +357,18 @@ fn turn_record(row: &PgRow) -> Result<TurnRecord> {
     })
 }
 
+/// `thoughts` as `turns.thoughts` keeps them.
+fn thoughts_value(thoughts: &[TurnThought]) -> Result<serde_json::Value> {
+    let kept: Vec<TurnThought> = thoughts
+        .iter()
+        .map(|thought| TurnThought {
+            before: thought.before,
+            text: pg_text(&thought.text).into_owned(),
+        })
+        .collect();
+    Ok(serde_json::to_value(kept)?)
+}
+
 /// The thoughts a `turns.thoughts` value lists; none when it is unreadable.
 fn read_thoughts(value: Option<serde_json::Value>) -> Vec<TurnThought> {
     value
@@ -368,6 +425,8 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
 }
 
 /// Saves `steps` in `chat` in order, returning ids; steps before the first turn opener belong to `turn`.
+/// A step Postgres refuses is saved again without what it ran with or
+/// returned, so one bad row does not lose the turn.
 pub(super) async fn insert_steps(
     tx: &mut PgConnection,
     chat: Uuid,
@@ -378,6 +437,38 @@ pub(super) async fn insert_steps(
     let mut ids = Vec::with_capacity(steps.len());
 
     for step in steps {
+        let mut point = Connection::begin(&mut *tx).await?;
+        let id = match insert_step(&mut point, chat, author, step, turn).await {
+            Ok(id) => {
+                point.commit().await?;
+                id
+            }
+            Err(error) => {
+                point.rollback().await?;
+                log::warn!("unable to save a step, saving it bare: {error:#}; chat={chat}");
+                insert_step(&mut *tx, chat, author, &step.bare(), turn).await?
+            }
+        };
+
+        if step.body.opens_turn() {
+            turn = Some(id);
+        }
+
+        ids.push(id);
+    }
+
+    Ok(ids)
+}
+
+/// Saves one step of `insert_steps`, in turn `turn` unless it opens one.
+async fn insert_step(
+    tx: &mut PgConnection,
+    chat: Uuid,
+    author: &str,
+    step: &Step,
+    turn: Option<i64>,
+) -> Result<i64> {
+    {
         let opens = step.body.opens_turn();
         let id: i64 = sqlx::query_scalar(
             "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
@@ -390,14 +481,10 @@ pub(super) async fn insert_steps(
         .bind(opens)
         .bind(turn)
         .bind(matches!(step.body, StepBody::User { .. }).then_some(author))
-        .bind(step.body.content())
+        .bind(pg_text(step.body.content()))
         .bind(step.sent_at)
         .fetch_one(&mut *tx)
         .await?;
-
-        if opens {
-            turn = Some(id);
-        }
 
         match &step.body {
             StepBody::User { turn, .. } | StepBody::Scheduled { turn, .. } => {
@@ -406,9 +493,9 @@ pub(super) async fn insert_steps(
                      VALUES ($1, $2, $3::reasoning_level, $4, $5)",
                 )
                 .bind(id)
-                .bind(&turn.model)
+                .bind(pg_text(&turn.model))
                 .bind(turn.auto_thinking.map(|level| level.to_string()))
-                .bind(&turn.reasoning)
+                .bind(pg_text(&turn.reasoning))
                 .bind(turn.memory_score)
                 .execute(&mut *tx)
                 .await?;
@@ -417,7 +504,7 @@ pub(super) async fn insert_steps(
                 if !turn.thoughts.is_empty() {
                     sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
                         .bind(id)
-                        .bind(serde_json::to_value(&turn.thoughts)?)
+                        .bind(thoughts_value(&turn.thoughts)?)
                         .execute(&mut *tx)
                         .await?;
                 }
@@ -434,9 +521,9 @@ pub(super) async fn insert_steps(
                      VALUES ($1, $2, $3, $4, $5)",
                 )
                 .bind(id)
-                .bind(call_id)
-                .bind(name)
-                .bind(output)
+                .bind(pg_text(call_id))
+                .bind(pg_text(name))
+                .bind(pg_text(output))
                 .bind(success)
                 .execute(&mut *tx)
                 .await?;
@@ -446,7 +533,7 @@ pub(super) async fn insert_steps(
                 if !description.is_empty() {
                     sqlx::query("UPDATE tool_calls SET description = $2 WHERE message_id = $1")
                         .bind(id)
-                        .bind(description)
+                        .bind(pg_text(description))
                         .execute(&mut *tx)
                         .await?;
                 }
@@ -457,20 +544,20 @@ pub(super) async fn insert_steps(
                      VALUES ($1, $2, $3, $4)",
                 )
                 .bind(id)
-                .bind(query_id)
-                .bind(&approval.app)
-                .bind(&approval.action)
+                .bind(pg_text(query_id))
+                .bind(pg_text(&approval.app))
+                .bind(pg_text(&approval.action))
                 .execute(&mut *tx)
                 .await?;
-                let labels: Vec<&str> = approval
+                let labels: Vec<Cow<'_, str>> = approval
                     .fields
                     .iter()
-                    .map(|field| field.label.as_str())
+                    .map(|field| pg_text(&field.label))
                     .collect();
-                let values: Vec<&str> = approval
+                let values: Vec<Cow<'_, str>> = approval
                     .fields
                     .iter()
-                    .map(|field| field.value.as_str())
+                    .map(|field| pg_text(&field.value))
                     .collect();
                 let items: Vec<Option<i32>> = approval
                     .fields
@@ -493,10 +580,8 @@ pub(super) async fn insert_steps(
             StepBody::Assistant { .. } => {}
         }
 
-        ids.push(id);
+        Ok(id)
     }
-
-    Ok(ids)
 }
 
 /// The newest turn of `chat`, the one an answered approval carries on.
@@ -602,7 +687,7 @@ pub(super) async fn add_thoughts(
 
         sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
             .bind(turn)
-            .bind(serde_json::to_value(&list)?)
+            .bind(thoughts_value(&list)?)
             .execute(&mut *tx)
             .await?;
         changed |= Some(turn) == carried;
@@ -638,9 +723,9 @@ pub(super) async fn patch_turn(
          WHERE message_id = $1",
     )
     .bind(turn)
-    .bind(&patch.model)
+    .bind(pg_text(&patch.model))
     .bind(patch.auto_thinking.map(|level| level.to_string()))
-    .bind(&patch.reasoning)
+    .bind(pg_text(&patch.reasoning))
     .bind(patch.memory_score)
     .execute(&mut *tx)
     .await?;

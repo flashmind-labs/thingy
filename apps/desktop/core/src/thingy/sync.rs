@@ -395,6 +395,9 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 images,
                 turn,
             } => {
+                // Only the prompt that started a run records its model: one
+                // without was sent into the turn before, which it cut short.
+                open.steered = turn.model.is_empty();
                 open.finish(&mut out);
                 open.start(message.turn_id, turn);
                 out.push(Turn::User {
@@ -468,6 +471,8 @@ struct OpenTurn {
     approvals: Vec<Turn>,
     /// The model that answered, from the message that opened the turn.
     model: String,
+    /// A prompt was sent into the turn before its reply came.
+    steered: bool,
 }
 
 impl OpenTurn {
@@ -511,6 +516,7 @@ impl OpenTurn {
 
         if !turn.steps.is_empty() || !turn.replies.is_empty() {
             out.push(Turn::Assistant {
+                cut_short: turn.steered || history::cut_short(&turn.steps),
                 steps: turn.steps,
                 replies: turn.replies,
                 model: turn.model,

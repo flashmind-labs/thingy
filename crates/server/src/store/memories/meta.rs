@@ -1,7 +1,7 @@
 //! The metadata stored with a memory, and rows read from it.
 
 use super::{
-    super::{MemoryKind, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date},
+    super::{MemoryKind, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date, pg_text},
     AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, ORIGIN, QUOTE, SCOPE, SOURCE,
     Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
 };
@@ -9,7 +9,7 @@ use crate::{account::user::UserKey, protocol::MemorySource};
 use anyhow::{Error, anyhow};
 use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use flashmind::memory::{MemoryRecord, MemorySearchResult};
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 pub(super) const UPDATED_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
@@ -96,6 +96,12 @@ impl<'a> Meta<'a> {
             pairs.push((ORIGIN, origin.reference.clone()));
             if let Some(quote) = &origin.quote {
                 pairs.push((QUOTE, quote.chars().take(MAX_QUOTE_CHARS).collect()));
+            }
+        }
+
+        for (_, value) in &mut pairs {
+            if let Cow::Owned(kept) = pg_text(value) {
+                *value = kept;
             }
         }
 

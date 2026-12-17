@@ -8,6 +8,7 @@ use super::{
         Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps, latest_turn,
         patch_turn,
     },
+    pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{account::user::UserKey, protocol::Run};
@@ -165,7 +166,7 @@ impl Store {
         )
         .bind(chat)
         .bind(user.as_ref())
-        .bind(prompt)
+        .bind(pg_text(prompt))
         .fetch_one(&mut *tx)
         .await?;
         let running = sqlx::query(
@@ -276,7 +277,7 @@ impl Store {
         .bind(user)
         .bind(chat)
         .bind(request)
-        .bind(message)
+        .bind(pg_text(message))
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -324,7 +325,8 @@ impl Store {
             return Ok(None);
         };
         let original: String = row.try_get(3)?;
-        let same = row.try_get::<Uuid, _>(1)? == chat && message.is_none_or(|m| original == m);
+        let same = row.try_get::<Uuid, _>(1)? == chat
+            && message.is_none_or(|m| original == pg_text(m).as_ref());
         let run = run(&row)?;
         Ok(Some(if same {
             CreateRun::Existing(run)

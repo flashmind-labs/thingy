@@ -125,6 +125,17 @@ export function mergeSteps(shown: readonly TurnStep[], fresh: readonly TurnStep[
   });
 }
 
+/// How a turn ended, as far as folding its steps goes.
+export interface TurnEnd { stopped: boolean; failed: boolean; status: string | null }
+
+/// Whether a turn that is done folds its steps under its heading: only a
+/// reply that finished does. One stopped, failed or cut off keeps showing
+/// every step as it was when it ended.
+export function foldsWhenDone(end: TurnEnd): boolean {
+  if (end.stopped || end.failed) return false;
+  return end.status === null || end.status === "completed" || end.status === "waiting";
+}
+
 /// A row of a work box: a thought or a tool call, by its place in the steps.
 /// Calls of one tool that read the same, one after another, share a row
 /// that counts them, placed where the first ran.

@@ -63,3 +63,38 @@ async fn older_memories_get_their_creation_time_and_kind_once() {
     .unwrap();
     assert_eq!(count, 2);
 }
+
+#[tokio::test]
+async fn memories_with_nul_bytes_are_kept() {
+    use crate::store::TestDb;
+
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store");
+    let user = UserKey::for_test("alice");
+    let fact = |content| Fact {
+        content,
+        category: None,
+        source: MemorySource::User {},
+        valid: None,
+        origin: Some(Origin {
+            reference: "chat\0".to_owned(),
+            quote: Some("said\0so".to_owned()),
+        }),
+        scope: None,
+        at: None,
+        kind: None,
+    };
+    let id = store
+        .add_memory(&user, fact("Reads\0binary files."))
+        .await
+        .unwrap();
+    store
+        .update_memory(&user, &id, fact("Reads\0 binary files often."))
+        .await
+        .unwrap();
+
+    let rows = store.memory_rows(&user).await.unwrap();
+    assert_eq!(rows[0].content, "Reads\u{FFFD} binary files often.");
+    let origin = rows[0].origin.as_ref().unwrap();
+    assert_eq!(origin.quote.as_deref(), Some("said\u{FFFD}so"));
+}

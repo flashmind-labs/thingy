@@ -15,7 +15,7 @@ pub use history::Superseded;
 
 use super::{
     MEMORY_CATEGORIES, MemoryKind, MemoryRow, Origin, Store, UNFILED, Validity, format_date,
-    format_time,
+    format_time, pg_text,
 };
 use crate::{
     account::user::UserKey,
@@ -156,9 +156,10 @@ impl Store {
             at: fact.at.unwrap_or_else(Utc::now),
             kind,
         };
+        let content = pg_text(fact.content);
         let mut builder = self
             .memories
-            .store(fact.content)
+            .store(&content)
             .expires_at_opt(expiry(&valid, kind));
         for (key, value) in meta.pairs() {
             builder = builder.meta(key, &value);
@@ -197,7 +198,7 @@ impl Store {
         self.memories
             .update(
                 &row.id,
-                Some(content),
+                Some(&pg_text(content)),
                 Some(&pairs),
                 Some(expiry(&row.valid, row.kind)),
             )

@@ -67,6 +67,27 @@ test("a prompt typed during a reply goes into it and shows before the rest of th
   delete answers.steer_run;
 });
 
+test("the steps before a prompt sent into a reply stay open with the turn they ran in", async () => {
+  const { turn, emit } = running("Move the repo");
+  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Listing folders", parent: null });
+  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
+  runFrames();
+
+  answers.steer_run = "taken";
+  await send("Into tech instead");
+  await settle();
+  const next = turnsOf(body()!).at(-1)!;
+  emit({ kind: "tool_started", call_id: "call-2", name: "mac_run_command", description: "Moving it", parent: null });
+  emit({ kind: "tool_result", call_id: "call-2", name: "mac_run_command", success: true } as BarEvent);
+  runFrames();
+
+  assert.match(said(turn), /Listing\s*folders/, "the first call stays with its turn, shown");
+  assert.doesNotMatch(said(turn), /Mov(ing|ed)\s*it/);
+  assert.match(said(next), /Mov(ing|ed)\s*it/);
+  emit({ kind: "finished", status: "completed" });
+  delete answers.steer_run;
+});
+
 test("a prompt the reply took as it ended is not sent again", async () => {
   const { emit } = running("Find a recipe");
   let answer: (value: string) => void = () => {};
@@ -112,7 +133,7 @@ test("stopping by hand sends the whole queue at once", async () => {
   assert.deepEqual(sent(), ["for four\n\nnear the office"]);
 });
 
-test("a stopped reply keeps what it did: its steps, folded, and its text", async () => {
+test("a stopped reply keeps what it showed: its steps, open, and its text", async () => {
   const { turn, emit } = running("Check the weather");
   emit({ kind: "reasoning", delta: "Looking it up" });
   emit({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Searching", parent: null });
@@ -124,9 +145,11 @@ test("a stopped reply keeps what it did: its steps, folded, and its text", async
   assert.match(element.querySelector(".dcoderturn")?.textContent ?? "", /1 tool call/);
   assert.match(element.textContent ?? "", /So far it looks/);
   assert.match(element.querySelector(".dstopped")?.textContent ?? "", /Stopped/);
-  // It opens like a finished turn's.
+  // The steps stay as they showed while it ran, and fold like a finished turn's.
+  assert.ok(element.querySelector(".tool.step"), "the steps still show");
+  assert.match(element.textContent ?? "", /Looking it up/);
   (element.querySelector(".dcoderturn button") as HTMLButtonElement).click();
-  assert.ok(turnElement(turn)!.querySelector(".tool.step"), "the steps open");
+  assert.equal(turnElement(turn)!.querySelector(".tool.step"), null, "the steps fold");
 });
 
 // Last: an older server is remembered for the rest of the run of the app.

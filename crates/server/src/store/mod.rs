@@ -11,7 +11,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use flashmind::memory::{EmbeddingProvider, MemoryStore};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, postgres::PgPoolOptions};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use tokio::sync::Notify;
 
 mod actions;
@@ -114,6 +114,16 @@ fn parse_date(text: Option<&str>) -> Option<NaiveDate> {
 
 fn format_date(date: Option<NaiveDate>) -> Option<String> {
     date.map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+/// `text` as Postgres keeps it: a text or JSONB value cannot hold a NUL, as
+/// a command's output reading a binary file can, so each becomes U+FFFD.
+fn pg_text(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', "\u{FFFD}"))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// RFC 3339 in UTC to the second, as clients get times.

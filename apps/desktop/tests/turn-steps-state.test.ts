@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endAgent, endTool, layout, mergeSteps, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { endAgent, endTool, foldsWhenDone, layout, mergeSteps, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null });
 
@@ -174,4 +174,25 @@ test("an agent's calls go inside its step, which keeps its own row and ends with
   stopTools(steps);
   assert.equal(second.state, "stop");
   assert.equal(second.agent?.steps[0].state, "stop");
+});
+
+test("a turn cut short keeps its steps open as they showed", () => {
+  // Stopped, failed, or ended any way but done: what showed stays.
+  assert.equal(foldsWhenDone({ stopped: true, failed: false, status: null }), false);
+  assert.equal(foldsWhenDone({ stopped: false, failed: true, status: "failed" }), false);
+  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "cancelled" }), false);
+  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "interrupted" }), false);
+  // A finished reply folds its steps under the heading.
+  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "completed" }), true);
+  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "waiting" }), true);
+  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: null }), true);
+});
+
+test("a stopped turn's steps show when it is done", () => {
+  const steps = streamed();
+  startTool(steps, tool("b"), 5000);
+  stopTools(steps);
+  const open = layout(steps, false, !foldsWhenDone({ stopped: true, failed: false, status: null }));
+  const rows = open.flatMap(block => block.kind === "work" ? block.rows : []);
+  assert.deepEqual(rows.map(row => row.kind), ["thinking", "tool", "thinking", "tool"]);
 });

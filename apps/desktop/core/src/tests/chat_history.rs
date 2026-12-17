@@ -23,6 +23,7 @@ fn with_labels_prefers_the_live_description() {
         ],
         replies: Vec::new(),
         model: String::new(),
+        cut_short: false,
     }];
     let labels = HashMap::from([("c1".to_owned(), "Remembering your flight".to_owned())]);
     let Turn::Assistant { steps, .. } = &with_labels(turns, labels)[0] else {
