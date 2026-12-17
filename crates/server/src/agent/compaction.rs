@@ -216,7 +216,9 @@ fn unread_outside_recent(
     let mut seen = 0;
 
     for entry in conversation.entries().iter().rev() {
-        if seen >= keep_chars && entry.timestamp >= watermark && !entry.is_system() {
+        let read = entry.is_user() || entry.is_assistant() || entry.is_tool();
+
+        if seen >= keep_chars && read && entry.timestamp >= watermark {
             return true;
         }
 

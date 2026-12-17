@@ -561,6 +561,26 @@ impl Store {
         .flatten())
     }
 
+    /// Sets `session`'s memory watermark to `at` unless it has one, so a turn that is never
+    /// captured itself is still read by the next capture of the chat.
+    pub async fn init_memory_watermark(
+        &self,
+        session: &SessionRef,
+        at: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET memory_watermark = COALESCE(memory_watermark, $3)
+             WHERE chat_id = $1
+               AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = $1 AND m.user_id = $2)",
+        )
+        .bind(session.id)
+        .bind(&session.user)
+        .bind(at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Moves `session`'s memory watermark to `to`, never back.
     pub async fn advance_memory_watermark(
         &self,

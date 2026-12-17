@@ -377,4 +377,18 @@ async fn the_memory_watermark_only_moves_forward_and_only_for_members() {
     store.advance_memory_watermark(&bob, at(18)).await.unwrap();
     assert_eq!(store.memory_watermark(&bob).await.unwrap(), None);
     assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(15)));
+
+    // Setting where memory starts never moves a mark already there.
+    store.init_memory_watermark(&alice, at(9)).await.unwrap();
+    assert_eq!(store.memory_watermark(&alice).await.unwrap(), Some(at(15)));
+    let fresh = test_chat("fresh");
+    test_turn(&store, &UserKey::for_test("alice"), fresh, "hi", 1000)
+        .await
+        .unwrap();
+    let fresh = SessionRef {
+        user: "alice".into(),
+        id: fresh,
+    };
+    store.init_memory_watermark(&fresh, at(9)).await.unwrap();
+    assert_eq!(store.memory_watermark(&fresh).await.unwrap(), Some(at(9)));
 }

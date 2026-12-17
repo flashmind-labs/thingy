@@ -17,7 +17,7 @@ use crate::{
     agent::planner::{self, Ask, Brain, End, Show, Started, Step},
     agent::steps::{self, TurnsByTime},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
-    store::{FinishedTurn, PicturesOf, RunStatus, TurnRecord},
+    store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, TurnRecord},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -231,6 +231,22 @@ impl App {
             thoughts: &saved.thoughts,
         };
         let finished = user.finish(run, Some(turn), status).await?;
+
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: chat,
+        };
+
+        if let Err(error) = self
+            .store
+            .init_memory_watermark(&session, turn_started)
+            .await
+        {
+            log::warn!(
+                "unable to set the memory watermark: {error:#}; run_id={}",
+                run.id
+            );
+        }
 
         if let Some(capture) = capture {
             self.capture_memories(user, capture);

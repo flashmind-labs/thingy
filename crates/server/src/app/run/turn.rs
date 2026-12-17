@@ -1096,6 +1096,18 @@ impl App {
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
         let keeps_memory = !untrusted && (!background || answer.is_some());
+        // A chat's first turn sets where its memory starts, even when it is not captured now.
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: chat,
+        };
+
+        if let Err(error) = self.store.init_memory_watermark(&session, turn_from).await {
+            log::warn!(
+                "unable to set the memory watermark: {error:#}; run_id={}",
+                run.id
+            );
+        }
 
         // A routine waiting on the user is stored once they answer it.
         if !keeps_memory && status != RunStatus::Waiting {
