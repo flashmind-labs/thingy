@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{title} · Thingy</title>
+<style>
+  :root {
+    --bg: #181818; --card: #1f1f1f; --border: #313131; --text: #f2f2f2; --muted: #9b9b9b;
+    --bot: #ee7d6d; --bot-dark: #cf6152; --screen: #4fbf8f; --pixel: #173a2d; --bad: #ee7d6d;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f4f2; --card: #ffffff; --border: #e4e4e0; --text: #181818; --muted: #666666; color-scheme: light }
+  }
+  * { box-sizing: border-box; margin: 0 }
+  body {
+    min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: var(--bg); color: var(--text);
+    font: 16px/24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main {
+    width: 100%; max-width: 400px; padding: 40px 32px; text-align: center;
+    background: var(--card); border: 1px solid var(--border); border-radius: 24px;
+    animation: rise .5s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  .bot { width: 64px; height: 64px; margin: 0 auto 24px; position: relative }
+  .bot svg { width: 64px; height: 64px; display: block }
+  .badge {
+    position: absolute; right: -6px; bottom: -6px; width: 24px; height: 24px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--screen); border: 3px solid var(--card);
+  }
+  .badge svg { width: 12px; height: 12px }
+  [data-state="bad"] .badge { background: var(--bad) }
+  [data-state="ok"] .no, [data-state="bad"] .yes { display: none }
+  h1 { font-size: 20px; line-height: 28px; font-weight: 600; text-wrap: balance }
+  p { margin-top: 8px; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
+  @keyframes rise { from { opacity: 0; transform: translateY(16px) } }
+  @media (prefers-reduced-motion: reduce) { main { animation: fade .3s both } @keyframes fade { from { opacity: 0 } } }
+</style>
+<body data-state="{state}">
+<main>
+  <div class="bot" aria-hidden="true">
+    <svg viewBox="0 0 64 64">
+      <rect x="30" y="2" width="4" height="10" rx="2" fill="var(--bot-dark)"/>
+      <circle cx="32" cy="4" r="4" fill="var(--bot)"/>
+      <rect x="6" y="12" width="52" height="46" rx="16" fill="var(--bot)"/>
+      <rect x="2" y="28" width="6" height="14" rx="3" fill="var(--bot-dark)"/>
+      <rect x="56" y="28" width="6" height="14" rx="3" fill="var(--bot-dark)"/>
+      <rect x="14" y="20" width="36" height="30" rx="10" fill="var(--screen)"/>
+      <rect x="22" y="29" width="5" height="6" rx="1" fill="var(--pixel)"/>
+      <rect x="37" y="29" width="5" height="6" rx="1" fill="var(--pixel)"/>
+      <path class="yes" d="M25 40q7 6 14 0" stroke="var(--pixel)" stroke-width="3" fill="none" stroke-linecap="round"/>
+      <path class="no" d="M25 43q7-5 14 0" stroke="var(--pixel)" stroke-width="3" fill="none" stroke-linecap="round"/>
+    </svg>
+    <span class="badge">
+      <svg class="yes" viewBox="0 0 12 12"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="no" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    </span>
+  </div>
+  <h1>{title}</h1>
+  <p>{text}</p>
+</main>
+</body>
+</html>

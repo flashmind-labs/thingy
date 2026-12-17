@@ -448,32 +448,26 @@ impl Loopback {
                 };
 
                 match redirect {
-                    Redirect::Other => reply(&mut stream, 404, "Not found").await,
+                    Redirect::Other => reply(&mut stream, 404, &NOT_FOUND).await,
                     Redirect::Code(callback) if !ours(Some(&callback.state)) => {
-                        reply(&mut stream, 400, NOT_OURS).await;
+                        reply(&mut stream, 400, &NOT_OURS).await;
                     }
-                    Redirect::Refused { state: Some(sent), .. } if !ours(Some(&sent)) => {
-                        reply(&mut stream, 400, NOT_OURS).await;
+                    Redirect::Refused {
+                        state: Some(sent), ..
+                    } if !ours(Some(&sent)) => {
+                        reply(&mut stream, 400, &NOT_OURS).await;
                     }
                     Redirect::Refused { why, .. } => {
-                        reply(
-                            &mut stream,
-                            400,
-                            "Sign-in was cancelled. You can close this tab and try again in Thingy.",
-                        )
-                        .await;
+                        reply(&mut stream, 400, &CANCELLED).await;
                         return Err(DesktopError::BadRequest(why));
                     }
                     Redirect::Code(callback) => {
                         let finished = finish(callback).await;
-                        let (status, text) = match finished {
-                            Ok(()) => (200, "Connected. You can close this tab and go back to Thingy."),
-                            Err(_) => (
-                                500,
-                                "Thingy could not finish connecting. Go back to Thingy and try again.",
-                            ),
+                        let (status, page) = match finished {
+                            Ok(()) => (200, &CONNECTED),
+                            Err(_) => (500, &FAILED),
                         };
-                        reply(&mut stream, status, text).await;
+                        reply(&mut stream, status, page).await;
                         return finished;
                     }
                 }
@@ -485,9 +479,44 @@ impl Loopback {
     }
 }
 
-/// What the browser hears for a redirect from a sign-in Thingy did not start.
-const NOT_OURS: &str =
-    "This is not the sign-in Thingy started. Go back to Thingy and connect again.";
+/// What the browser shows after a redirect: a heading, a line under it and
+/// whether it went well, which colours the mark.
+struct Page {
+    title: &'static str,
+    text: &'static str,
+    ok: bool,
+}
+
+const CONNECTED: Page = Page {
+    title: "Connected",
+    text: "You can close this tab and go back to Thingy.",
+    ok: true,
+};
+const CANCELLED: Page = Page {
+    title: "Sign-in cancelled",
+    text: "You can close this tab and try again in Thingy.",
+    ok: false,
+};
+const FAILED: Page = Page {
+    title: "Could not connect",
+    text: "Thingy could not finish connecting. Go back to Thingy and try again.",
+    ok: false,
+};
+/// A redirect from a sign-in Thingy did not start.
+const NOT_OURS: Page = Page {
+    title: "Not this sign-in",
+    text: "This is not the sign-in Thingy started. Go back to Thingy and connect again.",
+    ok: false,
+};
+const NOT_FOUND: Page = Page {
+    title: "Not found",
+    text: "There is nothing here. Go back to Thingy.",
+    ok: false,
+};
+
+/// The page around a `Page`, in the app's colours, light or dark with the
+/// system. Self-contained: the browser loads nothing else.
+const PAGE: &str = include_str!("sign_in_page.html");
 
 /// The `state` of the sign-in at `url`.
 fn state_of(url: &str) -> Option<String> {
@@ -591,17 +620,17 @@ fn redirect(target: &str, path: &str) -> Redirect {
     }
 }
 
-async fn reply(stream: &mut TcpStream, status: u16, text: &str) {
+async fn reply(stream: &mut TcpStream, status: u16, page: &Page) {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
         404 => "Not Found",
         _ => "Internal Server Error",
     };
-    let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Thingy</title>\
-         <body style=\"font:16px -apple-system,sans-serif;padding:48px\">{text}</body>"
-    );
+    let body = PAGE
+        .replace("{state}", if page.ok { "ok" } else { "bad" })
+        .replace("{title}", page.title)
+        .replace("{text}", page.text);
     let response = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",

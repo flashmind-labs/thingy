@@ -92,6 +92,11 @@ async fn the_loopback_takes_one_redirect_with_its_state_then_closes() {
     .await;
     assert_eq!(status, 200);
     assert!(page.contains("You can close this tab"), "{page}");
+    assert!(
+        page.contains("<h1>Connected</h1>") && page.contains("data-state=\"ok\""),
+        "{page}"
+    );
+    assert!(!page.contains("{title}"), "{page}");
     waiting.await.unwrap().unwrap();
     assert_eq!(
         *finished.lock().unwrap(),
