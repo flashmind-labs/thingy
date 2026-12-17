@@ -33,7 +33,7 @@ mod sight;
 pub use hands::{pointer, run_here, screen};
 pub use session::{Connector, Desktop, Ending, Overlay, SessionId, serve};
 
-/// The overlay windows' title, which screenshots leave out.
+/// The overlay windows' title. Screenshots leave out every Thingy window.
 pub const TITLE: &str = "Thingy at work";
 
 #[cfg(test)]

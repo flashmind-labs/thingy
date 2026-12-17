@@ -1,10 +1,12 @@
-import type { LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength } from "./settings.ts";
+import { useState } from "react";
+import type { LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
+import { blockApp, unblockApp } from "./privacy-state.ts";
 import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 
 interface Props {
   settings: MacSettings; server: boolean; busy: ReadonlySet<string>;
-  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void; useMac(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void;
+  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void; useMac(enabled: boolean): void; privacy(shield: PrivacyShield): void; avatar(enabled: boolean): void; shortcuts(): void;
   /// Opens the Mac access setup; null where the window has none.
   macAccess: (() => void) | null; report(): void;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
@@ -22,6 +24,7 @@ export function GeneralView(p: Props) {
     <div className="dtoggle"><span><b>Show the assistant on screen</b><small>{s.show_avatar ? "A little robot in the corner: click it to talk, drag it anywhere" : "It only comes up while you talk or a message arrives"}</small></span><button type="button" className="dswitch" role="switch" id="showAvatar" aria-label="Show the assistant on screen" aria-checked={s.show_avatar} disabled={p.busy.size > 0} onClick={() => p.avatar(!s.show_avatar)} /></div>
     {p.server && s.mac && <div className="dtoggle"><span><b>Let Thingy use this Mac</b><small>{s.use_mac ? "When you ask, the assistant can see the screen and use the mouse and keyboard" : "The assistant cannot see or use this Mac"}</small></span><button type="button" className="dswitch" role="switch" id="useMac" aria-label="Let Thingy use this Mac" aria-checked={s.use_mac} disabled={p.busy.size > 0} onClick={() => p.useMac(!s.use_mac)} /></div>}
     {p.server && s.mac && s.use_mac && p.macAccess && <div className="dtoggle"><span><b>Set up Mac access</b><small>Accessibility and Screen Recording, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macAccess}>Set up…</button></div>}
+    {p.server && s.mac && s.use_mac && s.privacy && <PrivacySetting shield={s.privacy} busy={p.busy.size > 0} change={p.privacy} />}
     {p.server && <><div className="dtoggle"><span><b>Voice notes</b><small>{voiceNotes[s.notice_voice] ?? ""}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Voice notes">{voices.map(([key, label]) => <button key={key} className="dchip" role="radio" aria-checked={s.notice_voice === key} aria-pressed={s.notice_voice === key} data-vn={key} disabled={p.busy.size > 0} onClick={() => p.voice(key)}>{label}</button>)}</div>
       <div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={p.busy.size > 0} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={p.busy.size > 0} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={p.busy.size > 0} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></>}</>}
@@ -30,6 +33,21 @@ export function GeneralView(p: Props) {
     {p.server && <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={p.busy.size > 0} onClick={() => p.speak(s.speak_replies !== true)} /></div>}
     {p.server && <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={p.busy.size > 0} onClick={() => p.sounds(s.voice_sounds === false)} /></div>}
     <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div><div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>
+  </>;
+}
+
+/// The privacy shield: on, blocked apps stay out of screenshots and are never read, and
+/// password fields and secrets are masked before the screen leaves this Mac.
+function PrivacySetting(p: { shield: PrivacyShield; busy: boolean; change(shield: PrivacyShield): void }) {
+  const [adding, setAdding] = useState("");
+  const add = () => {
+    const next = blockApp(p.shield, adding);
+    if (next !== p.shield) p.change(next);
+    setAdding("");
+  };
+  return <><div className="dtoggle"><span><b>Privacy shield</b><small>{p.shield.on ? "Passwords, keys and card numbers are masked, and the apps below are never seen, before anything leaves this Mac" : "Screenshots and screen reads go out as they are"}</small></span><button type="button" className="dswitch" role="switch" id="privacyShield" aria-label="Privacy shield" aria-checked={p.shield.on} disabled={p.busy} onClick={() => p.change({ ...p.shield, on: !p.shield.on })} /></div>
+    {p.shield.on && <><div className="dchips dgap" role="list" aria-label="Blocked apps">{p.shield.blocked.map(app => <button key={app} className="dchip" role="listitem" data-blocked={app} aria-label={`Unblock ${app}`} title="Unblock" disabled={p.busy} onClick={() => p.change(unblockApp(p.shield, app))}>{app} ×</button>)}</div>
+      <form className="dtoggle" onSubmit={e => { e.preventDefault(); add(); }}><label className="dfield"><span>Block an app</span><input id="blockApp" maxLength={120} placeholder="App name, such as Signal" autoComplete="off" spellCheck={false} value={adding} disabled={p.busy} onChange={e => setAdding(e.currentTarget.value)} /></label><button type="submit" className="dbtn" id="addBlocked" disabled={p.busy || adding.trim() === ""}>Block</button></form></>}
   </>;
 }
 

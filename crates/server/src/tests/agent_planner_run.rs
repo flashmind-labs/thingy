@@ -624,7 +624,7 @@ async fn see_shows_the_model_a_picture_once() {
     assert_eq!(
         mac.actions(),
         vec![Request::Screenshot {
-            max_side: SCREENSHOT_SIDE
+            max_side: ROUTINE_SIDE
         }]
     );
     assert_eq!(
@@ -1846,4 +1846,10 @@ async fn a_screen_request_runs_as_written_and_the_planner_reads_the_apps() {
         "Connected apps: Fastmail, Gmail. Anything they can do goes to task, even when that app \
          is open on the screen."
     ));
+}
+
+#[test]
+fn screenshots_need_detail_only_to_find_something() {
+    assert_eq!(screenshot_side(false), ROUTINE_SIDE);
+    assert_eq!(screenshot_side(true), DETAIL_SIDE);
 }

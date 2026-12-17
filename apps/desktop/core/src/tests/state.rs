@@ -93,6 +93,22 @@ fn a_choice_keeps_the_old_switch_in_step() {
 }
 
 #[test]
+fn the_privacy_shield_starts_on_with_password_managers_blocked() {
+    let saved = parse("{}");
+    assert!(saved.privacy.on);
+    assert!(saved.privacy.blocked.iter().any(|app| app == "1Password"));
+    // A shield saved without its list keeps the preset.
+    assert!(!parse(r#"{"privacy":{"on":false}}"#).privacy.on);
+    assert!(!parse(r#"{"privacy":{"on":false}}"#).privacy.blocked.is_empty());
+
+    let file = state_file("privacy");
+    let mut saved = file.load();
+    saved.privacy.blocked = vec!["Signal".into()];
+    file.save(&saved);
+    assert_eq!(file.load().privacy.blocked, vec!["Signal".to_owned()]);
+}
+
+#[test]
 fn the_assistant_may_use_this_mac_until_the_user_turns_it_off() {
     assert!(parse("{}").use_mac);
     assert!(Saved::default().use_mac);

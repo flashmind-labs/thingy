@@ -66,8 +66,17 @@ export interface MacSettings {
   mac: boolean;
   /// Let Thingy use this Mac.
   use_mac: boolean;
+  /// The privacy shield. Older apps leave it out.
+  privacy?: PrivacyShield;
   /// Show the assistant on screen.
   show_avatar: boolean;
+}
+/// What never leaves this Mac: apps kept out of screenshots and screen reads, and whether
+/// passwords and secrets are masked.
+export interface PrivacyShield {
+  on: boolean;
+  /// App names or bundle identifiers.
+  blocked: string[];
 }
 /// A device on the account (DeviceView).
 export interface Device {
@@ -425,6 +434,7 @@ function localView(kind: LocalView): ReactNode {
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
+      privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
       speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),

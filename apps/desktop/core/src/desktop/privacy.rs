@@ -6,7 +6,7 @@
 //! out in screenshots and blanked in the text read from the screen.
 //!
 //! The design and the secret patterns follow Benson's Local Privacy Shield
-//! (MIT, see THIRD_PARTY_NOTICES).
+//! (MIT, see THIRD_PARTY_NOTICES.md).
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};

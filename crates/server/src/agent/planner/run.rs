@@ -60,14 +60,27 @@ const SETTLE_CLICK_MS: u32 = 1000;
 const SETTLE_KEY_MS: u32 = 800;
 const SETTLE_TYPE_MS: u32 = 200;
 const SETTLE_SCROLL_MS: u32 = 300;
-/// The longer side of a screenshot, in pixels.
-const SCREENSHOT_SIDE: u32 = 1280;
+/// The longer side of a screenshot, in pixels: a routine look, and one
+/// that needs detail, as finding a point to click or a named thing on it.
+/// Each step picks by what it does, never by the screen, so the same step
+/// sends the same size and the prompt cache holds.
+const ROUTINE_SIDE: u32 = 1024;
+const DETAIL_SIDE: u32 = 1280;
 /// Most matches `find` lists.
 const MAX_FOUND: usize = 12;
 /// Elements `find` lists after each match: a post's own controls follow it.
 const FOLLOWING: usize = 6;
 /// How alike a heard name and a name on the screen must be, by Jaro-Winkler.
 const SOUNDS_LIKE: f64 = 0.82;
+
+/// The longer side of a screenshot that needs `detail`, such as one that
+/// looks for something in particular.
+fn screenshot_side(detail: bool) -> u32 {
+    match detail {
+        true => DETAIL_SIDE,
+        false => ROUTINE_SIDE,
+    }
+}
 
 /// What runs the planner's requests on the Mac.
 #[async_trait]
@@ -1431,7 +1444,7 @@ impl<'a> State<'a> {
         let shot = match self
             .hands
             .ask(&Request::Screenshot {
-                max_side: SCREENSHOT_SIDE,
+                max_side: screenshot_side(!focus.is_empty()),
             })
             .await
         {
@@ -1487,7 +1500,7 @@ impl<'a> State<'a> {
         let reply = self
             .hands
             .ask(&Request::Screenshot {
-                max_side: SCREENSHOT_SIDE,
+                max_side: ROUTINE_SIDE,
             })
             .await;
         let ran = match reply {
@@ -1752,7 +1765,7 @@ impl<'a> State<'a> {
         let shot = match self
             .hands
             .ask(&Request::Screenshot {
-                max_side: SCREENSHOT_SIDE,
+                max_side: DETAIL_SIDE,
             })
             .await
         {
