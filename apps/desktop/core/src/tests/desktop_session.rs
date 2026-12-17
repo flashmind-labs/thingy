@@ -3,7 +3,7 @@
 
 use super::{
     hands::{Elsewhere, Handled, Hands, Spot},
-    session::{self, Connector, Desktop, Overlay, SessionId},
+    session::{self, Connector, Desktop, Overlay, Place, SessionId},
 };
 use iroh::{
     Endpoint, SecretKey,
@@ -29,8 +29,9 @@ enum Seen {
     Held(Option<Held>),
 }
 
+/// What the overlay was shown. Where the work is goes apart from the rest.
 #[derive(Default)]
-struct Recorded(Mutex<Vec<Seen>>);
+struct Recorded(Mutex<Vec<Seen>>, Mutex<Vec<Place>>);
 
 impl Recorded {
     fn seen(&self) -> Vec<Seen> {
@@ -65,6 +66,10 @@ impl Overlay for Recorded {
 
     fn held(&self, held: Option<Held>) {
         self.push(Seen::Held(held));
+    }
+
+    fn working(&self, place: Place) {
+        self.1.lock().unwrap().push(place);
     }
 }
 
@@ -229,6 +234,7 @@ async fn begin_shows_a_click_points_and_end_hides() {
         .ask(Request::Begin {
             goal: "Book a table".into(),
             holds: false,
+            work: None,
         })
         .await;
     assert!(matches!(begun, Reply::Done { .. }), "{begun:?}");
@@ -274,6 +280,7 @@ async fn a_stream_that_ends_without_end_hides_the_overlay() {
         .ask(Request::Begin {
             goal: "Tidy the desktop".into(),
             holds: false,
+            work: None,
         })
         .await;
 
@@ -296,6 +303,7 @@ async fn stop_answers_the_next_request_and_ends_the_stream() {
         .ask(Request::Begin {
             goal: "Send the report".into(),
             holds: false,
+            work: None,
         })
         .await;
 
@@ -327,6 +335,7 @@ async fn a_stop_before_a_task_begins_is_not_for_it() {
             .ask(Request::Begin {
                 goal: "Next task".into(),
                 holds: false,
+                work: None,
             })
             .await,
         Reply::Done { .. }
@@ -377,6 +386,7 @@ async fn keys_that_close_more_than_a_tab_need_the_users_words() {
         .ask(Request::Begin {
             goal: "Close it. Okay.".into(),
             holds: false,
+            work: None,
         })
         .await;
 
@@ -418,6 +428,7 @@ async fn keys_that_close_more_than_a_tab_need_the_users_words() {
         .ask(Request::Begin {
             goal: "Quit Chrome".into(),
             holds: false,
+            work: None,
         })
         .await;
     let quit = session.ask(key("cmd+q")).await;
@@ -443,11 +454,13 @@ async fn sessions_run_side_by_side() {
     one.ask(Request::Begin {
         goal: "One".into(),
         holds: false,
+        work: None,
     })
     .await;
     two.ask(Request::Begin {
         goal: "Two".into(),
         holds: false,
+        work: None,
     })
     .await;
     one.ask(Request::End {}).await;
@@ -505,6 +518,7 @@ async fn a_paused_task_reads_but_acts_only_once_told_to_go_on() {
         .ask(Request::Begin {
             goal: "open mail".into(),
             holds: false,
+            work: None,
         })
         .await;
 
@@ -572,6 +586,7 @@ async fn stop_ends_a_paused_task() {
         .ask(Request::Begin {
             goal: "open mail".into(),
             holds: false,
+            work: None,
         })
         .await;
     desktop.pause();
@@ -610,6 +625,7 @@ async fn paused_click(desktop: &Desktop, link: &Link) -> Session {
         .ask(Request::Begin {
             goal: "open mail".into(),
             holds: true,
+            work: None,
         })
         .await;
     desktop.pause();

@@ -56,6 +56,15 @@ pub fn front_pid() -> Option<i32> {
     return None;
 }
 
+/// The app the assistant would work on now, by its process and name: the
+/// one in front, or behind Thingy when Thingy is in front.
+pub fn working_app() -> Option<(i32, String)> {
+    #[cfg(target_os = "macos")]
+    return super::mac::working_app();
+    #[cfg(not(target_os = "macos"))]
+    return None;
+}
+
 /// How many times the action running was told to stop, by Stop, Escape or
 /// the user taking over. Long actions, such as typing, look between keys.
 static ABORTS: AtomicU64 = AtomicU64::new(0);

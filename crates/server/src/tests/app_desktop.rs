@@ -237,6 +237,7 @@ async fn a_session_begins_first_ends_last_and_runs_the_turns_actions() {
             Request::Begin {
                 goal: "add milk to my shopping note".to_owned(),
                 holds: true,
+                work: None,
             },
             Request::Tree { max_elements: 300 },
             Request::Windows {},

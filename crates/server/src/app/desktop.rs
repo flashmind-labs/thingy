@@ -387,6 +387,7 @@ impl MacSession {
         let begin = Request::Begin {
             goal: self.goal.clone(),
             holds: true,
+            work: None,
         };
 
         match timeout(self.reply_wait, stream.exchange(&begin)).await {

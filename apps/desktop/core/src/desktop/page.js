@@ -223,6 +223,23 @@
     return { detail: "Clicked " + label(el) + "." };
   }
 
+  // A click at a spot of the view, given as fractions of it, as the
+  // pointer would make it there: for working while Chrome stays behind.
+  function click_at(across, down) {
+    const x = across * window.innerWidth;
+    const y = down * window.innerHeight;
+    const el = document.elementFromPoint(x, y);
+    if (!el) throw new Error("Nothing on the page is at that spot.");
+    const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0 };
+    el.dispatchEvent(new PointerEvent("pointerdown", Object.assign({ pointerId: 1, isPrimary: true }, init)));
+    el.dispatchEvent(new MouseEvent("mousedown", Object.assign({ detail: 1, buttons: 1 }, init)));
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
+    el.dispatchEvent(new PointerEvent("pointerup", Object.assign({ pointerId: 1, isPrimary: true }, init)));
+    el.dispatchEvent(new MouseEvent("mouseup", Object.assign({ detail: 1 }, init)));
+    el.dispatchEvent(new MouseEvent("click", Object.assign({ detail: 1 }, init)));
+    return { detail: "Clicked " + label(el) + "." };
+  }
+
   function type(ref, text, submit) {
     const el = element(ref);
     if (el.tagName === "INPUT" && el.type === "password") throw new Error("Thingy does not type passwords. Ask the user to enter it.");
@@ -290,6 +307,7 @@
       case "read": return answer(read(request.max_chars));
       case "find": return answer(find(request.selector, request.max));
       case "click": return answer(click(request.element));
+      case "click_at": return answer(click_at(request.across, request.down));
       case "type": return answer(type(request.element, request.text, request.submit));
       default: return answer({ error: "unknown request " + request.op });
     }

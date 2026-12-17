@@ -4,6 +4,7 @@
 //! `Overlay`. Only a Mac has hands; elsewhere every request answers that it
 //! cannot.
 
+pub mod background;
 mod brew;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod chrome;
@@ -34,7 +35,7 @@ mod mac;
 mod sight;
 
 pub use hands::{pointer, run_here, screen};
-pub use session::{Connector, Desktop, Ending, Overlay, SessionId, serve};
+pub use session::{Connector, Desktop, Ending, Overlay, Place, SessionId, serve};
 
 /// The overlay windows' title. Screenshots leave out every Thingy window.
 pub const TITLE: &str = "Thingy at work";

@@ -14,6 +14,7 @@
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
+    background::{self, Action, Fallback, Place, Route},
     hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot, Way},
     keys,
     privacy::{self, Layout, Mask, Points, ReadLine},
@@ -218,6 +219,31 @@ impl Session {
             return missing(Permission::ScreenRecording);
         }
 
+        // In the background, the target's window alone, even behind the
+        // user's: its points map from the window's corner.
+        if let Some(pid) = background::background_target() {
+            let shot = match behind::window_shot(pid, max_side.clamp(320, 2560), false) {
+                Ok(shot) => shot,
+                Err(reason) => return failed(reason),
+            };
+            let shown = shot.display;
+
+            return match shot.frame(0) {
+                Ok(picture) => {
+                    self.scale = shown.width / f64::from(picture.width.max(1));
+                    self.origin = CGPoint::new(shown.x, shown.y);
+                    Reply::Screenshot(Screenshot {
+                        jpeg: picture.jpeg,
+                        width: picture.width,
+                        height: picture.height,
+                        screen_width: pixels(shown.width) as u32,
+                        screen_height: pixels(shown.height) as u32,
+                    })
+                }
+                Err(reason) => failed(reason),
+            };
+        }
+
         // The display the front window is on, which may not be the main one.
         let display = front_display();
         let bounds = CGDisplayBounds(display);
@@ -397,7 +423,7 @@ impl Session {
             });
             let real_first =
                 hands::real_click_first(Some(element.seen.role.as_str()), in_web_page(&element.ax));
-            let (clicked, at) = click_through(
+            let (clicked, at) = click_with(
                 pid,
                 center,
                 button,
@@ -407,6 +433,10 @@ impl Session {
                 real_first,
             );
             let reply = match clicked {
+                Clicked::Refused(refusal) => failed(refusal.reason(
+                    &format!("click {what}"),
+                    &app_name(pid).unwrap_or_else(|| "the app".to_owned()),
+                )),
                 Clicked::Covered if pressed => done(format!(
                     "Pressed {what}; nothing changed, and Thingy's own window covers it, so it \
                      was not clicked."
@@ -423,7 +453,7 @@ impl Session {
             Ok(point) => point,
             Err(reason) => return failed(reason).into(),
         };
-        let Some((pid, _)) = app_window_at(point) else {
+        let Some(pid) = app_for(point) else {
             return failed("No app's window is at that point.").into();
         };
         let what = format!("at {:.0},{:.0} points", point.x, point.y);
@@ -452,9 +482,12 @@ impl Session {
         let real_first = hit.as_deref().is_some_and(|hit| {
             hands::real_click_first(string_attr(hit, "AXRole").as_deref(), in_web_page(hit))
         });
-        let (clicked, at) =
-            click_through(pid, point, button, count, hit.as_deref(), None, real_first);
+        let (clicked, at) = click_with(pid, point, button, count, hit.as_deref(), None, real_first);
         let reply = match clicked {
+            Clicked::Refused(refusal) => failed(refusal.reason(
+                &format!("click {what}"),
+                &app_name(pid).unwrap_or_else(|| "the app".to_owned()),
+            )),
             Clicked::Covered => {
                 failed("Thingy's own window covers that point, so it cannot be clicked.")
             }
@@ -482,16 +515,40 @@ impl Session {
                 None => return failed("No window is in front to scroll.").into(),
             },
         };
-        let Some((pid, window)) = app_window_at(point) else {
+        let Some(pid) = app_for(point) else {
             return failed("No app's window is there to scroll.").into();
         };
+        let window = window_of(pid, point);
         let hit = element_at(pid, point);
         bring_front(pid, hit.as_deref().and_then(window_of_element).as_deref());
         let marks = || scroll_marks(pid, point, hit.as_deref());
+        let mode = background::mode();
 
         let probe = Probe::take(None, marks);
-        post_to(pid, Some(window), scroll_event(point, dx, dy));
-        let reply = if probe.changed(None, marks, SCROLL_CHECK, true).any() {
+        post_to(pid, window, scroll_event(point, dx, dy));
+        let posted = probe.changed(None, marks, SCROLL_CHECK, true).any();
+        let fallback = match (posted, mode.background()) {
+            (false, true) => background::fallback(mode, behind::covered(pid, point).as_deref()),
+            _ => Fallback::Nothing,
+        };
+
+        if let Fallback::Refuse(refusal) = &fallback {
+            log::info!("did not scroll in the background: {refusal:?}");
+            let app = app_name(pid).unwrap_or_else(|| "the app".to_owned());
+            let reply = failed(refusal.reason("scroll", &app));
+
+            return match shown {
+                true => landed(reply, point),
+                false => reply.into(),
+            };
+        }
+
+        if fallback == Fallback::BringForward {
+            log::info!("a scroll in the background moved nothing; bringing app {pid} forward");
+            come_front(pid, hit.as_deref().and_then(window_of_element).as_deref());
+        }
+
+        let reply = if posted {
             log::info!("scrolled with events posted to the app");
             done("Scrolled.")
         } else if hands::covers(&own_blockers(pid, point), point.x, point.y) {
@@ -706,9 +763,14 @@ fn capture(
     width: usize,
     height: usize,
 ) -> Result<SentImage, String> {
-    capture_with(display_id, width, height, is_hidden, true, |image| {
-        Ok(SentImage(image.retain()))
-    })
+    capture_with(
+        Source::Display(display_id),
+        width,
+        height,
+        is_hidden,
+        true,
+        |image| Ok(SentImage(image.retain())),
+    )
 }
 
 /// `image`, a picture of `display`, as a JPEG with the privacy shield's
@@ -868,6 +930,11 @@ pub(super) fn frame_shot(max_side: u32) -> Result<Shot, String> {
         return Err("Screen Recording is not allowed.".to_owned());
     }
 
+    // In the background, the target's window, wherever it is.
+    if let Some(pid) = background::background_target() {
+        return behind::window_shot(pid, max_side, false);
+    }
+
     let display = front_display();
     let bounds = CGDisplayBounds(display);
     let longest = bounds.size.width.max(bounds.size.height);
@@ -881,9 +948,14 @@ pub(super) fn frame_shot(max_side: u32) -> Result<Shot, String> {
         pixels(bounds.size.width * factor),
         pixels(bounds.size.height * factor),
     );
-    let image = capture_with(display, width, height, is_hidden, false, |image| {
-        Ok(SentImage(image.retain()))
-    })?;
+    let image = capture_with(
+        Source::Display(display),
+        width,
+        height,
+        is_hidden,
+        false,
+        |image| Ok(SentImage(image.retain())),
+    )?;
     Ok(Shot {
         image,
         display: Display {
@@ -948,10 +1020,20 @@ impl Shot {
     }
 }
 
-/// Display `display_id` at `width` by `height` pixels without the windows
-/// `exclude` picks, with the pointer when `cursor`, made into a `T` by `make`.
+/// What a picture shows.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    /// A whole display, by its id.
+    Display(CGDirectDisplayID),
+    /// One window, by its number, whether in front or not.
+    Window(u32),
+}
+
+/// `source` at `width` by `height` pixels without the windows `exclude`
+/// picks, with the pointer when `cursor`, made into a `T` by `make`. A
+/// window `exclude` picks is not captured at all.
 fn capture_with<T: Send + 'static>(
-    display_id: CGDirectDisplayID,
+    source: Source,
     width: usize,
     height: usize,
     exclude: fn(&SCWindow) -> bool,
@@ -967,11 +1049,32 @@ fn capture_with<T: Send + 'static>(
                 let content = unsafe { content.as_ref() }.ok_or_else(|| error_text(error))?;
                 // SAFETY: plain getters on live objects.
                 let displays = unsafe { content.displays() };
+                let display_id = match source {
+                    Source::Display(id) => id,
+                    Source::Window(_) => 0,
+                };
                 let display = displays
                     .iter()
                     .find(|display| unsafe { display.displayID() } == display_id)
                     .or_else(|| displays.firstObject())
                     .ok_or("This Mac has no display to capture.")?;
+                // One window alone, behind others or not: none of Thingy's
+                // and none the privacy shield blocks can be it.
+                let window = match source {
+                    Source::Display(_) => None,
+                    // SAFETY: plain getters on the live content and its windows.
+                    Source::Window(number) => Some(
+                        unsafe { content.windows() }
+                            .iter()
+                            .find(|window| unsafe { window.windowID() } == number)
+                            .ok_or("That window is no longer on screen.")?,
+                    ),
+                };
+
+                if window.as_ref().is_some_and(|window| exclude(window)) {
+                    return Err("The privacy shield keeps that window out of pictures.".to_owned());
+                }
+
                 // SAFETY: the display came from the content just read, and
                 // the configuration only takes plain values.
                 // The overlay that shows the assistant at work is not
@@ -983,11 +1086,17 @@ fn capture_with<T: Send + 'static>(
                     .collect::<Vec<_>>();
                 let overlay = NSArray::from_retained_slice(&overlay);
                 let (filter, config) = unsafe {
-                    let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                        SCContentFilter::alloc(),
-                        &display,
-                        &overlay,
-                    );
+                    let filter = match &window {
+                        Some(window) => SCContentFilter::initWithDesktopIndependentWindow(
+                            SCContentFilter::alloc(),
+                            window,
+                        ),
+                        None => SCContentFilter::initWithDisplay_excludingWindows(
+                            SCContentFilter::alloc(),
+                            &display,
+                            &overlay,
+                        ),
+                    };
                     let config = SCStreamConfiguration::new();
                     config.setWidth(width);
                     config.setHeight(height);
@@ -1333,10 +1442,28 @@ fn seen_now(ax: &AXUIElement) -> Option<Seen> {
     })
 }
 
-/// The app the assistant works on: the frontmost one, or when that is
-/// Thingy itself, the one whose window is frontmost behind it. Never
-/// Thingy, whose own tree must not be read here.
+/// The app the assistant works on: a background task's target, else the
+/// frontmost one, or when that is Thingy itself, the one whose window is
+/// frontmost behind it. Never Thingy, whose own tree must not be read here.
 pub(super) fn front_app() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
+    if let Some(pid) = background::background_target().filter(|pid| !own_pid(*pid)) {
+        let running = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .filter(|app| !app.isTerminated());
+
+        if let Some(running) = running {
+            // SAFETY: making an element for a pid has no preconditions.
+            let app = unsafe { AXUIElement::new_application(pid) };
+            // SAFETY: `app` is a live element; the timeout covers its children.
+            unsafe { app.set_messaging_timeout(AX_TIMEOUT) };
+            return Some((app, running.localizedName().map(|name| name.to_string())));
+        }
+    }
+
+    in_front()
+}
+
+/// The app in front, or behind Thingy when Thingy is in front.
+fn in_front() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
     let front = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| {
@@ -1631,7 +1758,7 @@ fn post_click(pid: i32, point: CGPoint, button: MouseButton, count: u8) {
 }
 
 /// How a click that pressing did not settle went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Clicked {
     /// Mouse events posted to the app alone changed the screen.
     Posted,
@@ -1642,6 +1769,11 @@ enum Clicked {
     /// Nothing changed, and Thingy's own window is over the point, so no
     /// real click was made.
     Covered,
+    /// The page in Chrome clicked it with its own script, in the background.
+    Page,
+    /// In the background, nothing that leaves the user their pointer did
+    /// it, and the setting keeps the app from coming forward.
+    Refused(background::Refusal),
 }
 
 impl Clicked {
@@ -1658,6 +1790,8 @@ impl Clicked {
 
         match (self, tried) {
             (Self::Posted | Self::Covered, _) => format!("Clicked {what}."),
+            (Self::Page, _) => format!("Clicked {what} through the page in Chrome."),
+            (Self::Refused(refusal), _) => refusal.reason(&format!("click {what}"), "the app"),
             (Self::Real, Some(tried)) => format!(
                 "Clicked {what} with a real click, as {tried} changed nothing; the pointer \
                  went back."
@@ -1673,6 +1807,87 @@ impl Clicked {
             }
         }
     }
+}
+
+/// Clicks `point` in app `pid`, after pressing did not settle it, the ways
+/// the task's mode allows. The foreground goes through `click_through`. The
+/// background tries the page's own script for a page in Chrome and events
+/// posted to the app, then refuses, or brings the app forward and clicks
+/// as the foreground does when the setting allows it. `target` is what is
+/// there and `area` its frame.
+fn click_with(
+    pid: i32,
+    point: CGPoint,
+    button: MouseButton,
+    count: u8,
+    target: Option<&AXUIElement>,
+    area: Option<Rect>,
+    real_first: bool,
+) -> (Clicked, CGPoint) {
+    let mode = background::mode();
+
+    if !mode.background() {
+        return click_through(pid, point, button, count, target, area, real_first);
+    }
+
+    let action = match (button, count) {
+        (MouseButton::Left, 1) => Action::Press,
+        _ => Action::Click,
+    };
+    let place = Place {
+        chrome_page: target.is_some_and(in_web_page) && is_chrome(pid),
+        page_text: real_first,
+    };
+    let marks = || click_marks(target);
+
+    for route in background::routes(mode, action, place) {
+        match route {
+            // The caller pressed it already.
+            Route::Accessibility | Route::Real => {}
+            Route::Chrome => {
+                if let Some(target) = target
+                    && behind::click_page(target, point)
+                {
+                    log::info!("clicked through the page in Chrome, in the background");
+                    return (Clicked::Page, point);
+                }
+            }
+            Route::Posted => {
+                let probe = Probe::take(target, marks);
+                post_click(pid, point, button, count);
+
+                if probe
+                    .changed(target, marks, PRESS_CHECK, false)
+                    .posted_landed()
+                {
+                    log::info!("clicked with events posted to the app, in the background");
+                    return (Clicked::Posted, point);
+                }
+            }
+        }
+    }
+
+    let covered = behind::covered(pid, point);
+
+    match background::fallback(mode, covered.as_deref()) {
+        Fallback::Nothing => (Clicked::Nothing, point),
+        Fallback::BringForward => {
+            log::info!("a click in the background changed nothing; bringing app {pid} forward");
+            come_front(pid, target.and_then(window_of_element).as_deref());
+            click_through(pid, point, button, count, target, area, real_first)
+        }
+        Fallback::Refuse(refusal) => {
+            log::info!("a click in the background changed nothing: {refusal:?}");
+            (Clicked::Refused(refusal), point)
+        }
+    }
+}
+
+/// Whether app `pid` is Google Chrome, whose pages its own script can use.
+fn is_chrome(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|app| app.bundleIdentifier())
+        .is_some_and(|id| id.to_string() == "com.google.Chrome")
 }
 
 /// Clicks `point` in app `pid` with events posted to it alone, then, when
@@ -2056,6 +2271,21 @@ fn working_pid() -> Option<i32> {
     front_app().and_then(|(app, _)| element_pid(&app))
 }
 
+/// The app the user is in, by its process and name: in front, or behind
+/// Thingy when Thingy is in front.
+pub(super) fn working_app() -> Option<(i32, String)> {
+    let (app, name) = in_front()?;
+    let pid = element_pid(&app)?;
+    let name = name
+        .or_else(|| {
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .and_then(|app| app.localizedName())
+                .map(|name| name.to_string())
+        })
+        .unwrap_or_default();
+    Some((pid, name))
+}
+
 /// The process of the app in front, Thingy included.
 /// The process of the app in front, for the journal.
 pub(super) fn front_pid() -> Option<i32> {
@@ -2076,11 +2306,33 @@ fn window_of_element(element: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
     }
 }
 
+/// Before an action on app `pid`: in the foreground it comes to the front
+/// (`come_front`); in the background it stays where it is, and becomes the
+/// task's target.
+pub(super) fn bring_front(pid: i32, window: Option<&AXUIElement>) {
+    if background::mode().background() {
+        if !own_pid(pid) {
+            background::target(pid, app_name(pid));
+        }
+
+        return;
+    }
+
+    come_front(pid, window);
+}
+
+/// The name of the app with `pid`.
+fn app_name(pid: i32) -> Option<String> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|app| app.localizedName())
+        .map(|name| name.to_string())
+}
+
 /// Makes app `pid` the frontmost, with `window` raised as its main window
 /// when given, so clicks focus it and keys go to it rather than to
 /// Thingy's bar, which stays up but no longer has the keyboard. Chrome
 /// also drops keys posted to it while it is behind.
-pub(super) fn bring_front(pid: i32, window: Option<&AXUIElement>) {
+fn come_front(pid: i32, window: Option<&AXUIElement>) {
     let own = own();
     let front = frontmost_pid();
 
@@ -2333,6 +2585,12 @@ pub(super) fn key(press: &KeyPress) -> Reply {
         return failed(format!("{:?} is not a key this Mac knows.", press.key));
     };
 
+    // In the background the key goes to the target alone, as its own
+    // action when it has one, else as events posted to it.
+    if let Some(pid) = background::background_target() {
+        return key_behind(pid, press, code);
+    }
+
     // Keys go to the app in front, which must be the one worked on: with
     // Thingy's bar in front, they would go to the bar.
     if let Some(pid) = working_pid() {
@@ -2366,6 +2624,57 @@ pub(super) fn key(press: &KeyPress) -> Reply {
     done(format!("Pressed {press}."))
 }
 
+/// Presses `press` (key `code`) in app `pid` working in the background:
+/// the focused element's own action for Return or Escape, else the key's
+/// events posted to the app alone, or, when the setting allows it, real
+/// keys once the app came forward.
+fn key_behind(pid: i32, press: &KeyPress, code: u16) -> Reply {
+    let mode = background::mode();
+    let app = app_name(pid).unwrap_or_else(|| "the app".to_owned());
+    let mut flags = flags(&press.modifiers);
+
+    if press.key == "+" {
+        flags |= CGEventFlags::MaskShift;
+    }
+
+    let post_key = |post: &dyn Fn(Option<CFRetained<CGEvent>>)| {
+        for down in [true, false] {
+            let event = CGEvent::new_keyboard_event(None, code, down);
+            CGEvent::set_flags(event.as_deref(), flags);
+            post(event);
+        }
+    };
+
+    for route in background::routes(mode, Action::Key, Place::default()) {
+        match route {
+            Route::Accessibility => {
+                if let Some(action) = key_action(press) {
+                    log::info!("pressed {press} in the background as {action}");
+                    return done(format!(
+                        "Pressed {press} ({action}) in {app}, in the background."
+                    ));
+                }
+            }
+            Route::Posted => {
+                post_key(&|event| post_to(pid, None, event));
+                log::info!("pressed {press} with events sent to {app}, in the background");
+                return done(format!("Pressed {press} in {app}, in the background."));
+            }
+            Route::Chrome | Route::Real => {}
+        }
+    }
+
+    match background::fallback(mode, None) {
+        Fallback::BringForward => {
+            come_front(pid, None);
+            post_key(&|event| post(event));
+            done(format!("Pressed {press} in {app}, brought forward for it."))
+        }
+        Fallback::Refuse(refusal) => failed(refusal.reason(&format!("press {press}"), &app)),
+        Fallback::Nothing => failed(format!("Did not press {press}.")),
+    }
+}
+
 /// Return or Escape alone as the focused element's own confirm or cancel,
 /// when it has one: named, when it ran. A browser's address bar gets the
 /// key itself, as only a typed Return opens the page.
@@ -2379,7 +2688,8 @@ fn key_action(press: &KeyPress) -> Option<&'static str> {
         .frontmostApplication()
         .map(|app| app.processIdentifier());
 
-    if front.is_some_and(own_pid) {
+    // The target's own focused element, behind the user's front app.
+    if background::background_target().is_none() && front.is_some_and(own_pid) {
         return None;
     }
 
@@ -2405,9 +2715,22 @@ fn type_text(text: &str) -> Reply {
         bring_front(pid, None);
     }
 
-    let front = frontmost_pid();
+    let mut front = frontmost_pid();
     let thingy_front = front.is_some_and(own_pid);
+    let behind = background::background_target().is_some();
     let Some(field) = field else {
+        // In the background, keys go to the target alone.
+        if let Some(pid) = pid.filter(|_| behind) {
+            if !keys(text, |event| post_to(pid, None, event)) {
+                return stopped_typing(count);
+            }
+
+            log::info!(
+                "typed as keys sent to the app in the background, with no field to read back"
+            );
+            return done(format!("Typed {count} characters, in the background."));
+        }
+
         if thingy_front {
             log::info!("typing failed: no field has the focus, and Thingy stayed in front");
             return failed(
@@ -2434,6 +2757,15 @@ fn type_text(text: &str) -> Reply {
             return done(format!("Typed {count} characters."));
         }
 
+        if let Some(pid) = pid.filter(|_| behind) {
+            if !keys(text, |event| post_to(pid, None, event)) {
+                return stopped_typing(count);
+            }
+
+            log::info!("typed as keys sent to the app in the background into a {role}");
+            return done(format!("Typed {count} characters, in the background."));
+        }
+
         if thingy_front {
             log::info!("typing failed: a {role} that cannot be read back, and Thingy in front");
             return failed(format!(
@@ -2451,8 +2783,12 @@ fn type_text(text: &str) -> Reply {
     };
 
     let mut tried = Vec::new();
+    let mode = background::mode();
+    let mut ways =
+        background::typing_ways(mode, hands::typing_ways(web, address_bar(&field), text));
+    let mut forward = behind;
 
-    for way in hands::typing_ways(web, address_bar(&field), text) {
+    while let Some(way) = (!ways.is_empty()).then(|| ways.remove(0)) {
         let landing = match way {
             Way::Accessibility => type_through_accessibility(&field, text, &before),
             Way::PostedKeys => match pid {
@@ -2491,6 +2827,32 @@ fn type_text(text: &str) -> Reply {
                 return typed_wrong(&field, count);
             }
             Landing::Nothing => tried.push(format!("{way}: the field did not change")),
+        }
+
+        // Past the background's ways, real keys once the app came forward,
+        // when the setting allows it.
+        if ways.is_empty() && forward {
+            forward = false;
+
+            match (background::fallback(mode, None), pid) {
+                (Fallback::BringForward, Some(pid)) => {
+                    log::info!("typing in the background did not land; bringing app {pid} forward");
+                    come_front(pid, None);
+                    front = frontmost_pid();
+                    ways.push(Way::RealKeys);
+                }
+                (Fallback::Refuse(refusal), _) => {
+                    log::info!(
+                        "typing in the background did not land: {}",
+                        tried.join("; ")
+                    );
+                    let app = pid
+                        .and_then(app_name)
+                        .unwrap_or_else(|| "the app".to_owned());
+                    return failed(refusal.reason(&format!("type {count} characters"), &app));
+                }
+                _ => {}
+            }
         }
     }
 
@@ -2592,13 +2954,19 @@ fn keys(text: &str, post: impl Fn(Option<CFRetained<CGEvent>>)) -> bool {
 /// The element with keyboard focus in the app being worked on, else
 /// system-wide.
 fn focused_element() -> Option<CFRetained<AXUIElement>> {
-    front_app()
-        .and_then(|(app, _)| attr(&app, "AXFocusedUIElement").and_then(as_element))
-        .or_else(|| {
-            // SAFETY: creates a new owned system-wide element.
-            let system = unsafe { AXUIElement::new_system_wide() };
-            attr(&system, "AXFocusedUIElement").and_then(as_element)
-        })
+    let target =
+        front_app().and_then(|(app, _)| attr(&app, "AXFocusedUIElement").and_then(as_element));
+
+    // The system's focus is the user's own in the background.
+    if background::background_target().is_some() {
+        return target;
+    }
+
+    target.or_else(|| {
+        // SAFETY: creates a new owned system-wide element.
+        let system = unsafe { AXUIElement::new_system_wide() };
+        attr(&system, "AXFocusedUIElement").and_then(as_element)
+    })
 }
 
 pub(super) fn open(target: &str) -> Reply {
@@ -2606,6 +2974,10 @@ pub(super) fn open(target: &str) -> Reply {
 
     if target.is_empty() {
         return failed("Open what? Name an app or a URL.");
+    }
+
+    if background::mode().background() {
+        return behind::open(target);
     }
 
     let web = target.starts_with("http://") || target.starts_with("https://");
@@ -2654,10 +3026,15 @@ fn glance(also: Option<&AXUIElement>) -> u64 {
         node_hash(also, &mut hash);
     }
 
-    NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier())
-        .hash(&mut hash);
+    // In the background, the user switching apps changes nothing of the
+    // target's.
+    if background::background_target().is_none() {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
+            .hash(&mut hash);
+    }
+
     let Some((app, _)) = front_app() else {
         return hash.finish();
     };
@@ -2725,10 +3102,23 @@ fn windows_with_numbers(apps_only: bool) -> Vec<AppWindow> {
 
 /// The app at `point` and its window's number: the frontmost app window
 /// there that is not Thingy's.
-fn app_window_at(point: CGPoint) -> Option<(i32, i64)> {
+pub(super) fn app_window_at(point: CGPoint) -> Option<(i32, i64)> {
     let own = i32::try_from(std::process::id()).unwrap_or(-1);
     hands::window_at(&app_windows(), own, point.x, point.y)
         .map(|window| (window.pid, window.number))
+}
+
+/// The app a point is for: a background task's target when its window is
+/// there, even under the user's own window, else the frontmost app's
+/// window there.
+fn app_for(point: CGPoint) -> Option<i32> {
+    let target = background::background_target().filter(|pid| {
+        app_windows()
+            .iter()
+            .any(|window| window.pid == *pid && window.frame.holds(point.x, point.y))
+    });
+
+    target.or_else(|| app_window_at(point).map(|(pid, _)| pid))
 }
 
 /// The number of `pid`'s window an event at `point` is for.
@@ -2839,6 +3229,10 @@ fn on_screen(apps_only: bool) -> Vec<(Window, i64)> {
 
     windows
 }
+
+/// What working in the background needs of this Mac.
+#[path = "behind.rs"]
+mod behind;
 
 #[cfg(test)]
 #[path = "../tests/desktop_mac.rs"]

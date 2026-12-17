@@ -351,3 +351,61 @@ fn closing_a_site_closes_each_of_its_tabs() {
     assert_eq!(calls.borrow()[1], ["close", "1"]);
     assert_eq!(calls.borrow()[2], ["close", "3"]);
 }
+
+fn tab(id: i64, title: &str, window: u32, active: bool) -> Tab {
+    Tab {
+        id: TabId(id),
+        title: title.into(),
+        url: "https://example.com/".into(),
+        window,
+        active,
+    }
+}
+
+#[test]
+fn a_window_s_tab_is_its_active_tab_of_the_same_title() {
+    let tabs = [
+        tab(1, "Inbox", 1, true),
+        tab(2, "Inbox (3)", 2, true),
+        tab(3, "Docs", 2, false),
+    ];
+
+    assert_eq!(
+        tab_for_window(&tabs, "Inbox (3) - Google Chrome"),
+        Some(TabId(2))
+    );
+    assert_eq!(
+        tab_for_window(&tabs, "Inbox - Google Chrome"),
+        Some(TabId(1))
+    );
+    // An inactive tab's title names no window.
+    assert_eq!(tab_for_window(&tabs, "Docs - Google Chrome"), None);
+    // With one window, its active tab, whatever the title.
+    assert_eq!(tab_for_window(&tabs[..1], "Untitled"), Some(TabId(1)));
+}
+
+#[test]
+fn a_click_at_a_spot_runs_in_the_window_s_tab() {
+    let calls = RefCell::new(Vec::new());
+    let run = |args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(match args[0].as_str() {
+            "tabs" => r#"{"ok":true,"tabs":[{"id":3,"title":"Docs","url":"https://docs.example.com/","window":1,"active":true}]}"#,
+            _ => r#"{"ok":true,"tab":3,"result":"{\"title\":\"Docs\",\"url\":\"https://docs.example.com/\",\"detail\":\"Clicked button \\\"Save\\\".\"}"}"#,
+        }
+        .to_owned())
+    };
+
+    assert_eq!(
+        click_at(&run, "Docs - Google Chrome", 0.5, 0.25),
+        Ok("Clicked button \"Save\".".to_owned())
+    );
+    assert!(click_at(&run, "Docs", 1.5, 0.5).is_err());
+    let calls = calls.borrow();
+    assert_eq!(calls[1][..2], ["js", "3"]);
+    assert!(
+        calls[1][2].contains("\"op\":\"click_at\""),
+        "{}",
+        calls[1][2]
+    );
+}

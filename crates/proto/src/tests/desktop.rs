@@ -25,6 +25,7 @@ async fn frames_go_both_ways_and_a_finished_stream_reads_as_none() {
         &Request::Begin {
             goal: "Reply to Ana".into(),
             holds: true,
+            work: None,
         },
     )
     .await
@@ -37,6 +38,7 @@ async fn frames_go_both_ways_and_a_finished_stream_reads_as_none() {
         Some(Request::Begin {
             goal: "Reply to Ana".into(),
             holds: true,
+            work: None,
         })
     );
     assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), None);
@@ -446,6 +448,7 @@ fn holds_reaches_new_apps_and_old_ones_and_old_servers_hold_nothing() {
     let new = rmp_serde::to_vec_named(&Request::Begin {
         goal: "Reply to Ana".into(),
         holds: true,
+        work: None,
     })
     .unwrap();
     assert_eq!(
@@ -464,7 +467,51 @@ fn holds_reaches_new_apps_and_old_ones_and_old_servers_hold_nothing() {
         Request::Begin {
             goal: "Reply to Ana".into(),
             holds: false,
+            work: None,
         }
+    );
+}
+
+#[test]
+fn work_reaches_new_apps_and_old_ones_ignore_it() {
+    let background = rmp_serde::to_vec_named(&Request::Begin {
+        goal: "Reply to Ana".into(),
+        holds: true,
+        work: Some(Work::Background),
+    })
+    .unwrap();
+    assert_eq!(
+        rmp_serde::from_slice::<OldRequest>(&background).unwrap(),
+        OldRequest::Begin {
+            goal: "Reply to Ana".into()
+        }
+    );
+    assert_eq!(
+        rmp_serde::from_slice::<Request>(&background).unwrap(),
+        Request::Begin {
+            goal: "Reply to Ana".into(),
+            holds: true,
+            work: Some(Work::Background),
+        }
+    );
+
+    // Left to the setting, `Begin` is sent as before it had `work`.
+    let unset = Request::Begin {
+        goal: "Reply to Ana".into(),
+        holds: true,
+        work: None,
+    };
+    #[derive(Serialize)]
+    enum HoldsBegin {
+        Begin { goal: String, holds: bool },
+    }
+    let before = HoldsBegin::Begin {
+        goal: "Reply to Ana".into(),
+        holds: true,
+    };
+    assert_eq!(
+        rmp_serde::to_vec_named(&unset).unwrap(),
+        rmp_serde::to_vec_named(&before).unwrap()
     );
 }
 

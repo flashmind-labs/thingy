@@ -13,6 +13,7 @@
 //! the action: the server moved on without it.
 
 use super::{
+    background,
     hands::{self, Handled, Hands, Spot},
     journal,
 };
@@ -54,6 +55,26 @@ pub trait Overlay: Send + Sync + 'static {
     fn stopped(&self);
     /// The next action is held for the person, or no longer.
     fn held(&self, held: Option<Held>);
+    /// Where the assistant works now: in front, or in the background in
+    /// an app, named when known.
+    fn working(&self, place: Place);
+}
+
+/// Where the assistant works, for the overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Front,
+    Background { app: Option<String> },
+}
+
+impl Place {
+    /// Where the task working now works.
+    fn now() -> Self {
+        match background::working() {
+            Some(working) if working.mode.background() => Self::Background { app: working.app },
+            _ => Self::Front,
+        }
+    }
 }
 
 /// Signs in to app `slug` through this computer, as the Apps page does, for
@@ -327,6 +348,8 @@ impl Desktop {
         let mut holds = false;
         // A request that came while an action waited for the user.
         let mut next = None;
+        // Where the overlay says the work is, once shown.
+        let mut place = None;
 
         loop {
             let request = match next.take() {
@@ -375,13 +398,26 @@ impl Desktop {
                 Request::Begin {
                     goal: asked,
                     holds: reads,
+                    work,
                 } => {
                     // A Stop pressed before this task is not for it.
                     started = self.stops();
                     journal::journal().begin(hands::front_pid());
+                    let mode = background::begin(work);
+
+                    // The background works on the app the user was in
+                    // when the task began, until it opens or uses another.
+                    if background::working().is_some_and(|working| working.target.is_none())
+                        && let Some((pid, app)) = hands::working_app()
+                    {
+                        background::target(pid, Some(app));
+                    }
+
+                    log::info!("the assistant works {}", mode.work);
                     self.overlay.begin(id, &asked);
                     goal = asked;
                     holds = reads;
+                    self.show_place(&mut place);
 
                     for permission in hands::missing(hands::permissions()) {
                         self.overlay.missing(permission);
@@ -393,6 +429,7 @@ impl Desktop {
                 }
                 Request::End {} => {
                     journal::journal().end();
+                    background::end();
                     self.overlay.end(id);
                     Reply::Done {
                         detail: "Done with the Mac.".into(),
@@ -423,7 +460,12 @@ impl Desktop {
                 } => super::shell::run(&command, cwd.as_deref(), timeout_secs).await,
                 request => match too_wide(&request, &goal) {
                     Some(refused) => refused,
-                    None => self.handle(&hands, request).await,
+                    None => {
+                        let reply = self.handle(&hands, request).await;
+                        // An action may have moved the work to another app.
+                        self.show_place(&mut place);
+                        reply
+                    }
                 },
             };
 
@@ -431,6 +473,16 @@ impl Desktop {
         }
 
         Ok(Ending::Finished)
+    }
+
+    /// Tells the overlay where the work is when that changed since `shown`.
+    fn show_place(&self, shown: &mut Option<Place>) {
+        let now = Place::now();
+
+        if shown.as_ref() != Some(&now) {
+            self.overlay.working(now.clone());
+            *shown = Some(now);
+        }
     }
 
     /// Runs `request` on the session's hands, off the async workers.
@@ -578,6 +630,7 @@ struct Shown<'a> {
 
 impl Drop for Shown<'_> {
     fn drop(&mut self) {
+        background::end();
         self.overlay.end(self.id);
     }
 }

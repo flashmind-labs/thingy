@@ -131,6 +131,12 @@ pub enum Request {
         /// released before it, which get no such frame.
         #[serde(default)]
         holds: bool,
+        /// How the planner wants this task done on the Mac: `None` leaves it
+        /// to the user's setting there. Sent again mid-task when the planner
+        /// changes its mind; apps released before it ignore it and work in
+        /// the foreground.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<Work>,
     },
     /// The assistant is done with the Mac for now.
     End {},
@@ -222,6 +228,31 @@ pub enum Request {
         settle_ms: u32,
         max_elements: u32,
     },
+}
+
+/// Where the assistant works on the Mac.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum Work {
+    /// The target app comes to the front, and real clicks and keys may
+    /// move the pointer for a moment.
+    #[default]
+    Foreground,
+    /// The user keeps their pointer, keyboard and front window: actions go
+    /// to the target app through accessibility and events posted to it.
+    Background,
 }
 
 /// A table of elements on the Mac: each tree an app reads, numbered from its

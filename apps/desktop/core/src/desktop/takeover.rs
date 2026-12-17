@@ -9,12 +9,15 @@
 //! windows never counts (`Aim::Thingy`): a key while one of them has the
 //! keyboard, or the pointer over one, such as the bar, the avatar or Stop.
 //! Real input comes from no process (pid 0), so where it lands is what
-//! tells it apart, not who sent it.
+//! tells it apart, not who sent it. A task in the background
+//! (`super::background`) leaves the user their own apps: only a click, a
+//! key or a scroll on the target app pauses it, and moves never do.
 
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
+use thingy_proto::desktop::Work;
 
 /// Mouse moves that count as taking over, within `MOVES_WITHIN`.
 const MOVES: usize = 3;
@@ -35,8 +38,19 @@ pub enum Input {
 pub enum Aim {
     /// One of Thingy's windows: the user is talking to Thingy.
     Thingy,
+    /// The app a task in the background works on.
+    Target,
     /// Another app.
     Elsewhere,
+}
+
+/// Where a background task's target app is for the input: whether it is
+/// in front, so has the keyboard, and whether its window is under the
+/// pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Target {
+    pub front: bool,
+    pub under_pointer: bool,
 }
 
 /// A window's frame in screen points.
@@ -58,14 +72,32 @@ impl Frame {
 /// Thingy's windows has the keyboard (`keyboard`), or pointer input at
 /// `pointer` over one of Thingy's windows that take the mouse (`frames`).
 pub fn aim(input: Input, keyboard: bool, pointer: (f64, f64), frames: &[Frame]) -> Aim {
-    let ours = match input {
-        Input::Key | Input::Escape => keyboard,
-        Input::Click | Input::Scroll | Input::Move => {
-            frames.iter().any(|frame| frame.holds(pointer))
-        }
+    aim_at(input, keyboard, pointer, frames, Target::default())
+}
+
+/// `aim`, telling input on a background task's `target` from input on the
+/// user's own apps: a key while the target is in front, pointer input over
+/// its window.
+pub fn aim_at(
+    input: Input,
+    keyboard: bool,
+    pointer: (f64, f64),
+    frames: &[Frame],
+    target: Target,
+) -> Aim {
+    let (ours, on_target) = match input {
+        Input::Key | Input::Escape => (keyboard, target.front),
+        Input::Click | Input::Scroll | Input::Move => (
+            frames.iter().any(|frame| frame.holds(pointer)),
+            target.under_pointer,
+        ),
     };
 
-    if ours { Aim::Thingy } else { Aim::Elsewhere }
+    match (ours, on_target) {
+        (true, _) => Aim::Thingy,
+        (false, true) => Aim::Target,
+        (false, false) => Aim::Elsewhere,
+    }
 }
 
 /// Tells taking over from passing input.
@@ -79,9 +111,16 @@ impl Takeover {
     /// over. `echo` says Thingy posted an event of its own just before: the
     /// input may be that one, so it counts for nothing. Neither does input
     /// at Thingy's own windows, moves included.
-    pub fn input(&mut self, input: Input, aim: Aim, now: Instant, echo: bool) -> bool {
+    /// In the background (`work`), only input on the target counts, and
+    /// moves never do.
+    pub fn input(&mut self, input: Input, aim: Aim, work: Work, now: Instant, echo: bool) -> bool {
         if echo || aim == Aim::Thingy {
             return false;
+        }
+
+        if work == Work::Background {
+            return aim == Aim::Target
+                && matches!(input, Input::Click | Input::Key | Input::Scroll);
         }
 
         match input {
@@ -120,13 +159,19 @@ pub fn unwatch() {}
 
 #[cfg(target_os = "macos")]
 mod monitor {
-    use super::{Aim, Frame, Input, Takeover, aim};
-    use crate::desktop::{mac::OWN_EVENT, presses::posted_just_now};
+    use super::{Aim, Frame, Input, Takeover, Target, aim_at};
+    use crate::desktop::{
+        background,
+        mac::{self, OWN_EVENT},
+        presses::posted_just_now,
+    };
     use block2::RcBlock;
     use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventType};
+    use objc2_core_foundation::CGPoint;
     use objc2_core_graphics::{CGEvent, CGEventField};
     use std::{cell::RefCell, ptr::NonNull, time::Instant};
+    use thingy_proto::desktop::Work;
 
     const ESCAPE: u16 = 53;
 
@@ -167,12 +212,14 @@ mod monitor {
             });
             let ours = source.is_some_and(|(pid, data)| pid == own || data == OWN_EVENT);
             let echo = posted_just_now();
-            let aimed = aimed(input);
+            let work = background::mode().work;
+            let at = event.CGEvent().map(|cg| CGEvent::location(Some(&cg)));
+            let aimed = aimed(input, target(input, work, at));
 
             if !ours
                 && takeover
                     .borrow_mut()
-                    .input(input, aimed, Instant::now(), echo)
+                    .input(input, aimed, work, Instant::now(), echo)
             {
                 let (pid, data) = source.unwrap_or_default();
                 log::info!("the user took over with {input:?}, from process {pid}, tag {data:#x}");
@@ -194,9 +241,29 @@ mod monitor {
         }
     }
 
+    /// Where a background task's target is for `input` at `at`, in global
+    /// points from the top left. Moves never count in the background, so
+    /// they skip the window list.
+    fn target(input: Input, work: Work, at: Option<CGPoint>) -> Target {
+        let Some(pid) = background::background_target() else {
+            return Target::default();
+        };
+
+        if work != Work::Background || input == Input::Move {
+            return Target::default();
+        }
+
+        Target {
+            front: mac::front_pid() == Some(pid),
+            under_pointer: at
+                .and_then(mac::app_window_at)
+                .is_some_and(|(owner, _)| owner == pid),
+        }
+    }
+
     /// Where `input` was aimed, from Thingy's windows as they are now. The
     /// monitor runs on the main thread, where AppKit lets them be read.
-    fn aimed(input: Input) -> Aim {
+    fn aimed(input: Input, target: Target) -> Aim {
         let Some(mtm) = MainThreadMarker::new() else {
             return Aim::Elsewhere;
         };
@@ -222,7 +289,7 @@ mod monitor {
             })
             .collect();
 
-        aim(input, keyboard, (pointer.x, pointer.y), &frames)
+        aim_at(input, keyboard, (pointer.x, pointer.y), &frames, target)
     }
 
     /// Stops watching. Call on the main thread.

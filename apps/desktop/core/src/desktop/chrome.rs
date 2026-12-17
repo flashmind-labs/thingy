@@ -135,6 +135,46 @@ pub fn open_in_blank(run: Run<'_>, url: &str) -> Option<TabId> {
     Some(TabId(tab.id))
 }
 
+/// Clicks what is at `across`, `down` (fractions of the page's view, from
+/// its top left) in the active tab of the Chrome window titled `window`,
+/// with the page's own script: Chrome may stay behind, and the pointer
+/// stays where it is. What it clicked, or why not.
+pub fn click_at(run: Run<'_>, window: &str, across: f64, down: f64) -> Result<String, String> {
+    if !(0.0..=1.0).contains(&across) || !(0.0..=1.0).contains(&down) {
+        return Err("the spot is outside the page".to_owned());
+    }
+
+    let answer = listed(run).ok_or("Chrome's tabs could not be listed")?;
+    let tabs: Vec<Tab> = answer.tabs.into_iter().map(Tab::from).collect();
+    let tab = tab_for_window(&tabs, window).ok_or("no tab of Chrome's shows that window")?;
+    let request = serde_json::json!({ "op": "click_at", "across": across, "down": down });
+
+    match script(run, "js", Some(Probe::Tab(tab)), &request) {
+        Ok((_, page)) => Ok(page.detail),
+        Err(failure) => Err(match reply_for(failure) {
+            Reply::Failed { reason, .. } => reason,
+            other => format!("{other:?}"),
+        }),
+    }
+}
+
+/// The tab a Chrome window titled `window` shows: the active tab whose
+/// title the window's starts with, as Chrome titles a window after its
+/// tab, or the only active tab when just one window is open.
+pub fn tab_for_window(tabs: &[Tab], window: &str) -> Option<TabId> {
+    let active: Vec<&Tab> = tabs.iter().filter(|tab| tab.active).collect();
+    let titled = active
+        .iter()
+        .filter(|tab| !tab.title.is_empty() && window.starts_with(&tab.title))
+        .max_by_key(|tab| tab.title.len());
+
+    match (titled, active.as_slice()) {
+        (Some(tab), _) => Some(tab.id),
+        (None, [only]) => Some(only.id),
+        (None, _) => None,
+    }
+}
+
 /// Closes Chrome's tabs on `url`'s site, such as every YouTube tab for
 /// "close YouTube". Gives the addresses closed.
 pub fn close_site(run: Run<'_>, url: &str) -> Vec<String> {
