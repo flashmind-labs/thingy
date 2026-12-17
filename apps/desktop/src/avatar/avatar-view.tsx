@@ -3,7 +3,8 @@ import { OrbAsks } from "../chat/approvals.ts";
 import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
-import { asked as askedCard, caption, face, readCorner, readView, readWork, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
+import { FRONT, type Place } from "../overlay/overlay-state.ts";
+import { asked as askedCard, caption, face, readCorner, readView, readWork, readWorkPlace, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
 import { earconForToast, earconForView, mayPlay, play, prime, type Earcon } from "./earcons.ts";
 import { island, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Capsule, type Notch } from "./pill-view.tsx";
@@ -41,6 +42,7 @@ export function Avatar() {
   const [toast, setToast] = useState<PillToast | null>(null);
   const [failure, setFailure] = useState("");
   const [goal, setGoal] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place>(FRONT);
   const [tucked, setTucked] = useState(false);
   const [bar, setBar] = useState(false);
   /// Docked at the top of the screen as live mode's pill.
@@ -67,7 +69,7 @@ export function Avatar() {
   /// The countdown before a pause sends; a new key starts its animation over.
   const [ring, setRing] = useState<{ ms: number; key: number } | null>(null);
   const waiting = asks.current.shown;
-  const shown = face({ view: live.current ? view : null, goal, tucked, bar, docked, asking: !!waiting || !!notice });
+  const shown = face({ view: live.current ? view : null, goal, place, tucked, bar, docked, asking: !!waiting || !!notice });
   const noteText = toast?.text ?? (live.current && view?.finishing ? "Sending…" : live.current && view?.phase === "holding" ? "Let go to send" : "");
   /// The finished reply hidden by its timer or a click.
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -155,7 +157,10 @@ export function Avatar() {
     }));
     register(listen<unknown>("avatar-thrown", ({ payload }) => onThrown(payload)));
     register(listen<unknown>("avatar-notch", ({ payload }) => setNotch(readNotch(payload))));
-    register(listen<unknown>("desktop-work", ({ payload }) => setGoal(was => readWork(payload, was))));
+    register(listen<unknown>("desktop-work", ({ payload }) => {
+      setGoal(was => readWork(payload, was));
+      setPlace(was => readWorkPlace(payload, was));
+    }));
     register(listen<LiveEvent>("live", ({ payload: event }) => {
       if (event.kind === "view") onView(event);
       else if (event.kind === "level") {
@@ -206,7 +211,7 @@ export function Avatar() {
   const [gone, setGone] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
   const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
-  const top = lines && pillView ? island(lines, pillView, toast, goal, gone) : null;
+  const top = lines && pillView ? island(lines, pillView, toast, goal, gone, place) : null;
   const reply = top?.reply ?? null;
   const settled = top?.lead.kind === "reply" && !top.lead.streaming;
   const shownFor = replyShownMs(top?.rows.length ?? 0);

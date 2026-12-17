@@ -68,6 +68,8 @@ export interface MacSettings {
   use_mac: boolean;
   /// The privacy shield. Older apps leave it out.
   privacy?: PrivacyShield;
+  /// Working in the background. Older apps leave it out.
+  background?: BackgroundWork;
   /// Show the assistant on screen.
   show_avatar: boolean;
 }
@@ -77,6 +79,12 @@ export interface PrivacyShield {
   on: boolean;
   /// App names or bundle identifiers.
   blocked: string[];
+}
+/// Whether the assistant works beside the user, leaving them their pointer, keyboard and front window, and whether it
+/// may bring an app forward when an action needs that.
+export interface BackgroundWork {
+  on: boolean;
+  bring_forward: boolean;
 }
 /// A device on the account (DeviceView).
 export interface Device {
@@ -435,6 +443,7 @@ function localView(kind: LocalView): ReactNode {
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
       privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
+      background: (background: BackgroundWork) => void changeGeneral("background", "set_background", { background }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
       speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),

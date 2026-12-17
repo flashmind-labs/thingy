@@ -180,3 +180,10 @@ test("the lead's words stay on the line when they fit beside the notch, and show
   assert.equal(leadFit("Opened, 62 notifications", null), "row");
   assert.equal(leadFit("I can see the feed posts, not their full text or who wrote them.", null), "below");
 });
+
+test("working in the background, the capsule says in which app", () => {
+  const notes = { kind: "background", app: "Notes" } as const;
+  const working = view({ phase: "thinking", step: "Typing the note" });
+  assert.deepEqual(island(panelLines(working, ""), working, null, null, null, notes).lead, { kind: "working", text: "In the background in Notes · Typing the note", app: null });
+  assert.deepEqual(island(panelLines(working, ""), working, null).lead, { kind: "working", text: "Typing the note", app: null });
+});

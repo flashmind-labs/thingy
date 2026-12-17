@@ -13,7 +13,7 @@ use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
-use thingy_desktop_core::desktop::{Overlay, SessionId, TITLE};
+use thingy_desktop_core::desktop::{Overlay, Place, SessionId, TITLE};
 use thingy_proto::desktop::{Held, Permission};
 
 pub(crate) const RING: &str = "desktop-ring";
@@ -46,7 +46,33 @@ pub(crate) enum Work {
     /// The user took over: the assistant waits until they say to go on.
     /// A `Begin` follows when it goes on.
     Paused,
+    /// Where the work is: in front, or in the background in `app`.
+    Place {
+        place: Shown,
+    },
     End,
+}
+
+/// Where the work is, as the pages read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Shown {
+    pub background: bool,
+    pub app: Option<String>,
+}
+
+impl From<Place> for Shown {
+    fn from(place: Place) -> Self {
+        match place {
+            Place::Front => Self {
+                background: false,
+                app: None,
+            },
+            Place::Background { app } => Self {
+                background: true,
+                app,
+            },
+        }
+    }
 }
 
 /// The overlay on this computer's screen.
@@ -61,6 +87,8 @@ struct State {
     sessions: Vec<(SessionId, String)>,
     /// Permissions a session needed and did not have.
     needed: Vec<Permission>,
+    /// Where the work is now.
+    place: Option<Place>,
 }
 
 impl<R: Runtime> ScreenOverlay<R> {
@@ -219,7 +247,10 @@ impl<R: Runtime> Overlay for ScreenOverlay<R> {
 
         match left {
             Some(goal) => self.emit(&Work::Begin { goal }),
-            None if was > 0 => self.hide(),
+            None if was > 0 => {
+                self.state().place = None;
+                self.hide();
+            }
             None => {}
         }
     }
@@ -242,11 +273,22 @@ impl<R: Runtime> Overlay for ScreenOverlay<R> {
     }
 
     fn stopped(&self) {
-        let was = std::mem::take(&mut self.state().sessions);
+        let was = {
+            let mut state = self.state();
+            state.place = None;
+            std::mem::take(&mut state.sessions)
+        };
 
         if !was.is_empty() {
             self.hide();
         }
+    }
+
+    fn working(&self, place: Place) {
+        self.state().place = Some(place.clone());
+        self.emit(&Work::Place {
+            place: place.into(),
+        });
     }
 
     fn held(&self, held: Option<Held>) {
@@ -256,6 +298,14 @@ impl<R: Runtime> Overlay for ScreenOverlay<R> {
             Some(Held::Other) | None => {
                 if let Some(goal) = self.goal() {
                     self.emit(&Work::Begin { goal });
+                }
+
+                let place = self.state().place.clone();
+
+                if let Some(place) = place {
+                    self.emit(&Work::Place {
+                        place: place.into(),
+                    });
                 }
             }
         }

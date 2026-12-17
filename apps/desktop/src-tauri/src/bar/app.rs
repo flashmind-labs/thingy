@@ -17,7 +17,7 @@ use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
-use thingy_desktop_core::desktop::privacy::Shield;
+use thingy_desktop_core::desktop::{background::Setting as Background, privacy::Shield};
 use thingy_proto::{LiveEngine, desktop::Permission};
 
 #[derive(Serialize)]
@@ -101,6 +101,8 @@ pub struct Settings {
     use_mac: bool,
     /// The privacy shield.
     privacy: Shield,
+    /// Working in the background.
+    background: Background,
     /// Show the assistant on screen.
     show_avatar: bool,
 }
@@ -120,6 +122,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),
         privacy: thingy.privacy(),
+        background: thingy.background(),
         show_avatar: thingy.show_avatar(),
     }
 }
@@ -128,6 +131,13 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
 #[tauri::command]
 pub fn set_privacy(thingy: Service<'_>, shield: Shield) {
     thingy.set_privacy(shield);
+}
+
+/// Saves whether the assistant works in the background, and whether it may
+/// bring an app forward when an action needs that.
+#[tauri::command]
+pub fn set_background(thingy: Service<'_>, background: Background) {
+    thingy.set_background(background);
 }
 
 /// Let Thingy use this Mac: on dials the desktop link at once, off closes

@@ -18,4 +18,21 @@ fn the_pages_read_work_by_its_kind() {
         serde_json::to_value(Work::End).unwrap(),
         json!({ "kind": "end" })
     );
+    let place = Work::Place {
+        place: Place::Background {
+            app: Some("Notes".into()),
+        }
+        .into(),
+    };
+    assert_eq!(
+        serde_json::to_value(place).unwrap(),
+        json!({ "kind": "place", "place": { "background": true, "app": "Notes" } })
+    );
+    assert_eq!(
+        serde_json::to_value(Work::Place {
+            place: Place::Front.into()
+        })
+        .unwrap(),
+        json!({ "kind": "place", "place": { "background": false, "app": null } })
+    );
 }

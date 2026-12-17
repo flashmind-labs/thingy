@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asked, caption, face, readCorner, readView, readWork, replyDone, type Scene, type View } from "../src/avatar/avatar-state.ts";
+import { asked, caption, face, readCorner, readView, readWork, readWorkPlace, replyDone, type Scene, type View } from "../src/avatar/avatar-state.ts";
+import { FRONT } from "../src/overlay/overlay-state.ts";
 
 const view = (over: Partial<View>): View => ({
   phase: "holding", hold_only: false, words: "", line: null, step: null, speaking: false, title: null, finishing: false, ...over,
@@ -47,7 +48,7 @@ test("the Mac asks to be used for the goal, other apps ask their action", () => 
   assert.equal(mail.fields.length, 1);
 });
 
-const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, tucked: false, bar: false, docked: false, asking: false, ...over });
+const scene = (over: Partial<Scene>): Scene => ({ view: null, goal: null, place: FRONT, tucked: false, bar: false, docked: false, asking: false, ...over });
 
 test("at rest the robot idles with nothing beside it", () => {
   assert.deepEqual(face(scene({})), { mood: "idle", chip: null, shape: "robot", cards: true, say: true, pill: false });
@@ -107,4 +108,13 @@ test("the corner and the work goal come from native events", () => {
   assert.equal(readWork({ kind: "point", x: 1, y: 2 }, "Open Notes"), "Open Notes");
   assert.equal(readWork({ kind: "end" }, "Open Notes"), null);
   assert.match(readWork({ kind: "paused" }, "Open Notes") ?? "", /go on/);
+});
+
+test("the chip says when Thingy works in the background, and where", () => {
+  const notes = { kind: "background", app: "Notes" } as const;
+  assert.equal(face(scene({ goal: "Add milk", place: notes })).chip, "In the background in Notes · Add milk");
+  assert.equal(face(scene({ goal: "Add milk" })).chip, "Add milk");
+  assert.deepEqual(readWorkPlace({ kind: "place", place: { background: true, app: "Notes" } }, FRONT), notes);
+  assert.deepEqual(readWorkPlace({ kind: "begin", goal: "x" }, notes), notes);
+  assert.deepEqual(readWorkPlace({ kind: "end" }, notes), FRONT);
 });

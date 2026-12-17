@@ -4,6 +4,8 @@
 // voice's level, or how far a task got. Words too long for that line show whole under it, and a reply with results
 // grows it downward with compact rows. Drawn from the native `live` view.
 
+import { FRONT, withPlace, type Place } from "../overlay/overlay-state.ts";
+
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
 
@@ -230,10 +232,15 @@ export interface Island { lead: Lead; trail: Trail; rows: Row[]; reply: string |
 /// What the capsule shows for `lines` of `view`: the user's words while they talk, else a toast, else what Thingy
 /// is doing (`doing`, its goal on the Mac, when it has no step of its own), else its reply and the rows it found
 /// until `gone`, the reply dismissed, names it, else that it listens.
-export function island(lines: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null = null, gone: string | null = null): Island {
-  const lead = leadOf(lines, view, toast, doing, gone);
+export function island(lines: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null = null, gone: string | null = null, place: Place = FRONT): Island {
+  const lead = placed(leadOf(lines, view, toast, doing, gone), place);
   const reply = lead.kind === "reply" ? replyKey(view) : null;
   return { lead, trail: trailOf(lead, view), rows: lead.kind === "reply" ? view.rows : [], reply };
+}
+
+/// `lead` saying where Thingy works when it works in the background.
+function placed(lead: Lead, place: Place): Lead {
+  return lead.kind === "working" ? { ...lead, text: withPlace(lead.text, place) } : lead;
 }
 
 function leadOf({ you, thingy }: PanelLines, view: PanelView, toast: PillToast | null, doing: string | null, gone: string | null): Lead {

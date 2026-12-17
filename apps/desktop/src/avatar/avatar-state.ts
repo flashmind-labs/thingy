@@ -3,7 +3,7 @@
 // approval it shows reads. The native side sends `live` events (`View`) and `desktop-work` while the assistant uses
 // the Mac.
 
-import { PAUSED_LINE } from "../overlay/overlay-state.ts";
+import { FRONT, PAUSED_LINE, readPlace, withPlace, type Place } from "../overlay/overlay-state.ts";
 
 /// What live mode is doing, as the native side names it.
 export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
@@ -54,6 +54,8 @@ export interface Corner { side: "left" | "right"; edge: "top" | "bottom" }
 export interface Scene {
   view: View | null;
   goal: string | null;
+  /// Where the assistant works on the Mac.
+  place: Place;
   tucked: boolean;
   bar: boolean;
   docked: boolean;
@@ -102,9 +104,9 @@ function mood({ view, goal }: Scene): Mood {
   }
 }
 
-function chip({ view, goal }: Scene): string | null {
-  const step = view?.step ? clip(view.step, MAX_CHIP) : null;
-  const doing = goal ? clip(goal, MAX_CHIP) : null;
+function chip({ view, goal, place }: Scene): string | null {
+  const step = view?.step ? clip(withPlace(view.step, place), MAX_CHIP) : null;
+  const doing = goal ? clip(goal === PAUSED_LINE ? goal : withPlace(goal, place), MAX_CHIP) : null;
   if (!view || view.title !== null) return doing;
 
   switch (view.phase) {
@@ -133,6 +135,15 @@ export function readWork(payload: unknown, goal: string | null): string | null {
   if (record.kind === "paused") return PAUSED_LINE;
   if (record.kind === "end") return null;
   return goal;
+}
+
+/// Where the work is from a `desktop-work` event: set by `place`, in front again after `end`, unchanged by anything else.
+export function readWorkPlace(payload: unknown, place: Place): Place {
+  if (typeof payload !== "object" || payload === null) return place;
+  const record: Record<string, unknown> = { ...payload };
+  if (record.kind === "end") return FRONT;
+  if (record.kind !== "place") return place;
+  return readPlace(record.place) ?? place;
 }
 
 /// `payload` as a `View`, or null when it is not one.

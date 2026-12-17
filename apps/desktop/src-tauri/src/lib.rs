@@ -112,6 +112,7 @@ pub fn run() {
             bar::app::set_notice_voice,
             bar::app::set_use_mac,
             bar::app::set_privacy,
+            bar::app::set_background,
             bar::app::settings,
             bar::app::start_over,
             bar::app::status,

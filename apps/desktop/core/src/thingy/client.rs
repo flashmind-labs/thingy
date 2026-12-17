@@ -121,6 +121,7 @@ impl Thingy {
         let (tx, rx) = mpsc::unbounded_channel();
         let saved = file.load();
         crate::desktop::privacy::set(saved.privacy.clone());
+        crate::desktop::background::set(saved.background);
         let this_mac = this_mac.filter(|_| saved.server_mode == ServerMode::ThisMac);
         let choice = server
             .then(|| link::server_choice(this_mac.as_deref(), saved.assistant.as_ref(), local))
@@ -530,6 +531,17 @@ impl Thingy {
         let shield = shield.tidy();
         crate::desktop::privacy::set(shield.clone());
         self.update_saved(|s| s.privacy = shield);
+    }
+
+    /// Whether the assistant works in the background on this Mac.
+    pub fn background(&self) -> crate::desktop::background::Setting {
+        self.saved().background
+    }
+
+    /// Saves `setting` and uses it from the next task on.
+    pub fn set_background(&self, setting: crate::desktop::background::Setting) {
+        crate::desktop::background::set(setting);
+        self.update_saved(|s| s.background = setting);
     }
 
     /// Whether the avatar stays on screen.
