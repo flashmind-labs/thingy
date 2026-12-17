@@ -1885,7 +1885,7 @@ async fn a_batch_card_lists_every_email_from_the_chat_or_read_back() {
     assert_eq!(asked, ["m1", "m3", "m4", "m6"]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn reads_that_finish_out_of_order_keep_the_calls_order() {
     let ids: Vec<String> = (1..=30).map(|n| format!("m{n}")).collect();
     let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
