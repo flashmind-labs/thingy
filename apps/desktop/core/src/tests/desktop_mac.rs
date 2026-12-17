@@ -59,3 +59,73 @@ fn vision_reads_a_blank_picture_as_no_lines() {
     let image = white(320, 200);
     assert_eq!(read_text(&image).expect("Vision runs"), Vec::new());
 }
+
+/// Works in TextEdit behind the app in front, on a real Mac with
+/// Accessibility and Screen Recording allowed:
+/// `cargo test -p thingy-desktop-core background_works -- --ignored --nocapture`.
+#[test]
+#[ignore = "drives TextEdit on a real Mac"]
+fn background_works_in_an_app_behind_the_front_window() {
+    if !permissions().accessibility {
+        eprintln!("skipped: Accessibility is not allowed for this process");
+        return;
+    }
+
+    let file = std::env::temp_dir().join("thingy-background-check.txt");
+    std::fs::write(&file, "").expect("a file to type into");
+    let front = frontmost_pid();
+    let pointer_was = pointer();
+    background::set(background::Setting {
+        on: true,
+        bring_forward: false,
+    });
+    assert!(background::begin(None).background());
+
+    let opened = Command::new("open")
+        .args(["-g", "-a", "TextEdit"])
+        .arg(&file)
+        .status();
+    eprintln!("open: {opened:?}");
+    let Some((pid, _)) = behind::opened_app("TextEdit") else {
+        panic!("TextEdit did not open");
+    };
+    background::target(pid, Some("TextEdit".into()));
+    sleep(Duration::from_secs(2));
+
+    let typed = type_text("hello from behind");
+    eprintln!("type: {typed:?}");
+    let field = focused_element().expect("TextEdit's text has the focus");
+    let value = string_attr(&field, "AXValue").unwrap_or_default();
+    eprintln!("TextEdit shows {value:?}");
+
+    let key = key(&"cmd+a".parse().expect("a key"));
+    eprintln!("key: {key:?}");
+
+    let shot = behind::window_shot(pid, 800, false);
+    eprintln!(
+        "window shot: {:?}",
+        shot.as_ref().map(|shot| shot.display).map_err(Clone::clone)
+    );
+    let frame = shot
+        .as_ref()
+        .ok()
+        .map(|shot| shot.frame(1).map(|f| f.jpeg.len()));
+    eprintln!("window picture: {frame:?}");
+
+    let still_front = frontmost_pid();
+    let pointer_now = pointer();
+    background::end();
+    let _ = Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"TextEdit\" to close every document saving no",
+        ])
+        .output();
+    let _ = std::fs::remove_file(&file);
+
+    assert_eq!(still_front, front, "the app in front stayed in front");
+    assert_eq!(pointer_now, pointer_was, "the pointer stayed");
+    assert!(value.contains("hello from behind"), "{value:?}");
+    assert!(matches!(typed, Reply::Done { .. }), "{typed:?}");
+    assert!(shot.is_ok());
+}

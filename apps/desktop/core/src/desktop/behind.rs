@@ -110,7 +110,7 @@ pub(super) fn open(target: &str) -> Reply {
     for args in tries {
         match Command::new("open").args(*args).arg(target).output() {
             Ok(out) if out.status.success() => {
-                if let Some((pid, name)) = opened(target) {
+                if let Some((pid, name)) = opened_app(target) {
                     log::info!("opened {target} in the background: app {pid}");
                     work::target(pid, Some(name));
                 }
@@ -141,7 +141,7 @@ fn running(bundle: &str) -> Option<i32> {
 
 /// The app `open` opened for `target`, by name or bundle identifier, as
 /// soon as it runs.
-fn opened(target: &str) -> Option<(i32, String)> {
+pub(super) fn opened_app(target: &str) -> Option<(i32, String)> {
     let wanted = target.trim_end_matches(".app").to_lowercase();
     let until = Instant::now() + FRONT_WAIT;
 
