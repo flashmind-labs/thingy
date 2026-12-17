@@ -16,6 +16,7 @@ function run(argv) {
       case "tabs": return reply({ ok: true, tabs: tabs(chrome) });
       case "open": return reply(open(chrome, argv[1], argv[2]));
       case "focus": return reply(focus(chrome, argv[1]));
+      case "close": return reply(close(chrome, argv[1]));
       case "js": return reply(js(chrome, argv[1], argv[2]));
       default: return reply({ ok: false, error: "unknown op " + op });
     }
@@ -91,6 +92,14 @@ function run(argv) {
       }
     }
     return { ok: false, error: "no_tab" };
+  }
+
+  // Closes tab `id`.
+  function close(chrome, id) {
+    const tab = find(chrome, id);
+    if (!tab) return { ok: false, error: "no_tab" };
+    tab.close();
+    return { ok: true };
   }
 
   function js(chrome, id, code) {

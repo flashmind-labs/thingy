@@ -10,6 +10,9 @@ pub mod chrome;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod escape;
 pub mod hands;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod instant;
+pub mod journal;
 pub mod presses;
 pub mod privacy;
 pub mod session;

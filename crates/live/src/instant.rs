@@ -9,7 +9,13 @@
 //! zoom in | zoom out                press cmd shift t | press return
 //! click | double click | right click   (where the pointer is)
 //! type "hello"                      again | a little more   (after a scroll)
+//! quit Slack | close YouTube         tile left | tile right | maximize | full screen
+//! pause the video | skip forward    jump to halfway | skip to 30 percent
+//! undo that | redo that             undo all of that   (takes back the last task)
 //! ```
+//!
+//! The window, video and undo phrases follow Benson's instant commands
+//! (MIT); see THIRD_PARTY_NOTICES.
 //!
 //! "Close this tab" is not one: the server closes it only when a browser is
 //! in front, and checks that the screen changed.
@@ -30,11 +36,45 @@ const MAX_OPEN_WORDS: usize = 4;
 /// The longest text "type" takes.
 const MAX_TYPE_CHARS: usize = 500;
 
+/// Where a window goes on its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tile {
+    LeftHalf,
+    RightHalf,
+    /// The whole screen, not full screen mode.
+    Fill,
+}
+
+/// What to do to the video playing in the browser in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Video {
+    /// Pauses it, or plays it when paused.
+    PlayPause,
+    /// Skips a few seconds forward.
+    Forward,
+    /// Skips a few seconds back.
+    Back,
+    /// Jumps to this many tenths of the way through, 0 to 9.
+    Seek(u8),
+}
+
 /// What an instant command does on the Mac.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Opens an app by name, or a web address.
     Open(String),
+    /// Quits an app by name.
+    Quit(String),
+    /// Closes the browser's tabs on a site, by its address.
+    CloseSite(String),
+    /// Moves the front window.
+    Tile(Tile),
+    /// Turns full screen on or off for the front window: the video's own
+    /// full screen on a video site.
+    FullScreen,
+    Video(Video),
+    /// Takes back what the last task did on the Mac, step by step.
+    Rewind,
     /// Scrolls by lines where the pointer is: positive `dy` is down.
     Scroll {
         dx: i32,
@@ -51,9 +91,16 @@ pub enum Action {
 
 impl Action {
     /// The desktop request that does it; `pointer` is where the pointer is
-    /// in screen points, which a click needs.
+    /// in screen points, which a click needs. `None` for an action the
+    /// desktop runs itself, with no request for it.
     pub fn request(&self, pointer: Option<(f64, f64)>) -> Option<Request> {
         Some(match self {
+            Self::Quit(_)
+            | Self::CloseSite(_)
+            | Self::Tile(_)
+            | Self::FullScreen
+            | Self::Video(_)
+            | Self::Rewind => return None,
             Self::Open(name) => Request::Open {
                 target: name.clone(),
             },
@@ -93,6 +140,19 @@ impl Action {
             Self::Click { count: 2, .. } => "Double-clicked".to_owned(),
             Self::Click { .. } => "Clicked".to_owned(),
             Self::Type(_) => "Typed it".to_owned(),
+            Self::Quit(name) => format!("Quit {name}"),
+            Self::CloseSite(address) => {
+                format!("Closed {}", address.trim_start_matches("https://"))
+            }
+            Self::Tile(Tile::LeftHalf) => "Moved to the left half".to_owned(),
+            Self::Tile(Tile::RightHalf) => "Moved to the right half".to_owned(),
+            Self::Tile(Tile::Fill) => "Filled the screen".to_owned(),
+            Self::FullScreen => "Toggled full screen".to_owned(),
+            Self::Video(Video::PlayPause) => "Paused or played".to_owned(),
+            Self::Video(Video::Forward) => "Skipped forward".to_owned(),
+            Self::Video(Video::Back) => "Skipped back".to_owned(),
+            Self::Video(Video::Seek(tenth)) => format!("Jumped to {}%", u32::from(*tenth) * 10),
+            Self::Rewind => "Undid the last task".to_owned(),
         }
     }
 }
@@ -174,12 +234,21 @@ fn phrase(said: &str) -> Option<Phrase> {
         None => (words.as_str(), ""),
     };
 
+    if let Some(tenth) = seek(&words) {
+        return Some(Phrase::Do(Action::Video(Video::Seek(tenth))));
+    }
+
     let action = match (fixed(&words), verb) {
         (Some(fixed), _) => fixed,
-        (None, "open") => open(rest)?,
+        (None, "open" | "launch") => open(rest)?,
         (None, "scroll") => scroll(rest)?,
         (None, "press") => Action::Press(keys_from_words(rest)?).into(),
-        (None, _) => return None,
+        (None, "quit" | "close") => close(verb, rest)?,
+        (None, _) => open(
+            OPEN_VERBS
+                .iter()
+                .find_map(|open| words.strip_prefix(open))?,
+        )?,
     };
     Some(match action {
         Fixed::Action(action) => Phrase::Do(action),
@@ -224,9 +293,209 @@ fn fixed(words: &str) -> Option<Fixed> {
         "a little more" | "a bit more" | "little more" | "bit more" | "a tiny bit more" => {
             return Some(Fixed::Again { half: true });
         }
+        // A bare "undo" said to no one in particular is not one: an open
+        // microphone hears it in passing.
+        "undo that" | "undo it" | "undo the last thing" => keys("cmd+z"),
+        "redo that" | "redo it" => keys("cmd+shift+z"),
+        "undo all of that"
+        | "undo what you just did"
+        | "undo everything you did"
+        | "undo everything"
+        | "rewind that"
+        | "rewind last task"
+        | "undo that task"
+        | "take that back" => Some(Action::Rewind),
+        "tile left"
+        | "snap left"
+        | "move window left"
+        | "window left half"
+        | "left half"
+        | "move it left"
+        | "move this window left"
+        | "move the window left" => Some(Action::Tile(Tile::LeftHalf)),
+        "tile right"
+        | "snap right"
+        | "move window right"
+        | "window right half"
+        | "right half"
+        | "move it right"
+        | "move this window right"
+        | "move the window right" => Some(Action::Tile(Tile::RightHalf)),
+        "maximize"
+        | "maximize window"
+        | "maximize this window"
+        | "maximize the window"
+        | "fill screen"
+        | "fill the screen"
+        | "make it bigger" => Some(Action::Tile(Tile::Fill)),
+        "full screen"
+        | "fullscreen"
+        | "go full screen"
+        | "make it full screen"
+        | "enter full screen"
+        | "exit full screen"
+        | "leave full screen" => Some(Action::FullScreen),
+        "pause the video" | "pause video" | "pause youtube" | "pause this video"
+        | "play the video" | "play video" | "resume the video" | "resume video"
+        | "play youtube" | "unpause the video" => Some(Action::Video(Video::PlayPause)),
+        "skip forward"
+        | "skip ahead"
+        | "skip 10 seconds"
+        | "forward 10 seconds"
+        | "skip forward 10 seconds"
+        | "skip ahead 10 seconds" => Some(Action::Video(Video::Forward)),
+        "skip back"
+        | "skip backward"
+        | "go back 10 seconds"
+        | "back 10 seconds"
+        | "rewind 10 seconds"
+        | "skip back 10 seconds" => Some(Action::Video(Video::Back)),
         _ => None,
     };
     action.map(Fixed::from)
+}
+
+/// Verbs that open an app or a site, beyond "open" and "launch".
+const OPEN_VERBS: &[&str] = &["pull up ", "bring up ", "switch to ", "open up "];
+
+/// Apps "quit" never takes: Thingy itself, and the Finder, which the Mac
+/// keeps open.
+const NEVER_QUIT: &[&str] = &["thingy", "finder", "mac", "my mac", "computer", "system"];
+
+/// `quit <app>` or `close <app or site>`: "close YouTube" closes its tabs,
+/// "close Slack" quits it. "Close this tab" and "close the window" are not
+/// one: the assistant checks what is in front.
+fn close(verb: &str, rest: &str) -> Option<Fixed> {
+    let name = rest
+        .strip_prefix("out of ")
+        .unwrap_or(rest)
+        .strip_suffix(" app")
+        .or_else(|| rest.strip_suffix(" application"))
+        .unwrap_or(rest)
+        .trim();
+    let (name, tab) = match name
+        .strip_suffix(" tab")
+        .or_else(|| name.strip_suffix(" tabs"))
+    {
+        Some(name) => (name.trim(), true),
+        None => (name, false),
+    };
+    let site = name.strip_suffix(" website").unwrap_or(name);
+
+    if let Some((_, address)) = SITES.iter().find(|(known, _)| *known == site) {
+        return Some(Action::CloseSite((*address).to_owned()).into());
+    }
+
+    if let Some(address) = spoken_domain(site) {
+        return Some(Action::CloseSite(address).into());
+    }
+
+    let words: Vec<&str> = name.split_whitespace().collect();
+
+    if tab
+        || words.is_empty()
+        || words.len() > MAX_OPEN_WORDS
+        || words.iter().any(|word| TASK_WORDS.contains(word))
+        || NEVER_QUIT.contains(&name)
+        || matches!(name, "it" | "up" | "out")
+        || words.iter().any(|word| {
+            matches!(
+                *word,
+                "tab" | "tabs" | "window" | "windows" | "all" | "every" | "everything"
+            )
+        })
+    {
+        return None;
+    }
+
+    // "close" on its own word ends many sentences ("close it", "close
+    // enough"): only a known-looking app name of one or two words counts.
+    if verb == "close" && words.len() > 2 {
+        return None;
+    }
+
+    Some(Action::Quit(title_case(&words)).into())
+}
+
+/// `github dot com` said aloud: the site's address.
+fn spoken_domain(words: &str) -> Option<String> {
+    let (name, tld) = words.rsplit_once(" dot ")?;
+    let name = name.replace(" dot ", ".").replace(' ', "");
+    let valid = !name.is_empty()
+        && name.split('.').all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && tld.len() >= 2
+        && tld.chars().all(|c| c.is_ascii_alphabetic());
+    valid.then(|| format!("https://{name}.{tld}"))
+}
+
+/// Words said with a capital each, as an app's name is.
+fn title_case(words: &[&str]) -> String {
+    words
+        .iter()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Words that ask to jump somewhere in a video, as Benson's seek does.
+const SEEK_VERBS: &[&str] = &[
+    "go to ",
+    "jump to ",
+    "skip to ",
+    "seek to ",
+    "scrub to ",
+    "take me to ",
+    "move to ",
+    "start from ",
+];
+
+/// "jump to halfway", "skip to 30 percent", "restart the video": how many
+/// tenths of the way through, for a video's number keys.
+fn seek(words: &str) -> Option<u8> {
+    if matches!(
+        words,
+        "restart the video" | "restart video" | "start the video over" | "start over"
+    ) {
+        return Some(0);
+    }
+
+    let place = SEEK_VERBS
+        .iter()
+        .find_map(|verb| words.strip_prefix(verb))?;
+    let place = place
+        .strip_prefix("the ")
+        .unwrap_or(place)
+        .trim_end_matches(" of the video")
+        .trim_end_matches(" through")
+        .trim_end_matches(" way");
+
+    match place {
+        "halfway" | "half way" | "middle" | "half" => return Some(5),
+        "beginning" | "start" => return Some(0),
+        "three quarters" | "three quarter" => return Some(7),
+        "quarter" | "a quarter" | "first quarter" => return Some(2),
+        _ => {}
+    }
+
+    let number = place
+        .strip_suffix(" percent")
+        .or_else(|| place.strip_suffix("%"))?;
+    let tens = [
+        "zero", "ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let percent = match tens.iter().position(|word| *word == number) {
+        Some(tenth) => u8::try_from(tenth * 10).ok()?,
+        None => number.parse::<u8>().ok()?,
+    };
+
+    (percent % 10 == 0 && percent < 100).then_some(percent / 10)
 }
 
 /// `open <app>`: a short name that does not read like a task.
@@ -244,6 +513,10 @@ fn open(name: &str) -> Option<Fixed> {
         return Some(Action::Open((*address).to_owned()).into());
     }
 
+    if let Some(address) = spoken_domain(name) {
+        return Some(Action::Open(address).into());
+    }
+
     let words: Vec<&str> = name.split_whitespace().collect();
 
     if words.is_empty()
@@ -255,17 +528,7 @@ fn open(name: &str) -> Option<Fixed> {
     }
 
     // Spoken words come lowercase; apps open by name whatever its case.
-    let name = words
-        .iter()
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some(Action::Open(name).into())
+    Some(Action::Open(title_case(&words)).into())
 }
 
 /// `open github.com` or `go to news.ycombinator.com`: the site's address.

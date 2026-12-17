@@ -45,7 +45,15 @@ pub fn new() -> Box<dyn Hands> {
 /// Runs one request on this computer's hands outside any session, as an
 /// instant command does. Blocks.
 pub fn run_here(request: Request) -> Reply {
-    new().handle(request).reply
+    super::journal::handle(new().as_mut(), request).reply
+}
+
+/// The process of the app in front, when known.
+pub fn front_pid() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    return super::mac::front_pid();
+    #[cfg(not(target_os = "macos"))]
+    return None;
 }
 
 /// How many times the action running was told to stop, by Stop, Escape or

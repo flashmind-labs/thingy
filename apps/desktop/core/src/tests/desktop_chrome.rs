@@ -291,3 +291,63 @@ fn a_tab_id_that_is_no_number_fails_plainly() {
     };
     assert!(reason.contains("tab-7"), "{reason}");
 }
+
+#[test]
+fn a_site_s_front_page_reuses_any_tab_on_that_site() {
+    assert!(shows(
+        "https://www.youtube.com/watch?v=1",
+        "https://www.youtube.com"
+    ));
+    assert!(shows("https://m.youtube.com/", "https://youtube.com/"));
+    // A page deeper in matches only itself.
+    assert!(!shows(
+        "https://www.youtube.com/watch?v=1",
+        "https://www.youtube.com/feed"
+    ));
+    assert!(!shows("https://youtube.co.uk/", "https://youtube.com"));
+    assert!(!same_site("chrome://newtab/", "chrome://newtab/"));
+    assert!(!same_site("http://localhost/", "http://localhost/"));
+}
+
+#[test]
+fn a_blank_tab_in_front_takes_the_page() {
+    let calls = RefCell::new(Vec::new());
+    let run = |args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(match args[0].as_str() {
+            "tabs" => r#"{"ok":true,"tabs":[{"id":4,"title":"New Tab","url":"chrome://newtab/","window":1,"active":true}]}"#,
+            _ => r#"{"ok":true,"tab":4}"#,
+        }
+        .to_owned())
+    };
+
+    assert_eq!(open_in_blank(&run, "https://github.com"), Some(TabId(4)));
+    assert_eq!(calls.borrow()[1], ["open", "https://github.com", "4"]);
+
+    let busy = |args: &[String]| {
+        Ok(match args[0].as_str() {
+            "tabs" => r#"{"ok":true,"tabs":[{"id":4,"title":"Mail","url":"https://mail.example.com/","window":1,"active":true}]}"#,
+            _ => r#"{"ok":true}"#,
+        }
+        .to_owned())
+    };
+    assert_eq!(open_in_blank(&busy, "https://github.com"), None);
+}
+
+#[test]
+fn closing_a_site_closes_each_of_its_tabs() {
+    let calls = RefCell::new(Vec::new());
+    let run = |args: &[String]| {
+        calls.borrow_mut().push(args.to_vec());
+        Ok(match args[0].as_str() {
+            "tabs" => r#"{"ok":true,"tabs":[{"id":1,"title":"A","url":"https://www.youtube.com/watch?v=1","window":1,"active":true},{"id":2,"title":"B","url":"https://github.com/","window":1,"active":false},{"id":3,"title":"C","url":"https://youtube.com/","window":2,"active":true}]}"#,
+            _ => r#"{"ok":true}"#,
+        }
+        .to_owned())
+    };
+
+    let closed = close_site(&run, "https://www.youtube.com");
+    assert_eq!(closed.len(), 2);
+    assert_eq!(calls.borrow()[1], ["close", "1"]);
+    assert_eq!(calls.borrow()[2], ["close", "3"]);
+}

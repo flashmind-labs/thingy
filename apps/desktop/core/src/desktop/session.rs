@@ -12,7 +12,10 @@
 //! server waits on. A request or the end of the stream while it waits drops
 //! the action: the server moved on without it.
 
-use super::hands::{self, Handled, Hands, Spot};
+use super::{
+    hands::{self, Handled, Hands, Spot},
+    journal,
+};
 use iroh::endpoint::Connection;
 use std::{
     future::{Future, pending},
@@ -375,6 +378,7 @@ impl Desktop {
                 } => {
                     // A Stop pressed before this task is not for it.
                     started = self.stops();
+                    journal::journal().begin(hands::front_pid());
                     self.overlay.begin(id, &asked);
                     goal = asked;
                     holds = reads;
@@ -388,6 +392,7 @@ impl Desktop {
                     }
                 }
                 Request::End {} => {
+                    journal::journal().end();
                     self.overlay.end(id);
                     Reply::Done {
                         detail: "Done with the Mac.".into(),
@@ -432,10 +437,8 @@ impl Desktop {
     async fn handle(&self, hands: &Arc<Mutex<Box<dyn Hands>>>, request: Request) -> Reply {
         let hands = hands.clone();
         let handled = spawn_blocking(move || {
-            hands
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .handle(request)
+            let mut hands = hands.lock().unwrap_or_else(PoisonError::into_inner);
+            journal::handle(hands.as_mut(), request)
         })
         .await
         .unwrap_or_else(|e| {

@@ -101,18 +101,133 @@ pub fn allow_javascript(run: Run<'_>) -> Result<(), String> {
 /// tab, or `None` when Chrome is not running, shows no such page or cannot
 /// be asked.
 pub fn focus_open(run: Run<'_>, url: &str) -> Option<TabId> {
-    let printed = run(&["tabs".to_owned()]).ok()?;
-    let answer: Answer = serde_json::from_str(&printed).ok()?;
+    let answer = listed(run)?;
     // The front window's active tab first, then by window.
     let tab = answer
         .tabs
         .iter()
-        .filter(|tab| same_page(&tab.url, url))
+        .filter(|tab| shows(&tab.url, url))
         .min_by_key(|tab| (!tab.active, tab.window))?;
     let printed = run(&["focus".to_owned(), tab.id.to_string()]).ok()?;
     let focused: Answer = serde_json::from_str(&printed).ok()?;
 
     focused.ok.then_some(TabId(tab.id))
+}
+
+/// Opens `url` in the front window's active tab when that tab is blank,
+/// such as a new tab, rather than in another one. The tab, or `None` when
+/// no blank tab is in front.
+pub fn open_in_blank(run: Run<'_>, url: &str) -> Option<TabId> {
+    let answer = listed(run)?;
+    let tab = answer
+        .tabs
+        .iter()
+        .find(|tab| tab.active && tab.window == 1 && blank(&tab.url))?;
+    let printed = run(&["open".to_owned(), url.to_owned(), tab.id.to_string()]).ok()?;
+    let opened: Answer = serde_json::from_str(&printed).ok()?;
+
+    if !opened.ok {
+        return None;
+    }
+
+    // Chrome comes to the front with it.
+    let _ = run(&["focus".to_owned(), tab.id.to_string()]);
+    Some(TabId(tab.id))
+}
+
+/// Closes Chrome's tabs on `url`'s site, such as every YouTube tab for
+/// "close YouTube". Gives the addresses closed.
+pub fn close_site(run: Run<'_>, url: &str) -> Vec<String> {
+    let Some(answer) = listed(run) else {
+        return Vec::new();
+    };
+    let mut closed = Vec::new();
+
+    for tab in answer.tabs.iter().filter(|tab| same_site(&tab.url, url)) {
+        let done = run(&["close".to_owned(), tab.id.to_string()])
+            .ok()
+            .and_then(|printed| serde_json::from_str::<Answer>(&printed).ok())
+            .is_some_and(|answer| answer.ok);
+
+        if done {
+            closed.push(tab.url.clone());
+        }
+    }
+
+    closed
+}
+
+/// Closes the first Chrome tab that shows `url`, newest window last, as
+/// undoing an open does. Whether one closed.
+pub fn close_page(run: Run<'_>, url: &str) -> bool {
+    let Some(answer) = listed(run) else {
+        return false;
+    };
+    let Some(tab) = answer
+        .tabs
+        .iter()
+        .rev()
+        .find(|tab| same_page(&tab.url, url))
+    else {
+        return false;
+    };
+
+    run(&["close".to_owned(), tab.id.to_string()])
+        .ok()
+        .and_then(|printed| serde_json::from_str::<Answer>(&printed).ok())
+        .is_some_and(|answer| answer.ok)
+}
+
+fn listed(run: Run<'_>) -> Option<Answer> {
+    let printed = run(&["tabs".to_owned()]).ok()?;
+    serde_json::from_str(&printed).ok()
+}
+
+/// Whether a tab on `tab` already shows `target`: the same page, or for a
+/// site's front page, such as "open YouTube", any page of that site, which
+/// stays where it is.
+pub fn shows(tab: &str, target: &str) -> bool {
+    let root = url::Url::parse(target.trim())
+        .is_ok_and(|url| url.path().trim_end_matches('/').is_empty() && url.query().is_none());
+
+    match root {
+        true => same_site(tab, target),
+        false => same_page(tab, target),
+    }
+}
+
+/// Whether two web addresses are on the same site: their hosts, without a
+/// leading `www.` or `m.`, match.
+pub fn same_site(a: &str, b: &str) -> bool {
+    match (site_key(a), site_key(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn site_key(address: &str) -> Option<String> {
+    let url = url::Url::parse(address.trim()).ok()?;
+
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+
+    let host = url.host_str()?;
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .unwrap_or(host);
+    // A host with no dot left names no site.
+    host.contains('.').then(|| host.to_owned())
+}
+
+/// Whether a tab on `address` shows nothing yet, as a new tab does.
+fn blank(address: &str) -> bool {
+    let address = address.trim();
+    address.is_empty()
+        || address == "about:blank"
+        || address.starts_with("chrome://newtab")
+        || address.starts_with("chrome-search://local-ntp")
 }
 
 /// Whether two web addresses show the same page: `http` or `https`, a

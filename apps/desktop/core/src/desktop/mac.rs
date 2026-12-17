@@ -1180,7 +1180,7 @@ pub(super) fn children(element: &AXUIElement, name: &str) -> Vec<CFRetained<AXUI
     array.iter().filter_map(as_element).collect()
 }
 
-fn frame(element: &AXUIElement) -> Option<(CGPoint, CGSize)> {
+pub(super) fn frame(element: &AXUIElement) -> Option<(CGPoint, CGSize)> {
     let position = attr(element, "AXPosition")?.downcast::<AXValue>().ok()?;
     let size = attr(element, "AXSize")?.downcast::<AXValue>().ok()?;
     let mut point = CGPoint::new(0.0, 0.0);
@@ -2057,6 +2057,11 @@ fn working_pid() -> Option<i32> {
 }
 
 /// The process of the app in front, Thingy included.
+/// The process of the app in front, for the journal.
+pub(super) fn front_pid() -> Option<i32> {
+    frontmost_pid()
+}
+
 fn frontmost_pid() -> Option<i32> {
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
@@ -2075,7 +2080,7 @@ fn window_of_element(element: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
 /// when given, so clicks focus it and keys go to it rather than to
 /// Thingy's bar, which stays up but no longer has the keyboard. Chrome
 /// also drops keys posted to it while it is behind.
-fn bring_front(pid: i32, window: Option<&AXUIElement>) {
+pub(super) fn bring_front(pid: i32, window: Option<&AXUIElement>) {
     let own = own();
     let front = frontmost_pid();
 
@@ -2323,7 +2328,7 @@ fn flags(modifiers: &[Modifier]) -> CGEventFlags {
         })
 }
 
-fn key(press: &KeyPress) -> Reply {
+pub(super) fn key(press: &KeyPress) -> Reply {
     let Some(code) = keys::code(&press.key) else {
         return failed(format!("{:?} is not a key this Mac knows.", press.key));
     };
@@ -2596,21 +2601,26 @@ fn focused_element() -> Option<CFRetained<AXUIElement>> {
         })
 }
 
-fn open(target: &str) -> Reply {
+pub(super) fn open(target: &str) -> Reply {
     let target = target.trim();
 
     if target.is_empty() {
         return failed("Open what? Name an app or a URL.");
     }
 
+    let web = target.starts_with("http://") || target.starts_with("https://");
+
     // A page already open in Chrome comes to the front: `open` would make
-    // another tab, or a window.
-    if (target.starts_with("http://") || target.starts_with("https://"))
-        && super::chrome::focus_open(&super::chrome::osascript, target).is_some()
-    {
+    // another tab, or a window. A site's front page reuses any tab on it.
+    if web && super::chrome::focus_open(&super::chrome::osascript, target).is_some() {
         return done(format!(
             "{target} was already open in Chrome, so its tab was brought to the front."
         ));
+    }
+
+    // A blank tab in front takes the page, rather than another tab opening.
+    if web && super::chrome::open_in_blank(&super::chrome::osascript, target).is_some() {
+        return done(format!("Opened {target} in the blank tab in front."));
     }
 
     let tries: &[&[&str]] = if target.contains("://") {

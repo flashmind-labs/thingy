@@ -206,3 +206,112 @@ fn long_or_empty_phrases_are_not_commands() {
     assert_eq!(take("what is on my calendar"), None);
     assert_eq!(take("stop"), None);
 }
+
+#[test]
+fn quits_an_app_and_closes_a_site_by_name() {
+    assert_eq!(take("quit Slack"), Some(Action::Quit("Slack".into())));
+    assert_eq!(
+        take("close spotify app"),
+        Some(Action::Quit("Spotify".into()))
+    );
+    assert_eq!(
+        take("quit visual studio code"),
+        Some(Action::Quit("Visual Studio Code".into()))
+    );
+    assert_eq!(
+        take("close YouTube"),
+        Some(Action::CloseSite("https://www.youtube.com".into()))
+    );
+    assert_eq!(
+        take("close the github tab"),
+        None,
+        "\"the\" reads like a task"
+    );
+    assert_eq!(
+        take("close github tab"),
+        Some(Action::CloseSite("https://github.com".into()))
+    );
+    assert_eq!(
+        take("close example dot com"),
+        Some(Action::CloseSite("https://example.com".into()))
+    );
+    // Never Thingy or the Finder, never a window or a tab in front.
+    assert_eq!(take("quit thingy"), None);
+    assert_eq!(take("quit finder"), None);
+    assert_eq!(take("close it"), None);
+    assert_eq!(take("close the window"), None);
+    assert_eq!(take("close all windows"), None);
+    // "close" ends too many sentences to take a long name.
+    assert_eq!(take("close microsoft visual studio"), None);
+    assert_eq!(take("quit and reopen chrome"), None);
+}
+
+#[test]
+fn opens_with_other_verbs_and_spoken_domains() {
+    assert_eq!(take("launch Notes"), Some(Action::Open("Notes".into())));
+    assert_eq!(take("pull up slack"), Some(Action::Open("Slack".into())));
+    assert_eq!(
+        take("switch to safari"),
+        Some(Action::Open("Safari".into()))
+    );
+    assert_eq!(
+        take("open github dot com"),
+        Some(Action::Open("https://github.com".into()))
+    );
+    assert_eq!(
+        take("bring up news dot ycombinator dot com"),
+        Some(Action::Open("https://news.ycombinator.com".into()))
+    );
+    assert_eq!(take("switch to the other tab"), None);
+}
+
+#[test]
+fn moves_the_front_window() {
+    assert_eq!(take("tile left"), Some(Action::Tile(Tile::LeftHalf)));
+    assert_eq!(take("Snap right."), Some(Action::Tile(Tile::RightHalf)));
+    assert_eq!(take("maximize this window"), Some(Action::Tile(Tile::Fill)));
+    assert_eq!(take("go full screen"), Some(Action::FullScreen));
+    assert_eq!(take("move the window to my other screen"), None);
+}
+
+#[test]
+fn controls_the_video_in_front() {
+    assert_eq!(
+        take("pause the video"),
+        Some(Action::Video(Video::PlayPause))
+    );
+    assert_eq!(take("skip ahead"), Some(Action::Video(Video::Forward)));
+    assert_eq!(take("rewind 10 seconds"), Some(Action::Video(Video::Back)));
+    assert_eq!(take("jump to halfway"), Some(Action::Video(Video::Seek(5))));
+    assert_eq!(
+        take("skip to the middle of the video"),
+        Some(Action::Video(Video::Seek(5)))
+    );
+    assert_eq!(
+        take("go to 30 percent"),
+        Some(Action::Video(Video::Seek(3)))
+    );
+    assert_eq!(
+        take("go to seventy percent"),
+        Some(Action::Video(Video::Seek(7)))
+    );
+    assert_eq!(
+        take("restart the video"),
+        Some(Action::Video(Video::Seek(0)))
+    );
+    assert_eq!(take("go to 35 percent"), None);
+    // A lone word an open microphone hears in passing is not one.
+    assert_eq!(take("pause"), None);
+    assert_eq!(take("rewind"), None);
+    assert_eq!(take("go to the settings"), None);
+}
+
+#[test]
+fn undo_takes_back_one_step_or_the_last_task() {
+    assert_eq!(take("undo that"), press("cmd+z"));
+    assert_eq!(take("redo that"), press("cmd+shift+z"));
+    assert_eq!(take("undo all of that"), Some(Action::Rewind));
+    assert_eq!(take("Undo what you just did."), Some(Action::Rewind));
+    assert_eq!(take("undo"), None);
+    assert_eq!(take("undo the last email I sent"), None);
+}
