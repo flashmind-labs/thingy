@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use super::tables::Frame;
+use super::{privacy, tables::Frame};
 
 /// The longest label shown; longer ones are cut.
 const MAX_LABEL: usize = 80;
@@ -18,6 +18,8 @@ const LINES_PER_ELEMENT: usize = 3;
 pub struct Node<H> {
     /// The accessibility role, such as `AXButton`.
     pub role: String,
+    /// Its subrole, such as `AXSecureTextField` for a web page's password.
+    pub subrole: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub value: Option<String>,
@@ -161,6 +163,11 @@ fn flatten<H>(
     let control = node.pressable || CONTROLS.contains(&node.role.as_str());
     let shown =
         depth == 0 || control || label.is_some() && !CONTAINERS.contains(&node.role.as_str());
+    let private = privacy::private_field(
+        &node.role,
+        node.subrole.as_deref(),
+        label.as_deref().unwrap_or_default(),
+    );
     let Node {
         role,
         value,
@@ -178,8 +185,10 @@ fn flatten<H>(
         if let Some(label) = &label {
             let _ = write!(body, " {label:?}");
         }
-        // A field's value is what it holds, not its name.
+        // A field's value is what it holds, not its name. A password's
+        // never leaves this Mac.
         if let Some(value) = value.as_deref().map(str::trim)
+            && !private
             && !value.is_empty()
             && label.as_deref() != Some(&clip(value))
         {
@@ -326,7 +335,10 @@ pub fn focused(role: &str, [title, description, value]: [&Option<String>; 3]) ->
     line
 }
 
+/// The first line of `text`, its secrets blanked, cut to `MAX_LABEL`.
+/// Secrets go before the cut, so a key cut short is still found.
 fn clip(text: &str) -> String {
+    let text = privacy::shown(text);
     let line = text.lines().next().unwrap_or_default();
 
     if line.chars().count() <= MAX_LABEL && line.len() == text.len() {

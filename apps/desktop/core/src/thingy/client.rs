@@ -4,6 +4,7 @@
 
 use crate::{
     address::{AddressSource, AssistantAddress, ServerChoice},
+    desktop::privacy::Shield,
     error::{DesktopError, Result, known},
     events::Events,
     identity::{Identity, secret_key},
@@ -119,6 +120,7 @@ impl Thingy {
         } = setup;
         let (tx, rx) = mpsc::unbounded_channel();
         let saved = file.load();
+        crate::desktop::privacy::set(saved.privacy.clone());
         let this_mac = this_mac.filter(|_| saved.server_mode == ServerMode::ThisMac);
         let choice = server
             .then(|| link::server_choice(this_mac.as_deref(), saved.assistant.as_ref(), local))
@@ -516,6 +518,18 @@ impl Thingy {
 
     pub fn set_use_mac(&self, on: bool) {
         self.update_saved(|s| s.use_mac = on);
+    }
+
+    /// The privacy shield's settings.
+    pub fn privacy(&self) -> Shield {
+        self.saved().privacy.clone()
+    }
+
+    /// Saves `shield` and uses it for the next screenshot and screen read.
+    pub fn set_privacy(&self, shield: Shield) {
+        let shield = shield.tidy();
+        crate::desktop::privacy::set(shield.clone());
+        self.update_saved(|s| s.privacy = shield);
     }
 
     /// Whether the avatar stays on screen.

@@ -1,6 +1,6 @@
 //! What the app remembers between launches, in `state.json`.
 
-use crate::address::AssistantAddress;
+use crate::{address::AssistantAddress, desktop::privacy::Shield};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::BTreeSet,
@@ -269,6 +269,10 @@ pub struct Saved {
     /// so the assistant has no Mac and no tools for it.
     #[serde(default = "on")]
     pub use_mac: bool,
+    /// The privacy shield: apps never captured or read, and whether
+    /// secrets are masked before the screen leaves this Mac.
+    #[serde(default)]
+    pub privacy: Shield,
     /// The main window's last frame, which the next launch opens it at.
     #[serde(default)]
     pub window: Option<WindowFrame>,
@@ -344,6 +348,7 @@ impl Default for Saved {
             assistant: None,
             server_mode: ServerMode::Remote,
             use_mac: true,
+            privacy: Shield::default(),
             window: None,
             show_avatar: true,
             avatar: AvatarSpot::default(),

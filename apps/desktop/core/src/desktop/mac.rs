@@ -14,16 +14,16 @@
 //! Every call here blocks, so the session runs them off the async workers.
 
 use super::{
-    TITLE,
     hands::{self, AppWindow, Change, Handled, Hands, Landing, Rect, Spot, Way},
     keys,
+    privacy::{self, Layout, Mask, Points, ReadLine},
     tables::{self, Frame, Seen, Tables},
     tree::{self, Node},
 };
 use block2::RcBlock;
-use objc2::{AnyThread, runtime::AnyObject};
+use objc2::{AnyThread, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep,
+    NSApplicationActivationOptions, NSBitmapFormat, NSBitmapImageFileType, NSBitmapImageRep,
     NSImageCompressionFactor, NSRunningApplication, NSWorkspace,
 };
 use objc2_application_services::{
@@ -44,6 +44,9 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow,
+};
+use objc2_vision::{
+    VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -93,6 +96,10 @@ const FRONT_WAIT: Duration = Duration::from_secs(1);
 const FRONT_CHECK_EVERY: Duration = Duration::from_millis(20);
 /// How long a scroll gets to move what is under it.
 const SCROLL_CHECK: Duration = Duration::from_millis(400);
+/// Elements of the front window searched for password fields before a
+/// screenshot, and how long the search may take.
+const PRIVATE_FIELD_NODES: usize = 1500;
+const PRIVATE_FIELD_TIME: Duration = Duration::from_millis(250);
 /// Elements of a clicked element's own subtree a check reads.
 const CLICK_NODES: usize = 24;
 /// How many parents of what is under a clicked point are tried for one
@@ -225,7 +232,14 @@ impl Session {
         let width = pixels(screen.width * factor);
         let height = pixels(screen.height * factor);
 
-        match capture(display, width, height) {
+        let shown = Points {
+            x: bounds.origin.x,
+            y: bounds.origin.y,
+            width: screen.width,
+            height: screen.height,
+        };
+
+        match capture(display, width, height).and_then(|image| masked_jpeg(&image.0, shown)) {
             Ok(jpeg) => {
                 self.scale = screen.width / width as f64;
                 self.origin = bounds.origin;
@@ -685,9 +699,158 @@ fn front_window_center() -> Option<CGPoint> {
     ))
 }
 
-/// Display `display_id` as a JPEG of `width` by `height` pixels.
-fn capture(display_id: CGDirectDisplayID, width: usize, height: usize) -> Result<Vec<u8>, String> {
-    capture_with(display_id, width, height, is_overlay, true, jpeg)
+/// Display `display_id` at `width` by `height` pixels, with the pointer,
+/// without Thingy's own windows or the apps the privacy shield blocks.
+fn capture(
+    display_id: CGDirectDisplayID,
+    width: usize,
+    height: usize,
+) -> Result<SentImage, String> {
+    capture_with(display_id, width, height, is_hidden, true, |image| {
+        Ok(SentImage(image.retain()))
+    })
+}
+
+/// `image`, a picture of `display`, as a JPEG with the privacy shield's
+/// masks painted on: password fields of the app in front, and text that
+/// reads as a secret.
+fn masked_jpeg(image: &CGImage, display: Points) -> Result<Vec<u8>, String> {
+    if !privacy::on() {
+        return jpeg(image, &[]);
+    }
+
+    let size = (
+        CGImage::width(Some(image)) as f64,
+        CGImage::height(Some(image)) as f64,
+    );
+    let started = Instant::now();
+    let mut masks = privacy::field_masks(&private_fields(), display, size);
+    let fields = masks.len();
+
+    match read_text(image) {
+        Ok(lines) => masks.extend(privacy::text_masks(&lines, size)),
+        Err(reason) => log::warn!("reading a screenshot's text for secrets: {reason}"),
+    }
+
+    if !masks.is_empty() {
+        log::info!(
+            "privacy shield masked {fields} fields and {} lines in {} ms",
+            masks.len() - fields,
+            started.elapsed().as_millis()
+        );
+    }
+
+    jpeg(image, &masks)
+}
+
+/// Where the password fields of the app in front are, in global points:
+/// secure text fields, and text fields named for a password, a code or a
+/// key. Searches its focused window for a little while, and always takes
+/// the focused element, which may lie deep in a web page.
+fn private_fields() -> Vec<Points> {
+    if trusted().is_some() {
+        return Vec::new();
+    }
+
+    let Some((app, _)) = front_app() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut add = |element: &AXUIElement| {
+        let role = string_attr(element, "AXRole").unwrap_or_default();
+
+        if !matches!(
+            role.as_str(),
+            "AXTextField" | "AXTextArea" | "AXSecureTextField"
+        ) {
+            return;
+        }
+
+        let subrole = string_attr(element, "AXSubrole");
+        let name = ["AXTitle", "AXDescription", "AXPlaceholderValue"]
+            .into_iter()
+            .filter_map(|name| string_attr(element, name))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        if privacy::private_field(&role, subrole.as_deref(), &name)
+            && let Some(frame) = frame(element)
+        {
+            found.push(Points {
+                x: frame.0.x,
+                y: frame.0.y,
+                width: frame.1.width,
+                height: frame.1.height,
+            });
+        }
+    };
+
+    if let Some(focused) = attr(&app, "AXFocusedUIElement").and_then(as_element) {
+        add(&focused);
+    }
+
+    let until = Instant::now() + PRIVATE_FIELD_TIME;
+    let mut queue: std::collections::VecDeque<_> = attr(&app, "AXFocusedWindow")
+        .and_then(as_element)
+        .into_iter()
+        .collect();
+    let mut left = PRIVATE_FIELD_NODES;
+
+    while let Some(node) = queue.pop_front() {
+        if left == 0 || Instant::now() >= until {
+            break;
+        }
+
+        left -= 1;
+        add(&node);
+        queue.extend(children(&node, "AXChildren"));
+    }
+
+    found
+}
+
+/// The lines of text on `image`, read by Vision on this Mac.
+fn read_text(image: &CGImage) -> Result<Vec<ReadLine>, String> {
+    let request = VNRecognizeTextRequest::new();
+    request.setRecognitionLevel(VNRequestTextRecognitionLevel::Fast);
+    request.setUsesLanguageCorrection(false);
+    // SAFETY: the image is live, and an empty dictionary is valid options.
+    let handler = unsafe {
+        VNImageRequestHandler::initWithCGImage_options(
+            VNImageRequestHandler::alloc(),
+            image,
+            &NSDictionary::new(),
+        )
+    };
+    let requests: Retained<NSArray<VNRequest>> =
+        NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(
+            request.clone(),
+        ))]);
+    handler
+        .performRequests_error(&requests)
+        .map_err(|error| error.localizedDescription().to_string())?;
+
+    let lines = request
+        .results()
+        .map(|results| {
+            results
+                .iter()
+                .filter_map(|observation| {
+                    let text = observation.topCandidates(1).firstObject()?.string();
+                    // SAFETY: a plain getter on a live observation.
+                    let bounds = unsafe { observation.boundingBox() };
+                    Some(ReadLine {
+                        text: text.to_string(),
+                        x: bounds.origin.x,
+                        y: bounds.origin.y,
+                        width: bounds.size.width,
+                        height: bounds.size.height,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(lines)
 }
 
 /// A picture of the front display for live mode's stream, without
@@ -712,7 +875,7 @@ pub(super) fn frame_shot(max_side: u32) -> Result<Shot, String> {
         pixels(bounds.size.width * factor),
         pixels(bounds.size.height * factor),
     );
-    let image = capture_with(display, width, height, is_own_window, false, |image| {
+    let image = capture_with(display, width, height, is_hidden, false, |image| {
         Ok(SentImage(image.retain()))
     })?;
     Ok(Shot {
@@ -763,9 +926,15 @@ impl Shot {
     /// The picture as a JPEG for the stream, with its size in pixels.
     pub(super) fn frame(&self, seq: u64) -> Result<Picture, String> {
         let image = &*self.image.0;
+        let display = Points {
+            x: self.display.x,
+            y: self.display.y,
+            width: self.display.width,
+            height: self.display.height,
+        };
         Ok(Picture {
             seq,
-            jpeg: jpeg(image)?,
+            jpeg: masked_jpeg(image, display)?,
             width: u32::try_from(CGImage::width(Some(image))).unwrap_or(u32::MAX),
             height: u32::try_from(CGImage::height(Some(image))).unwrap_or(u32::MAX),
             display: self.display,
@@ -863,14 +1032,16 @@ fn is_own_window(window: &SCWindow) -> bool {
     unsafe { window.owningApplication() }.is_some_and(|app| unsafe { app.processID() } == own)
 }
 
-/// Whether `window` is one of Thingy's overlay windows.
-fn is_overlay(window: &SCWindow) -> bool {
-    let own = i32::try_from(std::process::id()).unwrap_or(-1);
-    // SAFETY: plain getters on a live window from the shareable content.
-    let (app, title) = unsafe { (window.owningApplication(), window.title()) };
-    // SAFETY: as above, on its live application.
-    app.is_some_and(|app| unsafe { app.processID() } == own)
-        && title.is_some_and(|title| title.to_string() == TITLE)
+/// Whether `window` stays out of what the assistant sees: one of Thingy's
+/// own, such as the avatar, the bar or the overlay, or a window of an app
+/// the privacy shield blocks.
+fn is_hidden(window: &SCWindow) -> bool {
+    // SAFETY: plain getters on a live window and its live application.
+    is_own_window(window)
+        || unsafe { window.owningApplication() }.is_some_and(|app| {
+            let (name, bundle) = unsafe { (app.applicationName(), app.bundleIdentifier()) };
+            privacy::blocked(&name.to_string(), &bundle.to_string())
+        })
 }
 
 fn error_text(error: *mut NSError) -> String {
@@ -881,8 +1052,15 @@ fn error_text(error: *mut NSError) -> String {
     }
 }
 
-fn jpeg(image: &CGImage) -> Result<Vec<u8>, String> {
+/// `image` as a JPEG, with `masks` painted black. Fails rather than send
+/// a picture whose masks could not be painted.
+fn jpeg(image: &CGImage, masks: &[Mask]) -> Result<Vec<u8>, String> {
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
+
+    if !masks.is_empty() {
+        paint(&rep, masks)?;
+    }
+
     let quality = NSNumber::new_f64(QUALITY);
     let value: &AnyObject = &quality;
     // SAFETY: the key is a constant NSString AppKit exports.
@@ -894,6 +1072,47 @@ fn jpeg(image: &CGImage) -> Result<Vec<u8>, String> {
         unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::JPEG, &properties) }
             .ok_or("The screenshot could not be encoded.")?;
     Ok(data.to_vec())
+}
+
+/// Paints `masks` into `rep`'s own pixels, which it encodes from.
+fn paint(rep: &NSBitmapImageRep, masks: &[Mask]) -> Result<(), String> {
+    let format = rep.bitmapFormat();
+    let bits = usize::try_from(rep.bitsPerSample()).unwrap_or(0);
+
+    if rep.isPlanar()
+        || format.contains(NSBitmapFormat::FloatingPointSamples)
+        || !matches!(bits, 8 | 16)
+    {
+        return Err("The screenshot's pixels cannot be masked.".to_owned());
+    }
+
+    let samples = usize::try_from(rep.samplesPerPixel()).unwrap_or(0);
+    let alpha = rep
+        .hasAlpha()
+        .then(|| match format.contains(NSBitmapFormat::AlphaFirst) {
+            true => 0,
+            false => samples.saturating_sub(1),
+        });
+    let layout = Layout {
+        width: usize::try_from(rep.pixelsWide()).unwrap_or(0),
+        height: usize::try_from(rep.pixelsHigh()).unwrap_or(0),
+        bytes_per_row: usize::try_from(rep.bytesPerRow()).unwrap_or(0),
+        samples,
+        bytes_per_sample: bits / 8,
+        alpha,
+    };
+    let data = rep.bitmapData();
+
+    if data.is_null() {
+        return Err("The screenshot has no pixels to mask.".to_owned());
+    }
+
+    // SAFETY: a meshed bitmap's data is `bytesPerRow` times `pixelsHigh`
+    // bytes, owned by `rep`, which outlives this borrow and is not read
+    // meanwhile.
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(data, layout.bytes_per_row * layout.height) };
+    privacy::paint(pixels, layout, masks)
 }
 
 /// The value of `name` on `element`, when it has one.
@@ -1016,6 +1235,10 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
     *budget = budget.saturating_sub(1);
     let frame = frame(&ax);
     let role = string_attr(&ax, "AXRole").unwrap_or_default();
+    // A web page's password field is a text field with a secure subrole.
+    let subrole = (role == "AXTextField")
+        .then(|| string_attr(&ax, "AXSubrole"))
+        .flatten();
     let title = string_attr(&ax, "AXTitle");
     let description = string_attr(&ax, "AXDescription");
     let value = string_attr(&ax, "AXValue");
@@ -1064,6 +1287,7 @@ fn read(ax: CFRetained<AXUIElement>, depth: usize, budget: &mut usize) -> Node<E
             ax,
         },
         role,
+        subrole,
         title,
         description,
         value,
@@ -1147,6 +1371,14 @@ pub(super) fn read_screen_unless(
         return Err(Box::new(failed("No app is in front.")));
     };
 
+    if let Some(pid) = element_pid(&app)
+        && let Some(name) = blocked_app(pid)
+    {
+        return Err(Box::new(failed(format!(
+            "{name} is private: the privacy shield keeps Thingy from reading it."
+        ))));
+    }
+
     if let Some(pid) = element_pid(&app) {
         let asked = {
             let mut asked = lock(&WEB_ASKED);
@@ -1175,7 +1407,9 @@ pub(super) fn read_screen_unless(
     let mut budget = MAX_READ;
     let node = read(root, 0, &mut budget);
     let compact = tree::compact(node, usize::try_from(max_elements).unwrap_or(usize::MAX));
-    let window = title.filter(|t| !t.is_empty());
+    let window = title
+        .filter(|t| !t.is_empty())
+        .map(|t| privacy::shown(&t).into_owned());
 
     if let Some(last) = last
         && last.table.is_some()
@@ -2449,10 +2683,33 @@ fn window_of(pid: i32, point: CGPoint) -> Option<i64> {
     hands::window_of(&app_windows(), pid, point.x, point.y)
 }
 
+/// The windows on screen; a blocked app's show without their titles.
 fn windows() -> Reply {
-    Reply::Windows {
-        windows: listed_windows(true),
-    }
+    let windows = listed_windows(true)
+        .into_iter()
+        .map(|mut window| {
+            window.title = match blocked_app(window.pid) {
+                Some(_) => String::new(),
+                None => privacy::shown(&window.title).into_owned(),
+            };
+            window
+        })
+        .collect();
+    Reply::Windows { windows }
+}
+
+/// The name of the app with `pid` when the privacy shield blocks it.
+fn blocked_app(pid: i32) -> Option<String> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    let name = app
+        .localizedName()
+        .map(|name| name.to_string())
+        .unwrap_or_default();
+    let bundle = app
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    privacy::blocked(&name, &bundle).then_some(name)
 }
 
 /// The windows on screen, frontmost first: only apps' own windows when

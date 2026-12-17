@@ -17,6 +17,7 @@ use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
+use thingy_desktop_core::desktop::privacy::Shield;
 use thingy_proto::{LiveEngine, desktop::Permission};
 
 #[derive(Serialize)]
@@ -98,6 +99,8 @@ pub struct Settings {
     mac: bool,
     /// Let Thingy use this Mac.
     use_mac: bool,
+    /// The privacy shield.
+    privacy: Shield,
     /// Show the assistant on screen.
     show_avatar: bool,
 }
@@ -116,8 +119,15 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         voice_sounds: thingy.voice_sounds(),
         mac: cfg!(target_os = "macos"),
         use_mac: thingy.use_mac(),
+        privacy: thingy.privacy(),
         show_avatar: thingy.show_avatar(),
     }
+}
+
+/// Saves the privacy shield: whether it is on and the apps it blocks.
+#[tauri::command]
+pub fn set_privacy(thingy: Service<'_>, shield: Shield) {
+    thingy.set_privacy(shield);
 }
 
 /// Let Thingy use this Mac: on dials the desktop link at once, off closes

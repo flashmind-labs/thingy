@@ -8,7 +8,7 @@
 //! whose pixels changed goes with it.
 
 use super::{
-    mac, tree,
+    mac, privacy, tree,
     watch::{self, FRAME_EVERY, FRAME_SIDE, FrameGate, GRID, PUSH_GAP, Throttle},
 };
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
@@ -195,9 +195,13 @@ fn read(
 /// `element` as a line names it, with the text a field holds.
 fn describe(element: &AXUIElement) -> String {
     let role = mac::string_attr(element, "AXRole").unwrap_or_default();
+    let subrole = mac::string_attr(element, "AXSubrole");
     let title = mac::string_attr(element, "AXTitle");
     let description = mac::string_attr(element, "AXDescription");
-    let value = mac::string_attr(element, "AXValue");
+    let name = tree::name(&role, [&title, &description, &None]).unwrap_or_default();
+    // A password's text never leaves this Mac.
+    let value = mac::string_attr(element, "AXValue")
+        .filter(|_| !privacy::private_field(&role, subrole.as_deref(), &name));
     tree::focused(&role, [&title, &description, &value])
 }
 
