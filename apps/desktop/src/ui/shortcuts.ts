@@ -34,7 +34,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌥⌥⌥", does: "Leave live mode", needs: "live" },
   ] },
   { title: "Quick bar", rows: [
-    { keys: "hold ⌥", does: "Record a voice note, sent when you let go", needs: "live" },
+    { keys: "hold ⌥ 3s", does: "Record a voice note, sent when you let go", needs: "live" },
     { keys: "esc", does: "Throw away the voice note being recorded", needs: "live" },
   ] },
   { title: "General", rows: [

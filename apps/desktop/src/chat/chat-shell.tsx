@@ -64,7 +64,7 @@ function MicButton() {
   // The dictation ends with the prompt.
   useEffect(() => cancelDictation, []);
   const label = micLabel(state, MIC_PURPOSE);
-  const idleTitle = MIC_PURPOSE === "note" ? "Voice note (press again to send, Esc to throw away, or hold Option)" : "Dictate (press again or Esc to stop)";
+  const idleTitle = MIC_PURPOSE === "note" ? "Voice note (press again to send, Esc to throw away, or hold Option for 3 seconds)" : "Dictate (press again or Esc to stop)";
   return <>
     {recordingNote(state) && <NoteMeter level={level} />}
     <button ref={button} type="button" className="dmic" id="micAsk" data-phase={state.phase} aria-label={label} title={state.phase === "idle" ? idleTitle : label} aria-pressed={active(state)} disabled={state.phase === "stopping"} onClick={() => toggleDictation(MIC_PURPOSE)}>{MIC}</button>

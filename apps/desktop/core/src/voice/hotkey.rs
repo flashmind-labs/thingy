@@ -117,6 +117,18 @@ impl Taps {
 /// than a tap, so neither tap of a double tap ever talks.
 pub const HOLD: Duration = Duration::from_millis(250);
 
+/// How long Option must be held in the bar before a voice note records, so
+/// a hold by mistake records nothing.
+pub const NOTE_HOLD: Duration = Duration::from_secs(3);
+
+/// How long Option must be held for `act`.
+pub fn hold_for(act: Act) -> Duration {
+    match act {
+        Act::RecordNote => NOTE_HOLD,
+        Act::Live | Act::EndNote | Act::Nothing => HOLD,
+    }
+}
+
 /// What holding or tapping Option asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldStep {

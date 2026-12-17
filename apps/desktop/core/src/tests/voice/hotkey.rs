@@ -613,3 +613,11 @@ fn a_change_of_option_right_after_thingys_own_key_is_its_own() {
     posting_press();
     assert!(own_modifier());
 }
+
+#[test]
+fn a_voice_note_waits_three_seconds_and_live_talk_a_quarter() {
+    assert_eq!(hold_for(Act::RecordNote), NOTE_HOLD);
+    assert_eq!(NOTE_HOLD, Duration::from_secs(3));
+    assert_eq!(hold_for(Act::Live), HOLD);
+    assert_eq!(hold_for(Act::Nothing), HOLD);
+}

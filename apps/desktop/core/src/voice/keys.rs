@@ -6,7 +6,7 @@
 use super::{
     LIVE_ENABLED, Voice, audio,
     event::{LiveEvent, NoteKey},
-    hotkey::{self, Act, Bar, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
+    hotkey::{self, Act, Bar, HoldStep, Input as Key, TapStep, WINDOW},
     session::open_audio,
 };
 use std::{
@@ -56,9 +56,10 @@ impl Voice {
 
         match hold {
             HoldStep::Wait(press) => {
+                let wait = hotkey::hold_for(hotkey::on_held(self.voice(), self.bar()));
                 let me = self.clone();
                 self.runtime.spawn(async move {
-                    sleep(HOLD).await;
+                    sleep(wait).await;
                     me.on_hold_timer(press);
                 });
             }
@@ -132,8 +133,8 @@ impl Voice {
         }
     }
 
-    /// `HOLD` after Option went down: talk, or record a voice note, while it
-    /// stays down.
+    /// `HOLD` (`NOTE_HOLD` for a voice note) after Option went down: talk,
+    /// or record a voice note, while it stays down.
     fn on_hold_timer(self: &Arc<Self>, press: u64) {
         let act = hotkey::on_held(self.voice(), self.bar());
         let (step, tapped) = {

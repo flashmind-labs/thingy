@@ -31,7 +31,7 @@ test("zoom is under General", () => {
 });
 
 test("the quick bar's voice note shows only where live mode can run", () => {
-  const note = (on: { server: boolean; live: boolean }) => visibleShortcuts(on).some(s => s.rows.some(r => r.keys === "hold ⌥"));
+  const note = (on: { server: boolean; live: boolean }) => visibleShortcuts(on).some(s => s.rows.some(r => r.keys === "hold ⌥ 3s"));
   assert.ok(note({ server: true, live: true }));
   assert.ok(!note({ server: true, live: false }));
 });
