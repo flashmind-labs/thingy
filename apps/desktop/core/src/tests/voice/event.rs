@@ -79,3 +79,15 @@ fn the_card_shows_the_title_and_the_start_of_the_text() {
     assert!(long.snippet.ends_with('…'));
     assert!(long.snippet.chars().count() <= SNIPPET + 1);
 }
+
+#[test]
+fn the_note_key_reaches_the_bar_as_a_step() {
+    let held = LiveEvent::NoteKey {
+        step: NoteKey::Finish,
+    };
+
+    assert_eq!(
+        serde_json::to_value(held).expect("it serializes"),
+        json!({ "kind": "note_key", "step": "finish" })
+    );
+}

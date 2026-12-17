@@ -17,6 +17,8 @@ import { invoke, listen } from "../ui/tauri.ts";
 import type { Turn } from "../chat/transcript.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 import { toastMs } from "../avatar/pill-state.ts";
+import { noteKey } from "../chat/dictation.ts";
+import type { NoteStep } from "../chat/dictation-state.ts";
 
 // ---------- Live voice ----------
 
@@ -58,6 +60,7 @@ type LiveEvent =
   | LiveView
   | { kind: "level"; level: number }
   | { kind: "toast"; text: string; bad: boolean }
+  | { kind: "note_key"; step: NoteStep }
   | { kind: "soon"; ms: number | null }
   | { kind: "sent"; session: string; text: string; run: string }
   | { kind: "left"; draft: string | null; session: string | null; quiet: boolean; failure: string | null }
@@ -278,6 +281,10 @@ if (!PANE) listen<LiveEvent>("live", e => {
       LV.on = true;
       LV.view = v;
       return redrawLive();
+    case "note_key":
+      // Option held in the bar outside live mode records a voice note.
+      if (!LV.on && S.view === "chat") noteKey(v.step);
+      return;
     case "level":
       return $("#orb")?.style.setProperty("--lvl", Math.min(1, v.level).toFixed(3));
     case "toast":

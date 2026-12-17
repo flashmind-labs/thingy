@@ -227,6 +227,8 @@ pub(super) struct State {
     pub(super) card: Option<card::Pending>,
     /// What the last two taps of Option did, for a third that follows.
     pub(super) two: Option<hotkey::Two>,
+    /// The hold of Option under way records a voice note in the bar.
+    pub(super) recording: bool,
 }
 
 impl Voice {

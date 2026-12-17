@@ -18,7 +18,8 @@ import type { Attachment } from "./attach.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { cancelDictation, clearDictationError, dictation, toggleDictation } from "./dictation.ts";
-import { active, micLabel } from "./dictation-state.ts";
+import { active, micLabel, noteClock, recordingNote, type Purpose } from "./dictation-state.ts";
+import { PANE } from "../bar/core.ts";
 
 /// The chat's prompt while the chat shows.
 export const chatAsk = createRef<HTMLTextAreaElement>();
@@ -49,8 +50,12 @@ function AskGrip() {
 /// The microphone, drawn as the mic button.
 const MIC = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>;
 
+/// What the mic button starts: a voice note in the bar, dictation in the window.
+const MIC_PURPOSE: Purpose = PANE ? "dictate" : "note";
+
 /// The mic button: press to dictate into the prompt, press again or Escape
-/// to stop. A ring shows it listening and swells with the voice.
+/// to stop. In the bar it records a voice note, sent when pressed again; Escape
+/// throws it away. A ring shows it listening and swells with the voice.
 function MicButton() {
   const state = useStore(dictation);
   const button = useRef<HTMLButtonElement>(null);
@@ -58,11 +63,27 @@ function MicButton() {
   useLayoutEffect(() => { button.current?.style.setProperty("--level", level.toFixed(2)); }, [level]);
   // The dictation ends with the prompt.
   useEffect(() => cancelDictation, []);
-  const label = micLabel(state);
+  const label = micLabel(state, MIC_PURPOSE);
+  const idleTitle = MIC_PURPOSE === "note" ? "Voice note (press again to send, Esc to throw away, or hold Option)" : "Dictate (press again or Esc to stop)";
   return <>
-    <button ref={button} type="button" className="dmic" id="micAsk" data-phase={state.phase} aria-label={label} title={state.phase === "idle" ? "Dictate (press again or Esc to stop)" : label} aria-pressed={active(state)} disabled={state.phase === "stopping"} onClick={toggleDictation}>{MIC}</button>
+    {recordingNote(state) && <NoteMeter level={level} />}
+    <button ref={button} type="button" className="dmic" id="micAsk" data-phase={state.phase} aria-label={label} title={state.phase === "idle" ? idleTitle : label} aria-pressed={active(state)} disabled={state.phase === "stopping"} onClick={() => toggleDictation(MIC_PURPOSE)}>{MIC}</button>
     {state.phase === "idle" && state.error && <span className="dmicerr" id="micError" role="alert">{state.error}</span>}
   </>;
+}
+
+/// Bars of the level meter, quietest first.
+const METER = [0.08, 0.2, 0.35, 0.5, 0.7];
+
+/// While a voice note records: how long it has run and how loud it is.
+function NoteMeter({ level }: { level: number }) {
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(since);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="dnote" id="noteMeter" role="status" aria-label="Recording a voice note"><span className="dnoterec" /><span className="dnotetime">{noteClock(now - since)}</span><span className="dnotelvl" aria-hidden="true">{METER.map(at => <i key={at} className={level > at ? "on" : undefined} />)}</span><kbd>esc</kbd></span>;
 }
 
 /// Sends what is typed, as Return does.

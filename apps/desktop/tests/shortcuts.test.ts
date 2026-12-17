@@ -29,3 +29,9 @@ test("zoom is under General", () => {
   assert.deepEqual(general.rows.map(r => [r.keys, r.does]), [["⌘= ⌘-", "Zoom in, out"], ["⌘0", "Actual size"]]);
   assert.deepEqual(rows("zoom"), ["Zoom in, out"]);
 });
+
+test("the quick bar's voice note shows only where live mode can run", () => {
+  const note = (on: { server: boolean; live: boolean }) => visibleShortcuts(on).some(s => s.rows.some(r => r.keys === "hold ⌥"));
+  assert.ok(note({ server: true, live: true }));
+  assert.ok(!note({ server: true, live: false }));
+});

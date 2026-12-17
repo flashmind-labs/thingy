@@ -392,10 +392,10 @@ fn option_held_to_type_or_jump_words_is_not_a_hold() {
 }
 
 #[test]
-fn option_alone_talks_only_in_the_focused_bar() {
-    assert_eq!(on_held(Voice::Off), Act::Nothing);
-    assert_eq!(on_held(Voice::Off), Act::Nothing);
-    assert_eq!(on_held(Voice::Off), Act::Nothing);
+fn option_held_outside_live_mode_records_a_voice_note_only_in_the_focused_bar() {
+    assert_eq!(on_held(Voice::Off, Bar::Focused), Act::RecordNote);
+    assert_eq!(on_held(Voice::Off, Bar::Open), Act::Nothing);
+    assert_eq!(on_held(Voice::Off, Bar::Hidden), Act::Nothing);
 }
 
 #[test]
@@ -406,14 +406,16 @@ fn a_lone_tap_never_starts_listening() {
 #[test]
 fn live_mode_takes_taps_and_holds_with_the_bar_hidden() {
     assert_eq!(on_single(Voice::Live), Act::Live);
-    assert_eq!(on_held(Voice::Live), Act::Live);
+    assert_eq!(on_held(Voice::Live, Bar::Hidden), Act::Live);
+    // Live mode keeps the hold in the bar too: it never records a note.
+    assert_eq!(on_held(Voice::Live, Bar::Focused), Act::Live);
 }
 
 #[test]
 fn a_voice_note_never_starts_listening() {
     assert_eq!(on_single(Voice::Note), Act::EndNote);
-    assert_eq!(on_held(Voice::Note), Act::Nothing);
-    assert_eq!(on_held(Voice::Note), Act::Nothing);
+    assert_eq!(on_held(Voice::Note, Bar::Focused), Act::Nothing);
+    assert_eq!(on_held(Voice::Note, Bar::Hidden), Act::Nothing);
 }
 
 #[test]

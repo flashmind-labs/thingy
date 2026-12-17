@@ -24,7 +24,7 @@ import { LV, VN } from "./live.ts";
 import { viewerKeys } from "../chat/media.ts";
 
 import { arrowKey, drawMemories, M, memKeys, renderMemories } from "../lists/memories.ts";
-import { stopDictation } from "../chat/dictation.ts";
+import { discardNote, stopDictation } from "../chat/dictation.ts";
 
 import { createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
@@ -151,7 +151,7 @@ document.addEventListener("keydown", e => {
   if (PANE && !cmd && t !== document.body && !bar.contains(t)) return;
   // The window's palette and pages are the window's.
   if (PANE && cmd && windowTakes(e.key)) return;
-  if (!e.isComposing && e.key === "Escape" && stopDictation()) { e.preventDefault(); return; }
+  if (!e.isComposing && e.key === "Escape" && (discardNote() || stopDictation())) { e.preventDefault(); return; }
   if (!e.isComposing && e.key === "Escape" && closeChatFind()) { e.preventDefault(); return; }
   if (cmd && !e.altKey && !e.isComposing && e.key.toLowerCase() === "g" && stepChatFind(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
 

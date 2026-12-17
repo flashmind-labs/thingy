@@ -62,7 +62,9 @@ export function chatHints() {
   const recent: Hint[] = barRecent().length ? [["⌘1-9", "recent"]] : switchChats().length > 1 ? [["⌘1-9", "switch"]] : [];
   if (PANE) return make([["⌘K", "search"], newHint(), ...recent, [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ...recent, ["esc", "to hide"]]);
-  return make([newHint(), ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  // Holding Option records a voice note, which needs what live mode needs: the server.
+  const note: Hint[] = S.live ? [["hold ⌥", "voice note"]] : [];
+  return make([newHint(), ...note, ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ["esc", "to hide"]]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";

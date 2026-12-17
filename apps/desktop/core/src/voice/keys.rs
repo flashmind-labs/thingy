@@ -1,9 +1,11 @@
 //! The Option key: two taps open the bar or start live mode, a third
-//! starts or leaves live mode from anywhere, a hold in the bar talks, a single tap acts in live mode, and the microphone opens
-//! early as Option goes down in the bar.
+//! starts or leaves live mode from anywhere, a hold talks in live mode and
+//! records a voice note in the bar outside it, and a single tap acts in live
+//! mode.
 
 use super::{
     LIVE_ENABLED, Voice, audio,
+    event::{LiveEvent, NoteKey},
     hotkey::{self, Act, Bar, HOLD, HoldStep, Input as Key, TapStep, WINDOW},
     session::open_audio,
 };
@@ -30,6 +32,11 @@ impl Voice {
             let hold = state.hold.on_event(key, now);
             let taps = state.taps.on_event(key, now);
 
+            if key == Key::OptionDown {
+                // A new press: no voice note left over from a hold that ended unseen.
+                state.recording = false;
+            }
+
             if taps != TapStep::Nothing {
                 state.hold.forget_tap();
             }
@@ -41,8 +48,8 @@ impl Voice {
             TapStep::Three => self.on_three_taps(),
             TapStep::Nothing => {}
         }
-        // Two taps always open the bar. Holding Option says nothing unless live mode is on and
-        // there is a server: talking needs it.
+        // Two taps always open the bar. Holding Option talks or records a
+        // voice note only with live voice built in and a server: both need it.
         if !(LIVE_ENABLED && self.thingy.linked()) {
             return;
         }
@@ -54,6 +61,11 @@ impl Voice {
                     sleep(HOLD).await;
                     me.on_hold_timer(press);
                 });
+            }
+            HoldStep::Send if self.take_recording() => self.note_key(NoteKey::Finish),
+            HoldStep::Cancel if self.take_recording() => {
+                log::info!("a voice note held on Option was thrown away by {key:?}");
+                self.note_key(NoteKey::Cancel);
             }
             HoldStep::Send => self.release(),
             HoldStep::Cancel => {
@@ -120,14 +132,20 @@ impl Voice {
         }
     }
 
-    /// `HOLD` after Option went down: talk while it stays down.
+    /// `HOLD` after Option went down: talk, or record a voice note, while it
+    /// stays down.
     fn on_hold_timer(self: &Arc<Self>, press: u64) {
-        let act = hotkey::on_held(self.voice());
+        let act = hotkey::on_held(self.voice(), self.bar());
         let (step, tapped) = {
             let mut state = self.state();
             let step = state
                 .hold
                 .on_timer(press, hotkey::since_press(), Instant::now());
+
+            // Under the same lock, so Option coming up right after finds it.
+            if step == HoldStep::Start && act == Act::RecordNote {
+                state.recording = true;
+            }
             (step, state.hold.tapped())
         };
 
@@ -143,8 +161,23 @@ impl Voice {
 
         match act {
             Act::Live => self.input_now(Input::HoldStart),
+            Act::RecordNote => {
+                // The bar records through dictation, with its own microphone.
+                self.cool(Some(press));
+                self.note_key(NoteKey::Start);
+            }
             Act::EndNote | Act::Nothing => self.cool(Some(press)),
         }
+    }
+
+    /// Whether the hold that just ended recorded a voice note.
+    fn take_recording(&self) -> bool {
+        std::mem::take(&mut self.state().recording)
+    }
+
+    /// Tells the bar what Option asks of its voice note.
+    fn note_key(&self, step: NoteKey) {
+        self.emit(LiveEvent::NoteKey { step });
     }
 
     /// A single tap stood alone: interrupt or leave live mode, or stop a
@@ -162,7 +195,7 @@ impl Voice {
             Act::Live => self.input_now(Input::Tap),
             Act::EndNote => self.leave_live(),
             // A lone tap never listens.
-            Act::Nothing => self.cool(Some(press)),
+            Act::RecordNote | Act::Nothing => self.cool(Some(press)),
         }
     }
 

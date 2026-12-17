@@ -55,6 +55,11 @@ pub enum LiveEvent {
     Level {
         level: f32,
     },
+    /// Option held in the bar outside live mode: start, finish or throw
+    /// away the voice note it records.
+    NoteKey {
+        step: NoteKey,
+    },
     Toast {
         text: String,
         /// It says why something failed, and stays up longer.
@@ -110,6 +115,18 @@ pub struct Waiting {
     /// Background work asked it: answered with `answer_work`, and no run
     /// resumes.
     pub work: bool,
+}
+
+/// What Option asks of the voice note the bar records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKey {
+    /// Held past `HOLD`: start recording.
+    Start,
+    /// Let go: send what was heard.
+    Finish,
+    /// Another key went with it: throw the note away.
+    Cancel,
 }
 
 #[derive(Debug, thiserror::Error)]

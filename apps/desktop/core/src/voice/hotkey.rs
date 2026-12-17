@@ -1,6 +1,6 @@
 //! Tapping Option twice opens the bar, and a third tap starts live mode
 //! from anywhere, or leaves it. In the focused bar, holding Option talks
-//! until it is let go and two taps start live mode. An AppKit monitor for modifier changes sees
+//! until it is let go in live mode, and records a voice note outside it. An AppKit monitor for modifier changes sees
 //! Option go down and up in any app, and macOS hands those out without the
 //! Input Monitoring permission that watching every key would need. Keys and
 //! clicks never reach that monitor, so when Option comes up we ask the event
@@ -269,6 +269,9 @@ pub enum Act {
     Live,
     /// Stop the voice note.
     EndNote,
+    /// Record a voice note in the bar: its words go out as a message when
+    /// Option comes up.
+    RecordNote,
 }
 
 /// What two taps of Option do.
@@ -338,13 +341,15 @@ pub fn on_single(voice: Voice) -> Act {
     }
 }
 
-/// Option held alone. Outside live mode it does nothing: Option never starts
-/// voice, only a double click on the avatar does.
-pub fn on_held(voice: Voice) -> Act {
-    match voice {
-        Voice::Live => Act::Live,
-        // A note never starts listening on its own.
-        Voice::Off | Voice::Note => Act::Nothing,
+/// Option held alone. In live mode it talks. Outside it, in the focused bar,
+/// it records a voice note; anywhere else it does nothing, since Option is
+/// held for menus and Option-drag. Option never starts live mode.
+pub fn on_held(voice: Voice, bar: Bar) -> Act {
+    match (voice, bar) {
+        (Voice::Live, _) => Act::Live,
+        (Voice::Off, Bar::Focused) => Act::RecordNote,
+        // A note being read out never starts listening on its own.
+        (Voice::Off, Bar::Hidden | Bar::Open) | (Voice::Note, _) => Act::Nothing,
     }
 }
 
