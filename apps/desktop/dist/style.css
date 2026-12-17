@@ -300,6 +300,8 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .turn > .dcoderen.user + .dpics { margin-top: -6px }
 .dpic { width: 96px; height: 120px; border-radius: var(--radius); display: block; flex: none; object-fit: cover }
 .dpic.wait { background: var(--elev) }
+.dpicbtn { display: block; flex: none; padding: 0; border: 0; background: transparent; border-radius: var(--radius); cursor: zoom-in }
+.dpicbtn:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px }
 .dpic.gone { border: 1px dashed currentColor; opacity: .5; display: grid; place-items: center; font-size: 11px; text-align: center; padding: 6px }
 .dswitch { width: 30px; height: 18px; border-radius: var(--radius-sm); background: var(--border); position: relative; border: 0; padding: 0; flex: none }
 .dswitch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg); transition: transform .2s var(--ease) }

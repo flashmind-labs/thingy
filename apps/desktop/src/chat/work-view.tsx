@@ -258,7 +258,7 @@ function SentFileCard({ file }: { file: SentFile }) {
   if (gone) return card;
   return <span className="dfilerow">{card}<button className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} /></span>;
 }
-function Picture({ image }: { image: PicRef }) {
+function Picture({ image, open }: { image: PicRef; open: () => void }) {
   const id = "id" in image ? image.id : null;
   const mime = "id" in image ? image.mime : null;
   const cached = "url" in image ? image.url : pictures.get(image.id);
@@ -269,12 +269,19 @@ function Picture({ image }: { image: PicRef }) {
     void loadPic(id, mime).then(url => { if (active) setLoaded(url); });
     return () => { active = false; };
   }, [id, mime]);
-  if (typeof loaded === "string") return <img className="dpic" src={loaded} alt="" />;
+  if (typeof loaded === "string") return <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>;
   if (loaded === null) return <span className="dpic gone">{GONE_PIC}</span>;
   return <span className="dpic wait" data-id={id} data-mime={mime} />;
 }
 const PromptPictures = memo(function PromptPictures({ images }: { images: readonly PicRef[] }) {
-  return <>{images.map((image, i) => <Picture key={i} image={image} />)}</>;
+  // Opens the viewer on picture `at`, with every picture of the prompt that has loaded.
+  const open = (at: number) => {
+    const urls = images.map(image => "url" in image ? image.url : pictures.get(image.id));
+    const shown = urls.flatMap((url, i) => typeof url === "string" ? [{ url, i }] : []);
+    const index = shown.findIndex(pic => pic.i === at);
+    if (index >= 0) openViewer(shown.map(pic => ({ url: pic.url, saves: true })), index);
+  };
+  return <>{images.map((image, i) => <Picture key={i} image={image} open={() => open(i)} />)}</>;
 });
 const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
   const [error, setError] = useState<string | null>(null);
