@@ -2786,3 +2786,7 @@ fn on_screen(apps_only: bool) -> Vec<(Window, i64)> {
 
     windows
 }
+
+#[cfg(test)]
+#[path = "../tests/desktop_mac.rs"]
+mod tests;

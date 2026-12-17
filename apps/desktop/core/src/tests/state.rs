@@ -99,7 +99,12 @@ fn the_privacy_shield_starts_on_with_password_managers_blocked() {
     assert!(saved.privacy.blocked.iter().any(|app| app == "1Password"));
     // A shield saved without its list keeps the preset.
     assert!(!parse(r#"{"privacy":{"on":false}}"#).privacy.on);
-    assert!(!parse(r#"{"privacy":{"on":false}}"#).privacy.blocked.is_empty());
+    assert!(
+        !parse(r#"{"privacy":{"on":false}}"#)
+            .privacy
+            .blocked
+            .is_empty()
+    );
 
     let file = state_file("privacy");
     let mut saved = file.load();
