@@ -178,6 +178,8 @@ fn turn_freeing(
         describer: None,
         free,
         told_chrome_setting: Default::default(),
+        seen: Default::default(),
+        risks_allowed: Default::default(),
     });
     let mut registry = ToolRegistry::new();
     mac::register(&mut registry, &mac, true);
@@ -419,6 +421,8 @@ fn turn_waiting(connection: Connection, wait: Duration) -> (Arc<Mac>, ToolRegist
         describer: None,
         free: HashSet::new(),
         told_chrome_setting: Default::default(),
+        seen: Default::default(),
+        risks_allowed: Default::default(),
     });
     mac.session.allow();
     let mut registry = ToolRegistry::new();
@@ -1043,4 +1047,61 @@ async fn a_mac_in_live_mode_pushes_its_screen_until_it_finishes_the_stream() {
         }
     })
     .await;
+}
+
+/// The screen a look read, with a button that deletes for good.
+fn settings_seen() -> Tree {
+    Tree {
+        app: "Settings".to_owned(),
+        window: None,
+        text: "  [0] button \"Delete account\"\n  [1] button \"Save\"".to_owned(),
+        elements: 2,
+        truncated: false,
+        table: None,
+    }
+}
+
+#[tokio::test]
+async fn a_click_that_deletes_asks_even_in_an_allowed_turn_once() {
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), willing);
+    let (mac, registry) = turn_freeing(
+        connection,
+        Some("click-2"),
+        HashSet::from([MacTool::Click, MacTool::Type]),
+    );
+    mac.session.allow();
+    *mac.seen.lock().unwrap() = Some(settings_seen());
+
+    let saved = run(&registry, "click-1", "mac_click", json!({ "element": 1 })).await;
+    assert_eq!(saved.output(), "pressed New Note");
+    let asked = run(&registry, "click-0", "mac_click", json!({ "element": 0 })).await;
+    assert!(asked.payload().is_some(), "deleting asks first");
+
+    // The user said yes: the call resumes and allows it, and it runs.
+    let resumed = run(&registry, "click-2", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(resumed.output(), ALLOWED);
+    let clicked = run(&registry, "click-3", "mac_click", json!({ "element": 0 })).await;
+    assert_eq!(clicked.output(), "pressed New Note");
+
+    // Secrets are never typed, and nothing asks.
+    let typed = run(
+        &registry,
+        "type-1",
+        "mac_type",
+        json!({ "text": "security find-generic-password -w" }),
+    )
+    .await;
+    assert!(typed.payload().is_none());
+    assert!(typed.output().contains("Thingy never does this"));
+
+    mac.session.end().await;
+    mac_connection.close(VarInt::from_u32(0), b"done");
+    within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
 }

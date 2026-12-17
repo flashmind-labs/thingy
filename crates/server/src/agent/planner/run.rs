@@ -14,6 +14,7 @@ use super::{
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
+    apps::permissions::safety::{self, Risk},
     protocol::desktop::{
         ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree,
     },
@@ -993,6 +994,10 @@ impl<'a> State<'a> {
 
     /// Runs one line.
     async fn run(&mut self, line: Line) -> Ran {
+        if let Some(refused) = self.safety(&line) {
+            return refused;
+        }
+
         match line {
             Line::Say(words) => {
                 self.shown.say(&words);
@@ -2149,6 +2154,53 @@ impl<'a> State<'a> {
                 .or_else(|| fuzzy(&tree.text, name))
                 .ok_or_else(|| format!("no element named \"{name}\" is in the list")),
         }
+    }
+
+    /// What `line` risks, as the safety rules say: a step that touches the
+    /// user's secrets is refused; one that deletes or pays goes to the full
+    /// assistant, which asks the user first on the approval card.
+    fn safety(&self, line: &Line) -> Option<Ran> {
+        let app = self.tree.as_ref().map(|tree| tree.app.as_str());
+        // A name not on screen fails on its own, touching nothing.
+        let on_screen = |name: &str| {
+            self.tree.as_ref().is_some_and(|tree| {
+                tree.text
+                    .lines()
+                    .filter_map(element)
+                    .any(|(_, _, seen)| seen.eq_ignore_ascii_case(name))
+            })
+        };
+        let named = |at: &Spot, page: bool| match at {
+            Spot::Named(name) if page || on_screen(name) => name.clone(),
+            Spot::Named(_) => String::new(),
+            Spot::Element(index) if page => self.page_name_of(ElementRef(*index)),
+            Spot::Element(index) => self.name_of(*index),
+        };
+        let risk = match line {
+            Line::Run(command) => safety::command(command),
+            Line::Type { text, .. } | Line::PageType { text, .. } => safety::typing(text, app),
+            Line::Press(press) => safety::key(press, app),
+            Line::Click { at, .. } => safety::click(&named(at, false)),
+            Line::PageClick(at) => safety::click(&named(at, true)),
+            _ => None,
+        }?;
+
+        Some(match risk {
+            Risk::Blocked(why) => {
+                log::info!("planner refused a line: {why}");
+                Ran::Failed(format!(
+                    "not done: {why}. Thingy never does this; tell the user, and do not try \
+                     another way"
+                ))
+            }
+            Risk::Confirm(why) => {
+                log::info!("planner hands on a line that needs the user's OK: {why}");
+                Ran::End(End::Task(format!(
+                    "{} (the next step, {why}, needs the user's OK first)",
+                    self.goal
+                )))
+            }
+        })
     }
 
     /// An element as the user reads it: its name, else its number.

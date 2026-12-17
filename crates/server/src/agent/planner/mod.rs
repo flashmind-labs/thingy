@@ -11,4 +11,4 @@ pub(crate) mod screen;
 mod table;
 
 pub(crate) use guard::closes_tab;
-pub(crate) use run::{Ask, Brain, Driver, End, Hands, Show, Shown, Started, Step, plan};
+pub(crate) use run::{Ask, Brain, Driver, End, Hands, Show, Shown, Started, Step, element, plan};

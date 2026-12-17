@@ -8,7 +8,10 @@ use super::args::text;
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
-    apps::permissions::ApprovalPayload,
+    apps::permissions::{
+        ApprovalPayload,
+        safety::{self, Risk},
+    },
     protocol::{
         Approval, ApprovalField,
         desktop::{
@@ -28,7 +31,7 @@ use std::{
     fmt::Write,
     future::Future,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -84,6 +87,10 @@ pub(crate) struct Mac {
     /// Set once the model was told to tell the user how to let Thingy read
     /// Chrome's pages, so it says so once a turn.
     pub(crate) told_chrome_setting: AtomicBool,
+    /// The screen the last look read, whose numbers clicks name.
+    pub(crate) seen: Mutex<Option<Tree>>,
+    /// Risky steps the user said yes to this turn, by what they risk.
+    pub(crate) risks_allowed: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
@@ -448,18 +455,54 @@ impl Tool for MacCall {
         };
         let mac = &self.mac;
 
+        let risk = mac.risk(&request);
+
+        if let Some(Risk::Blocked(why)) = &risk {
+            log::info!("refused a step on the Mac: {why}");
+            return Ok(ToolResult::failure(
+                id,
+                format!(
+                    "Not done: {why}. Thingy never does this. Tell the user, and do not try \
+                     another way."
+                ),
+            ));
+        }
+
+        let confirm = match &risk {
+            Some(Risk::Confirm(why)) if !mac.risk_allowed(why) => Some(why.clone()),
+            _ => None,
+        };
+
         // The call the user allowed runs on resuming, after they answered on some screen,
         // in a new session whose element numbers are not yet known: it only allows.
         if self.kind.asks() && mac.approved.as_deref() == Some(id) {
             mac.session.allow();
+
+            if let Some(why) = confirm {
+                mac.allow_risk(why);
+            }
+
             return Ok(ToolResult::success(id, ALLOWED));
         }
 
-        if self.kind.asks() && !mac.free.contains(&self.kind) && !mac.session.allowed() {
+        // A step that deletes or pays asks even in a turn allowed to act.
+        let asks = !mac.free.contains(&self.kind) && !mac.session.allowed();
+
+        if self.kind.asks() && (asks || confirm.is_some()) {
+            let mut fields = approval_fields(mac.session.goal(), self.name(), &ctx.args);
+
+            if let Some(why) = confirm {
+                fields.push(ApprovalField {
+                    label: "Asks because".to_owned(),
+                    value: why,
+                    item: None,
+                });
+            }
+
             let approval = Approval {
                 app: APP_NAME.to_owned(),
                 action: ACTION.to_owned(),
-                fields: approval_fields(mac.session.goal(), self.name(), &ctx.args),
+                fields,
             };
             return Ok(ToolResult::interrupt(
                 id,
@@ -484,6 +527,47 @@ impl Tool for MacCall {
         };
 
         Ok(telling_holdings(&mac.session, &ctx, work).await)
+    }
+}
+
+impl Mac {
+    /// What `request` risks, from the screen the last look read.
+    fn risk(&self, request: &Request) -> Option<Risk> {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let app = seen.as_ref().map(|tree| tree.app.as_str());
+
+        match request {
+            Request::Type { text } => safety::typing(text, app),
+            Request::Key { press } => safety::key(press, app),
+            Request::Click {
+                target: Target::Element { index },
+                ..
+            } => {
+                let tree = seen.as_ref()?;
+                let name = tree
+                    .text
+                    .lines()
+                    .filter_map(crate::agent::planner::element)
+                    .find(|(number, _, _)| number == index)
+                    .map(|(_, _, name)| name)?;
+                safety::click(&name)
+            }
+            _ => None,
+        }
+    }
+
+    fn risk_allowed(&self, why: &str) -> bool {
+        self.risks_allowed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(why)
+    }
+
+    fn allow_risk(&self, why: String) {
+        self.risks_allowed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(why);
     }
 }
 
@@ -865,7 +949,11 @@ async fn look(mac: &Mac, id: &str) -> ToolResult {
         })
         .await
     {
-        Ok(Reply::Tree(tree)) => tree_text(&tree),
+        Ok(Reply::Tree(tree)) => {
+            let text = tree_text(&tree);
+            *mac.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(tree);
+            text
+        }
         Ok(reply) => return other(mac, id, reply),
         Err(e) => return failed(id, e),
     };

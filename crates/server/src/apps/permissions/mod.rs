@@ -4,6 +4,7 @@
 mod actions;
 mod guard;
 mod records;
+pub(crate) mod safety;
 pub(crate) use actions::{actions_since, describe_action, went_through};
 pub(crate) use guard::{
     ApprovalPayload, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,

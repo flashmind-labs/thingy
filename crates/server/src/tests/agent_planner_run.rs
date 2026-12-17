@@ -1967,3 +1967,70 @@ async fn words_said_before_the_first_reply_go_with_the_request() {
             .contains("The user just said, while you worked: in the downloads folder")
     );
 }
+
+#[tokio::test]
+async fn a_click_that_deletes_goes_to_the_assistant_to_ask_first() {
+    let model = Model::with(vec![Script::Fixed(vec!["click \"Delete account\"\n"])]);
+    let mac = Mac {
+        screen: Some(Tree {
+            text: "window \"Settings\"\n  [1] button \"Delete account\"".into(),
+            ..tree()
+        }),
+        ..Mac::default()
+    };
+    let screen = Screen::default();
+    let ask = notes_ask("delete my account");
+    let outcome = plan(
+        &brain(&model),
+        &mac,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    match outcome.end {
+        End::Task(goal) => assert!(goal.contains("needs the user's OK first"), "{goal}"),
+        end => panic!("not handed on: {end:?}"),
+    }
+    // Nothing was clicked here.
+    assert!(
+        !mac.actions()
+            .iter()
+            .any(|request| matches!(request, Request::Click { .. } | Request::Act { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_reads_secrets_never_runs() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["run security find-generic-password -s github -w\n"]),
+        Script::Fixed(vec!["done \"I can't do that.\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let screen = Screen::default();
+    let ask = notes_ask("what's my github password");
+    let outcome = plan(
+        &brain(&model),
+        &mac,
+        None,
+        &screen,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert!(
+        !mac.actions()
+            .iter()
+            .any(|request| matches!(request, Request::RunCommand { .. }))
+    );
+    assert!(
+        model.asked()[1]
+            .last()
+            .unwrap()
+            .contains("Thingy never does this")
+    );
+}

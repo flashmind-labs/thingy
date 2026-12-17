@@ -11,7 +11,10 @@
 use super::connect::keep_alive;
 use crate::{
     app::desktop::{MacError, ask_once},
-    apps::permissions::ApprovalPayload,
+    apps::permissions::{
+        ApprovalPayload,
+        safety::{self, Risk},
+    },
     protocol::{
         Approval, ApprovalField,
         desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply, Request},
@@ -181,6 +184,19 @@ impl Tool for RunCommandTool {
             Ok(call) => call,
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
+
+        // Commands run without asking, but never ones that read the user's
+        // secrets or change Thingy's settings.
+        if let Some(Risk::Blocked(why)) = safety::command(&call.command) {
+            log::info!("refused a command on the Mac: {why}");
+            return Ok(ToolResult::failure(
+                id,
+                format!(
+                    "Not run: {why}. Thingy never does this. Tell the user, and do not try \
+                     another way."
+                ),
+            ));
+        }
 
         if ASKS_BEFORE_RUNNING && self.approved.as_deref() != Some(id) {
             return Ok(ToolResult::interrupt(
