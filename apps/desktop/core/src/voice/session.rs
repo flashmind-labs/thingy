@@ -154,6 +154,9 @@ pub(super) struct Session {
     /// The Mac's count of stops that live mode made itself, cancelling a
     /// turn: the stop follower leaves those alone.
     pub(super) own_stop: u64,
+    /// Counts the times words were sent into the turn: a line queued to be
+    /// read before the latest is dropped, as it answered what came before.
+    pub(super) steers: u64,
     /// The reply's text so far, for "repeat that".
     pub(super) reply_text: String,
     /// An answer given while the reply was still read out, to follow once
@@ -315,6 +318,7 @@ impl Voice {
                 run_done: true,
                 stopping: None,
                 own_stop: 0,
+                steers: 0,
                 reply_text: String::new(),
                 resume: None,
                 reader: Reader::default(),

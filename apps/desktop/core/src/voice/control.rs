@@ -4,12 +4,13 @@
 use super::{
     LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
 };
+use crate::{desktop::hands, thingy::Thingy};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
-use thingy_proto::CancelRun;
+use thingy_proto::{CancelRun, SteerRun, Steered};
 use tokio::{
     sync::mpsc,
     task::JoinHandle,
@@ -233,29 +234,67 @@ impl Voice {
         desktop.stop();
     }
 
+    /// Sends `text` into the run answering live session `id`: what plays
+    /// now stops, lines queued before it are dropped and the Mac's action
+    /// running ends at its next key, while the run goes on to read it. When
+    /// the run ended first, or the server cannot take it, it goes as the
+    /// next message.
+    fn steer(self: &Arc<Self>, id: u64, text: String) {
+        let target = {
+            let mut state = self.state();
+            let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
+                return;
+            };
+            s.steers += 1;
+
+            if let Some(audio) = s.audio.borrow().as_ref() {
+                audio.stop_playing();
+            }
+
+            s.playing = None;
+            (!s.run_done && !s.note).then(|| (s.chat, s.run.clone()))
+        };
+        let Some((chat, run)) = target else {
+            return self.input(id, Input::NotSteered(text));
+        };
+
+        hands::abort();
+        log::info!("live {id}: words said over the turn go into it");
+        let me = self.clone();
+        let thingy = self.thingy.clone();
+        self.runtime.spawn(async move {
+            let taken = match find_run(&thingy, chat, run).await {
+                Some(run) => match thingy
+                    .call(SteerRun {
+                        run_id: run,
+                        message: text.clone(),
+                    })
+                    .await
+                {
+                    Ok(Steered::Taken {}) => true,
+                    Ok(Steered::Ended {}) => false,
+                    Err(e) => {
+                        log::info!("live {id}: the server did not take the words: {e}");
+                        false
+                    }
+                },
+                None => false,
+            };
+
+            if !taken {
+                me.input(id, Input::NotSteered(text));
+            }
+        });
+    }
+
     /// Cancels run `run` on the server, or the run going on in `chat` when
     /// it had not started yet as far as live mode heard. The next message
     /// waits for it, as the chat takes no new one before.
     fn cancel_run(&self, chat: Option<Uuid>, run: Option<String>) -> JoinHandle<()> {
         let thingy = self.thingy.clone();
         self.runtime.spawn(async move {
-            let run = match (run, chat) {
-                (Some(run), _) => run,
-                (None, Some(chat)) => {
-                    // The message may still be on its way to the server.
-                    let started = Instant::now();
-                    loop {
-                        match thingy.active_run(&chat.to_string()).await {
-                            Ok(Some(run)) => break run,
-                            Ok(None) if started.elapsed() < FIND_RUN_WAIT => {
-                                sleep(FIND_RUN_EVERY).await;
-                            }
-                            Ok(None) => return,
-                            Err(e) => return log::warn!("finding the reply to cancel: {e}"),
-                        }
-                    }
-                }
-                (None, None) => return,
+            let Some(run) = find_run(&thingy, chat, run).await else {
+                return;
             };
 
             if let Err(e) = thingy.call(CancelRun { id: run }).await {
@@ -344,6 +383,7 @@ impl Voice {
                     self.send_or_finish(id, text, new_chat);
                 }
                 Effect::GoOn => self.go_on(),
+                Effect::Steer { text } => self.steer(id, text),
                 // The reader already plays the reply as it comes.
                 Effect::Speak => {}
                 Effect::Repeat => nothing_to_repeat = !self.repeat(id),
@@ -529,5 +569,28 @@ impl Voice {
         }
 
         self.show(id);
+    }
+}
+
+/// Run `run`, or the run going on in `chat` when live mode had not heard
+/// it start yet: the message may still be on its way to the server.
+async fn find_run(thingy: &Thingy, chat: Option<Uuid>, run: Option<String>) -> Option<String> {
+    let chat = match (run, chat) {
+        (Some(run), _) => return Some(run),
+        (None, Some(chat)) => chat,
+        (None, None) => return None,
+    };
+    let started = Instant::now();
+
+    loop {
+        match thingy.active_run(&chat.to_string()).await {
+            Ok(Some(run)) => return Some(run),
+            Ok(None) if started.elapsed() < FIND_RUN_WAIT => sleep(FIND_RUN_EVERY).await,
+            Ok(None) => return None,
+            Err(e) => {
+                log::warn!("finding the reply: {e}");
+                return None;
+            }
+        }
     }
 }

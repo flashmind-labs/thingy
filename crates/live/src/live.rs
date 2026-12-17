@@ -103,6 +103,9 @@ pub enum Input {
     /// keyboard, or no longer is: while it is, "go on" lets it go on rather
     /// than talking over the turn.
     Paused(bool),
+    /// Words sent into the running turn with `Effect::Steer` did not reach
+    /// it, as it ended first: they go as the next message instead.
+    NotSteered(String),
     /// A kill switch outside live mode's words: Escape twice, Option+Escape
     /// or Stop on the overlay. Stops the turn Thingy works on, as "stop"
     /// does; with none going on it does nothing.
@@ -127,6 +130,9 @@ pub enum Toast {
     NothingPlaying,
     #[strum(serialize = "Going on")]
     GoingOn,
+    /// Words said over a turn went into it, to change what it does.
+    #[strum(serialize = "Noted")]
+    Noted,
 }
 
 /// Why live mode ended.
@@ -178,6 +184,12 @@ pub enum Effect {
     /// The task paused on the Mac goes on.
     #[strum(serialize = "go on")]
     GoOn,
+    /// Sends `text` into the turn running, which reads it before its next
+    /// step: what it was about to do and what it was saying are dropped.
+    /// When the turn ended first, `Input::NotSteered` sends it as a message.
+    Steer {
+        text: String,
+    },
 }
 
 #[derive(Debug)]
@@ -339,6 +351,23 @@ impl Live {
                 Vec::new()
             }
             (Phase::Thinking | Phase::Speaking, Input::Stop) => self.stop(now),
+            // The user is talking: the words wait in front of what they say.
+            (Phase::Holding, Input::NotSteered(text)) => {
+                self.turn.restore(&text);
+                vec![Effect::Show]
+            }
+            (_, Input::NotSteered(text)) => {
+                let mut out = Vec::new();
+
+                if matches!(self.phase, Phase::Thinking | Phase::Speaking) {
+                    out = self.interrupt(now);
+                }
+
+                self.phase = self.idle();
+                self.turn.restore(&text);
+                out.extend(self.send());
+                out
+            }
             (Phase::Thinking | Phase::Speaking, Input::Acted) => {
                 self.acted = true;
                 Vec::new()
@@ -609,14 +638,10 @@ impl Live {
             }
             Barge::Stop => self.stop(now),
             Barge::Redirect => {
-                let last_word = self.active_at;
-                let mut out = self.interrupt(now);
-                self.turn.restore(&heard);
-                self.armed = true;
-                // The pause that sends them counts from their last word.
-                self.active_at = last_word;
-                out.extend([self.resume(), Effect::Toast(Toast::Stopped), Effect::Show]);
-                out
+                // The turn goes on, steered: it thinks again on the new words.
+                self.phase = Phase::Thinking;
+                self.echo.clear();
+                vec![Effect::Steer { text: heard }, Effect::Toast(Toast::Noted)]
             }
             Barge::Merge => {
                 let last_word = self.active_at;
@@ -741,8 +766,8 @@ enum Barge {
     Merge,
     /// "stop", "cancel", "para": the turn stops and nothing is sent.
     Stop,
-    /// Other words once the turn acted: it stops and they start the next
-    /// message.
+    /// Other words once the turn acted: they go into it and change what
+    /// it does, as Benson's steering does.
     Redirect,
     /// Thingy's own voice coming back, a stray word, or words while only
     /// a hold of Option listens.

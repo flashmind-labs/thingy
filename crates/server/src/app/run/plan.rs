@@ -149,6 +149,7 @@ impl App {
                     stopped,
                     task_note(&message.message, goal, outcome.routed.as_deref(), &apps),
                     handed_note(&outcome.steps),
+                    steered_note(&outcome.steered),
                 ];
                 return Ok(Planned::Handed(join_notes(notes)));
             }
@@ -183,6 +184,10 @@ impl App {
         }
 
         conversation.add(ConversationEntry::user(message.message.clone()));
+        // What the user said into the turn follows the request it changed.
+        for said in &outcome.steered {
+            conversation.add(ConversationEntry::user(said.clone()));
+        }
         let failed = add_steps(&mut conversation, &outcome.steps);
         let reply = match closing {
             Some(closing) if outcome.said.trim().is_empty() => closing,
@@ -309,6 +314,22 @@ impl Show for LiveShow<'_> {
             success: step.success,
         });
     }
+
+    fn steered(&self) -> bool {
+        self.0.has_steers()
+    }
+
+    fn take_steers(&self) -> Vec<String> {
+        self.0
+            .take_steers()
+            .into_iter()
+            .map(|steer| {
+                let message = steer.message.clone();
+                steer.taken();
+                message
+            })
+            .collect()
+    }
 }
 
 /// Adds the steps as the Mac tools' calls and results, so the chat shows
@@ -429,6 +450,17 @@ fn task_note(said: &str, goal: &str, routed: Option<&str>, apps: &[String]) -> O
     }
 
     (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+/// What the user said into a turn that was then handed on, which the full
+/// assistant follows as part of the request.
+fn steered_note(steered: &[String]) -> Option<String> {
+    (!steered.is_empty()).then(|| {
+        format!(
+            "While live mode worked, the user also said: {}",
+            steered.join(" / ")
+        )
+    })
 }
 
 fn join_notes<const N: usize>(notes: [Option<String>; N]) -> Option<String> {

@@ -93,6 +93,14 @@ pub(super) struct Ready {
     pub(super) text: String,
     pub(super) audio: Vec<u8>,
     pub(super) filler: bool,
+    /// The session's count of steers when the line was queued.
+    pub(super) steers: u64,
+}
+
+/// A line to voice, with the session's count of steers when it came.
+struct Queued {
+    line: Line,
+    steers: u64,
 }
 
 /// Fillers and how many lines wait to be spoken, shared by the reader's
@@ -255,14 +263,17 @@ impl Voice {
         self: &Arc<Self>,
         id: u64,
         feed: Feed,
-        lines: mpsc::Sender<Line>,
+        lines: mpsc::Sender<Queued>,
         voiced: &Mutex<Voiced>,
     ) -> Outcome {
         let queue = |line: Line| {
             let mut v = lock(voiced);
             v.queued += 1;
             v.fillers.speaking(true, Instant::now());
-            line
+            Queued {
+                line,
+                steers: self.steers(id),
+            }
         };
         let mut outcome = Outcome::default();
         let (mut heard, said, announce) = match feed {
@@ -349,13 +360,13 @@ impl Voice {
     /// Gets each line's audio from the server, in order.
     async fn synthesize(
         &self,
-        mut todo: mpsc::Receiver<Line>,
+        mut todo: mpsc::Receiver<Queued>,
         ready: mpsc::Sender<Ready>,
         answers: watch::Sender<u64>,
         said: String,
         voiced: &Mutex<Voiced>,
     ) {
-        while let Some(line) = todo.recv().await {
+        while let Some(Queued { line, steers }) = todo.recv().await {
             let (text, filler, note) = match line {
                 Line::Answer(text) => {
                     let note = self.thingy.call(Say { text: text.clone() }).await;
@@ -379,6 +390,7 @@ impl Voice {
                     text,
                     audio: note.audio.data,
                     filler,
+                    steers,
                 },
                 Err(e) => {
                     log::warn!("speaking a line: {e}");
@@ -392,6 +404,7 @@ impl Voice {
                         text,
                         audio: Vec::new(),
                         filler,
+                        steers,
                     }
                 }
             };
@@ -428,7 +441,10 @@ impl Voice {
             // moot.
             let fresh = answers.has_changed().unwrap_or(false);
             answers.borrow_and_update();
-            let cut = line.filler && fresh;
+            // A line that answered what came before words sent into the
+            // turn is dropped: the turn changed course.
+            let stale = line.steers != self.steers(id);
+            let cut = (line.filler && fresh) || stale;
             let shown = !line.filler && !line.text.trim().is_empty();
 
             if (!line.audio.is_empty() || shown) && !cut {
@@ -472,6 +488,15 @@ impl Voice {
         }
 
         spoke
+    }
+
+    /// How many times words went into live session `id`'s turn.
+    fn steers(&self, id: u64) -> u64 {
+        self.state()
+            .live
+            .as_ref()
+            .filter(|s| s.id == id)
+            .map_or(0, |s| s.steers)
     }
 
     /// Shows `text` as Thingy's line without its voice, for as long as it

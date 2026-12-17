@@ -1853,3 +1853,117 @@ fn screenshots_need_detail_only_to_find_something() {
     assert_eq!(screenshot_side(false), ROUTINE_SIDE);
     assert_eq!(screenshot_side(true), DETAIL_SIDE);
 }
+
+/// A screen the user talks into: `steer` waits until the first step on the
+/// Mac starts, or from the start when `early`.
+#[derive(Default)]
+struct Steering {
+    screen: Screen,
+    steer: Mutex<Option<String>>,
+    early: bool,
+    started: Mutex<bool>,
+}
+
+impl Show for Steering {
+    fn said(&self, words: &str) {
+        self.screen.said(words);
+    }
+
+    fn started(&self, step: &Started) {
+        *self.started.lock().unwrap() = true;
+        self.screen.started(step);
+    }
+
+    fn ended(&self, step: &Step) {
+        self.screen.ended(step);
+    }
+
+    fn steered(&self) -> bool {
+        (self.early || *self.started.lock().unwrap()) && self.steer.lock().unwrap().is_some()
+    }
+
+    fn take_steers(&self) -> Vec<String> {
+        match self.steered() {
+            true => self.steer.lock().unwrap().take().into_iter().collect(),
+            false => Vec::new(),
+        }
+    }
+}
+
+fn notes_ask(message: &str) -> Ask<'_> {
+    Ask {
+        message,
+        earlier: &[],
+        languages: None,
+        screen: None,
+        closed_before: false,
+        apps: &[],
+    }
+}
+
+#[tokio::test]
+async fn words_said_into_a_turn_reach_the_model_before_its_next_step() {
+    let model = Model::with(vec![
+        Script::Fixed(vec!["click #3\nclick #1\n"]),
+        Script::Fixed(vec!["click #4\n"]),
+        Script::Fixed(vec!["done \"Saved.\"\n"]),
+    ]);
+    let mac = Mac::default();
+    let show = Steering {
+        steer: Mutex::new(Some("no, just save it".into())),
+        ..Steering::default()
+    };
+    let ask = notes_ask("save this as a PDF");
+    let outcome = plan(
+        &brain(&model),
+        &mac,
+        None,
+        &show,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.end, End::Done);
+    assert_eq!(outcome.steered, vec!["no, just save it".to_owned()]);
+    // The line written before the user spoke did not run.
+    let clicks = mac
+        .actions()
+        .into_iter()
+        .filter(|request| matches!(request, Request::Click { .. } | Request::Act { .. }))
+        .count();
+    assert_eq!(clicks, 2);
+    let asked = model.asked();
+    let next = asked[1].last().unwrap();
+    assert!(next.contains("The user just said, while you worked: no, just save it"));
+    assert!(next.contains("not run, the user spoke first"));
+}
+
+#[tokio::test]
+async fn words_said_before_the_first_reply_go_with_the_request() {
+    let model = Model::with(vec![Script::Fixed(vec!["done \"Saved.\"\n"])]);
+    let mac = Mac::default();
+    let show = Steering {
+        steer: Mutex::new(Some("in the downloads folder".into())),
+        early: true,
+        ..Steering::default()
+    };
+    let ask = notes_ask("save this as a PDF");
+    let outcome = plan(
+        &brain(&model),
+        &mac,
+        None,
+        &show,
+        &ask,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(outcome.steered, vec!["in the downloads folder".to_owned()]);
+    assert!(
+        model.asked()[0]
+            .last()
+            .unwrap()
+            .contains("The user just said, while you worked: in the downloads folder")
+    );
+}

@@ -112,6 +112,16 @@ pub(crate) trait Show: Send + Sync {
     fn started(&self, step: &Started);
     /// That step ended.
     fn ended(&self, step: &Step);
+    /// Whether the user said something into the turn that it has not
+    /// taken yet, such as a correction in live mode.
+    fn steered(&self) -> bool {
+        false
+    }
+    /// Takes what the user said into the turn, oldest first: the turn
+    /// reads it before its next step.
+    fn take_steers(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A step as it starts.
@@ -161,6 +171,8 @@ pub(crate) struct Outcome {
     /// Why the request went to the full assistant before the planner used
     /// the screen, when it was routed to the connected apps.
     pub routed: Option<String>,
+    /// What the user said into the turn while it ran, in order.
+    pub steered: Vec<String>,
 }
 
 /// The model a planner turn runs on.
@@ -230,6 +242,7 @@ pub(crate) async fn plan(
             closed: 0,
             closed_before: ask.closed_before,
         },
+        steered: Vec::new(),
     };
     // A request for the tools goes to them at once; anything else is judged
     // beside the screen read and the first reply, before a line uses the Mac.
@@ -322,12 +335,29 @@ pub(crate) async fn plan(
     // The turn goes on until the model is done or the user stops it: no
     // count of replies ends it.
     loop {
+        // What the user said into the turn goes in before the next reply.
+        state.take_steers(&mut messages);
         // A cancel stops the turn between steps, never inside one, so what
         // it did is kept whole.
         let pass = state.pass(brain, &messages, &mut routing).await;
 
         if cancel.is_cancelled() {
             return state.outcome(End::Cancelled);
+        }
+
+        // The user spoke while the reply ran: what it had not run yet is
+        // dropped, and the model hears them before it goes on, even when
+        // it thought it was done.
+        if state.shown.show.steered() && matches!(pass.end, None | Some(End::Done)) {
+            state.done = None;
+            messages.push(Message::assistant(pass.written));
+            strip_pictures(&mut messages);
+            let results = match pass.feedback.is_empty() {
+                true => "Results: what ran is above.".to_owned(),
+                false => pass.feedback,
+            };
+            messages.push(state.with_screen(results));
+            continue;
         }
 
         if let Some(end) = pass.end {
@@ -564,6 +594,8 @@ struct State<'a> {
     routed: Option<String>,
     /// How `cmd+w` is checked against the user's words.
     tabs: Tabs,
+    /// What the user said into the turn, taken so far.
+    steered: Vec<String>,
 }
 
 /// Whether a turn checks the tabs it closes against the user's words.
@@ -625,7 +657,35 @@ impl<'a> State<'a> {
             said,
             steps: self.steps,
             routed: self.routed,
+            steered: self.steered,
         }
+    }
+
+    /// Adds what the user said into the turn to the last message, for the
+    /// model's next reply. False when they said nothing.
+    fn take_steers(&mut self, messages: &mut [Message]) -> bool {
+        let said = self.shown.show.take_steers();
+        let Some(last) = messages.last_mut() else {
+            return false;
+        };
+
+        if said.is_empty() {
+            return false;
+        }
+
+        log::info!("planner turn: the user said {} more", said.len());
+
+        for words in &said {
+            let _ = write!(
+                last.content,
+                "\n\nThe user just said, while you worked: {words}\nIt comes after the \
+                 request and may correct or change it: follow it from here. Lines you wrote \
+                 before it that did not run were dropped."
+            );
+        }
+
+        self.steered.extend(said);
+        true
     }
 
     /// Streams one reply, running each line as it completes.
@@ -747,6 +807,14 @@ impl<'a> State<'a> {
                     line.ends_pass() && !(matches!(line, Line::Open(_)) && self.tables());
 
                 if cancel.is_cancelled() {
+                    cut.cancel();
+                    break;
+                }
+
+                // The user said something new: lines written before it are
+                // for the old request, and are dropped.
+                if shown.show.steered() {
+                    let _ = writeln!(feedback, "- {raw}: not run, the user spoke first");
                     cut.cancel();
                     break;
                 }
@@ -2138,6 +2206,7 @@ impl<'a> Driver<'a> {
                 steps: Vec::new(),
                 routed: None,
                 tabs: Tabs::Unchecked,
+                steered: Vec::new(),
             },
         }
     }

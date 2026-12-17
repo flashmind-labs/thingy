@@ -126,7 +126,7 @@ fn saying_stop_interrupts_speech_and_its_own_voice_does_not() {
 }
 
 #[test]
-fn talking_over_speech_stops_it_and_starts_the_next_message() {
+fn talking_over_speech_steers_the_turn() {
     let t = Instant::now();
     let (mut live, _) = Live::listening(EndMode::Pause, t);
     says(&mut live, "Read my mail", at(t, 100));
@@ -141,21 +141,41 @@ fn talking_over_speech_stops_it_and_starts_the_next_message() {
     assert_eq!(
         out,
         vec![
-            Effect::StopSpeaking,
-            Effect::CancelReply,
-            Effect::Transcribe,
-            Effect::Toast(Toast::Stopped),
-            Effect::Show
+            Effect::Steer {
+                text: "No, open the one from Marc".into()
+            },
+            Effect::Toast(Toast::Noted)
         ]
     );
+    // The turn goes on, thinking again on the new words.
+    assert_eq!(live.phase(), Phase::Thinking);
+    assert_eq!(live.text(), "");
+}
+
+#[test]
+fn words_that_miss_the_turn_go_as_the_next_message() {
+    let t = Instant::now();
+    let mut live = acting(t);
+    says(&mut live, "No, the other one", at(t, 2000));
+    live.input(Input::Tick, closes(t, 2000));
+    // The run ended before it took them: they are sent.
+    let out = live.input(Input::NotSteered("No, the other one".into()), at(t, 4000));
+    assert!(out.contains(&Effect::CancelReply));
+    assert_eq!(sends(&out), Some("No, the other one"));
+    assert_eq!(live.phase(), Phase::Thinking);
+}
+
+#[test]
+fn words_that_miss_a_finished_turn_are_sent_from_listening() {
+    let t = Instant::now();
+    let mut live = acting(t);
+    says(&mut live, "and the other one", at(t, 2000));
+    live.input(Input::Tick, closes(t, 2000));
+    live.input(Input::SpeakDone, at(t, 3000));
     assert_eq!(live.phase(), Phase::Listening);
-    assert_eq!(live.text(), "No, open the one from Marc");
-    // A pause sends it like any other words.
-    let later = at(t, 3500) + PHRASE_PAUSE + PAUSE_SEND;
-    assert_eq!(
-        sends(&live.input(Input::Tick, later)),
-        Some("No, open the one from Marc")
-    );
+    let out = live.input(Input::NotSteered("and the other one".into()), at(t, 3100));
+    assert!(!out.contains(&Effect::CancelReply));
+    assert_eq!(sends(&out), Some("and the other one"));
 }
 
 #[test]
@@ -167,10 +187,10 @@ fn a_reply_to_a_hold_can_be_talked_over() {
     live.input(Input::ReplyReady, at(t, 2000));
     says(&mut live, "something else entirely", at(t, 2500));
     let out = live.input(Input::Tick, at(t, 2500) + PHRASE_PAUSE);
-    assert!(out.contains(&Effect::StopSpeaking));
-    assert!(out.contains(&Effect::Transcribe));
-    assert_eq!(live.phase(), Phase::Listening);
-    assert_eq!(live.text(), "something else entirely");
+    assert!(out.contains(&Effect::Steer {
+        text: "something else entirely".into()
+    }));
+    assert_eq!(live.phase(), Phase::Thinking);
 }
 
 #[test]
@@ -668,7 +688,7 @@ fn closes(t: Instant, ms: u64) -> Instant {
 }
 
 #[test]
-fn words_once_thingy_acted_stop_the_turn_and_go_next() {
+fn words_once_thingy_acted_steer_the_turn() {
     let t = Instant::now();
     let mut live = acting(t);
     says(&mut live, "No, the other one", at(t, 2000));
@@ -679,28 +699,21 @@ fn words_once_thingy_acted_stop_the_turn_and_go_next() {
     assert_eq!(
         out,
         vec![
-            Effect::CancelReply,
-            Effect::Transcribe,
-            Effect::Toast(Toast::Stopped),
-            Effect::Show
+            Effect::Steer {
+                text: "No, the other one".into()
+            },
+            Effect::Toast(Toast::Noted)
         ]
     );
-    assert_eq!(live.phase(), Phase::Listening);
-    assert_eq!(live.text(), "No, the other one");
-    // The pause has passed: the next tick sends them.
-    let out = live.input(Input::Tick, closes(t, 2050));
-    assert_eq!(sends(&out), Some("No, the other one"));
+    // Nothing is cancelled and nothing more is sent.
     assert_eq!(live.phase(), Phase::Thinking);
-}
-
-#[test]
-fn more_words_once_thingy_acted_go_next_too() {
-    let t = Instant::now();
-    let mut live = acting(t);
-    says(&mut live, "Also open Slack", at(t, 2000));
-    let out = live.input(Input::Tick, closes(t, 2000));
-    assert!(out.contains(&Effect::CancelReply));
-    assert_eq!(live.text(), "Also open Slack");
+    assert_eq!(sends(&live.input(Input::Tick, closes(t, 2050))), None);
+    // A second correction steers it again.
+    says(&mut live, "Also open Slack", at(t, 6000));
+    let out = live.input(Input::Tick, closes(t, 6000));
+    assert!(out.contains(&Effect::Steer {
+        text: "Also open Slack".into()
+    }));
 }
 
 #[test]
@@ -931,9 +944,11 @@ fn para_waits_for_the_pause_since_it_starts_sentences() {
             .is_empty()
     );
     says(&mut live, " que lo abra", at(t, 2200));
-    live.input(Input::Tick, closes(t, 2200));
-    // Not a stop: words that go as the next message.
-    assert_eq!(live.text(), "para que lo abra");
+    let out = live.input(Input::Tick, closes(t, 2200));
+    // Not a stop: words that steer the turn.
+    assert!(out.contains(&Effect::Steer {
+        text: "para que lo abra".into()
+    }));
 }
 
 #[test]
