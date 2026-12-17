@@ -3,7 +3,7 @@
 //! server and plays the audio for each `Effect`.
 
 use crate::{
-    command::{Command, goes_on, stops_turn},
+    command::{Command, goes_on, stops_at_once, stops_turn},
     turn::{Closed, Turn},
 };
 use std::time::{Duration, Instant};
@@ -103,6 +103,10 @@ pub enum Input {
     /// keyboard, or no longer is: while it is, "go on" lets it go on rather
     /// than talking over the turn.
     Paused(bool),
+    /// A kill switch outside live mode's words: Escape twice, Option+Escape
+    /// or Stop on the overlay. Stops the turn Thingy works on, as "stop"
+    /// does; with none going on it does nothing.
+    Stop,
 }
 
 /// A short note the bar shows when a command was heard.
@@ -324,8 +328,17 @@ impl Live {
             (Phase::Thinking | Phase::Speaking, Input::Words(delta)) => {
                 self.barge.hear(&delta);
                 self.active_at = now;
+                let heard = self.barge.text();
+
+                // "Stop" stops at once, unless it is Thingy's own voice.
+                if stops_at_once(&heard) && !self.echoed(&heard) {
+                    self.barge.clear();
+                    return self.stop(now);
+                }
+
                 Vec::new()
             }
+            (Phase::Thinking | Phase::Speaking, Input::Stop) => self.stop(now),
             (Phase::Thinking | Phase::Speaking, Input::Acted) => {
                 self.acted = true;
                 Vec::new()
@@ -355,12 +368,7 @@ impl Live {
                 }
                 out
             }
-            (Phase::Thinking | Phase::Speaking, Input::Tap) => {
-                let mut out = self.interrupt(now);
-                out.push(self.resume());
-                out.push(Effect::Toast(Toast::Stopped));
-                out
-            }
+            (Phase::Thinking | Phase::Speaking, Input::Tap) => self.stop(now),
             (_, Input::Paused(paused)) => {
                 self.paused = paused;
                 Vec::new()
@@ -499,6 +507,14 @@ impl Live {
         out
     }
 
+    /// Stops the turn Thingy works on, with nothing sent after it.
+    fn stop(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = self.interrupt(now);
+        out.push(self.resume());
+        out.push(Effect::Toast(Toast::Stopped));
+        out
+    }
+
     /// Stops the reply and puts the message that asked for it back.
     fn cancel_reply(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = self.interrupt(now);
@@ -591,12 +607,7 @@ impl Live {
                 self.paused = false;
                 vec![Effect::GoOn, Effect::Toast(Toast::GoingOn)]
             }
-            Barge::Stop => {
-                let mut out = self.interrupt(now);
-                out.push(self.resume());
-                out.push(Effect::Toast(Toast::Stopped));
-                out
-            }
+            Barge::Stop => self.stop(now),
             Barge::Redirect => {
                 let last_word = self.active_at;
                 let mut out = self.interrupt(now);
@@ -648,6 +659,12 @@ impl Live {
             out.push(Effect::Show);
         }
         out
+    }
+
+    /// Whether every word of `heard` is one Thingy said aloud in this reply.
+    fn echoed(&self, heard: &str) -> bool {
+        let heard = words(heard);
+        !heard.is_empty() && heard.iter().all(|w| self.echo.contains(w))
     }
 
     /// Whether `heard`, said while Thingy speaks, is the user talking over

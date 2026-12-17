@@ -2411,7 +2411,10 @@ fn type_text(text: &str) -> Reply {
             );
         }
 
-        keys(text, post);
+        if !keys(text, post) {
+            return stopped_typing(count);
+        }
+
         log::info!("typed as real keys with no focused field to read back");
         return done(format!("Typed {count} characters."));
     };
@@ -2434,7 +2437,10 @@ fn type_text(text: &str) -> Reply {
             ));
         }
 
-        keys(text, post);
+        if !keys(text, post) {
+            return stopped_typing(count);
+        }
+
         log::info!("typed as real keys into a {role} that cannot be read back");
         return done(format!("Typed {count} characters."));
     };
@@ -2446,7 +2452,10 @@ fn type_text(text: &str) -> Reply {
             Way::Accessibility => type_through_accessibility(&field, text, &before),
             Way::PostedKeys => match pid {
                 Some(pid) => {
-                    keys(text, |event| post_to(pid, None, event));
+                    if !keys(text, |event| post_to(pid, None, event)) {
+                        return stopped_typing(count);
+                    }
+
                     keys_landed(&field, text, &before)
                 }
                 None => {
@@ -2459,7 +2468,10 @@ fn type_text(text: &str) -> Reply {
                 continue;
             }
             Way::RealKeys => {
-                keys(text, post);
+                if !keys(text, post) {
+                    return stopped_typing(count);
+                }
+
                 keys_landed(&field, text, &before)
             }
         };
@@ -2509,6 +2521,15 @@ fn keys_landed(field: &AXUIElement, text: &str, before: &str) -> Landing {
     }
 }
 
+/// Typing stopped partway: the user said stop, pressed Escape or took over.
+fn stopped_typing(count: usize) -> Reply {
+    log::info!("typing stopped partway: the user stopped it");
+    failed(format!(
+        "Stopped typing the {count} characters partway: the user stopped it or took over. Do \
+         not type them again unless asked."
+    ))
+}
+
 /// Typed keys changed `field`, but it does not show the text.
 fn typed_wrong(field: &AXUIElement, count: usize) -> Reply {
     let now = string_attr(field, "AXValue").unwrap_or_default();
@@ -2520,9 +2541,17 @@ fn typed_wrong(field: &AXUIElement, count: usize) -> Reply {
 }
 
 /// Types `text` as key events handed to `post`, a line break as Return.
-fn keys(text: &str, post: impl Fn(Option<CFRetained<CGEvent>>)) {
+/// Stops between keys once told to (`hands::abort`), and says whether it
+/// typed it all.
+fn keys(text: &str, post: impl Fn(Option<CFRetained<CGEvent>>)) -> bool {
+    let started = hands::aborts();
+
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
+            if hands::aborted_since(started) {
+                return false;
+            }
+
             for down in [true, false] {
                 post(CGEvent::new_keyboard_event(None, 0x24, down));
             }
@@ -2531,6 +2560,11 @@ fn keys(text: &str, post: impl Fn(Option<CFRetained<CGEvent>>)) {
         let units: Vec<u16> = line.encode_utf16().collect();
 
         for chunk in units.chunks(TYPE_CHUNK) {
+            // A key goes down and up whole, so none is left held.
+            if hands::aborted_since(started) {
+                return false;
+            }
+
             for down in [true, false] {
                 let event = CGEvent::new_keyboard_event(None, 0, down);
                 // SAFETY: the pointer and length describe `chunk`, which
@@ -2546,6 +2580,8 @@ fn keys(text: &str, post: impl Fn(Option<CFRetained<CGEvent>>)) {
             }
         }
     }
+
+    true
 }
 
 /// The element with keyboard focus in the app being worked on, else

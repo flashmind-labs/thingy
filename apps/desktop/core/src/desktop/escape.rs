@@ -1,22 +1,37 @@
-//! Escape twice within a second stops the assistant while it works. A
-//! passive AppKit monitor sees Escape go down in other apps without taking
-//! it from them; keys the assistant itself types are left out. Each owner
-//! has its own monitor.
+//! Escape twice within a second, or Option+Escape once, stops the assistant
+//! while it works. A passive AppKit monitor sees Escape go down in other
+//! apps without taking it from them; keys the assistant itself types are
+//! left out. Each owner has its own monitor.
 
 use std::time::{Duration, Instant};
 
 /// The longest time between the two presses.
 pub const WINDOW: Duration = Duration::from_secs(1);
 
-/// Counts Escape presses: the second within `WINDOW` of the first stops.
+/// The modifiers held with an Escape press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chord {
+    /// Escape alone, or with modifiers other than Option alone.
+    Plain,
+    /// Option and Escape, with nothing else held: stops at once.
+    Option,
+}
+
+/// Counts Escape presses: the second within `WINDOW` of the first stops,
+/// as does Option+Escape on its own.
 #[derive(Debug, Default)]
 pub struct Presses {
     last: Option<Instant>,
 }
 
 impl Presses {
-    /// Escape went down at `now`; whether that makes two.
-    pub fn press(&mut self, now: Instant) -> bool {
+    /// Escape went down at `now` with `chord`; whether that stops.
+    pub fn press(&mut self, now: Instant, chord: Chord) -> bool {
+        if chord == Chord::Option {
+            self.last = None;
+            return true;
+        }
+
         match self.last.take() {
             Some(last) if now.duration_since(last) <= WINDOW => true,
             _ => {
@@ -38,10 +53,10 @@ pub fn unwatch(_: &'static str) {}
 
 #[cfg(target_os = "macos")]
 mod monitor {
-    use super::Presses;
+    use super::{Chord, Presses};
     use block2::RcBlock;
     use objc2::{rc::Retained, runtime::AnyObject};
-    use objc2_app_kit::{NSEvent, NSEventMask};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
     use objc2_core_graphics::{CGEvent, CGEventField};
     use std::{cell::RefCell, collections::HashMap, ptr::NonNull, time::Instant};
 
@@ -52,10 +67,10 @@ mod monitor {
         static MONITORS: RefCell<HashMap<&'static str, Retained<AnyObject>>> = RefCell::new(HashMap::new());
     }
 
-    /// Calls `on_twice` when Escape goes down twice within a second in any
-    /// app, until `unwatch(owner)`. An owner already watching keeps its
-    /// monitor. Call on the main thread.
-    pub fn watch(owner: &'static str, on_twice: impl Fn() + 'static) {
+    /// Calls `on_stop` when Escape goes down twice within a second in any
+    /// app, or once with Option alone, until `unwatch(owner)`. An owner
+    /// already watching keeps its monitor. Call on the main thread.
+    pub fn watch(owner: &'static str, on_stop: impl Fn() + 'static) {
         if MONITORS.with(|m| m.borrow().contains_key(owner)) {
             return;
         }
@@ -78,8 +93,18 @@ mod monitor {
                 return;
             }
 
-            if presses.borrow_mut().press(Instant::now()) {
-                on_twice();
+            let flags = event.modifierFlags();
+            let others = NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Shift;
+            let chord =
+                match flags.contains(NSEventModifierFlags::Option) && !flags.intersects(others) {
+                    true => Chord::Option,
+                    false => Chord::Plain,
+                };
+
+            if presses.borrow_mut().press(Instant::now(), chord) {
+                on_stop();
             }
         });
         let monitor =

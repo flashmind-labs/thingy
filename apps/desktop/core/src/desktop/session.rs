@@ -128,17 +128,22 @@ impl Desktop {
         self.live.subscribe()
     }
 
-    /// Stop: every session running now ends at its next request.
+    /// Stop: the action running now stops at its next key, and every
+    /// session running now ends at its next request.
     pub fn stop(&self) {
+        hands::abort();
         self.stops.send_modify(|stops| *stops += 1);
         self.held.send_replace(None);
         self.overlay.stopped();
     }
 
-    /// The person took over the mouse or keyboard: the next action waits
-    /// until `go_on`. Nothing changes while something else holds it.
+    /// The person took over the mouse or keyboard: the action running now
+    /// stops at its next key, and the next one waits until `go_on`. Nothing
+    /// changes while something else holds it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn pause(&self) {
+        hands::abort();
+
         let paused = self.held.send_if_modified(|held| {
             if held.is_some() {
                 return false;
@@ -179,6 +184,12 @@ impl Desktop {
     /// Says whether it did, so the chat sends nothing more.
     pub fn go_on_if_said(&self, text: &str) -> bool {
         thingy_live::goes_on(text) && self.go_on()
+    }
+
+    /// Follows how many times Stop was pressed, by any way: the button,
+    /// Escape, or live mode stopping a turn.
+    pub fn stops_seen(&self) -> watch::Receiver<u64> {
+        self.stops.subscribe()
     }
 
     /// Follows why the next action waits for the person.

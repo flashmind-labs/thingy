@@ -12,6 +12,7 @@ use super::{
     reader::Reader,
     rows::{Progress, Row},
 };
+use crate::desktop::escape;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
@@ -31,6 +32,8 @@ pub(super) const MIC_CHUNKS: usize = 64;
 pub(super) const UNAVAILABLE: &str = "Voice is not available right now. Try again in a moment.";
 const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
+/// Live mode's owner of an Escape monitor, apart from the overlay's.
+const LIVE_ESCAPE: &str = "live";
 const QUIET: &str = "Live mode ended after 30 minutes quiet.";
 /// A hold whose microphone gave only silence: macOS hands that out when
 /// Thingy's microphone permission is missing or no longer matches the app.
@@ -148,6 +151,9 @@ pub(super) struct Session {
     /// Cancelling a run the user talked over or stopped, which the next
     /// message waits for.
     pub(super) stopping: Option<JoinHandle<()>>,
+    /// The Mac's count of stops that live mode made itself, cancelling a
+    /// turn: the stop follower leaves those alone.
+    pub(super) own_stop: u64,
     /// The reply's text so far, for "repeat that".
     pub(super) reply_text: String,
     /// An answer given while the reply was still read out, to follow once
@@ -308,6 +314,7 @@ impl Voice {
                 run: None,
                 run_done: true,
                 stopping: None,
+                own_stop: 0,
                 reply_text: String::new(),
                 resume: None,
                 reader: Reader::default(),
@@ -340,6 +347,7 @@ impl Voice {
         // A voice note only plays; live mode watches the screen for the Mac's turns.
         self.watch_screen(note.is_none());
         self.follow_pause(id);
+        self.follow_stops(id);
 
         if let Some((note, _, notice)) = note {
             if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
@@ -360,7 +368,15 @@ impl Voice {
 
     fn watch_escape(self: &Arc<Self>) {
         let me = self.clone();
+        let stopper = Arc::downgrade(self);
         let watched = self.shell.run_on_main(Box::new(move || {
+            // Escape twice or Option+Escape in any app stops the turn, as
+            // on the Mac's overlay.
+            escape::watch(LIVE_ESCAPE, move || {
+                if let Some(me) = stopper.upgrade() {
+                    me.stop_now();
+                }
+            });
             // Only in the bar: Escape in another app or window is not meant
             // for live mode.
             hotkey::watch_escape(move || {
@@ -380,7 +396,12 @@ impl Voice {
     }
 
     fn unwatch_escape(&self) {
-        if let Err(e) = self.shell.run_on_main(Box::new(hotkey::unwatch_escape)) {
+        let unwatch = || {
+            hotkey::unwatch_escape();
+            escape::unwatch(LIVE_ESCAPE);
+        };
+
+        if let Err(e) = self.shell.run_on_main(Box::new(unwatch)) {
             log::warn!("no longer watching Escape: {e}");
         }
     }
@@ -418,6 +439,36 @@ impl Voice {
 
                 if held.changed().await.is_err() {
                     return;
+                }
+            }
+        });
+
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.tasks.push(task.abort_handle());
+        }
+    }
+
+    /// Stops live session `id`'s turn each time the Mac is stopped by
+    /// another way than live mode's own: Stop on the overlay, or Escape.
+    fn follow_stops(self: &Arc<Self>, id: u64) {
+        let Some(desktop) = self.shell.desktop() else {
+            return;
+        };
+        let mut stops = desktop.stops_seen();
+        stops.borrow_and_update();
+        let me = self.clone();
+        let task = self.runtime.spawn(async move {
+            while stops.changed().await.is_ok() {
+                let seen = *stops.borrow_and_update();
+                let own = me
+                    .state()
+                    .live
+                    .as_ref()
+                    .filter(|s| s.id == id)
+                    .is_some_and(|s| s.own_stop >= seen);
+
+                if !own {
+                    me.input(id, Input::Stop);
                 }
             }
         });

@@ -56,6 +56,9 @@ const STOP_TURN: &[&str] = &[
     "cancel that",
     "stop it",
     "stop that",
+    "stop now",
+    "abort",
+    "freeze",
     "never mind",
     "nevermind",
     "cancela",
@@ -69,6 +72,27 @@ const STOP_TURN: &[&str] = &[
     "dejalo",
     "olvídalo",
     "olvidalo",
+];
+
+/// Stop phrases that stop a turn as soon as they are heard, with no pause
+/// first: none of them starts a sentence that means something else, as
+/// "para" ("so that") does in Spanish.
+const STOP_AT_ONCE: &[&str] = &[
+    "stop",
+    "stop it",
+    "stop that",
+    "stop now",
+    "stop stop",
+    "abort",
+    "freeze",
+    "cancel",
+    "cancel it",
+    "cancel that",
+    "detente",
+    "arrête",
+    "stopp",
+    "fermati",
+    "basta",
 ];
 
 /// The words that may end a phrase to send it. "sent" is left out: "the
@@ -115,6 +139,12 @@ pub fn phrase_command(phrase: &str) -> Option<Command> {
 /// Whether `phrase`, said whole while Thingy works on a turn, stops it.
 pub fn stops_turn(phrase: &str) -> bool {
     phrase_command(phrase) == Some(Command::Stop) || STOP_TURN.contains(&normalize(phrase).as_str())
+}
+
+/// Whether `heard`, all that was said over a turn so far, stops it at
+/// once, before the pause that closes a phrase.
+pub fn stops_at_once(heard: &str) -> bool {
+    STOP_AT_ONCE.contains(&normalize(heard).as_str())
 }
 
 /// Phrases that tell a task paused for the user to go on, in English,

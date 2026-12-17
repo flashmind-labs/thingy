@@ -199,11 +199,38 @@ impl Voice {
         self.show(id);
     }
 
+    /// A kill switch: Escape twice or Option+Escape. The Mac stops first,
+    /// here, then the turn stops and its run is cancelled on the server.
+    pub fn stop_now(self: &Arc<Self>) {
+        log::info!("a kill switch stops the turn");
+
+        match self.shell.desktop() {
+            // Its stop follower stops the turn.
+            Some(desktop) => desktop.stop(),
+            None => self.input_now(Input::Stop),
+        }
+    }
+
     /// The task on the Mac paused for the user goes on.
     fn go_on(&self) {
         if let Some(desktop) = self.shell.desktop() {
             desktop.go_on();
         }
+    }
+
+    /// Stops what the Mac does for live session `id`'s turn at once: the
+    /// action running ends at its next key, the next request is refused.
+    fn stop_mac(&self, id: u64) {
+        let Some(desktop) = self.shell.desktop() else {
+            return;
+        };
+
+        // Marked as live mode's own first, so its follower leaves it alone.
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.own_stop = *desktop.stops_seen().borrow() + 1;
+        }
+
+        desktop.stop();
     }
 
     /// Cancels run `run` on the server, or the run going on in `chat` when
@@ -338,6 +365,8 @@ impl Voice {
                             (s.chat, s.run.take())
                         });
                     if let Some((chat, run)) = cancel {
+                        // The Mac stops here first, before the server hears.
+                        self.stop_mac(id);
                         let stopping = self.cancel_run(chat, run);
                         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
                             s.stopping = Some(stopping);

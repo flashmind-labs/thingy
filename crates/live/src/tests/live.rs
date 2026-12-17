@@ -117,8 +117,8 @@ fn saying_stop_interrupts_speech_and_its_own_voice_does_not() {
         live.input(Input::Tick, at(t, 2000) + PHRASE_PAUSE)
             .is_empty()
     );
-    says(&mut live, "Stop.", at(t, 4000));
-    let out = live.input(Input::Tick, at(t, 4000) + PHRASE_PAUSE);
+    // "Stop" stops at once, with no pause first.
+    let out = live.input(Input::Words("Stop.".into()), at(t, 4000));
     assert!(out.contains(&Effect::StopSpeaking));
     assert_eq!(live.phase(), Phase::Listening);
     // What was heard while speaking is not part of the next message.
@@ -303,8 +303,7 @@ fn saying_stop_while_thinking_cancels_the_reply() {
             .is_empty()
     );
     assert_eq!(live.phase(), Phase::Thinking);
-    says(&mut live, "Stop.", at(t, 5000));
-    let out = live.input(Input::Tick, at(t, 5000) + PHRASE_PAUSE);
+    let out = live.input(Input::Words("Stop.".into()), at(t, 5000));
     assert_eq!(
         out,
         vec![
@@ -322,8 +321,7 @@ fn saying_stop_while_speaking_cancels_the_reply() {
     let t = Instant::now();
     let mut live = thinking(t);
     live.input(Input::ReplyReady, at(t, 3000));
-    says(&mut live, "Stop", at(t, 4000));
-    let out = live.input(Input::Tick, at(t, 4000) + PHRASE_PAUSE);
+    let out = live.input(Input::Words("Stop".into()), at(t, 4000));
     assert_eq!(
         out,
         vec![
@@ -760,8 +758,10 @@ fn stop_words_only_stop_the_turn() {
         for acted in [false, true] {
             let t = Instant::now();
             let mut live = if acted { acting(t) } else { working(t) };
-            says(&mut live, word, at(t, 2000));
-            let out = live.input(Input::Tick, closes(t, 2000));
+            let heard = live.input(Input::Words(word.into()), at(t, 2000));
+            let ticked = live.input(Input::Tick, closes(t, 2000));
+            // Some stop as soon as heard, the rest once the phrase closes.
+            let out = if heard.is_empty() { ticked } else { heard };
             assert_eq!(
                 out,
                 vec![
@@ -899,4 +899,71 @@ fn go_on_counts_only_while_paused() {
         Barge::Nothing
     );
     assert_eq!(barge(Closed::Kept, "stop", false, true, true), Barge::Stop);
+}
+
+#[test]
+fn stop_said_over_a_turn_stops_it_at_once() {
+    for word in ["stop", "Stop!", "cancel that", "abort", "freeze", "basta"] {
+        let t = Instant::now();
+        let mut live = acting(t);
+        let out = live.input(Input::Words(word.into()), at(t, 2000));
+        assert_eq!(
+            out,
+            vec![
+                Effect::CancelReply,
+                Effect::Transcribe,
+                Effect::Toast(Toast::Stopped)
+            ],
+            "{word}"
+        );
+        assert_eq!(live.phase(), Phase::Listening, "{word}");
+        // The pause that follows sends nothing.
+        assert_eq!(sends(&live.input(Input::Tick, at(t, 9000))), None, "{word}");
+    }
+}
+
+#[test]
+fn para_waits_for_the_pause_since_it_starts_sentences() {
+    let t = Instant::now();
+    let mut live = acting(t);
+    assert!(
+        live.input(Input::Words("para".into()), at(t, 2000))
+            .is_empty()
+    );
+    says(&mut live, " que lo abra", at(t, 2200));
+    live.input(Input::Tick, closes(t, 2200));
+    // Not a stop: words that go as the next message.
+    assert_eq!(live.text(), "para que lo abra");
+}
+
+#[test]
+fn stop_in_thingys_own_voice_does_not_stop_it_at_once() {
+    let t = Instant::now();
+    let mut live = thinking(t);
+    live.input(Input::ReplyReady, at(t, 1000));
+    live.input(Input::Saying("Say stop to end.".into()), at(t, 1000));
+    assert!(
+        live.input(Input::Words("stop".into()), at(t, 1500))
+            .is_empty()
+    );
+    assert_eq!(live.phase(), Phase::Speaking);
+}
+
+#[test]
+fn a_kill_switch_stops_a_turn_and_does_nothing_otherwise() {
+    let t = Instant::now();
+    let mut live = acting(t);
+    let out = live.input(Input::Stop, at(t, 2000));
+    assert_eq!(
+        out,
+        vec![
+            Effect::CancelReply,
+            Effect::Transcribe,
+            Effect::Toast(Toast::Stopped)
+        ]
+    );
+    assert_eq!(live.phase(), Phase::Listening);
+    // Listening, a second one changes nothing and does not leave.
+    assert!(live.input(Input::Stop, at(t, 2100)).is_empty());
+    assert!(!live.is_over());
 }

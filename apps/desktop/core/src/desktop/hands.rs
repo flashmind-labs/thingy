@@ -2,7 +2,10 @@
 //! screen, keyboard and mouse, or on another system a stand-in that says
 //! it cannot.
 
-use std::sync::{Mutex, PoisonError, atomic::AtomicBool};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 use thingy_proto::desktop::{Held, Permission, Permissions, Reply, Request, ScreenUpdate, Tree};
 
 /// A place on screen in global points, from the main display's top left corner.
@@ -43,6 +46,28 @@ pub fn new() -> Box<dyn Hands> {
 /// instant command does. Blocks.
 pub fn run_here(request: Request) -> Reply {
     new().handle(request).reply
+}
+
+/// How many times the action running was told to stop, by Stop, Escape or
+/// the user taking over. Long actions, such as typing, look between keys.
+static ABORTS: AtomicU64 = AtomicU64::new(0);
+
+/// Stops the action running now at its next key, before anything reaches
+/// the server.
+pub fn abort() {
+    ABORTS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The count of `abort` calls, to compare with `aborted_since`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn aborts() -> u64 {
+    ABORTS.load(Ordering::SeqCst)
+}
+
+/// Whether `abort` was called since `aborts` said `started`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn aborted_since(started: u64) -> bool {
+    aborts() != started
 }
 
 /// Where the pointer is on the main display, in points.
