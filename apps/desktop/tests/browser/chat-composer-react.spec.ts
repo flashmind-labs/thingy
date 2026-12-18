@@ -208,3 +208,23 @@ test("file drag overlay stays mounted until the pointer leaves", async ({ page }
   await page.evaluate(() => document.querySelector("#bar")?.dispatchEvent(new DragEvent("dragleave", { bubbles: true })));
   await expect(overlay).toHaveCount(0);
 });
+
+test("a thinking level fixed in the composer goes with that chat's messages", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
+  const picker = page.getByRole("button", { name: "Thinking: Auto" });
+  await expect(picker).toBeVisible();
+  await picker.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitemradio", { name: /High/ }).click();
+  await expect(page.getByRole("button", { name: "Thinking: High" })).toBeVisible();
+  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.thinking ?? null));
+  await page.locator("#ask").fill("Plan my week");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(sent).toEqual(["high"]);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
+  await expect(page.getByRole("button", { name: "Thinking: Auto" })).toBeVisible();
+  await page.locator("#ask").fill("Hello");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(sent).toEqual(["high", null]);
+});

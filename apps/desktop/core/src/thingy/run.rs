@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use thingy_proto::{
     ActiveRun, AnswerApproval, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
-    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, RunEvent,
-    Upload, WebSource, agent_of_step, client::Replies,
+    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
+    RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -225,11 +225,13 @@ pub struct Sent {
     pub spoken: bool,
     /// What the Mac showed when it was said, for live mode to act on.
     pub screen: Option<thingy_proto::desktop::Tree>,
+    /// The thinking level the user fixed for the chat; `None` leaves it to Auto.
+    pub thinking: Option<ReasoningLevel>,
 }
 
 impl Sent {
     /// Just words, as Retry sends a prompt again.
-    fn text(message: String) -> Self {
+    fn text(message: String, thinking: Option<ReasoningLevel>) -> Self {
         Self {
             message,
             images: Vec::new(),
@@ -237,6 +239,7 @@ impl Sent {
             voice: None,
             spoken: false,
             screen: None,
+            thinking,
         }
     }
 }
@@ -361,9 +364,10 @@ impl Thingy {
             request_id: Uuid::new_v4(),
             message: sent.message,
             images,
-            // The server picks the model and thinking.
+            // The server picks the model, and the thinking unless the user fixed it.
             model: None,
             thinking: None,
+            thinking_pick: sent.thinking,
             platform: Some(Platform::Macos {}),
             files,
             research: false,
@@ -430,8 +434,12 @@ impl Thingy {
             })
             .await?;
         let Some(timestamp) = retried_at(entries, &prompt) else {
-            self.post(chat_id(Some(&session)), Sent::text(prompt.text), sink)
-                .await?;
+            self.post(
+                chat_id(Some(&session)),
+                Sent::text(prompt.text, prompt.thinking),
+                sink,
+            )
+            .await?;
             return Ok(());
         };
         self.call(DeleteTurnsFrom {
@@ -439,8 +447,12 @@ impl Thingy {
             timestamp,
         })
         .await?;
-        self.post(chat_id(Some(&session)), Sent::text(prompt.text), sink)
-            .await?;
+        self.post(
+            chat_id(Some(&session)),
+            Sent::text(prompt.text, prompt.thinking),
+            sink,
+        )
+        .await?;
         Ok(())
     }
 
@@ -781,6 +793,8 @@ pub struct Retried {
     /// has it from the server; a prompt drawn as it was sent has none yet.
     pub at: Option<i64>,
     pub text: String,
+    /// The thinking level the user fixed for the chat; `None` leaves it to Auto.
+    pub thinking: Option<ReasoningLevel>,
 }
 
 /// The time of the user entry in `entries` that is `prompt`: the one at its

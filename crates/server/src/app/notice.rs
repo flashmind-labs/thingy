@@ -93,7 +93,7 @@ pub struct Message {
     pub answer: Option<Answer>,
     /// A one-off model for this run, instead of the user's picked one.
     pub model: Option<Model>,
-    /// A one-off thinking for this run, instead of the user's picked one.
+    /// A thinking level the user fixed for the chat, instead of Auto's pick.
     pub thinking: Option<ReasoningLevel>,
     /// The device the message came from. A computer has no phone to act on.
     pub origin: DeviceKind,

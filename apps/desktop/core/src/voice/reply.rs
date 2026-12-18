@@ -145,6 +145,7 @@ impl Voice {
                 voice: None,
                 spoken: true,
                 screen,
+                thinking: None,
             };
 
             // Talked over: the turn it stopped lets go of the chat first.

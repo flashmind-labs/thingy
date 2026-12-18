@@ -3,7 +3,7 @@
 use super::{
     super::{
         App, Message, agents,
-        auto::Prompt,
+        auto::{AutoChoice, Prompt},
         desktop::{self, MacSession},
         device::Parked,
         learning::{
@@ -114,16 +114,21 @@ impl App {
         let kind = self
             .turn_kind(user, chat, message.is_spoken(), resuming)
             .await;
-        let one_off =
-            message.model.is_some() || message.thinking.is_some() || kind == TurnKind::Voice;
+        let one_off = message.model.is_some() || kind == TurnKind::Voice;
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
-            match (one_off, resuming) {
-                (true, _) => None,
-                (false, true) => self.resumed_pick(user, chat).await,
-                (false, false) if background => None,
-                (false, false) => self.auto_pick(user, &prompt).await,
+            // A thinking level the user fixed for the chat stands in for Auto's: the model is
+            // the one Auto runs on either way, so Jev is not asked.
+            match (one_off, resuming, message.thinking) {
+                (true, _, _) => None,
+                (false, true, _) => self.resumed_pick(user, chat).await,
+                (false, false, _) if background => None,
+                (false, false, Some(thinking)) => Some(AutoChoice {
+                    model: self.model_for(kind),
+                    thinking,
+                }),
+                (false, false, None) => self.auto_pick(user, &prompt).await,
             }
         };
         let Some(auto) = cancel.run_until_cancelled(picking).await else {
@@ -150,8 +155,7 @@ impl App {
         });
         let (model, thinking) = match &auto {
             Some(auto) => (auto.model.clone(), auto.thinking),
-            // The server picks; `message.model` and `message.thinking` from older apps
-            // are ignored.
+            // The server picks; `message.model` from older apps is ignored.
             None => (self.model_for(kind), self.thinking_for(kind)),
         };
         // The owner's pick, named when the model fails.

@@ -11,12 +11,17 @@ use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
-    GetSessionSources, ListActiveRuns, PinSession, RenameSession, RouteCard, SentFiles, Session,
-    SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
+    GetSessionSources, ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard,
+    SentFiles, Session, SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent,
+    TurnSources,
 };
 use uuid::Uuid;
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are the keys the app invokes it with"
+)]
 pub async fn send_prompt(
     window: WebviewWindow,
     thingy: Service<'_>,
@@ -24,6 +29,7 @@ pub async fn send_prompt(
     message: String,
     images: Vec<DataImage>,
     files: Vec<FileUpload>,
+    thinking: Option<ReasoningLevel>,
     on_event: Channel<BarEvent>,
 ) -> Result<String> {
     let sent = Sent {
@@ -33,6 +39,7 @@ pub async fn send_prompt(
         voice: None,
         spoken: false,
         screen: None,
+        thinking,
     };
     let session_id = chat_id(session.as_deref());
     // Made current before the run, so its own notices stay quiet.
@@ -45,7 +52,8 @@ pub async fn send_prompt(
 
 /// Sends the chat's prompt again, the one at `at` (the server's time for
 /// it, once the chat has it) with words `text`, dropping it and the turns
-/// after it first: Retry. The server picks the model.
+/// after it first: Retry. The server picks the model, and the thinking
+/// unless the user fixed it for the chat.
 #[tauri::command]
 pub async fn rerun_prompt(
     window: WebviewWindow,
@@ -53,10 +61,11 @@ pub async fn rerun_prompt(
     session: String,
     at: Option<i64>,
     text: String,
+    thinking: Option<ReasoningLevel>,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Some(session.clone()));
-    let prompt = Retried { at, text };
+    let prompt = Retried { at, text, thinking };
     thingy.rerun(session, prompt, to_bar(on_event, None)).await
 }
 

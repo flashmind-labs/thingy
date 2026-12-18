@@ -79,7 +79,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         files: req.files,
         answer: None,
         model,
-        thinking: req.thinking,
+        thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
         draws: draws(&cx),

@@ -7,8 +7,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent,
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider,
+    ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent,
 };
 
 use serde_json::json;
@@ -794,4 +794,113 @@ async fn a_turn_a_restart_cut_off_is_picked_up_once() {
         .expect("run read")
         .expect("the run");
     assert_eq!(finished.status, "completed");
+}
+
+/// Answers at once, keeping how long each main turn was asked to think.
+#[derive(Default)]
+struct Thinks {
+    levels: Mutex<Vec<ReasoningLevel>>,
+}
+
+#[async_trait]
+impl LlmProvider for Thinks {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    async fn capabilities(&self, _model: &flashmind::types::Model) -> ModelCapabilities {
+        ModelCapabilities {
+            reasoning: true,
+            ..ModelCapabilities::default()
+        }
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+
+        if main {
+            let mut levels = self.levels.lock().expect("the levels are available");
+            levels.push(request.reasoning);
+        }
+
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::ContentDelta(if main { "Okay." } else { "{}" }.into()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+/// Runs `message` to its end on `app` and returns its events.
+async fn run_to_end(
+    app: &Arc<App>,
+    user: &Arc<crate::account::user::User>,
+    message: Message,
+) -> Vec<RunEvent> {
+    let crate::store::CreateRun::Created(run) = app.submit(user, message).await.expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run stops");
+    live.subscribe(0)
+        .backlog
+        .into_iter()
+        .map(|event| event.event)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_thinking_level_fixed_for_the_chat_is_the_turns() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Thinks::default());
+    let app = app_on(store, provider.clone()).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+
+    let fixed = run_to_end(
+        &app,
+        &user,
+        Message {
+            thinking: Some(ReasoningLevel::High),
+            ..message(chat)
+        },
+    )
+    .await;
+    let picked = fixed.iter().find_map(|event| match event {
+        RunEvent::AutoPicked { pick } => Some(pick.thinking),
+        _ => None,
+    });
+    assert_eq!(
+        picked,
+        Some(ReasoningLevel::High),
+        "the turn says what it thinks with"
+    );
+
+    let auto = run_to_end(&app, &user, message(chat)).await;
+    assert!(
+        !auto
+            .iter()
+            .any(|event| matches!(event, RunEvent::AutoPicked { .. })),
+        "without Auto's models, a turn left to Auto runs on the server's level"
+    );
+
+    let levels = provider
+        .levels
+        .lock()
+        .expect("the levels are available")
+        .clone();
+    assert_eq!(
+        levels,
+        vec![
+            ReasoningLevel::High,
+            app.thinking_for(crate::app::TurnKind::Chat)
+        ]
+    );
 }

@@ -23,6 +23,7 @@ import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
+import { thinkingToSend } from "./thinking.ts";
 
 /// What a run streams into the bar (`BarEvent`).
 export type BarEvent =
@@ -332,7 +333,9 @@ export async function send(message: string) {
   attached.pics = [];
   attached.files = [];
   // The chat has begun: the prompt asks for a follow-up.
+  const began = S.session === null;
   const id = S.session ??= newId();
+  const thinking = thinkingToSend(id, began);
   drawAttached();
   const ask = chatAsk.current;
   removeChatSuggestions(body()!);
@@ -349,7 +352,7 @@ export async function send(message: string) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

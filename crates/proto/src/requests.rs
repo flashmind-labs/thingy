@@ -52,6 +52,9 @@ requests! {
     /// that keeps tables (`desktop::Tree::table`), so live mode acts on it
     /// without reading it first. `progress` asks for the run's
     /// `RunEvent::Compacting` and `Compacted`, which older apps cannot read.
+    /// `thinking_pick` is a thinking level the user fixed for the chat: the
+    /// turn runs on Auto's model with it instead of Auto's thinking. `None`
+    /// leaves the thinking to Auto. `thinking` from older apps is ignored.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -73,6 +76,8 @@ requests! {
         screen: Option<desktop::Tree>,
         #[serde(default)]
         progress: bool,
+        #[serde(default)]
+        thinking_pick: Option<ReasoningLevel>,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
