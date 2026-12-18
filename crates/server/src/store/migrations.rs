@@ -1,6 +1,6 @@
 //! The schema: every migration in order, applied on start.
 
-use super::backfill;
+use super::{backfill, saved_cards};
 use anyhow::Result;
 use sqlx::PgPool;
 use sqlx_core::migrate::{Migration, MigrationType, Migrator};
@@ -505,5 +505,11 @@ pub(super) async fn migrate(pool: &PgPool) -> Result<()> {
     migrator(BEFORE_BACKFILL).run(pool).await?;
     backfill::run(pool).await?;
     migrator(i64::MAX).run(pool).await?;
+
+    // Old cards stay as they were when this fails, so the server still starts.
+    if let Err(error) = saved_cards::run(pool).await {
+        log::warn!("refreshing saved approval cards: {error:#}");
+    }
+
     Ok(())
 }

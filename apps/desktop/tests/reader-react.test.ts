@@ -57,3 +57,29 @@ test("an email row opens the reader, which reads it into a sandboxed frame", asy
   await act(() => root.unmount());
   host.remove();
 });
+
+test("a double click opens the email once and closing gives focus back to its row", async () => {
+  answers.read_email = read;
+  const host = document.createElement("div");
+  bar.append(host);
+  const root = createRoot(host);
+  await act(() => root.render(createElement(ApprovalFields, { fields })));
+  const open = host.querySelector<HTMLButtonElement>(".ditems li button.dopen");
+  assert.ok(open);
+  const reads = () => calls.filter(call => call.cmd === "read_email").length;
+  const before = reads();
+
+  open.focus();
+  await act(async () => {
+    open.click();
+    open.click();
+    open.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+  });
+  assert.equal(bar.querySelectorAll(".dreader").length, 1);
+  assert.equal(reads() - before, 1);
+
+  await act(async () => { closeReader(); });
+  assert.ok(document.activeElement === open, "focus is back on the row");
+  await act(() => root.unmount());
+  host.remove();
+});

@@ -2018,3 +2018,102 @@ fn a_card_rebuilt_from_the_chat_still_opens_its_emails() {
         ]
     );
 }
+
+/// A field as a card saved before items named their emails.
+fn saved(label: &str, value: &str, item: Option<u32>) -> ApprovalField {
+    ApprovalField {
+        label: label.into(),
+        value: value.into(),
+        item,
+        email: None,
+    }
+}
+
+#[test]
+fn a_card_saved_before_emails_opens_them_once_refreshed() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "move".into(),
+            name: "outlook_batch_move_messages".into(),
+            arguments: json!({"message_ids": ["m1", "m2"], "destination_id": "archive"}),
+        }],
+        None,
+    ));
+    let mut fields = vec![
+        saved("Destination id", "archive", None),
+        saved("Messages", "2", None),
+        saved("Subject", "Your receipt", Some(1)),
+        saved("From", "shop@example.com", Some(1)),
+        saved("Subject", "Weekly digest", Some(2)),
+    ];
+
+    assert!(refresh_saved(&mut fields, "move", &conversation));
+
+    let outlook = |id: &str| {
+        Some(EmailRef {
+            app: MailApp::Outlook,
+            id: id.to_owned(),
+            account: None,
+        })
+    };
+    let shown: Vec<(&str, Option<EmailRef>)> = fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.email.clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Destination", None),
+            ("Messages", None),
+            ("Subject", outlook("m1")),
+            ("From", outlook("m1")),
+            ("Subject", outlook("m2")),
+        ]
+    );
+    // Done once, so the next start leaves it alone.
+    assert!(!refresh_saved(&mut fields, "move", &conversation));
+}
+
+#[test]
+fn a_saved_card_of_several_moves_opens_each_calls_email() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            move_call("a", "m1", "archive"),
+            move_call("b", "m2", "archive"),
+        ],
+        None,
+    ));
+    let mut fields = vec![
+        saved("Subject", "Your receipt", Some(1)),
+        saved("Destination id", "archive", Some(1)),
+        saved("Subject", "Weekly digest", Some(2)),
+        saved("Destination id", "archive", Some(2)),
+    ];
+
+    assert!(refresh_saved(&mut fields, "a", &conversation));
+
+    let ids: Vec<(&str, Option<&str>)> = fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.email.as_ref().map(|e| e.id.as_str())))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            ("Subject", Some("m1")),
+            ("Destination", Some("m1")),
+            ("Subject", Some("m2")),
+            ("Destination", Some("m2")),
+        ]
+    );
+}
+
+#[test]
+fn a_saved_card_whose_call_is_gone_keeps_its_items_closed() {
+    let mut fields = vec![saved("Subject", "Your receipt", Some(1))];
+    assert!(!refresh_saved(&mut fields, "gone", &Conversation::new()));
+    assert_eq!(fields[0].email, None);
+}

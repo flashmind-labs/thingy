@@ -574,6 +574,97 @@ fn email_ref(lookup: &Lookup, call: &ToolCall, id: String) -> Option<EmailRef> {
     Some(EmailRef { app, id, account })
 }
 
+/// Brings a card saved by an older server up to date, keeping what it read: an ID argument's
+/// label reads as what it names, and each item gets the email it is, from the call `query_id`
+/// in `conversation` (each call of its group, for a card of several). Whether anything changed.
+pub(crate) fn refresh_saved(
+    fields: &mut [ApprovalField],
+    query_id: &str,
+    conversation: &Conversation,
+) -> bool {
+    let mut changed = false;
+
+    for field in fields.iter_mut() {
+        let label = saved_label(&field.label);
+
+        if label != field.label {
+            field.label = label;
+            changed = true;
+        }
+    }
+
+    if fields.iter().any(|field| field.email.is_some()) {
+        return changed;
+    }
+
+    let emails = saved_emails(query_id, conversation);
+    let mut items: Vec<u32> = fields.iter().filter_map(|field| field.item).collect();
+    items.dedup();
+
+    // Items that do not line up one to one with the emails are left as they are.
+    if emails.is_empty() || items.len() != emails.len() {
+        return changed;
+    }
+
+    for field in fields.iter_mut() {
+        let at = field
+            .item
+            .and_then(|item| items.iter().position(|&listed| listed == item));
+
+        if let Some(email) = at.and_then(|at| emails[at].clone()) {
+            field.email = Some(email);
+            changed = true;
+        }
+    }
+
+    changed
+}
+
+/// A label an older server made from an ID argument, as [`field_label`] makes it now.
+fn saved_label(label: &str) -> String {
+    match (label.strip_suffix(" ids"), label.strip_suffix(" id")) {
+        (Some(listed), _) => format!("{listed}s"),
+        (None, Some(named)) => named.to_owned(),
+        _ => label.to_owned(),
+    }
+}
+
+/// The email each item of the card for `query_id` is, in item order: each record of the call,
+/// or each call of its group when one answer covers several.
+fn saved_emails(query_id: &str, conversation: &Conversation) -> Vec<Option<EmailRef>> {
+    let open = super::open_calls(conversation);
+    let mut group = super::approval_group(&open, query_id);
+
+    if group.is_empty() {
+        group = find_call(query_id, conversation).into_iter().collect();
+    }
+
+    let emails_of = |call: &ToolCall| -> Vec<Option<EmailRef>> {
+        let tool = ToolSlug::new(&call.name);
+        let Some(lookup) = LOOKUPS
+            .iter()
+            .find(|lookup| lookup.tools.contains(&tool.as_ref()))
+        else {
+            return Vec::new();
+        };
+        read_args(lookup, &call.arguments)
+            .iter()
+            .map(|args| {
+                let id = read_id(lookup, args)?.to_owned();
+                email_ref(lookup, call, id)
+            })
+            .collect()
+    };
+
+    match group.as_slice() {
+        [call] => emails_of(call),
+        calls => calls
+            .iter()
+            .map(|call| emails_of(call).into_iter().next().flatten())
+            .collect(),
+    }
+}
+
 /// The ID a read is made by, such as a message ID rather than the calendar it is in.
 fn read_id<'a>(lookup: &Lookup, args: &'a Map<String, Value>) -> Option<&'a str> {
     lookup

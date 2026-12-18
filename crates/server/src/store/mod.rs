@@ -45,6 +45,7 @@ mod places;
 mod profile;
 mod routes;
 mod runs;
+mod saved_cards;
 mod sessions;
 mod skills;
 mod sources;
