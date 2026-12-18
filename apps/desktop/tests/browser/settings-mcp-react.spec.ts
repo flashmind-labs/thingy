@@ -80,3 +80,19 @@ test("a server's tools are grouped by its hints and set to Allow or Ask", async 
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "set_app_permissions")?.args ?? null)).toMatchObject({ slug: "notes", level: "ask", allowed: ["MCP_NOTES_WRITE"] });
   await expect(settings.getByRole("switch", { name: "Use Write" })).toHaveAttribute("aria-checked", "true");
 });
+
+test("the server header refreshes its tools and lists them again", async ({ page }) => {
+  const settings = await openServer(page);
+  await expect(settings.getByText("1 of 2 on")).toBeVisible();
+  const more = { tools: [...tools.tools, { name: "find", description: "Find notes", enabled: true, usable: true }] };
+  await page.evaluate(([listed, connected]) => { window.__navigation.respond("list_mcp_tools", listed); window.__navigation.respond("connect_mcp_server", connected); }, [more, { ...server, tools: ["search", "find"] }] as const);
+  await settings.getByRole("button", { name: "Refresh tools" }).click();
+  await expect(settings.getByText("2 of 3 on")).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "Use Write" })).toHaveAttribute("aria-checked", "false");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "connect_mcp_server").map(call => call.args))).toEqual([{ id: "notes" }]);
+
+  await page.evaluate(() => window.__navigation.rejectWith("connect_mcp_server", "Thingy could not connect to Notes. Check the URL."));
+  await settings.getByRole("button", { name: "Refresh tools" }).click();
+  await expect(settings.getByRole("alert")).toHaveText("Tools did not refresh: Thingy could not connect to Notes. Check the URL.");
+  await expect(settings.getByText("2 of 3 on")).toBeVisible();
+});

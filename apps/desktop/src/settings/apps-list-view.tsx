@@ -6,11 +6,13 @@ import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "r
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
-import { hostOf, type App, type AppAccount, type ConnectError, type McpServer } from "./apps.ts";
+import { hostOf, type App, type AppAccount, type ConnectError, type McpRefresh, type McpServer } from "./apps.ts";
 
 interface Props {
   apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null; connectError: ConnectError | null;
   servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; serverToken: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null>; token: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void; changeToken(value: string): void;
+  /// Servers whose tools are being read again, or failed to be, by id.
+  refresh: ReadonlyMap<string, McpRefresh>; refreshServer(id: string): void; refreshAll(): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
   connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
@@ -38,10 +40,16 @@ function AppRow({ app, p }: { app: App; p: Props }) {
 }
 function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   const openable = server.connected && p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
+  const refresh = p.refresh.get(server.id) ?? null, failed = refresh?.kind === "failed" ? refresh.message : null;
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
-    <ServerIcon server={server} /><span className="tt"><b>{server.name}</b><small>{hostOf(server.url)}</small></span>
-    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
+    <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{hostOf(server.url)}</small>}</span>
+    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton server={server} refresh={refresh} run={p.refreshServer} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
   </div>;
+}
+/// Reads a server's tools again; a spinner while it does.
+export function RefreshButton({ server, refresh, run }: { server: McpServer; refresh: McpRefresh | null; run(id: string): void }) {
+  const busy = refresh?.kind === "busy";
+  return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${server.name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(server.id); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
 function AddServer({ p }: { p: Props }) {
   const url = p.fields.url, busy = p.busy === "new";
@@ -53,13 +61,17 @@ function AddServer({ p }: { p: Props }) {
     <div className="dline">{busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Add server<kbd><Icon name="ret" /></kbd></button><button type="button" className="dbtn quiet" onClick={p.cancelAdd}>Cancel</button></>}</div>
   </form>;
 }
+function ServersHeader({ servers, p }: { servers: McpServer[]; p: Props }) {
+  const connected = servers.filter(server => server.connected), busy = connected.some(server => p.refresh.get(server.id)?.kind === "busy");
+  return <div className="dsec dsplit dservers"><span>Your MCP servers</span>{connected.length > 0 && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
+}
 export function AppsListView(p: Props) {
   const connected = (p.apps ?? []).filter(app => app.connected), more = (p.apps ?? []).filter(app => !app.connected);
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {!!connected.length && <><div className="dsec">Connected</div>{connected.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
     {!!more.length && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
     {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo"><Icon name="laptop" size={16} /></span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
-    {p.servers && <><div className="dsec">Your MCP servers</div>{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Tools a server marks as read only run without asking; the rest ask first.</div></>}
+    {p.servers && <><ServersHeader servers={p.servers} p={p} />{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Tools a server marks as read only run without asking; the rest ask first.</div></>}
   </div>;
 }
 

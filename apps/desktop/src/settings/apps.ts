@@ -48,6 +48,9 @@ export interface McpServer {
   icon_url: string | null;
 }
 
+/// A server's tools being read again, or why that failed, shown on its row and in its header.
+export type McpRefresh = { kind: "busy" } | { kind: "failed"; message: string };
+
 /// Every tool a server lists. Every usable tool is on until the user turns it off.
 export interface McpTools {
   tools: { name: string; description: string; enabled: boolean; usable: boolean }[];
@@ -108,6 +111,8 @@ interface AppsState {
   waiting: string | null;
   /// A server id, "new" or `account:<id>` while that is busy.
   busy: string | null;
+  /// Servers whose tools are being read again, or failed to be, by id.
+  refresh: Map<string, McpRefresh>;
   /// The server whose tools are open, its tools once listed, and whether
   /// Remove waits for a second click.
   server: McpServer | null;
@@ -126,7 +131,7 @@ interface AppsState {
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
-  servers: null, adding: false, serverName: "", nameTyped: false, serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null,
+  servers: null, adding: false, serverName: "", nameTyped: false, serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null, refresh: new Map(),
   server: null, tools: null, serverPerms: null, unadd: false,
   accounts: {}, removing: null, accountsError: "" };
 
@@ -265,6 +270,7 @@ export function drawApps() {
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
+    refresh: A.refresh, refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
     connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug)),
     openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug)),
@@ -327,6 +333,49 @@ async function serverAction(kind: "connect" | "remove", id: string) {
 
   A.busy = null;
   loadApps();
+}
+
+/// Reads server `id`'s tools again by connecting it again, which keeps its token or sign-in and
+/// the user's choices; a server whose sign-in no longer works opens it in the browser.
+export async function refreshServer(id: string) {
+  if (A.refresh.get(id)?.kind === "busy") return;
+  A.refresh.set(id, { kind: "busy" });
+  drawRefresh();
+  await readToolsAgain(id);
+  drawRefresh();
+  if (viewIs("apps")) await loadApps();
+}
+
+/// Reads every connected server's tools again, one at a time so one host is not asked at once.
+export async function refreshAllServers() {
+  const ids = (A.servers ?? []).filter(server => server.connected && A.refresh.get(server.id)?.kind !== "busy").map(server => server.id);
+  if (!ids.length) return;
+  for (const id of ids) A.refresh.set(id, { kind: "busy" });
+  drawRefresh();
+  for (const id of ids) { await readToolsAgain(id); drawRefresh(); }
+  if (viewIs("apps")) await loadApps();
+}
+
+async function readToolsAgain(id: string) {
+  try {
+    const server = await invoke<McpServer>("connect_mcp_server", { id });
+    A.refresh.delete(id);
+    if (!server.connected) { A.waiting = id; return; }
+    A.servers = A.servers?.map(item => item.id === id ? { ...server, icon_url: server.icon_url ?? item.icon_url } : item) ?? null;
+    if (A.server?.id === id) await reloadServerTools(id);
+  } catch (error) {
+    A.refresh.set(id, { kind: "failed", message: refreshFailure(error) });
+  }
+}
+
+/// What a server's row and header say when its tools could not be read again.
+export function refreshFailure(error: unknown): string {
+  return `Tools did not refresh: ${String(error)}`;
+}
+
+function drawRefresh() {
+  if (viewIs("apps")) drawApps();
+  if (viewIs("mcp")) drawMcpTools();
 }
 
 // An app the assistant connected through this Mac.
@@ -418,6 +467,16 @@ export async function renderMcpServer(server: McpServer | undefined) {
   }
   if (mcpRoot === owner && viewIs("mcp") && A.server === server) drawMcpTools();
 }
+/// Lists the open server's tools again after they were refreshed.
+async function reloadServerTools(id: string) {
+  const owner = mcpRoot, listed = A.servers?.find(server => server.id === id) ?? A.server;
+  try {
+    const [tools, perms] = await Promise.all([invoke<McpTools>("list_mcp_tools", { id }), invoke<AppTools>("app_tools", { slug: id }).catch(() => null)]);
+    if (mcpRoot === owner && viewIs("mcp") && A.server?.id === id) Object.assign(A, { server: listed, tools, serverPerms: perms, confirmTool: null, error: "" });
+  } catch (error) {
+    if (mcpRoot === owner && viewIs("mcp") && A.server?.id === id) A.error = String(error);
+  }
+}
 export function drawMcpTools() {
   const server = A.server, current = mcpRoot;
   if (!server || !current || !viewIs("mcp")) return;
@@ -436,6 +495,7 @@ export function drawMcpTools() {
     confirm: () => { const perms = A.serverPerms; if (perms && A.confirmTool) void saveServerTools(server, chooseTool(perms, A.confirmTool, "allow")); },
     cancel: () => { A.confirmTool = null; drawMcpTools(); } };
   current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
+    refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
     confirmRemove: () => { A.unadd = true; drawMcpTools(); },
     cancelRemove: () => { A.unadd = false; drawMcpTools(); },
     remove: () => void removeServer(server),

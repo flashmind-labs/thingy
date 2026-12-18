@@ -301,6 +301,54 @@ fn limited_text(text: &str) -> bool {
         || text.contains("service unavailable")
 }
 
+/// Whether a call failed because the server has no such tool, such as one it renamed or dropped.
+fn unknown_tool(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.contains("unknown tool")
+        || text.contains("no such tool")
+        || text.contains("method not found")
+        || text.contains("-32601")
+        || (text.contains("tool") && text.contains("not found"))
+}
+
+/// What to tell the model after reading a server's tools again, when the list changed: whether
+/// `tool` is gone, and the tools the agent has from now on. `None` when the names are the same.
+pub(crate) fn tools_changed(
+    server: &str,
+    label: &str,
+    tool: &str,
+    before: &[McpToolDef],
+    after: &[McpToolDef],
+    off: &[String],
+) -> Option<String> {
+    fn names(defs: &[McpToolDef]) -> HashSet<&str> {
+        defs.iter().map(|def| def.name.as_str()).collect()
+    }
+
+    if names(before) == names(after) {
+        return None;
+    }
+
+    let now: Vec<String> = enabled_names(server, after, off)
+        .iter()
+        .map(|name| tool_name(server, name))
+        .collect();
+    let now = if now.is_empty() {
+        "none".to_owned()
+    } else {
+        now.join(", ")
+    };
+    let gone = if after.iter().any(|def| def.name == tool) {
+        String::new()
+    } else {
+        format!("{label} no longer has the tool {tool}. ")
+    };
+    Some(format!(
+        "{gone}The tool list of {label} changed, and Thingy read it again. Its tools from the \
+         next message on: {now}."
+    ))
+}
+
 /// What the app lists for an added server.
 pub(crate) fn info(
     name: &str,
@@ -639,6 +687,7 @@ pub(crate) fn custom_tools(
                     custom.label
                 ),
                 schema: def.input_schema.clone(),
+                off: custom.tools_off.clone(),
             }));
         }
     }
@@ -662,6 +711,40 @@ struct CustomTool {
     name: String,
     description: String,
     schema: Value,
+    /// The server's tools the user turned off.
+    off: Vec<String>,
+}
+
+impl CustomTool {
+    /// Reads and saves the server's tools again after it said it has no such tool, and what to
+    /// tell the model when the list changed.
+    async fn reread_tools(&self) -> Option<String> {
+        let server = self.config.name.as_str();
+        let reread = self.registry.reconnect(server).await;
+        self.registry.drain_pending_ops();
+
+        let after = match reread {
+            Ok(after) => after,
+            Err(error) => {
+                log::warn!("mcp: unable to read the tools again; server={server} error={error:#}");
+                return None;
+            }
+        };
+
+        log::info!(
+            "mcp: read the tools again after an unknown tool; server={server} tool={} count={}",
+            self.tool,
+            after.len()
+        );
+        tools_changed(
+            server,
+            &self.label,
+            &self.tool,
+            &self.config.cached_tools,
+            &after,
+            &self.off,
+        )
+    }
 }
 
 #[async_trait]
@@ -710,12 +793,27 @@ impl Tool for CustomTool {
 
         match result {
             Ok(result) => {
-                let limited = result.is_error
-                    && result
+                let said: Vec<String> = if result.is_error {
+                    result
                         .content
                         .iter()
                         .filter_map(|content| content.as_text())
-                        .any(|text| limited_text(&text.to_ascii_lowercase()));
+                        .map(str::to_owned)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let limited = said
+                    .iter()
+                    .any(|text| limited_text(&text.to_ascii_lowercase()));
+
+                if said.iter().any(|text| unknown_tool(text))
+                    && let Some(changed) = self.reread_tools().await
+                {
+                    permit.finish(Outcome::Ok);
+                    return Ok(ToolResult::failure(ctx.tool_call_id, changed));
+                }
+
                 permit.finish(if limited {
                     Outcome::Limited
                 } else {
@@ -739,6 +837,12 @@ impl Tool for CustomTool {
                             self.label
                         ),
                     ));
+                }
+
+                if unknown_tool(&format!("{error:#}"))
+                    && let Some(changed) = self.reread_tools().await
+                {
+                    return Ok(ToolResult::failure(ctx.tool_call_id, changed));
                 }
 
                 if let Some(token) = &self.config.bearer_token

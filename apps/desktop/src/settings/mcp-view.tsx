@@ -1,18 +1,20 @@
 import { Spinner } from "../ui/kit.tsx";
-import { ServerIcon } from "./apps-list-view.tsx";
-import type { McpServer, McpTools } from "./apps.ts";
+import { RefreshButton, ServerIcon } from "./apps-list-view.tsx";
+import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
 
 interface Props {
   server: McpServer; tools: McpTools | null; perms: AppTools | null; error: string; confirming: boolean; busy: boolean; actions: ToolActions;
+  /// The server's tools being read again, or why that failed.
+  refresh: McpRefresh | null; refreshTools(): void;
   toggle(name: string): void; confirmRemove(): void; cancelRemove(): void; remove(): void;
 }
 type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
-  return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b><small className="dmono">{p.server.url}</small></span></div><div className="dlist dapps" id="tlist">
+  return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span>{count} of {tools.tools.length} on</span></div>
       {p.perms ? <Grouped tools={tools} perms={p.perms} p={p} /> : tools.tools.map(tool => <Row key={tool.name} tool={tool} p={p} />)}

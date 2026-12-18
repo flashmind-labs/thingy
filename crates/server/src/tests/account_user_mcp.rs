@@ -4,8 +4,9 @@ use crate::{
         mcp::{CALL_TIMEOUT, NoAnswer},
         permissions::ServerHint,
     },
+    protocol::PermissionLevel,
     protocol::{ApiError, MCP_APP_CALLBACK},
-    store::{CustomMcp, TestDb},
+    store::{AppPermissionRow, CustomMcp, TestDb},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolContext};
 use secrecy::SecretString;
@@ -541,4 +542,152 @@ async fn a_server_added_with_a_token_sends_it_on_every_call() {
     assert!(result.is_success(), "{result:?}");
     assert_eq!(result.output(), "hello");
     assert!(seen.load(Ordering::SeqCst) > before);
+}
+
+/// A streamable HTTP MCP server, open to all, that lists the tools `tools` holds now and answers
+/// a call to any other tool with `Unknown tool`, as servers built with the Python SDK do. Each
+/// test binds its own loopback `ip`, since the call limits are per host.
+async fn changing_server(ip: &str, tools: Arc<std::sync::Mutex<Vec<&'static str>>>) -> String {
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+
+    let answer = move |Json(body): Json<Value>| {
+        let tools = tools.clone();
+        async move {
+            let Some(id) = body.get("id").cloned() else {
+                return StatusCode::ACCEPTED.into_response();
+            };
+            let listed = tools.lock().unwrap().clone();
+            let result = match body["method"].as_str() {
+                Some("initialize") => json!({
+                    "protocolVersion": body["params"]["protocolVersion"],
+                    "capabilities": {"tools": {"listChanged": true}},
+                    "serverInfo": {"name": "stub", "version": "1"},
+                }),
+                Some("tools/list") => json!({"tools": listed
+                    .iter()
+                    .map(|name| json!({"name": name, "inputSchema": {"type": "object"}}))
+                    .collect::<Vec<_>>()}),
+                Some("tools/call") => {
+                    let name = body["params"]["name"].as_str().unwrap_or_default();
+                    if listed.contains(&name) {
+                        json!({"content": [{"type": "text", "text": "done"}]})
+                    } else {
+                        json!({
+                            "content": [{"type": "text", "text": format!("Unknown tool: {name}")}],
+                            "isError": true,
+                        })
+                    }
+                }
+                _ => json!({}),
+            };
+            Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+        }
+    };
+    let app = Router::new().route(
+        "/mcp",
+        post(answer).get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+    );
+    let listener = TcpListener::bind((ip, 0)).await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    url
+}
+
+#[tokio::test]
+async fn connecting_again_refreshes_the_tools_and_keeps_the_users_choices() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let tools = Arc::new(std::sync::Mutex::new(vec!["search", "write"]));
+    let url = changing_server("127.0.0.2", tools.clone()).await;
+
+    let added = user.add_custom_mcp("Stub", &url, None, None).await.unwrap();
+    let id = added.server.id;
+    assert_eq!(added.server.tools, ["search", "write"]);
+    user.set_mcp_tool(&id, "write", false).await.unwrap();
+    let rules = AppPermissionRow {
+        app: id.clone(),
+        level: PermissionLevel::Ask {},
+        allowed: vec!["MCP_STUB_SEARCH".to_owned()],
+    };
+    user.save_app_permissions(&rules).await.unwrap();
+
+    *tools.lock().unwrap() = vec!["search", "write", "find"];
+    let refreshed = user.reconnect_custom_mcp(&id, None).await.unwrap();
+
+    assert!(refreshed.auth_url.is_none(), "{refreshed:?}");
+    assert_eq!(refreshed.server.tools, ["search", "find"]);
+    let listed = user.list_mcp_tools(&id).await.unwrap();
+    let on: Vec<(&str, bool)> = listed
+        .tools
+        .iter()
+        .map(|tool| (tool.name.as_str(), tool.enabled))
+        .collect();
+    assert_eq!(on, [("search", true), ("write", false), ("find", true)]);
+    let saved = user.store.app_permissions(&user.key).await.unwrap();
+    assert!(
+        saved
+            .iter()
+            .any(|row| row.app == id && row.allowed == rules.allowed),
+        "the allow choices stay"
+    );
+}
+
+#[tokio::test]
+async fn a_call_to_a_tool_the_server_dropped_reads_its_tools_again() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let tools = Arc::new(std::sync::Mutex::new(vec!["search", "write"]));
+    let url = changing_server("127.0.0.3", tools.clone()).await;
+    let id = user
+        .add_custom_mcp("Stub", &url, None, None)
+        .await
+        .unwrap()
+        .server
+        .id;
+    let agent_tools = user.mcp_tools().await.tools;
+    let search = agent_tools
+        .iter()
+        .find(|tool| tool.name() == "MCP_STUB_SEARCH")
+        .unwrap();
+
+    *tools.lock().unwrap() = vec!["find", "write"];
+    let cancel = CancellationToken::new();
+    let result = search
+        .execute(ToolContext::new("call", json!({}), None, &cancel))
+        .await
+        .unwrap();
+
+    assert!(!result.is_success(), "{result:?}");
+    assert!(
+        result
+            .output()
+            .starts_with("Stub no longer has the tool search."),
+        "{}",
+        result.output()
+    );
+    assert!(
+        result.output().contains("MCP_STUB_FIND, MCP_STUB_WRITE"),
+        "{}",
+        result.output()
+    );
+    let listed: Vec<String> = user
+        .list_mcp_tools(&id)
+        .await
+        .unwrap()
+        .tools
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect();
+    assert_eq!(listed, ["find", "write"]);
+    let names: Vec<String> = user
+        .mcp_tools()
+        .await
+        .tools
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    assert!(names.contains(&"MCP_STUB_FIND".to_owned()), "{names:?}");
+    assert!(!names.contains(&"MCP_STUB_SEARCH".to_owned()), "{names:?}");
 }

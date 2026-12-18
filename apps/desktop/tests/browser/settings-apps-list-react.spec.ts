@@ -134,3 +134,46 @@ test("a server shows its site's icon, and a plug when the icon fails", async ({ 
   await settings.locator("[data-mopen=notes]").click();
   await expect(settings.locator(".dhead img.dalogo")).toHaveAttribute("src", icon);
 });
+
+test("a server row refreshes its tools in place and says when that fails", async ({ page }) => {
+  const off = { id: "wiki", name: "Wiki", url: "https://wiki.test/mcp", connected: false, sign_in: true, tools: [], icon_url: null };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server, off] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  const row = settings.locator("[data-mopen=notes]");
+  await expect(row.getByText("1 tool")).toBeVisible();
+  await expect(settings.locator("[data-mopen=wiki]")).toHaveCount(0);
+
+  const refreshed = { ...server, tools: ["search", "find"] };
+  await page.evaluate(value => { window.__navigation.respond("connect_mcp_server", value); window.__navigation.respond("list_mcp_servers", [value]); window.__navigation.hold("connect_mcp_server"); }, refreshed);
+  await row.getByRole("button", { name: "Refresh tools" }).click();
+  await expect(row.getByRole("button", { name: "Refresh tools" })).toBeDisabled();
+  await expect(settings.getByText("Your MCP servers")).toBeVisible();
+  await page.evaluate(() => window.__navigation.release("connect_mcp_server"));
+  await expect(row.getByText("2 tools")).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "connect_mcp_server").map(call => call.args))).toEqual([{ id: "notes" }]);
+  await expect(settings.getByText("1 of 2 on")).toHaveCount(0);
+
+  await page.evaluate(() => window.__navigation.rejectWith("connect_mcp_server", "Notes is busy. Try again in a moment."));
+  await row.getByRole("button", { name: "Refresh tools" }).click();
+  await expect(row.getByRole("alert")).toHaveText("Tools did not refresh: Notes is busy. Try again in a moment.");
+  await expect(row.getByRole("button", { name: "Refresh tools" })).toBeEnabled();
+});
+
+test("refresh all reads every connected server's tools, one after another", async ({ page }) => {
+  const wiki = { id: "wiki", name: "Wiki", url: "https://wiki.test/mcp", connected: true, sign_in: true, tools: ["read"], icon_url: null };
+  const off = { id: "docs", name: "Docs", url: "https://docs.test/mcp", connected: false, sign_in: true, tools: [], icon_url: null };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server, wiki, off], connect_mcp_server: server });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await page.evaluate(() => window.__navigation.hold("connect_mcp_server"));
+  await settings.getByRole("button", { name: "Refresh all" }).click();
+  await expect(settings.getByRole("button", { name: "Refresh all" })).toBeDisabled();
+  await expect(settings.locator("[data-mopen=wiki]").getByRole("button", { name: "Refresh tools" })).toBeDisabled();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "connect_mcp_server").length)).toBe(1);
+  await page.evaluate(() => window.__navigation.release("connect_mcp_server"));
+  await expect(settings.getByRole("button", { name: "Refresh all" })).toBeEnabled();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "connect_mcp_server").map(call => call.args))).toEqual([{ id: "notes" }, { id: "wiki" }]);
+});

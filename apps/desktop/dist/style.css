@@ -261,6 +261,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dhead .tt { flex: 1; min-width: 0; display: grid; line-height: 19px; border: 0; background: transparent; color: inherit; text-align: left; padding: 0 }
 .dhead .tt b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dhead .tt small { font-size: 12px; color: var(--muted) }
+.dhead .tt small.derr { color: var(--err) }
 .agproj { padding: 0; border: 0; background: none; color: var(--fg); font: inherit; cursor: pointer }
 .agproj:hover { text-decoration: underline }
 .dhead .aglocation { display: flex; align-items: baseline; gap: 4px; min-width: 0 }
@@ -602,6 +603,8 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtool .dtag, .dtool .dbtn { flex: none; white-space: nowrap }
 .daction.dtool span:first-child small.derr { color: var(--err) }
 .dsplit { display: flex; justify-content: space-between }
+.dsec.dservers { align-items: center }
+.dsec.dservers .dbtn { text-transform: none; letter-spacing: normal; font-weight: 400 }
 .dmono { font-family: var(--mono) }
 .dtag.ok { color: var(--accent) }
 .dtag.ask { color: var(--hot); align-self: auto; max-width: none; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elev); white-space: nowrap }
