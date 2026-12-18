@@ -34,8 +34,14 @@ const ROOM: usize = MAX_BLOB_BYTES - 32 * 1024;
 /// flashmind's conversion, a file the model cannot take does not fail the call: `Kept` keeps
 /// it and shows the model a smaller copy, or a line saying how to send it.
 pub(crate) fn tool_result(result: McpToolCallResult, tool_call_id: &str) -> ToolResult {
+    // A failed call says only its text; a file it carries never matters, whatever its size.
     if result.is_error {
-        return result.into_tool_result(tool_call_id);
+        let said: Vec<&str> = result
+            .content
+            .iter()
+            .filter_map(McpContent::as_text)
+            .collect();
+        return ToolResult::failure(tool_call_id, said.join("\n"));
     }
 
     let mut text = Vec::new();
