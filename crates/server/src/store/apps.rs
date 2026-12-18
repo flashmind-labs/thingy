@@ -31,17 +31,20 @@ pub struct CustomMcp {
     pub url: String,
     pub label: String,
     pub sign_in: bool,
-    /// The tools the user turned on, by server name; `None` until the user picks.
-    pub tools: Option<Vec<String>>,
+    /// The tools the user turned off, by server name; every other tool is on.
+    pub tools_off: Vec<String>,
     /// The bearer token the user gave, sent instead of signing in.
     pub token: Option<SecretString>,
+    /// The icon of the server's site, once found.
+    pub icon_url: Option<String>,
 }
 
 impl Store {
     /// The user's server-managed MCP servers.
     pub(crate) async fn mcp_servers(&self, user: &UserKey) -> Result<Vec<McpServerRow>> {
         let rows = sqlx::query(
-            "SELECT name, config, credentials, url, label, sign_in, tools, token FROM mcp_servers
+            "SELECT name, config, credentials, url, label, sign_in, tools_off, token, icon_url
+             FROM mcp_servers
              WHERE user_id=$1 ORDER BY created_at, name",
         )
         .bind(user.as_ref())
@@ -60,11 +63,12 @@ impl Store {
                         label: label.unwrap_or_else(|| url.clone()),
                         url,
                         sign_in: r.try_get(5).unwrap_or(false),
-                        tools: r.try_get(6).unwrap_or(None),
+                        tools_off: r.try_get(6).unwrap_or_default(),
                         token: r
                             .try_get::<Option<String>, _>(7)
                             .unwrap_or(None)
                             .map(SecretString::from),
+                        icon_url: r.try_get(8).unwrap_or(None),
                     }),
                 })
             })
@@ -79,10 +83,10 @@ impl Store {
         custom: &CustomMcp,
     ) -> Result<bool> {
         let added = sqlx::query(
-            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in, token)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in, token, icon_url)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (user_id, name) DO UPDATE SET url=excluded.url, label=excluded.label,
-                 sign_in=excluded.sign_in, token=excluded.token
+                 sign_in=excluded.sign_in, token=excluded.token, icon_url=excluded.icon_url
              WHERE mcp_servers.url IS NOT NULL",
         )
         .bind(user.as_ref())
@@ -91,6 +95,7 @@ impl Store {
         .bind(&custom.label)
         .bind(custom.sign_in)
         .bind(custom.token.as_ref().map(ExposeSecret::expose_secret))
+        .bind(&custom.icon_url)
         .execute(&self.pool)
         .await?;
         Ok(added.rows_affected() > 0)
@@ -108,19 +113,39 @@ impl Store {
         Ok(())
     }
 
-    /// Saves which tools of an added server the agent gets.
-    pub(crate) async fn set_mcp_tools(
+    /// Saves which tools of an added server the user turned off.
+    pub(crate) async fn set_mcp_tools_off(
         &self,
         user: &UserKey,
         name: &str,
-        tools: &[String],
+        tools_off: &[String],
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE mcp_servers SET tools = $3 WHERE user_id=$1 AND name=$2 AND url IS NOT NULL",
+            "UPDATE mcp_servers SET tools_off = $3 WHERE user_id=$1 AND name=$2 AND url IS NOT NULL",
         )
         .bind(user.as_ref())
         .bind(name)
-        .bind(tools)
+        .bind(tools_off)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Saves the icon found for an added server, if it still has the URL the icon is for.
+    pub(crate) async fn set_mcp_icon(
+        &self,
+        user: &UserKey,
+        name: &str,
+        url: &str,
+        icon_url: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE mcp_servers SET icon_url = $4 WHERE user_id=$1 AND name=$2 AND url = $3",
+        )
+        .bind(user.as_ref())
+        .bind(name)
+        .bind(url)
+        .bind(icon_url)
         .execute(&self.pool)
         .await?;
         Ok(())

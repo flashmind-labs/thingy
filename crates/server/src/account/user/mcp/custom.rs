@@ -6,8 +6,8 @@ use crate::{
     apps::{
         custom_mcp::{
             self, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_TOKEN, MAX_URL, Outcome, check_url, choose,
-            config_of, enabled_names, host_of, info, is_custom, recheck, register, server_name,
-            server_tools, token_refused, tool_list,
+            config_of, enabled_names, host_of, icon, info, is_custom, recheck, register,
+            server_name, server_tools, token_refused, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -28,7 +28,32 @@ impl User {
             .mcp_servers()
             .await
             .map_err(internal("list MCP servers"))?;
+        self.find_missing_icons(&rows);
         Ok(rows.iter().filter_map(server_info).collect())
+    }
+
+    /// Looks for the site icons of servers that have none yet, in the background, so a later
+    /// list shows them.
+    fn find_missing_icons(&self, rows: &[McpServerRow]) {
+        let missing = rows.iter().filter_map(|row| {
+            let custom = row.custom.as_ref()?;
+            (custom.icon_url.is_none() && icon::due(&custom.url))
+                .then(|| (row.name.clone(), custom.url.clone()))
+        });
+
+        for (name, url) in missing {
+            let store = self.store.clone();
+            let key = self.key.clone();
+            tokio::spawn(async move {
+                let Some(found) = icon::find(&url).await else {
+                    return;
+                };
+
+                if let Err(error) = store.set_mcp_icon(&key, &name, &url, &found).await {
+                    log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
+                }
+            });
+        }
     }
 
     /// Adds a server by URL and connects it, with `token` as its bearer token when given,
@@ -84,8 +109,9 @@ impl User {
             url: url.to_string(),
             label: label.to_owned(),
             sign_in: false,
-            tools: None,
+            tools_off: Vec::new(),
             token,
+            icon_url: None,
         };
         let added = self
             .store
@@ -96,11 +122,30 @@ impl User {
             return Err(ApiError::bad_request("That name is taken."));
         }
 
-        let connect = self.connect_custom(&name, custom, &redirect_uri).await;
+        let url = custom.url.clone();
+        icon::due(&url);
+        let (mut connect, found) = tokio::join!(
+            self.connect_custom(&name, custom, &redirect_uri),
+            icon::find(&url)
+        );
 
-        if connect.is_err() {
-            // Nothing was saved worth keeping: the user fixes the URL and adds again.
-            let _ = self.delete_mcp_server(&name).await;
+        match (&mut connect, found) {
+            (Err(_), _) => {
+                // Nothing was saved worth keeping: the user fixes the URL and adds again.
+                let _ = self.delete_mcp_server(&name).await;
+            }
+            (Ok(connect), Some(found)) => {
+                if let Err(error) = self
+                    .store
+                    .set_mcp_icon(&self.key, &name, &url, &found)
+                    .await
+                {
+                    log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
+                }
+
+                connect.server.icon_url = Some(found);
+            }
+            (Ok(_), None) => {}
         }
 
         connect
@@ -198,7 +243,7 @@ impl User {
         let row = self.custom_row(id).await?;
         let custom = row.custom.as_ref().ok_or(ApiError::NotFound {})?;
         let defs = config_of(&row, custom).cached_tools;
-        Ok(tool_list(id, &defs, custom.tools.as_deref()))
+        Ok(tool_list(id, &defs, &custom.tools_off))
     }
 
     /// Every usable tool of the added server `id`, with what the server says each does.
@@ -219,12 +264,12 @@ impl User {
             return Err(ApiError::NotFound {});
         }
 
-        let picks = choose(id, &defs, custom.tools.as_deref(), tool, on);
+        let off = choose(&custom.tools_off, tool, on);
         self.store
-            .set_mcp_tools(&self.key, id, &picks)
+            .set_mcp_tools_off(&self.key, id, &off)
             .await
             .map_err(internal("save MCP tools"))?;
-        Ok(tool_list(id, &defs, Some(&picks)))
+        Ok(tool_list(id, &defs, &off))
     }
 
     pub(super) async fn custom_row(&self, id: &str) -> Result<McpServerRow, ApiError> {
@@ -267,7 +312,7 @@ impl User {
             match connected {
                 Ok(tools) => {
                     permit.finish(Outcome::Ok);
-                    let tools = enabled_names(name, &tools, custom.tools.as_deref());
+                    let tools = enabled_names(name, &tools, &custom.tools_off);
                     return Ok(McpConnect {
                         server: info(name, &custom, true, tools),
                         auth_url: None,

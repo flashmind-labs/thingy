@@ -602,7 +602,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtool .dtag, .dtool .dbtn { flex: none; white-space: nowrap }
 .daction.dtool span:first-child small.derr { color: var(--err) }
 .dsplit { display: flex; justify-content: space-between }
-.dsplit .over { color: var(--err) }
 .dmono { font-family: var(--mono) }
 .dtag.ok { color: var(--accent) }
 .dtag.ask { color: var(--hot); align-self: auto; max-width: none; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elev); white-space: nowrap }

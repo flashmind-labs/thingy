@@ -20,6 +20,11 @@ function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name={app.slug === MAC ? "laptop" : "app"} size={16} /></span>;
 }
+/// The icon of a server's site, or a plug when it has none or it does not load.
+export function ServerIcon({ server }: { server: McpServer }) {
+  const [failed, setFailed] = useState<string | null>(null), url = server.icon_url ?? null;
+  return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name="plug" size={16} /></span>;
+}
 function Chevron() { return <span className="dmuted"><Icon name="chev" /></span>; }
 function Waiting({ cancel }: { cancel: () => void }) { return <><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={e => { e.stopPropagation(); cancel(); }}>Cancel</button></>; }
 function openOnKey(event: KeyboardEvent<HTMLElement>, action: () => void) { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); action(); } }
@@ -34,16 +39,16 @@ function AppRow({ app, p }: { app: App; p: Props }) {
 function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   const openable = server.connected && p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
-    <span className="dalogo"><Icon name="plug" size={16} /></span><span className="tt"><b>{server.name}</b><small>{hostOf(server.url)}</small></span>
+    <ServerIcon server={server} /><span className="tt"><b>{server.name}</b><small>{hostOf(server.url)}</small></span>
     {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
   </div>;
 }
 function AddServer({ p }: { p: Props }) {
-  const name = p.fields.name, busy = p.busy === "new";
-  useLayoutEffect(() => { name.current?.focus(); }, []);
+  const url = p.fields.url, busy = p.busy === "new";
+  useLayoutEffect(() => { url.current?.focus(); }, []);
   return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.add(); }}>
-    <label className="dfield"><span>Name</span><input ref={name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={p.serverName} onChange={e => p.changeName(e.currentTarget.value)} disabled={busy} /></label>
-    <label className={`dfield${p.addError ? " err" : ""}`}><span>{p.addError || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={p.serverUrl} onChange={e => p.changeUrl(e.currentTarget.value)} disabled={busy} /></label>
+    <label className={`dfield${p.addError ? " err" : ""}`}><span>{p.addError || "Server URL"}</span><input ref={url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={p.serverUrl} onChange={e => p.changeUrl(e.currentTarget.value)} disabled={busy} /></label>
+    <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={p.serverName} onChange={e => p.changeName(e.currentTarget.value)} disabled={busy} /></label>
     <label className="dfield"><span>Token <small className="dmuted">Only if the server gives you one</small></span><input ref={p.fields.token} id="mtoken" type="password" maxLength={8192} placeholder="Optional" autoComplete="off" spellCheck={false} defaultValue={p.serverToken} onChange={e => p.changeToken(e.currentTarget.value)} disabled={busy} /></label>
     <div className="dline">{busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Add server<kbd><Icon name="ret" /></kbd></button><button type="button" className="dbtn quiet" onClick={p.cancelAdd}>Cancel</button></>}</div>
   </form>;

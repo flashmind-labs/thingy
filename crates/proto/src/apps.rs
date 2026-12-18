@@ -22,13 +22,17 @@ ffi_structs! {
         pub sign_in: bool,
         /// The tools Thingy gets from it, as the server names them.
         pub tools: Vec<String>,
+        /// The icon of the server's site, when it has one.
+        #[serde(default)]
+        pub icon_url: Option<String>,
     }
 
     /// The tools of an added server, in the order it lists them.
     pub struct McpTools {
         pub tools: Vec<McpTool>,
-        /// How many tools of one server the agent works well with. Until the
-        /// user picks, the first `limit` usable tools are on.
+        /// How many tools the server lists. Every usable tool is on until the
+        /// user turns it off; there is no cap. Apps released before that
+        /// warned when turning on more than `limit`, which never happens now.
         pub limit: u32,
     }
 

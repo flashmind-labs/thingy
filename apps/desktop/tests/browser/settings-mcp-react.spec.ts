@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search", "write"] };
-const tools = { limit: 1, tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }, { name: "write", description: "Write notes", enabled: false, usable: true }] };
+const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search", "write"], icon_url: null };
+const tools = { tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }, { name: "write", description: "Write notes", enabled: false, usable: true }] };
 async function openServer(page: import("@playwright/test").Page) {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: tools });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
@@ -12,7 +12,7 @@ async function openServer(page: import("@playwright/test").Page) {
   await expect(settings.getByRole("switch", { name: "Use Search" })).toBeVisible();
   return settings;
 }
-test("MCP tools update in place, confirm limit and remove", async ({ page }) => {
+test("MCP tools update in place, turn on without a cap and remove", async ({ page }) => {
   const settings = await openServer(page);
   const search = settings.getByRole("switch", { name: "Use Search" });
   await search.focus();
@@ -24,9 +24,10 @@ test("MCP tools update in place, confirm limit and remove", async ({ page }) => 
   await page.evaluate(value => window.__navigation.respond("set_mcp_tool", value), tools);
   await search.click();
   await expect(search).toHaveAttribute("aria-checked", "true");
+  await expect(settings.getByText("1 of 2 on")).toBeVisible();
+  await expect(settings.getByText(/up to/)).toHaveCount(0);
   await settings.getByRole("switch", { name: "Use Write" }).click();
-  await expect(settings.getByText("More than 1 tools makes replies slower and tool picks worse")).toBeVisible();
-  await settings.getByRole("button", { name: "Turn on" }).click();
+  await expect(settings.getByRole("button", { name: "Turn on" })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_mcp_tool" && call.args.tool === "write" && call.args.enabled === true))).toBe(true);
   await settings.getByRole("button", { name: "Remove server" }).click();
   await expect(settings.getByText("Thingy stops using this server")).toBeVisible();
@@ -67,7 +68,7 @@ test("a Connect that fails says so on the app's row", async ({ page }) => {
 
 test("a server's tools are grouped by its hints and set to Allow or Ask", async ({ page }) => {
   const perms = { level: "ask", tools: [{ tool: "MCP_NOTES_SEARCH", name: "search", label: "Search", kind: "reads", allowed: true }, { tool: "MCP_NOTES_WRITE", name: "write", label: "Write", kind: "acts", allowed: false }] };
-  const both = { ...tools, limit: 25, tools: tools.tools.map(tool => ({ ...tool, enabled: true })) };
+  const both = { ...tools, tools: tools.tools.map(tool => ({ ...tool, enabled: true })) };
   await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: both, app_tools: perms });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });

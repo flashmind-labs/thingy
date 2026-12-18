@@ -7,7 +7,7 @@ import { onShownChange } from "../ui/active.ts";
 
 import { keyHidden } from "../settings/subscription.ts";
 
-import { A, addServer, cancelServerAdd, drawMcpTools, renderApps } from "../settings/apps.ts";
+import { A, addServer, cancelServerAdd, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
 import { barRecent, newChat, openInWindow, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
@@ -61,7 +61,6 @@ export function back() {
   if (S.view === "skills" && K.mode !== "list") return skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
   if (S.view === "rnew") return renderRoutines();
   if (S.view === "appperms") return renderApps();
-  if (S.view === "mcp" && A.asking) { A.asking = null; return drawMcpTools(); }
   if (S.view === "mcp") return renderApps();
   if (S.view === "apps" && A.adding) return cancelServerAdd();
   if (S.view === "apps") return renderSettings();
@@ -228,7 +227,8 @@ document.addEventListener("keydown", e => {
 
   if (S.view === "apps" && e.key === "Enter" && !e.isComposing && (t.id === "mname" || t.id === "murl" || t.id === "mtoken")) {
     e.preventDefault();
-    const url = $$<HTMLInputElement>("#murl");
+    const url = $$<HTMLInputElement>("#murl"), name = $$<HTMLInputElement>("#mname");
+    if (t.id === "murl" && !name.value.trim()) return name.focus();
     return t.id === "mname" && !url.value.trim() ? url.focus() : addServer();
   }
 });

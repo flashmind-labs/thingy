@@ -1,6 +1,7 @@
 //! Remote MCP servers the user adds by URL.
 //! Calls are rate limited per host and per user, and the URL may be any http or https address.
 
+pub(crate) mod icon;
 mod url;
 
 pub(crate) use url::{UrlError, check_url, host_of};
@@ -36,8 +37,6 @@ pub(crate) const PREFIX: &str = "mcp_";
 const MAX_SLUG: usize = 16;
 /// Longest name a model provider takes for a tool.
 const MAX_TOOL_NAME: usize = 64;
-/// How many of a server's tools are on until the user picks.
-pub(crate) const MAX_TOOLS: usize = 25;
 /// Longest tool description and schema kept.
 const MAX_DESCRIPTION: usize = 1000;
 const MAX_SCHEMA_BYTES: usize = 8 * 1024;
@@ -316,6 +315,7 @@ pub(crate) fn info(
         connected,
         sign_in: custom.sign_in,
         tools,
+        icon_url: custom.icon_url.clone(),
     }
 }
 
@@ -514,45 +514,30 @@ fn usable(server: &str, defs: &[McpToolDef]) -> Vec<bool> {
         .collect()
 }
 
-/// The usable tools the user turned on, or the first `MAX_TOOLS` until they pick.
-fn enabled(server: &str, defs: &[McpToolDef], chosen: Option<&[String]>) -> Vec<bool> {
-    let mut left = MAX_TOOLS;
+/// Every usable tool the user did not turn off. There is no cap on how many.
+fn enabled(server: &str, defs: &[McpToolDef], off: &[String]) -> Vec<bool> {
     usable(server, defs)
         .into_iter()
         .zip(defs)
-        .map(|(usable, def)| {
-            usable
-                && match chosen {
-                    Some(chosen) => chosen.contains(&def.name),
-                    None if left > 0 => {
-                        left -= 1;
-                        true
-                    }
-                    None => false,
-                }
-        })
+        .map(|(usable, def)| usable && !off.contains(&def.name))
         .collect()
 }
 
 /// The names of the tools the agent gets from a server.
-pub(crate) fn enabled_names(
-    server: &str,
-    defs: &[McpToolDef],
-    chosen: Option<&[String]>,
-) -> Vec<String> {
+pub(crate) fn enabled_names(server: &str, defs: &[McpToolDef], off: &[String]) -> Vec<String> {
     defs.iter()
-        .zip(enabled(server, defs, chosen))
+        .zip(enabled(server, defs, off))
         .filter(|(_, on)| *on)
         .map(|(def, _)| def.name.clone())
         .collect()
 }
 
 /// Every tool of a server, as the app lists them.
-pub(crate) fn tool_list(server: &str, defs: &[McpToolDef], chosen: Option<&[String]>) -> McpTools {
-    let tools = defs
+pub(crate) fn tool_list(server: &str, defs: &[McpToolDef], off: &[String]) -> McpTools {
+    let tools: Vec<McpTool> = defs
         .iter()
         .zip(usable(server, defs))
-        .zip(enabled(server, defs, chosen))
+        .zip(enabled(server, defs, off))
         .map(|((def, usable), enabled)| McpTool {
             name: def.name.clone(),
             description: description_of(def),
@@ -560,10 +545,9 @@ pub(crate) fn tool_list(server: &str, defs: &[McpToolDef], chosen: Option<&[Stri
             usable,
         })
         .collect();
-    McpTools {
-        tools,
-        limit: MAX_TOOLS as u32,
-    }
+    // Apps released with the cap warn past `limit`; the full count means they never do.
+    let limit = u32::try_from(tools.len()).unwrap_or(u32::MAX);
+    McpTools { tools, limit }
 }
 
 /// Every usable tool of a server, as Settings lists it with what the server says it does.
@@ -579,23 +563,15 @@ pub(crate) fn server_tools(server: &str, defs: &[McpToolDef]) -> Vec<ServerTool>
         .collect()
 }
 
-/// The user's picks after turning `tool` on or off; picks of unlisted tools are kept.
-pub(crate) fn choose(
-    server: &str,
-    defs: &[McpToolDef],
-    chosen: Option<&[String]>,
-    tool: &str,
-    on: bool,
-) -> Vec<String> {
-    let mut picks = match chosen {
-        Some(chosen) => chosen.to_vec(),
-        None => enabled_names(server, defs, None),
-    };
-    picks.retain(|name| name != tool);
-    if on {
-        picks.push(tool.to_owned());
+/// The tools turned off after turning `tool` on or off; other tools keep their state.
+pub(crate) fn choose(off: &[String], tool: &str, on: bool) -> Vec<String> {
+    let mut off: Vec<String> = off.iter().filter(|name| *name != tool).cloned().collect();
+
+    if !on {
+        off.push(tool.to_owned());
     }
-    picks
+
+    off
 }
 
 fn description_of(def: &McpToolDef) -> String {
@@ -639,7 +615,7 @@ pub(crate) fn custom_tools(
         let config = config_of(row, custom);
         let host = host_of(&custom.url);
         let defs = &config.cached_tools;
-        let on = enabled(&row.name, defs, custom.tools.as_deref());
+        let on = enabled(&row.name, defs, &custom.tools_off);
 
         for (def, _) in defs.iter().zip(on).filter(|(_, on)| *on) {
             let name = tool_name(&row.name, &def.name);

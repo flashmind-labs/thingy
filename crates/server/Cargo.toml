@@ -54,6 +54,7 @@ toml = "1"
 log = "0.4"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 html2text = "0.17"
+html5ever = "0.40"
 # An email part's charset, for the reader.
 encoding_rs = "0.8"
 mime = "0.3"

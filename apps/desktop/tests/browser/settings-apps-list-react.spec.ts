@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 const app = { slug: "mail", name: "Mail", description: "Messages", logo_url: null, connected: true, configured: true, kind: "composio" };
-const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search"] };
+const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search"], icon_url: null };
 test("live list refresh keeps MCP draft, focus and selection", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
@@ -41,13 +41,13 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
 });
 
 test("connected list rows open with the keyboard", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], list_mcp_tools: { limit: 5, tools: [] } });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], list_mcp_tools: { limit: 5, tools: [{ name: "search", description: "", enabled: true, usable: true }, { name: "write", description: "", enabled: false, usable: true }] } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-mopen=notes]").focus();
   await page.keyboard.press("Enter");
-  await expect(settings.getByText("0 of 5 on")).toBeVisible();
+  await expect(settings.getByText("1 of 2 on")).toBeVisible();
 });
 
 test("pending MCP add completes after Settings is reopened", async ({ page }) => {
@@ -84,4 +84,53 @@ test("an updated app logo retries after a previous image failed", async ({ page 
   await page.evaluate(value => { window.__navigation.respond("list_apps", [value]); window.__navigation.emit("mcp-signed-in", null); }, { ...app, logo_url: logo });
   await expect(row.locator("img.dalogo")).toHaveAttribute("src", logo);
   await expect.poll(() => row.locator("img.dalogo").evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0)).toBe(true);
+});
+
+test("the add form starts at the URL and names the server after its host", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  const name = settings.getByRole("textbox", { name: "Name" }), url = settings.getByRole("textbox", { name: "Server URL" });
+  await expect(url).toBeFocused();
+  expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname", "mtoken"]);
+
+  await url.fill("http://127.0.0.1:8080/mcp");
+  await expect(name).toHaveValue("");
+  await url.press("Enter");
+  await expect(name).toBeFocused();
+
+  await url.fill("https://mcp.example.com/mcp");
+  await expect(name).toHaveValue("Example");
+  await url.fill("https://notes.example.com/mcp");
+  await expect(name).toHaveValue("Notes");
+  await url.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "Notes", url: "https://notes.example.com/mcp", token: null }]);
+});
+
+test("a name the user typed stays when the URL changes", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  const name = settings.getByRole("textbox", { name: "Name" }), url = settings.getByRole("textbox", { name: "Server URL" });
+  await url.fill("https://notes.example.com/mcp");
+  await name.fill("Team notes");
+  await url.fill("https://todo.example.com/mcp");
+  await expect(name).toHaveValue("Team notes");
+});
+
+test("a server shows its site's icon, and a plug when the icon fails", async ({ page }) => {
+  const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E";
+  const servers = [{ ...server, icon_url: icon }, { ...server, id: "todo", name: "Todo", icon_url: "https://app.test/missing.svg" }];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: servers, list_mcp_tools: { limit: 0, tools: [] } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await expect(settings.locator("[data-mopen=notes] img.dalogo")).toHaveAttribute("src", icon);
+  await expect(settings.locator("[data-mopen=todo] span.dalogo svg")).toHaveCount(1);
+  await settings.locator("[data-mopen=notes]").click();
+  await expect(settings.locator(".dhead img.dalogo")).toHaveAttribute("src", icon);
 });

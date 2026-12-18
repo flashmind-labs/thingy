@@ -318,7 +318,7 @@ fn state_of(auth_url: &str) -> Option<String> {
 fn server_info(row: &McpServerRow) -> Option<McpServer> {
     let custom = row.custom.as_ref()?;
     let defs = config_of(row, custom).cached_tools;
-    let tools = enabled_names(&row.name, &defs, custom.tools.as_deref());
+    let tools = enabled_names(&row.name, &defs, &custom.tools_off);
     Some(info(&row.name, custom, ready(row), tools))
 }
 

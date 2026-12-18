@@ -6,6 +6,7 @@ import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
+import { nameAfterUrl } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -43,12 +44,13 @@ export interface McpServer {
   /// Whether it signs in with OAuth.
   sign_in: boolean;
   tools: string[];
+  /// The icon of the server's site; null when it has none or the server is too old to send it.
+  icon_url: string | null;
 }
 
-/// Every tool a server lists, and how many Thingy works well with.
+/// Every tool a server lists. Every usable tool is on until the user turns it off.
 export interface McpTools {
   tools: { name: string; description: string; enabled: boolean; usable: boolean }[];
-  limit: number;
 }
 
 export type Level = "ask" | "allow" | "read";
@@ -97,6 +99,8 @@ interface AppsState {
   servers: McpServer[] | null;
   adding: boolean;
   serverName: string;
+  /// Whether the user typed the name, which stops it following the URL.
+  nameTyped: boolean;
   serverUrl: string;
   /// The token typed into the add form; cleared once the form closes.
   serverToken: string;
@@ -104,14 +108,12 @@ interface AppsState {
   waiting: string | null;
   /// A server id, "new" or `account:<id>` while that is busy.
   busy: string | null;
-  /// The server whose tools are open, its tools once listed, the tool
-  /// waiting on the warning about going past the limit, and whether
+  /// The server whose tools are open, its tools once listed, and whether
   /// Remove waits for a second click.
   server: McpServer | null;
   tools: McpTools | null;
   /// What each of the open server's tools does, when the server says.
   serverPerms: AppTools | null;
-  asking: string | null;
   unadd: boolean;
   /// Fastmail's accounts by app slug, the agent's default first; missing when
   /// the server is too old to list them.
@@ -124,8 +126,8 @@ interface AppsState {
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
-  servers: null, adding: false, serverName: "", serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null,
-  server: null, tools: null, serverPerms: null, asking: null, unadd: false,
+  servers: null, adding: false, serverName: "", nameTyped: false, serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null,
+  server: null, tools: null, serverPerms: null, unadd: false,
   accounts: {}, removing: null, accountsError: "" };
 
 /// Stops waiting for a browser sign-in.
@@ -258,8 +260,8 @@ export function drawApps() {
   current.render(createElement(AppsListView, {
     apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
     waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, serverName: A.serverName, serverUrl: A.serverUrl, serverToken: A.serverToken,
-    fields: addFields, changeName: (value: string) => { A.serverName = value; }, changeUrl: (value: string) => { A.serverUrl = value; }, changeToken: (value: string) => { A.serverToken = value; },
-    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.serverUrl = ""; A.serverToken = ""; A.addError = ""; drawApps(); },
+    fields: addFields, changeName: (value: string) => { A.serverName = value; A.nameTyped = true; }, changeUrl, changeToken: (value: string) => { A.serverToken = value; },
+    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.nameTyped = false; A.serverUrl = ""; A.serverToken = ""; A.addError = ""; drawApps(); },
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
@@ -274,20 +276,28 @@ export function hostOf(url: string) {
   try { return new URL(url).host; } catch { return url; }
 }
 
+/// Takes the URL typed into the add form, and names the server after it until the user types a name.
+function changeUrl(value: string) {
+  A.serverUrl = value;
+  A.serverName = nameAfterUrl({ name: A.serverName, nameTyped: A.nameTyped }, value);
+  const field = addFields.name.current;
+  if (field && field.value !== A.serverName) field.value = A.serverName;
+}
+
 let addFormVersion = 0;
 export function cancelServerAdd() { addFormVersion++; A.adding = false; A.serverToken = ""; A.addError = ""; drawApps(); }
 export async function addServer() {
   if (A.busy) return;
   const version = addFormVersion;
   const name = A.serverName.trim(), url = A.serverUrl.trim(), token = A.serverToken.trim() || null;
-  if (!name || !url) return (name ? addFields.url : addFields.name).current?.focus();
+  if (!name || !url) return (url ? addFields.name : addFields.url).current?.focus();
   A.busy = "new";
   A.addError = "";
   drawApps();
 
   try {
     const server = await invoke<McpServer>("add_mcp_server", { name, url, token });
-    if (addFormVersion === version) { A.adding = false; A.serverName = ""; A.serverUrl = ""; A.serverToken = ""; }
+    if (addFormVersion === version) { A.adding = false; A.serverName = ""; A.nameTyped = false; A.serverUrl = ""; A.serverToken = ""; }
     if (!server.connected) A.waiting = server.id;
   } catch (e) {
     if (addFormVersion === version) A.addError = String(e);
@@ -395,7 +405,7 @@ export async function renderMcpServer(server: McpServer | undefined) {
   disposePerms();
   disposeApps();
   showView("mcp", server.id);
-  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, asking: null, unadd: false, error: "" });
+  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, error: "" });
   mcpBusy = false;
   mcpRoot = mountView("mcp");
   const owner = mcpRoot;
@@ -414,8 +424,7 @@ export function drawMcpTools() {
   const toggle = (name: string) => {
     const tools = A.tools, tool = tools?.tools.find(item => item.name === name);
     if (!tools || !tool || mcpBusy) return;
-    if (!tool.enabled && tools.tools.filter(item => item.enabled).length >= tools.limit) { A.asking = name; drawMcpTools(); }
-    else void setTool(name, !tool.enabled);
+    void setTool(name, !tool.enabled);
   };
   const pick = (name: string, state: "allow" | "ask") => {
     const perms = A.serverPerms, tool = perms?.tools.find(item => item.tool === name);
@@ -426,9 +435,7 @@ export function drawMcpTools() {
   const actions = { confirming: A.confirmTool, saving: mcpBusy, choose: pick,
     confirm: () => { const perms = A.serverPerms; if (perms && A.confirmTool) void saveServerTools(server, chooseTool(perms, A.confirmTool, "allow")); },
     cancel: () => { A.confirmTool = null; drawMcpTools(); } };
-  current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, asking: A.asking, confirming: A.unadd, busy: mcpBusy, toggle,
-    confirmTool: () => { if (A.asking) void setTool(A.asking, true); },
-    cancelTool: () => { A.asking = null; drawMcpTools(); },
+  current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     confirmRemove: () => { A.unadd = true; drawMcpTools(); },
     cancelRemove: () => { A.unadd = false; drawMcpTools(); },
     remove: () => void removeServer(server),
@@ -438,7 +445,7 @@ async function setTool(name: string, enabled: boolean) {
   const server = A.server;
   if (!server || mcpBusy) return;
   const owner = mcpRoot;
-  mcpBusy = true; A.asking = null; drawMcpTools();
+  mcpBusy = true; drawMcpTools();
   try {
     const tools = await invoke<McpTools>("set_mcp_tool", { id: server.id, tool: name, enabled });
     if (mcpRoot === owner && viewIs("mcp") && A.server === server) { A.tools = tools; A.error = ""; }

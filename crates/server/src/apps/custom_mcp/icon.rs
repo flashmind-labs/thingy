@@ -1,0 +1,176 @@
+//! The icon of an added server's site: a `<link rel="icon">` on its home page, else
+//! `/favicon.ico`. Any failure just means no icon.
+
+use html5ever::{
+    tendril::StrTendril,
+    tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer},
+};
+use reqwest::{Client, Response, redirect::Policy};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use url::Url;
+
+/// How long each request for the page or the icon may take.
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// Most of the home page read, where the `<head>` with its links is.
+const MAX_PAGE_BYTES: usize = 512 * 1024;
+const MAX_REDIRECTS: usize = 3;
+/// How long after a search that found nothing a site is searched again.
+const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// When each server URL was last searched, so listing servers does not search every time.
+static SEARCHED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+/// Whether `server_url` was not searched lately, and marks it searched.
+pub(crate) fn due(server_url: &str) -> bool {
+    let Ok(mut searched) = SEARCHED.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    searched.retain(|_, at| now.duration_since(*at) < RETRY_AFTER);
+
+    if searched.contains_key(server_url) {
+        return false;
+    }
+
+    searched.insert(server_url.to_owned(), now);
+    true
+}
+
+/// The icon of the site `server_url` is on, as an http or https URL.
+pub(crate) async fn find(server_url: &str) -> Option<String> {
+    let origin = Url::parse(server_url).ok()?.join("/").ok()?;
+
+    if !web(&origin) {
+        return None;
+    }
+
+    let client = Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(Policy::limited(MAX_REDIRECTS))
+        .build()
+        .ok()?;
+
+    if let Some(icon) = from_page(&client, origin.clone()).await {
+        return Some(icon.into());
+    }
+
+    let favicon = origin.join("/favicon.ico").ok()?;
+    let found = client
+        .get(favicon.clone())
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success());
+    found.then(|| favicon.into())
+}
+
+/// The icon the home page at `origin` links, resolved against where the page ended up.
+async fn from_page(client: &Client, origin: Url) -> Option<Url> {
+    let response = client.get(origin).send().await.ok()?;
+
+    if !response.status().is_success() {
+        return None;
+    }
+
+    let base = response.url().clone();
+    let page = read_capped(response, MAX_PAGE_BYTES).await;
+    icon_in(&page, &base)
+}
+
+async fn read_capped(mut response: Response, max: usize) -> String {
+    let mut body = Vec::new();
+
+    while body.len() < max {
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+
+    body.truncate(max);
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// The icon `page` links, resolved against `base`: the first `icon` or `shortcut icon`, else
+/// the first `apple-touch-icon`. Only http and https icons count.
+pub(crate) fn icon_in(page: &str, base: &Url) -> Option<Url> {
+    let links = Links::default();
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from_slice(page));
+    let tokenizer = Tokenizer::new(links, Default::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    let links = tokenizer.sink.found.into_inner();
+
+    let resolve = |href: &String| base.join(href.trim()).ok().filter(web);
+    let first = |kind: IconKind| {
+        links
+            .iter()
+            .filter(|(found, _)| *found == kind)
+            .find_map(|(_, href)| resolve(href))
+    };
+    first(IconKind::Icon).or_else(|| first(IconKind::Touch))
+}
+
+fn web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IconKind {
+    /// `icon` or `shortcut icon`.
+    Icon,
+    /// `apple-touch-icon`.
+    Touch,
+}
+
+/// The icon links of a page, in order, with their `href`.
+#[derive(Default)]
+struct Links {
+    found: RefCell<Vec<(IconKind, String)>>,
+}
+
+impl TokenSink for Links {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        let Token::TagToken(tag) = token else {
+            return TokenSinkResult::Continue;
+        };
+
+        if tag.kind != TagKind::StartTag || &*tag.name != "link" {
+            return TokenSinkResult::Continue;
+        }
+
+        let attr = |name: &str| {
+            tag.attrs
+                .iter()
+                .find(|attr| &*attr.name.local == name)
+                .map(|attr| attr.value.to_string())
+        };
+        let (Some(rel), Some(href)) = (attr("rel"), attr("href")) else {
+            return TokenSinkResult::Continue;
+        };
+        let rel = rel.to_ascii_lowercase();
+        let kind = if rel.split_ascii_whitespace().any(|word| word == "icon") {
+            Some(IconKind::Icon)
+        } else if rel
+            .split_ascii_whitespace()
+            .any(|word| word == "apple-touch-icon")
+        {
+            Some(IconKind::Touch)
+        } else {
+            None
+        };
+
+        if let Some(kind) = kind {
+            self.found.borrow_mut().push((kind, href));
+        }
+
+        TokenSinkResult::Continue
+    }
+}

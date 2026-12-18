@@ -73,15 +73,16 @@ async fn fastmail_accounts_are_listed_picked_and_removed() {
 }
 
 #[tokio::test]
-async fn added_server_tools_are_picked_one_by_one() {
+async fn every_tool_of_an_added_server_is_on_until_turned_off() {
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let custom = CustomMcp {
         url: "https://notes.example.com/mcp".to_owned(),
         label: "Notes".to_owned(),
         sign_in: false,
-        tools: None,
+        tools_off: Vec::new(),
         token: None,
+        icon_url: Some("https://notes.example.com/icon.svg".to_owned()),
     };
     assert!(
         user.store
@@ -89,7 +90,7 @@ async fn added_server_tools_are_picked_one_by_one() {
             .await
             .unwrap()
     );
-    let cached: Vec<Value> = (0..30)
+    let cached: Vec<Value> = (0..40)
         .map(|i| json!({"name": format!("tool_{i}"), "input_schema": {"type": "object"}}))
         .collect();
     user.save_mcp_config(
@@ -100,26 +101,88 @@ async fn added_server_tools_are_picked_one_by_one() {
     .unwrap();
 
     let list = user.list_mcp_tools("mcp_notes").await.unwrap();
-    assert_eq!(list.tools.len(), 30);
-    assert_eq!(list.tools.iter().filter(|tool| tool.enabled).count(), 25);
-    assert_eq!(user.mcp_tools().await.tools.len(), 25);
+    assert_eq!(list.tools.len(), 40);
+    assert!(list.tools.iter().all(|tool| tool.enabled));
+    assert_eq!(list.limit, 40);
+    assert_eq!(user.mcp_tools().await.tools.len(), 40);
 
     let list = user
-        .set_mcp_tool("mcp_notes", "tool_29", true)
+        .set_mcp_tool("mcp_notes", "tool_0", false)
         .await
         .unwrap();
-    assert!(list.tools[29].enabled);
-    assert_eq!(user.mcp_tools().await.tools.len(), 26);
-    user.set_mcp_tool("mcp_notes", "tool_0", false)
+    assert!(!list.tools[0].enabled);
+    assert_eq!(user.mcp_tools().await.tools.len(), 39);
+    user.set_mcp_tool("mcp_notes", "tool_39", false)
         .await
         .unwrap();
+    let list = user
+        .set_mcp_tool("mcp_notes", "tool_0", true)
+        .await
+        .unwrap();
+    assert!(list.tools[0].enabled);
+    assert!(!list.tools[39].enabled);
+
     let servers = user.list_custom_mcp().await.unwrap();
-    assert_eq!(servers[0].tools.len(), 25);
-    assert!(!servers[0].tools.contains(&"tool_0".to_owned()));
+    assert_eq!(servers[0].tools.len(), 39);
+    assert!(!servers[0].tools.contains(&"tool_39".to_owned()));
+    assert_eq!(
+        servers[0].icon_url.as_deref(),
+        Some("https://notes.example.com/icon.svg")
+    );
     assert!(matches!(
         user.set_mcp_tool("mcp_notes", "nope", true).await,
         Err(ApiError::NotFound {})
     ));
+}
+
+#[tokio::test]
+async fn an_icon_is_saved_only_for_the_url_it_was_found_for() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let custom = CustomMcp {
+        url: "https://notes.example.com/mcp".to_owned(),
+        label: "Notes".to_owned(),
+        sign_in: false,
+        tools_off: Vec::new(),
+        token: None,
+        icon_url: None,
+    };
+    user.store
+        .add_custom_mcp(&user.key, "mcp_notes", &custom)
+        .await
+        .unwrap();
+
+    let icon_of = async || {
+        user.store.mcp_servers(&user.key).await.unwrap()[0]
+            .custom
+            .as_ref()
+            .unwrap()
+            .icon_url
+            .clone()
+    };
+    user.store
+        .set_mcp_icon(
+            &user.key,
+            "mcp_notes",
+            "https://old.example.com/mcp",
+            "https://old.example.com/favicon.ico",
+        )
+        .await
+        .unwrap();
+    assert_eq!(icon_of().await, None);
+    user.store
+        .set_mcp_icon(
+            &user.key,
+            "mcp_notes",
+            &custom.url,
+            "https://notes.example.com/app.svg",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        icon_of().await.as_deref(),
+        Some("https://notes.example.com/app.svg")
+    );
 }
 
 #[tokio::test]
@@ -130,8 +193,9 @@ async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
         url: "https://notes.example.com/mcp".to_owned(),
         label: "Notes".to_owned(),
         sign_in: false,
-        tools: None,
+        tools_off: Vec::new(),
         token: None,
+        icon_url: None,
     };
     assert!(
         user.store
