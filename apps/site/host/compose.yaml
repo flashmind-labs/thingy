@@ -47,3 +47,9 @@ services:
 volumes:
   postgres:
   data:
+
+networks:
+  default:
+    # IPv6 too, so a server can reach MCP servers that listen only on IPv6,
+    # such as ones on a mesh network.
+    enable_ipv6: true
