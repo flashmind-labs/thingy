@@ -36,3 +36,19 @@ test("long memory lists load later rows without replacing earlier rows", async (
   await expect(page.locator("#mcount")).toHaveText("1 of 200");
   await expect(list.getByText("Memory 199", { exact: true })).toBeVisible();
 });
+
+test("memories sort newest first under day headers, arrows follow that order, and the choice is kept", async ({ page }) => {
+  const memory = (id: string, at: string | null, updated: string) => ({ id, content: id, category: "General", source: "user", updated, valid_from: null, valid_until: null, quote: null, at, kind: null });
+  const memories = [memory("Older", "2026-01-02T09:00:00Z", "2026-01-02"), memory("Undated fallback", null, "2026-01-05"), memory("Newest", "2026-01-08T15:00:00Z", "2026-01-08")];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_memories: memories, list_memory_scopes: [], list_memory_reads: [] });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  const list = page.getByRole("listbox", { name: "Memories" });
+  await expect(list.locator('[data-i="0"]')).toContainText("Older");
+  await page.getByLabel("Sort memories").selectOption("newest");
+  await expect(list.locator('[data-i="0"]')).toContainText("Newest");
+  await expect(list.locator('[data-i="1"]')).toContainText("Undated fallback");
+  await expect(list.locator(".dsec").first()).toHaveText("8 Jan");
+  await page.keyboard.press("ArrowDown");
+  await expect(list.locator('[data-i="1"]')).toHaveAttribute("aria-selected", "true");
+  expect(await page.evaluate(() => localStorage.getItem("thingy.memorySort"))).toBe("newest");
+});

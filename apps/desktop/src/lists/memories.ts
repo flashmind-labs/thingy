@@ -6,14 +6,14 @@ import { $, $$, S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
 import { clock, dateValue } from "./routines.ts";
 import { cap } from "../chat/tools.ts";
-import { dayDiff, esc } from "../ui/format.ts";
+import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
+import { MEMORY_SORT_KEY, MONTHS, dayMonth, parseMemorySort, readDay, sortMemories, type MemorySort } from "./memory-sort-state.ts";
 export { memoryKind, type MemoryKind };
-
-export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export { MONTHS, dayMonth, readDay } from "./memory-sort-state.ts";
 
 // ---------- Lists ----------
 
@@ -57,9 +57,6 @@ export async function loadList<T>(s: ListState<T>, cmd: string) {
     s.error = String(e);
   }
 }
-
-/// "28 Oct".
-export const dayMonth = (at: Date) => `${at.getDate()} ${MONTHS[at.getMonth()]}`;
 
 // ---------- Memories ----------
 
@@ -120,8 +117,18 @@ interface MemState extends ListState<Memory> {
   history: MemoryHistory;
   /// all | you | forgotten | scope:<key> | read:<id>
   filter: string;
+  /// Kept between launches.
+  sort: MemorySort;
 }
-export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], history: NO_HISTORY, filter: "all" };
+export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], history: NO_HISTORY, filter: "all", sort: storedSort() };
+
+function storedSort(): MemorySort {
+  try { return parseMemorySort(localStorage.getItem(MEMORY_SORT_KEY)); } catch { return "topic"; }
+}
+
+function keepSort(sort: MemorySort) {
+  try { localStorage.setItem(MEMORY_SORT_KEY, sort); } catch { /* Storage can be unavailable. */ }
+}
 /// The chip that lists forgotten memories rather than memories.
 export const FORGOTTEN = "forgotten";
 export const SCOPE_ICON: Record<string, string> = {
@@ -140,11 +147,6 @@ export function scopeSubject(sc: MemoryScope) {
 }
 export const scopeKey = (sc: MemoryScope) => `scope:${sc.kind}:${sc.kind === "machine" ? sc.id : sc.kind === "project" ? sc.name : sc.app}`;
 export const scopeTag = (sc: MemoryScope) => `<span class="dscope">${SCOPE_ICON[sc.kind] ?? ""}${esc(scopeLabel(sc))}</span>`;
-/// "today", "yesterday" or "28 Oct", for a read's chip.
-export function readDay(at: Date) {
-  const ago = dayDiff(at, new Date());
-  return ago === 0 ? "today" : ago === 1 ? "yesterday" : dayMonth(at);
-}
 /// The chips over the list: everything, the user, each subject by name, then
 /// the latest reads that added or confirmed memories.
 export function memFilters(): MemFilter[] {
@@ -225,17 +227,8 @@ export function drawMemories() {
   // A search looks through everything, so the chips go while it is on.
   const filters = q ? [] : memFilters(), picked = filters.find(f => f.key === M.filter) ?? filters[0];
   if (!picked || picked.key === "all") M.filter = "all";
-  M.list = M.all.filter(m => (!q || [m.content, m.category, m.quote, m.kind].some(t => t?.toLowerCase().includes(q))) && (!picked?.ids || picked.ids.has(m.id)));
-  // Grouped by category; the server lists newest first, so each group keeps that order.
-  const byCategory = new Map<string, Memory[]>();
-
-  for (const m of M.list) {
-    const cat = m.category || "Other";
-    const group = byCategory.get(cat);
-    if (group) group.push(m); else byCategory.set(cat, [m]);
-  }
-
-  M.list = [...byCategory.values()].flat();
+  const shown = M.all.filter(m => (!q || [m.content, m.category, m.quote, m.kind].some(t => t?.toLowerCase().includes(q))) && (!picked?.ids || picked.ids.has(m.id)));
+  M.list = sortMemories(shown, M.sort);
   clampSel(M);
   const count = M.loaded ? (q || M.filter !== "all" ? `${M.list.length} of ${M.all.length}` : String(M.all.length)) : "";
   const keys = M.mode === "edit"
@@ -243,7 +236,8 @@ export function drawMemories() {
     : hintModel([["↑↓", "move"], [ICON.ret, "edit"], ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"]] : []), ["esc", "back"]]);
   flushSync(() => page.show({ view: "memories", props: {
     filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes, history: M.history,
-    query: M.query, today: dateValue(new Date()), loaded: M.loaded, total: M.all.length, error: M.error,
+    query: M.query, today: dateValue(new Date()), loaded: M.loaded, total: M.all.length, error: M.error, sort: M.sort,
+    resort: (sort: MemorySort) => { M.sort = sort; keepSort(sort); M.sel = 0; M.mode = "list"; drawMemories(); },
     search: (value: string) => { M.query = value.trim(); M.sel = 0; M.mode = "list"; drawMemories(); },
     filter: (key: string) => { M.filter = key; M.sel = 0; M.mode = "list"; drawMemories(); },
     act: (a: MemAction) => void memAction(a), pick: pickMemory, menu: memMenu,
