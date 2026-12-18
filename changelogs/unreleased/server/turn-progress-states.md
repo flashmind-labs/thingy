@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- Server: summarizing a long chat during a reply no longer cuts the reply off as stalled when the summary takes over 90 seconds.
+- Server: a reply that summarizes a long chat has as long as a tool call to finish the summary before it counts as stalled.

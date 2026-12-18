@@ -435,12 +435,12 @@ async fn a_message_sent_as_the_model_ends_keeps_the_turn_going() {
 
 /// Answers every request, the summary of a compaction too, with `Done.`,
 /// saying the request took `prompt_tokens`.
-struct Sized {
+struct Measured {
     prompt_tokens: u32,
 }
 
 #[async_trait]
-impl LlmProvider for Sized {
+impl LlmProvider for Measured {
     fn name(&self) -> &str {
         "test"
     }
@@ -462,9 +462,9 @@ impl LlmProvider for Sized {
     }
 }
 
-/// An agent on `Sized` that compacts past 1000 tokens, summarizing everything.
+/// An agent on `Measured` that compacts past 1000 tokens, summarizing everything.
 async fn sized_agent(prompt_tokens: u32) -> Agent {
-    Agent::builder(Arc::new(Sized { prompt_tokens }))
+    Agent::builder(Arc::new(Measured { prompt_tokens }))
         .llm(AgentLlmConfig::new(
             "openai:test".parse().expect("a model name"),
         ))

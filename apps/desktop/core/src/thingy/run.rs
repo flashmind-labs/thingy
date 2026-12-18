@@ -569,7 +569,15 @@ impl Thingy {
                 }
                 continue;
             };
-            let event = match timeout(QUIET, stream.next()).await {
+            // A prompt not yet started is not sent again for being quiet:
+            // a spoken one is transcribed first, and sent again would be
+            // transcribed again.
+            let next = if run_id.is_empty() {
+                Ok(stream.next().await)
+            } else {
+                timeout(QUIET, stream.next()).await
+            };
+            let event = match next {
                 Ok(Ok(Some(event))) => {
                     seq = event.seq;
                     event.event
@@ -730,6 +738,8 @@ impl Thingy {
                         log::info!("following the run that picks up a cut off one");
                         run_id.clone_from(&next);
                         from = RunSource::Run(next);
+                        // Its text starts a new piece, as after a tool call.
+                        broken |= !piece.is_empty();
                         seq = 0;
                         replies = None;
                         continue;
