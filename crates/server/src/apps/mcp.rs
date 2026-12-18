@@ -1,7 +1,11 @@
 //! Remote MCP servers each user connects with OAuth, starting with Fastmail.
 //! Tokens live in `mcp_servers` and never reach the phone.
 
-use crate::{AsyncMutex, account::user::User, apps::permissions::Acts};
+use crate::{
+    AsyncMutex,
+    account::user::User,
+    apps::{kept, permissions::Acts},
+};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use flashmind::{
@@ -537,8 +541,8 @@ impl Tool for AppTool {
                         .content
                         .insert(0, McpContent::Text(from.trim_end().to_owned()));
                 }
-                // A file comes as an attachment, or fails the call if the model cannot take it.
-                Ok(result.into_tool_result(ctx.tool_call_id))
+                // A file comes at full size; `kept` keeps it and fits it to the model.
+                Ok(kept::tool_result(result, ctx.tool_call_id))
             }
             Err(error) => {
                 log::warn!("mcp: {}/{} failed: {error:#}", account.name, self.tool);

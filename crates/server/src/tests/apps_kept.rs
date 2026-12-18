@@ -10,9 +10,21 @@ const PNG: &[u8] = &[
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00,
 ];
 
-/// An MCP tool that answers with a screenshot, or fails with one.
+/// An MCP tool that answers with a file, or fails with one.
 struct Screenshot {
     fails: bool,
+    mime: &'static str,
+    data: Vec<u8>,
+}
+
+impl Screenshot {
+    fn png(fails: bool) -> Self {
+        Self {
+            fails,
+            mime: "image/png",
+            data: PNG.to_vec(),
+        }
+    }
 }
 
 #[async_trait]
@@ -30,18 +42,18 @@ impl Tool for Screenshot {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        Ok(McpToolCallResult {
+        let result = McpToolCallResult {
             content: vec![
                 McpContent::Text("The home screen".into()),
                 McpContent::Blob(McpBlob {
                     uri: None,
-                    mime_type: Some("image/png".into()),
-                    data: STANDARD.encode(PNG),
+                    mime_type: Some(self.mime.into()),
+                    data: STANDARD.encode(&self.data),
                 }),
             ],
             is_error: self.fails,
-        }
-        .into_tool_result(ctx.tool_call_id))
+        };
+        Ok(tool_result(result, ctx.tool_call_id))
     }
 }
 
@@ -64,11 +76,7 @@ async fn a_picture_an_mcp_tool_returns_is_kept_and_attach_file_sends_it() {
     let user = User::for_test(store, "alice");
     let chat = Uuid::new_v4();
     let cancel = CancellationToken::new();
-    let tool = wrap(
-        vec![Arc::new(Screenshot { fails: false })],
-        &files(&user, chat),
-    )
-    .remove(0);
+    let tool = wrap(vec![Arc::new(Screenshot::png(false))], &files(&user, chat)).remove(0);
 
     let result = tool
         .execute(ToolContext::new("call", json!({}), None, &cancel))
@@ -135,7 +143,7 @@ async fn a_failed_call_keeps_nothing() {
     let user = User::for_test(store, "alice");
     let cancel = CancellationToken::new();
     let tool = wrap(
-        vec![Arc::new(Screenshot { fails: true })],
+        vec![Arc::new(Screenshot::png(true))],
         &files(&user, Uuid::new_v4()),
     )
     .remove(0);
@@ -146,4 +154,113 @@ async fn a_failed_call_keeps_nothing() {
         .unwrap();
     assert!(!result.is_success());
     assert_eq!(kept_id(&result.output()), None);
+}
+
+/// Runs `tool` wrapped to keep its files, and returns the result with the user it kept them for.
+async fn kept_result(tool: Screenshot) -> (ToolResult, Arc<User>, TestDb) {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store, "alice");
+    let cancel = CancellationToken::new();
+    let tool = wrap(vec![Arc::new(tool)], &files(&user, Uuid::new_v4())).remove(0);
+
+    let result = tool
+        .execute(ToolContext::new("call", json!({}), None, &cancel))
+        .await
+        .unwrap();
+    (result, user, db)
+}
+
+/// A PNG of noise, which does not compress, `side` pixels square.
+fn noisy_png(side: u32) -> Vec<u8> {
+    let mut seed = 7u32;
+    let picture = image::RgbaImage::from_fn(side, side, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgba(seed.to_le_bytes())
+    });
+    let mut png = Vec::new();
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    png
+}
+
+#[tokio::test]
+async fn a_picture_too_big_for_the_model_is_shrunk_and_kept_whole() {
+    let png = noisy_png(800);
+    assert!(png.len() > MAX_BLOB_BYTES);
+
+    let (result, user, _db) = kept_result(Screenshot {
+        fails: false,
+        mime: "image/png",
+        data: png.clone(),
+    })
+    .await;
+
+    assert!(result.is_success(), "{}", result.output());
+    let pictures: Vec<_> = result
+        .content()
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Image { media_type, data } => Some((media_type, data)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pictures.len(), 1);
+    let (mime, data) = pictures[0];
+    assert_eq!(mime, "image/jpeg");
+    assert!(STANDARD.decode(data).unwrap().len() <= MAX_BLOB_BYTES);
+
+    let output = result.output();
+    assert!(output.contains("smaller copy"), "{output}");
+    let id = kept_id(&output).expect("the kept file's id");
+    let kept = user
+        .file_part(&id, 0, png.len() as u64 * 2)
+        .await
+        .unwrap()
+        .expect("its bytes");
+    assert_eq!(kept.data, png);
+}
+
+#[tokio::test]
+async fn a_small_picture_reaches_the_model_untouched() {
+    let (result, _user, _db) = kept_result(Screenshot::png(false)).await;
+
+    assert!(result.is_success());
+    let data = result.content().iter().find_map(|part| match part {
+        ContentPart::Image { media_type, data } if media_type == "image/png" => Some(data),
+        _ => None,
+    });
+    assert_eq!(data, Some(&STANDARD.encode(PNG)));
+    assert!(!result.output().contains("smaller copy"));
+}
+
+#[tokio::test]
+async fn a_document_too_big_for_the_model_is_kept_and_named() {
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    pdf.resize(MAX_BLOB_BYTES + 1024, b' ');
+
+    let (result, user, _db) = kept_result(Screenshot {
+        fails: false,
+        mime: "application/pdf",
+        data: pdf.clone(),
+    })
+    .await;
+
+    assert!(result.is_success(), "{}", result.output());
+    assert!(
+        result
+            .content()
+            .iter()
+            .all(|part| matches!(part, ContentPart::Text { .. }))
+    );
+    let output = result.output();
+    assert!(output.contains("you do not see it"), "{output}");
+    let id = kept_id(&output).expect("the kept file's id");
+    let kept = user
+        .file_part(&id, 0, pdf.len() as u64 * 2)
+        .await
+        .unwrap()
+        .expect("its bytes");
+    assert_eq!(kept.data, pdf);
 }

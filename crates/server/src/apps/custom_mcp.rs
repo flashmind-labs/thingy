@@ -9,6 +9,7 @@ pub(crate) use url::{UrlError, check_url, host_of};
 use crate::{
     account::user::User,
     apps::{
+        kept,
         mcp::lost_login,
         permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
     },
@@ -819,8 +820,8 @@ impl Tool for CustomTool {
                 } else {
                     Outcome::Ok
                 });
-                // A file comes as an attachment, or fails the call if the model cannot take it.
-                Ok(result.into_tool_result(ctx.tool_call_id))
+                // A file comes at full size; `kept` keeps it and fits it to the model.
+                Ok(kept::tool_result(result, ctx.tool_call_id))
             }
             Err(error) => {
                 log::warn!("mcp: {server}/{} failed: {error:#}", self.tool);

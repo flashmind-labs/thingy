@@ -61,6 +61,8 @@ mime = "0.3"
 # Finds the links in a message, to read the ones open in Chrome.
 linkify = "0.10"
 imagesize = "0.15"
+# Shrinks a picture a tool returns to the size the model takes.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 regex = "1"
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
