@@ -24,54 +24,26 @@ fn a_clashing_name_is_not_usable() {
     assert_eq!(usable, [true, false, true]);
 }
 
-#[test]
-fn only_public_addresses_pass() {
-    for ip in [
-        "127.0.0.1",
-        "10.1.2.3",
-        "172.16.0.1",
-        "192.168.1.1",
-        "169.254.169.254",
-        "100.64.0.1",
-        "0.0.0.0",
-        "::1",
-        "fe80::1",
-        "fd00::1",
-        "::ffff:127.0.0.1",
-        "200:1234::1",
-        "2001:db8::1",
-        "2002:7f00:1::1",
-    ] {
-        assert!(!is_public(ip.parse().unwrap()), "{ip} passed");
-    }
-    for ip in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
-        assert!(is_public(ip.parse().unwrap()), "{ip} refused");
-    }
-}
-
 #[tokio::test]
-async fn urls_must_be_https_without_credentials() {
+async fn urls_may_be_http_or_https_to_any_host_without_credentials() {
+    assert_eq!(check_url("example.com/mcp").await, Err(UrlError::NotHttp));
     assert_eq!(
-        check_url("http://example.com/mcp").await,
-        Err(UrlError::NotHttps)
+        check_url("ftp://example.com/mcp").await,
+        Err(UrlError::NotHttp)
     );
-    assert_eq!(check_url("example.com/mcp").await, Err(UrlError::NotHttps));
     assert_eq!(
         check_url("https://user:pw@example.com/mcp").await,
         Err(UrlError::Credentials)
     );
-    assert_eq!(
-        check_url("https://127.0.0.1/mcp").await,
-        Err(UrlError::Private)
-    );
-    assert_eq!(
-        check_url("https://[::1]:8443/mcp").await,
-        Err(UrlError::Private)
-    );
-    assert_eq!(
-        check_url("https://localhost/mcp").await,
-        Err(UrlError::Private)
-    );
+    for url in [
+        "http://example.com/mcp",
+        "https://example.com/mcp",
+        "http://127.0.0.1:8080/mcp",
+        "https://[::1]:8443/mcp",
+        "http://build-box.internal:35000/mcp",
+    ] {
+        assert!(check_url(url).await.is_ok(), "{url} refused");
+    }
 }
 
 #[test]

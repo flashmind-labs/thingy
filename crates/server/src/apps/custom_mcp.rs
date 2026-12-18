@@ -1,10 +1,8 @@
 //! Remote MCP servers the user adds by URL.
-//! Calls are rate limited per host and per user, and the URL must be https resolving only to public addresses.
+//! Calls are rate limited per host and per user, and the URL may be any http or https address.
 
 mod url;
 
-#[cfg(test)]
-use url::is_public;
 pub(crate) use url::{UrlError, check_url, host_of};
 
 use crate::{
