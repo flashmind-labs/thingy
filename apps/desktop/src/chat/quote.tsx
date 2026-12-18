@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chatAsk } from "./chat-shell.tsx";
 import { output, rangeMarkdown } from "./copy-markdown.ts";
+import { insert } from "./compose.ts";
 import { chipPlace, quoteBlock, withQuote, type Box } from "./quote-state.ts";
 
 // Text selected in a chat's messages goes into the prompt as a quote, on Q
@@ -17,12 +18,13 @@ export function quoteSelection(): boolean {
   const quote = range && quoteBlock(selectedText(range));
   if (!ask || !selection || !quote) return false;
 
-  const next = withQuote(ask.value, quote);
+  // Typed in after the draft, in place of its trailing blanks, so undo takes the quote back.
+  const next = withQuote(ask.value, quote), from = ask.value.trimEnd().length;
   selection.removeAllRanges();
   ask.focus();
-  ask.value = next.value;
+  ask.setSelectionRange(from, ask.value.length);
+  insert(ask, next.value.slice(from));
   ask.setSelectionRange(next.caret, next.caret);
-  ask.dispatchEvent(new Event("input", { bubbles: true }));
   ask.scrollTop = ask.scrollHeight;
   return true;
 }
