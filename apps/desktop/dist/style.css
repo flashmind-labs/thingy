@@ -13,7 +13,7 @@ button { font: inherit; color: inherit; cursor: default }
 .dinput.small { font-size: 15px; line-height: 21px; padding: 10px 16px; border-top: 1px solid var(--border) }
 /* The bar's prompt: its bottom edge is a grip that sets its height. */
 .dinput.dgrow { position: relative }
-.dinput.dgrow textarea { align-self: stretch }
+.dinput.dgrow textarea { align-self: center }
 .dgrip { position: absolute; left: 0; right: 0; bottom: -4px; height: 8px; cursor: ns-resize; z-index: 2 }
 .dgrip::after { content: ""; position: absolute; left: 50%; top: 2px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border); opacity: 0; transition: opacity .15s }
 .dinput.dgrow:hover .dgrip::after, .dgrip.on::after { opacity: 1 }

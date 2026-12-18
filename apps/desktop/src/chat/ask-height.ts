@@ -6,12 +6,22 @@ let askHeight: number | null = null;
 try { askHeight = Number(localStorage.getItem(ASK_HEIGHT)) || null; } catch {}
 
 /// The prompt grows with its lines, up to six, then scrolls. A height the
-/// user dragged it to is the least it shows, so its lines still fit.
+/// user dragged it to is the least it shows, so its lines still fit; a
+/// single line sits in the middle of that height, level with the buttons.
 export function grow(ask: HTMLTextAreaElement) {
   ask.style.height = "auto";
+  ask.style.paddingTop = ask.style.paddingBottom = "";
   const lines = Math.min(ask.scrollHeight, 156);
   const dragged = askHeight && ask.id === "ask" ? Math.min(askHeight, ASK_MAX) : 0;
-  ask.style.height = Math.max(lines, dragged) + "px";
+  const height = Math.max(lines, dragged);
+  const spare = height - lines;
+
+  if (spare > 0 && lines < 2 * parseFloat(getComputedStyle(ask).lineHeight)) {
+    ask.style.paddingTop = `${Math.floor(spare / 2)}px`;
+    ask.style.paddingBottom = `${Math.ceil(spare / 2)}px`;
+  }
+
+  ask.style.height = height + "px";
 }
 
 /// The grip was dragged to make the prompt `height` tall.
