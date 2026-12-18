@@ -22,18 +22,26 @@ use thingy_proto::{
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, RunEvent,
     Upload, WebSource, agent_of_step, client::Replies,
 };
-use tokio::time::{Instant, sleep};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 const NOT_HERE: &str = "not available on desktop";
 /// Images one message may carry, as many as the server takes.
 pub const MAX_IMAGES: usize = 8;
-/// How long a run's stream is opened again after its connection drops,
-/// long enough for a server restart.
-const RECONNECT: Duration = Duration::from_secs(90);
-/// The first and longest pause between tries to open it.
+/// The first and longest pause between tries to open a run's stream again
+/// after it dropped. It is tried until the server is back.
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LAST_PAUSE: Duration = Duration::from_secs(5);
+/// How long a run's stream may stay quiet before it is opened again from
+/// the last event: a connection that died without closing sends nothing,
+/// and a run still working quietly loses nothing by it.
+const QUIET: Duration = Duration::from_secs(60);
+/// How long opening a run's stream may take before the server counts as
+/// out of reach.
+const OPENING: Duration = Duration::from_secs(30);
+/// The status of a run a server restart cut off; the server picks it up
+/// again as a new run of the same chat.
+const CUT_OFF: &str = "interrupted";
 
 /// Where a followed run's stream opens again from.
 enum RunSource {
@@ -140,6 +148,43 @@ pub enum BarEvent {
     Finished {
         status: String,
     },
+    /// The agent summarizes the chat's older messages before it goes on.
+    Compacting,
+    /// It is done summarizing.
+    Compacted,
+    /// Whether the server can be reached while the run is followed.
+    Connection {
+        reach: Reach,
+    },
+}
+
+/// Whether a followed run's server answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Its stream could not be opened again; it is tried until it opens.
+    Lost,
+    /// It opened again after it was lost.
+    Back,
+}
+
+/// What a followed run's connection says when it changes: lost on the first
+/// try that fails, back on the first that opens after.
+#[derive(Debug, Default)]
+pub(crate) struct Reaching {
+    lost: bool,
+}
+
+impl Reaching {
+    /// A try to open the stream failed.
+    pub(crate) fn failed(&mut self) -> Option<BarEvent> {
+        (!mem::replace(&mut self.lost, true)).then_some(BarEvent::Connection { reach: Reach::Lost })
+    }
+
+    /// The stream opened.
+    pub(crate) fn opened(&mut self) -> Option<BarEvent> {
+        mem::take(&mut self.lost).then_some(BarEvent::Connection { reach: Reach::Back })
+    }
 }
 
 /// An image the bar attaches to a message, as a `data:image/...;base64,`
@@ -325,39 +370,53 @@ impl Thingy {
             voice: sent.voice,
             spoken: sent.spoken,
             screen: sent.screen,
+            progress: true,
         };
+        let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
-        let replies = self.reopen(&from, 0, Instant::now() + RECONNECT).await?;
-        Ok(self.follow(replies, from, sink, Asked::Here).await)
+        let replies = self.first_open(&from).await?;
+        Ok(self
+            .follow(replies, from, Some(session), sink, Asked::Here)
+            .await)
     }
 
-    /// Opens `from`'s stream after event `seq`, again and again while the
-    /// server is out of reach or restarting, until `until`.
-    async fn reopen(&self, from: &RunSource, seq: i64, until: Instant) -> Result<Replies<Event>> {
-        let mut pause = FIRST_PAUSE;
-
-        loop {
-            let opened = match from {
+    /// Opens `from`'s stream after event `seq`. Taking too long counts as
+    /// the server being out of reach.
+    async fn open(&self, from: &RunSource, seq: i64) -> Result<Replies<Event>> {
+        let opening = async {
+            match from {
                 // The same request id follows the run it started, if any.
                 RunSource::Chat(chat) => self.stream(chat.as_ref().clone()).await,
                 RunSource::Run(run_id) => {
                     let more = GetEvents {
                         run_id: run_id.clone(),
                         after: seq,
+                        progress: true,
                     };
                     self.stream(more).await
                 }
-            };
-
-            match opened {
-                Ok(replies) => return Ok(replies),
-                Err(e) if passing(&e) && Instant::now() + pause < until => {
-                    log::info!("reconnecting to follow a run: {e}");
-                    sleep(pause).await;
-                    pause = (pause * 2).min(LAST_PAUSE);
-                }
-                Err(e) => return Err(e),
             }
+        };
+
+        match timeout(OPENING, opening).await {
+            Ok(opened) => opened,
+            Err(_) => Err(DesktopError::Other(anyhow::anyhow!(
+                "the server did not answer in {} seconds",
+                OPENING.as_secs()
+            ))),
+        }
+    }
+
+    /// `from`'s stream from its start; `None` while the server is out of
+    /// reach, which `follow` keeps trying.
+    async fn first_open(&self, from: &RunSource) -> Result<Option<Replies<Event>>> {
+        match self.open(from, 0).await {
+            Ok(replies) => Ok(Some(replies)),
+            Err(e) if passing(&e) => {
+                log::info!("the server is out of reach for a new run: {e}");
+                Ok(None)
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -406,8 +465,8 @@ impl Thingy {
     /// Streams run `run_id`, resumed by an answer given here, into `sink`.
     pub async fn follow_answered(&self, run_id: String, sink: RunSink<'_>) -> Result<()> {
         let from = RunSource::Run(run_id);
-        let replies = self.reopen(&from, 0, Instant::now() + RECONNECT).await?;
-        self.follow(replies, from, sink, Asked::Here).await;
+        let replies = self.first_open(&from).await?;
+        self.follow(replies, from, None, sink, Asked::Here).await;
         Ok(())
     }
 
@@ -421,18 +480,39 @@ impl Thingy {
     /// asked in.
     pub async fn follow_run(&self, run_id: String, sink: RunSink<'_>) -> Result<()> {
         let from = RunSource::Run(run_id);
-        let replies = self.reopen(&from, 0, Instant::now() + RECONNECT).await?;
-        self.follow(replies, from, sink, Asked::Elsewhere).await;
+        let replies = self.first_open(&from).await?;
+        self.follow(replies, from, None, sink, Asked::Elsewhere)
+            .await;
         Ok(())
+    }
+
+    /// The run the server started in `session` in place of `cut`, one a
+    /// restart cut off, once it is back.
+    async fn picked_up(&self, session: Option<&str>, cut: &str) -> Option<String> {
+        let session = session?;
+
+        match self.active_run(session).await {
+            Ok(Some(run)) if run != cut => Some(run),
+            Ok(_) => None,
+            Err(e) => {
+                log::info!("looking for the run that picks up a cut off one: {e}");
+                None
+            }
+        }
     }
 
     /// Streams the run into `sink` until it finishes, and returns the
     /// reply's text. A stream cut off, as a server restart or a network
-    /// change does, is opened again from `from` after the last event.
+    /// change does, or quiet for too long, is opened again from `from`
+    /// after the last event, until the server is back: `sink` hears when
+    /// it is out of reach and when it is back. A run the restart cut off
+    /// goes on in the run the server picks it up with. `session` is the
+    /// run's chat, when known before the run says it.
     async fn follow(
         &self,
-        mut replies: Replies<Event>,
+        mut replies: Option<Replies<Event>>,
         mut from: RunSource,
+        mut session: Option<String>,
         sink: RunSink<'_>,
         asked: Asked,
     ) -> String {
@@ -452,48 +532,68 @@ impl Thingy {
             RunSource::Chat(_) => String::new(),
         };
         let mut seq = 0;
-        // Tries to follow it again end `RECONNECT` after the first that
-        // brought no event.
-        let mut lost: Option<Instant> = None;
+        let mut reaching = Reaching::default();
+        let mut pause = FIRST_PAUSE;
+        // Why the stream could not be followed any more, for the bar.
+        let mut failure: Option<DesktopError> = None;
 
         loop {
-            let event = match replies.next().await {
-                Ok(Some(event)) => {
-                    seq = event.seq;
-                    lost = None;
-                    event.event
-                }
-                Ok(None) if run_id.is_empty() => break,
-                next => {
-                    let reopened = match next {
-                        // The server ends a stream after a while; a run
-                        // still going is picked up again from the last event.
-                        Ok(_) => self.reopen(&from, seq, Instant::now() + RECONNECT).await,
-                        // So is one cut off, as by a server restart.
-                        Err(e) => match self.failed(e) {
-                            error if passing(&error) => {
-                                log::info!("lost a run's stream, following it again: {error}");
-                                let until = *lost.get_or_insert_with(Instant::now) + RECONNECT;
-                                self.reopen(&from, seq, until).await
-                            }
-                            error => Err(error),
-                        },
-                    };
+            let Some(stream) = replies.as_mut() else {
+                match self.open(&from, seq).await {
+                    Ok(opened) => {
+                        replies = Some(opened);
+                        pause = FIRST_PAUSE;
 
-                    match reopened {
-                        Ok(more) => {
-                            replies = more;
-                            continue;
-                        }
-                        Err(e) => {
-                            let message = e.to_string();
-                            hear.failed(Failure::Lost(message.clone()));
-                            // The bar may have closed; the run ends either way.
-                            show(BarEvent::Error { message });
+                        if let Some(back) = reaching.opened()
+                            && !show(back)
+                        {
                             break;
                         }
                     }
+                    Err(e) if passing(&e) => {
+                        log::info!("following a run again: {e}");
+
+                        if let Some(lost) = reaching.failed()
+                            && !show(lost)
+                        {
+                            break;
+                        }
+
+                        sleep(pause).await;
+                        pause = (pause * 2).min(LAST_PAUSE);
+                    }
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
                 }
+                continue;
+            };
+            let event = match timeout(QUIET, stream.next()).await {
+                Ok(Ok(Some(event))) => {
+                    seq = event.seq;
+                    event.event
+                }
+                Ok(Ok(None)) if run_id.is_empty() => break,
+                // The server ends a stream after a while; a run still going
+                // is picked up again from the last event. So is one quiet
+                // for long, whose connection may be gone.
+                Ok(Ok(None)) | Err(_) => {
+                    replies = None;
+                    continue;
+                }
+                // So is one cut off, as by a server restart.
+                Ok(Err(e)) => match self.failed(e) {
+                    error if passing(&error) => {
+                        log::info!("lost a run's stream, following it again: {error}");
+                        replies = None;
+                        continue;
+                    }
+                    error => {
+                        failure = Some(error);
+                        break;
+                    }
+                },
             };
             let out = match event {
                 RunEvent::RunStarted {
@@ -502,6 +602,7 @@ impl Thingy {
                 } => {
                     run_id.clone_from(&id);
                     from = RunSource::Run(id.clone());
+                    session = Some(session_id.clone());
                     hear.started(&id);
                     BarEvent::Started {
                         run_id: id,
@@ -621,9 +722,24 @@ impl Thingy {
                     BarEvent::Error { message }
                 }
                 RunEvent::RunFinished { status, .. } => {
+                    // The server picked the turn up again after a restart:
+                    // it goes on in the same place.
+                    if status == CUT_OFF
+                        && let Some(next) = self.picked_up(session.as_deref(), &run_id).await
+                    {
+                        log::info!("following the run that picks up a cut off one");
+                        run_id.clone_from(&next);
+                        from = RunSource::Run(next);
+                        seq = 0;
+                        replies = None;
+                        continue;
+                    }
+
                     hear.finished(&status);
                     BarEvent::Finished { status }
                 }
+                RunEvent::Compacting {} => BarEvent::Compacting,
+                RunEvent::Compacted {} => BarEvent::Compacted,
                 RunEvent::Transcript { text } => BarEvent::Transcript { text },
                 RunEvent::Sources { sources } => BarEvent::Sources { sources },
                 RunEvent::Usage { .. }
@@ -635,6 +751,13 @@ impl Thingy {
             if !show(out) || finished {
                 break;
             }
+        }
+
+        if let Some(e) = failure {
+            let message = e.to_string();
+            hear.failed(Failure::Lost(message.clone()));
+            // The bar may have closed; the run ends either way.
+            show(BarEvent::Error { message });
         }
 
         text

@@ -257,6 +257,7 @@ impl Server {
             voice: None,
             spoken: false,
             screen: None,
+            progress: false,
         };
         let mut replies = client.stream(&chat).await.expect("the chat starts");
         let mut events = Vec::new();
@@ -284,7 +285,11 @@ impl Server {
                     break;
                 };
                 replies = client
-                    .stream(&GetEvents { run_id, after })
+                    .stream(&GetEvents {
+                        run_id,
+                        after,
+                        progress: false,
+                    })
                     .await
                     .expect("the events resume");
             }

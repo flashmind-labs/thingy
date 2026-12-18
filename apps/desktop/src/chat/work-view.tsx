@@ -88,13 +88,17 @@ function Prompt({ html }: { html: string }) {
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
 /// between its texts. The heading heads the first box, the live line ends
-/// the last.
+/// the last, or follows the text written last when something holds the
+/// turn up after it.
 function WorkFlow({ value }: { value: WorkView }) {
-  const lastWork = value.blocks.findLastIndex(block => block.kind === "work");
+  const trailing = value.live !== null && value.blocks.at(-1)?.kind === "text";
+  const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
   return <>{value.blocks.map((block, index) => block.kind === "text"
     ? <Reply key={block.key} html={block.html} face={block.face} />
-    : <WorkBox key={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} live={index === lastWork ? value.live : null} />)}</>;
+    : <WorkBox key={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} live={index === lastWork ? value.live : null} />)}
+    {trailing && <WorkBox key="live" work={value} rows={NO_ROWS} heading={null} live={value.live} />}</>;
 }
+const NO_ROWS: readonly WorkRow[] = [];
 
 /// A text the turn wrote, as sanitized markup. It is set only when it
 /// changes, so pictures filled in it stay, and waits while the user selects
@@ -404,7 +408,13 @@ function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boole
   const text = value.live || value.folding ? liveText(value.text) : value.text;
   return <div ref={box} className={`dthink dstep${value.live ? " live" : ""}${open ? " open" : ""}`} data-folding={value.folding ? "" : undefined}><button data-thought={value.key} aria-expanded={open} onClick={() => onToggle(!open)}><span className="lb">{thoughtLabel(value.ms)}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button><div className="bd"><div>{value.live || value.folding ? <div className="tx"><div ref={ended} className={`kk${value.folding ? " ended" : ""}`} data-kk={value.live ? value.key : undefined}>{text}</div></div> : <div className="tx md">{text.split("\n").map((line, index) => <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)}</div>}</div></div></div>;
 }
+const LIVE_LEADS: Record<WorkLive["kind"], string> = {
+  thinking: "Thinking",
+  working: "Working",
+  compacting: "Compacting the chat",
+  unreachable: "Can't reach Thingy's server, retrying",
+};
 function LiveLine({ value }: { value: WorkLive }) {
-  const lead = value.thinking ? "Thinking" : "Working";
+  const lead = LIVE_LEADS[value.kind];
   return <div className="dthink dlive live"><span className="lb" title={lead}>{lead}</span>{value.start !== null && <Since className="since" start={value.start} />}</div>;
 }

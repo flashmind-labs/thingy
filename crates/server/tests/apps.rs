@@ -350,6 +350,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut replies = c.stream(&chat).await.unwrap();
     let run_id = started(&mut replies).await;
@@ -377,7 +378,14 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         drain(&mut again).await.as_slice(),
         [RunEvent::RunFinished { status, .. }] if status == "completed"
     ));
-    let mut resumed = c.stream(&GetEvents { run_id, after: 3 }).await.unwrap();
+    let mut resumed = c
+        .stream(&GetEvents {
+            run_id,
+            after: 3,
+            progress: false,
+        })
+        .await
+        .unwrap();
     assert!(matches!(
         drain(&mut resumed).await.as_slice(),
         [RunEvent::RunFinished { status, .. }] if status == "completed"
@@ -460,6 +468,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut slow_events = c.stream(&slow).await.unwrap();
     let slow_run = started(&mut slow_events).await;
@@ -477,6 +486,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut busy = c.stream(&busy).await.unwrap();
     assert!(matches!(
@@ -497,6 +507,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut empty = c.stream(&empty).await.unwrap();
     assert!(matches!(
@@ -515,6 +526,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         .stream(&GetEvents {
             run_id: "missing".into(),
             after: 0,
+            progress: false,
         })
         .await
         .unwrap();
@@ -783,6 +795,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
             voice: None,
             spoken: false,
             screen: None,
+            progress: false,
         })
         .await
         .unwrap();
@@ -863,6 +876,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
             voice: None,
             spoken: false,
             screen: None,
+            progress: false,
         })
         .await
         .unwrap();
@@ -1001,6 +1015,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
             voice: None,
             spoken: false,
             screen: None,
+            progress: false,
         })
         .await
         .unwrap();
@@ -1349,6 +1364,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut replies = desk.stream(&chat).await.unwrap();
     drain(&mut replies).await;
@@ -1387,6 +1403,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
             voice: None,
             spoken: false,
             screen: None,
+            progress: false,
         })
         .await
         .unwrap();
@@ -1478,6 +1495,7 @@ async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut asked = desk.stream(&ask).await.unwrap();
     let run_id = started(&mut asked).await;
@@ -1512,6 +1530,7 @@ async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
         .stream(&GetEvents {
             run_id: run_id.clone(),
             after: 0,
+            progress: false,
         })
         .await
         .unwrap();
@@ -1560,6 +1579,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
         }),
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut replies = c.stream(&chat).await.unwrap();
     started(&mut replies).await;

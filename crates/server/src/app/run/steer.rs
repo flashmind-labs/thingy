@@ -7,8 +7,11 @@
 use crate::agent::live::LiveRun;
 use anyhow::anyhow;
 use flashmind::{
-    core::{Agent, AgentRun, CancellationToken, Conversation, ConversationEntry, RunBoundary},
-    types::{AgentEvent, AgentInput},
+    core::{
+        Agent, AgentRun, CancellationToken, Checkpoint, Conversation, ConversationEntry, EntryKind,
+        RunBoundary,
+    },
+    types::{AgentEvent, AgentInput, TurnUsage},
 };
 use futures::Stream;
 
@@ -18,6 +21,81 @@ pub(super) enum Pass {
     /// Messages the user sent during the run, oldest first, now in the
     /// conversation before the model's next request.
     Steered(Vec<String>),
+    /// The agent summarizes older messages now, before it goes on; nothing
+    /// streams until it is done.
+    Compacting,
+}
+
+/// How flashmind's error recovery says it summarizes the conversation.
+const RECOVERY_COMPACTING: &str = "Context limit reached; summarizing";
+
+/// Tells, at a pause, whether the agent's next step compacts the
+/// conversation, from what flashmind decides it on.
+#[derive(Default)]
+pub(super) struct CompactionWatch {
+    /// The last model request's size.
+    usage: Option<TurnUsage>,
+    /// The conversation's length when the running tool calls started.
+    tools_from: Option<usize>,
+}
+
+impl CompactionWatch {
+    /// Notes what the model request used.
+    pub(super) fn event(&mut self, event: &AgentEvent) {
+        if let AgentEvent::Usage(usage) = event {
+            self.usage = Some(TurnUsage {
+                prompt_tokens: usage.prompt_tokens,
+                completion_tokens: usage.completion_tokens,
+                cache_read_tokens: usage.cache_read_tokens,
+                cache_creation_tokens: usage.cache_creation_tokens,
+            });
+        }
+    }
+
+    /// Tool calls start; their results go after `len` entries.
+    pub(super) fn tools(&mut self, len: usize) {
+        self.tools_from = Some(len);
+    }
+
+    /// Whether the step after `checkpoint` compacts: after a tool round that
+    /// grew the context past the trigger, or after a final reply whose
+    /// request already passed it.
+    pub(super) fn due(
+        &mut self,
+        checkpoint: Checkpoint,
+        agent: &Agent,
+        conversation: &Conversation,
+    ) -> bool {
+        let Some(usage) = &self.usage else {
+            return false;
+        };
+
+        match checkpoint {
+            Checkpoint::Tools => {
+                let from = self
+                    .tools_from
+                    .take()
+                    .unwrap_or(conversation.entries().len());
+                let added = conversation.entries().get(from..).unwrap_or_default();
+                agent.compaction_due_after_tools(usage, added).is_some()
+            }
+            Checkpoint::Assistant => {
+                let ended = conversation.entries().last().is_some_and(|entry| {
+                    matches!(&entry.kind, EntryKind::Assistant { tool_calls, .. }
+                        if tool_calls.as_ref().is_none_or(Vec::is_empty))
+                });
+                ended
+                    && agent.auto_compact()
+                    && usage.prompt_tokens > agent.compaction_trigger_tokens()
+            }
+            Checkpoint::Compaction | Checkpoint::Recovery => false,
+        }
+    }
+}
+
+/// Whether `event` says error recovery starts summarizing the conversation.
+pub(super) fn recovery_compacts(event: &AgentEvent) -> bool {
+    matches!(event, AgentEvent::Status(status) if status.starts_with(RECOVERY_COMPACTING))
 }
 
 /// Runs the agent on `conversation` from `input`, like `Agent::start`, and
@@ -34,12 +112,19 @@ pub(super) fn run<'a>(
     async_stream::stream! {
         let _stop = cancel.clone().drop_guard();
         let mut run = AgentRun::new(conversation, input, None);
+        let mut watch = CompactionWatch::default();
 
         loop {
             let boundary = {
                 let mut step = run.advance(agent, conversation, &cancel);
                 while let Some(event) = step.next().await {
+                    watch.event(&event);
+                    let compacts = recovery_compacts(&event);
                     yield Pass::Agent(event);
+
+                    if compacts {
+                        yield Pass::Compacting;
+                    }
                 }
                 step.take_result()
                     .unwrap_or_else(|| Err(anyhow!("Agent step ended without a result")))
@@ -58,8 +143,13 @@ pub(super) fn run<'a>(
                         yield Pass::Steered(taken);
                     }
                 }
-                Ok(RunBoundary::Checkpoint(_)) => {}
+                Ok(RunBoundary::Checkpoint(checkpoint)) => {
+                    if watch.due(checkpoint, agent, conversation) {
+                        yield Pass::Compacting;
+                    }
+                }
                 Ok(RunBoundary::Tools(calls)) => {
+                    watch.tools(conversation.entries().len());
                     let mut interrupted = false;
 
                     for batch in agent.tool_batches(&calls) {

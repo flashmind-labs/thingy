@@ -180,6 +180,10 @@ ffi_enum! {
     /// One entry of a run's event stream. `RunFinished` carries the session's
     /// `updated_at` once the run saved its turn, `None` when it saved none:
     /// the phone that streamed the run already holds that version.
+    /// `Compacting` says the agent summarizes the chat's older messages
+    /// before it goes on, which streams nothing for a while, and
+    /// `Compacted` that it is done; only a stream asked with `progress`
+    /// carries them.
     #[derive(Debug, Clone, PartialEq)]
     pub enum RunEvent {
         0 TextDelta { delta: String }
@@ -195,6 +199,8 @@ ffi_enum! {
         10 AutoPicked { pick: AutoPick }
         11 Transcript { text: String }
         12 Sources { sources: Vec<WebSource> }
+        13 Compacting {}
+        14 Compacted {}
     }
 }
 

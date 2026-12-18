@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkAgent, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, layout, think, toolSteps, write } from "./turn-steps-state.ts";
+import { endThinking, layout, liveLine, think, toolSteps, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 
@@ -136,10 +136,6 @@ export function drawWork(turn: Turn) {
       }
     }) });
 
-  // Text written last says the turn is alive.
-  const last = steps.at(-1);
-  const live = running && last?.kind !== "text";
-  const thinking = (last?.kind === "thinking" && last.thought.ms === null) || !tools.some(t => t.state === "run");
   const ms = data.begun == null ? null : (data.ended ?? Date.now()) - data.begun;
   const stats = tools.length ? plural(tools.length, "tool call", "tool calls") : "";
   const thoughtAt = (index: number) => {
@@ -151,7 +147,7 @@ export function drawWork(turn: Turn) {
     // A turn that ended having done nothing, such as one a second prompt sent into the run cut at once, has nothing to head, as when read back.
     heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length && !running ? key : null, opened }) : null,
     blocks,
-    live: live ? { thinking, start: data.begun } : null,
+    live: running ? liveLine(steps, data.holdups, data.begun) : null,
     toggleThought: (index, open) => {
       const thought = thoughtAt(index);
       if (!thought) return;

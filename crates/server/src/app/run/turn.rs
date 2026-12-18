@@ -775,6 +775,9 @@ impl App {
                     tokio::pin!(stream);
 
                     let mut tools_running = 0usize;
+                    // A summary of a long chat streams nothing until it is
+                    // written, which takes about as long as a tool may.
+                    let mut compacting = false;
                     // Text after a tool call starts a new paragraph; the phone
                     // joins the deltas, so "month." and "Here's" would touch.
                     let mut after_tool = false;
@@ -785,7 +788,7 @@ impl App {
                             _ = cancel.cancelled() => break self.stopped(),
                             _ = &mut hard_stop => { cancel.cancel(); break RunStatus::TimedOut; },
                             event = timeout(
-                                if tools_running > 0 { TOOL_IDLE_TIMEOUT } else { IDLE_TIMEOUT },
+                                if tools_running > 0 || compacting { TOOL_IDLE_TIMEOUT } else { IDLE_TIMEOUT },
                                 stream.next(),
                             ) => match event {
                                 Ok(event) => event,
@@ -794,7 +797,13 @@ impl App {
                             },
                         };
                         let event = match event {
-                            Some(Pass::Agent(event)) => Some(event),
+                            Some(Pass::Agent(event)) => {
+                                compacting &= matches!(
+                                    event,
+                                    AgentEvent::Status(_) | AgentEvent::CompactionUsage { .. }
+                                );
+                                Some(event)
+                            }
                             // What came before is already in the conversation;
                             // the reply goes on in a new paragraph.
                             Some(Pass::Steered(taken)) => {
@@ -802,6 +811,11 @@ impl App {
                                 thought.clear();
                                 after_tool = true;
                                 steered.extend(taken);
+                                continue;
+                            }
+                            Some(Pass::Compacting) => {
+                                compacting = true;
+                                live.push(RunEvent::Compacting {});
                                 continue;
                             }
                             None => None,
@@ -920,7 +934,8 @@ impl App {
                             }
                             Some(AgentEvent::Compacted(_)) => {
                                 was_compacted = true;
-                                continue;
+                                compacting = false;
+                                RunEvent::Compacted {}
                             }
                             Some(AgentEvent::Done(_)) => break RunStatus::Completed,
                             Some(AgentEvent::Error(error)) => {

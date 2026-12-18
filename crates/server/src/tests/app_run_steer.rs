@@ -1,14 +1,19 @@
+use super::{CompactionWatch, Pass, recovery_compacts};
 use crate::{
-    agent::models::ModelChoices,
-    app::{App, Draws, Message, ServerTools},
+    agent::{live::LiveRun, models::ModelChoices},
+    app::{App, Draws, Message, ServerTools, run::steer},
     protocol::{DeviceKind, Steered},
     store::{Account, CreateRun, StoredBody, TestDb},
 };
 use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent,
+use flashmind::{
+    core::{Agent, CancellationToken, Checkpoint, Conversation, ConversationEntry},
+    types::{
+        AgentEvent, AgentInput, AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason,
+        LlmProvider, Provider, Role, StreamEvent, TokenUsage, ToolCall,
+    },
 };
+use futures::StreamExt;
 use serde_json::json;
 use std::{
     sync::{Arc, Mutex},
@@ -426,4 +431,142 @@ async fn a_message_sent_as_the_model_ends_keeps_the_turn_going() {
             "Mail wakes me."
         ]
     );
+}
+
+/// Answers every request, the summary of a compaction too, with `Done.`,
+/// saying the request took `prompt_tokens`.
+struct Sized {
+    prompt_tokens: u32,
+}
+
+#[async_trait]
+impl LlmProvider for Sized {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        let prompt_tokens = self.prompt_tokens;
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::ContentDelta("Done.".into()));
+            yield Ok(StreamEvent::Usage(TokenUsage {
+                prompt_tokens,
+                completion_tokens: 10,
+                total_tokens: prompt_tokens + 10,
+                ..TokenUsage::default()
+            }));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+/// An agent on `Sized` that compacts past 1000 tokens, summarizing everything.
+async fn sized_agent(prompt_tokens: u32) -> Agent {
+    Agent::builder(Arc::new(Sized { prompt_tokens }))
+        .llm(AgentLlmConfig::new(
+            "openai:test".parse().expect("a model name"),
+        ))
+        .compact_at_tokens(Some(1000))
+        .keep_recent_tokens(0)
+        .build()
+        .await
+}
+
+/// A chat with some history to summarize.
+fn long_chat() -> Conversation {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("Plan my week."));
+    conversation.add(ConversationEntry::assistant("Monday is free."));
+    conversation
+}
+
+/// What a turn on `agent` streams, `Compacting` as the text `compacting`.
+async fn passes(agent: &mut Agent, conversation: &mut Conversation) -> Vec<String> {
+    let live = LiveRun::new(CancellationToken::new());
+    let input = AgentInput::User {
+        content: "And Tuesday?".into(),
+        context: None,
+        parts: None,
+    };
+    let stream = steer::run(agent, conversation, CancellationToken::new(), input, &live);
+    tokio::pin!(stream);
+    let mut seen = Vec::new();
+
+    while let Some(pass) = timeout(Duration::from_secs(30), stream.next())
+        .await
+        .expect("the turn goes on")
+    {
+        seen.push(match pass {
+            Pass::Compacting => "compacting".to_owned(),
+            Pass::Agent(AgentEvent::Compacted(_)) => "compacted".to_owned(),
+            Pass::Agent(AgentEvent::Done(_)) => "done".to_owned(),
+            Pass::Agent(AgentEvent::TextDelta(text)) => text,
+            Pass::Agent(_) | Pass::Steered(_) => continue,
+        });
+    }
+
+    seen
+}
+
+#[tokio::test]
+async fn a_reply_past_the_compaction_trigger_says_it_compacts_before_it_does() {
+    let mut agent = sized_agent(5000).await;
+    let mut conversation = long_chat();
+
+    let seen = passes(&mut agent, &mut conversation).await;
+
+    assert_eq!(seen, ["Done.", "compacting", "compacted", "done"]);
+}
+
+#[tokio::test]
+async fn a_reply_under_the_trigger_does_not_compact() {
+    let mut agent = sized_agent(500).await;
+    let mut conversation = long_chat();
+
+    let seen = passes(&mut agent, &mut conversation).await;
+
+    assert_eq!(seen, ["Done.", "done"]);
+}
+
+#[tokio::test]
+async fn a_tool_round_that_grows_the_context_past_the_trigger_compacts_next() {
+    let agent = sized_agent(900).await;
+    let mut conversation = long_chat();
+    let mut watch = CompactionWatch::default();
+    watch.event(&AgentEvent::Usage(TokenUsage {
+        prompt_tokens: 900,
+        completion_tokens: 10,
+        ..TokenUsage::default()
+    }));
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "call-1".into(),
+            name: "web_search".into(),
+            arguments: json!({}),
+        }],
+        None,
+    ));
+
+    // A short result keeps it under the trigger.
+    watch.tools(conversation.entries().len());
+    conversation.add(ConversationEntry::tool("call-1", "Sunny."));
+    assert!(!watch.due(Checkpoint::Tools, &agent, &conversation));
+
+    // A long one passes it: the next step compacts.
+    watch.tools(conversation.entries().len());
+    conversation.add(ConversationEntry::tool("call-1", "x".repeat(3000)));
+    assert!(watch.due(Checkpoint::Tools, &agent, &conversation));
+}
+
+#[test]
+fn recovery_that_summarizes_says_so() {
+    let summarizing =
+        AgentEvent::Status("Context limit reached; summarizing conversation...".into());
+    let retrying = AgentEvent::Status("Retrying in 2s (1/3).".into());
+
+    assert!(recovery_compacts(&summarizing));
+    assert!(!recovery_compacts(&retrying));
 }

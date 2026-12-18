@@ -17,6 +17,49 @@ export type SavedStep<T> =
   | { kind: "text"; html: string }
   | ({ kind: "tool" } & T);
 
+/// What the line under a running turn says it is doing: the model thinking,
+/// tools working, the chat's older messages being summarized, or the server
+/// out of reach while the app keeps trying it.
+export type LiveKind = "thinking" | "working" | "compacting" | "unreachable";
+export interface LiveLine { kind: LiveKind; start: number | null }
+
+/// What holds a running turn up besides the model, each since when: the
+/// server summarizing the chat, and the server out of reach.
+export interface Holdups { compacting: number | null; unreachable: number | null }
+
+export const noHoldups = (): Holdups => ({ compacting: null, unreachable: null });
+
+/// What a run said that moves its holdups on: summarizing started or
+/// ended, the server was lost or came back, or the model or a tool did
+/// something, which says the server answers and is not summarizing.
+export type HoldupEvent =
+  | { kind: "compacting" }
+  | { kind: "compacted" }
+  | { kind: "connection"; reach: "lost" | "back" }
+  | { kind: "progress" };
+
+/// `holdups` after `event`, at `now`. A holdup already going keeps its start.
+export function heldUp(holdups: Holdups, event: HoldupEvent, now: number): Holdups {
+  switch (event.kind) {
+    case "compacting": return { ...holdups, compacting: holdups.compacting ?? now };
+    case "compacted": return { ...holdups, compacting: null };
+    case "connection": return { ...holdups, unreachable: event.reach === "lost" ? holdups.unreachable ?? now : null };
+    case "progress": return noHoldups();
+  }
+}
+
+/// The line under a running turn that started at `begun`, `null` while
+/// the text it writes last says it is alive. A server out of reach shows
+/// over everything, then summarizing, each with its own clock.
+export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: number | null): LiveLine | null {
+  if (holdups.unreachable !== null) return { kind: "unreachable", start: holdups.unreachable };
+  if (holdups.compacting !== null) return { kind: "compacting", start: holdups.compacting };
+  const last = steps.at(-1);
+  if (last?.kind === "text") return null;
+  const thinking = (last?.kind === "thinking" && last.thought.ms === null) || !toolSteps(steps).some(step => step.state === "run");
+  return { kind: thinking ? "thinking" : "working", start: begun };
+}
+
 /// The model thought `delta`: it goes on the thought it is writing, or
 /// starts the next one.
 export function think(steps: TurnStep[], delta: string, now: number) {

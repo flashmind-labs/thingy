@@ -17,7 +17,7 @@ import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
+import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
@@ -40,13 +40,36 @@ export type BarEvent =
   | ({ kind: "approval" } & Asking)
   | { kind: "transcript"; text: string }
   | { kind: "error"; message: string }
-  | { kind: "finished"; status: string };
+  | { kind: "finished"; status: string }
+  /// The server summarizes the chat's older messages before it goes on.
+  | { kind: "compacting" }
+  | { kind: "compacted" }
+  /// The server is out of reach while the app keeps trying it, or back.
+  | { kind: "connection"; reach: "lost" | "back" };
+
+/// How `ev` moves a turn's holdups on, `null` when it does not.
+function holdupEvent(ev: BarEvent): HoldupEvent | null {
+  switch (ev.kind) {
+    case "compacting":
+    case "compacted":
+    case "connection":
+      return ev;
+    case "text":
+    case "reasoning":
+    case "tool_started":
+    case "tool_result":
+      return { kind: "progress" };
+    default:
+      return null;
+  }
+}
 
 export function finish(id: string | null, turn: Turn) {
   // A chat with no id yet is in no list.
   if (id) touch(id);
   turnState(turn).done = true;
   turnState(turn).ended = Date.now();
+  turnState(turn).holdups = noHoldups();
   endThought(turn);
   stopTools(turnState(turn).steps);
 
@@ -177,6 +200,10 @@ export function follow(id: string | null, first: Turn) {
     // Batched text goes first when anything else comes, so steps keep
     // their order; thoughts batch with each other.
     if (frame && (ev.kind === "text" ? text !== null && text.segment !== ev.segment : ev.kind !== "reasoning" || text !== null)) flush();
+    const holdup = holdupEvent(ev), before = turnState(turn).holdups;
+    const after = holdup ? heldUp(before, holdup, Date.now()) : before;
+    const holdupsMoved = after.compacting !== before.compacting || after.unreachable !== before.unreachable;
+    turnState(turn).holdups = after;
 
     switch (ev.kind) {
       case "started":
@@ -230,7 +257,13 @@ export function follow(id: string | null, first: Turn) {
         if (ev.status === "interrupted") stoppedRow(turn, "Cut off by a server restart");
         finish(id, turn);
         break;
+      case "compacting":
+      case "compacted":
+      case "connection":
+        break;
     }
+
+    if (holdupsMoved && !turnState(turn).done) drawWork(turn);
 
     if (followed(turn)) keepDown();
   };

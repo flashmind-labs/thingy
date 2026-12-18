@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endAgent, endTool, foldsWhenDone, layout, mergeSteps, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, mergeSteps, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null, args: null, output: null });
 
@@ -195,4 +195,45 @@ test("a stopped turn's steps show when it is done", () => {
   const open = layout(steps, false, !foldsWhenDone({ stopped: true, failed: false, status: null }));
   const rows = open.flatMap(block => block.kind === "work" ? block.rows : []);
   assert.deepEqual(rows.map(row => row.kind), ["thinking", "tool", "thinking", "tool"]);
+});
+
+test("a running turn's line says what holds it up, each from its own start", () => {
+  const steps = streamed();
+  startTool(steps, tool("b"), 5000);
+  let holdups = noHoldups();
+
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0 });
+
+  holdups = heldUp(holdups, { kind: "compacting" }, 6000);
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000 });
+
+  // Out of reach shows over summarizing; trying again keeps its start.
+  holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 7000);
+  holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 9000);
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "unreachable", start: 7000 });
+
+  holdups = heldUp(holdups, { kind: "connection", reach: "back" }, 10000);
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000 });
+
+  holdups = heldUp(holdups, { kind: "compacted" }, 11000);
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0 });
+});
+
+test("anything the model or a tool does ends every holdup", () => {
+  let holdups = heldUp(noHoldups(), { kind: "compacting" }, 1);
+  holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 2);
+
+  assert.deepEqual(heldUp(holdups, { kind: "progress" }, 3), noHoldups());
+});
+
+test("text written last hides the line, unless the turn is held up", () => {
+  const steps: TurnStep[] = [];
+  write(steps, 0, "<p>Here it is</p>", 0);
+
+  assert.equal(liveLine(steps, noHoldups(), 0), null);
+  assert.deepEqual(liveLine(steps, heldUp(noHoldups(), { kind: "connection", reach: "lost" }, 5), 0), { kind: "unreachable", start: 5 });
+});
+
+test("a turn that has done nothing yet thinks", () => {
+  assert.deepEqual(liveLine([], noHoldups(), 42), { kind: "thinking", start: 42 });
 });

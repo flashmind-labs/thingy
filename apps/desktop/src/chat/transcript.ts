@@ -14,6 +14,7 @@ import type { Chart } from "./charts.ts";
 import type { WebSource } from "./history.ts";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
 import type { ToolKind } from "./turn-format.ts";
+import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 
@@ -31,7 +32,7 @@ export interface StepDetails { args: string | null; output: string | null }
 export interface WorkAgent { steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
-export interface WorkLive { thinking: boolean; start: number | null }
+export type WorkLive = LiveLine;
 /// Calls of one tool that read the same, one after another, as one row
 /// that counts them and opens to each. `failed` counts the calls that failed.
 export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }

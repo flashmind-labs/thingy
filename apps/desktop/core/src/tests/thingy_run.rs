@@ -44,3 +44,37 @@ fn a_prompt_the_server_never_kept_is_not_found() {
 
     assert_eq!(retried_at(entries, &retried(None, "lost")), None);
 }
+
+fn reach(event: Option<BarEvent>) -> Option<Reach> {
+    match event {
+        Some(BarEvent::Connection { reach }) => Some(reach),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_lost_server_is_told_once_and_its_return_once() {
+    let mut reaching = Reaching::default();
+
+    // Opening on the first try says nothing.
+    assert_eq!(reach(reaching.opened()), None);
+
+    // Every failed try but the first is already told.
+    assert_eq!(reach(reaching.failed()), Some(Reach::Lost));
+    assert_eq!(reach(reaching.failed()), None);
+
+    assert_eq!(reach(reaching.opened()), Some(Reach::Back));
+    assert_eq!(reach(reaching.opened()), None);
+}
+
+#[test]
+fn bar_events_for_progress_read_as_the_bar_expects() {
+    let lost = serde_json::to_value(BarEvent::Connection { reach: Reach::Lost }).expect("encodes");
+    let compacting = serde_json::to_value(BarEvent::Compacting).expect("encodes");
+
+    assert_eq!(
+        lost,
+        serde_json::json!({ "kind": "connection", "reach": "lost" })
+    );
+    assert_eq!(compacting, serde_json::json!({ "kind": "compacting" }));
+}

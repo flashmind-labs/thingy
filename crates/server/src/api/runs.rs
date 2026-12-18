@@ -15,6 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> {
+    let progress = Progress::from(req.progress);
     let untyped = req.message.trim().is_empty();
 
     if (untyped && req.voice.is_none()) || req.message.len() > 32768 {
@@ -41,7 +42,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
 
         match cx.user.run_for_spoken(req.session_id, &request).await? {
             Some(CreateRun::Created(run) | CreateRun::Existing(run)) => {
-                return follow(&cx, run, 0, &sink).await;
+                return follow(&cx, run, 0, progress, &sink).await;
             }
             Some(CreateRun::Conflict) => {
                 return Err(ApiError::Conflict {
@@ -90,7 +91,9 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     };
 
     match cx.app.submit(&cx.user, message).await? {
-        CreateRun::Created(run) | CreateRun::Existing(run) => follow(&cx, run, 0, &sink).await,
+        CreateRun::Created(run) | CreateRun::Existing(run) => {
+            follow(&cx, run, 0, progress, &sink).await
+        }
         CreateRun::Conflict => Err(ApiError::Conflict {
             message: "session busy".into(),
         }),
@@ -218,18 +221,52 @@ pub(super) async fn stop_agent(cx: Cx, StopAgent { run_id, agent }: StopAgent) -
 
 /// Resumes a run's events after `after`, the last `seq` the client saw.
 pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Reply<()> {
-    let GetEvents { run_id, after } = req;
+    let GetEvents {
+        run_id,
+        after,
+        progress,
+    } = req;
 
     if after < 0 {
         return Err(ApiError::bad_request("after must be >= 0"));
     }
 
     let run = owned_run(&cx, &run_id).await?;
-    follow(&cx, run, after, &sink).await
+    follow(&cx, run, after, Progress::from(progress), &sink).await
+}
+
+/// Whether a stream carries the events older apps cannot read, which say
+/// what the run does while nothing else streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    Shown,
+    Hidden,
+}
+
+impl From<bool> for Progress {
+    fn from(asked: bool) -> Self {
+        if asked { Self::Shown } else { Self::Hidden }
+    }
+}
+
+impl Progress {
+    /// Whether a stream with this setting sends `event`.
+    pub(super) fn sends(self, event: &RunEvent) -> bool {
+        match event {
+            RunEvent::Compacting {} | RunEvent::Compacted {} => self == Self::Shown,
+            _ => true,
+        }
+    }
 }
 
 /// Sends the run's events after `after` until it finishes; a finished run keeps only its status.
-pub(super) async fn follow(cx: &Cx, run: Run, mut after: i64, sink: &Sink<Event>) -> Reply<()> {
+pub(super) async fn follow(
+    cx: &Cx,
+    run: Run,
+    mut after: i64,
+    progress: Progress,
+    sink: &Sink<Event>,
+) -> Reply<()> {
     let Some(live) = cx.app.live(&run.id).await else {
         let finished = Event {
             seq: after + 1,
@@ -266,6 +303,11 @@ pub(super) async fn follow(cx: &Cx, run: Run, mut after: i64, sink: &Sink<Event>
         }
 
         after = event.seq;
+
+        if !progress.sends(&event.event) {
+            continue;
+        }
+
         let finished = matches!(event.event, RunEvent::RunFinished { .. });
         sink.send(&event).await?;
 

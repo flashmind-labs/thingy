@@ -289,6 +289,45 @@ test("streamed thought updates keep the thought body mounted", async ({ page }) 
   expect(await thought.evaluate(el => el === Reflect.get(window, "thoughtBody"))).toBe(true);
 });
 
+test("the live line says when the chat is summarized and when the server is out of reach", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "runEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.locator("#ask").fill("Plan my week");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "runEvent"))).toBe("function");
+  const line = page.locator(".dlive .lb");
+  const send = (event: unknown) => page.evaluate(event => Reflect.get(window, "runEvent")(event), event);
+  await expect(line).toHaveText("Thinking");
+
+  await send({ kind: "compacting" });
+  await expect(line).toHaveText("Compacting the chat");
+  await send({ kind: "connection", reach: "lost" });
+  await expect(line).toHaveText("Can't reach Thingy's server, retrying");
+  await send({ kind: "connection", reach: "back" });
+  await expect(line).toHaveText("Compacting the chat");
+  await send({ kind: "compacted" });
+  await expect(line).toHaveText("Thinking");
+
+  // Out of reach after the reply began writing still says so.
+  await send({ kind: "text", segment: 0, html: "<p>Monday</p>" });
+  await expect(page.locator(".dlive")).toHaveCount(0);
+  await send({ kind: "connection", reach: "lost" });
+  await expect(line).toHaveText("Can't reach Thingy's server, retrying");
+  await send({ kind: "text", segment: 0, html: "<p>Monday is free.</p>" });
+  await expect(page.locator(".dlive")).toHaveCount(0);
+});
+
 test("history can add prompt pictures to an existing React turn", async ({ page }) => {
   const errors = pageErrors(page);
   const user = { role: "user", text: "See this", at: 1, images: [], model: "", thinking: "" };

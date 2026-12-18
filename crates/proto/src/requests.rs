@@ -50,7 +50,8 @@ requests! {
     /// `SpokenTurns`); a `voice` message is spoken either way. `screen` is
     /// what the Mac showed when a spoken message was sent, read by an app
     /// that keeps tables (`desktop::Tree::table`), so live mode acts on it
-    /// without reading it first.
+    /// without reading it first. `progress` asks for the run's
+    /// `RunEvent::Compacting` and `Compacted`, which older apps cannot read.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -70,10 +71,18 @@ requests! {
         spoken: bool,
         #[serde(default)]
         screen: Option<desktop::Tree>,
+        #[serde(default)]
+        progress: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
-    5 GetEvents { run_id: String, after: i64 } => Stream<Event>
+    /// `progress` as for `Chat`.
+    5 GetEvents {
+        run_id: String,
+        after: i64,
+        #[serde(default)]
+        progress: bool,
+    } => Stream<Event>
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>
     7 ListSessions {} => Call<Vec<Session>>

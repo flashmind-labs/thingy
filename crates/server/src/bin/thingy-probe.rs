@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
             let request = GetEvents {
                 run_id: (*run_id).to_owned(),
                 after: 0,
+                progress: false,
             };
             let mut events = c.stream(&request).await?;
             let wait = Duration::from_secs(45);
@@ -75,6 +76,7 @@ async fn chat(c: &Client, message: &str) -> Result<()> {
         voice: None,
         spoken: false,
         screen: None,
+        progress: false,
     };
     let mut events = c.stream(&request).await?;
     let wait = Duration::from_secs(120);
