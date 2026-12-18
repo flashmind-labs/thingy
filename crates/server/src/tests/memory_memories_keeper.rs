@@ -349,3 +349,81 @@ fn the_first_message_is_short_and_points_at_read_new() {
     assert!(text.contains("User's time zone: Europe/Madrid"), "{text}");
     assert!(text.contains("read_new"), "{text}");
 }
+
+#[tokio::test]
+async fn a_near_copy_is_known_and_a_stay_replaces_where_the_user_is() {
+    let db = TestDb::new().await.expect("test database");
+    let user = User::for_test(db.store().await.expect("store"), "alice");
+    let tools = keeper_tools(&user);
+    let remember = named(&tools, REMEMBER);
+    let id_of = |result: &ToolResult| {
+        serde_json::from_str::<Value>(&result.output()).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let home = call(
+        remember,
+        json!({"text": "The user lives at 4 Elm Street in Oslo.", "at": "2026-12-15 18", "kind": "fact"}),
+    )
+    .await;
+    let home = id_of(&home);
+    let again = call(
+        remember,
+        json!({"text": "The user lives in Oslo at 4 Elm Street.", "at": "2026-12-16 10", "kind": "fact"}),
+    )
+    .await;
+    let again: Value = serde_json::from_str(&again.output()).unwrap();
+    assert_eq!(again["stored"], false, "{again}");
+    assert_eq!(again["already_known"]["id"], home.as_str());
+
+    let away = call(
+        remember,
+        json!({"text": "The user is not living in Europe now.", "at": "2026-12-16 10", "kind": "fact"}),
+    )
+    .await;
+    let away = id_of(&away);
+    let rome = call(
+        remember,
+        json!({"text": "The user is in Europe now: Rome.", "at": "2026-12-18 10", "kind": "fact",
+               "valid_from": "2026-12-18", "valid_until": "2027-01-09"}),
+    )
+    .await;
+    let rome: Value = serde_json::from_str(&rome.output()).unwrap();
+    assert_eq!(rome["related"][0]["id"], away.as_str(), "{rome}");
+    let rome_id = rome["id"].as_str().unwrap().to_owned();
+    let forget = named(&tools, FORGET);
+    let forgotten = call(forget, json!({"id": rome_id, "reason": "stored again"})).await;
+    assert!(forgotten.is_success());
+
+    let replaced = call(
+        remember,
+        json!({"text": "The user is in Rome from 2026-12-18 to 2027-01-09.", "at": "2026-12-18 10",
+               "kind": "fact", "valid_from": "2026-12-18", "valid_until": "2027-01-09",
+               "replaces": away, "reason": "the user is in Rome for the holidays"}),
+    )
+    .await;
+    assert!(replaced.is_success(), "{}", replaced.output());
+
+    let rows = user.memory_rows().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let stay = rows.iter().find(|row| row.id == away).unwrap();
+    assert_eq!(
+        stay.content,
+        "The user is in Rome from 2026-12-18 to 2027-01-09."
+    );
+    assert_eq!(
+        stay.valid,
+        Validity {
+            from: NaiveDate::from_ymd_opt(2026, 12, 18),
+            until: NaiveDate::from_ymd_opt(2027, 1, 9),
+        }
+    );
+    let history = user.memory_history(&away).await.unwrap();
+    assert_eq!(
+        history[0].row.content,
+        "The user is not living in Europe now."
+    );
+    assert!(rows.iter().any(|row| row.id == home));
+}

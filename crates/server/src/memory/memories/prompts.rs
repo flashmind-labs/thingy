@@ -1,6 +1,6 @@
 //! The prompts that learn memories from a reading and curate them.
 
-use super::{Hit, days};
+use super::{Hit, curation::current, days};
 use crate::{
     protocol::MemorySource,
     store::{MemoryRow, Scope},
@@ -92,7 +92,8 @@ Never keep one-off errands and admin (utilities, meters, deliveries, repairs, su
 payments and statements, events and episodes that only mattered at the time, plans that are already over by \
 today, guesses (nothing \"likely\" or \"probably\"), general knowledge, or secrets and numbers such as \
 passwords, codes, tokens, card, account, contract or ID numbers.
-Known memories are listed with their ids. If a fact is already known, do nothing. If the text shows a known \
+Known memories are listed with their ids. If a fact is already known, even in other words (the same address \
+written another way), do nothing. If the text shows a known \
 fact changed or extends it, update it by id with the full new text. Forget a memory by id only when the text \
 shows it is no longer true; never because the text does not mention it. Otherwise add it.
 A fact that only holds for a while (a trip, a visit, a stay, an appointment, a temporary job) gets valid_from \
@@ -130,12 +131,17 @@ Clean it up:
 - Keep one independently useful fact per memory, with enough context to identify its subject. Split a memory \
 that contains distinct facts into separate self-contained sentences. Keep dates and qualifications; only split \
 when all resulting facts have the same days as the original. Do not invent facts.
-- Merge only memories that say the same fact with the same meaning and days. A shared subject or topic is not \
-enough. Keep each distinct detail in its own memory.
+- Merge memories that say the same fact with the same meaning, even in other words or with more or less detail, \
+like one address written several ways: the merge keeps every detail and the others are kept as its history. A \
+shared subject or topic is not enough, and facts with different days are not the same fact. Keep each distinct \
+detail in its own memory.
 - When two memories clearly contradict each other, keep the newer one and supersede the older with it, unless the older \
 was said by the user and the newer was only learned; then keep both. \
 A superseded memory is kept as the newer one's history; never forget the losing side of a contradiction. \
-Differences in time or context may explain both statements; when unsure, keep both.
+Differences in time or context may explain both statements; when unsure, keep both. Where the user lives and \
+where they are for a while are different facts: a stay elsewhere does not contradict their home, but it does \
+contradict a memory without days about where they are now or are not, like \"is not in Europe\"; supersede that \
+one with the stay.
 - Forget memories that are trivial, a one-off task, general knowledge rather than about what these memories \
 are about, or a secret such as a password or code. Never forget a memory said by the user unless its days are over.
 - A memory marked over has passed. When it still says something lasting, like a place the user went, \
@@ -149,7 +155,8 @@ Leave everything else alone; most memories need nothing. Each id may appear in a
 pub(super) const CURATE_PROFILE: &str = "Then pick the profile: the ids of at most 15 memories that matter in nearly every chat, such as the user's \
 name, how they want Thingy to answer, their closest people, where they live and work, and their job, mostly from \
 identity, people, preference and work. Not projects, \
-passing interests or anything with days. Memories marked core are in it now; keep it stable and change it only \
+passing interests or anything with days. Never pick a memory that one marked \"holds now\" contradicts; a \
+fact that holds now is shown beside the profile anyway. Memories marked core are in it now; keep it stable and change it only \
 for a better pick. A merged memory is named by any of its ids.
 ";
 
@@ -192,7 +199,13 @@ pub(crate) fn curate_prompt(rows: &[MemoryRow], today: NaiveDate) -> String {
     rows.sort_by(|a, b| a.category.cmp(&b.category));
 
     for row in rows {
-        let ended = if row.valid.ended(today) { ", over" } else { "" };
+        let ended = if row.valid.ended(today) {
+            ", over"
+        } else if current(&row.valid, today) {
+            ", holds now"
+        } else {
+            ""
+        };
         let core = if row.core { ", core" } else { "" };
         let _ = writeln!(
             text,

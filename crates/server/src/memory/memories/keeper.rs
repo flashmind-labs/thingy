@@ -48,7 +48,8 @@ Rules:
 - at is when it happened or was said, to the hour, in the user's local time. For something the user reports from the past (\"I met Ana yesterday at 6\"), use that time, not the step's. Write every relative time as an absolute one.
 - Store only what the user said or confirmed, what Thingy really did, or what Thingy found in the user's own data at their request. Never guesses, and never Thingy's suggestions or offers as if they were the user's wishes or plans.
 - Each memory is one short sentence, third person, self-contained, naming its subject (\"Ana, the user's sister, moved to Lisbon.\"), in the user's language.
-- If a known memory already says it, store nothing. If the chat corrects or updates one, call remember with replaces set to its id and a short reason. If the user says something is no longer true or asks to forget it, call forget.
+- Before you remember a fact, check the known memories, and search_memories when none of them is about it. If a known memory already says it, store nothing, and never store the same thing twice in one run. If the chat corrects, contradicts or updates a known memory, or makes it out of date, call remember with replaces set to its id and a short reason; never store the new fact beside the old one. If the user says something is no longer true or asks to forget it, call forget.
+- Where the user lives is not where they are now. A stay, trip or visit somewhere else is a dated memory with valid_from and valid_until (\"The user is in Madrid from 2026-12-18 to 2027-01-09.\"); it leaves where they live alone. Search for memories about where the user is or is not. Store the dated memory once, with replaces set to one that says where they are now or denies it (\"is not in Europe\"), and forget any other such memory with a reason.
 - Make as many tool calls as the chat needs, then stop. Store nothing if it teaches nothing.";
 
 /// One keeper run; the time limit only stops a stuck model.
@@ -76,6 +77,9 @@ const MAX_EARLIER_TURNS: usize = 10;
 const MAX_EARLIER_CHARS: usize = 1500;
 /// Most known memories one search returns.
 const MAX_FOUND: usize = 15;
+/// How close a known memory must be to show up beside a stored one (cosine 0.6), and how many do.
+const RELATED: f32 = 0.553;
+const MAX_RELATED: usize = 3;
 
 /// The keeper's first message: the zone, the local time now and the related known memories.
 pub(crate) fn task(zone: Tz, now: DateTime<Utc>, known: &[Hit]) -> String {
@@ -632,6 +636,7 @@ impl Tool for RememberTool {
                 "text": {"type": "string", "description": "One short third-person sentence naming its subject."},
                 "at": {"type": "string", "description": "When it happened or was said, in the user's local time: YYYY-MM-DD HH."},
                 "kind": {"type": "string", "enum": MemoryKind::VARIANTS},
+                "valid_from": {"type": "string", "description": "YYYY-MM-DD of the first day it holds, for a stay, trip or other thing that starts later or holds only for a while."},
                 "valid_until": {"type": "string", "description": "YYYY-MM-DD of the last day it holds, for plans, deadlines and other things that end."},
                 "replaces": {"type": "string", "description": "The id of a known memory this corrects or updates."},
                 "reason": {"type": "string", "description": "With replaces: why it changed, in a few words, such as \"the user moved\"."}
@@ -662,18 +667,13 @@ impl RememberTool {
             .ok_or_else(|| anyhow!("kind is required"))?
             .parse()
             .map_err(|_| anyhow!("kind must be one of {}", MemoryKind::VARIANTS.join(", ")))?;
-        let until = text_arg(args, "valid_until")
-            .map(|day| {
-                let day = day.get(..10).unwrap_or(day);
-                NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                    .map_err(|_| anyhow!("valid_until must be YYYY-MM-DD"))
-            })
-            .transpose()?;
+        let from = day_arg(args, "valid_from")?;
+        let until = day_arg(args, "valid_until")?;
         let fact = Fact {
             content: &text,
             category: None,
             source: MemorySource::Learned {},
-            valid: Some(Validity { from: None, until }),
+            valid: Some(Validity { from, until }),
             origin: Some(Origin {
                 reference: ledger.session_id.clone(),
                 quote: None,
@@ -705,14 +705,52 @@ impl RememberTool {
             return Ok(json!({"stored": true, "id": id}));
         }
 
+        if let Some(known) = ledger.user.known_memory(&fact).await? {
+            return Ok(json!({
+                "stored": false,
+                "already_known": {"id": known.id, "text": known.content},
+                "note": "Nearly the same memory is known. If yours corrects or updates it, call remember again with replaces set to its id; otherwise there is nothing to store."
+            }));
+        }
+
         let remembered = ledger.user.remember(fact).await?;
 
         if remembered.replaced {
             return Ok(json!({"already_known": true, "id": remembered.id}));
         }
 
-        Ok(json!({"stored": true, "id": remembered.id}))
+        let related: Vec<Value> = ledger
+            .user
+            .close_memories(&text, RELATED, MAX_RELATED + 1)
+            .await?
+            .into_iter()
+            .filter(|hit| hit.id != remembered.id)
+            .take(MAX_RELATED)
+            .map(|hit| json!({"id": hit.id, "text": hit.content}))
+            .collect();
+
+        if related.is_empty() {
+            return Ok(json!({"stored": true, "id": remembered.id}));
+        }
+
+        Ok(json!({
+            "stored": true,
+            "id": remembered.id,
+            "related": related,
+            "note": "If one of these says the same thing, forget the one you just stored. If what you stored makes one of them untrue or out of date, forget that one, naming why."
+        }))
     }
+}
+
+/// A `YYYY-MM-DD` argument, `None` when left out.
+fn day_arg(args: &Value, name: &str) -> Result<Option<NaiveDate>> {
+    text_arg(args, name)
+        .map(|day| {
+            let day = day.get(..10).unwrap_or(day);
+            NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .map_err(|_| anyhow!("{name} must be YYYY-MM-DD"))
+        })
+        .transpose()
 }
 
 struct ForgetTool(Arc<Ledger>);

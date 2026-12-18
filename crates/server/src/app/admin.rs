@@ -1,7 +1,8 @@
 //! Admin commands over a local Unix socket (`thingy-admin`): one command line in, reply lines out.
 //!
 //! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `split-memories USER_ID`
-//! reviews one user's memories in batches.
+//! reviews one user's memories in batches; `tidy-memories USER_ID` merges duplicates and
+//! drops stale facts across all of one user's memories, then picks their profile again.
 
 use super::App;
 use crate::memory::profile;
@@ -63,8 +64,9 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
         ["rescan"] => rescan(app, None).await,
         ["rescan", user] => rescan(app, Some(user)).await,
         ["split-memories", user] => split_memories(app, user).await,
+        ["tidy-memories", user] => tidy_memories(app, user).await,
         _ => Ok(vec![
-            "usage: rescan [USER_ID] | split-memories USER_ID".to_owned(),
+            "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID".to_owned(),
         ]),
     };
     let lines = reply.unwrap_or_else(|error| vec![format!("error: {error:#}")]);
@@ -85,6 +87,14 @@ async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
         .split_existing_memories(app.generator(user.id()))
         .await?;
     Ok(vec![format!("split memories: {changed} changes")])
+}
+
+async fn tidy_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
+    let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
+        return Ok(vec!["no such user".to_owned()]);
+    };
+    let changed = user.tidy_memories(app.generator(user.id())).await?;
+    Ok(vec![format!("tidied memories: {changed} changes")])
 }
 
 async fn rescan(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {

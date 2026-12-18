@@ -436,3 +436,93 @@ async fn a_memory_names_its_chat_while_the_chat_is_kept() {
     assert_eq!(copied[0].chat, None);
     assert!(copied[0].chat_deleted);
 }
+
+#[tokio::test]
+async fn mail_does_not_store_what_a_memory_already_says() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let home = alice
+        .remember(Fact {
+            source: MemorySource::Email {},
+            ..fact("Lives at 4 Elm Street, Oslo.")
+        })
+        .await
+        .unwrap()
+        .id;
+    let ops = memories::parse_learn_ops(
+        r#"{"ops":[
+        {"op":"add","content":"Lives in Oslo at Elm Street 4."},
+        {"op":"add","content":"Has a cat named Tom."}]}"#,
+    )
+    .unwrap();
+
+    let learned = alice
+        .apply_all(&[], ops, MemorySource::Email {}, "mail-1", &|_| None)
+        .await;
+    let stored: Vec<&str> = learned.iter().map(|l| l.content.as_str()).collect();
+    assert_eq!(stored, ["Has a cat named Tom."]);
+    let rows = alice.memory_rows().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row.id == home));
+}
+
+#[tokio::test]
+async fn tidying_merges_duplicates_keeping_history_and_picks_the_profile_once() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let place = |content| Fact {
+        category: Some("place"),
+        source: MemorySource::Email {},
+        ..fact(content)
+    };
+    let first = alice
+        .store
+        .add_memory(&alice.key, place("Lives at 4 Elm Street, Oslo."))
+        .await
+        .unwrap();
+    let second = alice
+        .store
+        .add_memory(&alice.key, place("Lives in Oslo at Elm Street 4."))
+        .await
+        .unwrap();
+    let name = alice
+        .store
+        .add_memory(
+            &alice.key,
+            Fact {
+                category: Some("identity"),
+                ..fact("Is called Sam.")
+            },
+        )
+        .await
+        .unwrap();
+    let answer = Answer(format!(
+        r#"{{"ops":[{{"op":"merge","ids":["{first}","{second}"],"content":"Lives at 4 Elm Street, Oslo."}}],
+        "core":["{name}"]}}"#
+    ));
+    let llm = llm();
+    let generator = Generator {
+        provider: &answer,
+        llm: &llm,
+        user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Low,
+    };
+
+    alice.tidy_memories(generator).await.unwrap();
+
+    let rows = alice.memory_rows().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let home = rows.iter().find(|row| row.category == "place").unwrap();
+    assert_eq!(home.content, "Lives at 4 Elm Street, Oslo.");
+    assert!(!home.core);
+    assert!(rows.iter().any(|row| row.id == name && row.core));
+    let was: Vec<String> = alice
+        .memory_history(&home.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|old| old.row.content)
+        .collect();
+    assert_eq!(home.id, first);
+    assert_eq!(was, ["Lives in Oslo at Elm Street 4."]);
+}

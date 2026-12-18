@@ -1,10 +1,13 @@
 //! Reads the model's learn and curate answers and plans the changes to the stored memories.
 
-use super::{MAX_CORE, MAX_CURATE_OPS, MAX_LEARN_OPS, MAX_PROFILE_CHARS, PROFILE_HEADER, days};
+use super::{
+    MAX_CORE, MAX_CURATE_OPS, MAX_LEARN_OPS, MAX_NOW, MAX_PROFILE_CHARS, NOW_MARK, NOW_RULE,
+    PROFILE_HEADER, days,
+};
 use crate::{
     memory::starters::unfence,
     protocol::MemorySource,
-    store::{MemoryRow, Origin, Scope, Validity},
+    store::{MemoryRow, Origin, Scope, UNFILED, Validity},
 };
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -194,14 +197,27 @@ pub(super) fn current(valid: &Validity, today: NaiveDate) -> bool {
     valid.until.is_some_and(|until| until >= today) && valid.from.is_none_or(|from| from <= today)
 }
 
-/// The profile's facts: what holds now, then the user's core memories, each with its days.
+/// Categories whose dated facts the profile shows while they hold, such as a stay
+/// somewhere; a fact not filed yet may be one of them.
+const NOW_CATEGORIES: [&str; 4] = ["place", "plan", "identity", UNFILED];
+
+/// The profile's facts: a few dated ones that hold today, soonest to end first, marked
+/// `NOW_MARK`, then the user's other core memories, each with its days.
 pub(crate) fn profile_facts(rows: &[MemoryRow], today: NaiveDate) -> Vec<String> {
     let about_user = || rows.iter().filter(|row| row.scope == Scope::User);
-    let now = about_user().filter(|row| current(&row.valid, today));
+    let mut now: Vec<&MemoryRow> = about_user()
+        .filter(|row| current(&row.valid, today) && NOW_CATEGORIES.contains(&row.category.as_str()))
+        .collect();
+    now.sort_by_key(|row| row.valid.until);
+    now.truncate(MAX_NOW);
+
     let core = about_user()
-        .filter(|row| row.core && !row.valid.ended(today) && !current(&row.valid, today));
-    now.chain(core)
-        .map(|row| format!("{}{}", row.content, days(&row.valid)))
+        .filter(|row| row.core && !row.valid.ended(today))
+        .filter(|row| !now.iter().any(|shown| shown.id == row.id));
+    let now = now
+        .iter()
+        .map(|row| format!("{}{}{NOW_MARK}", row.content, days(&row.valid)));
+    now.chain(core.map(|row| format!("{}{}", row.content, days(&row.valid))))
         .collect()
 }
 
@@ -218,10 +234,16 @@ pub(crate) fn languages(rows: &[MemoryRow], today: NaiveDate) -> Option<&str> {
 
 /// `profile_facts` cut to `MAX_PROFILE_CHARS`, or `None` when empty.
 pub(crate) fn profile(rows: &[MemoryRow], today: NaiveDate) -> Option<String> {
+    let facts = profile_facts(rows, today);
     let mut text = String::from(PROFILE_HEADER);
     let mut any = false;
 
-    for fact in profile_facts(rows, today) {
+    if facts.iter().any(|fact| fact.ends_with(NOW_MARK)) {
+        text.push('\n');
+        text.push_str(NOW_RULE);
+    }
+
+    for fact in facts {
         let line = format!("\n- {fact}");
         // A fact too long for what is left gives way to shorter ones.
         if text.chars().count() + line.chars().count() > MAX_PROFILE_CHARS {
@@ -262,6 +284,7 @@ pub(crate) enum Step {
 
 /// The days a merge of `rows` gets, never cutting a fact still holding short.
 /// `None` refuses merging a lasting fact with a dated one that still holds.
+/// A fact that only says when it started, and has started, counts as lasting.
 pub(super) fn merged_days(
     rows: &[&MemoryRow],
     asked: Option<Validity>,
@@ -270,7 +293,7 @@ pub(super) fn merged_days(
     let dated: Vec<&Validity> = rows
         .iter()
         .map(|row| &row.valid)
-        .filter(|valid| valid.from.is_some() || valid.until.is_some())
+        .filter(|valid| valid.until.is_some() || valid.from.is_some_and(|from| from > today))
         .collect();
     if dated.iter().all(|valid| valid.ended(today)) {
         return Some(asked.unwrap_or_default());

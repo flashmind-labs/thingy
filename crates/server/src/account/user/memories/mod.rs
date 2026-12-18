@@ -173,6 +173,45 @@ impl User {
         })
     }
 
+    /// A memory that already states `fact`: nearly the same words in its scope, still holding,
+    /// and ending on the same day, so a changed plan is not taken for a known one.
+    pub(crate) async fn known_memory(&self, fact: &Fact<'_>) -> Result<Option<MemoryRow>> {
+        let today = self.today().await;
+        let valid = fact.valid.unwrap_or_default();
+        let close = self
+            .store
+            .close_memories(
+                &self.key,
+                fact.content,
+                &fact.scope.clone().unwrap_or_default(),
+                DUPLICATE,
+            )
+            .await?;
+        Ok(close
+            .into_iter()
+            .map(|found| found.row)
+            .find(|row| !row.valid.ended(today) && row.valid.until == valid.until))
+    }
+
+    /// Memories about the user that still hold and score at least `threshold` against `text`, closest first.
+    pub(crate) async fn close_memories(
+        &self,
+        text: &str,
+        threshold: f32,
+        limit: usize,
+    ) -> Result<Vec<Hit>> {
+        let today = self.today().await;
+        Ok(self
+            .store
+            .close_memories(&self.key, text, &Scope::User, threshold)
+            .await?
+            .into_iter()
+            .filter(|found| !found.row.valid.ended(today))
+            .take(limit)
+            .map(|found| hit(found.row))
+            .collect())
+    }
+
     /// `update_memory` that keeps what the memory said before as history.
     pub(crate) async fn replace_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
         let fact = Fact {
@@ -387,6 +426,12 @@ impl User {
             valid: Some(fact.valid.unwrap_or_default()),
             ..fact
         };
+
+        // Mail and Slack repeat what is known in other words, such as an address.
+        if self.known_memory(&fact).await?.is_some() {
+            return Ok(None);
+        }
+
         let remembered = self.remember(fact).await?;
         Ok(Some(Learned {
             change: if remembered.replaced {
@@ -418,7 +463,38 @@ impl User {
             .filter(|row| row.scope == *scope)
             .take(MAX_CURATED)
             .collect();
-        self.curate_rows(generator, scope, rows, false).await
+        self.curate_rows(generator, scope, rows, Pass::Full).await
+    }
+
+    /// Curates every existing memory once, in batches of one category so duplicates meet,
+    /// then picks the profile from the user's newest memories; returns how many changed.
+    pub(crate) async fn tidy_memories(&self, generator: Generator<'_>) -> Result<usize> {
+        let rows = self.curated_rows().await?;
+        ensure!(
+            rows.len() < MAX_MEMORY_ROWS,
+            "too many memories for a complete tidy pass"
+        );
+        let mut groups: HashMap<(Scope, String), Vec<MemoryRow>> = HashMap::new();
+
+        for row in rows {
+            groups
+                .entry((row.scope.clone(), row.category.clone()))
+                .or_default()
+                .push(row);
+        }
+
+        let mut changed = 0;
+
+        for ((scope, _), rows) in groups {
+            for batch in rows.chunks(MAX_CURATED) {
+                changed += self
+                    .curate_rows(generator, &scope, batch.to_vec(), Pass::Tidy)
+                    .await?;
+            }
+        }
+
+        changed += self.curate_scope(generator, &Scope::User).await?;
+        Ok(changed)
     }
 
     /// Reviews every existing memory in bounded batches, applying only splits.
@@ -439,7 +515,7 @@ impl User {
         for (scope, rows) in scopes {
             for batch in rows.chunks(20) {
                 changed += self
-                    .curate_rows(generator, &scope, batch.to_vec(), true)
+                    .curate_rows(generator, &scope, batch.to_vec(), Pass::SplitOnly)
                     .await?;
             }
         }
@@ -452,8 +528,10 @@ impl User {
         generator: Generator<'_>,
         scope: &Scope,
         rows: Vec<MemoryRow>,
-        split_only: bool,
+        pass: Pass,
     ) -> Result<usize> {
+        let split_only = pass == Pass::SplitOnly;
+
         if rows.is_empty() {
             return Ok(0);
         }
@@ -464,6 +542,10 @@ impl User {
 
             if split_only {
                 system.push_str(" This pass only splits memories. Return only split operations, or an empty ops list. Do not merge, update, supersede or forget anything.");
+            }
+
+            if pass == Pass::Tidy {
+                system.push_str(" This pass reads one part of the memories and leaves the profile alone: leave out \"core\".");
             }
 
             let answer = generator.text(&system, curate_prompt(&rows, today)).await?;
@@ -481,7 +563,7 @@ impl User {
         let plan = plan_curation(ops, &by_id, today);
         let core = curation
             .core
-            .filter(|_| !split_only && *scope == Scope::User)
+            .filter(|_| pass == Pass::Full && *scope == Scope::User)
             .map(|core| core_ids(core, &plan, &by_id));
         let mut changed = 0;
 
@@ -640,3 +722,14 @@ impl User {
 #[cfg(test)]
 #[path = "../../../tests/account_user_memories.rs"]
 mod tests;
+
+/// What one curation pass over some memories may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Everything, and the profile when the memories are the user's.
+    Full,
+    /// Everything but the profile, for a batch that is only part of a scope.
+    Tidy,
+    /// Only splits.
+    SplitOnly,
+}

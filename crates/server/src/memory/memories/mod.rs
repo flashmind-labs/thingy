@@ -136,6 +136,12 @@ const MAX_PROFILE_CHARS: usize = 1500;
 /// The line a profile starts with, also how a chat finds the one it last got.
 pub(crate) const PROFILE_HEADER: &str =
     "What Thingy remembers about the user (background, not a topic; `memory` recall finds more):";
+/// Most dated facts holding today that the profile shows.
+const MAX_NOW: usize = 5;
+/// Ends a profile fact that holds today.
+pub(crate) const NOW_MARK: &str = " (holds now)";
+/// The profile's line, under its header, when it shows a fact that holds now.
+const NOW_RULE: &str = "A fact marked (holds now) is true today and, until it ends, wins over any other fact here it contradicts, such as where the user is.";
 /// A memory matched against a query.
 #[derive(Debug, Clone)]
 pub struct Hit {

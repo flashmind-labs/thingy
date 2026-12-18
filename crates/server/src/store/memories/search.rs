@@ -76,6 +76,21 @@ impl Store {
         scope: &Scope,
         threshold: f32,
     ) -> Result<Option<Scored>> {
+        Ok(self
+            .close_memories(user, text, scope, threshold)
+            .await?
+            .into_iter()
+            .next())
+    }
+
+    /// The user's memories in `scope` scoring at least `threshold` against `text`, closest first.
+    pub(crate) async fn close_memories(
+        &self,
+        user: &UserKey,
+        text: &str,
+        scope: &Scope,
+        threshold: f32,
+    ) -> Result<Vec<Scored>> {
         let mut similar = self
             .memories
             .similar(text)
@@ -92,7 +107,8 @@ impl Store {
             .await?
             .into_iter()
             .filter_map(|result| Scored::try_from(result).ok())
-            .find(|found| found.row.scope == *scope))
+            .filter(|found| found.row.scope == *scope)
+            .collect())
     }
 
     /// The user's memories that happened in `from..to`, newest first, at most `limit`.
