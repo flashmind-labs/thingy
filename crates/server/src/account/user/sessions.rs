@@ -5,8 +5,8 @@ use crate::{
     agent::images::Picture,
     app::UserNotice,
     protocol::{
-        FilePart, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ToolLabel, TurnSources,
-        UpdatePage, Upload, WebSource,
+        FilePart, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ToolArguments,
+        ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
         AlertRow, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment, NewFile,
@@ -259,6 +259,16 @@ impl User {
         }
 
         Ok(Some(self.store.tool_labels(session).await?))
+    }
+
+    /// What each tool call of the user's session was called with, oldest
+    /// first; `None` for no such session.
+    pub async fn tool_arguments(&self, session: Uuid) -> Result<Option<Vec<ToolArguments>>> {
+        if !self.store.owns_session(&self.key, session).await? {
+            return Ok(None);
+        }
+
+        Ok(Some(self.store.tool_arguments(session).await?))
     }
 
     /// Adds the web pages the reply to message `turn` used.

@@ -7,6 +7,10 @@ use crate::{
 use flashmind::core::{Conversation, ConversationEntry};
 
 fn tool(call_id: &str, description: &str) -> Step {
+    tool_with(call_id, description, "")
+}
+
+fn tool_with(call_id: &str, description: &str, arguments: &str) -> Step {
     Step {
         sent_at: Utc::now(),
         body: StepBody::Tool {
@@ -15,6 +19,7 @@ fn tool(call_id: &str, description: &str) -> Step {
             output: "tea".to_owned(),
             success: true,
             description: description.to_owned(),
+            arguments: arguments.to_owned(),
         },
     }
 }
@@ -40,7 +45,7 @@ async fn tool_steps_keep_what_they_showed() {
                 turn: TurnRecord::default(),
             },
         },
-        tool("a", "Recalling memories"),
+        tool_with("a", "Recalling memories", r#"{"query":"tea"}"#),
         // Saved without one, as every step was before descriptions.
         tool("b", ""),
     ];
@@ -82,6 +87,14 @@ async fn tool_steps_keep_what_they_showed() {
         })
         .collect();
     assert_eq!(described, ["Recalling memories", ""]);
+    let arguments = store.tool_arguments(chat).await.unwrap();
+    assert_eq!(
+        arguments,
+        [ToolArguments {
+            call_id: "a".to_owned(),
+            arguments: r#"{"query":"tea"}"#.to_owned(),
+        }]
+    );
 }
 
 #[tokio::test]
@@ -310,6 +323,7 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
                 output: "ELF\0\0\0binary".to_owned(),
                 success: true,
                 description: "Running cat\0".to_owned(),
+                arguments: "{\"command\":\"cat\0\"}".to_owned(),
             },
         },
         Step {

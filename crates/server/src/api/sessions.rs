@@ -63,6 +63,16 @@ pub(super) async fn get_tool_labels(
         .ok_or(ApiError::NotFound {})
 }
 
+pub(super) async fn get_tool_arguments(
+    cx: Cx,
+    GetToolArguments { session_id }: GetToolArguments,
+) -> Reply<Vec<ToolArguments>> {
+    cx.user
+        .tool_arguments(session_id)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
 pub(super) async fn get_session_sources(
     cx: Cx,
     GetSessionSources { session_id }: GetSessionSources,

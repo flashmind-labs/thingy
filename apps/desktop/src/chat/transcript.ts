@@ -23,7 +23,9 @@ export interface Turn {
   readonly body: ChatBody;
 }
 
-export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null }
+export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null }
+/// What a call was called with and returned, shown when its row opens.
+export interface StepDetails { args: string | null; output: string | null }
 /// An agent's step opens to its own calls and its report. `stop` stops it
 /// while it runs, and is `null` once it ended.
 export interface WorkAgent { steps: WorkStep[]; summary: string | null; stop: (() => void) | null }

@@ -2,7 +2,7 @@ import { AppLogo } from "./applogo-view.tsx";
 import { BackgroundView } from "./background-view.tsx";
 import { ApprovalFields } from "./approval-items-view.tsx";
 
-import { Fragment, memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
@@ -14,6 +14,7 @@ import { KIND_ICONS } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
+import { argumentsView, OUTPUT_FIRST, OUTPUT_MORE, outputView } from "./step-details-state.ts";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
@@ -22,7 +23,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeTurnElement, type ApprovalView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, type ApprovalView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -339,11 +340,47 @@ const AgentStepRow = memo(function AgentStepRow({ step, agent }: { step: WorkSte
     <div className="bd"><div><div className="in">{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="dsum">{agent.summary}</div>}</div></div></div>
   </div>;
 });
+/// A call as one row. Opened, it shows its whole target and, under it,
+/// what it was called with and what it returned, drawn only while open.
 const CallRow = memo(function CallRow({ step }: { step: WorkStep }) {
-  const [full, setFull] = useState(false);
-  const toggle = () => { if (!window.getSelection()?.toString()) setFull(open => !open); };
-  return <div className={`dcoderen tool row step${full ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={full} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setFull(open => !open); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>;
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const toggle = () => { if (!window.getSelection()?.toString()) setOpen(shown => !shown); };
+  return <>
+    <div className={`dcoderen tool row step${open ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
+    {open && step.details && <StepDetailsView id={panel} details={step.details} running={step.state === "run"} />}
+  </>;
 });
+/// What an open call was called with and what it returned, its output cut
+/// short until "Show more", and never past `OUTPUT_MORE`.
+function StepDetailsView({ id, details, running }: { id: string; details: StepDetails; running: boolean }) {
+  const [limit, setLimit] = useState(OUTPUT_FIRST);
+  const args = argumentsView(details.args);
+  const output = details.output === null ? null : outputView(details.output, limit);
+  return <div className="dstepd" id={id} role="region" aria-label="Step details">
+    <div className="hd">Called with</div>
+    {args.kind === "lines" ? <dl>{args.lines.map(line => <Fragment key={line.key}><dt>{line.key}</dt><dd>{line.value}</dd></Fragment>)}</dl>
+      : args.kind === "text" ? <pre>{args.text}</pre>
+      : <div className="none">{running ? "Shows once the reply finishes" : "Not kept for this step"}</div>}
+    <div className="hd">Returned{output !== null && output.text.trim() !== "" && details.output !== null && <CopyText text={details.output} />}</div>
+    {output === null ? <div className="none">{running ? "Still running" : "Nothing kept"}</div>
+      : output.text.trim() === "" ? <div className="none">Nothing</div>
+      : <pre>{output.text}</pre>}
+    {output !== null && output.more > 0 && (limit < OUTPUT_MORE
+      ? <button className="more" onClick={() => setLimit(OUTPUT_MORE)}>Show more</button>
+      : <div className="none">Cut short</div>)}
+  </div>;
+}
+/// Copies `text`, then shows a check for a moment.
+function CopyText({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <button className="cp" aria-label={copied ? "Copied" : "Copy output"} title="Copy output" onClick={() => void writeClipboard(text).then(() => setCopied(true), error => console.warn(error))}>{copied ? <Icon name="check" /> : <Icon name="copy" />}</button>;
+}
 /// Repeated calls of one tool as one line with their count, which opens to each call.
 const WorkStepsRow = memo(function WorkStepsRow({ group }: { group: WorkStepGroup }) {
   const [open, setOpen] = useState(false);

@@ -1395,6 +1395,12 @@ requests! {
     /// mailbox the server does not know. Servers from before it do not
     /// answer it, and the app opens no email.
     441 ReadEmail { email: EmailRef } => Call<Email>
+    /// What each tool call of a session was called with, by
+    /// `HistoryTool::call_id`, as JSON cut to 8 KiB. Calls saved before the
+    /// server kept them are left out, as are a sub-agent's own calls.
+    /// `NotFound` when the caller has no such session. Servers from before
+    /// it do not answer it, and the app shows steps without their arguments.
+    442 GetToolArguments { session_id: Uuid } => Call<Vec<ToolArguments>>
 }
 
 #[cfg(test)]

@@ -151,3 +151,77 @@ export function toolLabel(name: string) {
   return cap(words.join(" "));
 }
 
+
+/// The most of a call's query or address its row shows.
+const TARGET_MAX = 60;
+/// The arguments that say what a call was about, in the order they are looked for.
+const TARGET_KEYS = ["query", "q", "search", "url", "urls", "text", "subject", "name", "path", "file_name", "title"];
+/// What a `memory` call does, by its `action`.
+const MEMORY_VERBS: Record<string, string> = { recall: "Recalling", store: "Remembering", update: "Updating", forget: "Forgetting" };
+
+/// What a call of tool `name` with `args` (JSON) was about, as its row's
+/// label: "Searching “green tea”", "Reading example.com/menu". `null` when
+/// its arguments say nothing worth showing, and the row keeps its label.
+export function stepDetail(name: string, args: string | null): string | null {
+  const fields = argumentObject(args);
+  if (!fields || name === SPAWN_AGENT) return null;
+  const target = callTarget(fields);
+  if (!target) return null;
+
+  if (name === "memory") {
+    const action = typeof fields.action === "string" ? MEMORY_VERBS[fields.action] : undefined;
+    return action ? `${action} ${target}` : null;
+  }
+
+  const label = toolLabel(name);
+  const head = label.split(" ", 1)[0];
+  // "Searching the web" becomes "Searching “tea”"; an app tool keeps its name.
+  if (head.endsWith("ing") && PAST[head.toLowerCase()]) return `${head} ${target}`;
+  return label ? `${label} ${target}` : null;
+}
+
+/// `args` as an object, or `null` when it is not one, such as arguments cut short.
+export function argumentObject(args: string | null): Record<string, unknown> | null {
+  if (!args) return null;
+
+  try {
+    const value: unknown = JSON.parse(args);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/// What a call was about: the page it read, without its scheme, or what it
+/// searched, quoted. Long ones are cut.
+function callTarget(fields: Record<string, unknown>): string | null {
+  for (const key of TARGET_KEYS) {
+    const raw = fields[key];
+    const value = Array.isArray(raw) ? raw.find(item => typeof item === "string") : raw;
+    if (typeof value !== "string" || !value.trim()) continue;
+    const text = value.trim().replace(/\s+/g, " ");
+    const page = pageName(text);
+    return page ?? `“${cut(text, TARGET_MAX)}”`;
+  }
+
+  return null;
+}
+
+/// An http(s) address as "host/path", or `null` for any other text.
+function pageName(text: string): string | null {
+  if (!/^https?:\/\//i.test(text)) return null;
+
+  try {
+    const url = new URL(text);
+    const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
+    return cut(url.host.replace(/^www\./, "") + path, TARGET_MAX);
+  } catch {
+    return null;
+  }
+}
+
+/// `text` cut to `max` characters, with an ellipsis when it was longer.
+export function cut(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
+}

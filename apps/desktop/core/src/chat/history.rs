@@ -13,12 +13,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 use thingy_proto::{
-    Chart, GetSession, GetSessionImages, GetToolLabels, HistoryEntry, ImageRef, SPAWN_AGENT,
-    SentImages,
+    Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, HistoryEntry, ImageRef,
+    SPAWN_AGENT, SentImages,
 };
 use tokio::{join, time::timeout};
 use uuid::Uuid;
 
+/// The most of a tool call's output or arguments a step's details carry.
+pub const DETAIL_MAX: usize = 8 * 1024;
 /// How long a chat read from the copy waits for its tool labels.
 const LABELS_WAIT: Duration = Duration::from_millis(500);
 /// The server saves follow-up replies as this tool's result.
@@ -150,6 +152,11 @@ pub struct ToolStep {
     pub code_agent: Option<String>,
     /// A `spawn_agent` result's agent: its task, how it ended and its calls.
     pub agent: Option<Box<SpawnedAgent>>,
+    /// What the call returned, as `detail` shows it.
+    pub output: String,
+    /// What the call was called with, from `GetToolArguments`, as `detail`
+    /// shows it. `None` when the server did not keep them.
+    pub arguments: Option<String>,
 }
 
 /// An agent a turn spawned, as its `spawn_agent` step shows it.
@@ -279,26 +286,50 @@ impl Thingy {
         if let Some(turns) = session_id.and_then(|id| self.chats().session(id)) {
             // The copy shows at once: the labels only name tool steps
             // better, so a slow or absent server does not hold it back.
-            let labels = timeout(LABELS_WAIT, self.tool_labels(session_id))
-                .await
-                .unwrap_or_else(|_| {
-                    log::debug!("tool labels of {id} were slow; showing the chat without them");
-                    HashMap::new()
-                });
-            return Ok(with_labels(turns, labels));
+            let notes = async {
+                join!(
+                    self.tool_labels(session_id),
+                    self.tool_arguments(session_id)
+                )
+            };
+            let (labels, arguments) = timeout(LABELS_WAIT, notes).await.unwrap_or_else(|_| {
+                log::debug!("tool labels of {id} were slow; showing the chat without them");
+                (HashMap::new(), HashMap::new())
+            });
+            return Ok(with_arguments(with_labels(turns, labels), arguments));
         }
 
-        let (entries, images, labels) = join!(
+        let (entries, images, labels, arguments) = join!(
             self.call(GetSession { id: id.clone() }),
             self.call(GetSessionImages { session_id: id }),
             self.tool_labels(session_id),
+            self.tool_arguments(session_id),
         );
         let mut pictures = Pictures::new(images);
         let turns = entries?
             .into_iter()
             .map(|entry| turn(entry, &mut pictures))
             .collect();
-        Ok(with_labels(turns, labels))
+        Ok(with_arguments(with_labels(turns, labels), arguments))
+    }
+
+    /// What each tool call of chat `session_id` was called with, by call
+    /// id, as `detail` shows it. Empty from a server that does not keep them.
+    pub async fn tool_arguments(&self, session_id: Option<Uuid>) -> HashMap<String, String> {
+        let Some(session_id) = session_id else {
+            return HashMap::new();
+        };
+
+        match self.call(GetToolArguments { session_id }).await {
+            Ok(calls) => calls
+                .into_iter()
+                .map(|call| (call.call_id, detail(&call.arguments)))
+                .collect(),
+            Err(e) => {
+                log::debug!("tool arguments of {session_id}: {e}");
+                HashMap::new()
+            }
+        }
     }
 
     /// What each tool step of chat `session_id` showed while it ran, by
@@ -356,6 +387,20 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         // The text of a `code_agent` call that went through.
         code_agent: (name == CODE_AGENT && success).then(|| output.to_owned()),
         agent: spawned_agent(name, output),
+        output: detail(output),
+        arguments: None,
+    }
+}
+
+/// `text` as a step's details show it: secrets blanked, then cut to
+/// `DETAIL_MAX` bytes. Empty when the secrets could not be checked.
+pub fn detail(text: &str) -> String {
+    match thingy_report::redact(text) {
+        Ok(text) => text[..text.floor_char_boundary(DETAIL_MAX)].to_owned(),
+        Err(e) => {
+            log::warn!("a tool step's details were left out: {e}");
+            String::new()
+        }
     }
 }
 
@@ -428,6 +473,27 @@ fn with_labels(mut turns: Vec<Turn>, labels: HashMap<String, String>) -> Vec<Tur
                 && let Some(label) = labels.get(&step.call_id)
             {
                 step.label = Some(label.clone());
+            }
+        }
+    }
+
+    turns
+}
+
+/// `turns` with each tool step's arguments, where `arguments` has its call.
+fn with_arguments(mut turns: Vec<Turn>, mut arguments: HashMap<String, String>) -> Vec<Turn> {
+    if arguments.is_empty() {
+        return turns;
+    }
+
+    for turn in &mut turns {
+        let Turn::Assistant { steps, .. } = turn else {
+            continue;
+        };
+
+        for step in steps {
+            if let ReplyStep::Tool(step) = step {
+                step.arguments = arguments.remove(&step.call_id);
             }
         }
     }

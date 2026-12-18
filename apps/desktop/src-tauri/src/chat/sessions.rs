@@ -7,6 +7,7 @@ use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::{BarEvent, DataImage, FileUpload, Retried, Sent, Service, Turn, chat_id, to_bar},
 };
+use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
@@ -149,6 +150,16 @@ pub async fn open_session(
     // Made current before loading, so leaving the chat meanwhile is not undone.
     center::remember_for(&window, &thingy, Some(id.clone()));
     thingy.history(id).await
+}
+
+/// What each tool call of session `id` was called with, by call id, with
+/// secrets blanked. Empty from a server that does not keep them.
+#[tauri::command]
+pub async fn session_tool_arguments(
+    thingy: Service<'_>,
+    id: String,
+) -> Result<HashMap<String, String>> {
+    Ok(thingy.tool_arguments(Uuid::parse_str(&id).ok()).await)
 }
 
 /// The files other than pictures sent in a session, by the `at` of the

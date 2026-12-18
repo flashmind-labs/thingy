@@ -7,7 +7,7 @@ import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
-import { doneLabel } from "./tools.ts";
+import { DESCRIBED, doneLabel, stepDetail } from "./tools.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
 import { linkified, plural } from "../ui/format.ts";
@@ -86,15 +86,20 @@ function stepKind(name: string): ToolKind {
 /// A tool's stable, typed row; React updates its status in place. An
 /// agent's row of `turn` holds its own calls' rows.
 function stepRow(step: Step, index: number, turn: Turn): WorkStep {
-  const label = step.state === "ok" || step.state === "bad" ? doneLabel(step.label) : step.label;
-  const [, verb = label, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(label) ?? [];
+  const done = (text: string) => step.state === "ok" || step.state === "bad" ? doneLabel(text) : text;
+  const label = done(step.label);
+  // The row says what the call was about; a row of repeated calls keeps the tool's words.
+  const detail = DESCRIBED.has(step.name) ? null : stepDetail(step.name, step.args);
+  const shown = detail === null ? label : done(detail);
+  const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
   const key = step.id || `step:${index}`;
   const agent: WorkAgent | null = step.agent && {
     steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, turn), key: call.id || `${key}:${at}` })),
     summary: step.agent.summary,
     stop: step.state === "run" && step.id ? () => stopAgent(turn, step.id) : null,
   };
-  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent };
+  const details = agent ? null : { args: step.args, output: step.output };
+  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent, details };
 }
 
 /// Repeated calls of one tool as one row: running while one runs, stopped

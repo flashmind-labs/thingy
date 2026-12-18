@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { endAgent, endTool, foldsWhenDone, layout, mergeSteps, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
-const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null });
+const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null, args: null, output: null });
 
 /// A live turn that thinks, writes, calls a tool, thinks again and writes again.
 function streamed(): TurnStep[] {
@@ -12,7 +12,7 @@ function streamed(): TurnStep[] {
   write(steps, 0, "<p>Progress</p>", 1000);
   write(steps, 0, "<p>Progress so far.</p>", 1100);
   startTool(steps, tool("a"), 2000);
-  endTool(steps, "a", true);
+  endTool(steps, "a", true, "");
   think(steps, "Check again.", 3000);
   write(steps, 1, "<p>Second pass done.</p>", 4000);
   return steps;
@@ -51,10 +51,10 @@ test("a running turn keeps every call where it ran between its thoughts", () => 
   const steps: TurnStep[] = [];
   think(steps, "One.", 0);
   startTool(steps, tool("a"), 1000);
-  endTool(steps, "a", true);
+  endTool(steps, "a", true, "");
   think(steps, "Two.", 2000);
   startTool(steps, tool("b"), 3000);
-  endTool(steps, "b", false);
+  endTool(steps, "b", false, "");
   think(steps, "Three.", 4000);
   startTool(steps, tool("c"), 5000);
   assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c"]);
@@ -95,11 +95,11 @@ test("a saved turn leaves out quiet calls and joins the thinking they split", ()
     { kind: "text", html: "<p>Progress so far.</p>" },
     { kind: "tool", name: "search_mail", success: false },
     { kind: "text", html: "" },
-  ], (call: { name: string; success: boolean }) => call.name === "suggest_replies" ? null : { id: "", name: call.name, label: call.name, state: call.success ? "ok" : "bad", agent: null });
+  ], (call: { name: string; success: boolean }) => call.name === "suggest_replies" ? null : { id: "", name: call.name, label: call.name, state: call.success ? "ok" : "bad", agent: null, args: null, output: null });
   assert.deepEqual(steps, [
     { kind: "thinking", thought: { text: "First look.\n\nMore.", start: 0, ms: null, touched: false, open: false, ended: false } },
     { kind: "text", segment: null, html: "<p>Progress so far.</p>" },
-    { kind: "tool", step: { id: "", name: "search_mail", label: "search_mail", state: "bad", agent: null } },
+    { kind: "tool", step: { id: "", name: "search_mail", label: "search_mail", state: "bad", agent: null, args: null, output: null } },
   ]);
 });
 
@@ -115,13 +115,13 @@ test("the server's copy keeps what the reader did to a thought", () => {
 });
 
 test("repeated calls of one tool share a row that counts them", () => {
-  const move = (id: string) => ({ id, name: "outlook_move_message", label: "Outlook move message", state: "run" as const, agent: null });
+  const move = (id: string) => ({ id, name: "outlook_move_message", label: "Outlook move message", state: "run" as const, agent: null, args: null, output: null });
   const steps: TurnStep[] = [];
   think(steps, "Clean up.", 0);
   for (let n = 0; n < 22; n++) startTool(steps, move(`m${n}`), 1000 + n);
-  endTool(steps, "m3", false);
+  endTool(steps, "m3", false, "");
   // A batch says how many items it acts on, so it is a row of its own.
-  startTool(steps, { id: "batch", name: "outlook_batch_move_messages", label: "Outlook batch move messages, 20 items", state: "run", agent: null }, 2000);
+  startTool(steps, { id: "batch", name: "outlook_batch_move_messages", label: "Outlook batch move messages, 20 items", state: "run", agent: null, args: null, output: null }, 2000);
   think(steps, "Again.", 3000);
   startTool(steps, move("later"), 4000);
 
@@ -142,14 +142,14 @@ test("repeated calls of one tool share a row that counts them", () => {
 
 test("calls that read differently keep their own rows", () => {
   const steps: TurnStep[] = [];
-  startTool(steps, { id: "a", name: "attach", label: "Reading lease.pdf", state: "run", agent: null }, 0);
-  startTool(steps, { id: "b", name: "attach", label: "Reading notes.txt", state: "run", agent: null }, 1);
+  startTool(steps, { id: "a", name: "attach", label: "Reading lease.pdf", state: "run", agent: null, args: null, output: null }, 0);
+  startTool(steps, { id: "b", name: "attach", label: "Reading notes.txt", state: "run", agent: null, args: null, output: null }, 1);
   assert.deepEqual(shown(layout(steps, true, false)), ["start: tool a, tool b"]);
 });
 
 test("an agent's calls go inside its step, which keeps its own row and ends with its report", () => {
   const steps: TurnStep[] = [];
-  const agent = (id: string, task: string) => ({ id, name: "spawn_agent", label: `Agent: ${task}`, state: "run" as const, agent: { task, summary: null, steps: [] } });
+  const agent = (id: string, task: string) => ({ id, name: "spawn_agent", label: `Agent: ${task}`, state: "run" as const, agent: { task, summary: null, steps: [] }, args: null, output: null });
   startTool(steps, agent("a1", "Inbox"), 0);
   startTool(steps, agent("a2", "Inbox"), 1);
   startAgentCall(steps, "a1", tool("a1::c1"), 2);
@@ -163,7 +163,7 @@ test("an agent's calls go inside its step, which keeps its own row and ends with
   assert.deepEqual(first.agent?.steps.map(call => call.id), ["a1::c1"]);
   assert.deepEqual(second.agent?.steps.map(call => call.id), ["a2::c1"]);
 
-  endTool(steps, "a1::c1", true);
+  endTool(steps, "a1::c1", true, "");
   assert.equal(first.agent?.steps[0].state, "ok");
   endAgent(steps, "a1", { task: "Inbox", summary: "Moved 3.", steps: [tool("kept")] }, "ok");
   assert.equal(first.state, "ok");

@@ -354,3 +354,41 @@ fn reasoning_goes_before_the_step_it_led_to() {
         "First look.\n\nNeed more.\n\nCheck again.\n\nCut off."
     );
 }
+
+#[test]
+fn tool_steps_keep_what_they_were_called_with() {
+    let long = "x".repeat(MAX_TOOL_ARGUMENTS * 2);
+    let entries = [
+        ConversationEntry::user("Find tea"),
+        ConversationEntry::assistant_with_tool_calls(
+            "",
+            vec![
+                ToolCall {
+                    id: "a".into(),
+                    name: "web_search".into(),
+                    arguments: json!({ "query": "green tea" }),
+                },
+                ToolCall {
+                    id: "b".into(),
+                    name: "web_search".into(),
+                    arguments: json!({ "query": long }),
+                },
+            ],
+            None,
+        ),
+        ConversationEntry::tool("a", "ok"),
+        ConversationEntry::tool("b", "ok"),
+    ];
+    let out = steps(&entries, None, &CallNotes::default(), &HashMap::new());
+
+    let arguments: Vec<&str> = out
+        .steps
+        .iter()
+        .filter_map(|step| match &step.body {
+            StepBody::Tool { arguments, .. } => Some(arguments.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(arguments[0], r#"{"query":"green tea"}"#);
+    assert_eq!(arguments[1].len(), MAX_TOOL_ARGUMENTS);
+}

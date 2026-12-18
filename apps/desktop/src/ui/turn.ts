@@ -10,6 +10,11 @@ export interface Step {
   state: "run" | "ok" | "bad" | "stop";
   /// The agent a `spawn_agent` call runs, or `null` for any other call.
   agent: AgentRun | null;
+  /// What it was called with, as JSON with secrets blanked; `null` until
+  /// the server lists it, or when it kept none.
+  args: string | null;
+  /// What it returned, with secrets blanked and cut short; `null` while it runs.
+  output: string | null;
 }
 
 /// An agent a turn spawned: its task, its own calls and, once it ended, its

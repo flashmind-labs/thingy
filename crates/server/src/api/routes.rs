@@ -18,8 +18,8 @@ use super::{
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
         get_file, get_route, get_route_card, get_session, get_session_agents, get_session_files,
-        get_session_images, get_session_sources, get_tool_labels, list_chats, list_sessions,
-        pin_session, rename_session, search_chats, search_sessions,
+        get_session_images, get_session_sources, get_tool_arguments, get_tool_labels, list_chats,
+        list_sessions, pin_session, rename_session, search_chats, search_sessions,
     },
     settings::{
         add_app_account, add_mcp_server, connect_app, connect_mcp_server, disconnect_app,
@@ -116,6 +116,7 @@ pub fn router() -> Router {
         .call(get_session_files)
         .call(get_session_agents)
         .call(get_tool_labels)
+        .call(get_tool_arguments)
         .call(get_session_sources)
         .call(get_route)
         .call(get_route_card)

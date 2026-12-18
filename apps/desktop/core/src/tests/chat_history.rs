@@ -147,3 +147,40 @@ fn a_spawned_agent_shows_its_task_end_and_calls_with_the_files_it_sent() {
             .is_none()
     );
 }
+
+#[test]
+fn details_blank_secrets_and_stay_short() {
+    let step = tool_step("web_search", "c1", "token=abcdef0123456789abcdef", true);
+    assert!(!step.output.contains("abcdef0123456789"), "{}", step.output);
+    assert!(step.output.contains("[redacted]"));
+
+    let long = "é".repeat(DETAIL_MAX);
+    let shown = detail(&long);
+    assert!(shown.len() <= DETAIL_MAX);
+    assert!(shown.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn with_arguments_fills_the_calls_the_server_kept() {
+    let turns = vec![Turn::Assistant {
+        steps: vec![
+            ReplyStep::Tool(Box::new(tool_step("web_search", "c1", "[]", true))),
+            ReplyStep::Tool(Box::new(tool_step("web_search", "c2", "[]", true))),
+        ],
+        replies: Vec::new(),
+        model: String::new(),
+        cut_short: false,
+    }];
+    let arguments = HashMap::from([("c1".to_owned(), r#"{"query":"tea"}"#.to_owned())]);
+    let Turn::Assistant { steps, .. } = &with_arguments(turns, arguments)[0] else {
+        panic!("an assistant turn stays one");
+    };
+    let shown: Vec<Option<&str>> = steps
+        .iter()
+        .filter_map(|step| match step {
+            ReplyStep::Tool(step) => Some(step.arguments.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [Some(r#"{"query":"tea"}"#), None]);
+}

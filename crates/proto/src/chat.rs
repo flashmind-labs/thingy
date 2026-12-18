@@ -105,6 +105,13 @@ ffi_structs! {
         pub description: String,
     }
 
+    /// What a tool call was called with, as `GetToolArguments` lists it.
+    pub struct ToolArguments {
+        pub call_id: String,
+        /// The call's arguments as JSON, cut to 8 KiB, so maybe not whole.
+        pub arguments: String,
+    }
+
     /// A sub-agent or background job of a chat, as `ListWork` lists it.
     pub struct WorkItem {
         /// As the agent writes it, such as "w12". `CancelWork` takes it.

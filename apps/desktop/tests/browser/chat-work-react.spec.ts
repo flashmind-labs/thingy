@@ -434,3 +434,35 @@ test("a user's pictures sit on the right under their bubble", async ({ page }) =
   await expect(solo).toHaveAttribute("src", PIXEL);
   expect(await solo.evaluate(onTheRight, [".turn > .dcoderen.user", "#body"] as [string, string])).toBe(true);
 });
+
+test("a step opens to what it was called with and what it returned", async ({ page }) => {
+  const output = JSON.stringify({ results: Array.from({ length: 80 }, (_, i) => ({ title: `Result ${i}`, url: `https://example.com/${i}` })) });
+  const step = (query: string) => ({ kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output, arguments: JSON.stringify({ query }) });
+  const history = [{ role: "user", text: "Find tea", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step("green tea"), step("oolong"), { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "", cut_short: false }];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.locator("#body .tools .hd[data-turn]").click();
+
+  const group = page.locator("#body .dtrun");
+  await expect(group).toContainText("Searched the web ×2");
+  await group.locator("> button").click();
+  const row = group.locator(".dcoderen.tool.row").first();
+  await expect(row).toContainText("Searched");
+  await expect(row).toContainText("“green tea”");
+
+  await row.focus();
+  await row.press("Enter");
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const details = page.locator(".dstepd");
+  await expect(details).toHaveCount(1);
+  await expect(details.locator("dl")).toContainText("query");
+  await expect(details.locator("dl")).toContainText("green tea");
+  await expect(details.locator("pre")).toContainText("Result 0");
+  await expect(details.locator("pre")).not.toContainText("Result 79");
+  await details.getByRole("button", { name: "Show more" }).click();
+  await expect(details.locator("pre")).toContainText("Result 40");
+
+  await row.press("Enter");
+  await expect(details).toHaveCount(0);
+  expect(pageErrors(page)).toEqual([]);
+});

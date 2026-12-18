@@ -16,6 +16,8 @@ use std::{
 
 /// Tool outputs are cut to this many bytes.
 pub const MAX_TOOL_OUTPUT: usize = 16 * 1024;
+/// Tool call arguments are cut to this many bytes.
+pub const MAX_TOOL_ARGUMENTS: usize = 8 * 1024;
 /// A turn keeps the last this many bytes of its reasoning.
 pub const MAX_REASONING: usize = 16 * 1024;
 
@@ -49,6 +51,7 @@ pub fn steps(
 ) -> Steps {
     let mut out = Steps::default();
     let mut names: HashMap<&str, &str> = HashMap::new();
+    let mut arguments: HashMap<&str, &serde_json::Value> = HashMap::new();
     // A routine's or an event's label, from the context saved just before
     // its message.
     let mut scheduled = None;
@@ -66,6 +69,7 @@ pub fn steps(
         {
             for call in calls {
                 names.insert(&call.id, &call.name);
+                arguments.insert(&call.id, &call.arguments);
             }
         }
         if since.is_some_and(|since| entry.timestamp < since) || entry.is_summary() {
@@ -145,6 +149,10 @@ pub fn steps(
                         output: cap(output, MAX_TOOL_OUTPUT),
                         success: !calls.failed.contains(call_id),
                         description: calls.descriptions.get(call_id).cloned().unwrap_or_default(),
+                        arguments: arguments
+                            .get(call_id.as_str())
+                            .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
+                            .unwrap_or_default(),
                     },
                 });
             }

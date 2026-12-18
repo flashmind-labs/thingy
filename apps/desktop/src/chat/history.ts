@@ -30,6 +30,10 @@ export interface ToolStep extends ToolOutput {
   route: string | null;
   /// A `spawn_agent` call's agent.
   agent: SpawnedAgent | null;
+  /// What it returned, with secrets blanked and cut short.
+  output: string;
+  /// What it was called with, as JSON; `null` when the server kept none.
+  arguments: string | null;
 }
 
 /// An agent a turn spawned, as its `spawn_agent` step was kept (`SpawnedAgent`).
@@ -43,8 +47,10 @@ export interface SpawnedAgent {
 /// The row of a saved call, or `null` for a call the chat leaves out.
 export function savedCall(x: ToolStep): Step | null {
   if (QUIET_TOOLS.has(x.name)) return null;
-  if (!x.agent) return { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null };
-  return { id: "", name: x.name, label: stepLabel(x.name, x.label ?? x.agent.task), state: agentState(x.agent), agent: agentRun(x.agent) };
+  // Copies from before details carried neither.
+  const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: typeof x.output === "string" ? x.output : null };
+  if (!x.agent) return { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null, ...details };
+  return { id: "", name: x.name, label: stepLabel(x.name, x.label ?? x.agent.task), state: agentState(x.agent), agent: agentRun(x.agent), ...details };
 }
 
 /// What the chat shows of an agent the server kept.

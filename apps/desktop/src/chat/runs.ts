@@ -17,7 +17,7 @@ import { Channel, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, endTool, findCall, foldsWhenDone, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
+import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, startAgentCall, startTool, stopTools } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
@@ -34,7 +34,7 @@ export type BarEvent =
   /// `parent` is the `spawn_agent` call whose agent made the call, `null`
   /// for a call of the turn itself.
   | { kind: "tool_started"; call_id: string; name: string; description: string; parent: string | null }
-  | ({ kind: "tool_result"; call_id: string; name: string; success: boolean; parent: string | null; agent: SpawnedAgent | null } & ToolOutput)
+  | ({ kind: "tool_result"; call_id: string; name: string; success: boolean; parent: string | null; agent: SpawnedAgent | null; output: string } & ToolOutput)
   | { kind: "sources"; sources: WebSource[] }
   | { kind: "replies"; replies: string[] }
   | ({ kind: "approval" } & Asking)
@@ -61,6 +61,7 @@ export function finish(id: string | null, turn: Turn) {
   drawWork(turn);
   replyActs(turn);
   if (turnState(turn).user) loadTurnAgent(id, turn);
+  if (id) void loadArguments(id, turn);
   const e = live.get(id);
   // A card an agent of the turn showed goes with the turn.
   if (e) dropAgentCard(id, e);
@@ -198,7 +199,7 @@ export function follow(id: string | null, first: Turn) {
       case "tool_started": {
         if (QUIET_TOOLS.has(ev.name)) break;
         const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { task: ev.description, summary: null, steps: [] } : null;
-        const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent };
+        const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: null };
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
         else {
           const at = holding(ev.parent);
@@ -210,7 +211,7 @@ export function follow(id: string | null, first: Turn) {
       }
       case "tool_result": {
         const at = holding(ev.call_id);
-        endTool(turnState(at).steps, ev.call_id, ev.success);
+        endTool(turnState(at).steps, ev.call_id, ev.success, ev.output);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
         toolOutput(at, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
@@ -234,6 +235,15 @@ export function follow(id: string | null, first: Turn) {
     if (followed(turn)) keepDown();
   };
   return channel;
+}
+
+/// What the finished `turn` of chat `id` called its tools with, which the
+/// server lists once it saved the turn: its rows then say what each did.
+async function loadArguments(id: string, turn: Turn) {
+  const steps = turnState(turn).steps;
+  if (!steps.some(step => step.kind === "tool")) return;
+  const listed = await invoke<Record<string, string>>("session_tool_arguments", { id }).catch(() => null);
+  if (listed && giveArguments(turnState(turn).steps, new Map(Object.entries(listed)))) drawWork(turn);
 }
 
 /// Makes `turn` chat `id`'s running reply, thinking until something comes.

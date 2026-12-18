@@ -5,8 +5,8 @@ use super::{
     updates::{Bumped, Readers, UpdateOp, log_messages},
 };
 use crate::protocol::{
-    Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, ToolLabel, TurnInfo,
-    TurnThought,
+    Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, ToolArguments,
+    ToolLabel, TurnInfo, TurnThought,
 };
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
@@ -108,6 +108,8 @@ pub enum StepBody {
         success: bool,
         /// What it showed while running, such as "Recalling memories"; empty when not recorded.
         description: String,
+        /// What it was called with, as JSON cut to `MAX_TOOL_ARGUMENTS`; empty when not recorded.
+        arguments: String,
     },
     /// The turn stopped to ask before a tool call.
     Approval {
@@ -145,6 +147,7 @@ impl Step {
                 output: UNSAVED_OUTPUT.to_owned(),
                 success: *success,
                 description: String::new(),
+                arguments: String::new(),
             },
             StepBody::Approval { query_id, approval } => StepBody::Approval {
                 query_id: query_id.clone(),
@@ -255,6 +258,7 @@ impl From<StepBody> for StoredBody {
                 output,
                 success,
                 description,
+                ..
             } => Self::Tool {
                 call_id,
                 name,
@@ -515,6 +519,7 @@ async fn insert_step(
                 output,
                 success,
                 description,
+                arguments,
             } => {
                 sqlx::query(
                     "INSERT INTO tool_calls (message_id, call_id, name, output, success)
@@ -534,6 +539,13 @@ async fn insert_step(
                     sqlx::query("UPDATE tool_calls SET description = $2 WHERE message_id = $1")
                         .bind(id)
                         .bind(pg_text(description))
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                if !arguments.is_empty() {
+                    sqlx::query("UPDATE tool_calls SET arguments = $2 WHERE message_id = $1")
+                        .bind(id)
+                        .bind(pg_text(arguments))
                         .execute(&mut *tx)
                         .await?;
                 }
@@ -783,6 +795,28 @@ impl Store {
                 Ok(ToolLabel {
                     call_id: row.try_get(0)?,
                     description: row.try_get(1)?,
+                })
+            })
+            .collect()
+    }
+
+    /// What each tool call of `chat` was called with, oldest first, calls
+    /// saved without them skipped; the caller checks access.
+    pub(crate) async fn tool_arguments(&self, chat: Uuid) -> Result<Vec<ToolArguments>> {
+        let rows = sqlx::query(
+            "SELECT c.call_id, c.arguments
+             FROM tool_calls c JOIN messages m ON m.id = c.message_id
+             WHERE m.chat_id = $1 AND c.arguments <> ''
+             ORDER BY m.id",
+        )
+        .bind(chat)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(ToolArguments {
+                    call_id: row.try_get(0)?,
+                    arguments: row.try_get(1)?,
                 })
             })
             .collect()

@@ -113,6 +113,8 @@ pub enum BarEvent {
         /// A `code_agent` result's text, which names the session the bar
         /// shows a card for.
         code_agent: Option<String>,
+        /// What the call returned, as `history::detail` shows it.
+        output: String,
     },
     /// The web pages the reply used, for the chips under it.
     Sources {
@@ -573,6 +575,7 @@ impl Thingy {
                         products: step.products,
                         cards: step.cards,
                         chart: step.chart.map(Box::new),
+                        output: step.output,
                         call_id,
                         name,
                         success,

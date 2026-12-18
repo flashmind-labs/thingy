@@ -56,10 +56,27 @@ export function startAgentCall(steps: TurnStep[], parent: string, step: Step, no
   else startTool(steps, step, now);
 }
 
-/// Tool call `id`, of the turn or one of its agents, ended.
-export function endTool(steps: TurnStep[], id: string, ok: boolean) {
+/// Tool call `id`, of the turn or one of its agents, ended with `output`.
+export function endTool(steps: TurnStep[], id: string, ok: boolean, output: string) {
   const call = findCall(steps, id);
-  if (call) call.state = ok ? "ok" : "bad";
+  if (!call) return;
+  call.state = ok ? "ok" : "bad";
+  call.output = output;
+}
+
+/// The calls the server lists, `args` by call id, take what they were
+/// called with. Whether any did.
+export function giveArguments(steps: readonly TurnStep[], args: ReadonlyMap<string, string>): boolean {
+  let given = false;
+
+  for (const call of allCalls(toolSteps(steps))) {
+    const found = call.id ? args.get(call.id) : undefined;
+    if (found === undefined || call.args === found) continue;
+    call.args = found;
+    given = true;
+  }
+
+  return given;
 }
 
 /// The agent of call `id` ended as `agent` says: its report and its calls
