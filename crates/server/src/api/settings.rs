@@ -6,6 +6,7 @@ use crate::{
     api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::email, apps::feeds,
     apps::permissions, memory::profile, protocol::*, store::Feed, voice::stt::Languages,
 };
+use secrecy::SecretString;
 
 pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>> {
     let apps = cx.user.apps().await?;
@@ -240,10 +241,12 @@ pub(super) async fn add_mcp_server(
         name,
         url,
         redirect_uri,
+        token,
     }: AddMcpServer,
 ) -> Reply<McpConnect> {
+    let token = token.map(|token| SecretString::from(token.expose()));
     cx.user
-        .add_custom_mcp(&name, &url, redirect_uri.as_deref())
+        .add_custom_mcp(&name, &url, token, redirect_uri.as_deref())
         .await
 }
 

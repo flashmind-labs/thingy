@@ -11,7 +11,7 @@ use thingy_desktop_core::{
 };
 use thingy_proto::{
     AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpServer, McpTools,
-    RemoveAppAccount, RemoveMcpServer, SetMcpTool,
+    RemoveAppAccount, RemoveMcpServer, SecretText, SetMcpTool,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -87,17 +87,22 @@ pub async fn list_mcp_servers(thingy: Service<'_>) -> Result<Vec<McpServer>> {
     thingy.call(ListMcpServers {}).await
 }
 
-/// Adds a server by its URL. One that needs a sign-in opens it in the
-/// browser and comes back not connected yet; the browser coming back to
-/// this Mac finishes it, as `signed_in` tells.
+/// Adds a server by its URL, with the bearer `token` the server gave, if
+/// any. One that needs a sign-in opens it in the browser and comes back not
+/// connected yet; the browser coming back to this Mac finishes it, as
+/// `signed_in` tells.
 #[tauri::command]
 pub async fn add_mcp_server(
     app: AppHandle,
     sign_in: State<'_, SignIn>,
     name: String,
     url: String,
+    token: Option<String>,
 ) -> Result<McpServer> {
-    sign_in.add_mcp_server(name, url, signed_in(app)).await
+    let token = token.filter(|token| !token.trim().is_empty()).map(SecretText::new);
+    sign_in
+        .add_mcp_server(name, url, token, signed_in(app))
+        .await
 }
 
 /// Connects server `id` again, signing in again when it has to.

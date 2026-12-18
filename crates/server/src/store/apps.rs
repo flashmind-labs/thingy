@@ -3,6 +3,7 @@
 use super::Store;
 use crate::{account::user::UserKey, protocol::PermissionLevel};
 use anyhow::Result;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use sqlx::Row;
 
@@ -25,20 +26,22 @@ pub struct McpServerRow {
 }
 
 /// What the user gave for a server they added, and whether it signs in.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct CustomMcp {
     pub url: String,
     pub label: String,
     pub sign_in: bool,
     /// The tools the user turned on, by server name; `None` until the user picks.
     pub tools: Option<Vec<String>>,
+    /// The bearer token the user gave, sent instead of signing in.
+    pub token: Option<SecretString>,
 }
 
 impl Store {
     /// The user's server-managed MCP servers.
     pub(crate) async fn mcp_servers(&self, user: &UserKey) -> Result<Vec<McpServerRow>> {
         let rows = sqlx::query(
-            "SELECT name, config, credentials, url, label, sign_in, tools FROM mcp_servers
+            "SELECT name, config, credentials, url, label, sign_in, tools, token FROM mcp_servers
              WHERE user_id=$1 ORDER BY created_at, name",
         )
         .bind(user.as_ref())
@@ -58,6 +61,10 @@ impl Store {
                         url,
                         sign_in: r.try_get(5).unwrap_or(false),
                         tools: r.try_get(6).unwrap_or(None),
+                        token: r
+                            .try_get::<Option<String>, _>(7)
+                            .unwrap_or(None)
+                            .map(SecretString::from),
                     }),
                 })
             })
@@ -72,9 +79,10 @@ impl Store {
         custom: &CustomMcp,
     ) -> Result<bool> {
         let added = sqlx::query(
-            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in) VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in, token)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (user_id, name) DO UPDATE SET url=excluded.url, label=excluded.label,
-                 sign_in=excluded.sign_in
+                 sign_in=excluded.sign_in, token=excluded.token
              WHERE mcp_servers.url IS NOT NULL",
         )
         .bind(user.as_ref())
@@ -82,6 +90,7 @@ impl Store {
         .bind(&custom.url)
         .bind(&custom.label)
         .bind(custom.sign_in)
+        .bind(custom.token.as_ref().map(ExposeSecret::expose_secret))
         .execute(&self.pool)
         .await?;
         Ok(added.rows_affected() > 0)

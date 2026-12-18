@@ -5,9 +5,9 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            self, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Outcome, check_url, choose, config_of,
-            enabled_names, host_of, info, is_custom, recheck, register, server_name, server_tools,
-            tool_list,
+            self, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_TOKEN, MAX_URL, Outcome, check_url, choose,
+            config_of, enabled_names, host_of, info, is_custom, recheck, register, server_name,
+            server_tools, token_refused, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -17,6 +17,7 @@ use crate::{
     store::{CustomMcp, McpServerRow},
 };
 use anyhow::Result;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::Instant;
 
@@ -30,16 +31,27 @@ impl User {
         Ok(rows.iter().filter_map(server_info).collect())
     }
 
-    /// Adds a server by URL and connects it, or starts its sign-in back to
-    /// `redirect_uri` (see `sign_in_redirect`).
+    /// Adds a server by URL and connects it, with `token` as its bearer token when given,
+    /// or starts its sign-in back to `redirect_uri` (see `sign_in_redirect`).
     pub async fn add_custom_mcp(
         &self,
         label: &str,
         url: &str,
+        token: Option<SecretString>,
         redirect_uri: Option<&str>,
     ) -> Result<McpConnect, ApiError> {
         let redirect_uri = sign_in_redirect(redirect_uri)?;
         let label = label.trim();
+        let token = token
+            .map(|token| SecretString::from(token.expose_secret().trim()))
+            .filter(|token| !token.expose_secret().is_empty());
+
+        if token
+            .as_ref()
+            .is_some_and(|token| token.expose_secret().len() > MAX_TOKEN)
+        {
+            return Err(ApiError::bad_request("That token is too long."));
+        }
 
         if label.is_empty() || label.chars().count() > MAX_LABEL || url.len() > MAX_URL {
             return Err(ApiError::bad_request(
@@ -73,6 +85,7 @@ impl User {
             label: label.to_owned(),
             sign_in: false,
             tools: None,
+            token,
         };
         let added = self
             .store
@@ -245,7 +258,9 @@ impl User {
         register(registry, &config)
             .await
             .map_err(internal("register MCP server"))?;
-        if !custom.sign_in || row.credentials.is_some() {
+        let with_token = custom.token.is_some();
+
+        if with_token || !custom.sign_in || row.credentials.is_some() {
             let connected = registry.connect(config.clone()).await;
             registry.drain_pending_ops();
 
@@ -258,14 +273,26 @@ impl User {
                         auth_url: None,
                     });
                 }
-                Err(error) if lost_login(&error) => {}
+                Err(error) if !with_token && lost_login(&error) => {}
                 Err(error) => {
                     permit.finish(custom_mcp::outcome_of(&error));
                     log::info!("mcp: connect failed; server={name} error={error:#}");
-                    return Err(ApiError::bad_request(format!(
-                        "Thingy could not connect to {}. Check the URL.",
-                        custom.label
-                    )));
+                    let refused = match &custom.token {
+                        Some(token) => token_refused(&custom.url, token.expose_secret()).await,
+                        None => false,
+                    };
+                    let message = if refused {
+                        format!(
+                            "{} refused the token. Check it, or ask for a new one.",
+                            custom.label
+                        )
+                    } else {
+                        format!(
+                            "Thingy could not connect to {}. Check the URL.",
+                            custom.label
+                        )
+                    };
+                    return Err(ApiError::bad_request(message));
                 }
             }
         }

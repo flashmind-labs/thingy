@@ -298,8 +298,9 @@ requests! {
     /// connects at once; otherwise open `auth_url`, which comes back to
     /// `redirect_uri` with what `FinishMcpAuth` takes. `redirect_uri` is an
     /// `http://127.0.0.1:<port>/...` address the app listens on; apps from
-    /// before it send none and get `MCP_APP_CALLBACK`.
-    95 AddMcpServer { name: String, url: String, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
+    /// before it send none and get `MCP_APP_CALLBACK`. With `token`, the
+    /// server is called with it as a bearer token and never signs in.
+    95 AddMcpServer { name: String, url: String, #[serde(default)] redirect_uri: Option<String>, #[serde(default)] token: Option<SecretText> } => Call<McpConnect>
     /// Connects an added server again, signing in again when it needs to,
     /// back to `redirect_uri` as for `AddMcpServer`.
     96 ConnectMcpServer { id: String, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>

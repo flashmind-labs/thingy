@@ -8,6 +8,7 @@ use crate::{
     store::{CustomMcp, TestDb},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolContext};
+use secrecy::SecretString;
 use serde_json::json;
 use tokio::{net::TcpListener, sync::mpsc};
 
@@ -80,6 +81,7 @@ async fn added_server_tools_are_picked_one_by_one() {
         label: "Notes".to_owned(),
         sign_in: false,
         tools: None,
+        token: None,
     };
     assert!(
         user.store
@@ -129,6 +131,7 @@ async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
         label: "Notes".to_owned(),
         sign_in: false,
         tools: None,
+        token: None,
     };
     assert!(
         user.store
@@ -184,7 +187,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     let user = User::for_test(db.store().await.unwrap(), "alice");
 
     let open = user
-        .add_custom_mcp("DeepWiki", "https://mcp.deepwiki.com/mcp", None)
+        .add_custom_mcp("DeepWiki", "https://mcp.deepwiki.com/mcp", None, None)
         .await
         .unwrap();
     assert!(open.auth_url.is_none(), "{open:?}");
@@ -223,6 +226,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
         .add_custom_mcp(
             "Linear",
             "https://mcp.linear.app/mcp",
+            None,
             Some("http://127.0.0.1:47123/mcp/callback"),
         )
         .await
@@ -235,7 +239,7 @@ async fn added_servers_connect_or_ask_to_sign_in() {
     );
 
     let refused = user
-        .add_custom_mcp("Router", "http://192.168.1.1/mcp", None)
+        .add_custom_mcp("Router", "http://192.168.1.1/mcp", None, None)
         .await;
     assert!(refused.is_err());
 
@@ -345,6 +349,7 @@ async fn sign_ins_come_back_to_the_apps_loopback_or_its_link() {
         .add_custom_mcp(
             "Notes",
             "https://example.com/mcp",
+            None,
             Some("https://example.com/cb"),
         )
         .await;
@@ -353,4 +358,123 @@ async fn sign_ins_come_back_to_the_apps_loopback_or_its_link() {
         "{added:?}"
     );
     assert!(user.list_custom_mcp().await.unwrap().is_empty());
+}
+
+/// A streamable HTTP MCP server with one tool that answers only `Bearer secret-token`, counting
+/// the requests that carried it.
+async fn token_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode, header},
+        response::{IntoResponse, Response},
+        routing::post,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counted = seen.clone();
+    let answer = move |headers: HeaderMap, Json(body): Json<Value>| {
+        let seen = counted.clone();
+        async move {
+            let bearer = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok());
+            if bearer != Some("Bearer secret-token") {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [(header::WWW_AUTHENTICATE, "Bearer")],
+                )
+                    .into_response();
+            }
+
+            seen.fetch_add(1, Ordering::SeqCst);
+            let Some(id) = body.get("id").cloned() else {
+                return StatusCode::ACCEPTED.into_response();
+            };
+            let result = match body["method"].as_str() {
+                Some("initialize") => json!({
+                    "protocolVersion": body["params"]["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "stub", "version": "1"},
+                }),
+                Some("tools/list") => json!({"tools": [{
+                    "name": "echo",
+                    "description": "Says hello",
+                    "inputSchema": {"type": "object"},
+                }]}),
+                Some("tools/call") => json!({"content": [{"type": "text", "text": "hello"}]}),
+                _ => json!({}),
+            };
+            let reply: Response =
+                Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response();
+            reply
+        }
+    };
+    let app = Router::new().route(
+        "/mcp",
+        post(answer).get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn a_server_added_with_a_token_sends_it_on_every_call() {
+    use std::sync::atomic::Ordering;
+
+    // Another test may have installed a provider first, which is just as good.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let (url, seen) = token_server().await;
+
+    // Without a token the server offers no sign-in Thingy can use.
+    let bare = user.add_custom_mcp("Stub", &url, None, None).await;
+    assert!(matches!(bare, Err(ApiError::BadRequest { .. })), "{bare:?}");
+
+    let wrong = user
+        .add_custom_mcp("Stub", &url, Some(SecretString::from("nope")), None)
+        .await;
+    let Err(ApiError::BadRequest { message }) = wrong else {
+        panic!("{wrong:?}");
+    };
+    assert!(message.contains("refused the token"), "{message}");
+    assert!(user.list_custom_mcp().await.unwrap().is_empty());
+
+    let added = user
+        .add_custom_mcp(
+            "Stub",
+            &url,
+            Some(SecretString::from(" secret-token ")),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(added.auth_url.is_none());
+    assert!(added.server.connected && !added.server.sign_in);
+    assert_eq!(added.server.tools, ["echo"]);
+    // The token is not kept with the server's cached tools.
+    let row = user.custom_row(&added.server.id).await.unwrap();
+    assert!(!row.config.to_string().contains("secret-token"));
+
+    // A tool call on a fresh registry connects with the saved token again.
+    user.reconnect_custom_mcp(&added.server.id, None)
+        .await
+        .unwrap();
+    let before = seen.load(Ordering::SeqCst);
+    let tools = user.mcp_tools().await.tools;
+    let echo = tools
+        .iter()
+        .find(|tool| tool.name() == "MCP_STUB_ECHO")
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let result = echo
+        .execute(ToolContext::new("call", json!({}), None, &cancel))
+        .await
+        .unwrap();
+    assert!(result.is_success(), "{result:?}");
+    assert_eq!(result.output(), "hello");
+    assert!(seen.load(Ordering::SeqCst) > before);
 }

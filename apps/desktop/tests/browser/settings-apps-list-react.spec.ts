@@ -20,7 +20,24 @@ test("live list refresh keeps MCP draft, focus and selection", async ({ page }) 
   await expect(url).toHaveValue("https://example.test/mcp");
   expect(await url.evaluate(el => el === Reflect.get(window, "mcpDraft") && document.activeElement === el && el instanceof HTMLInputElement && el.selectionStart === 3 && el.selectionEnd === 7)).toBe(true);
   await url.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "My notes", url: "https://example.test/mcp" }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "My notes", url: "https://example.test/mcp", token: null }]);
+});
+
+test("a token typed into the add form is sent once and not kept", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://example.test/mcp");
+  const token = settings.locator("#mtoken");
+  await expect(token).toHaveAttribute("type", "password");
+  await token.fill(" secret-token ");
+  await token.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "My notes", url: "https://example.test/mcp", token: "secret-token" }]);
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await expect(settings.locator("#mtoken")).toHaveValue("");
 });
 
 test("connected list rows open with the keyboard", async ({ page }) => {

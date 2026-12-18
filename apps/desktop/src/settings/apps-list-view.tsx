@@ -10,7 +10,7 @@ import { hostOf, type App, type AppAccount, type ConnectError, type McpServer } 
 
 interface Props {
   apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null; connectError: ConnectError | null;
-  servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void;
+  servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; serverToken: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null>; token: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void; changeToken(value: string): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
   connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
@@ -44,6 +44,7 @@ function AddServer({ p }: { p: Props }) {
   return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.add(); }}>
     <label className="dfield"><span>Name</span><input ref={name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={p.serverName} onChange={e => p.changeName(e.currentTarget.value)} disabled={busy} /></label>
     <label className={`dfield${p.addError ? " err" : ""}`}><span>{p.addError || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={p.serverUrl} onChange={e => p.changeUrl(e.currentTarget.value)} disabled={busy} /></label>
+    <label className="dfield"><span>Token <small className="dmuted">Only if the server gives you one</small></span><input ref={p.fields.token} id="mtoken" type="password" maxLength={8192} placeholder="Optional" autoComplete="off" spellCheck={false} defaultValue={p.serverToken} onChange={e => p.changeToken(e.currentTarget.value)} disabled={busy} /></label>
     <div className="dline">{busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Add server<kbd><Icon name="ret" /></kbd></button><button type="button" className="dbtn quiet" onClick={p.cancelAdd}>Cancel</button></>}</div>
   </form>;
 }

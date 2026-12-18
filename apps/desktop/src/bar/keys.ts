@@ -223,7 +223,7 @@ document.addEventListener("keydown", e => {
 
   if (S.view === "skills") return skillKeys(e, cmd);
 
-  if (S.view === "apps" && e.key === "Enter" && !e.isComposing && (t.id === "mname" || t.id === "murl")) {
+  if (S.view === "apps" && e.key === "Enter" && !e.isComposing && (t.id === "mname" || t.id === "murl" || t.id === "mtoken")) {
     e.preventDefault();
     const url = $$<HTMLInputElement>("#murl");
     return t.id === "mname" && !url.value.trim() ? url.focus() : addServer();

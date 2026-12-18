@@ -98,6 +98,8 @@ interface AppsState {
   adding: boolean;
   serverName: string;
   serverUrl: string;
+  /// The token typed into the add form; cleared once the form closes.
+  serverToken: string;
   addError: string;
   waiting: string | null;
   /// A server id, "new" or `account:<id>` while that is busy.
@@ -122,7 +124,7 @@ interface AppsState {
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
-  servers: null, adding: false, serverName: "", serverUrl: "", addError: "", waiting: null, busy: null,
+  servers: null, adding: false, serverName: "", serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null,
   server: null, tools: null, serverPerms: null, asking: null, unadd: false,
   accounts: {}, removing: null, accountsError: "" };
 
@@ -158,7 +160,7 @@ export function appsOut() {
 }
 const hosted = () => host;
 /// The add form's fields, so a failed add can put focus back.
-const addFields = { name: createRef<HTMLInputElement>(), url: createRef<HTMLInputElement>() };
+const addFields = { name: createRef<HTMLInputElement>(), url: createRef<HTMLInputElement>(), token: createRef<HTMLInputElement>() };
 /// Whether Apps shows `view`, in Settings or on the page.
 const viewIs = (view: AppsView) => {
   const at = hosted();
@@ -255,9 +257,9 @@ export function drawApps() {
   if (!current || !viewIs("apps")) return;
   current.render(createElement(AppsListView, {
     apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
-    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, serverName: A.serverName, serverUrl: A.serverUrl,
-    fields: addFields, changeName: (value: string) => { A.serverName = value; }, changeUrl: (value: string) => { A.serverUrl = value; },
-    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.serverUrl = ""; A.addError = ""; drawApps(); },
+    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, serverName: A.serverName, serverUrl: A.serverUrl, serverToken: A.serverToken,
+    fields: addFields, changeName: (value: string) => { A.serverName = value; }, changeUrl: (value: string) => { A.serverUrl = value; }, changeToken: (value: string) => { A.serverToken = value; },
+    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.serverUrl = ""; A.serverToken = ""; A.addError = ""; drawApps(); },
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
@@ -273,19 +275,19 @@ export function hostOf(url: string) {
 }
 
 let addFormVersion = 0;
-export function cancelServerAdd() { addFormVersion++; A.adding = false; A.addError = ""; drawApps(); }
+export function cancelServerAdd() { addFormVersion++; A.adding = false; A.serverToken = ""; A.addError = ""; drawApps(); }
 export async function addServer() {
   if (A.busy) return;
   const version = addFormVersion;
-  const name = A.serverName.trim(), url = A.serverUrl.trim();
+  const name = A.serverName.trim(), url = A.serverUrl.trim(), token = A.serverToken.trim() || null;
   if (!name || !url) return (name ? addFields.url : addFields.name).current?.focus();
   A.busy = "new";
   A.addError = "";
   drawApps();
 
   try {
-    const server = await invoke<McpServer>("add_mcp_server", { name, url });
-    if (addFormVersion === version) { A.adding = false; A.serverName = ""; A.serverUrl = ""; }
+    const server = await invoke<McpServer>("add_mcp_server", { name, url, token });
+    if (addFormVersion === version) { A.adding = false; A.serverName = ""; A.serverUrl = ""; A.serverToken = ""; }
     if (!server.connected) A.waiting = server.id;
   } catch (e) {
     if (addFormVersion === version) A.addError = String(e);

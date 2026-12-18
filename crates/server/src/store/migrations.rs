@@ -477,6 +477,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "tool arguments",
         include_str!("../../migrations/0110_tool_arguments.sql"),
     ),
+    (
+        111,
+        "mcp token",
+        include_str!("../../migrations/0111_mcp_token.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

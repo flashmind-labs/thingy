@@ -21,6 +21,7 @@ use flashmind::{
     tools::mcp::{McpConfigProvider, McpRegistry, McpServerConfig, McpToolDef},
     types::tool::{Tool, ToolContext, ToolResult},
 };
+use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -45,6 +46,8 @@ const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// Longest name and URL a user may give.
 pub(crate) const MAX_LABEL: usize = 60;
 pub(crate) const MAX_URL: usize = 2000;
+/// Longest bearer token a user may give.
+pub(crate) const MAX_TOKEN: usize = 8 * 1024;
 /// Most servers one user may add.
 pub(crate) const MAX_SERVERS: usize = 10;
 
@@ -62,6 +65,8 @@ const REST: Duration = Duration::from_secs(5 * 60);
 const RECHECK_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long a connection stays open after its last call.
 const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long the check of a token a server may have refused waits.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Limits shared by every user, since the limit is the host's.
 pub(crate) static LIMITS: LazyLock<Limits> = LazyLock::new(Limits::default);
@@ -314,7 +319,8 @@ pub(crate) fn info(
     }
 }
 
-/// The registry config for an added server: URL from the row, tools from its last connect.
+/// The registry config for an added server: URL and token from the row, tools from its last
+/// connect. `CustomProvider::save_config` keeps only the tools, so the token is never saved here.
 pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConfig {
     let cached_tools = serde_json::from_value::<McpServerConfig>(row.config.clone())
         .map(|stored| stored.cached_tools)
@@ -322,9 +328,47 @@ pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConf
     McpServerConfig {
         name: row.name.clone(),
         url: Some(custom.url.clone()),
+        bearer_token: custom
+            .token
+            .as_ref()
+            .map(|token| token.expose_secret().to_owned()),
         cached_tools,
         ..Default::default()
     }
+}
+
+/// Whether the server at `url` turns `token` down. A failed connect does not say why, so this
+/// asks once more with a plain `initialize` and reads the status.
+pub(crate) async fn token_refused(url: &str, token: &str) -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() else {
+        return false;
+    };
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "thingy", "version": env!("CARGO_PKG_VERSION")},
+        },
+    });
+    let answer = client
+        .post(url)
+        .bearer_auth(token)
+        .header(
+            reqwest::header::ACCEPT,
+            "application/json, text/event-stream",
+        )
+        .json(&initialize)
+        .send()
+        .await;
+    answer.is_ok_and(|answer| {
+        matches!(
+            answer.status(),
+            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+        )
+    })
 }
 
 /// Whether the server needs no sign-in or the user signed in.
@@ -716,6 +760,19 @@ impl Tool for CustomTool {
                         ctx.tool_call_id,
                         format!(
                             "{} needs the user to sign in again under Apps in Thingy's menu.",
+                            self.label
+                        ),
+                    ));
+                }
+
+                if let Some(token) = &self.config.bearer_token
+                    && token_refused(url, token).await
+                {
+                    return Ok(ToolResult::failure(
+                        ctx.tool_call_id,
+                        format!(
+                            "{} refused its token. Tell the user to remove the server under Apps \
+                             in Thingy's menu and add it again with a new token.",
                             self.label
                         ),
                     ));

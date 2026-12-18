@@ -24,8 +24,8 @@ use std::{
 use thingy_proto::{
     AddAppAccount, AddMcpServer, AppIntegration, AppKind, AppPermissions, AppTools, ConnectApp,
     ConnectLink, ConnectMcpServer, FinishAppAuth, FinishMcpAuth, GetAppPermissions, GetAppTools,
-    ListApps, McpCallback, McpConnect, McpServer, PermissionLevel, SetAppPermissions, StartAppAuth,
-    ToolKind, mcp_callback,
+    ListApps, McpCallback, McpConnect, McpServer, PermissionLevel, SecretText, SetAppPermissions,
+    StartAppAuth, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -211,13 +211,15 @@ impl SignIn {
         replace(&self.task, None);
     }
 
-    /// Adds a server by its URL. One that needs a sign-in opens it in the
-    /// browser and comes back not connected yet; `done` hears how the
-    /// sign-in ended: None when it connected, or why it did not.
+    /// Adds a server by its URL, called with `token` when the server gave
+    /// one. One that needs a sign-in opens it in the browser and comes back
+    /// not connected yet; `done` hears how the sign-in ended: None when it
+    /// connected, or why it did not.
     pub async fn add_mcp_server(
         &self,
         name: String,
         url: String,
+        token: Option<SecretText>,
         done: impl FnOnce(Option<String>) + Send + 'static,
     ) -> Result<McpServer> {
         let loopback = Loopback::bind(MCP_PATH).await?;
@@ -228,6 +230,7 @@ impl SignIn {
                 name,
                 url,
                 redirect_uri,
+                token,
             })
             .await?;
         self.follow_mcp(loopback, connect, done)
