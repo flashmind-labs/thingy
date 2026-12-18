@@ -179,17 +179,32 @@ pub(super) fn chat_results(conversation: &Conversation) -> Vec<Value> {
         .collect()
 }
 
-/// The records `call` names that `known` results have, then how many more it names.
-fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalField> {
-    let found: Vec<&Value> = record_ids(&call.arguments)
+/// The records `call` names that `known` results have, each with the email it is when it is
+/// one, then how many more it names.
+pub(super) fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalField> {
+    let tool = ToolSlug::new(&call.name);
+    let lookup = LOOKUPS
+        .iter()
+        .find(|lookup| lookup.tools.contains(&tool.as_ref()));
+    let found: Vec<(&str, &Value)> = record_ids(&call.arguments)
         .into_iter()
-        .filter_map(|id| known.iter().find_map(|result| find_record(result, id)))
+        .filter_map(|id| Some((id, known.iter().find_map(|result| find_record(result, id))?)))
         .take(MAX_RECORDS)
         .collect();
     let mut shown: Vec<ApprovalField> = found
         .iter()
         .zip(1..)
-        .flat_map(|(record, item)| in_item(record_fields(record, call), item))
+        .flat_map(|((id, record), item)| {
+            let email = lookup.and_then(|lookup| email_ref(lookup, call, (*id).to_owned()));
+            let fields = record_fields(record, call)
+                .into_iter()
+                .map(move |field| ApprovalField {
+                    email: email.clone(),
+                    ..field
+                })
+                .collect();
+            in_item(fields, item)
+        })
         .collect();
     shown.extend(rest(&call.arguments, found.len()));
     shown

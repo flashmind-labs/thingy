@@ -20,6 +20,17 @@ use serde_json::{Map, Value, json};
 
 /// The most of a body sent to the app; past it the text is cut.
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+/// The Outlook message fields the reader shows.
+const OUTLOOK_FIELDS: &[&str] = &[
+    "subject",
+    "from",
+    "toRecipients",
+    "ccRecipients",
+    "receivedDateTime",
+    "body",
+    "bodyPreview",
+    "hasAttachments",
+];
 /// The most attachments listed.
 const MAX_ATTACHMENTS: usize = 50;
 
@@ -40,7 +51,7 @@ pub(crate) async fn read_email(user: &User, email: &EmailRef) -> Result<Email> {
             Ok(gmail_email(&found))
         }
         MailApp::Outlook => {
-            let args = object(json!({"message_id": email.id}));
+            let args = object(json!({"message_id": email.id, "select": OUTLOOK_FIELDS}));
             let found = read_record(user, "OUTLOOK_GET_MESSAGE", None, args).await?;
             let message = outlook_message(&found);
             let mut read = outlook_email(message);

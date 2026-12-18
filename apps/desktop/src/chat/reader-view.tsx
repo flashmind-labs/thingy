@@ -40,11 +40,11 @@ export function Reader({ email, title, onClose }: { email: EmailRef; title: stri
     </div>
     {state.kind === "loading" && <div className="dmuted dcenter dfill" role="status">Reading the email...</div>}
     {state.kind === "failed" && <div className="dmuted dcenter dfill" role="alert">{state.message}</div>}
-    {state.kind === "ready" && <ReadEmail email={state.email} images={state.images} />}
+    {state.kind === "ready" && <ReadEmail email={state.email} images={state.images} onClose={onClose} />}
   </div>;
 }
 
-function ReadEmail({ email, images }: { email: EmailView; images: boolean }) {
+function ReadEmail({ email, images, onClose }: { email: EmailView; images: boolean; onClose(): void }) {
   const people: [string, string][] = [["From", email.from], ["To", email.to], ["Cc", email.cc]];
   const html = shownHtml(email.body, images);
   return <div className="rbody">
@@ -52,13 +52,13 @@ function ReadEmail({ email, images }: { email: EmailView; images: boolean }) {
     {email.attachments.length > 0 && <ul className="rfiles" aria-label="Attachments">{email.attachments.map((file, index) => <li key={index} title={file.mime ?? undefined}><Icon name="save" size={12} />{file.name}{file.size ? <small>{fileSize(file.size)}</small> : null}</li>)}</ul>}
     {html === null
       ? <div className="rtext" dangerouslySetInnerHTML={{ __html: linkified(email.body.kind === "text" ? email.body.text : "") }} />
-      : <EmailFrame html={html} images={images} />}
+      : <EmailFrame html={html} images={images} onClose={onClose} />}
   </div>;
 }
 
 /// An HTML email in a sandboxed frame. Its links open in the browser; a
-/// click anywhere else in it does nothing.
-function EmailFrame({ html, images }: { html: string; images: boolean }) {
+/// click anywhere else in it does nothing. Escape in it closes the reader.
+function EmailFrame({ html, images, onClose }: { html: string; images: boolean; onClose(): void }) {
   const frame = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
@@ -72,11 +72,17 @@ function EmailFrame({ html, images }: { html: string; images: boolean }) {
       const url = openableLink(link.getAttribute("href"));
       if (url) void invoke("open_url", { url }).catch(() => {});
     };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
     const attach = () => {
       const doc = el.contentDocument;
       if (!doc) return;
       doc.addEventListener("click", onClick);
       doc.addEventListener("auxclick", onClick);
+      doc.addEventListener("keydown", onKey);
     };
     el.addEventListener("load", attach);
     attach();
@@ -84,8 +90,9 @@ function EmailFrame({ html, images }: { html: string; images: boolean }) {
       el.removeEventListener("load", attach);
       el.contentDocument?.removeEventListener("click", onClick);
       el.contentDocument?.removeEventListener("auxclick", onClick);
+      el.contentDocument?.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [onClose]);
 
   return <iframe ref={frame} className="rframe" title="Email" sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" srcDoc={frameDocument(html, images)} />;
 }

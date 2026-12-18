@@ -1995,3 +1995,26 @@ fn an_id_argument_reads_as_what_it_names() {
     assert_eq!(field_label("messageIds"), "Messages");
     assert_eq!(field_label("ids"), "Items");
 }
+
+#[test]
+fn a_card_rebuilt_from_the_chat_still_opens_its_emails() {
+    let ids: Vec<String> = vec!["m1".into(), "m2".into()];
+    let known = vec![json!({"data": {"messages": [
+        {"messageId": "m1", "subject": "One", "sender": "a@example.com"},
+        {"messageId": "m2", "subject": "Two", "sender": "b@example.com"},
+    ]}})];
+    let shown = known_records(&batch_bin(&ids), &known);
+    let opened: Vec<(u32, String)> = shown
+        .iter()
+        .filter_map(|f| Some((f.item?, f.email.clone()?.id)))
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            (1, "m1".to_owned()),
+            (1, "m1".to_owned()),
+            (2, "m2".to_owned()),
+            (2, "m2".to_owned()),
+        ]
+    );
+}
