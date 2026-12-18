@@ -398,6 +398,7 @@ impl App {
             tools: vec![ToolDefinition {
                 name: "noop".into(),
                 description: "Does nothing.".into(),
+                deferred: false,
                 parameters: serde_json::json!({ "type": "object", "properties": {} }),
             }],
             max_tokens: Some(1),
