@@ -141,6 +141,7 @@ impl BrewInstallTool {
             label: label.to_owned(),
             value,
             item: None,
+            email: None,
         };
         let (kind, command) = match cask {
             true => ("A Mac app (cask)", format!("brew install --cask {name}")),

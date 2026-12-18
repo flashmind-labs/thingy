@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     apps::catalog_app,
-    protocol::{AppTools, HistoryEntry, PermissionLevel, ToolKind},
+    protocol::{AppTools, EmailRef, HistoryEntry, MailApp, PermissionLevel, ToolKind},
     store::{AppPermissionRow, ChatAllow},
 };
 use async_trait::async_trait;
@@ -1353,6 +1353,7 @@ fn appended_items_follow_the_cards_own() {
         label: label.to_owned(),
         value: "text".to_owned(),
         item,
+        email: None,
     };
     let mut card = vec![field("Folder", None), field("Subject", Some(1))];
     append_fields(
@@ -1737,13 +1738,13 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
             ("Warning", "Deletes or moves to the bin", None),
             ("Subject", "Your receipt", Some(1)),
             ("From", "shop@example.com", Some(1)),
-            ("Destination id", "archive", Some(1)),
+            ("Destination", "archive", Some(1)),
             ("Subject", "Weekly digest", Some(2)),
             ("From", "news@example.com", Some(2)),
-            ("Destination id", "deleteditems", Some(2)),
+            ("Destination", "deleteditems", Some(2)),
             // An email no result named shows the ID the call gives.
-            ("Message id", "m3", Some(3)),
-            ("Destination id", "archive", Some(3)),
+            ("Message", "m3", Some(3)),
+            ("Destination", "archive", Some(3)),
         ]
     );
 
@@ -1916,4 +1917,81 @@ async fn only_a_batch_past_the_cap_says_how_many_more() {
         (more.label.as_str(), more.value.as_str(), more.item),
         ("And", "50 more", None)
     );
+}
+
+#[tokio::test]
+async fn each_email_a_batch_names_carries_what_opens_it() {
+    let ids: Vec<String> = vec!["m1".into(), "m2".into()];
+    let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
+        let id = args["message_id"].as_str().unwrap().to_owned();
+        async move {
+            if id == "m2" {
+                anyhow::bail!("not found");
+            }
+
+            Ok(json!({"messageId": id, "subject": "Hi", "sender": "jo@example.com"}))
+        }
+    })
+    .await;
+
+    // Every field of an item names its email, one that could not be read too.
+    for (item, id) in [(1, "m1"), (2, "m2")] {
+        let fields: Vec<&ApprovalField> = shown.iter().filter(|f| f.item == Some(item)).collect();
+        assert!(!fields.is_empty());
+        assert!(fields.iter().all(|f| f.email
+            == Some(EmailRef {
+                app: MailApp::Gmail,
+                id: id.to_owned(),
+                account: None,
+            })));
+    }
+}
+
+#[tokio::test]
+async fn a_fastmail_email_opens_in_the_account_the_call_acts_in() {
+    let call = ToolCall {
+        id: "c".into(),
+        name: "FASTMAIL_DELETE_EMAIL".into(),
+        arguments: json!({"ids": ["e1"], "account": "work"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"FASTMAIL_DELETE_EMAIL"))
+        .unwrap();
+    let shown = named_items(&call, lookup, &[], |_| async {
+        Ok(json!({"id": "e1", "subject": "Hi"}))
+    })
+    .await;
+    let email = shown[0].email.clone().unwrap();
+    assert_eq!(
+        (email.app, email.id.as_str(), email.account.as_deref()),
+        (MailApp::Fastmail, "e1", Some("work"))
+    );
+}
+
+#[tokio::test]
+async fn a_calendar_event_is_not_an_email() {
+    let call = ToolCall {
+        id: "c".into(),
+        name: "GOOGLECALENDAR_DELETE_EVENT".into(),
+        arguments: json!({"event_id": "ev1", "calendar_id": "primary"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"GOOGLECALENDAR_DELETE_EVENT"))
+        .unwrap();
+    let shown = named_items(&call, lookup, &[], |_| async {
+        Ok(json!({"id": "ev1", "summary": "Dentist"}))
+    })
+    .await;
+    assert!(!shown.is_empty());
+    assert!(shown.iter().all(|f| f.email.is_none()));
+}
+
+#[test]
+fn an_id_argument_reads_as_what_it_names() {
+    assert_eq!(field_label("destination_id"), "Destination");
+    assert_eq!(field_label("destinationId"), "Destination");
+    assert_eq!(field_label("messageIds"), "Messages");
+    assert_eq!(field_label("ids"), "Items");
 }

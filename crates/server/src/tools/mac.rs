@@ -296,6 +296,7 @@ pub(crate) fn approval_fields(goal: &str, tool: &str, args: &Value) -> Vec<Appro
             label: "For".to_owned(),
             value: goal.to_owned(),
             item: None,
+            email: None,
         });
     }
 
@@ -306,6 +307,7 @@ pub(crate) fn approval_fields(goal: &str, tool: &str, args: &Value) -> Vec<Appro
             label: "First step".to_owned(),
             value: step(&request),
             item: None,
+            email: None,
         });
     }
 
@@ -496,6 +498,7 @@ impl Tool for MacCall {
                     label: "Asks because".to_owned(),
                     value: why,
                     item: None,
+                    email: None,
                 });
             }
 

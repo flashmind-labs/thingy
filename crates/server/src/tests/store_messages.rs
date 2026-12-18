@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     account::user::UserKey,
+    protocol::{EmailRef, MailApp},
     store::{CreateRun, FinishedTurn, RunStatus, TestDb, test_chat},
 };
 use flashmind::core::{Conversation, ConversationEntry};
@@ -100,10 +101,19 @@ async fn approval_steps_keep_which_item_each_field_describes() {
         label: label.to_owned(),
         value: value.to_owned(),
         item,
+        email: None,
+    };
+    let email = EmailRef {
+        app: MailApp::Fastmail,
+        id: "e1".to_owned(),
+        account: Some("work".to_owned()),
     };
     let fields = vec![
         field("Folder", "Receipts", None),
-        field("Subject", "Your order", Some(1)),
+        ApprovalField {
+            email: Some(email),
+            ..field("Subject", "Your order", Some(1))
+        },
         field("From", "shop@example.com", Some(1)),
         field("Subject", "Trip booked", Some(2)),
         field("And", "3 more", None),
@@ -313,6 +323,7 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
                         label: "Command\0".to_owned(),
                         value: "cat\0".to_owned(),
                         item: None,
+                        email: None,
                     }],
                 },
             },

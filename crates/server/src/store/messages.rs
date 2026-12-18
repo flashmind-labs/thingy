@@ -564,16 +564,27 @@ async fn insert_step(
                     .iter()
                     .map(|field| field.item.and_then(|item| i32::try_from(item).ok()))
                     .collect();
+                let emails: Vec<Option<String>> = approval
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        field
+                            .email
+                            .as_ref()
+                            .and_then(|email| serde_json::to_string(email).ok())
+                    })
+                    .collect();
                 sqlx::query(
-                    "INSERT INTO approval_fields (message_id, position, label, value, item)
-                     SELECT $1, n - 1, label, value, item
-                     FROM unnest($2::text[], $3::text[], $4::int[])
-                         WITH ORDINALITY f (label, value, item, n)",
+                    "INSERT INTO approval_fields (message_id, position, label, value, item, email)
+                     SELECT $1, n - 1, label, value, item, email::jsonb
+                     FROM unnest($2::text[], $3::text[], $4::int[], $5::text[])
+                         WITH ORDINALITY f (label, value, item, email, n)",
                 )
                 .bind(id)
                 .bind(&labels)
                 .bind(&values)
                 .bind(&items)
+                .bind(&emails)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -841,7 +852,7 @@ impl Store {
             .any(|m| matches!(m.body, StoredBody::Approval { .. }))
         {
             let rows = sqlx::query(
-                "SELECT message_id, label, value, item FROM approval_fields
+                "SELECT message_id, label, value, item, email::text FROM approval_fields
                  WHERE message_id = ANY($1) ORDER BY message_id, position",
             )
             .bind(&ids)
@@ -858,6 +869,9 @@ impl Store {
                         item: row
                             .try_get::<Option<i32>, _>(3)?
                             .and_then(|item| u32::try_from(item).ok()),
+                        email: row
+                            .try_get::<Option<String>, _>(4)?
+                            .and_then(|email| serde_json::from_str(&email).ok()),
                     });
             }
         }

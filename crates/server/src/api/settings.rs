@@ -3,7 +3,7 @@
 use super::Reply;
 use crate::app::TurnKind;
 use crate::{
-    api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::feeds,
+    api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::email, apps::feeds,
     apps::permissions, memory::profile, protocol::*, store::Feed, voice::stt::Languages,
 };
 
@@ -160,6 +160,21 @@ pub(super) async fn set_app_permissions(cx: Cx, req: SetAppPermissions) -> Reply
         permissions::row(app, req.level, req.allowed)
     };
     Ok(cx.user.save_app_permissions(&row).await?)
+}
+
+/// One email an approval card names, read whole for the reader. A read that fails, such as
+/// for an email deleted since, is `Conflict`, never the mailbox's own answer.
+pub(super) async fn read_email(cx: Cx, ReadEmail { email }: ReadEmail) -> Reply<Email> {
+    if email.app == MailApp::Unknown || email.id.trim().is_empty() {
+        return Err(ApiError::bad_request("not an email Thingy can read"));
+    }
+
+    email::read_email(&cx.user, &email).await.map_err(|error| {
+        log::debug!("email: unable to read a {} email: {error:#}", email.app);
+        ApiError::Conflict {
+            message: "Could not read this email".to_owned(),
+        }
+    })
 }
 
 pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> Reply<AppTools> {

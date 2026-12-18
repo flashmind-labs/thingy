@@ -1,7 +1,10 @@
 //! What an approval card shows: the call's fields and the records its IDs name.
 
 use super::{MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolApp, ToolSlug, capitalize, is_listed};
-use crate::{account::user::User, protocol::ApprovalField};
+use crate::{
+    account::user::User,
+    protocol::{ApprovalField, EmailRef, MailApp},
+};
 use anyhow::Result;
 use flashmind::{
     core::{Conversation, EntryKind},
@@ -81,6 +84,7 @@ pub(super) fn warning(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Ap
         label: "Warning".to_owned(),
         value: risk.to_string(),
         item: None,
+        email: None,
     })
 }
 
@@ -256,6 +260,7 @@ fn id_fields(args: &Value) -> Vec<ApprovalField> {
                 label: field_label(key),
                 value: shorten(value.as_str()?.trim(), ID_CHARS),
                 item: None,
+                email: None,
             })
         })
         .filter(|field| !field.value.is_empty())
@@ -300,6 +305,7 @@ fn rest(args: &Value, listed: usize) -> Option<ApprovalField> {
         label: "And".to_owned(),
         value: format!("{} more", named - listed),
         item: None,
+        email: None,
     })
 }
 
@@ -478,26 +484,15 @@ where
         .into_iter()
         .map(|args| async move {
             let id = read_id(lookup, &args).map(str::to_owned);
-            let found = id
-                .as_deref()
-                .and_then(|id| known.iter().find_map(|result| find_record(result, id)));
-
-            let shown = match found {
-                Some(record) => record_fields(record, call),
-                None => match read(args.clone()).await {
-                    Ok(found) => record_fields(read_record_of(&found, &args, call), call),
-                    Err(error) => {
-                        log::debug!("approval: unable to read {}: {error:#}", lookup.read);
-                        return unread_fields(id.as_deref(), true);
-                    }
-                },
-            };
-
-            if shown.is_empty() {
-                unread_fields(id.as_deref(), false)
-            } else {
-                shown
-            }
+            let email = id.clone().and_then(|id| email_ref(lookup, call, id));
+            let shown = named_fields(call, lookup, known, read, args, id.as_deref()).await;
+            shown
+                .into_iter()
+                .map(|field| ApprovalField {
+                    email: email.clone(),
+                    ..field
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
     // Made before they stream, so the stream holds no closure over borrows and stays `Send`.
@@ -511,6 +506,57 @@ where
         .collect();
     shown.extend(rest(&call.arguments, listed));
     shown
+}
+
+/// What tells the record `id` apart: found in `known`, else read with `read`, else that it
+/// could not be read.
+async fn named_fields<F, Fut>(
+    call: &ToolCall,
+    lookup: &Lookup,
+    known: &[Value],
+    read: &F,
+    args: Map<String, Value>,
+    id: Option<&str>,
+) -> Vec<ApprovalField>
+where
+    F: Fn(Map<String, Value>) -> Fut,
+    Fut: Future<Output = Result<Value>>,
+{
+    let found = id.and_then(|id| known.iter().find_map(|result| find_record(result, id)));
+
+    let shown = match found {
+        Some(record) => record_fields(record, call),
+        None => match read(args.clone()).await {
+            Ok(found) => record_fields(read_record_of(&found, &args, call), call),
+            Err(error) => {
+                log::debug!("approval: unable to read {}: {error:#}", lookup.read);
+                return unread_fields(id, true);
+            }
+        },
+    };
+
+    if shown.is_empty() {
+        unread_fields(id, false)
+    } else {
+        shown
+    }
+}
+
+/// The email `lookup` reads `id` as, for the app to open; `None` when it reads something else,
+/// such as a thread or an event.
+fn email_ref(lookup: &Lookup, call: &ToolCall, id: String) -> Option<EmailRef> {
+    let app = match lookup.read {
+        "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID" => MailApp::Gmail,
+        "OUTLOOK_GET_MESSAGE" => MailApp::Outlook,
+        "read_email" => MailApp::Fastmail,
+        _ => return None,
+    };
+    let account = call
+        .arguments
+        .get("account")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some(EmailRef { app, id, account })
 }
 
 /// The ID a read is made by, such as a message ID rather than the calendar it is in.
@@ -530,11 +576,13 @@ fn unread_fields(id: Option<&str>, failed: bool) -> Vec<ApprovalField> {
         label: "Not read".to_owned(),
         value: "Could not read this one".to_owned(),
         item: None,
+        email: None,
     });
     let id = id.map(|id| ApprovalField {
         label: "ID".to_owned(),
         value: shorten(id.trim(), ID_CHARS),
         item: None,
+        email: None,
     });
     let shown: Vec<ApprovalField> = failed.into_iter().chain(id).collect();
 
@@ -543,6 +591,7 @@ fn unread_fields(id: Option<&str>, failed: bool) -> Vec<ApprovalField> {
             label: "Item".to_owned(),
             value: "Could not read this one".to_owned(),
             item: None,
+            email: None,
         }]
     } else {
         shown
@@ -584,7 +633,7 @@ pub(super) fn read_args(lookup: &Lookup, args: &Value) -> Vec<Map<String, Value>
 }
 
 /// Calls `read` on Fastmail's MCP server for a lowercase name, else on Composio.
-pub(super) async fn read_record(
+pub(crate) async fn read_record(
     user: &User,
     read: &str,
     account: Option<&str>,
@@ -650,6 +699,7 @@ pub(super) fn record_fields(record: &Value, call: &ToolCall) -> Vec<ApprovalFiel
                 label: label.to_owned(),
                 value: value.chars().take(MAX_VALUE_CHARS).collect(),
                 item: None,
+                email: None,
             })
         })
         .collect();
@@ -662,6 +712,7 @@ pub(super) fn record_fields(record: &Value, call: &ToolCall) -> Vec<ApprovalFiel
                 label: "Title".to_owned(),
                 value: title.chars().take(MAX_VALUE_CHARS).collect(),
                 item: None,
+                email: None,
             },
         );
     }
@@ -816,6 +867,7 @@ pub(super) fn fields(args: &Value) -> Vec<ApprovalField> {
                 label: field_label(key),
                 value: shorten(&value, MAX_VALUE_CHARS),
                 item: None,
+                email: None,
             }])
         })
         .take(MAX_FIELDS)
@@ -839,6 +891,7 @@ fn listed_items(key: &str, objects: &[Value], items: &mut u32) -> Vec<ApprovalFi
         label: field_label(key),
         value: objects.len().to_string(),
         item: None,
+        email: None,
     }];
 
     for object in objects.iter().take(MAX_RECORDS) {
@@ -893,6 +946,7 @@ fn item_fields(object: &Value) -> Vec<ApprovalField> {
             label,
             value: shorten(&value, MAX_VALUE_CHARS),
             item: None,
+            email: None,
         })
         .collect()
 }
@@ -933,10 +987,12 @@ pub(crate) fn field_label(key: &str) -> String {
     }
 
     let words = words.trim();
-    let words = match words.strip_suffix(" ids") {
-        Some(listed) => format!("{listed}s"),
-        None if words == "ids" => "items".to_owned(),
-        None => words.to_owned(),
+    // `destination_id` reads "Destination": the ID is the thing it names.
+    let words = match (words.strip_suffix(" ids"), words.strip_suffix(" id")) {
+        (Some(listed), _) => format!("{listed}s"),
+        (None, Some(named)) => named.to_owned(),
+        _ if words == "ids" => "items".to_owned(),
+        _ => words.to_owned(),
     };
     capitalize(&words)
 }

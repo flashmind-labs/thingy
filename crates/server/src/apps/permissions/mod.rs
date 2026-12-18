@@ -15,7 +15,7 @@ use records::{
     DELETES, SENDS, fields, group_fields, group_records, moves_mail, parse_output, records, warning,
 };
 pub(crate) use records::{
-    append_fields, describe_call, field_label, is_id, named_count, read_back, shorten,
+    append_fields, describe_call, field_label, is_id, named_count, read_back, read_record, shorten,
 };
 
 use crate::{

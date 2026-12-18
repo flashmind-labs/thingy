@@ -467,6 +467,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "memory watermark",
         include_str!("../../migrations/0108_memory_watermark.sql"),
     ),
+    (
+        109,
+        "approval field emails",
+        include_str!("../../migrations/0109_approval_field_emails.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

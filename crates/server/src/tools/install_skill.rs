@@ -186,6 +186,7 @@ impl Parsed {
             label: label.to_owned(),
             value,
             item: None,
+            email: None,
         };
         vec![
             field("From", url.to_owned()),

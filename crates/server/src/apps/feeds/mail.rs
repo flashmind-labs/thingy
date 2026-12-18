@@ -735,7 +735,7 @@ fn outlook_body(message: &Value) -> String {
 }
 
 /// `Name <address>` for one Microsoft Graph recipient or a list of them.
-fn recipients(value: &Value) -> String {
+pub(crate) fn recipients(value: &Value) -> String {
     let list = match value.as_array() {
         Some(list) => list.as_slice(),
         None => slice::from_ref(value),
@@ -776,7 +776,7 @@ pub(crate) fn text(value: &Value) -> String {
 }
 
 /// `Name <address>` for each entry of a JMAP-style address list, or the text itself.
-fn addresses(value: &Value) -> String {
+pub(crate) fn addresses(value: &Value) -> String {
     let Some(list) = value.as_array() else {
         return text(value);
     };

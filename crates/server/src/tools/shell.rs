@@ -86,6 +86,7 @@ impl Call {
             label: label.to_owned(),
             value,
             item: None,
+            email: None,
         };
         let mut fields = vec![field("Runs", self.command.clone())];
 

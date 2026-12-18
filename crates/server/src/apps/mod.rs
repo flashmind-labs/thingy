@@ -9,6 +9,7 @@ pub(crate) use composio::{
     TOOLS_TIMEOUT, connect_url, connected_accounts, connected_slugs, internal, mcp_app,
 };
 
+pub(crate) mod email;
 pub mod feeds;
 pub mod grants;
 pub mod permissions;

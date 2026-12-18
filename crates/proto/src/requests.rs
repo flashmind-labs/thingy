@@ -1390,6 +1390,11 @@ requests! {
     /// acts at once. Answers at once; nothing happens when the Mac pushes
     /// no screen. Servers from before it do not answer it.
     440 ExpectTurn { text: String } => Call<()>
+    /// The whole of one email an approval card names, read with its
+    /// mailbox's own read tool and never asking first. `BadRequest` for a
+    /// mailbox the server does not know. Servers from before it do not
+    /// answer it, and the app opens no email.
+    441 ReadEmail { email: EmailRef } => Call<Email>
 }
 
 #[cfg(test)]

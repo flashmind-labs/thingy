@@ -11,7 +11,7 @@ pub use group_chats::*;
 pub use media::*;
 pub use research::*;
 
-use crate::AutoPick;
+use crate::{AutoPick, EmailRef};
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -267,6 +267,10 @@ ffi_structs! {
         /// app from before them shows every field in one list.
         #[serde(default)]
         pub item: Option<u32>,
+        /// The email this field's item is, for the app to open with
+        /// `ReadEmail`; `None` for anything else and from servers before it.
+        #[serde(default)]
+        pub email: Option<EmailRef>,
     }
 
     /// An approval a run is waiting on, carried by a `Notice` so the phone can

@@ -253,11 +253,13 @@ pub(super) async fn card(
             label: "Routine".to_owned(),
             value: permissions::shorten(&routine, 200),
             item: None,
+            email: None,
         },
         ApprovalField {
             label: "Allows".to_owned(),
             value: format!("{calls} each time it runs, without asking"),
             item: None,
+            email: None,
         },
         ApprovalField {
             label: "To".to_owned(),
@@ -271,6 +273,7 @@ pub(super) async fn card(
                     .join(", ")
             ),
             item: None,
+            email: None,
         },
     ];
 
@@ -287,12 +290,14 @@ pub(super) async fn card(
                         .to_lowercase()
                 ),
                 item: None,
+                email: None,
             }
         } else {
             ApprovalField {
                 label,
                 value: value.clone(),
                 item: None,
+                email: None,
             }
         });
     }
@@ -316,6 +321,7 @@ pub(super) async fn card(
         label: "Ends".to_owned(),
         value: format!("When the routine ends, or in {}", span(about.hours)),
         item: None,
+        email: None,
     });
     Approval {
         app,

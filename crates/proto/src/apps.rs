@@ -175,3 +175,56 @@ ffi_structs! {
         pub last_used_at: Option<SystemTime>,
     }
 }
+
+/// A mailbox an approval card's email is in, as `ReadEmail` reads it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, strum::Display,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MailApp {
+    Gmail,
+    Outlook,
+    Fastmail,
+    /// A mailbox this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+ffi_structs! {
+    /// One email an approval card names, as `ReadEmail` reads it back.
+    pub struct EmailRef {
+        pub app: MailApp,
+        /// The mailbox's own ID of the message.
+        pub id: String,
+        /// The Fastmail account it is in, when the call named one.
+        pub account: Option<String>,
+    }
+
+    /// One email as the reader shows it. Dates are RFC 3339 in UTC.
+    pub struct Email {
+        pub subject: String,
+        pub from: String,
+        pub to: String,
+        pub cc: String,
+        pub date: Option<String>,
+        pub body: EmailBody,
+        pub attachments: Vec<EmailAttachment>,
+    }
+
+    /// A file an email carries, by name; `ReadEmail` does not send its content.
+    pub struct EmailAttachment {
+        pub name: String,
+        pub mime: Option<String>,
+        pub size: Option<u64>,
+    }
+}
+
+ffi_enum! {
+    /// An email's body as its mailbox sent it: HTML as the sender wrote it,
+    /// unsanitized, or plain text.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum EmailBody {
+        0 Html { html: String }
+        1 Text { text: String }
+    }
+}
