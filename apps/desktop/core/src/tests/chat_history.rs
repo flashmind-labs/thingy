@@ -184,3 +184,16 @@ fn with_arguments_fills_the_calls_the_server_kept() {
         .collect();
     assert_eq!(shown, [Some(r#"{"query":"tea"}"#), None]);
 }
+
+#[test]
+fn arguments_stay_json_with_their_secrets_blanked() {
+    let shown = arguments_detail(
+        r#"{"query":"tea","password":"hunter2hunter2","nested":{"note":"Bearer abcdefghijklmnop"},"n":3}"#,
+    );
+    let value: serde_json::Value = serde_json::from_str(&shown).expect("still JSON");
+    assert_eq!(value["query"], "tea");
+    assert_eq!(value["password"], "[redacted]");
+    assert!(!shown.contains("abcdefghijklmnop"), "{shown}");
+    assert_eq!(value["n"], 3);
+    assert_eq!(arguments_detail(r#"{"query":"#), r#"{"query":"#);
+}

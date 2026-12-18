@@ -88,8 +88,10 @@ function stepKind(name: string): ToolKind {
 function stepRow(step: Step, index: number, turn: Turn): WorkStep {
   const done = (text: string) => step.state === "ok" || step.state === "bad" ? doneLabel(text) : text;
   const label = done(step.label);
-  // The row says what the call was about; a row of repeated calls keeps the tool's words.
-  const detail = DESCRIBED.has(step.name) ? null : stepDetail(step.name, step.args);
+  // The row says what the call was about; a row of repeated calls keeps the
+  // tool's words. A described tool's own words say it already, except
+  // memory's, which name only the action.
+  const detail = DESCRIBED.has(step.name) && step.name !== "memory" ? null : stepDetail(step.name, step.args);
   const shown = detail === null ? label : done(detail);
   const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
   const key = step.id || `step:${index}`;

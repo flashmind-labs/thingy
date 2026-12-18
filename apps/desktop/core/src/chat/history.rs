@@ -286,16 +286,15 @@ impl Thingy {
         if let Some(turns) = session_id.and_then(|id| self.chats().session(id)) {
             // The copy shows at once: the labels only name tool steps
             // better, so a slow or absent server does not hold it back.
-            let notes = async {
-                join!(
-                    self.tool_labels(session_id),
-                    self.tool_arguments(session_id)
-                )
-            };
-            let (labels, arguments) = timeout(LABELS_WAIT, notes).await.unwrap_or_else(|_| {
+            let (labels, arguments) = join!(
+                timeout(LABELS_WAIT, self.tool_labels(session_id)),
+                timeout(LABELS_WAIT, self.tool_arguments(session_id)),
+            );
+            let labels = labels.unwrap_or_else(|_| {
                 log::debug!("tool labels of {id} were slow; showing the chat without them");
-                (HashMap::new(), HashMap::new())
+                HashMap::new()
             });
+            let arguments = arguments.unwrap_or_default();
             return Ok(with_arguments(with_labels(turns, labels), arguments));
         }
 
@@ -323,7 +322,7 @@ impl Thingy {
         match self.call(GetToolArguments { session_id }).await {
             Ok(calls) => calls
                 .into_iter()
-                .map(|call| (call.call_id, detail(&call.arguments)))
+                .map(|call| (call.call_id, arguments_detail(&call.arguments)))
                 .collect(),
             Err(e) => {
                 log::debug!("tool arguments of {session_id}: {e}");
@@ -390,6 +389,69 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         output: detail(output),
         arguments: None,
     }
+}
+
+/// A call's arguments as a step's details show them: still JSON, each text
+/// with its secrets blanked and the value of a secret-named key blanked
+/// whole, then cut to `DETAIL_MAX` bytes. Arguments that are not JSON, as
+/// when the server cut them short, go through `detail`.
+pub fn arguments_detail(arguments: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(arguments) else {
+        return detail(arguments);
+    };
+
+    if !blank_secrets(&mut value) {
+        return String::new();
+    }
+
+    let text = value.to_string();
+    text[..text.floor_char_boundary(DETAIL_MAX)].to_owned()
+}
+
+/// Blanks the secrets in `value`, in place. False when they could not be checked.
+fn blank_secrets(value: &mut serde_json::Value) -> bool {
+    use serde_json::Value;
+
+    match value {
+        Value::String(text) => match thingy_report::redact(text) {
+            Ok(redacted) => {
+                *text = redacted;
+                true
+            }
+            Err(e) => {
+                log::warn!("a tool step's arguments were left out: {e}");
+                false
+            }
+        },
+        Value::Array(items) => items.iter_mut().all(blank_secrets),
+        Value::Object(fields) => fields.iter_mut().all(|(key, value)| {
+            if secret_key(key) && !value.is_null() {
+                *value = Value::String("[redacted]".to_owned());
+                return true;
+            }
+
+            blank_secrets(value)
+        }),
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
+    }
+}
+
+/// Whether an argument named `key` holds a secret, such as `password` or `api_key`.
+fn secret_key(key: &str) -> bool {
+    const SECRET_KEYS: [&str; 10] = [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "authorization",
+        "cookie",
+        "otp",
+    ];
+    let key = key.to_ascii_lowercase();
+    SECRET_KEYS.iter().any(|name| key.contains(name))
 }
 
 /// `text` as a step's details show it: secrets blanked, then cut to
