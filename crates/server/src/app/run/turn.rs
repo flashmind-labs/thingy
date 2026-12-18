@@ -25,7 +25,6 @@ use crate::{
     agent::gates,
     agent::images,
     agent::live::LiveRun,
-    agent::repeat::{self, RepeatGuard},
     agent::sources::ReplySources,
     agent::steps::{self, TurnsByTime},
     agent::timing::{Output, TurnTimer},
@@ -512,7 +511,6 @@ impl App {
             registry.register(agent_turn.tool());
         }
 
-        let refusals = repeat::guard_tool_calls(&mut registry);
         let kind = if is_cron {
             "routine"
         } else if background {
@@ -780,10 +778,6 @@ impl App {
                     // Text after a tool call starts a new paragraph; the phone
                     // joins the deltas, so "month." and "Here's" would touch.
                     let mut after_tool = false;
-                    // A model repeating itself never stops on its own; end the run instead
-                    // of streaming the same sentence until the deadline.
-                    let mut text_guard = RepeatGuard::default();
-                    let mut reasoning_guard = RepeatGuard::default();
 
                     loop {
                         let event = tokio::select! {
@@ -815,11 +809,6 @@ impl App {
 
                         let data = match event {
                             Some(AgentEvent::TextDelta(delta)) => {
-                                if text_guard.push(&delta) {
-                                    cancel.cancel();
-                                    break RunStatus::Looped;
-                                }
-
                                 if quiet_since.is_some() {
                                     continue;
                                 }
@@ -838,11 +827,6 @@ impl App {
                                 RunEvent::TextDelta { delta }
                             }
                             Some(AgentEvent::ReasoningDelta(delta)) => {
-                                if reasoning_guard.push(&delta) {
-                                    cancel.cancel();
-                                    break RunStatus::Looped;
-                                }
-
                                 timer.output(Output::Reasoning);
                                 thought.push_str(&delta);
                                 RunEvent::ReasoningDelta { delta }
@@ -952,11 +936,6 @@ impl App {
                         };
 
                         live.push(data);
-                        // The model keeps repeating calls it was told will not work.
-                        if refusals.exhausted() {
-                            cancel.cancel();
-                            break RunStatus::Looped;
-                        }
                     }
                 };
                 // Nothing else tells a chat why the reply stopped.

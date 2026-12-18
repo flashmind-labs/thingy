@@ -4,10 +4,7 @@ use super::{
     Kind, Spec, Subagents,
     decision::{self, DecisionTool, Slot},
 };
-use crate::{
-    AsyncMutex,
-    agent::repeat::{self, Refusals},
-};
+use crate::AsyncMutex;
 use flashmind::{
     core::{AgentHandle, AgentManager, AgentStatus, CancellationToken, SpawnBuilder},
     types::{AgentEvent, ToolRegistry},
@@ -24,8 +21,6 @@ pub enum Failure {
     OverBudget { used: u64, budget: u64 },
     #[error("ended without a decision")]
     NoDecision,
-    #[error("kept repeating a call")]
-    Repeating,
     #[error("was cancelled")]
     Cancelled,
     /// The model or the agent loop failed, including hitting the turn limit.
@@ -57,7 +52,6 @@ struct Session<D> {
     events: AsyncMutex<mpsc::UnboundedReceiver<AgentEvent>>,
     slot: Slot<D>,
     names: Vec<&'static str>,
-    refusals: Refusals,
     kind: &'static Kind,
     user: String,
 }
@@ -131,7 +125,6 @@ impl Subagents {
             }));
         }
 
-        let refusals = repeat::guard_tool_calls(&mut registry);
         crate::agent::tool_cost::log(kind.name, &registry);
 
         if let Some(gate) = gate {
@@ -169,7 +162,6 @@ impl Subagents {
             events: AsyncMutex::new(received),
             slot,
             names,
-            refusals,
             kind,
             user: user.to_owned(),
         })
@@ -186,7 +178,6 @@ impl Subagents {
             events,
             slot,
             names,
-            refusals,
             kind,
             user,
             ..
@@ -236,10 +227,6 @@ impl Subagents {
                                 decided = Some(decision);
                                 handle.cancel();
                                 continue;
-                            }
-
-                            if refusals.exhausted() {
-                                break Err(Failure::Repeating);
                             }
                         }
                         _ => {}

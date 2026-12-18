@@ -353,7 +353,7 @@ impl LlmProvider for Repeats {
 }
 
 #[tokio::test]
-async fn a_turn_the_server_gave_up_on_says_why() {
+async fn a_reply_that_repeats_itself_is_not_cut_off() {
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let provider = Arc::new(Repeats);
@@ -381,10 +381,12 @@ async fn a_turn_the_server_gave_up_on_says_why() {
     timeout(Duration::from_secs(30), live.done.cancelled())
         .await
         .expect("the run stops");
-    let said = live.subscribe(0).backlog.into_iter().any(
-        |event| matches!(&event.event, RunEvent::Error { message } if message == super::LOOPED),
-    );
-    assert!(said, "the chat is told why there is no reply");
+    let stopped = live
+        .subscribe(0)
+        .backlog
+        .into_iter()
+        .any(|event| matches!(&event.event, RunEvent::Error { .. }));
+    assert!(!stopped, "a repeating reply runs to its end");
 }
 
 /// Says something, then waits forever on its first turn; answers the next

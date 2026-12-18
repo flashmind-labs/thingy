@@ -32,7 +32,7 @@ const ASSISTANT_PROMPT: &str = concat!(
 /// How to use the user's Mac, added when one is linked.
 const MAC_PROMPT: &str = include_str!("../../../prompts/mac.md");
 
-/// The longest any run may take; the repeat guards stop a looping model sooner.
+/// The longest any run may take.
 const MAX_RUN: Duration = Duration::from_secs(15 * 60);
 /// How many times a reply that stopped partway through the task is sent back to continue.
 const MAX_CONTINUES: usize = 6;
@@ -44,6 +44,7 @@ const TOOL_IDLE_TIMEOUT: Duration = Duration::from_secs(150);
 /// What the user is told when the server gives up on a turn.
 pub(super) const STALLED: &str = "The model stopped responding.";
 pub(super) const TIMED_OUT: &str = "The run timed out.";
+/// Runs saved as looped before repeats stopped being cut off.
 pub(super) const LOOPED: &str = "The model got stuck repeating itself and was stopped.";
 /// A slow embedding must not hold up the conversation indefinitely.
 const MEMORY_RECALL_TIMEOUT: Duration = Duration::from_secs(5);

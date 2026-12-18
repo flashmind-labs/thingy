@@ -1,5 +1,5 @@
 //! The machinery around one agent turn: models and metering, context compaction, checks on the
-//! reply (gates, repeats), titles, follow-ups and background sub-agents. `app::App` drives turns.
+//! reply (gates), titles, follow-ups and background sub-agents. `app::App` drives turns.
 
 pub mod attachments;
 pub mod cache_session;
@@ -14,7 +14,6 @@ pub mod metering;
 pub mod models;
 pub mod paging;
 pub(crate) mod planner;
-pub mod repeat;
 pub mod sources;
 pub mod steps;
 pub mod subagents;
