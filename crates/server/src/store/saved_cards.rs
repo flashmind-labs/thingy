@@ -33,8 +33,11 @@ pub(super) async fn run(pool: &PgPool) -> Result<()> {
         let query_id: String = card.try_get(1)?;
         let chat: Uuid = card.try_get(2)?;
 
-        if refresh(pool, message, &query_id, chat).await? {
-            refreshed += 1;
+        // One card that cannot be refreshed leaves the others to be.
+        match refresh(pool, message, &query_id, chat).await {
+            Ok(true) => refreshed += 1,
+            Ok(false) => {}
+            Err(error) => log::warn!("refreshing saved card {message}: {error:#}"),
         }
     }
 
