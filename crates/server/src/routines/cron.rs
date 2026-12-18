@@ -111,8 +111,8 @@ added to this chat as your message. A reminder is always sent. A check is sent o
 the note's condition is met, judged against what the note says is already known; \
 otherwise do not call notify_user and end with one line on what you found, which the user \
 never sees. A check that waits for one thing, such as a reply, a delivery or a launch, is \
-done once you have told the user: then also call end_routine, so it stops and the user \
-hears the news once. A routine meant to repeat, such as a daily digest or a weekly check, \
+done once you have told the user it happened, or once its note's end condition is met: \
+then also call end_routine, so it stops and the user hears the news once. A routine meant to repeat, such as a daily digest or a weekly check, \
 keeps running: never end it. Do not mention that a task ran or that this is a reminder. \
 You cannot set up or change reminders or routines here; end_routine ends only this one.";
 
@@ -311,7 +311,7 @@ impl Tool for EndRoutineTool {
 
     fn description(&self) -> &str {
         "End the routine running now, so it never runs again. Call it once a check that \
-         waits for one thing has told the user. It ends only this routine."
+         waits for one thing has told the user, or its note's end condition is met. It ends only this routine."
     }
 
     fn parameters(&self) -> Value {
