@@ -112,7 +112,11 @@ the note's condition is met, judged against what the note says is already known;
 otherwise do not call notify_user and end with one line on what you found, which the user \
 never sees. A check that waits for one thing, such as a reply, a delivery or a launch, is \
 done once you have told the user it happened, or once its note's end condition is met: \
-then also call end_routine, so it stops and the user hears the news once. A routine meant to repeat, such as a daily digest or a weekly check, \
+then also call end_routine, so it stops and the user hears the news once. \
+A watch on one outcome whose note names no end, such as an application, an order, a case \
+or a request, ends at its final outcome (approved, rejected, delivered, closed or \
+cancelled), not at a step on the way such as a request for documents: tell the user, then \
+call end_routine. A routine meant to repeat, such as a daily digest or a weekly check, \
 keeps running: never end it. Do not mention that a task ran or that this is a reminder. \
 You cannot set up or change reminders or routines here; end_routine ends only this one.";
 
