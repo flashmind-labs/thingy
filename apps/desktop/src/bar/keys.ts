@@ -17,6 +17,8 @@ import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
 import { $, $$, bar, here, PANE, queued, S } from "./core.ts";
 import { composeMessage } from "../chat/compose.ts";
+import { quoteSelection, typingIn } from "../chat/quote.tsx";
+import { isQuoteKey } from "../chat/quote-state.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { openSession } from "../chat/history.ts";
 import { LV, VN } from "./live.ts";
@@ -208,6 +210,7 @@ document.addEventListener("keydown", e => {
     const pick = cmd && !e.isComposing && !dialogOpen() ? recentIndex(e) : null;
     const recent = pick === null ? undefined : switchChats()[pick];
     if (recent) { e.preventDefault(); return void openRecent(recent.id); }
+    if (isQuoteKey(e) && !typingIn(t) && !dialogOpen() && quoteSelection()) { e.preventDefault(); return; }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
 
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }

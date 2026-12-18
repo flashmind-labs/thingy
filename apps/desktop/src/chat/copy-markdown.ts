@@ -13,7 +13,17 @@ export function quotedMarkdown(quote: Element): string {
   return markdown.turndown(container);
 }
 
-function output(node: Node | null): Element | null {
+/// The markdown of the selected part of a reply, without its copy buttons.
+export function rangeMarkdown(range: Range): string {
+  const fragment = range.cloneContents();
+  fragment.querySelectorAll("button").forEach(button => button.remove());
+  const container = document.createElement("div");
+  container.append(fragment);
+  return markdown.turndown(container);
+}
+
+/// The reply rendered as markdown that holds `node`, if any.
+export function output(node: Node | null): Element | null {
   const el = node instanceof Element ? node : node?.parentElement;
   return el?.closest(".dcoderen.agent.md") ?? null;
 }
@@ -23,11 +33,7 @@ document.addEventListener("copy", event => {
   if (!selection || selection.isCollapsed || !event.clipboardData) return;
   const start = output(selection.anchorNode), end = output(selection.focusNode);
   if (!start || start !== end) return;
-  const fragment = selection.getRangeAt(0).cloneContents();
-  fragment.querySelectorAll("button").forEach(button => button.remove());
-  const container = document.createElement("div");
-  container.append(fragment);
-  const text = markdown.turndown(container);
+  const text = rangeMarkdown(selection.getRangeAt(0));
   if (!text) return;
   event.clipboardData.setData("text/plain", text);
   event.preventDefault();

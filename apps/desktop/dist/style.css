@@ -143,6 +143,8 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 /* Shown while the user reads back; it jumps to the newest text. */
 .dlatest { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 2; border-radius: 999px; box-shadow: var(--shadow-pop) }
 .dlatest .down { display: grid; transform: rotate(90deg) }
+/* "Quote Q" by a selection in the chat. */
+.dquote { position: fixed; z-index: 35; box-shadow: var(--shadow-pop); white-space: nowrap }
 /* Prompt map: one tick per question on the right edge; hover shows the prompt, click jumps to it. */
 .dmap { position: absolute; right: 4px; width: 18px; z-index: 2; opacity: .6; transition: opacity .15s }
 .dmap:hover { opacity: 1 }
