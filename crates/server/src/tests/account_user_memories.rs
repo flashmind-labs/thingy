@@ -12,6 +12,26 @@ use flashmind::types::{
 /// A model that always gives the same answer.
 struct Answer(String);
 
+/// `Answer` that keeps each request it was sent, as debug text.
+struct Recorded {
+    answer: Answer,
+    requests: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl LlmProvider for Recorded {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        self.requests.lock().unwrap().push(format!("{request:?}"));
+        self.answer.complete(request)
+    }
+}
+
 #[async_trait]
 impl LlmProvider for Answer {
     fn name(&self) -> &str {
@@ -485,24 +505,54 @@ async fn tidying_merges_duplicates_keeping_history_and_picks_the_profile_once() 
         .add_memory(&alice.key, place("Lives in Oslo at Elm Street 4."))
         .await
         .unwrap();
+    let identity = |content| Fact {
+        category: Some("identity"),
+        ..fact(content)
+    };
     let name = alice
+        .store
+        .add_memory(&alice.key, identity("Is called Sam."))
+        .await
+        .unwrap();
+    let away = alice
         .store
         .add_memory(
             &alice.key,
             Fact {
-                category: Some("identity"),
-                ..fact("Is called Sam.")
+                source: MemorySource::Learned {},
+                ..identity("Is not in Europe.")
             },
         )
         .await
         .unwrap();
-    let answer = Answer(format!(
-        r#"{{"ops":[{{"op":"merge","ids":["{first}","{second}"],"content":"Lives at 4 Elm Street, Oslo."}}],
-        "core":["{name}"]}}"#
-    ));
+    alice.store.set_core(&alice.key, &away, true).await.unwrap();
+    let today = alice.today().await;
+    let stay = alice
+        .store
+        .add_memory(
+            &alice.key,
+            Fact {
+                category: Some("plan"),
+                valid: Some(Validity {
+                    from: today.pred_opt(),
+                    until: today.checked_add_days(chrono::Days::new(10)),
+                }),
+                ..fact("Is in Rome for the holidays.")
+            },
+        )
+        .await
+        .unwrap();
+    let recorded = Recorded {
+        answer: Answer(format!(
+            r#"{{"ops":[{{"op":"merge","ids":["{first}","{second}"],"content":"Lives at 4 Elm Street, Oslo."}},
+            {{"op":"supersede","id":"{away}","by":"{stay}"}}],
+            "core":["{name}"]}}"#
+        )),
+        requests: Default::default(),
+    };
     let llm = llm();
     let generator = Generator {
-        provider: &answer,
+        provider: &recorded,
         llm: &llm,
         user: "alice",
         reasoning: flashmind::types::ReasoningLevel::Low,
@@ -510,8 +560,27 @@ async fn tidying_merges_duplicates_keeping_history_and_picks_the_profile_once() 
 
     alice.tidy_memories(generator).await.unwrap();
 
+    // The stay that holds now is read beside the identity memories it may overrule.
+    let requests = recorded.requests.lock().unwrap().clone();
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("leaves the profile alone")
+                && request.contains(&away)
+                && request.contains(&stay)),
+        "{requests:?}"
+    );
+    assert!(
+        !alice.forget(&away).await.unwrap(),
+        "superseded by the stay"
+    );
+    assert_eq!(
+        alice.memory_history(&stay).await.unwrap()[0].row.content,
+        "Is not in Europe."
+    );
+
     let rows = alice.memory_rows().await.unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     let home = rows.iter().find(|row| row.category == "place").unwrap();
     assert_eq!(home.content, "Lives at 4 Elm Street, Oslo.");
     assert!(!home.core);

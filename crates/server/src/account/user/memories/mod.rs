@@ -6,8 +6,8 @@ use crate::{
         CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES, LearnKind,
         LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR, READING_LEARN_TIMEOUT,
         RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids, crowded_scopes,
-        curate_prompt, curate_system, curation_needs, hit, parse_curation, parse_learn_ops,
-        plan_curation, reading_prompt, settle,
+        curate_prompt, curate_system, curation_needs, current, hit, parse_curation,
+        parse_learn_ops, plan_curation, reading_prompt, settle,
     },
     memory::starters::{Generator, background_paused},
     protocol::MemorySource,
@@ -483,12 +483,33 @@ impl User {
                 .push(row);
         }
 
+        // Facts that hold now go in every batch about the user, so the general ones they
+        // contradict, filed elsewhere, can be superseded by them.
+        let today = self.today().await;
+        let now: Vec<MemoryRow> = groups
+            .iter()
+            .filter(|((scope, _), _)| *scope == Scope::User)
+            .flat_map(|(_, rows)| rows)
+            .filter(|row| current(&row.valid, today))
+            .cloned()
+            .collect();
         let mut changed = 0;
 
         for ((scope, _), rows) in groups {
             for batch in rows.chunks(MAX_CURATED) {
+                let mut batch = batch.to_vec();
+
+                if scope == Scope::User {
+                    let extra: Vec<MemoryRow> = now
+                        .iter()
+                        .filter(|row| !batch.iter().any(|known| known.id == row.id))
+                        .cloned()
+                        .collect();
+                    batch.extend(extra);
+                }
+
                 changed += self
-                    .curate_rows(generator, &scope, batch.to_vec(), Pass::Tidy)
+                    .curate_rows(generator, &scope, batch, Pass::Tidy)
                     .await?;
             }
         }

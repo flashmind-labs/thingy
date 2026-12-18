@@ -193,7 +193,7 @@ pub(crate) fn core_ids(
 }
 
 /// Whether a fact with days holds on `today`: it has an end and has started.
-pub(super) fn current(valid: &Validity, today: NaiveDate) -> bool {
+pub(crate) fn current(valid: &Validity, today: NaiveDate) -> bool {
     valid.until.is_some_and(|until| until >= today) && valid.from.is_none_or(|from| from <= today)
 }
 
