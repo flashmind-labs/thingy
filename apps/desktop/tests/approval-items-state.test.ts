@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itemPage, layoutFields, pageStep, rangeLabel, turnPage } from "../src/chat/approval-items-state.ts";
+import { itemEmail, itemPage, layoutFields, pageStep, rangeLabel, turnPage } from "../src/chat/approval-items-state.ts";
 import type { ApprovalField } from "../src/chat/approval-cards.ts";
+import type { EmailRef } from "../src/chat/reader-state.ts";
 
-const field = (label: string, value: string, item: number | null = null): ApprovalField => ({ label, value, item });
+const field = (label: string, value: string, item: number | null = null, email: EmailRef | null = null): ApprovalField => ({ label, value, item, email });
 const emails = (count: number): ApprovalField[] => Array.from({ length: count }, (_, i) => [
   field("Subject", `Sample subject ${i + 1}`, i + 1),
   field("From", `sender${i + 1}@example.com`, i + 1),
@@ -73,4 +74,17 @@ test("every item of a big batch can be paged to, with what is left said under th
   const last = itemPage(layout.items, turnPage(0, 40, 100));
   assert.ok(last.kind === "paged");
   assert.equal(rangeLabel(last), "100 of 100");
+});
+
+test("an item opens the email any of its fields names", () => {
+  const ref: EmailRef = { app: "outlook", id: "AAMk1", account: null };
+  const layout = layoutFields([field("Destination", "archive"), field("Subject", "December admin update", 1, ref), field("From", "Slack <no-reply@example.com>", 1, ref), field("Subject", "Plain", 2)]);
+  assert.deepEqual(layout.items.map(item => item.email), [ref, null]);
+});
+
+test("an email the app cannot open leaves its row plain", () => {
+  assert.equal(itemEmail([field("Subject", "x", 1, { app: "unknown", id: "1", account: null })]), null);
+  assert.equal(itemEmail([field("Subject", "x", 1, { app: "gmail", id: " ", account: null })]), null);
+  const fastmail: EmailRef = { app: "fastmail", id: "M1", account: "work" };
+  assert.deepEqual(itemEmail([field("Subject", "x", 1), field("From", "y", 1, fastmail)]), fastmail);
 });

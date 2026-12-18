@@ -172,8 +172,9 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dcard .head .dapp { width: 32px; height: 32px; font-size: 14px; background: var(--elev); border: 0 }
 .dcard .head b { font-size: 14px; line-height: 20px; font-weight: 600 }
 .dcard .head small { font-size: 12px; line-height: 16px; color: var(--muted) }
-.dcard .kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 12px; padding: 12px 12px 0; font-size: 13px; line-height: 20px }
-.dcard .kv span:nth-child(odd) { color: var(--muted) }
+/* Labels stay on one line: the column grows to the longest, up to 140px. */
+.dcard .kv { display: grid; grid-template-columns: minmax(76px, max-content) 1fr; gap: 4px 12px; padding: 12px 12px 0; font-size: 13px; line-height: 20px }
+.dcard .kv span:nth-child(odd) { color: var(--muted); max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dcard .kv span:nth-child(even) { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto }
 .dcard .acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px }
 /* Deny is a word in coral, set apart at the end. */
@@ -189,6 +190,10 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dcard .ditems .mn { font-size: 13px; line-height: 18px; font-weight: 600 }
 .dcard .ditems .sc { font-size: 12px; line-height: 16px; color: var(--muted) }
 .dcard .ditems .dt { font-size: 11px; line-height: 16px; color: var(--dim) }
+/* An email row opens the reader. */
+.dcard .ditems li.opens { padding: 0 }
+.dcard .ditems .dopen { display: grid; min-width: 0; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.dcard .ditems .dopen:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .dcard .dpager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 0 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
 .dcard .dpager .pg { display: flex; gap: 2px }
 .dcard .dpager .dbtn { min-height: 24px; width: 26px; padding: 0; justify-content: center }
@@ -457,6 +462,17 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dover .vt { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border) }
 .dover .vt small { font-size: 12px; color: var(--muted) }
 .dover .dhints { margin-top: auto }
+
+/* Email reader: an email a card names, over the chat. HTML sits on white paper in its own frame. */
+.dreader .rbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px }
+.dreader .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; line-height: 20px }
+.dreader .kv span:nth-child(odd) { color: var(--muted) }
+.dreader .kv span:nth-child(even) { overflow-wrap: anywhere; user-select: text }
+.dreader .rfiles { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0 }
+.dreader .rfiles li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--radius-sm); background: var(--elev); font-size: 12px; line-height: 18px }
+.dreader .rfiles small { color: var(--muted) }
+.dreader .rtext { flex: 1; min-height: 0; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; user-select: text }
+.dreader .rframe { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: #fff }
 
 /* Shortcut sheet: every key in the bar, opened with Cmd-/. */
 .dkeys { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; align-content: start; padding: 12px 18px 16px; scrollbar-width: none }

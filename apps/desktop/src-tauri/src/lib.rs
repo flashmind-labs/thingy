@@ -175,6 +175,7 @@ pub fn run() {
             center::window::center_close_window,
             center::window::open_center,
             chat::approvals::answer_agent_approval,
+            chat::approvals::read_email,
             chat::approvals::answer_approval,
             chat::files::copy_diagram_image,
             chat::files::open_file,

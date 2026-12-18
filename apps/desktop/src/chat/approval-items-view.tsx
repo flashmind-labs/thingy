@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
 import type { ApprovalField } from "./approval-cards.ts";
 import { Icon } from "../ui/icons.tsx";
 import { itemPage, layoutFields, pageStep, rangeLabel, turnPage, type ApprovalItem } from "./approval-items-state.ts";
+import { openReader } from "./reader.ts";
 
 /// An approval card's fields: its own as label and value, and the items the
 /// action is on as rows, three at a time with a pager when there are more.
@@ -38,11 +39,17 @@ function FieldList({ fields }: { fields: readonly ApprovalField[] }) {
   return <div className="kv">{fields.map((field, index) => <Fragment key={index}><span>{field.label}</span><span>{field.value}</span></Fragment>)}</div>;
 }
 
+/// One item as a row; an email opens in the reader on a click or Enter.
 function ItemRow({ item }: { item: ApprovalItem }) {
   const line = (field: ApprovalField, className: string) => <span className={className} title={`${field.label}: ${field.value}`}>{field.value}</span>;
-  return <li>
+  const lines = <>
     {line(item.main, "mn")}
     {item.secondary && line(item.secondary, "sc")}
     {item.details.length > 0 && <span className="dt" title={item.details.map(field => `${field.label}: ${field.value}`).join("\n")}>{item.details.map(field => field.value).join(", ")}</span>}
+  </>;
+  const email = item.email;
+  if (!email) return <li>{lines}</li>;
+  return <li className="opens">
+    <button type="button" className="dopen" aria-label={`Open ${item.main.value}`} onClick={() => openReader(email, item.main.value)}>{lines}</button>
   </li>;
 }

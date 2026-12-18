@@ -7,13 +7,16 @@ import type { LiveEntry, PendingApproval } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
+import type { EmailRef } from "./reader-state.ts";
 
 /// One line of an approval card. `item` is which of the action's items it
-/// describes, from 1, or `null` for the card as a whole.
+/// describes, from 1, or `null` for the card as a whole; `email` the email
+/// that item is, which the reader opens, or `null`.
 export interface ApprovalField {
   label: string;
   value: string;
   item: number | null;
+  email: EmailRef | null;
 }
 
 /// An action waiting for the user's OK (`Asking`).

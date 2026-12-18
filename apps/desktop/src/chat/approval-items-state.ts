@@ -3,17 +3,20 @@
 // one row, a page at a time, then what the card says after them.
 
 import type { ApprovalField } from "./approval-cards.ts";
+import type { EmailRef } from "./reader-state.ts";
 
 /// Items a card shows at once; a card with more pages through them.
 export const PAGE_SIZE = 3;
 
 /// One item the action is on: its first field is the main line, the second
-/// the line under it, and any others small details.
+/// the line under it, and any others small details. `email` is the email
+/// it is, which opens in the reader, or `null` for anything else.
 export interface ApprovalItem {
   key: number;
   main: ApprovalField;
   secondary: ApprovalField | null;
   details: readonly ApprovalField[];
+  email: EmailRef | null;
 }
 
 /// A card's fields: `head` before the items, `tail` after them, such as how
@@ -48,10 +51,21 @@ export function layoutFields(fields: readonly ApprovalField[]): ApprovalLayout {
   }
 
   const items: ApprovalItem[] = [];
-  for (const [key, [main, secondary, ...details]] of grouped) {
-    if (main) items.push({ key, main, secondary: secondary ?? null, details });
+  for (const [key, group] of grouped) {
+    const [main, secondary, ...details] = group;
+    if (main) items.push({ key, main, secondary: secondary ?? null, details, email: itemEmail(group) });
   }
   return { head, items, tail };
+}
+
+/// The email an item's fields name, from any of them. A field from a server
+/// before emails has none, so the item does not open.
+export function itemEmail(fields: readonly ApprovalField[]): EmailRef | null {
+  for (const field of fields) {
+    const email = field.email;
+    if (email && email.app !== "unknown" && email.id.trim()) return email;
+  }
+  return null;
 }
 
 /// The page of `items` that `page` asks for, kept within the pages there are.

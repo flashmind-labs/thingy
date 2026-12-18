@@ -3,12 +3,26 @@
 
 use crate::{
     error::Result,
-    thingy::{BarEvent, Decision, Failure, RunNews, Thingy, to_bar},
+    thingy::{BarEvent, Decision, Failure, RunNews, Service, Thingy, to_bar},
     voice::{Answered, Voice},
 };
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
+use thingy_desktop_core::chat::email::EmailView;
+use thingy_proto::{EmailRef, ReadEmail};
+
+/// One email an approval card names, read whole and cleaned for the reader.
+/// Cleaning a long HTML email is slow work, so it runs off the async workers.
+#[tauri::command]
+pub async fn read_email(thingy: Service<'_>, email: EmailRef) -> Result<EmailView> {
+    let read = thingy.call(ReadEmail { email }).await?;
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || EmailView::from(read))
+            .await
+            .map_err(anyhow::Error::from)?,
+    )
+}
 
 /// An approval card that was answered, for every webview to drop.
 #[derive(Debug, Clone, Serialize)]
