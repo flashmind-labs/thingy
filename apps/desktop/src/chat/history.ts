@@ -1,5 +1,6 @@
 import { turnState } from "./turn-state.ts";
-import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
@@ -83,8 +84,45 @@ export interface WebSource {
 /// reached it. They open as a new chat.
 export const GONE = new Set<string>();
 
+/// A moment to show when chat `session` next opens, in milliseconds, such as when a memory was
+/// learned there.
+let jump: { session: string; at: number } | null = null;
+
+/// The next `openSession` of `session` shows the turn from `at` on, highlighted, instead of the end.
+export function jumpOnOpen(session: string, at: number) {
+  jump = { session, at };
+}
+
+/// How long a turn opened at stays highlighted.
+const JUMPED_MS = 2000;
+
+/// Scrolls `b` to the turn from `at` on, drawing earlier turns until it is there, and lights it.
+function showMoment(b: ChatBody, at: number) {
+  const firstTime = () => turnsOf(b).map(turn => turnState(turn).messageAt).find(time => time !== null) ?? null;
+  while ((firstTime() ?? -Infinity) > at && drawEarlier(b));
+
+  const turns = turnsOf(b);
+  const index = turnAt(turns.map(turn => turnState(turn).messageAt), at);
+  const element = index === null ? null : turnElement(turns[index]);
+  if (!element) return;
+  // The reader is now back in the chat; new output must not pull them down.
+  b.stuck = false;
+  element.scrollIntoView({ block: "start" });
+  element.classList.add("jumped");
+  setTimeout(() => element.classList.remove("jumped"), JUMPED_MS);
+}
+
+/// The jump waiting for chat `id`, taken once.
+function takeJump(id: string): number | null {
+  if (jump?.session !== id) return null;
+  const { at } = jump;
+  jump = null;
+  return at;
+}
+
 /// Opens chat `id`. False when the server does not have it, and a new chat opened instead.
 export async function openSession(id: string): Promise<boolean> {
+  const at = takeJump(id);
   S.session = id;
   // A chat still answering keeps its body; anything else comes from the server.
   const running = live.get(id)?.run;
@@ -93,7 +131,9 @@ export async function openSession(id: string): Promise<boolean> {
 
   if (running) {
     // renderChat put the kept body back where the reader left it.
-    if (body()?.stuck !== false) scrollDown();
+    const b = body();
+    if (b && at !== null) showMoment(b, at);
+    else if (b?.stuck !== false) scrollDown();
     invoke("open_session", { id }).catch(() => {});
     return true;
   }
@@ -103,6 +143,8 @@ export async function openSession(id: string): Promise<boolean> {
     // The user may have moved on, or started a run here, while it loaded.
     if (S.session !== id || S.view !== "chat" || live.has(id)) return true;
     drawHistory(id, turns);
+    const b = body();
+    if (b && at !== null) showMoment(b, at);
     // The window's title line says when the chat started, known only now.
     changed();
     // A reply that finished while another chat was open left its queue waiting.

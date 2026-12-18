@@ -1,9 +1,10 @@
-//! Reads the current chat as saved, with every message the context may have dropped.
+//! Reads the current chat as saved, with every message the context may have dropped, or
+//! another of the user's chats, such as the one a memory was learned in.
 
 use super::memory::{arg, reply};
 use crate::{
     account::user::User,
-    memory::memories::clip,
+    memory::memories::{clip, keeper::parse_at},
     store::{StoredBody, StoredMessage},
 };
 use anyhow::Result;
@@ -21,13 +22,17 @@ const MAX_MATCHES: usize = 20;
 const DEFAULT_COUNT: usize = 20;
 const MAX_COUNT: usize = 50;
 
-/// Searches the current chat for a text.
+/// The `chat` argument, which reads another of the user's chats.
+const CHAT_ARG: &str =
+    "Another chat of the user's to read, by the id a memory gives. Defaults to this chat.";
+
+/// Searches the current chat, or another of the user's, for a text.
 pub(crate) struct ChatSearchTool {
     pub user: Arc<User>,
     pub chat: Uuid,
 }
 
-/// Reads a range of the current chat's messages.
+/// Reads a range of the current chat's messages, or another of the user's.
 pub(crate) struct ChatReadTool {
     pub user: Arc<User>,
     pub chat: Uuid,
@@ -53,17 +58,34 @@ fn line(message: &StoredMessage) -> Option<Line<'_>> {
     Some(Line { from, text })
 }
 
-/// The chat's messages, oldest first; fails when it is not the user's.
+/// The messages of the chat the call names, else of `current`, oldest first; fails when that
+/// chat is not the user's.
 async fn messages(
     user: &User,
-    chat: Uuid,
+    current: Uuid,
     ctx: &ToolContext<'_>,
 ) -> Result<Result<Vec<StoredMessage>, ToolResult>> {
+    let named = ctx.args.get("chat").and_then(Value::as_str).map(str::trim);
+    let chat = match named.map(str::parse::<Uuid>) {
+        None => current,
+        Some(Ok(chat)) => chat,
+        Some(Err(_)) => {
+            return Ok(Err(ToolResult::failure(
+                ctx.tool_call_id,
+                "chat must be a chat id, as a memory gives it.",
+            )));
+        }
+    };
+
     Ok(match user.session_messages(chat).await? {
         Some(messages) => Ok(messages),
-        None => Err(ToolResult::failure(
+        None if chat == current => Err(ToolResult::failure(
             ctx.tool_call_id,
             "This chat has no saved messages to read.",
+        )),
+        None => Err(ToolResult::failure(
+            ctx.tool_call_id,
+            "The user has no chat with that id; it may have been deleted.",
         )),
     })
 }
@@ -83,11 +105,12 @@ impl Tool for ChatSearchTool {
         "chat_search"
     }
     fn description(&self) -> &str {
-        "Search every saved message of this chat, tool output included, for a text, ignoring case. Your context may have summarized older turns or dropped old tool output; use this to find what was said or returned there. Then read around a match with chat_read."
+        "Search every saved message of this chat, tool output included, for a text, ignoring case. Your context may have summarized older turns or dropped old tool output; use this to find what was said or returned there. Then read around a match with chat_read. With chat, search another of the user's chats instead."
     }
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{
-            "query":{"type":"string","description":"The text to look for."}
+            "query":{"type":"string","description":"The text to look for."},
+            "chat":{"type":"string","description":CHAT_ARG}
         },"required":["query"],"additionalProperties":false})
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
@@ -130,16 +153,24 @@ impl Tool for ChatReadTool {
         "chat_read"
     }
     fn description(&self) -> &str {
-        "Read this chat's saved messages in order, tool output included, starting at an index (0 is the first message). Your context may have summarized older turns or dropped old tool output; use this to see them as they were. Long messages are cut."
+        "Read this chat's saved messages in order, tool output included, starting at an index (0 is the first message). Your context may have summarized older turns or dropped old tool output; use this to see them as they were. Long messages are cut. To learn more about a memory, read the chat it gives with chat and at set to its at."
     }
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{
             "start":{"type":"integer","minimum":0,"description":"Index of the first message to read. Defaults to 0."},
-            "count":{"type":"integer","minimum":1,"maximum":MAX_COUNT,"description":"How many messages to read. Defaults to 20."}
+            "count":{"type":"integer","minimum":1,"maximum":MAX_COUNT,"description":"How many messages to read. Defaults to 20."},
+            "chat":{"type":"string","description":CHAT_ARG},
+            "at":{"type":"string","description":"Start at the first message from this local hour, like 2026-03-14 15, instead of start."}
         },"additionalProperties":false})
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        let start = ctx.args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let at = match ctx.args.get("at").and_then(Value::as_str) {
+            Some(text) => match parse_at(text, self.user.zone().await) {
+                Ok(at) => Some(at),
+                Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+            },
+            None => None,
+        };
         let count = ctx
             .args
             .get("count")
@@ -148,6 +179,14 @@ impl Tool for ChatReadTool {
         let messages = match messages(&self.user, self.chat, &ctx).await? {
             Ok(messages) => messages,
             Err(failure) => return Ok(failure),
+        };
+        let start = match at {
+            // From the hour on; a time after the last message reads the last ones.
+            Some(at) => messages
+                .iter()
+                .position(|message| message.sent_at >= at)
+                .unwrap_or_else(|| messages.len().saturating_sub(count)),
+            None => ctx.args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize,
         };
         let read: Vec<Value> = messages
             .iter()
@@ -167,3 +206,7 @@ impl Tool for ChatReadTool {
         reply(&ctx, json!({"messages": messages.len(), "read": read}))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tools_chat.rs"]
+mod tests;

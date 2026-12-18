@@ -42,6 +42,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{error::Elapsed, interval};
+use uuid::Uuid;
 
 /// Same name on OpenAI and OpenRouter, so stored embeddings stay comparable.
 pub const EMBEDDING_MODEL: &str = "text-embedding-3-small";
@@ -147,6 +148,10 @@ pub struct Hit {
     pub valid: Validity,
     /// The words it was learned from, when known.
     pub quote: Option<String>,
+    /// The chat it was learned in, when known.
+    pub chat: Option<Uuid>,
+    /// The mailbox's id of the email it was learned from, when known.
+    pub email: Option<String>,
     pub scope: Scope,
     /// When it happened or was said, to the hour.
     pub at: DateTime<Utc>,
@@ -176,6 +181,14 @@ impl Hit {
 
         if let Some(quote) = &self.quote {
             value["quote"] = json!(quote);
+        }
+
+        if let Some(chat) = self.chat {
+            value["chat"] = json!(chat);
+        }
+
+        if let Some(email) = &self.email {
+            value["email"] = json!(email);
         }
 
         if let Some(scope) = scope {
@@ -335,7 +348,18 @@ pub(crate) fn clip(text: &str, chars: usize) -> String {
 }
 
 pub(crate) fn hit(row: MemoryRow) -> Hit {
+    let chat = row
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.chat(row.source));
+    let email = row
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.email(row.source))
+        .map(str::to_owned);
     Hit {
+        chat,
+        email,
         date: row.updated().to_owned(),
         id: row.id,
         content: row.content,

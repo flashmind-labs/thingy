@@ -6,6 +6,9 @@ import { $, $$, S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
 import { clock, dateValue } from "./routines.ts";
 import { cap } from "../chat/tools.ts";
+import { openRecent } from "../chat/chat.ts";
+import { jumpOnOpen } from "../chat/history.ts";
+import { memoryOrigin } from "./memory-origin-state.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -75,6 +78,10 @@ export interface Memory {
   at: string | null;
   /// A kind this app does not know reads as null.
   kind: MemoryKind | null;
+  /// The chat it was learned in, while the chat is kept.
+  chat: string | null;
+  /// Learned in a chat since deleted.
+  chat_deleted: boolean;
 }
 
 /// What a memory is about when it is not the user.
@@ -201,13 +208,13 @@ export async function loadMemories() {
   try {
     // Subjects and reads only add the chips; a server without them still lists memories.
     const [all, scopes, reads, history] = await Promise.all([
-      invoke<(Omit<Memory, "kind" | "at"> & { kind?: string | null; at?: string | null })[]>("list_memories"),
+      invoke<(Omit<Memory, "kind" | "at" | "chat" | "chat_deleted"> & { kind?: string | null; at?: string | null; chat?: string | null; chat_deleted?: boolean })[]>("list_memories"),
       invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
       invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
       // A server before history does not answer it.
       invoke<unknown[]>("list_memory_history").catch(() => []),
     ]);
-    M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null) }));
+    M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null), chat: m.chat ?? null, chat_deleted: m.chat_deleted ?? false }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;
     M.history = groupHistory((Array.isArray(history) ? history : []).map(parseVersion).filter((v): v is MemoryVersion => v !== null));
@@ -240,9 +247,17 @@ export function drawMemories() {
     resort: (sort: MemorySort) => { M.sort = sort; keepSort(sort); M.sel = 0; M.mode = "list"; drawMemories(); },
     search: (value: string) => { M.query = value.trim(); M.sel = 0; M.mode = "list"; drawMemories(); },
     filter: (key: string) => { M.filter = key; M.sel = 0; M.mode = "list"; drawMemories(); },
-    act: (a: MemAction) => void memAction(a), pick: pickMemory, menu: memMenu,
+    act: (a: MemAction) => void memAction(a), pick: pickMemory, menu: memMenu, openChat: openMemoryChat,
   } }));
 
+}
+
+/// Opens the chat memory `m` was learned in, at the turn from its hour.
+function openMemoryChat(m: Memory) {
+  const origin = memoryOrigin(m);
+  if (origin.kind !== "chat") return;
+  if (origin.at !== null) jumpOnOpen(origin.chat, origin.at);
+  void openRecent(origin.chat);
 }
 
 /// A memory row's right-click menu: Edit, and Forget, which asks first.

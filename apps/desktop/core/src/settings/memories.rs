@@ -20,6 +20,10 @@ pub struct MemoryView {
     pub at: Option<String>,
     /// fact, preference, person, plan, event, action or decision.
     pub kind: Option<String>,
+    /// The chat it was learned in, while the chat is kept.
+    pub chat: Option<String>,
+    /// Learned in a chat since deleted.
+    pub chat_deleted: bool,
 }
 
 impl From<Memory> for MemoryView {
@@ -35,6 +39,8 @@ impl From<Memory> for MemoryView {
             quote: m.quote,
             at: m.at,
             kind: m.kind,
+            chat: m.chat.map(|chat| chat.to_string()),
+            chat_deleted: m.chat_deleted,
         }
     }
 }

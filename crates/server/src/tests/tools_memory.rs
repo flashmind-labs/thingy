@@ -89,3 +89,24 @@ async fn recall_keeps_to_the_hours_asked_for() {
     assert_eq!(day.as_array().unwrap().len(), 2);
     assert_eq!(day[0]["content"], "The user had lunch with Ana.");
 }
+
+#[tokio::test]
+async fn recall_names_the_chat_a_memory_came_from() {
+    let db = TestDb::new().await.expect("test database");
+    let user = User::for_test(db.store().await.expect("store"), "alice");
+    let chat = crate::store::test_chat("ducat");
+    let mut registry = ToolRegistry::new();
+    register(&mut registry, &user, &chat.to_string());
+    let memory = registry.get(NAME).expect("memory registered").clone();
+
+    let stored = call(
+        memory.as_ref(),
+        json!({"action": "store", "content": "Alice asked whether Ducat has contracts."}),
+    )
+    .await;
+    assert!(stored.is_success(), "{}", stored.output());
+    let recalled = call(memory.as_ref(), json!({"action": "recall", "query": ""})).await;
+    let recalled: Value = serde_json::from_str(&recalled.output()).unwrap();
+    assert_eq!(recalled[0]["chat"], json!(chat));
+    assert!(recalled[0].get("email").is_none());
+}

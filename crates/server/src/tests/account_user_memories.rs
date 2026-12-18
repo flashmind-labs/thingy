@@ -360,3 +360,79 @@ async fn curation_merges_within_one_scope_and_keeps_what_it_replaced() {
     assert!(states[&mac].curated_at.is_some());
     assert!(alice.curation_needs().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_memory_names_its_chat_while_the_chat_is_kept() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = User::for_test(store.clone(), "alice");
+    let (kept, deleted) = (
+        crate::store::test_chat("kept"),
+        crate::store::test_chat("deleted"),
+    );
+    for chat in [kept, deleted] {
+        crate::store::test_turn(
+            &store,
+            &alice.key,
+            chat,
+            "Does Ducat have contracts?",
+            1_000,
+        )
+        .await
+        .unwrap();
+    }
+    let from = |content, source, reference: String| Fact {
+        source,
+        origin: Some(Origin {
+            reference,
+            quote: None,
+        }),
+        ..fact(content)
+    };
+    alice
+        .remember(from(
+            "Asked about Ducat.",
+            MemorySource::Learned {},
+            kept.to_string(),
+        ))
+        .await
+        .unwrap();
+    alice
+        .remember(from(
+            "Told Thingy about Lisbon.",
+            MemorySource::User {},
+            deleted.to_string(),
+        ))
+        .await
+        .unwrap();
+    alice
+        .remember(from(
+            "Booked a flight.",
+            MemorySource::Email {},
+            "18c2f1".to_owned(),
+        ))
+        .await
+        .unwrap();
+    alice.remember(fact("Likes tea.")).await.unwrap();
+    assert!(alice.delete_session(deleted).await.unwrap());
+
+    let listed = alice.list_memories().await.unwrap();
+    let get = |content: &str| listed.iter().find(|m| m.content == content).unwrap();
+    assert_eq!(get("Asked about Ducat.").chat, Some(kept));
+    assert!(!get("Asked about Ducat.").chat_deleted);
+    assert_eq!(get("Told Thingy about Lisbon.").chat, None);
+    assert!(get("Told Thingy about Lisbon.").chat_deleted);
+    for content in ["Booked a flight.", "Likes tea."] {
+        assert_eq!(get(content).chat, None);
+        assert!(!get(content).chat_deleted);
+    }
+
+    // Another user never sees Alice's chat through a memory.
+    let bob = User::for_test(store, "bob");
+    bob.remember(from("Copied.", MemorySource::Learned {}, kept.to_string()))
+        .await
+        .unwrap();
+    let copied = bob.list_memories().await.unwrap();
+    assert_eq!(copied[0].chat, None);
+    assert!(copied[0].chat_deleted);
+}

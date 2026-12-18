@@ -252,7 +252,8 @@ impl Tool for MemoryTool {
                  only what happened then, in the user's local time, so \"what did I do Tuesday at 3pm\" is \
                  from and to on that hour. Each result has an id, its kind (fact, preference, person, plan, \
                  event, action, decision), at (local date and hour it happened or was said), a source (user, \
-                 or learned from a chat, email or slack), its last change date, days for temporary facts, a quote when known, and a scope \
+                 or learned from a chat, email or slack), its last change date, days for temporary facts, a quote when known, the chat it came from \
+                 (chat_read with chat and at shows what was said) or email id when known, and a scope \
                  when it is about a machine, project or account. `store` remembers one short \
                  self-contained sentence for one independently useful fact, naming its subject; distinct \
                  facts belong in separate memories. Identical text in the same scope is reused; \
@@ -265,7 +266,7 @@ impl Tool for MemoryTool {
                 "The user's memories, read only. `recall` searches them by meaning, best first; an empty \
                  query lists the most recent; from and/or to (local YYYY-MM-DD or YYYY-MM-DD HH) keep only \
                  what happened then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
-                 for temporary facts and a scope when it is about a machine, project or account. \
+                 for temporary facts, the chat or email id it came from when known, and a scope when it is about a machine, project or account. \
                  `history` lists a memory's earlier versions by id, newest first."
             }
         }

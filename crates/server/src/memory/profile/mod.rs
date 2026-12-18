@@ -14,7 +14,7 @@ use crate::{
     app::{App, Reach, UserNotice},
     memory::starters::{Generator, background_paused},
     protocol::{MemoryRead, Notice},
-    store::{MemoryRow, ProfileRead},
+    store::{MemoryRow, ProfileRead, READ_PREFIX},
 };
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
@@ -252,8 +252,6 @@ fn rfc3339(time: DateTime<Utc>) -> String {
 }
 
 /// Marks a memory a read added or confirmed: `read:<source key>:<finished>`.
-const READ_PREFIX: &str = "read:";
-
 fn read_reference(source: Source, finished: DateTime<Utc>) -> String {
     format!("{READ_PREFIX}{}:{}", source.key(), rfc3339(finished))
 }

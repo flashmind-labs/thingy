@@ -1,6 +1,8 @@
 //! What the assistant keeps for the user: what Thingy remembers about them,
 //! the skills it learns, and crons with the places they can start on.
 
+use uuid::Uuid;
+
 ffi_structs! {
     pub struct Memory {
         pub id: String,
@@ -21,6 +23,12 @@ ffi_structs! {
         /// What it records: fact, preference, person, plan, event, action or decision.
         #[serde(default)]
         pub kind: Option<String>,
+        /// The `ChatInfo::id` of the user's chat it was learned in, while that chat exists.
+        #[serde(default)]
+        pub chat: Option<Uuid>,
+        /// Whether it was learned in a chat that has since been deleted.
+        #[serde(default)]
+        pub chat_deleted: bool,
     }
 
     /// An earlier version of a memory, or a memory marked no longer true.

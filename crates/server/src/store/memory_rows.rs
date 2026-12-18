@@ -3,6 +3,7 @@
 use super::Scope;
 use crate::protocol::MemorySource;
 use chrono::{DateTime, NaiveDate, Utc};
+use uuid::Uuid;
 
 /// The categories Jev files a memory under, with what each holds.
 pub(crate) const MEMORY_CATEGORIES: &[&str] = &[
@@ -32,12 +33,33 @@ impl Validity {
     }
 }
 
+/// How the reference of a memory from a read of a whole mailbox or calendar starts.
+pub(crate) const READ_PREFIX: &str = "read:";
+
 /// Where a memory was picked up: source chat, email or Slack thread, and the quoted words.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origin {
     /// The session id, email id or Slack thread id, by the memory's source.
     pub reference: String,
     pub quote: Option<String>,
+}
+
+impl Origin {
+    /// The chat a memory of `source` was learned in; emails, Slack threads and mailbox reads
+    /// are not chats.
+    pub fn chat(&self, source: MemorySource) -> Option<Uuid> {
+        match source {
+            MemorySource::User {} | MemorySource::Learned {} => self.reference.parse().ok(),
+            MemorySource::Email {} | MemorySource::Slack {} => None,
+        }
+    }
+
+    /// The mailbox's id of the email a memory of `source` was learned from; a read of a whole
+    /// mailbox is not one email.
+    pub fn email(&self, source: MemorySource) -> Option<&str> {
+        (source == (MemorySource::Email {}) && !self.reference.starts_with(READ_PREFIX))
+            .then_some(self.reference.as_str())
+    }
 }
 
 /// What a memory records, besides the category it is filed under.

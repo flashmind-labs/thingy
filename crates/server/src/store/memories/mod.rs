@@ -26,6 +26,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use flashmind::memory::{EmbeddingProvider, MemoryRecord};
 use sqlx::PgPool;
+use std::collections::HashSet;
+use uuid::Uuid;
 
 /// Memories whose days are over are kept this long, then deleted.
 const ENDED_KEPT_DAYS: u64 = 30;
@@ -352,22 +354,42 @@ impl Store {
     }
 
     /// Every memory for the Memories screen, most recently changed first.
+    /// A memory learned in a chat names it while the user still has it.
     pub(crate) async fn list_memories(&self, user: &UserKey) -> Result<Vec<Memory>> {
-        Ok(self
-            .memory_rows(user)
+        let rows = self.memory_rows(user).await?;
+        let chat_of = |row: &MemoryRow| {
+            row.origin
+                .as_ref()
+                .and_then(|origin| origin.chat(row.source))
+        };
+        let mut chats: Vec<Uuid> = rows.iter().filter_map(chat_of).collect();
+        chats.sort_unstable();
+        chats.dedup();
+        let kept: HashSet<Uuid> = self
+            .chat_infos(user, &chats)
             .await?
             .into_iter()
-            .map(|row| Memory {
-                updated: row.updated().to_owned(),
-                id: row.id,
-                content: row.content,
-                category: row.category,
-                source: row.source,
-                valid_from: format_date(row.valid.from),
-                valid_until: format_date(row.valid.until),
-                quote: row.origin.and_then(|origin| origin.quote),
-                at: Some(format_time(row.at)),
-                kind: Some(row.kind.to_string()),
+            .map(|chat| chat.id)
+            .collect();
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let chat = chat_of(&row);
+                Memory {
+                    updated: row.updated().to_owned(),
+                    id: row.id,
+                    content: row.content,
+                    category: row.category,
+                    source: row.source,
+                    valid_from: format_date(row.valid.from),
+                    valid_until: format_date(row.valid.until),
+                    quote: row.origin.and_then(|origin| origin.quote),
+                    at: Some(format_time(row.at)),
+                    kind: Some(row.kind.to_string()),
+                    chat: chat.filter(|chat| kept.contains(chat)),
+                    chat_deleted: chat.is_some_and(|chat| !kept.contains(&chat)),
+                }
             })
             .collect())
     }

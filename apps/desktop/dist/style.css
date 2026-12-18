@@ -1386,6 +1386,9 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dtitle { font-size: 13.5px }
 .dbig { font-size: 14px }
 .dlink { color: var(--accent) }
+/* A turn opened at from a memory, lit for a moment. */
+.turn.jumped { animation: turn-jumped 2s ease-out }
+@keyframes turn-jumped { 0%, 40% { background: color-mix(in srgb, var(--accent) 18%, transparent) } 100% { background: transparent } }
 .dell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dblock { display: block }
 .dmuted.dinline { display: inline }

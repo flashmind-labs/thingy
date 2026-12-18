@@ -13,6 +13,8 @@ fn memory(content: &str) -> Memory {
         quote: None,
         at: None,
         kind: None,
+        chat: None,
+        chat_deleted: false,
     }
 }
 
