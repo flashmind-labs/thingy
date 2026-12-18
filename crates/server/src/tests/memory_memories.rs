@@ -193,6 +193,15 @@ fn a_merge_with_mail_in_it_stays_mail() {
     assert_eq!(keep, "b");
 }
 
+#[test]
+fn curation_answers_with_text_around_the_json_are_read() {
+    let fenced =
+        "Here are the changes:\n```json\n{\"ops\":[{\"op\":\"forget\",\"id\":\"a\"}]}\n```\nDone.";
+    assert_eq!(parse_curation(fenced).unwrap().ops.len(), 1);
+    assert!(parse_curation("  ").is_err());
+    assert!(parse_curation("{\"ops\":[").is_err());
+}
+
 fn stay(id: &str, content: &str, from: &str, until: &str) -> MemoryRow {
     let mut row = row(id, content);
     row.category = "plan".into();

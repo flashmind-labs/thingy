@@ -145,7 +145,16 @@ pub(crate) struct Curation {
 }
 
 pub(crate) fn parse_curation(answer: &str) -> Result<Curation> {
-    let mut curation = serde_json::from_str::<Curation>(unfence(answer))?;
+    ensure!(!answer.trim().is_empty(), "empty curation answer");
+    let text = unfence(answer);
+    // Some models put a sentence before the fenced object.
+    let mut curation = serde_json::from_str::<Curation>(text).or_else(|error| {
+        let object = text
+            .find('{')
+            .zip(text.rfind('}'))
+            .and_then(|(start, end)| text.get(start..=end));
+        object.map_or(Err(error), serde_json::from_str)
+    })?;
     ensure!(
         curation.ops.len() <= MAX_CURATE_OPS * 2,
         "too many curation ops"

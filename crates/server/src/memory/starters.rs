@@ -8,7 +8,7 @@ use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use chrono_tz::Tz;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, LlmError, LlmErrorKind, LlmProvider, Message,
+    AgentLlmConfig, CompletionRequest, FinishReason, LlmError, LlmErrorKind, LlmProvider, Message,
     ReasoningLevel, SamplingParams, StreamEvent,
 };
 use futures::StreamExt;
@@ -326,6 +326,10 @@ impl Generator<'_> {
             match event {
                 Ok(StreamEvent::ContentDelta(delta)) => answer.push_str(&delta),
                 Ok(StreamEvent::ToolCallStart { .. }) => bail!("model called a tool"),
+                // Thinking can use the whole budget and leave no answer at all.
+                Ok(StreamEvent::Finished(FinishReason::Length)) if answer.trim().is_empty() => {
+                    bail!("answer cut off before any text")
+                }
                 Ok(StreamEvent::Finished(_)) => break,
                 Ok(_) => {}
                 // Provider errors can echo upstream bodies; only the fact is kept.

@@ -68,6 +68,8 @@ pub fn embedder(config: &Config) -> Result<Arc<dyn EmbeddingProvider>> {
 /// Mail and Slack sync run in the background, so a slow model can take its time.
 pub(crate) const READING_LEARN_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) const CURATE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Room for a curation answer: up to `MAX_CURATE_OPS` ops over a full batch, with merged text.
+pub(crate) const CURATE_MAX_TOKENS: u32 = 16_000;
 // Memory store scores are `1 - distance / 2` over unit vectors, plus up to
 // 0.3 for shared words in a search.
 /// Similarity threshold used when checking for identical memories.

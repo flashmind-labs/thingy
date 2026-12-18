@@ -49,6 +49,35 @@ impl LlmProvider for Answer {
     }
 }
 
+/// A model that spends its first answer thinking, then gives `answer` with prose around it.
+struct ThinksFirst {
+    answer: String,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl LlmProvider for ThinksFirst {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        let first = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        let answer = format!("Here is the plan:\n```json\n{}\n```", self.answer);
+        Box::pin(async_stream::stream! {
+            if first {
+                yield Ok(StreamEvent::ReasoningDelta("Thinking about the memories.".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Length));
+            } else {
+                yield Ok(StreamEvent::ContentDelta(answer));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            }
+        })
+    }
+}
+
 fn llm() -> AgentLlmConfig {
     AgentLlmConfig::new("openai:test".parse().unwrap())
 }
@@ -594,4 +623,45 @@ async fn tidying_merges_duplicates_keeping_history_and_picks_the_profile_once() 
         .collect();
     assert_eq!(home.id, first);
     assert_eq!(was, ["Lives in Oslo at Elm Street 4."]);
+}
+
+#[tokio::test]
+async fn tidying_asks_again_when_the_answer_is_only_thinking() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let place = |content| Fact {
+        category: Some("place"),
+        ..fact(content)
+    };
+    let first = alice
+        .store
+        .add_memory(&alice.key, place("Lives at 4 Elm Street, Oslo."))
+        .await
+        .unwrap();
+    let second = alice
+        .store
+        .add_memory(&alice.key, place("Lives in Oslo at Elm Street 4."))
+        .await
+        .unwrap();
+    let thinks = ThinksFirst {
+        answer: format!(
+            r#"{{"ops":[{{"op":"merge","ids":["{first}","{second}"],"content":"Lives at 4 Elm Street, Oslo."}}]}}"#
+        ),
+        calls: Default::default(),
+    };
+    let llm = llm();
+    let generator = Generator {
+        provider: &thinks,
+        llm: &llm,
+        user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Off,
+    };
+
+    alice.tidy_memories(generator).await.unwrap();
+
+    let rows = alice.memory_rows().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, first);
+    // The tidy batch, its retry, then the profile pass.
+    assert_eq!(thinks.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
 }

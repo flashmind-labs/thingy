@@ -84,7 +84,7 @@ async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
         return Ok(vec!["no such user".to_owned()]);
     };
     let changed = user
-        .split_existing_memories(app.generator(user.id()))
+        .split_existing_memories(app.background_generator(user.id()))
         .await?;
     Ok(vec![format!("split memories: {changed} changes")])
 }
@@ -93,7 +93,9 @@ async fn tidy_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
-    let changed = user.tidy_memories(app.generator(user.id())).await?;
+    let changed = user
+        .tidy_memories(app.background_generator(user.id()))
+        .await?;
     Ok(vec![format!("tidied memories: {changed} changes")])
 }
 

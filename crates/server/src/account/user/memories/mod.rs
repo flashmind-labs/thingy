@@ -3,10 +3,10 @@
 use super::User;
 use crate::{
     memory::memories::{
-        CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES, LearnKind,
-        LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR, READING_LEARN_TIMEOUT,
-        RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids, crowded_scopes,
-        curate_prompt, curate_system, curation_needs, current, hit, parse_curation,
+        CURATE_MAX_TOKENS, CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES,
+        LearnKind, LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR,
+        READING_LEARN_TIMEOUT, RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids,
+        crowded_scopes, curate_prompt, curate_system, curation_needs, current, hit, parse_curation,
         parse_learn_ops, plan_curation, reading_prompt, settle,
     },
     memory::starters::{Generator, background_paused},
@@ -558,23 +558,34 @@ impl User {
         }
 
         let today = self.today().await;
-        let attempt = async {
-            let mut system = curate_system(scope);
+        let mut system = curate_system(scope);
 
-            if split_only {
-                system.push_str(" This pass only splits memories. Return only split operations, or an empty ops list. Do not merge, update, supersede or forget anything.");
-            }
+        if split_only {
+            system.push_str(" This pass only splits memories. Return only split operations, or an empty ops list. Do not merge, update, supersede or forget anything.");
+        }
 
-            if pass == Pass::Tidy {
-                system.push_str(" This pass reads one part of the memories and leaves the profile alone: leave out \"core\".");
-            }
+        if pass == Pass::Tidy {
+            system.push_str(" This pass reads one part of the memories and leaves the profile alone: leave out \"core\".");
+        }
 
-            let answer = generator.text(&system, curate_prompt(&rows, today)).await?;
-            parse_curation(&answer)
-        };
-        let curation = tokio::time::timeout(CURATE_TIMEOUT, attempt)
+        let attempt = || async {
+            let prompt = curate_prompt(&rows, today);
+            let answer = tokio::time::timeout(
+                CURATE_TIMEOUT,
+                generator.text_up_to(&system, prompt, CURATE_MAX_TOKENS),
+            )
             .await
             .map_err(|_| anyhow::anyhow!("curation timed out"))??;
+            parse_curation(&answer)
+        };
+        // An empty, cut off or unreadable answer is asked for once more.
+        let curation = match attempt().await {
+            Ok(curation) => curation,
+            Err(error) => {
+                log::info!("memory curation retried: {error}; user={self}");
+                attempt().await?
+            }
+        };
         let by_id: HashMap<&str, &MemoryRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
         let ops = curation
             .ops
