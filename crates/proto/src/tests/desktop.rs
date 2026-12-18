@@ -431,6 +431,23 @@ async fn a_command_and_how_it_ran_go_both_ways() {
     );
 }
 
+#[tokio::test]
+async fn a_file_read_and_its_bytes_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let sent = Request::ReadFile {
+        path: "~/Desktop/report.pdf".into(),
+    };
+    let reply = Reply::File(MacFile {
+        name: "report.pdf".into(),
+        data: b"%PDF-1.7".to_vec(),
+    });
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &reply).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
+}
+
 /// `Begin` as apps released before `holds` read it.
 #[derive(Debug, PartialEq, Deserialize)]
 enum OldRequest {

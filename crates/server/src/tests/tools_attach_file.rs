@@ -22,14 +22,27 @@ fn loaded(name: &str, mime: Option<&str>, data: &[u8]) -> Loaded {
 fn takes_exactly_one_source_and_an_absolute_path() {
     assert_eq!(
         source(&json!({ "path": "/srv/qr.png" })),
-        Ok(Source::Path(Path::new("/srv/qr.png")))
+        Ok(Source::Here(Here::Path(Path::new("/srv/qr.png"))))
     );
     assert_eq!(
         source(&json!({ "url": "https://files.example/a.zip" })),
-        Ok(Source::Url("https://files.example/a.zip"))
+        Ok(Source::Here(Here::Url("https://files.example/a.zip")))
     );
     assert!(source(&json!({ "path": "qr.png" })).is_err());
+    assert_eq!(source(&json!({ "file_id": "f1" })), Ok(Source::Kept("f1")));
+    assert_eq!(
+        source(&json!({ "mac_path": "~/a.pdf" })),
+        Ok(Source::Mac(Path::new("~/a.pdf")))
+    );
+    assert_eq!(
+        source(&json!({ "data_base64": "aGk=", "mime": "text/plain" })),
+        Ok(Source::Here(Here::Base64 {
+            data: "aGk=",
+            mime: Some("text/plain")
+        }))
+    );
     assert!(source(&json!({})).is_err());
+    assert!(source(&json!({ "url": "https://files.example/a.png", "file_id": "f1" })).is_err());
     assert!(source(&json!({ "path": "/a.png", "url": "https://files.example/a.png" })).is_err());
 }
 
@@ -64,16 +77,25 @@ fn other_files_keep_their_type_and_never_claim_a_picture() {
     assert!(attachment(None, loaded("empty.txt", None, b"")).is_err());
 }
 
+fn kept(id: &str, attachment: &Attachment) -> FileRef {
+    FileRef {
+        id: id.to_owned(),
+        name: attachment.name.clone(),
+        mime: attachment.mime.clone(),
+        size: attachment.data.len() as u64,
+    }
+}
+
 #[test]
 fn pictures_and_files_come_back_in_the_shapes_the_apps_draw() {
     let png = attachment(None, loaded("qr.png", None, PNG)).unwrap();
-    let shown = output("f1", &png, "Scan to log in");
+    let shown = output(&kept("f1", &png), png.picture, "Scan to log in");
     assert_eq!(shown["action"], "send_image");
     assert_eq!(shown["images"][0]["file"]["id"], "f1");
     assert_eq!(shown["images"][0]["caption"], "Scan to log in");
 
     let pdf = attachment(None, loaded("a.pdf", None, b"%PDF-1.7")).unwrap();
-    let sent = output("f2", &pdf, "");
+    let sent = output(&kept("f2", &pdf), pdf.picture, "");
     assert_eq!(sent["action"], "send_file");
     assert_eq!(sent["file"]["mime"], "application/pdf");
     assert_eq!(sent["file"]["size"], 8);
@@ -101,13 +123,13 @@ fn the_running_line_names_the_file_for_older_apps() {
 async fn reads_a_file_on_the_server() {
     let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
     file.write_all(PNG).unwrap();
-    let read = load(Source::Path(file.path())).await.expect("the file");
+    let read = load(Here::Path(file.path())).await.expect("the file");
     assert_eq!(read.data, PNG);
 
     let dir = tempfile::tempdir().unwrap();
-    assert!(load(Source::Path(dir.path())).await.is_err());
+    assert!(load(Here::Path(dir.path())).await.is_err());
     assert!(
-        load(Source::Path(&dir.path().join("missing.png")))
+        load(Here::Path(&dir.path().join("missing.png")))
             .await
             .is_err()
     );
@@ -116,7 +138,7 @@ async fn reads_a_file_on_the_server() {
 #[tokio::test]
 async fn refuses_private_urls() {
     for url in ["http://127.0.0.1/a.png", "file:///etc/passwd"] {
-        assert!(load(Source::Url(url)).await.is_err(), "{url}");
+        assert!(load(Here::Url(url)).await.is_err(), "{url}");
     }
 }
 
@@ -128,6 +150,7 @@ async fn keeps_the_file_with_the_chat() {
     let tool = AttachFileTool {
         user: user.clone(),
         session_id: Uuid::new_v4(),
+        desktop: None,
     };
     let cancel = CancellationToken::new();
     let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
@@ -148,4 +171,59 @@ async fn keeps_the_file_with_the_chat() {
         .unwrap()
         .expect("its bytes");
     assert_eq!(part.data, PNG);
+}
+
+async fn send(tool: &AttachFileTool, args: Value) -> ToolResult {
+    let cancel = CancellationToken::new();
+    tool.execute(ToolContext::new("call", args, None, &cancel))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sends_base64_and_a_data_url() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let tool = AttachFileTool {
+        user: user.clone(),
+        session_id: Uuid::new_v4(),
+        desktop: None,
+    };
+
+    let encoded = STANDARD.encode(PNG);
+    let sent = send(&tool, json!({ "data_base64": encoded, "name": "chart" })).await;
+    assert!(sent.is_success(), "{}", sent.output());
+    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
+    assert_eq!(sent["action"], "send_image");
+    assert_eq!(sent["images"][0]["file"]["name"], "chart.png");
+    let id = sent["images"][0]["file"]["id"].as_str().unwrap();
+    let part = user
+        .file_part(id, 0, 1024)
+        .await
+        .unwrap()
+        .expect("its bytes");
+    assert_eq!(part.data, PNG);
+
+    let url = format!("data:text/csv;base64,{}", STANDARD.encode("a,b\n1,2"));
+    let sent = send(&tool, json!({ "data_base64": url, "name": "sums.csv" })).await;
+    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
+    assert_eq!(sent["action"], "send_file");
+    assert_eq!(sent["file"]["mime"], "text/csv");
+
+    let bad = send(&tool, json!({ "data_base64": "not base64!" })).await;
+    assert!(!bad.is_success());
+}
+
+#[tokio::test]
+async fn a_mac_file_without_a_connected_mac_fails_plainly() {
+    let db = TestDb::new().await.unwrap();
+    let tool = AttachFileTool {
+        user: User::for_test(db.store().await.unwrap(), "alice"),
+        session_id: Uuid::new_v4(),
+        desktop: None,
+    };
+
+    let sent = send(&tool, json!({ "mac_path": "~/Desktop/a.png" })).await;
+    assert!(!sent.is_success());
+    assert!(sent.output().contains("not connected"), "{}", sent.output());
 }

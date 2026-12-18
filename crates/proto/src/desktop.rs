@@ -218,6 +218,13 @@ pub enum Request {
         cwd: Option<PathBuf>,
         timeout_secs: u64,
     },
+    /// Reads the file at `path` (a leading `~` is the user's home folder) to
+    /// send it to the user in the chat. Like `BrewSearch` it needs no
+    /// `Begin`; answered `File`, else `Failed` when it is missing, not a file
+    /// or larger than `MAX_READ_FILE`. Apps released before it drop the stream.
+    ReadFile {
+        path: PathBuf,
+    },
     /// Runs `action` (a click, typing, a key, a scroll or an open), then
     /// waits up to `settle_ms` for the screen to change and reads it again,
     /// with at most `max_elements` elements. Answered with `Reply::Acted`, or
@@ -589,6 +596,8 @@ pub enum Reply {
     Acted(Acted),
     /// A command ran, for `RunCommand`.
     Ran(CommandRun),
+    /// A file's bytes, for `ReadFile`.
+    File(MacFile),
     /// Not an answer: the request waits for the user, for `held`, and its
     /// reply follows. Sent every `HOLDING_EVERY` while it waits, and only in
     /// a session whose `Begin` set `holds`. A server that gets one waits on.
@@ -600,6 +609,26 @@ pub enum Reply {
 /// How often the app says it still holds an action for the user: well
 /// within the time a server waits for a reply.
 pub const HOLDING_EVERY: Duration = Duration::from_secs(15);
+
+/// The largest file a `ReadFile` reads, so its reply fits in a frame.
+pub const MAX_READ_FILE: u64 = 15 * 1024 * 1024;
+
+/// A file read for `ReadFile`: its name, without the folder, and its bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacFile {
+    pub name: String,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
+}
+
+impl fmt::Debug for MacFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MacFile")
+            .field("name", &self.name)
+            .field("data", &format_args!("{} bytes", self.data.len()))
+            .finish()
+    }
+}
 
 /// The longest a `RunCommand` may run.
 pub const COMMAND_TIMEOUT_MAX_SECS: u64 = 15 * 60;

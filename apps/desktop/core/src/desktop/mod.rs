@@ -10,6 +10,7 @@ mod brew;
 pub mod chrome;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod escape;
+mod files;
 pub mod hands;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod instant;

@@ -453,6 +453,8 @@ impl Desktop {
                 Request::BrewInstall { name, cask } => {
                     blocking(move || super::brew::install(&name, cask)).await
                 }
+                // Reading a file to send the user needs no permission and shows no overlay.
+                Request::ReadFile { path } => blocking(move || super::files::read(&path)).await,
                 // A command needs no permission and shows no overlay.
                 Request::RunCommand {
                     command,

@@ -52,18 +52,50 @@ impl Store {
         self.drop_expired_files(user).await?;
         let id = Uuid::new_v4().simple().to_string();
         sqlx::query(
-            "INSERT INTO files (id, user_id, chat_id, name, mime, data)
-             VALUES ($1, $2, $3, $4, $5, '')",
+            "INSERT INTO files (id, user_id, chat_id, name, mime, data, size)
+             VALUES ($1, $2, $3, $4, $5, '', $6)",
         )
         .bind(&id)
         .bind(user.as_ref())
         .bind(file.chat)
         .bind(file.name)
         .bind(file.mime)
+        .bind(i64::try_from(file.data.len())?)
         .execute(&self.pool)
         .await?;
         self.put_blob(&id, file.data).await?;
         Ok(id)
+    }
+
+    /// File `id` that Thingy kept in `user`'s chat `chat`, while it lasts.
+    pub(crate) async fn kept_file(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        id: &str,
+    ) -> Result<Option<FileRef>> {
+        let row = sqlx::query(
+            "SELECT id, name, mime, size FROM files
+             WHERE id = $1 AND user_id = $2 AND chat_id = $3 AND message_id IS NULL
+             AND created_at >= now() - make_interval(secs => $4)",
+        )
+        .bind(id)
+        .bind(user.as_ref())
+        .bind(chat)
+        .bind(FILE_KEEP.as_secs_f64())
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+
+        let size: i64 = row.try_get("size")?;
+        Ok(Some(FileRef {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            mime: row.try_get("mime")?,
+            size: u64::try_from(size)?,
+        }))
     }
 
     /// Drops `user`'s files without a message older than `FILE_KEEP`.

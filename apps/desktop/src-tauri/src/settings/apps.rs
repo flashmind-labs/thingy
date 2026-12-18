@@ -99,7 +99,9 @@ pub async fn add_mcp_server(
     url: String,
     token: Option<String>,
 ) -> Result<McpServer> {
-    let token = token.filter(|token| !token.trim().is_empty()).map(SecretText::new);
+    let token = token
+        .filter(|token| !token.trim().is_empty())
+        .map(SecretText::new);
     sign_in
         .add_mcp_server(name, url, token, signed_in(app))
         .await

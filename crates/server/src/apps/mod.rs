@@ -16,6 +16,7 @@ pub mod permissions;
 
 pub(crate) mod bound;
 pub(crate) mod custom_mcp;
+pub(crate) mod kept;
 pub(crate) mod markdown;
 pub mod mcp;
 

@@ -33,7 +33,7 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
-    apps::{bound, markdown},
+    apps::{bound, kept, markdown},
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
     protocol::{ApprovalDecision, AutoPick, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
@@ -254,9 +254,12 @@ impl App {
             session_id: chat,
         });
         registry.register(Arc::new(tools::SendImageTool));
+        // A turn on untrusted text does not read the Mac's files.
+        let mac_files = desktop.clone().filter(|_| !untrusted);
         registry.register(Arc::new(tools::AttachFileTool {
             user: user.clone(),
             session_id: chat,
+            desktop: mac_files.clone(),
         }));
         let notify = Arc::new(AtomicBool::new(message.always_sent));
 
@@ -365,6 +368,10 @@ impl App {
         // ask; then the first such action asks once.
         // A page the user links is read from their Chrome before the first model call.
         let chrome = desktop.clone().filter(|_| !resuming);
+        let chat_files = kept::ChatFiles {
+            user: user.clone(),
+            chat,
+        };
         let mac = match desktop {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);
@@ -373,6 +380,7 @@ impl App {
                 let act = free.is_some();
                 let mac = Arc::new(Mac {
                     session: MacSession::new(connection.clone(), goal),
+                    files: Some(chat_files.clone()),
                     approved: allowed_once.clone(),
                     describer: self.describer(user, &model, sees_images),
                     free: free.unwrap_or_default(),
@@ -412,7 +420,7 @@ impl App {
         } else {
             app_tools
         };
-        let app_tools = markdown::wrap(app_tools);
+        let app_tools = kept::wrap(markdown::wrap(app_tools), &chat_files);
         // Each agent keeps to its own few app calls at a time, as a turn does.
         let agent_app_tools = app_tools.clone();
         let mut tools = bound::wrap(app_tools);
@@ -427,6 +435,7 @@ impl App {
                 Arc::new(tools::AttachFileTool {
                     user: user.clone(),
                     session_id: chat,
+                    desktop: mac_files.clone(),
                 }),
             ];
 

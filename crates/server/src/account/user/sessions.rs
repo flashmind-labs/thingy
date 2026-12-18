@@ -5,7 +5,7 @@ use crate::{
     agent::images::Picture,
     app::UserNotice,
     protocol::{
-        FilePart, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ToolArguments,
+        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ToolArguments,
         ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
@@ -153,6 +153,11 @@ impl User {
             data,
         };
         self.store.save_file(&self.key, file).await
+    }
+
+    /// File `id` kept in chat `chat` by `save_file`, while it lasts.
+    pub(crate) async fn kept_file(&self, chat: Uuid, id: &str) -> Result<Option<FileRef>> {
+        self.store.kept_file(&self.key, chat, id).await
     }
 
     /// Keeps the pictures the user sent with a message.

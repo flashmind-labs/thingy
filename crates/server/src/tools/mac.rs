@@ -4,10 +4,11 @@
 //! to ask; then the turn's first such action asks once, and after they allow
 //! it, the rest of the turn acts without asking.
 
-use super::args::text;
+use super::{args::text, attach_file::Loaded};
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
+    apps::kept::ChatFiles,
     apps::permissions::{
         ApprovalPayload,
         safety::{self, Risk},
@@ -78,6 +79,8 @@ const CAREFUL: &str = "Before you send a message, post, pay, buy, delete anythin
 /// A turn's Mac: the session, and what it needs to ask and to see.
 pub(crate) struct Mac {
     pub(crate) session: MacSession,
+    /// Where screenshots are kept, so the model can send one to the user.
+    pub(crate) files: Option<ChatFiles>,
     /// The call the user just allowed, which allows the rest of the turn.
     pub(crate) approved: Option<String>,
     /// Describes screenshots; `None` when no model here sees images.
@@ -1043,14 +1046,28 @@ async fn screenshot(mac: &Mac, id: &str, focus: Option<&str>) -> ToolResult {
         )
         .await
     {
-        Ok(description) => ToolResult::success(
-            id,
-            format!(
-                "Screenshot: {} by {} pixels; points for mac_click and mac_scroll are in these \
-                 pixels.\n{description}",
-                shot.width, shot.height
-            ),
-        ),
+        Ok(description) => {
+            let kept = match &mac.files {
+                Some(files) => files
+                    .keep(Loaded {
+                        name: "screenshot.jpg".to_owned(),
+                        mime: Some("image/jpeg".to_owned()),
+                        data: shot.jpeg,
+                    })
+                    .await
+                    .map(|line| format!("\n{line}"))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            ToolResult::success(
+                id,
+                format!(
+                    "Screenshot: {} by {} pixels; points for mac_click and mac_scroll are in \
+                     these pixels.\n{description}{kept}",
+                    shot.width, shot.height
+                ),
+            )
+        }
         Err(e) => ToolResult::failure(
             id,
             format!("The screenshot could not be read ({e}). Use mac_look instead."),

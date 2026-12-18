@@ -5,8 +5,8 @@ use crate::{
     api::peer,
     app::ServerTools,
     protocol::desktop::{
-        DESKTOP_ALPN, ElementRef, MouseButton, Page, Permission, Tab, TabId, TableId, Target, Tree,
-        Window, Work,
+        DESKTOP_ALPN, ElementRef, MacFile, MouseButton, Page, Permission, Tab, TabId, TableId,
+        Target, Tree, Window, Work,
     },
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool, STOPPED},
@@ -16,7 +16,8 @@ use flashmind::{
     core::CancellationToken,
     types::{
         AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider, ToolCall,
-        ToolRegistry, tool::ToolResult,
+        ToolRegistry,
+        tool::{Tool, ToolContext, ToolResult},
     },
 };
 use iroh::{
@@ -174,6 +175,7 @@ fn turn_freeing(
 ) -> (Arc<Mac>, ToolRegistry) {
     let mac = Arc::new(Mac {
         session: MacSession::new(connection, "add milk to my shopping note".to_owned()),
+        files: None,
         approved: approved.map(str::to_owned),
         describer: None,
         free,
@@ -418,6 +420,7 @@ fn turn_waiting(connection: Connection, wait: Duration) -> (Arc<Mac>, ToolRegist
     let mac = Arc::new(Mac {
         session: MacSession::new(connection, "add milk to my shopping note".to_owned())
             .with_reply_wait(wait),
+        files: None,
         approved: None,
         describer: None,
         free: HashSet::new(),
@@ -1146,4 +1149,68 @@ async fn the_planner_s_choice_of_where_to_work_goes_out_with_begin() {
             Request::End {},
         ]]
     );
+}
+
+#[tokio::test]
+async fn attach_file_sends_a_file_the_mac_reads() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::ReadFile { path } if path.as_os_str() == "~/Desktop/report.pdf" => {
+            Reply::File(MacFile {
+                name: "report.pdf".into(),
+                data: b"%PDF-1.7".to_vec(),
+            })
+        }
+        _ => Reply::Failed {
+            reason: "No such file on the Mac.".into(),
+            missing: None,
+        },
+    });
+    let tool = crate::tools::AttachFileTool {
+        user: user.clone(),
+        session_id: uuid::Uuid::new_v4(),
+        desktop: Some(connection),
+    };
+    let cancel = CancellationToken::new();
+    let call = |path: &str| {
+        let args = json!({ "mac_path": path });
+        let tool = &tool;
+        let cancel = &cancel;
+        async move {
+            tool.execute(ToolContext::new("send", args, None, cancel))
+                .await
+                .unwrap()
+        }
+    };
+
+    let sent = within("the file", call("~/Desktop/report.pdf")).await;
+    assert!(sent.is_success(), "{}", sent.output());
+    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
+    assert_eq!(sent["action"], "send_file");
+    assert_eq!(sent["file"]["name"], "report.pdf");
+    assert_eq!(sent["file"]["mime"], "application/pdf");
+    let id = sent["file"]["id"].as_str().unwrap();
+    let part = user
+        .file_part(id, 0, 1024)
+        .await
+        .unwrap()
+        .expect("its bytes");
+    assert_eq!(part.data, b"%PDF-1.7");
+
+    let missing = within("the answer", call("~/gone.txt")).await;
+    assert!(!missing.is_success());
+    assert!(
+        missing.output().contains("No such file"),
+        "{}",
+        missing.output()
+    );
+
+    mac_connection.close(0u32.into(), b"done");
+    let _ = fake.await;
 }
