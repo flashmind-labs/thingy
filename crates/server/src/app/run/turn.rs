@@ -565,6 +565,7 @@ impl App {
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner);
             let agent_app_tools = tools::sessions::scrub_tools(agent_app_tools, self, &owner);
+            let send_file = tools::sessions::scrub_tools(vec![send_file], self, &owner).remove(0);
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
