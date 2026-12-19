@@ -1,55 +1,57 @@
-//! How model calls are routed among OpenRouter's providers: the providers
-//! the server learned to skip for a model.
+//! How a user's model calls are routed among OpenRouter's providers, as
+//! they saved it per model.
 
 use super::Store;
+use crate::protocol::ProviderRouting;
 use anyhow::Result;
-
-/// A provider the server skips for one model, and since when.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LearnedIgnore {
-    /// The OpenRouter model id, such as `vendor/model`.
-    pub model: String,
-    pub provider: String,
-}
+use serde_json::Value;
 
 impl Store {
-    /// Every provider the server learned to skip, by model.
-    pub(crate) async fn learned_ignores(&self) -> Result<Vec<LearnedIgnore>> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT model, provider FROM learned_provider_ignores ORDER BY model, learned_at",
+    /// The routing `user` saved for `model`, if any.
+    pub(crate) async fn provider_routing(
+        &self,
+        user: &str,
+        model: &str,
+    ) -> Result<Option<ProviderRouting>> {
+        let routing: Option<Value> = sqlx::query_scalar(
+            "SELECT routing FROM provider_routing WHERE user_id = $1 AND model = $2",
         )
-        .fetch_all(&self.pool)
+        .bind(user)
+        .bind(model)
+        .fetch_optional(&self.pool)
         .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|(model, provider)| LearnedIgnore { model, provider })
-            .collect())
+        Ok(routing.map(serde_json::from_value).transpose()?)
     }
 
-    /// Skips `provider` for `model` from now on; `false` when it already was.
-    pub(crate) async fn add_learned_ignore(&self, ignore: &LearnedIgnore) -> Result<bool> {
-        let added = sqlx::query(
-            "INSERT INTO learned_provider_ignores (model, provider) VALUES ($1, $2)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(&ignore.model)
-        .bind(&ignore.provider)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        Ok(added > 0)
-    }
-
-    /// Lets `model` use `provider` again; `false` when it was not skipped.
-    pub(crate) async fn remove_learned_ignore(&self, ignore: &LearnedIgnore) -> Result<bool> {
-        let removed =
-            sqlx::query("DELETE FROM learned_provider_ignores WHERE model = $1 AND provider = $2")
-                .bind(&ignore.model)
-                .bind(&ignore.provider)
+    /// Saves `user`'s routing for `model`, or with none drops it.
+    pub(crate) async fn set_provider_routing(
+        &self,
+        user: &str,
+        model: &str,
+        routing: Option<&ProviderRouting>,
+    ) -> Result<()> {
+        match routing {
+            Some(routing) => {
+                sqlx::query(
+                    "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, $2, $3)
+                     ON CONFLICT (user_id, model) DO UPDATE SET
+                         routing = excluded.routing, updated_at = now()",
+                )
+                .bind(user)
+                .bind(model)
+                .bind(serde_json::to_value(routing)?)
                 .execute(&self.pool)
-                .await?
-                .rows_affected();
-        Ok(removed > 0)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM provider_routing WHERE user_id = $1 AND model = $2")
+                    .bind(user)
+                    .bind(model)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        Ok(())
     }
 }

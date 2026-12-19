@@ -2,11 +2,7 @@
 
 - Server: every model call records the OpenRouter provider that served it,
   in the database and in the log with its chat and turn.
-
-### Fixed
-
-- Server: a reply never shows raw tool-call markup a provider leaked into
-  its text, such as DeepSeek's `<｜DSML｜invoke>`. A call that reads back
-  cleanly runs as a real tool call; otherwise the model call is made once
-  more without that provider. The provider is skipped for that model from
-  then on.
+- Server: each user can set how calls to the chat model pick among
+  OpenRouter's providers: zero data retention, allowed quantizations, sort,
+  fallbacks, and preferred, allowed and ignored providers. Until they do,
+  the server's routing applies as before.

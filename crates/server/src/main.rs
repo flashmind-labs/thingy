@@ -19,7 +19,7 @@ use thingy_server::{
     agent::decision::DecisionTool,
     agent::metering::Metered,
     agent::models::ModelChoices,
-    agent::routing::{LearnedIgnores, Routed},
+    agent::routing::Routed,
     api::{http, peer},
     app::{App, ServerTools, admin},
     apps::ComposioSettings,
@@ -83,11 +83,7 @@ async fn main() -> Result<()> {
         .await,
     );
     // Outermost, so a retry after a leak is metered with its own provider.
-    let provider = Arc::new(Routed::new(
-        metered,
-        LearnedIgnores::load(store.clone()).await?,
-        config.routing.clone(),
-    ));
+    let provider = Arc::new(Routed::new(metered, store.clone(), config.routing.clone()));
     let models = ModelChoices::resolve(
         provider.as_ref(),
         llm.model.clone(),

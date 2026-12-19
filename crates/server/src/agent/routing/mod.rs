@@ -1,121 +1,186 @@
-//! Routing among OpenRouter's providers, for every model call: the
-//! providers the server learned to skip, and the guard against a provider
-//! that leaks raw tool-call markup into a reply.
+//! Routing among OpenRouter's providers, for every model call: the routing
+//! each user saved for a model, as Settings > Models > Providers edits it.
 
-mod guard;
-pub mod leaks;
+pub mod endpoints;
+mod routed;
 
-pub use guard::Routed;
+pub use routed::Routed;
 
-use crate::store::{LearnedIgnore, Store};
-use anyhow::Result;
-use flashmind::types::ProviderPreferences;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Arc, RwLock},
+use crate::{
+    protocol::{ProviderRouting, RoutingQuantization, RoutingSort},
+    store::Store,
 };
+use flashmind::types::{ProviderPreferences, ProviderSort, Quantization};
+use std::collections::HashSet;
 
-/// The providers each model skips because they leaked markup, kept in the
-/// database and mirrored here so every call reads them without waiting.
-#[derive(Clone)]
-pub struct LearnedIgnores {
-    store: Store,
-    /// By OpenRouter model id.
-    by_model: Arc<RwLock<BTreeMap<String, BTreeSet<String>>>>,
+/// The routing a call to `model` for `user` goes out with: the user's own
+/// for that model when they saved one, else the request's. A store error
+/// keeps the request's routing, so a call never fails over it.
+pub async fn resolve(
+    store: &Store,
+    user: Option<&str>,
+    model: &str,
+    requested: Option<ProviderPreferences>,
+    defaults: &ProviderPreferences,
+) -> Option<ProviderPreferences> {
+    let Some(user) = user else {
+        return requested;
+    };
+
+    match store.provider_routing(user, model).await {
+        Ok(Some(saved)) => Some(preferences(&saved, defaults)),
+        Ok(None) => requested,
+        Err(error) => {
+            log::warn!("unable to read the user's provider routing: {error}; user={user}");
+            requested
+        }
+    }
 }
 
-impl LearnedIgnores {
-    pub async fn load(store: Store) -> Result<Self> {
-        let mut by_model: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+/// A user's routing as OpenRouter takes it. What Settings does not offer,
+/// such as data collection, stays as the server's `defaults` have it.
+pub fn preferences(
+    routing: &ProviderRouting,
+    defaults: &ProviderPreferences,
+) -> ProviderPreferences {
+    ProviderPreferences {
+        order: routing.order.clone(),
+        only: routing.only.clone(),
+        quantizations: routing
+            .quantizations
+            .iter()
+            .map(|&quantization| Into::<Quantization>::into(Precision(quantization)))
+            .collect(),
+        allow_fallbacks: routing.allow_fallbacks,
+        require_parameters: defaults.require_parameters,
+        data_collection: defaults.data_collection.clone(),
+        zdr: routing.zdr,
+        sort: routing
+            .sort
+            .and_then(|sort| Option::<ProviderSort>::from(Sort(sort))),
+        ignore: routing.ignore.clone(),
+    }
+}
 
-        for ignore in store.learned_ignores().await? {
-            by_model
-                .entry(ignore.model)
-                .or_default()
-                .insert(ignore.provider);
+/// OpenRouter routing as Settings shows it.
+pub fn from_preferences(preferences: &ProviderPreferences) -> ProviderRouting {
+    let mut quantizations = Vec::new();
+
+    for quantization in &preferences.quantizations {
+        let Precision(quantization) = Precision::from(quantization);
+
+        if !quantizations.contains(&quantization) {
+            quantizations.push(quantization);
+        }
+    }
+
+    ProviderRouting {
+        zdr: preferences.zdr,
+        quantizations,
+        sort: preferences.sort.as_ref().map(|sort| match sort {
+            ProviderSort::Price => RoutingSort::Price,
+            ProviderSort::Throughput => RoutingSort::Throughput,
+            ProviderSort::Latency => RoutingSort::Latency,
+        }),
+        allow_fallbacks: preferences.allow_fallbacks,
+        order: preferences.order.clone(),
+        only: preferences.only.clone(),
+        ignore: preferences.ignore.clone(),
+    }
+}
+
+/// Why a routing cannot be saved.
+pub fn refusal(routing: &ProviderRouting) -> Option<String> {
+    for (list, name) in [
+        (&routing.order, "preferred"),
+        (&routing.only, "allowed"),
+        (&routing.ignore, "ignored"),
+    ] {
+        let mut seen = HashSet::new();
+
+        if let Some(twice) = list.iter().find(|provider| !seen.insert(provider.as_str())) {
+            return Some(format!(
+                "{twice} is listed twice among the {name} providers."
+            ));
         }
 
-        Ok(Self {
-            store,
-            by_model: Arc::new(RwLock::new(by_model)),
+        if let Some(blank) = list
+            .iter()
+            .find(|provider| provider.trim().is_empty() || provider.len() > 100)
+        {
+            return Some(format!("\"{blank}\" is not a provider name."));
+        }
+    }
+
+    if let Some(both) = routing
+        .only
+        .iter()
+        .find(|provider| routing.ignore.contains(provider))
+    {
+        return Some(format!("{both} cannot be both allowed and ignored."));
+    }
+
+    let mut seen = HashSet::new();
+
+    routing
+        .quantizations
+        .iter()
+        .find(|quantization| !seen.insert(**quantization))
+        .map(|twice| {
+            format!(
+                "{} is listed twice in the allowed quantizations.",
+                <&str>::from(twice)
+            )
         })
-    }
+}
 
-    /// The providers `model` skips.
-    pub fn of(&self, model: &str) -> Vec<String> {
-        self.read()
-            .get(model)
-            .map(|providers| providers.iter().cloned().collect())
-            .unwrap_or_default()
-    }
+/// A Settings precision, for conversions to and from OpenRouter's.
+struct Precision(RoutingQuantization);
 
-    /// Skips `provider` for `model` from now on.
-    pub async fn learn(&self, model: &str, provider: &str) -> Result<()> {
-        let ignore = LearnedIgnore {
-            model: model.to_owned(),
-            provider: provider.to_owned(),
-        };
-        self.store.add_learned_ignore(&ignore).await?;
-        self.write()
-            .entry(ignore.model)
-            .or_default()
-            .insert(ignore.provider);
-        Ok(())
-    }
-
-    /// Lets `model` use `provider` again; `false` when it was not skipped.
-    pub async fn forget(&self, model: &str, provider: &str) -> Result<bool> {
-        let ignore = LearnedIgnore {
-            model: model.to_owned(),
-            provider: provider.to_owned(),
-        };
-        let removed = self.store.remove_learned_ignore(&ignore).await?;
-        let mut by_model = self.write();
-
-        if let Some(providers) = by_model.get_mut(model) {
-            providers.remove(provider);
-
-            if providers.is_empty() {
-                by_model.remove(model);
+impl From<Precision> for Quantization {
+    fn from(Precision(quantization): Precision) -> Self {
+        match quantization {
+            RoutingQuantization::Int4 => Quantization::Int4,
+            RoutingQuantization::Int8 => Quantization::Int8,
+            RoutingQuantization::Fp8 => Quantization::Fp8,
+            RoutingQuantization::Fp16 => Quantization::Fp16,
+            RoutingQuantization::Bf16 => Quantization::Bf16,
+            RoutingQuantization::Fp32 => Quantization::Fp32,
+            RoutingQuantization::Unknown => Quantization::Unknown,
+            other @ (RoutingQuantization::Fp4 | RoutingQuantization::Fp6) => {
+                Quantization::Other(Into::<&str>::into(other).to_owned())
             }
         }
-
-        Ok(removed)
-    }
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, BTreeSet<String>>> {
-        // A panic while holding the lock leaves the map whole: every write
-        // is one insert or remove.
-        self.by_model.read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<String, BTreeSet<String>>> {
-        self.by_model.write().unwrap_or_else(|e| e.into_inner())
     }
 }
 
-/// `routing` with `providers` added to its ignore list. A request with no
-/// routing of its own would go out with the provider's defaults, so those
-/// are the base here: an ignore list alone would replace them, zero data
-/// retention included.
-pub fn with_ignored(
-    routing: Option<ProviderPreferences>,
-    defaults: &ProviderPreferences,
-    providers: &[String],
-) -> Option<ProviderPreferences> {
-    if providers.is_empty() {
-        return routing;
+impl From<&Quantization> for Precision {
+    fn from(quantization: &Quantization) -> Self {
+        Self(match quantization {
+            Quantization::Int4 => RoutingQuantization::Int4,
+            Quantization::Int8 => RoutingQuantization::Int8,
+            Quantization::Fp8 => RoutingQuantization::Fp8,
+            Quantization::Fp16 => RoutingQuantization::Fp16,
+            Quantization::Bf16 => RoutingQuantization::Bf16,
+            Quantization::Fp32 => RoutingQuantization::Fp32,
+            Quantization::Unknown => RoutingQuantization::Unknown,
+            Quantization::Other(name) => name.parse().unwrap_or(RoutingQuantization::Unknown),
+        })
     }
+}
 
-    let mut routing = routing.unwrap_or_else(|| defaults.clone());
+/// A Settings sort, for the conversion to OpenRouter's.
+struct Sort(RoutingSort);
 
-    for provider in providers {
-        if !routing.ignore.contains(provider) {
-            routing.ignore.push(provider.clone());
+impl From<Sort> for Option<ProviderSort> {
+    fn from(Sort(sort): Sort) -> Self {
+        match sort {
+            RoutingSort::Price => Some(ProviderSort::Price),
+            RoutingSort::Throughput => Some(ProviderSort::Throughput),
+            RoutingSort::Latency => Some(ProviderSort::Latency),
+            RoutingSort::Unknown => None,
         }
     }
-
-    Some(routing)
 }
 
 #[cfg(test)]

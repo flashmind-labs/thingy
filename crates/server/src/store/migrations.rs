@@ -514,8 +514,8 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         118,
-        "learned provider ignores",
-        include_str!("../../migrations/0118_learned_provider_ignores.sql"),
+        "provider routing",
+        include_str!("../../migrations/0118_provider_routing.sql"),
     ),
 ];
 

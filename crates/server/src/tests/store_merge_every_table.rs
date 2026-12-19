@@ -166,6 +166,7 @@ const BOTH: &[&str] = &[
     "INSERT INTO route_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '[]')",
     "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '{}')",
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
+    "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, 'vendor/model', '{}')",
     "INSERT INTO shares (token, user_id, title, conversation, chat_id)
      VALUES ('share-{t}', $1, '', '', '{chat}')",
     "INSERT INTO skills (id, user_id, name, description, body)
@@ -226,6 +227,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("places", 1),
     ("plan_usage", 1),
     ("profile_reads", 1),
+    ("provider_routing", 1),
     ("route_cards", 1),
     ("shown_cards", 1),
     ("skills", 1),

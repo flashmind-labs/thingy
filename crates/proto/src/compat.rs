@@ -104,6 +104,18 @@ sample_values! {
     MailApp => [MailApp::Gmail, MailApp::Outlook, MailApp::Fastmail, MailApp::Unknown]
     CreditUnit => [CreditUnit::Usd, CreditUnit::Credits, CreditUnit::Unknown]
     FlshSort => [FlshSort::Price, FlshSort::Throughput, FlshSort::Latency]
+    RoutingSort => [RoutingSort::Price, RoutingSort::Throughput, RoutingSort::Latency, RoutingSort::Unknown]
+    RoutingQuantization => [
+        RoutingQuantization::Int4,
+        RoutingQuantization::Int8,
+        RoutingQuantization::Fp4,
+        RoutingQuantization::Fp6,
+        RoutingQuantization::Fp8,
+        RoutingQuantization::Fp16,
+        RoutingQuantization::Bf16,
+        RoutingQuantization::Fp32,
+        RoutingQuantization::Unknown,
+    ]
     FlshQuantization => [
         FlshQuantization::Int4,
         FlshQuantization::Int8,

@@ -58,6 +58,7 @@ const MOVED: &[(&str, &[&str])] = &[
     ("route_cards", &["call_id"]),
     ("shown_cards", &["call_id"]),
     ("model_calls", &[]),
+    ("provider_routing", &["model"]),
     ("shares", &[]),
     ("actions", &[]),
     ("profile_notes", &[]),

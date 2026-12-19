@@ -1,193 +1,26 @@
 use super::*;
-use crate::store::TestDb;
+use crate::{
+    protocol::{ProviderRouting, RoutingQuantization, RoutingSort},
+    store::TestDb,
+};
 use async_trait::async_trait;
 use flashmind::types::{
-    CompletionRequest, CompletionStream, FinishReason, LlmProvider, Message, Provider,
-    ProviderSort, StreamEvent, TokenUsage, ToolDefinition,
+    CompletionRequest, CompletionStream, FinishReason, LlmProvider, Message, Provider, StreamEvent,
 };
 use futures::StreamExt;
-use leaks::{Holdback, LeakedCall, Pushed, parse};
 use serde_json::json;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-fn tool(name: &str, required: &[&str]) -> ToolDefinition {
-    ToolDefinition {
-        name: name.to_owned(),
-        description: String::new(),
-        parameters: json!({ "type": "object", "required": required }),
-        deferred: false,
-    }
-}
-
-fn tools() -> Vec<ToolDefinition> {
-    vec![tool("notify_user", &["message"]), tool("screenshot", &[])]
-}
-
-/// Pushes `deltas` and returns what was shown and the markup, if any.
-fn hold(deltas: &[&str]) -> (String, Option<String>) {
-    let mut holdback = Holdback::default();
-    let mut shown = String::new();
-    let mut markup: Option<String> = None;
-
-    for delta in deltas {
-        if let Some(markup) = &mut markup {
-            markup.push_str(delta);
-            continue;
-        }
-
-        match holdback.push(delta) {
-            Pushed::Text(text) => shown.push_str(&text),
-            Pushed::Leak { before, markup: m } => {
-                shown.push_str(&before);
-                markup = Some(m);
-            }
-        }
-    }
-
-    if markup.is_none() {
-        shown.push_str(&holdback.finish());
-    }
-
-    (shown, markup)
-}
-
-#[test]
-fn a_marker_split_across_deltas_never_shows() {
-    let (shown, markup) = hold(&[
-        "Looking now…<",
-        "｜DS",
-        "ML｜ invoke name=\"x\">",
-        "</｜DSML｜ invoke>",
-    ]);
-    assert_eq!(shown, "Looking now…");
-    assert_eq!(
-        markup.as_deref(),
-        Some("<｜DSML｜ invoke name=\"x\"></｜DSML｜ invoke>")
-    );
-
-    let (shown, markup) = hold(&["a <|tool", "▁calls▁begin|>"]);
-    assert_eq!((shown.as_str(), markup.is_some()), ("a ", true));
-}
-
-#[test]
-fn text_that_only_looks_like_a_marker_is_shown_whole() {
-    assert_eq!(
-        hold(&["1 <", " 2 and <b>bold</b>"]),
-        ("1 < 2 and <b>bold</b>".to_owned(), None)
-    );
-    // A held `<` at the very end is released when the reply ends.
-    assert_eq!(hold(&["ends with <"]), ("ends with <".to_owned(), None));
-    assert_eq!(hold(&["<tool", "box>"]), ("<toolbox>".to_owned(), None));
-}
-
-#[test]
-fn well_formed_dsml_reads_back_as_calls() {
-    let markup = "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"notify_user\">\n<｜DSML｜parameter name=\"message\" string=\"true\">Done</｜DSML｜parameter>\n<｜DSML｜parameter name=\"urgent\" string=\"false\">true</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"screenshot\">\n</｜DSML｜invoke>\n</｜DSML｜function_calls>";
-    assert_eq!(
-        parse(markup, &tools()),
-        Some(vec![
-            LeakedCall {
-                name: "notify_user".into(),
-                arguments: json!({ "message": "Done", "urgent": true }),
-            },
-            LeakedCall {
-                name: "screenshot".into(),
-                arguments: json!({}),
-            },
-        ])
-    );
-}
-
-#[test]
-fn malformed_or_unknown_markup_does_not_read_back() {
-    // A value with no named parameter around it.
-    let stray = "<｜DSML｜ calls> <｜DSML｜ invoke name=\"screenshot\" string=\"true\">the inbox</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>";
-    assert_eq!(parse(stray, &tools()), None);
-    // A required argument is missing.
-    let empty = "<｜DSML｜ invoke name=\"notify_user\">\n\n</｜DSML｜ invoke>";
-    assert_eq!(parse(empty, &tools()), None);
-    // A tool the request does not offer, and a call cut off mid-way.
-    let unknown = "<｜DSML｜invoke name=\"rm_rf\"></｜DSML｜invoke>";
-    assert_eq!(parse(unknown, &tools()), None);
-    let cut = "<｜DSML｜invoke name=\"screenshot\">";
-    assert_eq!(parse(cut, &tools()), None);
-}
-
-#[test]
-fn special_token_and_tagged_json_calls_read_back() {
-    let deepseek = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>notify_user\n```json\n{\"message\": \"hi\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>";
-    let newer = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>notify_user<｜tool▁sep｜>{\"message\": \"hi\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>";
-    let kimi = "<|tool_calls_section_begin|><|tool_call_begin|>functions.notify_user:0<|tool_call_argument_begin|>{\"message\": \"hi\"}<|tool_call_end|><|tool_calls_section_end|>";
-    let hermes =
-        "<tool_call>{\"name\": \"notify_user\", \"arguments\": {\"message\": \"hi\"}}</tool_call>";
-    let expected = Some(vec![LeakedCall {
-        name: "notify_user".into(),
-        arguments: json!({ "message": "hi" }),
-    }]);
-
-    for markup in [deepseek, newer, kimi, hermes] {
-        assert_eq!(parse(markup, &tools()), expected, "{markup}");
-    }
-}
-
-#[test]
-fn ignores_join_the_request_routing_or_the_defaults() {
-    let defaults = ProviderPreferences {
-        zdr: Some(true),
-        sort: Some(ProviderSort::Throughput),
-        ..Default::default()
-    };
-    let leaked = vec!["Leaky".to_owned()];
-
-    // None keeps zero data retention from the defaults.
-    let routing = with_ignored(None, &defaults, &leaked).unwrap();
-    assert_eq!(
-        (routing.zdr, routing.ignore.clone()),
-        (Some(true), leaked.clone())
-    );
-    // The request's own routing keeps its fields and its ignores.
-    let own = ProviderPreferences {
-        order: vec!["Fast".into()],
-        ignore: vec!["Leaky".into(), "Slow".into()],
-        ..Default::default()
-    };
-    let routing = with_ignored(Some(own), &defaults, &leaked).unwrap();
-    assert_eq!(routing.order, ["Fast"]);
-    assert_eq!(routing.ignore, ["Leaky", "Slow"]);
-    // Nothing to skip leaves no routing as none.
-    assert!(with_ignored(None, &defaults, &[]).is_none());
-}
-
-/// One scripted reply: its text deltas and the provider that served it.
-struct Reply {
-    deltas: Vec<&'static str>,
-    provider: &'static str,
-}
-
-/// A provider that answers each call with the next scripted reply and keeps
-/// the routing each call went out with.
-struct Scripted {
-    replies: Mutex<Vec<Reply>>,
+/// A provider that keeps the routing each call went out with.
+#[derive(Default)]
+struct Recorder {
     routing: Mutex<Vec<Option<ProviderPreferences>>>,
 }
 
-impl Scripted {
-    fn new(replies: Vec<Reply>) -> Arc<Self> {
-        Arc::new(Self {
-            replies: Mutex::new(replies),
-            routing: Mutex::new(Vec::new()),
-        })
-    }
-
-    fn routing(&self) -> Vec<Option<ProviderPreferences>> {
-        self.routing.lock().unwrap().clone()
-    }
-}
-
 #[async_trait]
-impl LlmProvider for Scripted {
+impl LlmProvider for Recorder {
     fn name(&self) -> &str {
-        "scripted"
+        "recorder"
     }
 
     fn provider(&self) -> Provider {
@@ -199,161 +32,160 @@ impl LlmProvider for Scripted {
             .lock()
             .unwrap()
             .push(request.provider_preferences.clone());
-        let reply = self.replies.lock().unwrap().remove(0);
         Box::pin(async_stream::stream! {
-            for delta in reply.deltas {
-                yield Ok(StreamEvent::ContentDelta(delta.to_owned()));
-            }
-            yield Ok(StreamEvent::Usage(TokenUsage {
-                provider: Some(reply.provider.to_owned()),
-                ..Default::default()
-            }));
+            yield Ok(StreamEvent::ContentDelta("hi".to_owned()));
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
         })
     }
 }
 
-fn request() -> CompletionRequest {
-    let mut request = CompletionRequest::new(
-        "openrouter:vendor/model".parse().unwrap(),
-        vec![Message::user("hi")],
-    );
-    request.tools = tools();
-    request.user = Some("alice".into());
+fn request(user: &str, model: &str, routing: ProviderPreferences) -> CompletionRequest {
+    let mut request = CompletionRequest::new(model.parse().unwrap(), vec![Message::user("hi")]);
+    request.user = Some(user.to_owned());
+    request.provider_preferences = Some(routing);
     request
 }
 
-fn defaults() -> ProviderPreferences {
-    ProviderPreferences {
-        zdr: Some(true),
+#[tokio::test]
+async fn a_users_saved_routing_replaces_the_requests_for_that_model_only() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let mine = ProviderRouting {
+        quantizations: vec![RoutingQuantization::Fp8],
+        ignore: vec!["Slow".into()],
         ..Default::default()
-    }
-}
-
-/// The text shown, the tool calls as (name, arguments) and the finish reason.
-async fn drain(stream: CompletionStream) -> (String, Vec<(String, String)>, Option<FinishReason>) {
-    let events: Vec<_> = stream.collect().await;
-    let mut text = String::new();
-    let mut calls = Vec::new();
-    let mut finished = None;
-
-    for event in events {
-        match event.unwrap() {
-            StreamEvent::ContentDelta(delta) => text.push_str(&delta),
-            StreamEvent::ToolCallStart { name, .. } => calls.push((name, String::new())),
-            StreamEvent::ToolCallDelta { arguments, .. } => {
-                calls.last_mut().unwrap().1.push_str(&arguments)
-            }
-            StreamEvent::Finished(reason) => {
-                assert!(finished.is_none(), "one finish only");
-                finished = Some(reason);
-            }
-            _ => {}
-        }
-    }
-
-    (text, calls, finished)
-}
-
-#[tokio::test]
-async fn markup_that_reads_back_becomes_a_tool_call_and_the_provider_is_skipped_after() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let learned = LearnedIgnores::load(store.clone()).await.unwrap();
-    let inner = Scripted::new(vec![
-        Reply {
-            deltas: vec![
-                "On it. <｜DSML｜invoke name=\"notify_user\"><｜DSML｜parameter name=\"message\" string=\"true\">Done",
-                "</｜DSML｜parameter></｜DSML｜invoke>",
-            ],
-            provider: "Leaky",
-        },
-        Reply {
-            deltas: vec!["Fine."],
-            provider: "Good",
-        },
-    ]);
-    let routed = Routed::new(inner.clone(), learned.clone(), defaults());
-
-    let (text, calls, finished) = drain(routed.complete(request())).await;
-    assert_eq!(text, "On it. ");
-    assert_eq!(
-        calls,
-        [("notify_user".to_owned(), r#"{"message":"Done"}"#.to_owned())]
-    );
-    assert_eq!(finished, Some(FinishReason::ToolCalls));
-
-    // The next call to the model skips it, on the defaults' routing, and
-    // the server remembers it after a restart.
-    assert_eq!(drain(routed.complete(request())).await.0, "Fine.");
-    let sent = inner.routing();
-    assert!(sent[0].is_none());
-    let second = sent[1].clone().unwrap();
-    assert_eq!(
-        (second.zdr, second.ignore),
-        (Some(true), vec!["Leaky".to_owned()])
-    );
-    let reloaded = LearnedIgnores::load(store).await.unwrap();
-    assert_eq!(reloaded.of("vendor/model"), ["Leaky"]);
-    assert!(reloaded.of("vendor/other").is_empty());
-
-    assert!(reloaded.forget("vendor/model", "Leaky").await.unwrap());
-    assert!(reloaded.of("vendor/model").is_empty());
-}
-
-#[tokio::test]
-async fn markup_that_does_not_read_back_is_retried_without_its_provider() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let learned = LearnedIgnores::load(store).await.unwrap();
-    let inner = Scripted::new(vec![
-        Reply {
-            deltas: vec![
-                "Checking first…",
-                "<｜DSML｜ invoke name=\"notify_user\">\n\n</｜DSML｜ invoke>",
-            ],
-            provider: "Leaky",
-        },
-        Reply {
-            deltas: vec!["Checking ", "first… All clear."],
-            provider: "Good",
-        },
-    ]);
-    let routed = Routed::new(inner.clone(), learned.clone(), defaults());
-
-    let (text, calls, finished) = drain(routed.complete(request())).await;
-    // The retry's repeat of the shown text is left out.
-    assert_eq!(text, "Checking first… All clear.");
-    assert!(calls.is_empty());
-    assert_eq!(finished, Some(FinishReason::Stop));
-    let sent = inner.routing();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1].as_ref().unwrap().ignore, ["Leaky"]);
-    assert_eq!(learned.of("vendor/model"), ["Leaky"]);
-}
-
-#[tokio::test]
-async fn a_retry_that_leaks_again_ends_without_the_markup() {
-    let db = TestDb::new().await.unwrap();
-    let learned = LearnedIgnores::load(db.store().await.unwrap())
+    };
+    store
+        .set_provider_routing("alice", "vendor/model", Some(&mine))
         .await
         .unwrap();
-    let inner = Scripted::new(vec![
-        Reply {
-            deltas: vec!["<｜DSML｜ calls>x"],
-            provider: "Leaky",
-        },
-        Reply {
-            deltas: vec!["Sure. <|tool▁calls▁begin|>junk"],
-            provider: "Worse",
-        },
-    ]);
-    let routed = Routed::new(inner.clone(), learned.clone(), defaults());
+    let server = ProviderPreferences {
+        order: vec!["Fast".into()],
+        zdr: Some(true),
+        data_collection: Some("deny".into()),
+        ..Default::default()
+    };
+    let inner = Arc::new(Recorder::default());
+    let routed = Routed::new(inner.clone(), store.clone(), server.clone());
 
-    let (text, calls, finished) = drain(routed.complete(request())).await;
-    assert_eq!(text, "Sure. ");
-    assert!(calls.is_empty());
-    assert_eq!(finished, Some(FinishReason::Stop));
-    assert_eq!(inner.routing().len(), 2);
-    assert_eq!(learned.of("vendor/model"), ["Leaky", "Worse"]);
+    for call in [
+        request("alice", "openrouter:vendor/model", server.clone()),
+        request("bob", "openrouter:vendor/model", server.clone()),
+        request("alice", "openrouter:vendor/other", server.clone()),
+    ] {
+        let events: Vec<_> = routed.complete(call).collect().await;
+        assert_eq!(events.len(), 2, "every event is passed on");
+    }
+
+    let sent = inner.routing.lock().unwrap().clone();
+    let alice = sent[0].clone().unwrap();
+    assert_eq!(alice.ignore, ["Slow"]);
+    assert!(alice.order.is_empty());
+    // Settings has no data collection: it stays as the server has it.
+    assert_eq!(alice.data_collection.as_deref(), Some("deny"));
+    for other in &sent[1..] {
+        assert_eq!(other.as_ref().unwrap().order, ["Fast"]);
+    }
+}
+
+#[test]
+fn settings_and_openrouter_routing_convert_both_ways() {
+    let defaults = ProviderPreferences {
+        data_collection: Some("deny".into()),
+        ..Default::default()
+    };
+    let routing = ProviderRouting {
+        zdr: Some(false),
+        quantizations: vec![RoutingQuantization::Fp6, RoutingQuantization::Unknown],
+        sort: Some(RoutingSort::Latency),
+        allow_fallbacks: None,
+        order: vec!["A".into()],
+        only: Vec::new(),
+        ignore: vec!["B".into()],
+    };
+    let sent = preferences(&routing, &defaults);
+    assert_eq!(sent.data_collection.as_deref(), Some("deny"));
+    assert_eq!(
+        serde_json::to_value(&sent.quantizations).unwrap(),
+        json!(["fp6", "unknown"])
+    );
+    assert_eq!(from_preferences(&sent), routing);
+}
+
+#[test]
+fn a_routing_with_a_provider_twice_or_both_allowed_and_ignored_is_refused() {
+    let ok = ProviderRouting {
+        order: vec!["A".into()],
+        only: vec!["A".into()],
+        ..Default::default()
+    };
+    assert_eq!(refusal(&ok), None);
+    let twice = ProviderRouting {
+        ignore: vec!["A".into(), "A".into()],
+        ..Default::default()
+    };
+    assert!(refusal(&twice).unwrap().contains("twice"));
+    let both = ProviderRouting {
+        only: vec!["A".into()],
+        ignore: vec!["A".into()],
+        ..Default::default()
+    };
+    assert!(refusal(&both).unwrap().contains("both"));
+    let quantization = ProviderRouting {
+        quantizations: vec![RoutingQuantization::Fp8, RoutingQuantization::Fp8],
+        ..Default::default()
+    };
+    assert!(refusal(&quantization).unwrap().contains("fp8"));
+}
+
+#[test]
+fn endpoints_are_marked_by_the_zero_data_retention_list() {
+    let endpoint = |model: &str,
+                    provider: &str,
+                    tag: &str,
+                    quantization: Option<&str>,
+                    tools: bool| {
+        serde_json::from_value::<endpoints::Endpoint>(json!({
+            "model_id": model,
+            "provider_name": provider,
+            "tag": tag,
+            "quantization": quantization,
+            "supported_parameters": if tools { vec!["tools", "temperature"] } else { vec!["temperature"] },
+            "pricing": { "prompt": "0.0000002", "completion": "0.000001" },
+            "uptime_last_1d": 99.5,
+            "context_length": 131072,
+        }))
+        .unwrap()
+    };
+    let listed = vec![
+        endpoint("vendor/model", "Zeta", "zeta/fp8", Some("fp8"), true),
+        endpoint("vendor/model", "Alpha", "alpha", None, false),
+    ];
+    let zdr = vec![
+        endpoint("vendor/model", "Zeta", "zeta/fp8", Some("fp8"), true),
+        endpoint("vendor/other", "Alpha", "alpha", None, true),
+    ];
+
+    let shown = endpoints::merge("vendor/model", listed, Some(zdr));
+    let summary: Vec<_> = shown
+        .iter()
+        .map(|e| (e.provider.as_str(), e.quantization.as_str(), e.tools, e.zdr))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Alpha", "unknown", false, Some(false)),
+            ("Zeta", "fp8", true, Some(true))
+        ]
+    );
+    assert!((shown[1].input_price.unwrap() - 0.2).abs() < 1e-9);
+    assert!((shown[1].output_price.unwrap() - 1.0).abs() < 1e-9);
+
+    // Without the list nothing is known about retention.
+    let unknown = endpoints::merge(
+        "vendor/model",
+        vec![endpoint("vendor/model", "Zeta", "zeta", None, true)],
+        None,
+    );
+    assert_eq!(unknown[0].zdr, None);
 }

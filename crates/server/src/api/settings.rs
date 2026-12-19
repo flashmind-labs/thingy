@@ -343,3 +343,27 @@ pub(super) async fn remove_mcp_server(
 ) -> Reply<()> {
     cx.user.remove_custom_mcp(&id).await
 }
+
+/// How the caller's calls to the chat model pick providers.
+pub(super) async fn get_provider_routing(
+    cx: Cx,
+    _: GetProviderRouting,
+) -> Reply<ProviderRoutingSettings> {
+    Ok(cx.app.provider_routing(&cx.user).await?)
+}
+
+/// Saves how the caller's calls to the chat model pick providers.
+pub(super) async fn set_provider_routing(
+    cx: Cx,
+    SetProviderRouting { routing }: SetProviderRouting,
+) -> Reply<ProviderRoutingSettings> {
+    cx.app.set_provider_routing(&cx.user, routing).await
+}
+
+/// The OpenRouter endpoints serving the chat model.
+pub(super) async fn list_model_endpoints(
+    cx: Cx,
+    _: ListModelEndpoints,
+) -> Reply<Vec<ModelEndpoint>> {
+    cx.app.chat_model_endpoints().await
+}

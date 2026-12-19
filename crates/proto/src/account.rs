@@ -347,3 +347,121 @@ ffi_structs! {
         pub kind: DeviceKind,
     }
 }
+
+/// How OpenRouter ranks a model's providers. Its text is OpenRouter's.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum RoutingSort {
+    Price,
+    Throughput,
+    Latency,
+    /// A sort this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A weight precision OpenRouter can filter a model's providers by. Its
+/// text, such as `fp8`, is OpenRouter's.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum RoutingQuantization {
+    Int4,
+    Int8,
+    Fp4,
+    Fp6,
+    Fp8,
+    Fp16,
+    Bf16,
+    Fp32,
+    /// Providers that do not say, and any precision this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+wire_structs! {
+    /// How the caller's calls to one model pick among OpenRouter's
+    /// providers. Unset (`None`, or empty for a list) is OpenRouter's own
+    /// default for that key.
+    #[serde(default)]
+    #[derive(Default)]
+    pub struct ProviderRouting {
+        /// Only endpoints that keep no prompts. `None` leaves it to the
+        /// OpenRouter account's setting.
+        pub zdr: Option<bool>,
+        /// The weight precisions providers may serve. Empty means any.
+        pub quantizations: Vec<RoutingQuantization>,
+        /// `None` is OpenRouter's default, which balances price and uptime.
+        pub sort: Option<RoutingSort>,
+        /// Try other providers when the first ones fail. `None` is
+        /// OpenRouter's default, which does.
+        pub allow_fallbacks: Option<bool>,
+        /// Providers tried first, in this order, by OpenRouter name.
+        pub order: Vec<String>,
+        /// The only providers allowed. Empty means any.
+        pub only: Vec<String>,
+        /// Providers never used.
+        pub ignore: Vec<String>,
+    }
+
+    /// The routing of the caller's chat model, for Settings.
+    pub struct ProviderRoutingSettings {
+        /// The OpenRouter id of the model it routes, such as `vendor/model`.
+        pub model: String,
+        /// What calls to it use now: the caller's own, else the server's.
+        pub routing: ProviderRouting,
+        /// The server's routing for it, which `routing` is until the caller
+        /// saves their own.
+        pub server: ProviderRouting,
+        /// The caller saved their own.
+        pub saved: bool,
+    }
+
+    /// One OpenRouter endpoint serving a model, from its endpoints list.
+    pub struct ModelEndpoint {
+        /// The provider's name, such as `Parasail`, which routing lists use.
+        pub provider: String,
+        /// The endpoint's own tag, such as `parasail/fp8`.
+        pub tag: String,
+        /// The precision it serves at, as OpenRouter writes it, such as
+        /// `fp8`, `mxfp4` or `unknown`.
+        pub quantization: String,
+        /// It takes tool definitions.
+        pub tools: bool,
+        /// It keeps no prompts, by OpenRouter's zero data retention list;
+        /// `None` when that list could not be read.
+        pub zdr: Option<bool>,
+        /// USD per million input tokens.
+        pub input_price: Option<f64>,
+        /// USD per million output tokens.
+        pub output_price: Option<f64>,
+        /// Percent of requests served over the last day.
+        pub uptime: Option<f64>,
+        pub context_length: Option<u32>,
+    }
+}

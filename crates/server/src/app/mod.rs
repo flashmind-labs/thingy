@@ -16,6 +16,7 @@ pub(crate) mod memory_context;
 mod notice;
 mod notify;
 mod owner_models;
+mod provider_routing;
 mod run;
 mod skills;
 mod starters;
