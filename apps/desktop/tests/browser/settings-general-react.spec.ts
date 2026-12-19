@@ -1,5 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
+
+/// Picks a page in the Settings sheet's left pane.
+const goTo = (settings: Locator, name: string) => settings.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true }).click();
 
 const responses = { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" } };
 test("general settings retain focus on refresh", async ({ page }) => {
@@ -26,6 +29,7 @@ test("voice, pause and autostart controls send the expected settings", async ({ 
   await launch.click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_autostart" && call.args.enabled === true))).toBe(true);
   await expect(launch).toHaveAttribute("aria-checked", "true");
+  await goTo(settings, "Voice");
   await page.evaluate(value => window.__navigation.respond("settings", value), { ...current, autostart: true, notice_voice: "ask" });
   await settings.getByRole("radio", { name: "Ask first" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_notice_voice" && call.args.choice === "ask"))).toBe(true);
@@ -41,6 +45,7 @@ test("the pause before sending is a choice shown only while pauses send", async 
   await openDesktop(page, { ...responses, settings: pausing });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Voice");
   // Settings from before the choice existed read as one second.
   await expect(settings.getByRole("radio", { name: "1 s" })).toHaveAttribute("aria-checked", "true");
   await page.evaluate(value => window.__navigation.respond("settings", value), { ...pausing, pause_length: "short" });
@@ -61,6 +66,7 @@ test("the live engine is picked from what the server offers, and one it lacks sa
   await openDesktop(page, { ...responses, live_engines: engines });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Voice");
   const eleven = settings.getByRole("radio", { name: "ElevenLabs + server model" });
   const openai = settings.getByRole("radio", { name: /OpenAI Realtime/ });
   await expect(eleven).toHaveAttribute("aria-checked", "true");
@@ -80,6 +86,7 @@ test("commands and the screen switch apart, and the screen's options follow the 
   await openDesktop(page, { ...responses, settings: mac });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Computer");
   const commands = settings.getByRole("switch", { name: "Run commands and use files" });
   const screen = settings.getByRole("switch", { name: "See and control the screen" });
   const background = settings.getByRole("switch", { name: "Work in the background" });
@@ -106,6 +113,8 @@ test("a computer that is not a Mac has no switch for it", async ({ page }) => {
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("switch", { name: "Launch at login" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Computer", exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Privacy", exact: true })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "Run commands and use files" })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "See and control the screen" })).toHaveCount(0);
 });
@@ -132,6 +141,7 @@ test("the speaking language is a dropdown of Automatic or the languages picked, 
   await openDesktop(page, { ...responses, speaking_languages: automatic, set_speaking_languages: english });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Voice");
   const field = settings.locator("#speakingLanguage");
   await expect(field).toHaveAccessibleName("Speaking language: Automatic");
   await expect(field).toHaveText("Automatic");
@@ -188,6 +198,40 @@ test("a server without the speaking language setting shows none", async ({ page 
   await openDesktop(page, responses);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Voice");
   await expect(settings.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect(settings.locator("#speakingLanguage")).toHaveCount(0);
+});
+
+test("the privacy shield has its own page with a compact list of blocked apps", async ({ page }) => {
+  const shielded = { ...responses.settings, mac: true, mac_access: { commands: true, screen: true }, privacy: { on: true, blocked: ["Signal", "1Password"] } };
+  await openDesktop(page, { ...responses, settings: shielded });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("switch", { name: "Privacy shield" })).toHaveCount(0);
+  await goTo(settings, "Privacy");
+  const blocked = settings.getByRole("list", { name: "Blocked apps" });
+  await expect(blocked.getByRole("listitem")).toHaveText(["Signal×", "1Password×"]);
+
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...shielded, privacy: { on: true, blocked: ["1Password"] } });
+  await settings.getByRole("button", { name: "Unblock Signal" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_privacy" && JSON.stringify(call.args.shield) === JSON.stringify({ on: true, blocked: ["1Password"] })))).toBe(true);
+  await expect(blocked.getByRole("listitem")).toHaveText(["1Password×"]);
+
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...shielded, privacy: { on: true, blocked: ["1Password", "Messages"] } });
+  await settings.getByRole("textbox", { name: "Block an app" }).fill("Messages");
+  await settings.getByRole("textbox", { name: "Block an app" }).press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_privacy" && JSON.stringify(call.args.shield) === JSON.stringify({ on: true, blocked: ["1Password", "Messages"] })))).toBe(true);
+  await expect(blocked.getByRole("listitem")).toHaveText(["1Password×", "Messages×"]);
+});
+
+test("without the screen the privacy page points to Computer", async ({ page }) => {
+  const off = { ...responses.settings, mac: true, mac_access: { commands: true, screen: false }, privacy: { on: true, blocked: [] } };
+  await openDesktop(page, { ...responses, settings: off });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Privacy");
+  await expect(settings.getByRole("switch", { name: "Privacy shield" })).toHaveCount(0);
+  await settings.locator("#openComputer").click();
+  await expect(settings.getByRole("switch", { name: "See and control the screen" })).toBeVisible();
 });

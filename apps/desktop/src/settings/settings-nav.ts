@@ -4,6 +4,9 @@
 /// The pages of Settings, in the order the left pane lists them.
 const SETTINGS_PAGES = [
   ["general", "General"],
+  ["computer", "Computer"],
+  ["privacy", "Privacy"],
+  ["voice", "Voice"],
   ["appearance", "Appearance"],
   ["models", "Models"],
   ["apps", "Apps"],

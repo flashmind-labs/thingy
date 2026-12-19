@@ -4,7 +4,7 @@ import { createElement, createRef, type ReactNode, type ReactElement } from "rea
 import { flushSync } from "react-dom";
 import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
-import { GeneralView } from "./general-view.tsx";
+import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
@@ -369,7 +369,12 @@ function drawBarSettings() {
 function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, ReactElement][] {
   const sec = (page: LocalView & SettingsPage, title: string) => createElement(SettingsSection, { key: page, page, title, children: localView(page) });
   const host = (page: SettingsPage) => createElement(SettingsHost, { key: page, page, loading: page === "apps" && appsWaiting, hostRef: pageHost, children: page === "apps" ? appsContent : null });
-  const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")], ["appearance", sec("appearance", "Appearance")]];
+  const set = SET.local?.set;
+  const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")]];
+  if (S.server && set?.mac) out.push(["computer", sec("computer", "Computer")]);
+  if (S.server && set?.mac && set.privacy) out.push(["privacy", sec("privacy", "Privacy")]);
+  if (S.server) out.push(["voice", sec("voice", "Voice")]);
+  out.push(["appearance", sec("appearance", "Appearance")]);
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
   if (SET.models) out.push(["models", sec("models", "Models")]);
@@ -421,7 +426,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "appearance" | "models" | "devices" | "apps";
+type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -433,8 +438,25 @@ function localView(kind: LocalView): ReactNode {
   const local = SET.local;
   switch (kind) {
     case "general": return local ? createElement(GeneralView, {
-      settings: local.set, server: S.server, busy: generalPending,
+      settings: local.set, busy: generalPending,
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
+      avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
+      shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
+      report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
+    }) : null;
+    case "computer": return local ? createElement(ComputerView, {
+      settings: local.set, busy: generalPending,
+      macAccess: (access: MacAccess) => void changeGeneral("mac", "set_mac_access", { access }),
+      background: (background: BackgroundWork) => void changeGeneral("background", "set_background", { background }),
+      macSetup: windowHooks ? windowHooks.openMacAccess : null,
+    }) : null;
+    case "privacy": return local?.set.privacy ? createElement(PrivacyView, {
+      shield: local.set.privacy, access: local.set.mac_access, busy: generalPending,
+      privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
+      openComputer: SET.root ? () => goTo(selectPage("computer")) : null,
+    }) : null;
+    case "voice": return local ? createElement(VoiceView, {
+      settings: local.set, busy: generalPending,
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
       pauseLength: (length: PauseLength) => void changeGeneral("pauseLength", "set_pause_length", { length }),
@@ -442,16 +464,8 @@ function localView(kind: LocalView): ReactNode {
       engine: (engine: LiveEngine) => void changeGeneral("engine", "set_live_engine", { engine }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
-      macAccess: (access: MacAccess) => void changeGeneral("mac", "set_mac_access", { access }),
-      privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
-      background: (background: BackgroundWork) => void changeGeneral("background", "set_background", { background }),
-      avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
       speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),
-
-      shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
-      macSetup: windowHooks ? windowHooks.openMacAccess : null,
-      report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
     }) : null;
     case "appearance": return createElement(AppearanceView);
 

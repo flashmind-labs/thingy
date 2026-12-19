@@ -72,6 +72,7 @@ test("Not now hides it for the launch and Settings opens it again", async ({ pag
   await expect(sheet).toHaveCount(0);
 
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Computer", exact: true }).click();
   await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Set up…" }).click();
   await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
   await expect(sheet).toBeVisible();
