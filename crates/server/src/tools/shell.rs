@@ -186,25 +186,28 @@ impl RunCommandTool {
     ) -> Self {
         let description = format!(
             "Run a shell command on a device and read its exit code and the end of its stdout and \
-             stderr. {} Leave device out for the default; name the Mac to run there. Use this \
-             whenever a task needs the command line: never open Terminal and type into it, and \
-             never use it to type into or control other apps. On the server it runs as root \
-             with bash -lc in /data/workspace (a relative cwd is inside it), and you fully own \
-             it: apt-get install -y, npm install -g, pip, services. Only /data survives a \
-             redeploy, so keep files, clones and installs under /data/workspace (npm -g already \
-             goes there). Node (npx), uv (uvx), Bun (bunx), git, python3, curl, jq and \
-             agent-browser (a headless Chromium: agent-browser open URL, snapshot -i, click @e2, \
-             fill @e3 \"text\", close) are installed. On the Mac it runs with the user's login \
-             zsh (.zprofile and .zshrc, so Homebrew is on PATH) in the home folder; a brew \
-             install there shows the user a card first. Without interactive it takes no input \
-             (pass flags such as -y) and runs for at most timeout_secs (default 900, also the \
-             most), then everything it started is stopped; send the output of anything left in \
-             the background to a file (on the server: setsid nohup CMD > \
-             /data/workspace/CMD.log 2>&1 &). With interactive: true it starts in a terminal of \
-             its own with its input open and returns a session such as server-1 or mac-1 and \
-             its first output: use command_session to read it and type lines, and ask_secret \
-             when it asks for a password or code.",
-            devices.summary()
+             stderr. {} Use this whenever a task needs the command line: never open Terminal and \
+             type into it, and never use it to type into or control other apps. Without \
+             interactive it takes no input (pass flags such as -y) and runs for at most \
+             timeout_secs (default 900, also the most), then everything it started is stopped; \
+             send the output of anything left in the background to a file. With interactive: \
+             true it starts in a terminal of its own with its input open and returns a session \
+             such as server-1 or mac-1 and its first output: use command_session to read it and \
+             type lines, and ask_secret when it asks for a password or code.",
+            devices.describe(
+                "run",
+                "On the server it runs as root with bash -lc in /data/workspace (a relative cwd \
+                 is inside it), and you fully own it: apt-get install -y, npm install -g, pip, \
+                 services. Only /data survives a redeploy, so keep files, clones and installs \
+                 under /data/workspace (npm -g already goes there). Node (npx), uv (uvx), Bun \
+                 (bunx), git, python3, curl, jq and agent-browser (a headless Chromium: \
+                 agent-browser open URL, snapshot -i, click @e2, fill @e3 \"text\", close) are \
+                 installed. Leave a service running with setsid nohup CMD > \
+                 /data/workspace/CMD.log 2>&1 &.",
+                "On the Mac it runs with the user's login zsh (.zprofile and .zshrc, so Homebrew \
+                 is on PATH) in the home folder; a brew install there shows the user a card \
+                 first.",
+            )
         );
 
         Self {

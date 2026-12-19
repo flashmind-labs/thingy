@@ -72,10 +72,6 @@ const HOLDING: &str = "Waiting: the user took over their Mac and has not said to
 /// user for as long as they need, and each wait for the Mac has its own limit.
 const READ_TIMEOUT_SECS: u64 = 120;
 
-/// What every acting tool's description adds.
-const CAREFUL: &str = "Before you send a message, post, pay, buy, delete anything or enter a \
-     password on the Mac, stop and ask the user in the chat first.";
-
 /// A turn's Mac: the session, and what it needs to ask and to see.
 pub(crate) struct Mac {
     pub(crate) session: MacSession,
@@ -276,10 +272,10 @@ impl MacTool {
 pub(crate) fn register(registry: &mut ToolRegistry, mac: &Arc<Mac>, act: bool) {
     for kind in MacTool::ALL {
         if act || !kind.acts() {
+            // What to stop for before acting is in the system prompt's screen part.
             let description = match (kind.acts(), kind.asks() && !mac.free.contains(&kind)) {
-                (true, false) => format!("{} {CAREFUL}", kind.describe()),
-                (true, true) => format!("{} {ASKS} {CAREFUL}", kind.describe()),
-                (false, _) => kind.describe().to_owned(),
+                (true, true) => format!("{} {ASKS}", kind.describe()),
+                _ => kind.describe().to_owned(),
             };
             registry.register(Arc::new(MacCall {
                 kind,

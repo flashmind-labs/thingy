@@ -32,11 +32,13 @@ impl ReadFileTool {
         let description = format!(
             "Read a file on a device. Text comes back as text (the first {MAX_TEXT_CHARS} \
              characters); any other file, such as a PDF or a picture, is kept with this chat and \
-             its file_id comes back, for send_file. {} Leave device out for the default; name \
-             the Mac to read there (~ is the home folder, up to 15 MiB). On the server a \
-             relative path is inside /data/workspace. To list or search folders, use \
+             its file_id comes back, for send_file. {} To list or search folders, use \
              run_command.",
-            devices.summary()
+            devices.describe(
+                "read",
+                "On the server a relative path is inside /data/workspace.",
+                "On the Mac ~ is the home folder, up to 15 MiB.",
+            )
         );
 
         Self {

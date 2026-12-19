@@ -9,7 +9,7 @@
 //! untrusted text, which reads but never runs or saves anything.
 
 use iroh::endpoint::Connection;
-use std::path::PathBuf;
+use std::{fmt::Write, path::PathBuf};
 
 /// The short name of the only linked Mac.
 pub(crate) const MAC_ALIAS: &str = "mac";
@@ -193,6 +193,31 @@ impl<C> Devices<C> {
                  is linked."
                 .to_owned(),
         }
+    }
+
+    /// The devices now and how a tool works on each, for its description: `server` and `mac`
+    /// appear only when that device is there, and naming the Mac only when it is not the
+    /// default. `verb` is what the tool does there, such as "run".
+    pub(crate) fn describe(&self, verb: &str, server: &str, mac: &str) -> String {
+        let mut text = self.summary();
+        let mac_linked = !matches!(self.mac, MacAccess::NotConnected);
+
+        if mac_linked && !self.mac_is_local() {
+            let _ = write!(
+                text,
+                " Leave device out for the default; name the Mac to {verb} there."
+            );
+        }
+
+        if self.server != ServerAccess::Off {
+            let _ = write!(text, " {server}");
+        }
+
+        if mac_linked {
+            let _ = write!(text, " {mac}");
+        }
+
+        text
     }
 
     /// Where the call ran, for its running line.

@@ -198,20 +198,23 @@ impl SendFileTool {
              rather than emailing it. `source` is exactly one of: `file_id`, the id a tool \
              result in this chat gave for a file it kept, such as an attachment or a \
              screenshot; `path`, a file on a device, with `device` for one other than the \
-             default (on the server a relative path is inside /data/workspace; on the Mac ~ is \
-             the home folder, up to 15 MiB); `url`, an http or https file, such as the s3url \
-             GMAIL_GET_ATTACHMENT returns; `data_base64`, the bytes as base64 (with `mime` when \
-             known); or `email_id` with `blob_id` (and `account` when the FASTMAIL tools take \
-             one) for a Fastmail attachment. {} Leave out `to` to send it to the user. With \
-             `to`, it saves the file instead: `to.device` as for commands, `to.path` where. On \
-             the server it saves only inside /data/workspace (relative to it, ending in / for a \
-             folder; default files/ with the file's own name), without asking. On the Mac \
-             `to.path` is the full path of the new file, such as ~/Documents/a.pdf (missing \
-             folders are made, up to 15 MiB), and each save shows the user a card and runs \
-             once they allow it. An existing file is kept unless `to.overwrite`, which only the \
-             user may ask for. Up to 100 MiB; one file per call. For pictures on the web the \
-             user only needs to look at, send_image is lighter.",
-            devices.summary()
+             default; `url`, an http or https file, such as the s3url GMAIL_GET_ATTACHMENT \
+             returns; `data_base64`, the bytes as base64 (with `mime` when known); or \
+             `email_id` with `blob_id` (and `account` when the FASTMAIL tools take one) for a \
+             Fastmail attachment. Leave out `to` to send it to the user. With `to`, it saves the \
+             file instead: `to.device` as for commands, `to.path` where. An existing file is \
+             kept unless `to.overwrite`, which only the user may ask for. Up to 100 MiB; one \
+             file per call. For pictures on the web the user only needs to look at, send_image \
+             is lighter. {}",
+            devices.describe(
+                "use",
+                "On the server a relative path is inside /data/workspace, and a save goes only \
+                 inside it (ending in / for a folder; default files/ with the file's own name), \
+                 without asking.",
+                "On the Mac ~ is the home folder, files go up to 15 MiB, and a save's `to.path` \
+                 is the full path of the new file, such as ~/Documents/a.pdf (missing folders \
+                 are made); each save shows the user a card and runs once they allow it.",
+            )
         );
 
         Self {

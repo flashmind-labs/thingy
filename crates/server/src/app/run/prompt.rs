@@ -1,0 +1,194 @@
+//! The system prompt of a chat turn, put together from the parts that fit
+//! what the turn offers: a part about a tool appears only when the tool does.
+
+use crate::{protocol::desktop::Access, tools::shell};
+use std::borrow::Cow;
+
+/// What a turn offers, which decides the prompt's parts.
+pub(crate) struct Offer<'a> {
+    /// Whether the turn has a tool by this name.
+    pub(crate) tool: &'a dyn Fn(&str) -> bool,
+    /// What the user's linked Mac allows, when one is linked for this turn.
+    pub(crate) mac: Option<Access>,
+    /// Whether the server runs commands in this turn.
+    pub(crate) server: bool,
+}
+
+impl Offer<'_> {
+    /// Whether the turn has the tool. `run_command` counts only when a device runs commands:
+    /// otherwise it is there just to say they are off.
+    fn has(&self, name: &str) -> bool {
+        let runs = name != shell::NAME || self.server || self.mac(|mac| mac.commands);
+
+        runs && (self.tool)(name)
+    }
+
+    fn mac(&self, allows: impl Fn(Access) -> bool) -> bool {
+        self.mac.is_some_and(allows)
+    }
+}
+
+/// A part of the prompt and when it appears.
+struct Part {
+    when: fn(&Offer<'_>) -> bool,
+    text: &'static str,
+}
+
+/// The parts in the order the prompt reads them. The last is generated from the desktop's
+/// component library (`npm run openui-prompt` in `apps/desktop`), so do not edit it by hand.
+const PARTS: &[Part] = &[
+    Part {
+        when: |_| true,
+        text: include_str!("../../../prompts/assistant/core.md"),
+    },
+    Part {
+        when: |_| true,
+        text: include_str!("../../../prompts/assistant/guide.md"),
+    },
+    Part {
+        when: |offer| offer.has("connect_app"),
+        text: include_str!("../../../prompts/assistant/apps.md"),
+    },
+    Part {
+        when: |offer| offer.has("add_mcp_server"),
+        text: include_str!("../../../prompts/assistant/mcp.md"),
+    },
+    Part {
+        when: |offer| offer.has("send_file"),
+        text: include_str!("../../../prompts/assistant/files.md"),
+    },
+    Part {
+        when: |offer| offer.has("run_command"),
+        text: include_str!("../../../prompts/assistant/commands.md"),
+    },
+    Part {
+        when: |offer| offer.has("run_command") && offer.server,
+        text: include_str!("../../../prompts/assistant/server.md"),
+    },
+    Part {
+        when: |offer| offer.has("run_command") && offer.mac(|mac| mac.commands),
+        text: include_str!("../../../prompts/assistant/mac-commands.md"),
+    },
+    Part {
+        when: |offer| offer.mac(|mac| mac.screen && !mac.commands),
+        text: NO_COMMANDS,
+    },
+    Part {
+        when: |offer| offer.has("command_session"),
+        text: include_str!("../../../prompts/assistant/sessions.md"),
+    },
+    Part {
+        when: |offer| offer.has("ask_secret"),
+        text: include_str!("../../../prompts/assistant/secrets.md"),
+    },
+    Part {
+        when: |offer| offer.has("command_session") && !offer.has("ask_secret"),
+        text: NO_SECRETS,
+    },
+    Part {
+        when: |offer| offer.has("mac_look"),
+        text: include_str!("../../../prompts/assistant/screen.md"),
+    },
+    Part {
+        when: |offer| offer.mac(|mac| mac.commands && !mac.screen),
+        text: NO_SCREEN,
+    },
+    Part {
+        when: |offer| offer.has("ask_user"),
+        text: include_str!("../../../prompts/assistant/choices.md"),
+    },
+    Part {
+        when: |offer| offer.has("spawn_agent"),
+        text: include_str!("../../../prompts/assistant/agents.md"),
+    },
+    Part {
+        when: |offer| offer.has("schedule_once"),
+        text: include_str!("../../../prompts/assistant/routines.md"),
+    },
+    Part {
+        when: |offer| offer.has("request_grant"),
+        text: include_str!("../../../prompts/assistant/grants.md"),
+    },
+    Part {
+        when: |offer| offer.has("notify_user"),
+        text: include_str!("../../../prompts/assistant/background.md"),
+    },
+    Part {
+        when: |offer| offer.has("web_search"),
+        text: include_str!("../../../prompts/assistant/images.md"),
+    },
+    Part {
+        when: |_| true,
+        text: include_str!("../../../prompts/assistant/output.md"),
+    },
+    Part {
+        when: |_| true,
+        text: include_str!("../../../prompts/interface-blocks.md"),
+    },
+];
+
+/// What the model is told when the user keeps the assistant off the Mac's screen.
+const NO_SCREEN: &str = "The user does not let you see the screen of their Mac or use its \
+    mouse and keyboard. Never offer to, and never try: do the work with commands and files, or \
+    with the other tools. If a task can only be done on the screen, tell them it needs See and \
+    control the screen, in Thingy's Settings.";
+/// What the model is told when the user keeps the assistant from the Mac's commands and files.
+const NO_COMMANDS: &str = "The user does not let you run commands or read and save files on \
+    their Mac. If a task needs that, tell them it needs Run commands and use files, in \
+    Thingy's Settings.";
+/// What the model is told when the app cannot show a secret card.
+const NO_SECRETS: &str = "This app cannot show a card for a password or code, so when a \
+    command asks for one, tell the user to run that step themselves in a terminal.";
+
+/// The system prompt for what `offer` offers. The same offer gives the same text, so the
+/// prompt stays cacheable.
+pub(crate) fn system_prompt(offer: &Offer<'_>) -> String {
+    let parts: Vec<Cow<'_, str>> = PARTS
+        .iter()
+        .filter(|part| (part.when)(offer))
+        .map(|part| keep_offered(part.text, offer))
+        .collect();
+
+    parts.join("\n\n")
+}
+
+/// `text`, without the list items about a tool the turn does not offer: an item whose
+/// first word is a tool's name in backticks, as in the guide.
+fn keep_offered<'a>(text: &'a str, offer: &Offer<'_>) -> Cow<'a, str> {
+    if !text.contains("\n- `") {
+        return text.trim_end().into();
+    }
+
+    let mut kept = String::with_capacity(text.len());
+    let mut skipping = false;
+
+    for line in text.trim_end().lines() {
+        if let Some(item) = line.strip_prefix("- ") {
+            skipping = item
+                .strip_prefix('`')
+                .and_then(|rest| rest.split_once('`'))
+                .is_some_and(|(tool, _)| is_tool_name(tool) && !offer.has(tool));
+        } else if !line.starts_with("  ") {
+            skipping = false;
+        }
+
+        if !skipping {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+
+    kept.trim_end().to_owned().into()
+}
+
+/// Whether `word` reads as a tool's name, such as `web_search`, rather than code.
+fn is_tool_name(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+#[cfg(test)]
+#[path = "../../tests/app_run_prompt.rs"]
+pub(crate) mod tests;

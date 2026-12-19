@@ -2,13 +2,13 @@
 
 mod linked;
 mod plan;
+mod prompt;
 mod steer;
 mod turn;
 
 use crate::apps::permissions;
-use crate::protocol::desktop::Access;
 use crate::store::RunStatus;
-use crate::tools::blocked;
+use crate::tools::{self, blocked};
 use flashmind::{
     core::{Conversation, ConversationEntry},
     tools::{
@@ -20,44 +20,6 @@ use flashmind::{
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::RwLock;
-
-/// The system prompt of every chat turn: the assistant's instructions, then how
-/// to write an interface block. The second file is generated from the desktop's component library (`npm run openui-prompt`
-/// in `apps/desktop`), so do not edit it by hand.
-const ASSISTANT_PROMPT: &str = concat!(
-    include_str!("../../../prompts/assistant.md"),
-    "\n",
-    include_str!("../../../prompts/interface-blocks.md")
-);
-
-/// How to use the screen of the user's Mac, added when they allow it.
-const MAC_SCREEN_PROMPT: &str = include_str!("../../../prompts/mac.md");
-/// How to run commands and use files on the user's Mac, added when they allow it.
-const MAC_COMMANDS_PROMPT: &str = include_str!("../../../prompts/mac-commands.md");
-/// What the model is told when the user keeps the assistant off the screen.
-const NO_SCREEN: &str = "The user does not let you see the screen of their Mac or use its mouse \
-    and keyboard. Never offer to, and never try: do the work with commands and files on the \
-    Mac, or with the other tools. If a task can only be done on the screen, tell them it needs \
-    See and control the screen, in Thingy's Settings.";
-/// What the model is told when the user keeps the assistant from commands and files.
-const NO_COMMANDS: &str = "The user does not let you run commands or read and save files on \
-    their Mac. If a task needs that, tell them it needs Run commands and use files, in \
-    Thingy's Settings.";
-
-/// How to use the user's Mac, for what `access` allows; `None` when it
-/// allows nothing. Each is the same text for the same access, so the
-/// prompt stays cacheable.
-pub(super) fn mac_prompt(access: Access) -> Option<String> {
-    let parts = match (access.commands, access.screen) {
-        (false, false) => return None,
-        (true, true) => [MAC_SCREEN_PROMPT, MAC_COMMANDS_PROMPT],
-        (true, false) => [MAC_COMMANDS_PROMPT, NO_SCREEN],
-        (false, true) => [MAC_SCREEN_PROMPT, NO_COMMANDS],
-    };
-    let parts: Vec<&str> = parts.iter().map(|part| part.trim_end()).collect();
-
-    Some(parts.join("\n\n"))
-}
 
 /// The longest any run may take.
 const MAX_RUN: Duration = Duration::from_secs(15 * 60);
@@ -142,11 +104,12 @@ pub(super) fn register_web_tools(registry: &mut ToolRegistry, key: &str, chrome:
 /// blocks automated reading.
 pub(super) fn web_tools(key: &str, chrome: bool) -> Vec<Arc<dyn Tool>> {
     let cache: SearchCacheRef = Arc::new(RwLock::new(SearchResultCache::new()));
+    // Flashmind's own texts for these two point at Firecrawl tools Thingy does not offer.
     let reaching: [Arc<dyn Tool>; 4] = [
-        Arc::new(WebScrapeTool::new(key.to_owned())),
+        tools::described(Arc::new(WebScrapeTool::new(key.to_owned())), WEB_SCRAPE),
         Arc::new(WebMapTool::new(key.to_owned())),
         Arc::new(WebCrawlTool::new(key.to_owned(), cache.clone())),
-        Arc::new(WebExtractTool::new(key.to_owned())),
+        tools::described(Arc::new(WebExtractTool::new(key.to_owned())), WEB_EXTRACT),
     ];
     reaching
         .into_iter()
@@ -154,6 +117,14 @@ pub(super) fn web_tools(key: &str, chrome: bool) -> Vec<Arc<dyn Tool>> {
         .chain([Arc::new(WebSearchReadTool::new(cache)) as Arc<dyn Tool>])
         .collect()
 }
+
+/// `web_scrape`, as offered here.
+const WEB_SCRAPE: &str = "Scrape a single URL using Firecrawl v2. Supports markdown, html, \
+     rawHtml, links, linksWithText, screenshot, summary, highlights, json, question, branding, \
+     changeTracking, and browser actions.";
+/// `web_extract`, as offered here.
+const WEB_EXTRACT: &str = "Extract structured JSON data from up to 10 pages using a JSON schema \
+     or natural language prompt.";
 
 /// What the user is told when the server gave up on a turn itself.
 fn gave_up(status: RunStatus) -> Option<&'static str> {

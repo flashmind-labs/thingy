@@ -240,6 +240,7 @@ mod mac_access {
     use flashmind::types::{
         CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, StreamEvent,
     };
+    use std::fmt::Write;
     use std::sync::{Arc, Mutex, PoisonError};
     use tokio::time::timeout;
     use uuid::Uuid;
@@ -249,6 +250,7 @@ mod mac_access {
     struct Offered {
         system: String,
         tools: Vec<String>,
+        definitions: Vec<flashmind::types::ToolDefinition>,
     }
 
     /// Answers at once, keeping what the main turn offered.
@@ -268,6 +270,7 @@ mod mac_access {
                 let mut offered = self.0.lock().unwrap_or_else(PoisonError::into_inner);
                 offered.system = request.messages[0].content.to_string();
                 offered.tools = request.tools.iter().map(|tool| tool.name.clone()).collect();
+                offered.definitions = request.tools.clone();
             }
 
             Box::pin(async_stream::stream! {
@@ -296,7 +299,13 @@ mod mac_access {
             thinking: None,
             origin: DeviceKind::Desktop {},
             platform: None,
-            draws: Draws::default(),
+            draws: Draws {
+                charts: true,
+                cards: true,
+                sources: true,
+                secrets: true,
+                choices: true,
+            },
             handed: None,
             resumed: false,
         }
@@ -306,7 +315,15 @@ mod mac_access {
     async fn offered(access: Access) -> Offered {
         let recorder = Recorder::default();
         let seen = recorder.0.clone();
-        let linked = linked(Arc::new(recorder), ServerTools::default()).await;
+        // Keys nothing uses: the recorder never calls a tool, but the web tools are offered.
+        let tools = ServerTools {
+            search: Some(Arc::new(
+                crate::tools::search::SearchTool::new("unused".into()).expect("a search tool"),
+            )),
+            firecrawl_key: Some("unused".to_owned().into()),
+            ..ServerTools::default()
+        };
+        let linked = linked(Arc::new(recorder), tools).await;
         let (user, _mac, _sessions) = with_mac_access(&linked, access).await;
         let CreateRun::Created(run) = linked
             .app
@@ -363,7 +380,6 @@ mod mac_access {
         .await;
 
         assert!(has(&offered, SCREEN), "{:?}", offered.tools);
-        // run_command stays, to say the Mac's commands are off.
         assert!(offered.system.contains("mac_look"));
         assert!(offered.system.contains("does not let you run commands"));
         assert!(!offered.system.contains("run_command"));
@@ -389,5 +405,41 @@ mod mac_access {
         assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
         assert!(has_none(&offered, &["run_command"]), "{:?}", offered.tools);
         assert!(!offered.system.contains("user's Mac"));
+    }
+
+    /// Every capability the test server has, with the Mac on and off: the prompt and every
+    /// tool's description and arguments. `THINGY_PROMPT_OUT` names a file to write them to,
+    /// to read the whole of what the model gets.
+    #[tokio::test]
+    async fn nothing_the_model_reads_names_a_stale_tool() {
+        let mut everything = String::new();
+
+        for access in [
+            Access::ALL,
+            Access {
+                commands: false,
+                screen: false,
+            },
+        ] {
+            let offered = offered(access).await;
+            let _ = write!(everything, "{}\n\n# Tools\n", offered.system);
+
+            for tool in &offered.definitions {
+                let _ = write!(
+                    everything,
+                    "\n## {}\n\n{}\n\n```json\n{}\n```\n",
+                    tool.name, tool.description, tool.parameters
+                );
+            }
+            everything.push_str("\n---\n\n");
+        }
+
+        for stale in crate::app::run::prompt::tests::STALE {
+            assert!(!everything.contains(stale), "{stale} is named");
+        }
+
+        if let Ok(path) = std::env::var("THINGY_PROMPT_OUT") {
+            std::fs::write(path, everything).expect("the prompt is written");
+        }
     }
 }

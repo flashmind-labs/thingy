@@ -83,8 +83,12 @@ impl App {
                  to pick from, search first, then call show_cards with two to five, each with \
                  its real page URL and the part for its kind. Keep the reply short: what you \
                  looked for and which one you would pick, without repeating the cards' details. \
-                 Products still go in show_products. For a single place the user will go to, \
-                 open_maps is still right."
+                 Products still go in show_products.{}",
+                if message.origin == (DeviceKind::Phone {}) {
+                    " For a single place the user will go to, open_maps is still right."
+                } else {
+                    ""
+                }
             );
         }
 
@@ -198,10 +202,7 @@ fn apps_line(apps: &[AppIntegration]) -> Option<String> {
     );
 
     if !available.is_empty() {
-        let _ = write!(
-            line,
-            " Not connected: {available}. The user connects these from Apps in Thingy's menu."
-        );
+        let _ = write!(line, " Not connected: {available}.");
     }
 
     Some(line)

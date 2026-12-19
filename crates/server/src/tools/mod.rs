@@ -9,6 +9,7 @@ mod charts;
 mod chat;
 mod connect;
 mod contacts;
+pub(crate) mod described;
 pub(crate) mod devices;
 pub mod fetch;
 pub(crate) mod file;
@@ -38,6 +39,7 @@ pub(crate) mod stocks;
 pub(crate) mod suggest;
 
 pub(crate) use connect::ConnectAppTool;
+pub(crate) use described::{described, time_tool};
 pub(crate) use devices::{Devices, MacAccess, ServerAccess};
 pub(crate) use file::SendFileTool;
 pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
@@ -57,10 +59,7 @@ use crate::{
     app::{App, Draws},
     protocol::{DeviceAnswer, DeviceKind, Run},
 };
-use flashmind::{
-    tools::time::TimeTool,
-    types::{ToolRegistry, tool::ToolResult},
-};
+use flashmind::types::{ToolRegistry, tool::ToolResult};
 use std::sync::Arc;
 
 /// The tool result for what the phone answered a query.
@@ -87,7 +86,7 @@ pub fn registry(
         store: app.store.clone(),
         owner: user.skill_owner(),
     }));
-    registry.register(Arc::new(TimeTool));
+    registry.register(time_tool());
 
     if let Ok(chat) = run.session_id.parse() {
         registry.register(Arc::new(chat::ChatSearchTool {

@@ -22,6 +22,7 @@ use crate::{
     protocol::{DeviceKind, Run},
     routines::digest,
     store::{CreateRun, Store},
+    tools,
 };
 
 /// Cron jobs kept in the `crons` table, all of them or one user's.
@@ -411,6 +412,16 @@ pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
         .with_timezone_resolver(tz)
 }
 
+/// `cron_create`, saying that its task is a note a later run reads alone.
+const CRON_CREATE: &str = "Create a repeating routine. The schedule is a POSIX 5-field cron \
+     expression (minute hour day_of_month month day_of_week) in the user's time zone. Each run \
+     starts fresh and sees only the task, so write it as a complete note to yourself: what to \
+     do, what to tell the user and when to stay quiet.";
+/// `schedule_once`, likewise.
+const SCHEDULE_ONCE: &str = "Schedule a one-time task, such as a reminder, at a date and time. \
+     A time without an offset is the user's local time; give an offset for a time elsewhere. The \
+     run starts fresh and sees only the task, so write it as a complete note to yourself.";
+
 pub fn register_tools(
     registry: &mut ToolRegistry,
     store: Store,
@@ -422,19 +433,25 @@ pub fn register_tools(
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
     let user_meta = json!({"user_id": user, "session_id": session_id});
 
-    registry.register(Arc::new(CronCreateTool::with_metadata(
-        cron_registry.clone(),
-        user_meta,
-    )));
+    registry.register(tools::described(
+        Arc::new(CronCreateTool::with_metadata(
+            cron_registry.clone(),
+            user_meta,
+        )),
+        CRON_CREATE,
+    ));
     registry.register(Arc::new(CronListTool::new(cron_registry.clone())));
     registry.register(Arc::new(CronEditTool::new(cron_registry.clone())));
     registry.register(Arc::new(CronDeleteTool::new(cron_registry.clone())));
     // schedule_once reads a datetime without an offset in this timezone; the
     // model writes local times like "2026-10-05T11:30:00".
-    registry.register(Arc::new(ScheduleOnceTool::with_metadata(
-        cron_registry,
-        json!({"user_id": user, "session_id": session_id, "timezone": timezone}),
-    )));
+    registry.register(tools::described(
+        Arc::new(ScheduleOnceTool::with_metadata(
+            cron_registry,
+            json!({"user_id": user, "session_id": session_id, "timezone": timezone}),
+        )),
+        SCHEDULE_ONCE,
+    ));
 }
 
 #[cfg(test)]

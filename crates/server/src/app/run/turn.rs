@@ -12,9 +12,9 @@ use super::{
         },
         memory_context,
     },
-    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED,
-    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line,
-    linked, mac_prompt, register_web_tools,
+    IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS,
+    TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line, linked, prompt,
+    register_web_tools,
     steer::{self, Pass},
 };
 use crate::app::{TurnKind, terminals::ChatKey};
@@ -47,7 +47,6 @@ use anyhow::Result;
 use chrono::Utc;
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
-    tools::time::TimeTool,
     types::{
         AgentEvent, AgentInput, ContentPart, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
@@ -155,20 +154,6 @@ impl App {
             .map(|mac| mac.connection.clone());
         let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
         let desktop_linked = screen.is_some();
-        // Always set the server-owned prompt; it stays stable per user (plus languages and
-        // what the Mac allows) for caching.
-        let prompt = match linked_mac.as_ref().and_then(|mac| mac_prompt(mac.access)) {
-            Some(mac) => format!("{ASSISTANT_PROMPT}\n\n{mac}"),
-            None => ASSISTANT_PROMPT.to_owned(),
-        };
-        conversation.set_system(match user.spoken_languages().await {
-            Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
-            Ok(None) => prompt,
-            Err(error) => {
-                log::warn!("unable to read the user's languages: {error}; user={user}");
-                prompt
-            }
-        });
         let (model, thinking) = match &auto {
             Some(auto) => (auto.model.clone(), auto.thinking),
             // The server picks; `message.model` from older apps is ignored.
@@ -542,7 +527,7 @@ impl App {
         let toolkit = (!background && !untrusted).then(|| {
             let mut plain: Vec<Arc<dyn Tool>> = vec![
                 tools::recall_tool(user),
-                Arc::new(TimeTool),
+                tools::time_tool(),
                 Arc::new(tools::SendImageTool),
                 Arc::new(tools::ReadFileTool::new(
                     user.clone(),
@@ -633,6 +618,22 @@ impl App {
         }
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner);
+
+        // The prompt says what the turn's tools offer, so it is set once they are all in. It
+        // stays the same for the same tools, Mac access and languages, for caching.
+        let prompt = prompt::system_prompt(&prompt::Offer {
+            tool: &|name| registry.contains(name),
+            mac: linked_mac.as_ref().map(|mac| mac.access),
+            server: server == tools::ServerAccess::Runs,
+        });
+        conversation.set_system(match user.spoken_languages().await {
+            Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
+            Ok(None) => prompt,
+            Err(error) => {
+                log::warn!("unable to read the user's languages: {error}; user={user}");
+                prompt
+            }
+        });
 
         let kind = if is_cron {
             "routine"
