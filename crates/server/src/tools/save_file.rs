@@ -334,6 +334,11 @@ async fn kept(user: &User, chat: Uuid, file_id: &str, max: u64) -> Result<Loaded
         .await
         .map_err(unread)?
         .ok_or_else(gone)?;
+
+    if part.data.len() as u64 != file.size {
+        return Err(format!("Could not read all of {file_id}."));
+    }
+
     Ok(Loaded {
         name: file.name,
         mime: Some(file.mime),
@@ -390,15 +395,30 @@ pub(super) fn pull(args: &Value) -> Result<Pull<'_>, &'static str> {
     })
 }
 
-/// Where on the server to save a file named `name`: `path` when absolute,
-/// else inside `workspace`; a `path` ending in `/`, or none, names a folder.
-pub(super) fn server_target(workspace: &Path, path: Option<&str>, name: &str) -> PathBuf {
-    let name = clean_name(name);
-
-    match path {
-        None => workspace.join(SERVER_FOLDER).join(name),
-        Some(path) if path.ends_with('/') => workspace.join(path).join(name),
+/// Where on the server to save a file named `name`: inside `workspace`, at
+/// `path` relative to it or absolute within it; a `path` ending in `/`, or
+/// none, names a folder. Anywhere else is refused.
+pub(super) fn server_target(
+    workspace: &Path,
+    path: Option<&str>,
+    name: &str,
+) -> Result<PathBuf, String> {
+    let target = match path {
+        None => workspace.join(SERVER_FOLDER).join(clean_name(name)),
+        Some(path) if path.ends_with('/') => workspace.join(path).join(clean_name(name)),
         Some(path) => workspace.join(path),
+    };
+    let inside = target.starts_with(workspace)
+        && !target
+            .components()
+            .any(|part| part == std::path::Component::ParentDir);
+
+    match inside {
+        true => Ok(target),
+        false => Err(format!(
+            "Give `path` inside {}, such as files/statement.pdf.",
+            workspace.display()
+        )),
     }
 }
 
@@ -454,8 +474,8 @@ impl Tool for ServerSaveFileTool {
          removing a PDF's password with qpdf. Give exactly one source: `mac_path`, a file on \
          the user's Mac such as ~/Downloads/a.pdf (up to 15 MiB); `file_id`, the id a tool \
          result in this chat gave for a file it kept, such as an email attachment; `url`, an \
-         http or https file; or `data_base64`, the bytes as base64. `path` is where on the \
-         server: absolute, or relative to /data/workspace; ending in / names a folder. \
+         http or https file; or `data_base64`, the bytes as base64. `path` is where in \
+         /data/workspace, the only place it saves: relative to it, ending in / for a folder. \
          Default /data/workspace/files/ with the file's own name. An existing file is kept \
          unless `overwrite`. Returns the server path: send a file back to the Mac with \
          mac_save_file and `server_path`, or to the user with attach_file and `path`."
@@ -469,7 +489,7 @@ impl Tool for ServerSaveFileTool {
                 "file_id": { "type": "string", "description": "Id of a file a tool result in this chat kept" },
                 "url": { "type": "string", "description": "http or https URL of the file" },
                 "data_base64": { "type": "string", "description": "The file's bytes as base64, or a data: URL" },
-                "path": { "type": "string", "description": "Where to save it on the server; relative is inside /data/workspace. Default /data/workspace/files/<its name>" },
+                "path": { "type": "string", "description": "Where to save it inside /data/workspace, such as hsbc/ or hsbc/a.pdf. Default files/<its name>" },
                 "overwrite": { "type": "boolean", "description": "Replace a file already there. Default false." }
             },
             "additionalProperties": false
@@ -506,7 +526,10 @@ impl Tool for ServerSaveFileTool {
             Ok(loaded) => loaded,
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
-        let target = server_target(&self.workspace, text(&ctx.args, "path"), &loaded.name);
+        let target = match server_target(&self.workspace, text(&ctx.args, "path"), &loaded.name) {
+            Ok(target) => target,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
 
         if let Err(reason) = write_new(&target, &loaded.data, overwrite).await {
             return Ok(ToolResult::failure(id, reason));

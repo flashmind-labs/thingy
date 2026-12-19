@@ -153,25 +153,29 @@ fn a_pull_takes_exactly_one_source() {
 }
 
 #[test]
-fn a_server_path_is_in_the_workspace_unless_absolute() {
+fn a_server_path_stays_in_the_workspace() {
     let root = Path::new("/data/workspace");
+    let target = |path| server_target(root, path, "statement.pdf");
 
+    assert_eq!(target(None), Ok(root.join("files/statement.pdf")));
+    assert_eq!(target(Some("hsbc/")), Ok(root.join("hsbc/statement.pdf")));
     assert_eq!(
-        server_target(root, None, "statement.pdf"),
-        root.join("files/statement.pdf")
+        target(Some("hsbc/open.pdf")),
+        Ok(root.join("hsbc/open.pdf"))
     );
     assert_eq!(
-        server_target(root, Some("hsbc/"), "statement.pdf"),
-        root.join("hsbc/statement.pdf")
+        target(Some("/data/workspace/a.pdf")),
+        Ok(root.join("a.pdf"))
     );
-    assert_eq!(
-        server_target(root, Some("hsbc/open.pdf"), "statement.pdf"),
-        root.join("hsbc/open.pdf")
-    );
-    assert_eq!(
-        server_target(root, Some("/tmp/x.pdf"), "statement.pdf"),
-        Path::new("/tmp/x.pdf")
-    );
+
+    for outside in [
+        "/etc/x",
+        "../../etc/x",
+        "hsbc/../../x",
+        "/data/workspace/../x",
+    ] {
+        assert!(target(Some(outside)).is_err(), "{outside}");
+    }
 }
 
 #[tokio::test]
