@@ -596,3 +596,37 @@ async fn holding_goes_through_before_the_reply() {
     assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(done));
     assert!(HOLDING_EVERY < std::time::Duration::from_secs(60));
 }
+
+#[tokio::test]
+async fn pushed_access_goes_through_and_a_missing_group_reads_as_allowed() {
+    let (mut a, mut b) = tokio::io::duplex(1024);
+    let pushed = Push::Access(Access {
+        commands: true,
+        screen: false,
+    });
+
+    write_frame(&mut a, &pushed).await.unwrap();
+    assert_eq!(read_frame::<Push>(&mut b).await.unwrap(), Some(pushed));
+
+    #[derive(Serialize)]
+    struct OnlyCommands {
+        commands: bool,
+    }
+    let only_commands = rmp_serde::to_vec_named(&OnlyCommands { commands: false }).unwrap();
+    let read: Access = rmp_serde::from_slice(&only_commands).unwrap();
+    assert_eq!(
+        read,
+        Access {
+            commands: false,
+            screen: true,
+        }
+    );
+    assert_eq!(Access::default(), Access::ALL);
+    assert!(
+        !Access {
+            commands: false,
+            screen: false
+        }
+        .any()
+    );
+}

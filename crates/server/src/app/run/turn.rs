@@ -12,9 +12,9 @@ use super::{
         },
         memory_context,
     },
-    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAC_PROMPT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT,
-    RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped,
-    languages_line, linked, register_web_tools,
+    ASSISTANT_PROMPT, IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED,
+    SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line,
+    linked, mac_prompt, register_web_tools,
     steer::{self, Pass},
 };
 use crate::app::TurnKind;
@@ -135,14 +135,29 @@ impl App {
             return self.stopped_early(user, run, message, live).await;
         };
 
-        // The user's Mac, when one is linked now. A routine's or an event's turn has nobody
-        // to allow it or to press Stop, so it never gets it.
-        let desktop = (!background).then(|| self.desktop_of(user.id())).flatten();
-        let desktop_linked = desktop.is_some();
+        // The user's Mac, when one is linked now and they let the assistant use it. A
+        // routine's or an event's turn has nobody to allow it or to press Stop, so it never
+        // gets it.
+        let linked_mac = (!background)
+            .then(|| self.mac_of(user.id()))
+            .flatten()
+            .filter(|mac| mac.access.any());
+        // Each group's tools come only with the user's leave: the screen's, and the
+        // commands' and files'.
+        let screen = linked_mac
+            .as_ref()
+            .filter(|mac| mac.access.screen)
+            .map(|mac| mac.connection.clone());
+        let commands = linked_mac
+            .as_ref()
+            .filter(|mac| mac.access.commands)
+            .map(|mac| mac.connection.clone());
+        let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
+        let desktop_linked = screen.is_some();
         // Always set the server-owned prompt; it stays stable per user (plus languages and
-        // a linked Mac) for caching.
-        let prompt = match desktop {
-            Some(_) => format!("{ASSISTANT_PROMPT}\n\n{MAC_PROMPT}"),
+        // what the Mac allows) for caching.
+        let prompt = match linked_mac.as_ref().and_then(|mac| mac_prompt(mac.access)) {
+            Some(mac) => format!("{ASSISTANT_PROMPT}\n\n{mac}"),
             None => ASSISTANT_PROMPT.to_owned(),
         };
         conversation.set_system(match user.spoken_languages().await {
@@ -258,7 +273,7 @@ impl App {
         });
         registry.register(Arc::new(tools::SendImageTool));
         // A turn on untrusted text does not read the Mac's files.
-        let mac_files = desktop.clone().filter(|_| !untrusted);
+        let mac_files = commands.clone().filter(|_| !untrusted);
         registry.register(Arc::new(tools::AttachFileTool {
             user: user.clone(),
             session_id: chat,
@@ -376,11 +391,14 @@ impl App {
 
         // Saving a file on the Mac asks every time, outside the rules. It is
         // there without a Mac too, so the model says why it cannot save.
-        let save_mac = match desktop.clone() {
+        let save_mac = match (&desktop, commands.clone()) {
             _ if untrusted => tools::MacAccess::Untrusted,
-            None => tools::MacAccess::NotConnected,
-            Some(_) if permissions::mac_free(&rules).is_none() => tools::MacAccess::ReadOnly,
-            Some(connection) => tools::MacAccess::Connected(connection),
+            (None, _) => tools::MacAccess::NotConnected,
+            (Some(_), None) => tools::MacAccess::FilesOff,
+            (Some(_), Some(_)) if permissions::mac_free(&rules).is_none() => {
+                tools::MacAccess::ReadOnly
+            }
+            (Some(_), Some(connection)) => tools::MacAccess::Connected(connection),
         };
         registry.register(Arc::new(tools::SaveFileTool {
             user: user.clone(),
@@ -392,19 +410,20 @@ impl App {
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
         // A page the user links is read from their Chrome before the first model call.
-        let chrome = desktop.clone().filter(|_| !resuming);
+        let chrome = screen.clone().filter(|_| !resuming);
         let chat_files = kept::ChatFiles {
             user: user.clone(),
             chat,
         };
-        let mac = match desktop {
+        // `None` when the user keeps the Mac to reading.
+        let free = permissions::mac_free(&rules);
+        let act = free.is_some();
+        let mac = match screen {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);
                 let sees_images = self.provider.capabilities(&model).await.images;
-                let free = permissions::mac_free(&rules);
-                let act = free.is_some();
                 let mac = Arc::new(Mac {
-                    session: MacSession::new(connection.clone(), goal),
+                    session: MacSession::new(connection, goal),
                     files: Some(chat_files.clone()),
                     approved: allowed_once.clone(),
                     describer: self.describer(user, &model, sees_images),
@@ -414,29 +433,32 @@ impl App {
                     risks_allowed: Default::default(),
                 });
                 tools::mac::register(&mut registry, &mac, act);
-                registry.register(Arc::new(tools::BrewSearchTool {
-                    desktop: connection.clone(),
-                }));
-                // Installing asks every time, outside the rules; a Mac kept
-                // to reading never installs.
-                if act {
-                    registry.register(Arc::new(tools::BrewInstallTool {
-                        desktop: connection.clone(),
-                        approved: allowed_once.clone(),
-                    }));
-                }
-                // Commands run without asking (`shell::ASKS_BEFORE_RUNNING`), so
-                // a Mac kept to reading and a turn on untrusted text never get them.
-                if act && !untrusted {
-                    registry.register(Arc::new(tools::RunCommandTool {
-                        desktop: connection,
-                        approved: allowed_once.clone(),
-                    }));
-                }
                 Some(mac)
             }
             None => None,
         };
+
+        if let Some(connection) = commands {
+            registry.register(Arc::new(tools::BrewSearchTool {
+                desktop: connection.clone(),
+            }));
+            // Installing asks every time, outside the rules; a Mac kept
+            // to reading never installs.
+            if act {
+                registry.register(Arc::new(tools::BrewInstallTool {
+                    desktop: connection.clone(),
+                    approved: allowed_once.clone(),
+                }));
+            }
+            // Commands run without asking (`shell::ASKS_BEFORE_RUNNING`), so
+            // a Mac kept to reading and a turn on untrusted text never get them.
+            if act && !untrusted {
+                registry.register(Arc::new(tools::RunCommandTool {
+                    desktop: connection,
+                    approved: allowed_once.clone(),
+                }));
+            }
+        }
 
         let said = mcp.said;
         let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp.tools).collect();

@@ -84,9 +84,10 @@ impl App {
             .await?;
         log::info!("live talk started; user={user} engine={engine:?}");
 
-        let mac = self.desktop_of(user.id()).map(|connection| {
+        let mac = self.screen_of(user.id()).map(|connection| {
             // The user is right there, talking to it: using the Mac asks no one.
-            let session = MacSession::new(connection, GOAL.to_owned());
+            let session = MacSession::new(connection, GOAL.to_owned())
+                .with_commands(self.runs_commands_of(user.id()));
             session.allow();
             session
         });

@@ -6,6 +6,7 @@ mod steer;
 mod turn;
 
 use crate::apps::permissions;
+use crate::protocol::desktop::Access;
 use crate::store::RunStatus;
 use crate::tools::blocked;
 use flashmind::{
@@ -29,8 +30,34 @@ const ASSISTANT_PROMPT: &str = concat!(
     include_str!("../../../prompts/interface-blocks.md")
 );
 
-/// How to use the user's Mac, added when one is linked.
-const MAC_PROMPT: &str = include_str!("../../../prompts/mac.md");
+/// How to use the screen of the user's Mac, added when they allow it.
+const MAC_SCREEN_PROMPT: &str = include_str!("../../../prompts/mac.md");
+/// How to run commands and use files on the user's Mac, added when they allow it.
+const MAC_COMMANDS_PROMPT: &str = include_str!("../../../prompts/mac-commands.md");
+/// What the model is told when the user keeps the assistant off the screen.
+const NO_SCREEN: &str = "The user does not let you see the screen of their Mac or use its mouse \
+    and keyboard. Never offer to, and never try: do the work with commands and files on the \
+    Mac, or with the other tools. If a task can only be done on the screen, tell them it needs \
+    See and control the screen, in Thingy's Settings.";
+/// What the model is told when the user keeps the assistant from commands and files.
+const NO_COMMANDS: &str = "The user does not let you run commands or read and save files on \
+    their Mac. If a task needs that, tell them it needs Run commands and use files, in \
+    Thingy's Settings.";
+
+/// How to use the user's Mac, for what `access` allows; `None` when it
+/// allows nothing. Each is the same text for the same access, so the
+/// prompt stays cacheable.
+pub(super) fn mac_prompt(access: Access) -> Option<String> {
+    let parts = match (access.commands, access.screen) {
+        (false, false) => return None,
+        (true, true) => [MAC_SCREEN_PROMPT, MAC_COMMANDS_PROMPT],
+        (true, false) => [MAC_COMMANDS_PROMPT, NO_SCREEN],
+        (false, true) => [MAC_SCREEN_PROMPT, NO_COMMANDS],
+    };
+    let parts: Vec<&str> = parts.iter().map(|part| part.trim_end()).collect();
+
+    Some(parts.join("\n\n"))
+}
 
 /// The longest any run may take.
 const MAX_RUN: Duration = Duration::from_secs(15 * 60);

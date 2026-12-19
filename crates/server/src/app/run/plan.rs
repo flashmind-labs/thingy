@@ -96,7 +96,7 @@ impl App {
             && message.origin == (DeviceKind::Desktop {})
             && message.images.is_empty()
             && message.files.is_empty();
-        takes.then(|| self.desktop_of(user.id())).flatten()
+        takes.then(|| self.screen_of(user.id())).flatten()
     }
 
     async fn plan_turn(
@@ -139,7 +139,8 @@ impl App {
         let describer = self.describer(user, &model, sees_images);
         // Using the Mac asks no one: the user is right there, talking to it.
         let session = MacSession::new(connection, desktop::goal(&message.message, &conversation))
-            .with_screens(self.screens_of(user.id()));
+            .with_screens(self.screens_of(user.id()))
+            .with_commands(self.runs_commands_of(user.id()));
         session.allow();
         let ask = Ask {
             message: &message.message,

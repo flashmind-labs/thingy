@@ -714,11 +714,51 @@ pub struct ActTiming {
 /// and the assistant may use the Mac, the app opens one stream and pushes
 /// the screen each time it changes, at most a few times a second; it
 /// finishes the stream when live mode ends. A server released before it
-/// never accepts the stream.
+/// never accepts the stream. `Access` goes out alone on a stream of its own,
+/// once the link is up and again each time the user changes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a push is read and handled one frame at a time"
+)]
 pub enum Push {
     Screen(ScreenUpdate),
+    /// What the user lets the assistant do on this Mac. An app released
+    /// before it never sends it, and its server allows everything; a server
+    /// released before it drops the stream.
+    Access(Access),
+}
+
+/// What the user lets the assistant do on their Mac, by group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Access {
+    /// Run commands, read and save files, and use Homebrew. Needs no
+    /// permission and shows nothing on screen.
+    pub commands: bool,
+    /// See the screen and use the mouse and keyboard, Chrome's pages
+    /// included. Needs Accessibility and Screen Recording.
+    pub screen: bool,
+}
+
+impl Access {
+    /// Everything, as before the groups were apart.
+    pub const ALL: Self = Self {
+        commands: true,
+        screen: true,
+    };
+
+    /// Whether the assistant may use the Mac at all.
+    pub fn any(self) -> bool {
+        self.commands || self.screen
+    }
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 /// The screen as it is now: the element list of the app in front, with

@@ -87,16 +87,26 @@ pub(crate) struct Attachment {
     pub(crate) data: Vec<u8>,
 }
 
+/// What the model reads of the tool, without the user's Mac files.
+const DESCRIPTION: &str = "Send the user any file or picture you can get, in this chat. Never say you cannot send one, and never describe a picture the user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can open full size; any other file, such as a PDF, zip, CSV or APK, shows as a file they can open or save. Give exactly one source: `file_id`, the id a tool result gives for a picture or file it returned, such as a screenshot; `path`, the absolute path of a file on this server, such as one a command wrote; `url`, an http or https file to download; or `data_base64`, the file's bytes as base64 (with `name`, and `mime` when known). Up to 100 MiB. `name` sets the name the user sees. For pictures on the web the user only needs to look at, send_image is lighter. To put a file on the server for server_run_command use server_save_file.";
+
+/// The same, with files on the user's Mac.
+const DESCRIPTION_WITH_MAC: &str = "Send the user any file or picture you can get, in this chat. Never say you cannot send one, and never describe a picture the user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can open full size; any other file, such as a PDF, zip, CSV or APK, shows as a file they can open or save. Give exactly one source: `file_id`, the id a tool result gives for a picture or file it returned, such as a screenshot; `path`, the absolute path of a file on this server, such as one a command wrote; `url`, an http or https file to download; `data_base64`, the file's bytes as base64 (with `name`, and `mime` when known); or `mac_path`, a file on the user's Mac, such as ~/Desktop/report.pdf, read by Thingy on the Mac (up to 15 MiB). Up to 100 MiB. `name` sets the name the user sees. For pictures on the web the user only needs to look at, send_image is lighter. To save a file on the Mac use mac_save_file; to put one on the server for server_run_command use server_save_file.";
+
 #[async_trait]
 impl Tool for AttachFileTool {
     fn name(&self) -> &str {
         NAME
     }
     fn description(&self) -> &str {
-        "Send the user any file or picture you can get, in this chat. Never say you cannot send one, and never describe a picture the user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can open full size; any other file, such as a PDF, zip, CSV or APK, shows as a file they can open or save. Give exactly one source: `file_id`, the id a tool result gives for a picture or file it returned, such as a screenshot; `path`, the absolute path of a file on this server, such as one a command wrote; `url`, an http or https file to download; `data_base64`, the file's bytes as base64 (with `name`, and `mime` when known); or `mac_path`, a file on the user's Mac, such as ~/Desktop/report.pdf, read by Thingy on the Mac (up to 15 MiB). Up to 100 MiB. `name` sets the name the user sees. For pictures on the web the user only needs to look at, send_image is lighter. To save a file on the Mac use mac_save_file; to put one on the server for server_run_command use server_save_file."
+        if self.desktop.is_some() {
+            DESCRIPTION_WITH_MAC
+        } else {
+            DESCRIPTION
+        }
     }
     fn parameters(&self) -> Value {
-        json!({
+        let mut parameters = json!({
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": "Absolute path of the file on this server" },
@@ -109,7 +119,16 @@ impl Tool for AttachFileTool {
                 "caption": { "type": "string", "maxLength": MAX_CAPTION }
             },
             "additionalProperties": false
-        })
+        });
+
+        // Without the user's Mac files, the model is not offered them.
+        if self.desktop.is_none()
+            && let Some(properties) = parameters["properties"].as_object_mut()
+        {
+            properties.remove("mac_path");
+        }
+
+        parameters
     }
     fn timeout_secs(&self) -> Option<u64> {
         Some(300)

@@ -8,7 +8,7 @@ use super::App;
 use crate::{
     AsyncMutex,
     agent::planner::screen::Screens,
-    protocol::desktop::{Push, Reply, Request, Work, read_frame, write_frame},
+    protocol::desktop::{Access, Push, Reply, Request, Work, read_frame, write_frame},
     store::SignIn,
 };
 use anyhow::Result;
@@ -28,6 +28,7 @@ use std::{
 };
 use tokio::{
     sync::watch,
+    task::JoinSet,
     time::{error::Elapsed, timeout},
 };
 
@@ -57,18 +58,31 @@ struct Link {
     order: u64,
     /// What the Mac pushes of its screen in live mode.
     screens: Arc<Screens>,
+    /// What the user lets the assistant do on it, as it last pushed.
+    access: Arc<Mutex<Access>>,
+}
+
+/// A user's linked Mac, and what they let the assistant do on it.
+pub(crate) struct LinkedMac {
+    pub(crate) connection: Connection,
+    pub(crate) access: Access,
 }
 
 impl Desktops {
     /// Adds `connection` for `user`, replacing and closing an older one
-    /// from the same key. Returns where its pushed screens go.
-    pub(crate) fn add(&self, user: &str, connection: Connection) -> Arc<Screens> {
-        let screens = Arc::new(Screens::default());
+    /// from the same key. Returns where its pushes go. Until the Mac pushes
+    /// its access, it allows everything, as apps released before it do.
+    pub(crate) fn add(&self, user: &str, connection: Connection) -> Pushed {
+        let pushed = Pushed {
+            screens: Arc::new(Screens::default()),
+            access: Arc::new(Mutex::new(Access::ALL)),
+        };
         let link = Link {
             user: user.to_owned(),
             order: self.linked.fetch_add(1, Ordering::Relaxed),
             connection: connection.clone(),
-            screens: screens.clone(),
+            screens: pushed.screens.clone(),
+            access: pushed.access.clone(),
         };
         let old = self.lock().insert(connection.remote_id(), link);
 
@@ -79,7 +93,7 @@ impl Desktops {
                 .close(VarInt::from_u32(REPLACED.0), REPLACED.1);
         }
 
-        screens
+        pushed
     }
 
     /// Removes `connection`, unless a newer one from its key replaced it.
@@ -95,9 +109,12 @@ impl Desktops {
         }
     }
 
-    /// The connection of `user`'s Mac that linked last and is still open.
-    pub(crate) fn of_user(&self, user: &str) -> Option<Connection> {
-        self.newest(user, |link| link.connection.clone())
+    /// `user`'s Mac that linked last and is still open.
+    pub(crate) fn of_user(&self, user: &str) -> Option<LinkedMac> {
+        self.newest(user, |link| LinkedMac {
+            connection: link.connection.clone(),
+            access: *link.access.lock().unwrap_or_else(PoisonError::into_inner),
+        })
     }
 
     /// What that Mac pushes of its screen.
@@ -131,10 +148,10 @@ impl App {
         };
 
         log::info!("desktop linked; user={user} key={endpoint}");
-        let screens = self.desktops.add(&user, connection.clone());
+        let pushed = self.desktops.add(&user, connection.clone());
         let closed = tokio::select! {
             closed = connection.closed() => closed,
-            () = take_pushes(&connection, &screens) => connection.closed().await,
+            () = take_pushes(&connection, pushed) => connection.closed().await,
         };
         self.desktops.remove(&connection);
         log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
@@ -155,9 +172,22 @@ impl App {
         Ok(Some(account.id))
     }
 
-    /// The connection of `user`'s Mac, when one is linked now.
-    pub(crate) fn desktop_of(&self, user: &str) -> Option<Connection> {
+    /// `user`'s Mac and what they let the assistant do on it, when one is
+    /// linked now.
+    pub(crate) fn mac_of(&self, user: &str) -> Option<LinkedMac> {
         self.desktops.of_user(user)
+    }
+
+    /// Whether `user` lets the assistant run commands on their Mac.
+    pub(crate) fn runs_commands_of(&self, user: &str) -> bool {
+        self.mac_of(user).is_some_and(|mac| mac.access.commands)
+    }
+
+    /// `user`'s Mac when they let the assistant see and use its screen.
+    pub(crate) fn screen_of(&self, user: &str) -> Option<Connection> {
+        self.mac_of(user)
+            .filter(|mac| mac.access.screen)
+            .map(|mac| mac.connection)
     }
 
     /// What `user`'s Mac pushes of its screen, when one is linked now.
@@ -166,28 +196,62 @@ impl App {
     }
 }
 
-/// Takes each stream the Mac opens to push its screen, one after another,
-/// until the connection closes. The newest update is kept; a stream that
-/// ends leaves none, as live mode ended.
-async fn take_pushes(connection: &Connection, screens: &Screens) {
-    while let Ok(mut recv) = connection.accept_uni().await {
-        let mut updates = 0u64;
+/// Where a link's pushes go.
+pub(crate) struct Pushed {
+    screens: Arc<Screens>,
+    access: Arc<Mutex<Access>>,
+}
 
-        loop {
-            match read_frame::<Push>(&mut recv).await {
-                Ok(Some(Push::Screen(update))) => {
-                    updates += 1;
-                    screens.push(update);
-                }
-                Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
-                Ok(None) => break,
-                Err(e) => {
-                    log::debug!("the Mac's screen stream broke: {e}");
-                    break;
+/// Takes each stream the Mac opens to push to, until the connection closes.
+/// Streams are read side by side, so a short one, such as the access, is
+/// not held up behind the screen's, which stays open while live mode is on.
+async fn take_pushes(connection: &Connection, pushed: Pushed) {
+    let mut streams = JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accepted = connection.accept_uni() => {
+                let Ok(recv) = accepted else { break };
+                streams.spawn(take_stream(recv, pushed.screens.clone(), pushed.access.clone()));
+            }
+            Some(done) = streams.join_next() => {
+                if let Err(e) = done {
+                    log::warn!("reading a push from the Mac panicked: {e}");
                 }
             }
         }
+    }
+}
 
+/// Reads one pushed stream. Of the screen the newest update is kept; a
+/// screen stream that ends leaves none, as live mode ended.
+async fn take_stream(mut recv: RecvStream, screens: Arc<Screens>, access: Arc<Mutex<Access>>) {
+    let mut updates = 0u64;
+
+    loop {
+        match read_frame::<Push>(&mut recv).await {
+            Ok(Some(Push::Screen(update))) => {
+                updates += 1;
+                screens.push(update);
+            }
+            Ok(Some(Push::Access(now))) => {
+                log::info!(
+                    "the Mac allows commands: {}, screen: {}",
+                    now.commands,
+                    now.screen
+                );
+                *access.lock().unwrap_or_else(PoisonError::into_inner) = now;
+            }
+            Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
+            Ok(None) => break,
+            Err(e) => {
+                log::debug!("a push stream from the Mac broke: {e}");
+                break;
+            }
+        }
+    }
+
+    if updates > 0 {
         log::info!("the Mac stopped pushing its screen after {updates} updates");
         screens.clear();
     }
@@ -219,6 +283,8 @@ pub(crate) struct MacSession {
     /// How the planner wants the task done on the Mac; `None` leaves it to
     /// the user's setting there.
     work: std::sync::Mutex<Option<Work>>,
+    /// Whether the user lets the assistant run commands on the Mac.
+    commands: bool,
 }
 
 enum State {
@@ -239,7 +305,19 @@ impl MacSession {
             holdings: watch::Sender::new(0),
             reply_wait: REPLY_WAIT,
             work: std::sync::Mutex::new(None),
+            commands: true,
         }
+    }
+
+    /// The session, running commands only when `commands`.
+    pub(crate) fn with_commands(mut self, commands: bool) -> Self {
+        self.commands = commands;
+        self
+    }
+
+    /// Whether the user lets the assistant run commands on the Mac.
+    pub(crate) fn runs_commands(&self) -> bool {
+        self.commands
     }
 
     /// The planner chose how the task works on the Mac: in front or in the

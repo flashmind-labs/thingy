@@ -226,3 +226,168 @@ fn a_serial_call_runs_alone_between_batches() {
 
     assert_eq!(batches, [vec!["a", "b"], vec!["mid"], vec!["c"]]);
 }
+
+mod mac_access {
+    use crate::{
+        app::{
+            Draws, Message, ServerTools,
+            testing::{WAIT, linked, with_mac_access},
+        },
+        protocol::{DeviceKind, desktop::Access},
+        store::CreateRun,
+    };
+    use async_trait::async_trait;
+    use flashmind::types::{
+        CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, StreamEvent,
+    };
+    use std::sync::{Arc, Mutex, PoisonError};
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    /// What the main turn offered: its system prompt and its tools' names.
+    #[derive(Default)]
+    struct Offered {
+        system: String,
+        tools: Vec<String>,
+    }
+
+    /// Answers at once, keeping what the main turn offered.
+    #[derive(Default)]
+    struct Recorder(Arc<Mutex<Offered>>);
+
+    #[async_trait]
+    impl LlmProvider for Recorder {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            if request.tools.iter().any(|tool| tool.name == "memory") {
+                let mut offered = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                offered.system = request.messages[0].content.to_string();
+                offered.tools = request.tools.iter().map(|tool| tool.name.clone()).collect();
+            }
+
+            Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta("Done.".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    fn typed(session_id: Uuid) -> Message {
+        Message {
+            session_id,
+            request_id: Uuid::new_v4(),
+            message: "tidy my downloads".into(),
+            cron_id: None,
+            scheduled: None,
+            always_sent: false,
+            woken: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            voice: None,
+            spoken: false,
+            screen: None,
+            answer: None,
+            model: None,
+            thinking: None,
+            origin: DeviceKind::Desktop {},
+            platform: None,
+            draws: Draws::default(),
+            handed: None,
+            resumed: false,
+        }
+    }
+
+    /// The tools and prompt a typed turn gets from a Mac that allows `access`.
+    async fn offered(access: Access) -> Offered {
+        let recorder = Recorder::default();
+        let seen = recorder.0.clone();
+        let linked = linked(Arc::new(recorder), ServerTools::default()).await;
+        let (user, _mac, _sessions) = with_mac_access(&linked, access).await;
+        let CreateRun::Created(run) = linked
+            .app
+            .submit(&user, typed(Uuid::new_v4()))
+            .await
+            .expect("submitted")
+        else {
+            panic!("the run was not created");
+        };
+        let live = linked.app.live(&run.id).await.expect("the run is live");
+        timeout(WAIT, live.done.cancelled())
+            .await
+            .expect("the run finishes");
+
+        std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    const SCREEN: &[&str] = &["mac_look", "mac_screenshot", "mac_click", "chrome_read"];
+    const COMMANDS: &[&str] = &["mac_run_command", "mac_brew_search", "mac_brew_install"];
+
+    fn has(offered: &Offered, names: &[&str]) -> bool {
+        names
+            .iter()
+            .all(|name| offered.tools.iter().any(|tool| tool == name))
+    }
+
+    fn has_none(offered: &Offered, names: &[&str]) -> bool {
+        !names
+            .iter()
+            .any(|name| offered.tools.iter().any(|tool| tool == name))
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_allows_only_commands_gets_no_screen_tools() {
+        let offered = offered(Access {
+            commands: true,
+            screen: false,
+        })
+        .await;
+
+        assert!(has(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
+        assert!(offered.system.contains("mac_run_command"));
+        assert!(offered.system.contains("does not let you see the screen"));
+        assert!(!offered.system.contains("mac_look"));
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_allows_only_the_screen_runs_no_commands() {
+        let offered = offered(Access {
+            commands: false,
+            screen: true,
+        })
+        .await;
+
+        assert!(has(&offered, SCREEN), "{:?}", offered.tools);
+        assert!(has_none(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(offered.system.contains("mac_look"));
+        assert!(offered.system.contains("does not let you run commands"));
+        assert!(!offered.system.contains("mac_run_command"));
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_allows_both_gets_every_tool() {
+        let offered = offered(Access::ALL).await;
+
+        assert!(has(&offered, SCREEN), "{:?}", offered.tools);
+        assert!(has(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(!offered.system.contains("does not let you"));
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_allows_nothing_gets_no_mac_tools_or_prompt() {
+        let offered = offered(Access {
+            commands: false,
+            screen: false,
+        })
+        .await;
+
+        assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
+        assert!(has_none(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(!offered.system.contains("user's Mac"));
+    }
+}

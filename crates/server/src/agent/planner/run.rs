@@ -84,6 +84,10 @@ fn screenshot_side(detail: bool) -> u32 {
     }
 }
 
+/// A command's result when the user does not let the assistant run them.
+const NO_COMMANDS: &str = "the command did not run: the user does not let Thingy run commands \
+     on their Mac. Tell them it needs Run commands and use files, in Thingy's Settings";
+
 /// What runs the planner's requests on the Mac.
 #[async_trait]
 pub(crate) trait Hands: Send + Sync {
@@ -99,6 +103,11 @@ pub(crate) trait Hands: Send + Sync {
     fn screens(&self) -> Option<&Screens> {
         None
     }
+
+    /// Whether the user lets the assistant run commands on the Mac.
+    fn runs_commands(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -113,6 +122,10 @@ impl Hands for MacSession {
 
     fn screens(&self) -> Option<&Screens> {
         MacSession::screens(self)
+    }
+
+    fn runs_commands(&self) -> bool {
+        MacSession::runs_commands(self)
     }
 }
 
@@ -2109,6 +2122,10 @@ impl<'a> State<'a> {
     /// Runs a shell command on the Mac, without asking (`tools::shell`), and
     /// gives the model how it ended.
     async fn run_command(&mut self, command: String) -> Ran {
+        if !self.hands.runs_commands() {
+            return Ran::Failed(NO_COMMANDS.to_owned());
+        }
+
         let request = Request::RunCommand {
             command,
             cwd: None,

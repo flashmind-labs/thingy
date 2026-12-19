@@ -48,6 +48,8 @@ pub(crate) enum MacAccess {
     Connected(Connection),
     /// Thingy on the Mac is not connected.
     NotConnected,
+    /// The user does not let Thingy run commands or use files on the Mac.
+    FilesOff,
     /// The user keeps Thingy to reading on the Mac.
     ReadOnly,
     /// The turn started from incoming text, such as an email.
@@ -209,6 +211,14 @@ impl Tool for SaveFileTool {
                     id,
                     "Thingy on the user's Mac is not connected, so nothing can be saved there \
                      now. Tell the user to open Thingy on their Mac and ask again.",
+                ));
+            }
+            MacAccess::FilesOff => {
+                return Ok(ToolResult::failure(
+                    id,
+                    "The user does not let Thingy use files on their Mac, so nothing can be \
+                     saved there. Tell them in one line that it needs Run commands and use \
+                     files, in Thingy's Settings.",
                 ));
             }
             MacAccess::ReadOnly => {

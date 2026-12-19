@@ -643,7 +643,9 @@ async fn the_registry_keeps_the_newest_link_of_each_key() {
     let desktops = Desktops::default();
     desktops.add("alice", first.clone());
     assert_eq!(
-        desktops.of_user("alice").map(|link| link.stable_id()),
+        desktops
+            .of_user("alice")
+            .map(|link| link.connection.stable_id()),
         Some(first.stable_id())
     );
     assert!(desktops.of_user("bob").is_none());
@@ -660,7 +662,9 @@ async fn the_registry_keeps_the_newest_link_of_each_key() {
     ));
     desktops.remove(&first);
     assert_eq!(
-        desktops.of_user("alice").map(|link| link.stable_id()),
+        desktops
+            .of_user("alice")
+            .map(|link| link.connection.stable_id()),
         Some(second.stable_id())
     );
 
@@ -725,7 +729,7 @@ async fn a_linked_mac_is_usable_until_it_disconnects() {
     let (_mac, connection) = dial(linked.router.endpoint().addr(), key).await;
 
     within("the Mac to link", async {
-        while linked.app.desktop_of(user.id()).is_none() {
+        while linked.app.mac_of(user.id()).is_none() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -733,7 +737,7 @@ async fn a_linked_mac_is_usable_until_it_disconnects() {
 
     connection.close(VarInt::from_u32(0), b"quit");
     within("the Mac to unlink", async {
-        while linked.app.desktop_of(user.id()).is_some() {
+        while linked.app.mac_of(user.id()).is_some() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })

@@ -5,7 +5,9 @@ use crate::{
     agent::models::ModelChoices,
     api::peer,
     app::{App, ServerTools},
-    protocol::desktop::{DESKTOP_ALPN, Reply, Request, Tree, read_frame, write_frame},
+    protocol::desktop::{
+        Access, DESKTOP_ALPN, Push, Reply, Request, Tree, read_frame, write_frame,
+    },
     store::TestDb,
 };
 use flashmind::types::{AgentLlmConfig, LlmProvider};
@@ -43,15 +45,39 @@ pub(crate) async fn linked(model: Arc<dyn LlmProvider>, tools: ServerTools) -> L
     }
 }
 
-/// Signs in with a new key and links a Mac with it that answers every
-/// request, returning the user and the requests it saw.
-pub(crate) async fn with_mac(
-    linked: &Linked,
-) -> (
+/// A linked Mac's user, its endpoint, and the requests it saw.
+pub(crate) type FakeMac = (
     Arc<User>,
     iroh::Endpoint,
     tokio::task::JoinHandle<Vec<Request>>,
-) {
+);
+
+/// Signs in with a new key and links a Mac with it that answers every
+/// request, returning the user and the requests it saw.
+pub(crate) async fn with_mac(linked: &Linked) -> FakeMac {
+    let (user, endpoint, connection) = dial_mac(linked).await;
+    (user, endpoint, tokio::spawn(serve(connection)))
+}
+
+/// `with_mac`, with a Mac that pushes `access` and waits for the server to take it.
+pub(crate) async fn with_mac_access(linked: &Linked, access: Access) -> FakeMac {
+    let (user, endpoint, connection) = dial_mac(linked).await;
+    let mut push = connection.open_uni().await.expect("a push stream opens");
+    write_frame(&mut push, &Push::Access(access))
+        .await
+        .expect("the access is pushed");
+    push.finish().expect("the push stream finishes");
+    timeout(WAIT, async {
+        while linked.app.mac_of(user.id()).map(|mac| mac.access) != Some(access) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server takes the access");
+    (user, endpoint, tokio::spawn(serve(connection)))
+}
+
+async fn dial_mac(linked: &Linked) -> (Arc<User>, iroh::Endpoint, Connection) {
     let key = SecretKey::generate();
     let user = linked
         .app
@@ -66,13 +92,13 @@ pub(crate) async fn with_mac(
         .await
         .expect("the Mac dials");
     timeout(WAIT, async {
-        while linked.app.desktop_of(user.id()).is_none() {
+        while linked.app.mac_of(user.id()).is_none() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("the Mac links");
-    (user, endpoint, tokio::spawn(serve(connection)))
+    (user, endpoint, connection)
 }
 
 async fn serve(connection: Connection) -> Vec<Request> {
