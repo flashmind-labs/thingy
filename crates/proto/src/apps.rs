@@ -223,6 +223,9 @@ ffi_structs! {
     }
 }
 
+// Every field compares exactly, so an approval card that names an email can too.
+impl Eq for EmailRef {}
+
 ffi_enum! {
     /// An email's body as its mailbox sent it: HTML as the sender wrote it,
     /// unsanitized, or plain text.

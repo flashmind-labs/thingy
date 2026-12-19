@@ -2,7 +2,7 @@
 //! the user's OK and the answer given.
 
 use serde::{Deserialize, Serialize};
-use thingy_proto::{ApprovalDecision, ApprovalField};
+use thingy_proto::{ApprovalDecision, ApprovalField, EmailRef};
 
 /// The user's answer to an approval card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -47,6 +47,8 @@ pub struct Field {
     pub value: String,
     /// Which of the action's items this field describes, from 1; `None` for the card.
     pub item: Option<u32>,
+    /// The email this field's item is, which the reader opens; `None` for anything else.
+    pub email: Option<EmailRef>,
 }
 
 impl From<ApprovalField> for Field {
@@ -55,6 +57,11 @@ impl From<ApprovalField> for Field {
             label: f.label,
             value: f.value,
             item: f.item,
+            email: f.email,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/approvals.rs"]
+mod tests;
