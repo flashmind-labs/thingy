@@ -471,6 +471,15 @@ fn compact_at_follows_the_users_settings() {
         compact_at(Some(128_000), &settings(true, 95, 250_000)),
         Some(111_616)
     );
+    // A typed 100% still keeps room for the reply; a small typed cap wins.
+    assert_eq!(
+        compact_at(Some(200_000), &settings(true, 100, 10_000_000)),
+        Some(183_616)
+    );
+    assert_eq!(
+        compact_at(Some(200_000), &settings(true, 37, 8_000)),
+        Some(8_000)
+    );
     // Off.
     assert_eq!(
         compact_at(Some(200_000), &settings(false, 80, 250_000)),
@@ -489,8 +498,14 @@ fn compact_at_follows_the_users_settings() {
 #[test]
 fn refuses_settings_out_of_range() {
     assert_eq!(refusal(&DEFAULTS), None);
-    assert!(refusal(&settings(true, 40, 250_000)).is_some());
-    assert!(refusal(&settings(true, 80, 1_000)).is_some());
+    // Any typed value inside the bounds, not only the quick picks.
+    assert_eq!(refusal(&settings(true, 10, 8_000)), None);
+    assert_eq!(refusal(&settings(true, 100, 10_000_000)), None);
+    assert_eq!(refusal(&settings(true, 37, 180_000)), None);
+    assert!(refusal(&settings(true, 9, 250_000)).is_some());
+    assert!(refusal(&settings(true, 101, 250_000)).is_some());
+    assert!(refusal(&settings(true, 80, 7_999)).is_some());
+    assert!(refusal(&settings(true, 80, 10_000_001)).is_some());
 }
 
 #[tokio::test]

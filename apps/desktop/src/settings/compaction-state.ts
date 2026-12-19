@@ -17,6 +17,35 @@ export const PERCENT_CHOICES: readonly number[] = [50, 65, 80, 95];
 /// The caps Settings offers, in tokens.
 export const CAP_CHOICES: readonly number[] = [100_000, 250_000, 500_000, 1_000_000];
 
+/// The shares of the window a user may type, as the server accepts.
+export const PERCENT_RANGE = { min: 10, max: 100 } as const;
+/// The caps a user may type, in tokens, as the server accepts.
+export const CAP_RANGE = { min: 8_000, max: 10_000_000 } as const;
+
+/// A typed value read: the number to save, or why it cannot be saved.
+export type Parsed = { ok: true; value: number } | { ok: false; error: string };
+
+/// Reads a typed share of the window, such as "65" or "65%".
+export function parsePercent(text: string): Parsed {
+  const match = /^(\d+)\s*%?$/.exec(text.trim());
+  if (!match) return { ok: false, error: `Type a whole percent from ${PERCENT_RANGE.min} to ${PERCENT_RANGE.max}.` };
+  const value = Number(match[1]);
+  if (value < PERCENT_RANGE.min || value > PERCENT_RANGE.max) return { ok: false, error: `${value}% is out of range: pick ${PERCENT_RANGE.min}% to ${PERCENT_RANGE.max}%.` };
+  return { ok: true, value };
+}
+
+/// Reads a typed cap in tokens, such as "180000", "180k" or "1.5M".
+export function parseCap(text: string): Parsed {
+  const match = /^(\d+(?:\.\d+)?)\s*([km])?$/i.exec(text.trim().replace(/[,_\s](?=\d)/g, ""));
+  const range = `${tokens(CAP_RANGE.min)} to ${tokens(CAP_RANGE.max)}`;
+  if (!match) return { ok: false, error: `Type a number of tokens, such as 180K or 1.5M, from ${range}.` };
+  const unit = match[2]?.toLowerCase() ?? "";
+  const scale = unit === "k" ? 1_000 : unit === "m" ? 1_000_000 : 1;
+  const value = Math.round(Number(match[1]) * scale);
+  if (value < CAP_RANGE.min || value > CAP_RANGE.max) return { ok: false, error: `${tokens(value)} tokens is out of range: pick ${range}.` };
+  return { ok: true, value };
+}
+
 /// The room the agent keeps for the model's reply; it never compacts later than that.
 const REPLY_RESERVE = 16_384;
 

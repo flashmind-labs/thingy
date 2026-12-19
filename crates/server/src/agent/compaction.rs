@@ -24,10 +24,10 @@ pub const DEFAULTS: CompactionSettings = CompactionSettings {
     percent: 80,
     cap_tokens: 250_000,
 };
-/// The percents of the window a user may pick.
-pub const PERCENTS: RangeInclusive<u8> = 50..=95;
-/// The caps a user may pick, in tokens.
-pub const CAPS: RangeInclusive<u32> = 16_000..=10_000_000;
+/// The percents of the window a user may pick or type.
+pub const PERCENTS: RangeInclusive<u8> = 10..=100;
+/// The caps a user may pick or type, in tokens.
+pub const CAPS: RangeInclusive<u32> = 8_000..=10_000_000;
 /// Assumed window when the provider does not report one, as flashmind does.
 const DEFAULT_WINDOW: u32 = 128_000;
 /// Recent history kept verbatim, tool output included.

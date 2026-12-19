@@ -102,3 +102,40 @@ test("Auto-compact turns off and picks when, with what it gives on the chat mode
   await expect(note).toHaveText("Off: a chat is summarized only when it no longer fits the model's window.");
   await expect(sheet.locator("#compact-percent-50")).toHaveCount(0);
 });
+
+test("Auto-compact takes a typed value, lights a matching chip and refuses one out of range", async ({ page }) => {
+  const on = { enabled: true, percent: 80, cap_tokens: 250_000 };
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 70 } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  const note = sheet.locator("#compactNote");
+  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_compaction_settings").map(call => call.args));
+
+  const percent = sheet.locator("#compact-percent-custom");
+  await expect(percent).toHaveValue("");
+  await expect(percent).toHaveAttribute("placeholder", "Custom, e.g. 70%");
+  await percent.fill("70");
+  await expect(sheet.locator("#compact-percent-80")).toHaveAttribute("aria-checked", "false");
+  await percent.press("Enter");
+  await expect.poll(sent).toEqual([{ settings: { ...on, percent: 70 } }]);
+  await expect(note).toHaveText("Chats on DeepSeek: V4.1 Flash (164K window) compact at 115K tokens: 70% of the model's window, at most 250K tokens.");
+  await expect(percent).toHaveValue("70%");
+
+  const cap = sheet.locator("#compact-cap-custom");
+  await cap.fill("500k");
+  await expect(sheet.locator("#compact-cap-500000")).toHaveAttribute("aria-checked", "true");
+
+  await cap.fill("5k");
+  await cap.press("Enter");
+  await expect(sheet.getByRole("alert")).toHaveText("5K tokens is out of range: pick 8K to 10M.");
+  await expect(cap).toHaveAttribute("aria-invalid", "true");
+  await expect.poll(sent).toHaveLength(1);
+
+  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), { ...on, percent: 70, cap_tokens: 90_000 });
+  await cap.fill("90k");
+  await cap.blur();
+  await expect.poll(sent).toHaveLength(2);
+  await expect(note).toHaveText(/compact at 90K tokens: 70% of the model's window, at most 90K tokens\./);
+  await expect(cap).toHaveValue("90K");
+});

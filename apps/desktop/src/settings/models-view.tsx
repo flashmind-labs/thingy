@@ -1,7 +1,8 @@
+import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
-import { CAP_CHOICES, compactionNote, PERCENT_CHOICES, withChoice, type CompactionSettings } from "./compaction-state.ts";
+import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
@@ -67,24 +68,62 @@ export function ModelsView(p: ModelsViewProps) {
 /// messages on its own, with what that gives on the chat model. Each user sets their own.
 function AutoCompact(p: { settings: CompactionSettings; model: ListedModel; busy: boolean; error: string | null; change(settings: CompactionSettings): void }) {
   const s = p.settings;
-  const chips = (label: string, key: string, choices: readonly number[], current: number, text: (n: number) => string, pick: (n: number) => CompactionSettings) =>
-    <div className="dchips dgap" role="radiogroup" aria-label={label}>{choices.map(n => {
-      const on = current === n;
-      return <button key={n} type="button" className="dchip" role="radio" aria-checked={on} aria-pressed={on} id={`compact-${key}-${n}`} disabled={p.busy} onClick={() => { if (!on) p.change(pick(n)); }}>{text(n)}</button>;
-    })}</div>;
 
   return <div className="dslot" role="group" aria-label="Auto-compact">
     <div className="dtoggle"><span><b>Auto-compact</b><small>Summarizes a long chat's older messages so it stays fast and cheap. The chat itself keeps every message.</small></span>
       <button type="button" className="dswitch" role="switch" id="autoCompact" aria-label="Auto-compact" aria-checked={s.enabled} disabled={p.busy} onClick={() => p.change(withChoice(s, { enabled: !s.enabled }))} /></div>
     {s.enabled && <div className="dset-nest">
       <div className="dtoggle"><span><b>When</b><small>Share of the model's context window</small></span></div>
-      {chips("When", "percent", PERCENT_CHOICES, s.percent, n => `${n}%`, percent => withChoice(s, { percent }))}
+      <CompactChoice label="When" field="percent" choices={PERCENT_CHOICES} current={s.percent} show={showPercent} parse={parsePercent} placeholder="Custom, e.g. 70%" busy={p.busy} pick={percent => p.change(withChoice(s, { percent }))} />
       <div className="dtoggle"><span><b>At most</b><small>Tokens, whatever the window</small></span></div>
-      {chips("At most", "cap", CAP_CHOICES, s.cap_tokens, n => formatContext(n), cap_tokens => withChoice(s, { cap_tokens }))}
+      <CompactChoice label="At most" field="cap" choices={CAP_CHOICES} current={s.cap_tokens} show={formatContext} parse={parseCap} placeholder="Custom, e.g. 1.5M" busy={p.busy} pick={cap_tokens => p.change(withChoice(s, { cap_tokens }))} />
     </div>}
     <div className="dmuted" role="status" id="compactNote">{compactionNote(s, p.model.name, p.model.context_length)}</div>
     {p.error && <div className="derr" role="alert">{p.error}</div>}
   </div>;
+}
+
+const showPercent = (n: number) => `${n}%`;
+
+/// One auto-compact value: chips for quick picks and a box to type any other.
+/// A typed value saves on Enter or when the box loses focus; one that matches a chip lights it.
+/// The box shows a saved value that no chip offers.
+function CompactChoice(p: { label: string; field: string; choices: readonly number[]; current: number; show(n: number): string; parse(text: string): Parsed; placeholder: string; busy: boolean; pick(n: number): void }) {
+  const { choices, current, show } = p;
+  // The box is empty while a chip shows the saved value, and holds it otherwise.
+  const saved = choices.includes(current) ? "" : show(current);
+  const [text, setText] = useState(saved);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => { setText(saved); setError(null); }, [saved]);
+
+  const typed = p.parse(text);
+  const lit = typed.ok ? typed.value : current;
+  const save = () => {
+    if (text.trim() === "") { setText(saved); setError(null); return; }
+    if (!typed.ok) { setError(typed.error); return; }
+    setError(null);
+    if (typed.value !== p.current) p.pick(typed.value);
+  };
+  const errorId = `compact-${p.field}-error`;
+
+  return <>
+    <div className="dchips dgap" role="radiogroup" aria-label={p.label}>
+      {p.choices.map(n => {
+        const on = lit === n;
+        return <button key={n} type="button" className="dchip" role="radio" aria-checked={on} aria-pressed={on} id={`compact-${p.field}-${n}`} disabled={p.busy} onClick={() => { if (n !== p.current) p.pick(n); }}>{p.show(n)}</button>;
+      })}
+      <input className="dchip dchip-input" id={`compact-${p.field}-custom`} aria-label={`${p.label}: type a value`} placeholder={p.placeholder} inputMode="decimal" autoComplete="off" spellCheck={false}
+        value={text} disabled={p.busy} aria-invalid={error !== null} aria-describedby={error ? errorId : undefined}
+        onChange={e => { setText(e.currentTarget.value); setError(null); }}
+        onKeyDown={e => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") { setText(saved); setError(null); }
+        }}
+        onBlur={save} />
+    </div>
+    {error && <div className="derr" role="alert" id={errorId}>{error}</div>}
+  </>;
 }
 
 /// The running model: its maker's badge, name, id, prices per million, context and speed.
