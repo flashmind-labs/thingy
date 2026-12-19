@@ -4,6 +4,7 @@ use super::{App, Draws, Message, STOPPING_WAIT, UserNotice};
 use crate::{
     account::user::User,
     agent::live::LiveRun,
+    agent::metering::{Charge, charged_to},
     agent::titles,
     protocol::{DeviceKind, Run, RunEvent},
     store::{CreateRun, RunStatus, SessionRef},
@@ -94,7 +95,18 @@ impl App {
                     log::warn!("unable to save the prompt: {error:#}; run_id={}", run.id);
                 }
 
-                let turn = app.respond(&user, &run, message, &live);
+                // Its model calls count for the chat too, for its usage.
+                let charge = match Uuid::parse_str(&run.session_id) {
+                    Ok(chat) => Some(Charge::turn(chat, &run.id)),
+                    Err(_) => None,
+                };
+                let respond = app.respond(&user, &run, message, &live);
+                let turn = async move {
+                    match charge {
+                        Some(charge) => charged_to(charge, respond).await,
+                        None => respond.await,
+                    }
+                };
 
                 if let Err(error) = turn.await {
                     log::error!("run failed: {error}; run_id={}", run.id);

@@ -1,4 +1,5 @@
-//! Counts every model call's tokens and cost against the user it ran for.
+//! Counts every model call's tokens and cost against the user it ran for,
+//! and against the chat it worked for when it ran inside one's work.
 
 use super::forward::forward_llm;
 use crate::store::Store;
@@ -9,6 +10,7 @@ use flashmind::types::{
 use futures::StreamExt;
 use rust_decimal::prelude::ToPrimitive;
 use std::{collections::HashMap, future::Future, sync::Arc};
+use uuid::Uuid;
 
 tokio::task_local! {
     /// The user a call is billed to when its request names none.
@@ -20,12 +22,57 @@ pub async fn billed_to<F: Future>(user: &str, work: F) -> F::Output {
     BILLED_TO.scope(user.to_owned(), work).await
 }
 
+tokio::task_local! {
+    /// The chat a call works for, when it runs inside its turn or its upkeep.
+    static CHARGED_TO: Charge;
+}
+
+/// The chat work is for, and which of its work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charge {
+    pub chat: Uuid,
+    pub work: ChatWork,
+}
+
+/// What a chat's model call was for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatWork {
+    /// A turn, by its run id.
+    Turn(String),
+    /// Upkeep beside its turns, such as compacting it or writing its title.
+    Background,
+}
+
+impl Charge {
+    pub fn turn(chat: Uuid, run: &str) -> Self {
+        Self {
+            chat,
+            work: ChatWork::Turn(run.to_owned()),
+        }
+    }
+
+    pub fn background(chat: Uuid) -> Self {
+        Self {
+            chat,
+            work: ChatWork::Background,
+        }
+    }
+}
+
+/// Runs `work` with its model calls also counted for the chat in `charge`.
+/// Calls in tasks it spawns are counted only for the user.
+pub async fn charged_to<F: Future>(charge: Charge, work: F) -> F::Output {
+    CHARGED_TO.scope(charge, work).await
+}
+
 /// One finished call: what it used and what that cost.
 pub struct CallUsage {
     pub model: String,
     pub tokens: TokenUsage,
     /// USD, zero when the model is unpriced.
     pub cost: f64,
+    /// The chat it worked for, if any.
+    pub charge: Option<Charge>,
 }
 
 /// A provider that saves the usage each completion reports.
@@ -74,6 +121,7 @@ forward_llm!(Metered {
             return self.inner.complete(request);
         };
         let model = request.model.to_string();
+        let charge = CHARGED_TO.try_with(Charge::clone).ok();
         let pricing = self.prices.get(request.model.name()).cloned();
         let store = self.store.clone();
         let mut usage: Option<TokenUsage> = None;
@@ -96,12 +144,22 @@ forward_llm!(Metered {
                         model: model.clone(),
                         tokens,
                         cost,
+                        charge: charge.clone(),
                     };
                     let store = store.clone();
                     let user = user.clone();
                     tokio::spawn(async move {
                         if let Err(error) = store.add_token_usage(&user, &call).await {
                             log::warn!("unable to save token usage: {error}");
+                        }
+
+                        if let Some(charge) = &call.charge
+                            && let Err(error) = store.add_chat_usage(&user, charge, &call).await
+                        {
+                            log::warn!(
+                                "unable to save the chat's token usage: {error}; chat={}",
+                                charge.chat
+                            );
                         }
                     });
                 }

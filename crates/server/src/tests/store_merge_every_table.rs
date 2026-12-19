@@ -187,6 +187,7 @@ const SOURCE_ONLY: &[&str] = &[
      VALUES (gen_random_uuid(), $1, 'cron-s', 'GMAIL_SEND', '[]', 1, '[]', 'call-t',
          now() + interval '1 day')",
     "INSERT INTO projects (id, user_id, name) VALUES (gen_random_uuid(), $1, 'solo/tool')",
+    "INSERT INTO chat_usage (user_id, chat_id, run_id, calls, cost) VALUES ($1, '{chat}', 'run-s', 2, 0.5)",
 ];
 
 /// Rows only the target has.

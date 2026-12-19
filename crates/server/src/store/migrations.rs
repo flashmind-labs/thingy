@@ -502,6 +502,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "shown cards",
         include_str!("../../migrations/0115_shown_cards.sql"),
     ),
+    (
+        116,
+        "chat usage",
+        include_str!("../../migrations/0116_chat_usage.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -60,6 +60,14 @@ pub(super) async fn get_credits(cx: Cx, _: GetCredits) -> Reply<Credits> {
     Ok(cx.app.credits().await)
 }
 
+/// What the server's OpenRouter key spent, and the caller's chat's usage.
+pub(super) async fn get_usage_details(
+    cx: Cx,
+    GetUsageDetails { session_id }: GetUsageDetails,
+) -> Reply<UsageDetails> {
+    Ok(cx.app.usage_details(&cx.user, session_id).await?)
+}
+
 /// The OpenRouter models the owner may pick.
 pub(super) async fn list_owner_model_choices(
     cx: Cx,

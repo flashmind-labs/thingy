@@ -1,6 +1,7 @@
 //! Names each session from its first message, then from the whole chat once quiet. Typed titles are kept.
 
 use crate::{
+    agent::metering::{Charge, charged_to},
     app::App,
     memory::starters::Generator,
     store::{SessionRef, Store, StoredBody, StoredMessage},
@@ -55,7 +56,7 @@ pub async fn name_first(
 
     let prompt = format!("First message:\n{}", clip(message, MAX_MESSAGE_CHARS));
 
-    match ask(&generator, prompt).await {
+    match charged_to(Charge::background(session.id), ask(&generator, prompt)).await {
         Ok(title) => match store.set_generated_title(session, &title).await {
             Ok(titled) => titled,
             Err(error) => {
@@ -120,7 +121,11 @@ async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) 
 
     let text = render(&chat);
 
-    let title = ask(&generator, format!("Chat:\n{text}")).await?;
+    let title = charged_to(
+        Charge::background(session.id),
+        ask(&generator, format!("Chat:\n{text}")),
+    )
+    .await?;
     store.set_generated_title(session, &title).await
 }
 

@@ -129,3 +129,48 @@ async fn the_billed_user_reaches_the_provider() {
     .await;
     assert_eq!(content, "alice");
 }
+
+#[tokio::test]
+async fn a_charged_call_also_counts_for_its_chat() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = crate::account::user::UserKey::for_test("alice");
+    let chat = crate::store::test_chat("charged");
+    let crate::store::CreateRun::Created(run) =
+        store.create_run(&alice, chat, "req-1", "hi").await.unwrap()
+    else {
+        panic!("the run was not created");
+    };
+    let metered = Metered::new(Arc::new(UsageStub), store.clone()).await;
+
+    charged_to(Charge::turn(chat, &run.id), async {
+        metered.complete(request(Some("alice"))).count().await;
+        metered.complete(request(Some("alice"))).count().await;
+    })
+    .await;
+    charged_to(Charge::background(chat), async {
+        metered.complete(request(Some("alice"))).count().await
+    })
+    .await;
+    // Outside any chat's work: only the user's usage.
+    metered.complete(request(Some("alice"))).count().await;
+
+    let mut usage = None;
+
+    for _ in 0..100 {
+        let read = store.chat_usage(chat).await.unwrap();
+        if read.turns.as_ref().map(|t| t.calls) == Some(2) && read.background.is_some() {
+            usage = Some(read);
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let usage = usage.expect("the chat's calls were saved");
+    let turns = usage.turns.expect("the turn's calls");
+    assert_eq!((turns.input_tokens, turns.output_tokens), (2000, 200));
+    assert!((turns.cost - 0.0024).abs() < 1e-9);
+    assert_eq!(usage.background.map(|b| b.calls), Some(1));
+    assert_eq!(usage.last_turn.map(|t| t.calls), Some(2));
+}

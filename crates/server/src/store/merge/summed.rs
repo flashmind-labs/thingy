@@ -24,6 +24,20 @@ impl Summed {
 
 pub(super) const SUMMED: &[Summed] = &[
     Summed {
+        table: "chat_usage",
+        key: &["chat_id", "run_id"],
+        kept: &["created_at"],
+        added: &[
+            "calls",
+            "prompt_tokens",
+            "cached_tokens",
+            "cache_write_tokens",
+            "completion_tokens",
+            "reasoning_tokens",
+            "cost",
+        ],
+    },
+    Summed {
         table: "token_usage",
         key: &["day", "model", "agent"],
         kept: &[],

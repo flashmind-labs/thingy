@@ -254,7 +254,10 @@ async fn compact(
 
     let summary = metering::billed_to(
         &session.user,
-        context.compact_with_llm_keeping_tokens(provider, model, KEEP_RECENT_TOKENS),
+        metering::charged_to(
+            metering::Charge::background(session.id),
+            context.compact_with_llm_keeping_tokens(provider, model, KEEP_RECENT_TOKENS),
+        ),
     )
     .await?;
     // With nothing old enough to summarize, saving still resets the token
