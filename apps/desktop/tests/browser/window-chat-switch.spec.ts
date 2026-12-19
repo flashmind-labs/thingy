@@ -94,19 +94,25 @@ test("with the search palette open, ⌘1 to ⌘9 leave the chat behind it alone"
   expect(await opened(page)).toEqual(["chat-1"]);
 });
 
-test("Shift+Tab in the window's prompt goes to the next chat in the sidebar, and wraps", async ({ page }) => {
+test("Ctrl+Tab in the window's prompt goes to the next chat in the sidebar, wraps, and Ctrl+Shift+Tab goes back", async ({ page }) => {
   // The sidebar lists the pinned chat-9 first, then chat-0 to chat-4.
   await openChat(page, "chat-4");
   const ask = page.locator("#ask");
   await ask.focus();
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Control+Tab");
   await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9"]);
   await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 9");
   // The prompt keeps the focus, as after a click in the sidebar.
   await expect(ask).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Control+Tab");
   await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9", "chat-0"]);
   await expect(ask).toBeFocused();
+  await page.keyboard.press("Control+Shift+Tab");
+  await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9", "chat-0", "chat-9"]);
+  // Shift+Tab alone moves focus as always and opens nothing.
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(200);
+  expect(await opened(page)).toEqual(["chat-4", "chat-9", "chat-0", "chat-9"]);
 });
 
 test("the sidebar's chat menu has no Open in window", async ({ page }) => {

@@ -23,16 +23,21 @@ export function recentIndex(e: DigitKey): number | null {
 
 type NextChatKey = Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "isComposing">;
 
-/// Whether the key is Shift+Tab alone, which goes to the next chat. Not while an IME composes.
-export function isNextChatKey(e: NextChatKey): boolean {
-  return e.key === "Tab" && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing;
+/// The step Ctrl+Tab (next chat, 1) or Ctrl+Shift+Tab (previous chat, -1) takes, as in a
+/// browser's tabs; null for any other key, or while an IME composes.
+export function chatStepKey(e: NextChatKey): 1 | -1 | null {
+  if (e.key !== "Tab" || !e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return null;
+  return e.shiftKey ? -1 : 1;
 }
 
-/// The chat after `current` in the sidebar's order (pinned first), back to the first after the
-/// last. A chat not listed, or none, goes to the first. Null when there is nowhere else to go.
-export function nextChat(order: readonly string[], current: string | null): string | null {
+/// The chat `step` places from `current` in the sidebar's order (pinned first), wrapping at
+/// either end. A chat not listed, or none, goes to the first (or, going back, the last). Null
+/// when there is nowhere else to go.
+export function nextChat(order: readonly string[], current: string | null, step: 1 | -1 = 1): string | null {
+  if (order.length === 0) return null;
   const at = current === null ? -1 : order.indexOf(current);
-  const next = order[(at + 1) % order.length] ?? null;
+  const from = at === -1 ? (step === 1 ? -1 : 0) : at;
+  const next = order[(from + step + order.length) % order.length] ?? null;
   return next === current ? null : next;
 }
 

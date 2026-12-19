@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
-import { type HoldInput, type HoldState, isNextChatKey, nextChat, nextHold, recentChats, recentIndex } from "../src/bar/recent-state.ts";
+import { type HoldInput, type HoldState, chatStepKey, nextChat, nextHold, recentChats, recentIndex } from "../src/bar/recent-state.ts";
 
 const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at });
 
@@ -55,7 +55,7 @@ test("holding the command key alone shows the strip after the wait; anything els
   assert.equal(run([down("Meta")], "idle", "Control"), "idle");
 });
 
-test("Shift+Tab goes to the next chat in the sidebar's order, pinned first, and wraps", () => {
+test("Ctrl+Tab goes to the next chat in the sidebar's order, pinned first, and wraps", () => {
   const order = ["pinned-a", "pinned-b", "chat-1", "chat-2"];
   assert.equal(nextChat(order, "pinned-a"), "pinned-b");
   assert.equal(nextChat(order, "pinned-b"), "chat-1");
@@ -65,20 +65,31 @@ test("Shift+Tab goes to the next chat in the sidebar's order, pinned first, and 
   assert.equal(nextChat(order, "older"), "pinned-a");
 });
 
-test("Shift+Tab stays put with one chat or none", () => {
+test("Ctrl+Tab stays put with one chat or none", () => {
   assert.equal(nextChat(["only"], "only"), null);
   assert.equal(nextChat(["only"], null), "only");
   assert.equal(nextChat([], "gone"), null);
   assert.equal(nextChat([], null), null);
 });
 
-test("only Shift+Tab alone, outside an IME composition, is the next-chat key", () => {
-  const key = (over: Partial<Parameters<typeof isNextChatKey>[0]>) => isNextChatKey({ key: "Tab", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...over });
-  assert.equal(key({}), true);
-  assert.equal(key({ shiftKey: false }), false);
-  assert.equal(key({ isComposing: true }), false);
-  assert.equal(key({ metaKey: true }), false);
-  assert.equal(key({ ctrlKey: true }), false);
-  assert.equal(key({ altKey: true }), false);
-  assert.equal(key({ key: "a" }), false);
+test("Ctrl+Shift+Tab goes to the chat before, and wraps", () => {
+  const order = ["pinned-a", "pinned-b", "chat-1", "chat-2"];
+  assert.equal(nextChat(order, "chat-1", -1), "pinned-b");
+  assert.equal(nextChat(order, "pinned-a", -1), "chat-2");
+  // A new chat, or one the sidebar does not list, goes to the bottom.
+  assert.equal(nextChat(order, null, -1), "chat-2");
+  assert.equal(nextChat(order, "older", -1), "chat-2");
+  assert.equal(nextChat(["only"], "only", -1), null);
+});
+
+test("Ctrl+Tab steps forward and Ctrl+Shift+Tab back; Tab alone and other keys do not", () => {
+  const key = (over: Partial<Parameters<typeof chatStepKey>[0]>) => chatStepKey({ key: "Tab", shiftKey: false, altKey: false, ctrlKey: true, metaKey: false, isComposing: false, ...over });
+  assert.equal(key({}), 1);
+  assert.equal(key({ shiftKey: true }), -1);
+  assert.equal(key({ ctrlKey: false }), null);
+  assert.equal(key({ ctrlKey: false, shiftKey: true }), null);
+  assert.equal(key({ isComposing: true }), null);
+  assert.equal(key({ metaKey: true }), null);
+  assert.equal(key({ altKey: true }), null);
+  assert.equal(key({ key: "a" }), null);
 });
