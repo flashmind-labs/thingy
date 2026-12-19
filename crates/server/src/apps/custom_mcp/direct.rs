@@ -222,9 +222,11 @@ impl Direct {
                 return Ok(live.service.peer().clone());
             }
 
+            // It stopped while idle: it starts again at once, as after a crash mid-call.
             let reason = stopped_reason(live);
-            note_failure(&mut slot, reason);
+            log::info!("mcp: {name} stopped while idle, starting it again: {reason}");
             drop_live(&mut slot).await;
+            self.set_state(name, McpProcess::Failed { reason });
         }
 
         if let Some(wait) = backoff_left(&slot) {

@@ -222,14 +222,38 @@ impl User {
 
         let auth =
             Auth::try_from(auth).map_err(|error| ApiError::bad_request(error.to_string()))?;
+        let (old, old_sign_in) = (custom.transport.clone(), custom.sign_in);
+        let signs_in = matches!(auth, Auth::None | Auth::SignIn);
         custom.transport = Transport::Http { auth };
         custom.sign_in = false;
         self.store
-            .set_mcp_transport(&self.key, id, &custom.transport)
+            .set_mcp_transport(&self.key, id, &custom.transport, false)
             .await
             .map_err(internal("save MCP sign-in"))?;
         self.close_custom(id).await;
-        self.connect_custom(id, custom, &redirect_uri).await
+        let connect = self.connect_custom(id, custom, &redirect_uri).await;
+
+        match &connect {
+            // A method with its own credentials leaves no use for an old OAuth login.
+            Ok(_) if !signs_in && row.credentials.is_some() => {
+                let _ = self.save_mcp_credentials(id, Value::Null).await;
+            }
+            Ok(_) => {}
+            // The new sign-in failed: the old one stays, login and all.
+            Err(_) => {
+                if let Err(error) = self
+                    .store
+                    .set_mcp_transport(&self.key, id, &old, old_sign_in)
+                    .await
+                {
+                    log::warn!("mcp: unable to restore a sign-in; server={id} error={error:#}");
+                }
+
+                self.close_custom(id).await;
+            }
+        }
+
+        connect
     }
 
     /// Closes the connection to an added server, wherever it is.

@@ -801,6 +801,10 @@ async fn custom_headers_and_basic_sign_in_go_with_every_call() {
         matches!(changed, Err(ApiError::BadRequest { .. })),
         "{changed:?}"
     );
+    // A sign-in that failed leaves the one that worked.
+    let row = user.custom_row("mcp_moved").await.unwrap();
+    let kept = row.custom.unwrap().transport.to_stored().to_string();
+    assert!(kept.contains("key-2") && !kept.contains("key-3"), "{kept}");
     let changed = user
         .set_custom_mcp_auth("mcp_moved", header("key-2"), None)
         .await

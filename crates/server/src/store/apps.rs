@@ -110,22 +110,24 @@ impl Store {
         Ok(added.rows_affected() > 0)
     }
 
-    /// Saves how Thingy reaches an added server, after the user changed its
-    /// sign-in; any saved OAuth login and the sign-in mark go with the old one.
+    /// Saves how Thingy reaches an added server and whether it signs in,
+    /// after the user changed its sign-in.
     pub(crate) async fn set_mcp_transport(
         &self,
         user: &UserKey,
         name: &str,
         transport: &Transport,
+        sign_in: bool,
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE mcp_servers SET transport = $3, token = $4, sign_in = FALSE, credentials = NULL
+            "UPDATE mcp_servers SET transport = $3, token = $4, sign_in = $5
              WHERE user_id=$1 AND name=$2 AND url IS NOT NULL",
         )
         .bind(user.as_ref())
         .bind(name)
         .bind(transport.to_stored())
         .bind(transport.bearer().map(ExposeSecret::expose_secret))
+        .bind(sign_in)
         .execute(&self.pool)
         .await?;
         Ok(())
