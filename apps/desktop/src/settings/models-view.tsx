@@ -4,6 +4,7 @@ import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { ProvidersSection } from "./providers-view.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
+import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
 import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
@@ -37,6 +38,16 @@ interface ModelsViewProps {
   compactionError: string | null;
   /// Saves a change to it.
   compact(settings: CompactionSettings): void;
+  /// The model the user's memories are embedded with; null when the server has no such setting.
+  embedding: EmbeddingSettings | null;
+  /// The server is saving a pick or a retry.
+  embeddingBusy: boolean;
+  /// Why the server refused the last pick.
+  embeddingError: string | null;
+  /// Picks the embedding model; null goes back to the server's default.
+  pickEmbedding(model: string | null): void;
+  /// Starts a failed move again.
+  retryEmbedding(): void;
 }
 
 /// The models the assistant runs on: a searchable dropdown per kind of turn, with the
@@ -63,7 +74,40 @@ export function ModelsView(p: ModelsViewProps) {
     })}
     <ProvidersSection key={p.models.chat.model} />
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
+    {p.embedding && <MemoryEmbeddings settings={p.embedding} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
   </>;
+}
+
+/// The model the user's memories are embedded with. A pick moves every memory to the new
+/// model on the server; the list is greyed out until the move ends, and recall reads the
+/// old model until then. A move that stopped says why, with Retry and a way back.
+function MemoryEmbeddings(p: { settings: EmbeddingSettings; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
+  const s = p.settings;
+  const view = moveView(s);
+  const locked = p.busy || pickerLocked(s);
+  const lit = litModel(s);
+
+  return <div className="dslot" role="group" aria-label="Memory embeddings" aria-busy={view.kind === "moving"}>
+    <div className="dtoggle"><span><b>Memory embeddings</b><small>The model that finds memories by meaning. Switching moves every memory to the new model; recall keeps using the old one until the move is done.</small></span></div>
+    <div className="dembeds dgap" role="radiogroup" aria-label="Embedding model" aria-disabled={locked}>
+      {s.models.map(model => {
+        const on = lit === model.id;
+        return <button key={model.id} type="button" className="dembed" role="radio" aria-checked={on} id={`embedding-${model.id.replace(/[^a-z0-9]+/gi, "-")}`} disabled={locked}
+          onClick={() => { if (!on) p.pick(pickFor(s, model.id)); }}>
+          <b>{model.label}{model.id === s.default && <span className="dtag">server default</span>}</b><small>{modelFacts(model)}</small>
+        </button>;
+      })}
+    </div>
+    {view.kind === "moving" && <div className="dmuted" role="status" id="embeddingMove">{view.line}…</div>}
+    {view.kind === "failed" && <>
+      <div className="derr" role="alert" id="embeddingMove">{view.line} {view.error}</div>
+      <div className="dslot-actions">
+        <button type="button" className="dbtn" id="embedding-retry" disabled={p.busy} onClick={p.retry}>Retry</button>
+        <button type="button" className="dbtn" id="embedding-back" disabled={p.busy} onClick={() => p.pick(pickFor(s, s.current))}>Switch back to {view.back}</button>
+      </div>
+    </>}
+    {p.error && <div className="derr" role="alert">{p.error}</div>}
+  </div>;
 }
 
 /// Auto-compact: whether and when the server summarizes a long chat's older

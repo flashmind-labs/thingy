@@ -283,6 +283,9 @@ pub fn run() {
             settings::models::provider_routing,
             settings::models::set_provider_routing,
             settings::models::model_endpoints,
+            settings::models::embedding_settings,
+            settings::models::set_embedding_model,
+            settings::models::retry_embedding_move,
         ]))
         .build(context)
         .expect("the app failed to start")

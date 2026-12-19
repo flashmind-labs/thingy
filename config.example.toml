@@ -19,8 +19,15 @@ model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # Optional: enable Firecrawl web search.
 # firecrawl_key = "fc-YOUR-KEY-HERE"
-# Optional: OpenAI key for memory embeddings; OpenRouter is used without it.
+# Optional: OpenAI key for embedding memories with OpenAI's models;
+# OpenRouter is used without it.
 # openai_key = "sk-YOUR-KEY-HERE"
+# The model memories are embedded with unless a user picks another in
+# Settings: google/gemini-embedding-2 (default), openai/text-embedding-3-small,
+# openai/text-embedding-3-large, mongodb/voyage-4-large, cohere/embed-5-pro
+# or qwen/qwen3-embedding-8b. A change moves every user's memories in the
+# background; recall keeps the old model until the move is done.
+# embedding_model = "google/gemini-embedding-2"
 # Optional: live dictation through ElevenLabs Scribe, or through Mistral
 # when only mistral_key is set. The model is `elevenlabs_realtime_model`
 # in the [voice] table, scribe_v3_live by default, settling words after

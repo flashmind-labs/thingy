@@ -10,6 +10,7 @@ import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
+import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
 import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
@@ -128,7 +129,9 @@ export const SET: {
   speaking: SpeakingLanguages | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
   compaction: CompactionSettings | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null };
+  /// The model the user's memories are embedded with; null until the server answered, or when it has no such setting.
+  embedding: EmbeddingSettings | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -201,6 +204,7 @@ function loadServerParts(alive: () => boolean) {
     if (c !== STALE) SET.compaction = c;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
+  readEmbedding(alive);
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
@@ -489,6 +493,9 @@ function localView(kind: LocalView): ReactNode {
       test: (use: ModelUse) => void testModel(use),
       compaction: SET.compaction, compactionBusy: compactionSaving, compactionError,
       compact: (settings: CompactionSettings) => void changeCompaction(settings),
+      embedding: SET.embedding, embeddingBusy: embeddingSaving, embeddingError,
+      pickEmbedding: (model: string | null) => void changeEmbedding("set_embedding_model", { model }),
+      retryEmbedding: () => void changeEmbedding("retry_embedding_move", {}),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
 
@@ -548,6 +555,45 @@ async function changeCompaction(settings: CompactionSettings) {
     compactionError = String(error);
     SET.compaction = shown;
   } finally { compactionSaving = false; redrawSettings(); }
+}
+
+// While memories move to another embedding model, Settings asks the server how far the
+// move got every MOVE_POLL_MS until it ends or stops; the list stays greyed out meanwhile.
+let embeddingSaving = false, embeddingError: string | null = null;
+let embeddingPoll: ReturnType<typeof setTimeout> | null = null;
+const embeddingRead = latest();
+function readEmbedding(alive: () => boolean) {
+  embeddingRead.run(invoke<EmbeddingSettings | null>("embedding_settings")).then(e => {
+    if (e !== STALE) SET.embedding = e;
+  }, e => { console.warn(e); })
+    .then(() => {
+      if (!alive()) return;
+      redrawSettings();
+      pollEmbedding(alive);
+    });
+}
+
+function pollEmbedding(alive: () => boolean) {
+  if (embeddingPoll !== null) clearTimeout(embeddingPoll);
+  embeddingPoll = null;
+  if (!SET.embedding || !pickerLocked(SET.embedding)) return;
+  embeddingPoll = setTimeout(() => { embeddingPoll = null; if (alive()) readEmbedding(alive); }, MOVE_POLL_MS);
+}
+
+async function changeEmbedding(command: "set_embedding_model" | "retry_embedding_move", args: Record<string, unknown>) {
+  if (!SET.embedding || embeddingSaving) return;
+  embeddingSaving = true; embeddingError = null; embeddingRead.cancel();
+  const token = SET.token;
+  redrawSettings();
+  try {
+    SET.embedding = await invoke<EmbeddingSettings>(command, args);
+  } catch (error) {
+    embeddingError = String(error);
+  } finally {
+    embeddingSaving = false;
+    redrawSettings();
+    pollEmbedding(() => SET.token === token && setShown());
+  }
 }
 
 // A pick makes a list of models read before or during it stale.

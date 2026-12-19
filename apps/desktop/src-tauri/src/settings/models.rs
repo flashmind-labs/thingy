@@ -1,15 +1,15 @@
-//! The models the assistant runs on, which its owner may change, and when
-//! the user's chats compact on their own.
+//! The models the assistant runs on, which its owner may change, when the
+//! user's chats compact on their own, and the model their memories are embedded with.
 
 use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::Service,
 };
 use thingy_proto::{
-    ApiError, CompactionSettings, Credits, GetCompactionSettings, GetProviderRouting,
-    ListModelEndpoints, ModelEndpoint, ModelTest, ModelUse, OwnerModelChoices, OwnerModels,
-    ProviderRouting, ProviderRoutingSettings, SetCompactionSettings, SetProviderRouting,
-    UsageDetails,
+    ApiError, CompactionSettings, Credits, EmbeddingSettings, GetCompactionSettings,
+    GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ModelEndpoint, ModelTest,
+    ModelUse, OwnerModelChoices, OwnerModels, ProviderRouting, ProviderRoutingSettings,
+    RetryEmbeddingMove, SetCompactionSettings, SetEmbeddingModel, SetProviderRouting, UsageDetails,
 };
 use uuid::Uuid;
 
@@ -120,4 +120,36 @@ pub async fn model_endpoints(thingy: Service<'_>) -> Result<Vec<ModelEndpoint>> 
         }
         answer => answer,
     }
+}
+
+/// The embedding models the user's memories can be in and how a move between
+/// them is going; `None` from a server too old to say.
+#[tauri::command]
+pub async fn embedding_settings(thingy: Service<'_>) -> Result<Option<EmbeddingSettings>> {
+    match thingy.call(GetEmbeddingSettings {}).await {
+        Ok(settings) => Ok(Some(settings)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Picks the model the user's memories are embedded with, `None` for the
+/// server's default, and starts moving them to it; a refusal says why in plain words.
+#[tauri::command]
+pub async fn set_embedding_model(
+    thingy: Service<'_>,
+    model: Option<String>,
+) -> Result<EmbeddingSettings> {
+    match thingy.call(SetEmbeddingModel { model }).await {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        answer => answer,
+    }
+}
+
+/// Starts the user's failed move to another embedding model again.
+#[tauri::command]
+pub async fn retry_embedding_move(thingy: Service<'_>) -> Result<EmbeddingSettings> {
+    thingy.call(RetryEmbeddingMove {}).await
 }

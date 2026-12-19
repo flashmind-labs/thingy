@@ -139,3 +139,59 @@ test("Auto-compact takes a typed value, lights a matching chip and refuses one o
   await expect(note).toHaveText(/compact at 90K tokens: 70% of the model's window, at most 90K tokens\./);
   await expect(cap).toHaveValue("90K");
 });
+
+const gemini = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 };
+const small = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02 };
+const embedding = (moving: { to: string; done: number; total: number; error: string | null } | null, current = gemini.id, picked: string | null = null) =>
+  ({ models: [gemini, small], default: gemini.id, picked, current, moving });
+
+test("switching the embedding model greys the list out, shows the move and opens it again when done", async ({ page }) => {
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
+    embedding_settings: embedding(null), set_embedding_model: embedding({ to: small.id, done: 0, total: 3800, error: null }, gemini.id, small.id) });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  const list = sheet.getByRole("radiogroup", { name: "Embedding model" });
+  const geminiRow = list.getByRole("radio", { name: /Gemini Embedding 2/ });
+  const smallRow = list.getByRole("radio", { name: /text-embedding-3-small/ });
+  await expect(geminiRow).toHaveAttribute("aria-checked", "true");
+  await expect(geminiRow).toContainText("$0.20 per 1M tokens · 3,072 dimensions");
+  await expect(smallRow).toBeEnabled();
+  if (shots) await sheet.screenshot({ path: `${shots}/models-embedding.png` });
+
+  await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding({ to: small.id, done: 1240, total: 3800, error: null }, gemini.id, small.id));
+  await smallRow.click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_embedding_model").map(call => call.args))).toEqual([{ model: small.id }]);
+  const status = sheet.locator("#embeddingMove");
+  await expect(status).toHaveText("Moving 0 of 3,800 memories to OpenAI text-embedding-3-small…");
+  await expect(smallRow).toHaveAttribute("aria-checked", "true");
+  await expect(smallRow).toBeDisabled();
+  await expect(geminiRow).toBeDisabled();
+  await expect(status).toHaveText("Moving 1,240 of 3,800 memories to OpenAI text-embedding-3-small…");
+  if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-moving.png` });
+
+  await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding(null, small.id, small.id));
+  await expect(status).toHaveCount(0);
+  await expect(geminiRow).toBeEnabled();
+  await expect(smallRow).toHaveAttribute("aria-checked", "true");
+});
+
+test("a stopped move says why and offers Retry or switching back", async ({ page }) => {
+  const failed = embedding({ to: small.id, done: 16, total: 40, error: "404: no endpoint for this model" }, gemini.id, small.id);
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
+    embedding_settings: failed, retry_embedding_move: failed, set_embedding_model: embedding(null) });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await expect(sheet.locator("#embeddingMove")).toHaveText("Moving 16 of 40 memories to OpenAI text-embedding-3-small stopped. 404: no endpoint for this model");
+  await expect(sheet.getByRole("radio", { name: /Gemini Embedding 2/ })).toBeEnabled();
+  if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-failed.png` });
+
+  const calls = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "retry_embedding_move" || call.command === "set_embedding_model").map(call => [call.command, call.args]));
+  await sheet.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(calls).toEqual([["retry_embedding_move", {}]]);
+  await sheet.getByRole("button", { name: "Switch back to Gemini Embedding 2" }).click();
+  await expect.poll(calls).toEqual([["retry_embedding_move", {}], ["set_embedding_model", { model: null }]]);
+  await expect(sheet.locator("#embeddingMove")).toHaveCount(0);
+  await expect(sheet.getByRole("radio", { name: /Gemini Embedding 2/ })).toHaveAttribute("aria-checked", "true");
+});
