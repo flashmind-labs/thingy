@@ -21,6 +21,8 @@ import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHo
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
+import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
+import type { ChoiceAsk } from "./choice-cards-state.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
 import { liveCard } from "./shown-state.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
@@ -44,6 +46,8 @@ export type BarEvent =
   | ({ kind: "approval" } & Asking)
   /// A command of the run asks for a secret, typed into it from a card.
   | ({ kind: "secret" } & SecretAsk)
+  /// The run asks a question with answers to click, and waits.
+  | ({ kind: "choice" } & ChoiceAsk)
   | { kind: "transcript"; text: string }
   | { kind: "error"; message: string }
   | { kind: "finished"; status: string }
@@ -247,6 +251,7 @@ export function follow(id: string | null, first: Turn) {
         endTool(turnState(at).steps, ev.call_id, ev.success, ev.output);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
+        if (ev.name === "ask_user" && ev.parent === null) dropChoiceCard(at);
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;
       }
@@ -259,12 +264,16 @@ export function follow(id: string | null, first: Turn) {
       case "secret":
         secretCard(turn, ev);
         break;
+      case "choice":
+        choiceCard(turn, ev);
+        break;
       case "error": failed(turn, ev.message); break;
       case "finished":
         turnState(turn).status = ev.status;
         if (ev.status === "cancelled") stoppedRow(turn);
         if (ev.status === "interrupted") stoppedRow(turn, "Cut off by a server restart");
         dropSecretCard(turn);
+        dropChoiceCard(turn);
         finish(id, turn);
         break;
       case "compacting":
@@ -330,6 +339,8 @@ export async function send(message: string) {
   if (n && (busy?.run || busy?.approval)) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
   // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
   if (busy?.run && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
+  // Words sent while the reply waits on a question answer it.
+  if (busy?.run && !n && answerWithText(message)) return setAsk("");
   const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval: !!busy?.approval, attached: n > 0, steerable: canSteer() };
 
   switch (route(typed)) {

@@ -82,6 +82,7 @@ pub async fn answer(
             decision: decision.into(),
             for_session: decision.for_session(),
             secrets: true,
+            choices: true,
         })
         .await;
     match asked {

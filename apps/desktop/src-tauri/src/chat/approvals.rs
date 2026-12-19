@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
 use thingy_desktop_core::chat::email::EmailView;
-use thingy_proto::{CommandSession, EmailRef, ReadEmail};
+use thingy_proto::{ChoiceAnswer, CommandSession, EmailRef, ReadEmail};
 
 /// One email an approval card names, read whole and cleaned for the reader.
 /// Cleaning a long HTML email is slow work, so it runs off the async workers.
@@ -74,6 +74,26 @@ pub async fn answer_secret(
     thingy
         .answer_secret(run_id, query_id, session, secret)
         .await
+}
+
+/// Answers choice card `query_id` of run `run_id` with the options at
+/// `picked`, or with `typed` words when `picked` is `None`. Returns whether
+/// the run was still waiting.
+#[tauri::command]
+pub async fn answer_choice(
+    thingy: Service<'_>,
+    run_id: String,
+    query_id: String,
+    picked: Option<Vec<u32>>,
+    typed: Option<String>,
+) -> Result<bool> {
+    let answer = match (picked, typed) {
+        (Some(options), _) => ChoiceAnswer::Picked { options },
+        (None, Some(text)) => ChoiceAnswer::Typed { text },
+        (None, None) => return Err(DesktopError::BadRequest("No answer".to_owned())),
+    };
+
+    thingy.answer_choice(run_id, query_id, answer).await
 }
 
 /// Answers a call of an agent a running turn spawned. The turn goes on, so

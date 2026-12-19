@@ -19,6 +19,7 @@ import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 import type { SecretAnswer, SecretAsk, SecretPhase } from "./secret-cards-state.ts";
 import type { CalledCard } from "./shown-state.ts";
+import type { AnsweredChoice, ChoiceAsk, ChoicePhase, ChoiceReply } from "./choice-cards-state.ts";
 
 /// A turn of one chat's transcript.
 export interface Turn {
@@ -51,6 +52,9 @@ export interface ApprovalView { app: string; action: string; fields: ApprovalFie
 /// A command asking for a secret: its card while it asks, then what became
 /// of it. The secret itself is never part of the view.
 export interface SecretView { ask: SecretAsk; phase: SecretPhase; answer: (answer: SecretAnswer) => void }
+/// A question the run waits on, with answers to click: `press` presses an
+/// option (sending it, or ticking it on a card that takes several).
+export interface ChoiceView { ask: ChoiceAsk; phase: ChoicePhase; press: (index: number) => void; answer: (reply: ChoiceReply) => void }
 export interface Replies { list: readonly string[]; send(text: string): void }
 export interface StoppedView { message: string; retry: (() => void) | null }
 
@@ -59,7 +63,8 @@ export type SentItem =
   | { kind: "products"; cards: SentCards }
   | { kind: "file"; file: SentFile }
   | { kind: "chart"; chart: Chart }
-  | CalledCard;
+  | CalledCard
+  | { kind: "choice"; choice: AnsweredChoice };
 export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem[] }
 
 /// What a turn shows, part by part, in the order it shows them. Null leaves
@@ -85,6 +90,8 @@ export interface TurnView {
   answered: string | null;
   /// A running command asking for a secret, or how that card was answered.
   secret: SecretView | null;
+  /// A question the run waits on, until its call returns.
+  choice: ChoiceView | null;
   error: string | null;
   stopped: StoppedView | null;
   actions: ReplyActions | null;
@@ -146,7 +153,7 @@ export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">>
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
     turn, at: null, system: null, prompt: null, steered: false, pictures: null, files: null, work: null,
-    sent: null, sources: [], approval: null, answered: null, secret: null, error: null, stopped: null, actions: null, replies: null, ...view,
+    sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
 }

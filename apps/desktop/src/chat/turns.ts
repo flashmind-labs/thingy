@@ -5,6 +5,7 @@ import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentI
 import { endThinking, layout, liveLine, think, toolSteps, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
+import type { AnsweredChoice } from "./choice-cards-state.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { DESCRIBED, doneLabel, stepDetail } from "./tools.ts";
@@ -29,6 +30,8 @@ export interface ToolOutput {
   /// A `show_cards` result's cards, as HTML.
   cards: string | null;
   chart: Chart | null;
+  /// An `ask_user` result's card, answered.
+  choice: AnsweredChoice | null;
 }
 
 /// A turn for `question` at the end of the open chat. Its prompt shows as
@@ -200,6 +203,7 @@ export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null)
   if (x.cards) items.push({ kind: "products", cards: { kind: "html", html: x.cards } });
   if (x.chart) items.push({ kind: "chart", chart: x.chart });
   if (called) items.push(called);
+  if (x.choice) items.push({ kind: "choice", choice: x.choice });
   const sent: Sent = { pictures, items };
   if (pictures.length || items.length) setView(turn, { sent });
 }

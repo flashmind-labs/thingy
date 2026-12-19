@@ -51,6 +51,9 @@ const SHOW_PRODUCTS: &str = "show_products";
 const SHOW_CARDS: &str = "show_cards";
 /// Puts emails and files in the chat; its card is fetched with `GetShownCard`.
 const SHOW: &str = "show";
+/// Its result is a question with answers to click and what the user
+/// answered, which shows as the answered card.
+const ASK_USER: &str = "ask_user";
 
 /// One message of a chat, as the bar shows it.
 #[derive(Debug, Clone, Serialize)]
@@ -151,6 +154,8 @@ pub struct ToolStep {
     pub route: Option<String>,
     /// A `show` call's id, to fetch its card of emails and files with `GetShownCard`.
     pub shown: Option<String>,
+    /// An `ask_user` result's card, answered.
+    pub choice: Option<AnsweredChoice>,
     /// A `code_agent` result's text, which names the session the bar shows
     /// a card for.
     pub code_agent: Option<String>,
@@ -388,6 +393,9 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
             .flatten(),
         cards: (name == SHOW_CARDS).then(|| cards::shown(output)).flatten(),
         chart: shown_chart(name, output),
+        choice: (name == ASK_USER && success)
+            .then(|| answered_choice(output))
+            .flatten(),
         // The text of a `code_agent` call that went through.
         code_agent: (name == CODE_AGENT && success).then(|| output.to_owned()),
         agent: spawned_agent(name, output),
@@ -503,6 +511,42 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
     serde_json::from_str::<ImagesOutput>(output)
         .map(|o| o.images)
         .unwrap_or_default()
+}
+
+/// A choice card and its answer, as an `ask_user` result keeps them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredChoice {
+    pub question: String,
+    pub options: Vec<AnsweredOption>,
+    pub multi_select: bool,
+    /// The labels the user picked; empty when they typed an answer.
+    pub picked: Vec<String>,
+    /// What the user typed instead, `None` when they picked.
+    pub typed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The answered card of an `ask_user` result, `None` for one that is not a
+/// card, such as the note to an app that shows none.
+fn answered_choice(output: &str) -> Option<AnsweredChoice> {
+    #[derive(Deserialize)]
+    struct Output {
+        #[serde(rename = "type")]
+        card: String,
+        #[serde(flatten)]
+        choice: AnsweredChoice,
+    }
+
+    serde_json::from_str::<Output>(output)
+        .ok()
+        .filter(|output| output.card == "choice")
+        .map(|output| output.choice)
 }
 
 #[derive(Deserialize)]

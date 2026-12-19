@@ -212,3 +212,32 @@ fn a_shown_card_is_fetched_by_its_call() {
     assert_eq!(tool_step("show", "", output, true).shown, None);
     assert_eq!(tool_step("get_route", "c1", output, true).shown, None);
 }
+
+#[test]
+fn an_ask_user_result_redraws_its_card_answered() {
+    let picked = r#"{"type":"choice","question":"Which account?","options":[{"label":"Work","description":"Office mail"},{"label":"Personal"}],"multi_select":false,"picked":["Work"],"typed":null}"#;
+    let choice = tool_step(ASK_USER, "c1", picked, true)
+        .choice
+        .expect("an answered card");
+    assert_eq!(choice.question, "Which account?");
+    assert_eq!(choice.options[0].description, "Office mail");
+    assert_eq!(choice.options[1].description, "");
+    assert_eq!(choice.picked, ["Work"]);
+    assert_eq!(choice.typed, None);
+
+    let typed = r#"{"type":"choice","question":"Which?","options":[{"label":"A"},{"label":"B"}],"multi_select":true,"picked":[],"typed":"neither"}"#;
+    let choice = tool_step(ASK_USER, "c1", typed, true)
+        .choice
+        .expect("a card");
+    assert_eq!(choice.typed.as_deref(), Some("neither"));
+    assert!(choice.multi_select);
+
+    // The note to an app without cards, a failure and other tools draw none.
+    assert!(
+        tool_step(ASK_USER, "c1", "This app cannot show choice cards.", true)
+            .choice
+            .is_none()
+    );
+    assert!(tool_step(ASK_USER, "c1", picked, false).choice.is_none());
+    assert!(tool_step("web_search", "c1", picked, true).choice.is_none());
+}

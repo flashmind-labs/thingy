@@ -197,6 +197,19 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dsecret-field { padding: 12px 12px 0 }
 .dsecret-field input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 14px; outline: 0; user-select: text }
 .dsecret-field input:focus-visible { border-color: var(--accent) }
+.dchoice .head b { white-space: pre-wrap; overflow-wrap: anywhere }
+.dchoice-options { display: grid; gap: 6px; padding: 12px 12px 0 }
+.dchoice-option { justify-content: flex-start; min-height: 34px; padding: 6px 10px; text-align: left; font: inherit; font-size: 13.5px; line-height: 18px }
+.dchoice-option .dcol { display: grid; min-width: 0 }
+.dchoice-option small { font-size: 12px; line-height: 16px; color: var(--muted) }
+.dchoice-option kbd { flex: none }
+.dchoice-option[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--elev)) }
+.dchoice-answered .dchoice-option:disabled { opacity: .6 }
+.dchoice-answered .dchoice-option[aria-pressed="true"]:disabled { opacity: 1 }
+.dchoice .acts input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 13px; outline: 0; user-select: text }
+.dchoice .acts input:focus-visible { border-color: var(--accent) }
+.dchoice-answer { padding: 10px 12px 12px; font-size: 12.5px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere }
+.dchoice-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
 .dsecret-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
 /* An email row opens the reader. */
 .dcard .ditems li.opens { padding: 0 }

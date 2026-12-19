@@ -25,7 +25,8 @@ import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
-import { placeTurnElement, type ApprovalView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
+import { placeTurnElement, type ApprovalView, type ChoiceView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -51,6 +52,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.approval && <div className="dcard"><Approval value={view.approval} /></div>}
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.secret && <SecretCard value={view.secret} />}
+    {view.choice && <ChoiceCard value={view.choice} />}
     {view.error !== null && <div className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></div>}
     {view.stopped && <Stopped value={view.stopped} />}
     {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
@@ -194,6 +196,7 @@ function SentPart({ item }: { item: SentItem }) {
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
     case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
+    case "choice": return <AnsweredChoiceCard choice={item.choice} />;
   }
 }
 
@@ -352,6 +355,48 @@ const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {
     {error !== null && <div className="dsecret-error" role="alert">{error}</div>}
     <div className="acts"><button type="submit" className="dbtn pri" disabled={sending}>Send</button><button type="button" className="dbtn warn" disabled={sending} onClick={() => { if (field.current) field.current.value = ""; value.answer({ kind: "cancel" }); }}>Cancel</button></div>
   </form>;
+});
+/// A question the run waits on. Each option is a button, numbered for its
+/// key; a card that takes several ticks them, then sends. The field takes an
+/// answer of the user's own.
+const ChoiceCard = memo(function ChoiceCard({ value }: { value: ChoiceView }) {
+  const [own, setOwn] = useState("");
+  const { ask, phase } = value;
+  const questionId = useId();
+  if (phase.kind === "answered") return <AnsweredChoiceCard choice={answeredChoice(ask, phase.reply)} />;
+  if (phase.kind === "gone") return <div className="dmuted dchoice-done">The question was no longer waiting</div>;
+
+  const sending = phase.kind === "sending";
+  const selected = phase.kind === "asking" ? phase.selected : [];
+  const error = phase.kind === "asking" ? phase.error : null;
+  const sendOwn = () => {
+    const reply = typed(own);
+    if (!reply) return;
+    setOwn("");
+    value.answer(reply);
+  };
+  return <div className="dcard dchoice" role="group" aria-labelledby={questionId} data-waiting="">
+    <div className="head"><b id={questionId}>{ask.question}</b></div>
+    <div className="dchoice-options">{ask.options.map((option, index) => <button key={`${index}:${option.label}`} type="button" className="dbtn dchoice-option" aria-pressed={ask.multi_select ? selected.includes(index) : undefined} disabled={sending} onClick={() => value.press(index)}>
+      <kbd>{index + 1}</kbd><span className="dcol"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
+    </button>)}</div>
+    {error !== null && <div className="dchoice-error" role="alert">{error}</div>}
+    <form className="acts" onSubmit={event => { event.preventDefault(); sendOwn(); }}>
+      <input className="dchoice-own" aria-label="Your own answer" placeholder="Or type your own answer" value={own} disabled={sending} onChange={event => setOwn(event.target.value)} />
+      {ask.multi_select && <button type="button" className="dbtn pri" disabled={sending || !selected.length} onClick={() => value.answer({ kind: "picked", options: selected })}>Send</button>}
+    </form>
+  </div>;
+});
+/// A question the user answered: its options, disabled, with theirs marked.
+const AnsweredChoiceCard = memo(function AnsweredChoiceCard({ choice }: { choice: AnsweredChoice }) {
+  const questionId = useId();
+  return <div className="dcard dchoice dchoice-answered" role="group" aria-labelledby={questionId}>
+    <div className="head"><b id={questionId}>{choice.question}</b></div>
+    <div className="dchoice-options">{choice.options.map((option, index) => <button key={`${index}:${option.label}`} type="button" className="dbtn dchoice-option" aria-pressed={choice.picked.includes(option.label)} disabled>
+      <span className="dcol"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
+    </button>)}</div>
+    <div className="dchoice-answer">{answerLine(choice)}</div>
+  </div>;
 });
 const Suggestions = memo(function Suggestions({ replies, send }: { replies: readonly string[]; send: (text: string) => void }) {
   return <>{replies.map((reply, i) => <button className="dbtn" key={`${i}:${reply}`} onClick={() => send(reply)}>{reply}</button>)}</>;

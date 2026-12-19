@@ -10,6 +10,7 @@ import { keyHidden } from "../settings/subscription.ts";
 import { A, addServer, cancelServerAdd, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
+import { pressNumber, sendTicked } from "../chat/choice-cards.ts";
 import { barRecent, newChat, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
 import { HOLD_MS, type HoldInput, type HoldState, isNextChatKey, nextChat, nextHold, recentIndex } from "./recent-state.ts";
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
@@ -232,6 +233,11 @@ document.addEventListener("keydown", e => {
     if (recent) { e.preventDefault(); return void openRecent(recent.id); }
     if (isQuoteKey(e) && !typingIn(t) && !dialogOpen() && quoteSelection()) { e.preventDefault(); return; }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
+    // A waiting question takes its option numbers, and Enter sends the ones
+    // ticked, while nothing is typed.
+    const idle = (ask === "" || !typingIn(t)) && !cmd && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.isComposing && !dialogOpen();
+    if (idle && pressNumber(e.key)) { e.preventDefault(); return; }
+    if (idle && e.key === "Enter" && sendTicked()) { e.preventDefault(); return; }
 
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }
     if (e.key === "ArrowUp" && ask === "" && popQueued()) { e.preventDefault(); return; }

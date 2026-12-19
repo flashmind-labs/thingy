@@ -6,7 +6,8 @@ pub use crate::approvals::{Asking, Decision, Field};
 use crate::{
     chat::{
         history::{
-            SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, suggested_replies, tool_step,
+            AnsweredChoice, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, suggested_replies,
+            tool_step,
         },
         markdown,
         products::ProductCard,
@@ -23,7 +24,10 @@ use thingy_proto::{
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
     RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
-use thingy_proto::{AnswerSecret, CommandSession, SecretAnswer, SecretText, SessionHost};
+use thingy_proto::{
+    AnswerChoice, AnswerSecret, ChoiceAnswer, ChoiceOption, CommandSession, SecretAnswer,
+    SecretText, SessionHost,
+};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -123,6 +127,8 @@ pub enum BarEvent {
         /// A `code_agent` result's text, which names the session the bar
         /// shows a card for.
         code_agent: Option<String>,
+        /// An `ask_user` result's answered card.
+        choice: Option<Box<AnsweredChoice>>,
         /// What the call returned, as `history::detail` shows it.
         output: String,
     },
@@ -150,6 +156,15 @@ pub enum BarEvent {
         host: SessionHost,
         command: String,
         cwd: String,
+    },
+    /// The assistant asks `question` and waits for one of `options`, or
+    /// several when `multi_select`, or words of the user's own.
+    Choice {
+        run_id: String,
+        query_id: String,
+        question: String,
+        options: Vec<ChoiceOption>,
+        multi_select: bool,
     },
     /// What the user said, once the server transcribed a spoken message.
     Transcript {
@@ -389,6 +404,7 @@ impl Thingy {
             screen: sent.screen,
             progress: true,
             secrets: true,
+            choices: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -411,6 +427,7 @@ impl Thingy {
                         after: seq,
                         progress: true,
                         secrets: true,
+                        choices: true,
                     };
                     self.stream(more).await
                 }
@@ -485,6 +502,7 @@ impl Thingy {
                 decision: decision.into(),
                 for_session: decision.for_session(),
                 secrets: true,
+                choices: true,
             })
             .await?;
         Ok(run.id)
@@ -517,6 +535,22 @@ impl Thingy {
         };
 
         self.call(AnswerSecret {
+            run_id,
+            query_id,
+            answer,
+        })
+        .await
+    }
+
+    /// Answers choice card `query_id` of run `run_id`. Returns whether the
+    /// run was still waiting.
+    pub async fn answer_choice(
+        &self,
+        run_id: String,
+        query_id: String,
+        answer: ChoiceAnswer,
+    ) -> Result<bool> {
+        self.call(AnswerChoice {
             run_id,
             query_id,
             answer,
@@ -746,6 +780,7 @@ impl Thingy {
                         products: step.products,
                         cards: step.cards,
                         chart: step.chart.map(Box::new),
+                        choice: step.choice.map(Box::new),
                         output: step.output,
                         call_id,
                         name,
@@ -768,6 +803,13 @@ impl Thingy {
                             fields: asking.fields,
                         }
                     }
+                    DeviceQuery::Choice { ask } => BarEvent::Choice {
+                        run_id: run_id.clone(),
+                        query_id,
+                        question: ask.question,
+                        options: ask.options,
+                        multi_select: ask.multi_select,
+                    },
                     DeviceQuery::Secret { ask } => {
                         // A Mac session's card shows what this Mac runs, not
                         // what the server says it runs.
