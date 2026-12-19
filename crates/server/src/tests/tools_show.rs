@@ -105,3 +105,38 @@ async fn showing_nothing_fails_and_saves_no_card() {
 
     assert_eq!(user.shown_card("call_2").await.unwrap(), None);
 }
+
+#[tokio::test]
+async fn shows_hundreds_of_emails_in_one_card() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let chat = test_chat("show-many");
+    test_turn(&store, &UserKey::for_test("alice"), chat, "show all", 1000)
+        .await
+        .unwrap();
+    let tool = ShowTool {
+        user: user.clone(),
+        chat,
+    };
+    let cancel = CancellationToken::new();
+    let emails: Vec<Value> = (0..300)
+        .map(|i| json!({ "app": "fastmail", "id": format!("m{i}"), "from": "ada@example.com", "subject": format!("Receipt {i}") }))
+        .collect();
+
+    let result = tool
+        .execute(ToolContext::new(
+            "call_3",
+            json!({ "emails": emails }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(result.is_success(), "{}", result.output());
+    assert!(result.output().starts_with("Shown: 300 emails."));
+
+    let card = user.shown_card("call_3").await.unwrap().expect("the card");
+    assert_eq!(card.emails.len(), 300);
+    assert_eq!(card.emails[299].subject, "Receipt 299");
+}

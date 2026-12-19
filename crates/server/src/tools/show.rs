@@ -18,8 +18,6 @@ use uuid::Uuid;
 
 /// The tool's name, which the apps look for.
 pub(crate) const NAME: &str = "show";
-/// The most items one card holds, about what one mail search returns.
-const MAX_ITEMS: usize = 50;
 const MAX_SUBJECT: usize = 200;
 const MAX_FROM: usize = 120;
 const MAX_SNIPPET: usize = 200;
@@ -104,10 +102,10 @@ impl Tool for ShowTool {
         };
         let count = args.emails.len() + args.file_ids.len();
 
-        if count == 0 || count > MAX_ITEMS {
+        if count == 0 {
             return Ok(ToolResult::failure(
                 ctx.tool_call_id,
-                format!("Show between 1 and {MAX_ITEMS} emails and files."),
+                "Show at least one email or file.".to_owned(),
             ));
         }
 
