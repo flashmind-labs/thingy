@@ -1,5 +1,8 @@
-//! Cards the assistant shows in a chat: routes and charts.
+//! Cards the assistant shows in a chat: routes, charts and what `show` put
+//! in it.
 
+use super::FileRef;
+use crate::EmailRef;
 use serde::{Deserialize, Serialize};
 
 ffi_structs! {
@@ -150,6 +153,26 @@ impl From<RouteCard> for RouteCardV1 {
                 })
                 .collect(),
         }
+    }
+}
+
+ffi_structs! {
+    /// What a `show` call put in the chat, by the call's id, for its card:
+    /// emails that open in the reader and files kept with the chat.
+    pub struct ShownCard {
+        pub emails: Vec<ShownEmail>,
+        pub files: Vec<FileRef>,
+    }
+
+    /// One email of a shown card, with what its row shows before it opens.
+    pub struct ShownEmail {
+        pub email: EmailRef,
+        pub from: String,
+        pub subject: String,
+        /// RFC 3339 in UTC, when known.
+        pub date: Option<String>,
+        /// A line of its text, empty when the model gave none.
+        pub snippet: String,
     }
 }
 

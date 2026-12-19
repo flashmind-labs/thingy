@@ -31,6 +31,7 @@ pub mod search;
 pub(crate) mod server_shell;
 pub(crate) mod sessions;
 pub(crate) mod shell;
+pub(crate) mod show;
 pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
@@ -95,6 +96,10 @@ pub fn registry(
             chat,
         }));
         registry.register(Arc::new(chat::ChatReadTool {
+            user: user.clone(),
+            chat,
+        }));
+        registry.register(Arc::new(show::ShowTool {
             user: user.clone(),
             chat,
         }));

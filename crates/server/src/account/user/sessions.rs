@@ -5,8 +5,8 @@ use crate::{
     agent::images::Picture,
     app::UserNotice,
     protocol::{
-        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ToolArguments,
-        ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
+        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ShownCard,
+        ToolArguments, ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
         AlertRow, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment, NewFile,
@@ -223,6 +223,22 @@ impl User {
 
     pub(crate) async fn route_card(&self, call_id: &str) -> Result<Option<RouteCard>> {
         self.store.route_card(&self.key, call_id).await
+    }
+
+    /// Saves what `show` call `call_id` put in chat `chat`, for its card.
+    pub(crate) async fn save_shown_card(
+        &self,
+        chat: Uuid,
+        call_id: &str,
+        card: &ShownCard,
+    ) -> Result<()> {
+        self.store
+            .save_shown_card(&self.key, chat, call_id, card)
+            .await
+    }
+
+    pub(crate) async fn shown_card(&self, call_id: &str) -> Result<Option<ShownCard>> {
+        self.store.shown_card(&self.key, call_id).await
     }
 
     /// Up to `len` bytes of a sent file from `offset`; `None` when gone or not the user's.

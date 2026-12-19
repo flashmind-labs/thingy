@@ -497,6 +497,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "compaction settings",
         include_str!("../../migrations/0114_compaction_settings.sql"),
     ),
+    (
+        115,
+        "shown cards",
+        include_str!("../../migrations/0115_shown_cards.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

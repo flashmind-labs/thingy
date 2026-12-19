@@ -1,7 +1,11 @@
-//! Route cards: what a `get_route` call found, by the call's id.
+//! Cards saved by the call that made them: what a `get_route` call found
+//! and what a `show` call put in the chat.
 
 use super::Store;
-use crate::{account::user::UserKey, protocol::RouteCard};
+use crate::{
+    account::user::UserKey,
+    protocol::{RouteCard, ShownCard},
+};
 use anyhow::Result;
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,6 +39,41 @@ impl Store {
     ) -> Result<Option<RouteCard>> {
         let card: Option<Value> =
             sqlx::query_scalar("SELECT card FROM route_cards WHERE user_id = $1 AND call_id = $2")
+                .bind(user.as_ref())
+                .bind(call_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(card.map(serde_json::from_value).transpose()?)
+    }
+
+    pub(crate) async fn save_shown_card(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        call_id: &str,
+        card: &ShownCard,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, call_id) DO UPDATE SET card = excluded.card",
+        )
+        .bind(user.as_ref())
+        .bind(call_id)
+        .bind(chat)
+        .bind(serde_json::to_value(card)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The card `call_id` saved, when it is the user's.
+    pub(crate) async fn shown_card(
+        &self,
+        user: &UserKey,
+        call_id: &str,
+    ) -> Result<Option<ShownCard>> {
+        let card: Option<Value> =
+            sqlx::query_scalar("SELECT card FROM shown_cards WHERE user_id = $1 AND call_id = $2")
                 .bind(user.as_ref())
                 .bind(call_id)
                 .fetch_optional(&self.pool)

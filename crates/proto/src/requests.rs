@@ -1460,6 +1460,10 @@ requests! {
     /// to hide it from what the assistant reads, and never stores it.
     /// Servers from before it do not answer it.
     450 AnswerSecret { run_id: String, query_id: String, answer: SecretAnswer } => Call<bool>
+    /// What a `show` call put in the chat, by the call's id, for its card.
+    /// `NotFound` for a call that showed nothing or is not the caller's.
+    /// Servers from before it do not answer it.
+    451 GetShownCard { call_id: String } => Call<ShownCard>
 }
 
 #[cfg(test)]

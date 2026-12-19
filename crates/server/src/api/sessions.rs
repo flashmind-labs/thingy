@@ -110,6 +110,16 @@ pub(super) async fn get_route_card(
         .ok_or(ApiError::NotFound {})
 }
 
+pub(super) async fn get_shown_card(
+    cx: Cx,
+    GetShownCard { call_id }: GetShownCard,
+) -> Reply<ShownCard> {
+    cx.user
+        .shown_card(&call_id)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
 pub(super) async fn get_file(cx: Cx, GetFile { id, offset }: GetFile) -> Reply<FilePart> {
     cx.user
         .file_part(&id, offset, FILE_PART)
