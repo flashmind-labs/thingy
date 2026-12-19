@@ -8,6 +8,7 @@ const usage_details = {
   chat: totals,
   background: { ...totals, calls: 1, input_tokens: 4000, output_tokens: 300, reasoning_tokens: null, cost: 0.004 },
   last_reply: { ...totals, calls: 2, input_tokens: 12_300, cached_tokens: 9_800, output_tokens: 410, reasoning_tokens: null, cost: 0.011 },
+  served_by: ["Parasail"],
 };
 const shot = process.env.USAGE_SCREEN;
 
@@ -21,7 +22,9 @@ test("the credits popover shows the account's, the chat's and the last reply's u
   await expect(account.getByRole("row")).toHaveText(["Today$0.42", "This week$3.10", "This month$12.25", "Total spent$86.60"]);
   const chat = pop.getByRole("region", { name: "This chat" });
   await expect(chat.getByRole("row")).toHaveText(["Cost4 calls$0.042", "Input38k cached45.2k", "Output640 reasoning1.8k", "Background1 call, 4.3k tokens$0.004"]);
-  await expect(pop.getByRole("region", { name: "Last reply" }).getByRole("row").first()).toHaveText("Cost2 calls$0.011");
+  const last = pop.getByRole("region", { name: "Last reply" });
+  await expect(last.getByRole("row").first()).toHaveText("Cost2 calls$0.011");
+  await expect(last.getByRole("row").last()).toHaveText("Served byParasail");
   if (shot) await page.screenshot({ path: shot });
 
   // The shortcut has the keys when the popover opens: Enter opens the page.

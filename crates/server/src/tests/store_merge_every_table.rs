@@ -165,6 +165,7 @@ const BOTH: &[&str] = &[
      VALUES (gen_random_uuid(), '{chat}', $1, 't')",
     "INSERT INTO route_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '[]')",
     "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '{}')",
+    "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
     "INSERT INTO shares (token, user_id, title, conversation, chat_id)
      VALUES ('share-{t}', $1, '', '', '{chat}')",
     "INSERT INTO skills (id, user_id, name, description, body)

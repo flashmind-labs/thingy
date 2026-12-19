@@ -151,6 +151,11 @@ ffi_structs! {
         /// The chat's latest turn on its own.
         #[serde(default)]
         pub last_reply: Option<UsageTotals>,
+        /// The upstream providers OpenRouter sent the latest turn's model
+        /// calls to, such as `Parasail`, in the order they first served it;
+        /// empty when none was recorded.
+        #[serde(default)]
+        pub served_by: Vec<String>,
     }
 
     /// USD the server's OpenRouter key spent, each `None` when OpenRouter

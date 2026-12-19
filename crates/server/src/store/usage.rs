@@ -3,7 +3,7 @@
 
 use super::Store;
 use crate::{
-    agent::metering::{CallUsage, Charge, ChatWork},
+    agent::metering::{CallUsage, Charge},
     protocol::UsageTotals,
 };
 use anyhow::Result;
@@ -15,6 +15,8 @@ pub struct ChatUsage {
     pub turns: Option<UsageTotals>,
     pub background: Option<UsageTotals>,
     pub last_turn: Option<UsageTotals>,
+    /// The providers that served the latest turn's calls, first served first.
+    pub served_by: Vec<String>,
 }
 
 /// `chat_usage` sums: calls, prompt, cached, cache writes, completion,
@@ -56,6 +58,32 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps one model call with the model and the provider that served it.
+    pub(crate) async fn add_model_call(&self, user: &str, call: &CallUsage) -> Result<()> {
+        let usage = &call.tokens;
+        let (chat, run) = match &call.charge {
+            Some(charge) => (Some(charge.chat), Some(charge.work.run_id())),
+            None => (None, None),
+        };
+        sqlx::query(
+            "INSERT INTO model_calls (user_id, chat_id, run_id, model, response_model, provider,
+                 prompt_tokens, completion_tokens, cost)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(user)
+        .bind(chat)
+        .bind(run)
+        .bind(&call.model)
+        .bind(usage.response_model.as_deref())
+        .bind(usage.provider.as_deref())
+        .bind(i64::from(usage.prompt_tokens))
+        .bind(i64::from(usage.completion_tokens))
+        .bind(call.cost)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Adds one model call to the usage of the chat turn or chat upkeep in `charge`.
     pub(crate) async fn add_chat_usage(
         &self,
@@ -64,10 +92,7 @@ impl Store {
         call: &CallUsage,
     ) -> Result<()> {
         let usage = &call.tokens;
-        let run = match &charge.work {
-            ChatWork::Turn(run) => run.as_str(),
-            ChatWork::Background => "",
-        };
+        let run = charge.work.run_id();
         sqlx::query(
             "INSERT INTO chat_usage (user_id, chat_id, run_id, calls, prompt_tokens,
                  cached_tokens, cache_write_tokens, completion_tokens, reasoning_tokens, cost)
@@ -120,10 +145,23 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
 
+        // Who served that turn, by the calls kept since providers were recorded.
+        let served_by: Vec<String> = sqlx::query_scalar(
+            "SELECT provider FROM model_calls WHERE chat_id = $1 AND provider IS NOT NULL
+                 AND run_id = (
+                     SELECT run_id FROM chat_usage WHERE chat_id = $1 AND run_id <> ''
+                     ORDER BY created_at DESC, run_id DESC LIMIT 1)
+             GROUP BY provider ORDER BY min(id)",
+        )
+        .bind(chat)
+        .fetch_all(&self.pool)
+        .await?;
+
         Ok(ChatUsage {
             turns: totals(turns),
             background: totals(background),
             last_turn: totals(last_turn),
+            served_by,
         })
     }
 }

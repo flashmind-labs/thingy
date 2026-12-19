@@ -263,12 +263,14 @@ impl App {
                 chat: chat.turns,
                 background: chat.background,
                 last_reply: chat.last_turn,
+                served_by: chat.served_by,
             },
             None => UsageDetails {
                 account,
                 chat: None,
                 background: None,
                 last_reply: None,
+                served_by: Vec::new(),
             },
         })
     }

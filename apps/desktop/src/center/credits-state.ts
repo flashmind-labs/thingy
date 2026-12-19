@@ -71,6 +71,8 @@ export interface UsageDetails {
   chat: UsageTotals | null;
   background: UsageTotals | null;
   last_reply: UsageTotals | null;
+  /// The providers OpenRouter sent the last reply's calls to; empty when none was recorded.
+  served_by: string[];
 }
 
 /// USD the server's OpenRouter key spent, each null when OpenRouter does not say.
@@ -119,7 +121,12 @@ export function usageSections(details: UsageDetails | null): UsageSection[] {
     sections.push({ title: "This chat", rows });
   }
 
-  if (details.last_reply) sections.push({ title: "Last reply", rows: totalsRows(details.last_reply) });
+  if (details.last_reply) {
+    const rows = totalsRows(details.last_reply);
+    const served = details.served_by;
+    if (served.length) rows.push({ label: "Served by", value: served.join(", "), aside: null });
+    sections.push({ title: "Last reply", rows });
+  }
   return sections;
 }
 

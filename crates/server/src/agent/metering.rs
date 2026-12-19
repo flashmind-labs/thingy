@@ -43,6 +43,16 @@ pub enum ChatWork {
     Background,
 }
 
+impl ChatWork {
+    /// The run id it is kept under: `""` for background work.
+    pub fn run_id(&self) -> &str {
+        match self {
+            Self::Turn(run) => run,
+            Self::Background => "",
+        }
+    }
+}
+
 impl Charge {
     pub fn turn(chat: Uuid, run: &str) -> Self {
         Self {
@@ -146,11 +156,16 @@ forward_llm!(Metered {
                         cost,
                         charge: charge.clone(),
                     };
+                    log_call(&user, &call);
                     let store = store.clone();
                     let user = user.clone();
                     tokio::spawn(async move {
                         if let Err(error) = store.add_token_usage(&user, &call).await {
                             log::warn!("unable to save token usage: {error}");
+                        }
+
+                        if let Err(error) = store.add_model_call(&user, &call).await {
+                            log::warn!("unable to save the model call: {error}");
                         }
 
                         if let Some(charge) = &call.charge
@@ -168,6 +183,25 @@ forward_llm!(Metered {
         Box::pin(stream)
     }
 });
+
+/// Logs which provider served a finished call, for tracing a bad reply.
+fn log_call(user: &str, call: &CallUsage) {
+    let provider = call.tokens.provider.as_deref().unwrap_or("unknown");
+    let served_as = call.tokens.response_model.as_deref().unwrap_or("unknown");
+
+    match &call.charge {
+        Some(charge) => log::info!(
+            "model call served; provider={provider} model={} served_as={served_as} user={user} chat={} run={}",
+            call.model,
+            charge.chat,
+            charge.work.run_id(),
+        ),
+        None => log::info!(
+            "model call served; provider={provider} model={} served_as={served_as} user={user}",
+            call.model,
+        ),
+    }
+}
 
 #[cfg(test)]
 #[path = "../tests/agent_metering.rs"]

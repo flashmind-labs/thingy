@@ -66,6 +66,7 @@ test("the popover groups the account, the chat with its background work, and the
     chat: totals,
     background: { ...totals, calls: 1, input_tokens: 4000, output_tokens: 300, reasoning_tokens: null, cost: 0.004 },
     last_reply: { ...totals, calls: 1, reasoning_tokens: null, cached_tokens: 0 },
+    served_by: ["Alpha", "Beta"],
   };
   const sections = usageSections(details);
   assert.deepEqual(sections.map(s => s.title), ["Account", "This chat", "Last reply"]);
@@ -77,11 +78,13 @@ test("the popover groups the account, the chat with its background work, and the
     { label: "Background", value: "$0.004", aside: "1 call, 4.3k tokens" },
   ]);
   // Unknown reasoning and nothing cached leave the asides out.
-  assert.deepEqual(sections[2]?.rows.map(r => r.aside), ["1 call", null, null]);
+  assert.deepEqual(sections[2]?.rows.map(r => r.aside), ["1 call", null, null, null]);
+  // The providers that served it close the last reply.
+  assert.deepEqual(sections[2]?.rows.at(-1), { label: "Served by", value: "Alpha, Beta", aside: null });
 });
 
 test("an old server or a chat with no turns shows only what is known", () => {
   assert.deepEqual(usageSections(null), []);
   const none = { today: null, week: null, month: null, total: null };
-  assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null }), []);
+  assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [] }), []);
 });

@@ -507,6 +507,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "chat usage",
         include_str!("../../migrations/0116_chat_usage.sql"),
     ),
+    (
+        117,
+        "model calls",
+        include_str!("../../migrations/0117_model_calls.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -51,7 +51,8 @@ async fn a_chat_sums_its_turns_keeps_upkeep_apart_and_knows_its_last_turn() {
         ChatUsage {
             turns: None,
             background: None,
-            last_turn: None
+            last_turn: None,
+            served_by: Vec::new(),
         }
     );
 
@@ -106,4 +107,60 @@ async fn a_chat_sums_its_turns_keeps_upkeep_apart_and_knows_its_last_turn() {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn each_call_keeps_its_provider_and_the_last_turn_names_who_served_it() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let chat = test_chat("served");
+    let first_run = run(&store, &alice, chat, "req-1").await;
+    let first = Charge::turn(chat, &first_run.id);
+    let served = |provider: Option<&str>, charge: &Charge| {
+        let mut call = call(100, 0, 10, 0.001, charge);
+        call.tokens.provider = provider.map(str::to_owned);
+        call.tokens.response_model = Some("vendor/model-0101".to_owned());
+        call
+    };
+
+    for call in [served(Some("Alpha"), &first)] {
+        store.add_model_call("alice", &call).await.unwrap();
+        add(&store, &first, call).await;
+    }
+
+    sqlx::query("UPDATE chat_usage SET created_at = created_at - interval '1 minute'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    store
+        .finish(&alice, &first_run, None, RunStatus::Completed)
+        .await
+        .unwrap();
+    let second = Charge::turn(chat, &run(&store, &alice, chat, "req-2").await.id);
+
+    for provider in [Some("Beta"), None, Some("Gamma"), Some("Beta")] {
+        let call = served(provider, &second);
+        store.add_model_call("alice", &call).await.unwrap();
+        add(&store, &second, call).await;
+    }
+
+    assert_eq!(
+        store.chat_usage(chat).await.unwrap().served_by,
+        ["Beta", "Gamma"]
+    );
+    let kept: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT provider, response_model, run_id FROM model_calls ORDER BY id LIMIT 1",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        [(
+            Some("Alpha".to_owned()),
+            Some("vendor/model-0101".to_owned()),
+            Some(first_run.id.clone())
+        )]
+    );
 }
