@@ -351,6 +351,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut replies = c.stream(&chat).await.unwrap();
@@ -384,6 +385,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
             run_id,
             after: 3,
             progress: false,
+            secrets: false,
         })
         .await
         .unwrap();
@@ -470,6 +472,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut slow_events = c.stream(&slow).await.unwrap();
@@ -489,6 +492,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut busy = c.stream(&busy).await.unwrap();
@@ -511,6 +515,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut empty = c.stream(&empty).await.unwrap();
@@ -531,6 +536,7 @@ async fn cancellation_busy_session_and_invalid_input() {
             run_id: "missing".into(),
             after: 0,
             progress: false,
+            secrets: false,
         })
         .await
         .unwrap();
@@ -800,6 +806,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
             spoken: false,
             screen: None,
             progress: false,
+            secrets: false,
             thinking_pick: None,
         })
         .await
@@ -882,6 +889,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
             spoken: false,
             screen: None,
             progress: false,
+            secrets: false,
             thinking_pick: None,
         })
         .await
@@ -1022,6 +1030,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
             spoken: false,
             screen: None,
             progress: false,
+            secrets: false,
             thinking_pick: None,
         })
         .await
@@ -1372,6 +1381,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut replies = desk.stream(&chat).await.unwrap();
@@ -1412,6 +1422,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
             spoken: false,
             screen: None,
             progress: false,
+            secrets: false,
             thinking_pick: None,
         })
         .await
@@ -1505,6 +1516,7 @@ async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut asked = desk.stream(&ask).await.unwrap();
@@ -1541,6 +1553,7 @@ async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
             run_id: run_id.clone(),
             after: 0,
             progress: false,
+            secrets: false,
         })
         .await
         .unwrap();
@@ -1590,6 +1603,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
         spoken: false,
         screen: None,
         progress: false,
+        secrets: false,
         thinking_pick: None,
     };
     let mut replies = c.stream(&chat).await.unwrap();

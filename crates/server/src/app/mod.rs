@@ -19,6 +19,7 @@ mod run;
 mod skills;
 mod starters;
 mod submit;
+pub(crate) mod terminals;
 #[cfg(test)]
 pub(crate) mod testing;
 mod voice;
@@ -93,6 +94,8 @@ pub struct App {
     runs: AsyncMutex<HashMap<String, Arc<LiveRun>>>,
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
     device_queries: device::DeviceQueries,
+    /// Command sessions kept running for chats, and their secret cards.
+    terminals: terminals::Terminals,
     /// The users' Macs linked now, which the assistant can use.
     desktops: Arc<desktop::Desktops>,
     /// Set once the server starts stopping.
@@ -260,6 +263,7 @@ impl App {
             users: Mutex::new(HashMap::new()),
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
+            terminals: terminals::Terminals::default(),
             desktops,
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),

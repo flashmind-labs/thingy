@@ -258,6 +258,7 @@ impl Server {
             spoken: false,
             screen: None,
             progress: false,
+            secrets: false,
             thinking_pick: None,
         };
         let mut replies = client.stream(&chat).await.expect("the chat starts");
@@ -290,6 +291,7 @@ impl Server {
                         run_id,
                         after,
                         progress: false,
+                        secrets: false,
                     })
                     .await
                     .expect("the events resume");

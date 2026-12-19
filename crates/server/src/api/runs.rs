@@ -15,7 +15,10 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> {
-    let progress = Progress::from(req.progress);
+    let progress = Progress {
+        compacting: req.progress,
+        secrets: req.secrets,
+    };
     let untyped = req.message.trim().is_empty();
 
     if (untyped && req.voice.is_none()) || req.message.len() > 32768 {
@@ -82,7 +85,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx),
+        draws: draws(&cx, req.secrets),
         handed: None,
         resumed: false,
         voice: req.voice,
@@ -128,12 +131,13 @@ pub(super) async fn speak_notice(
 }
 
 /// What a run started by this caller can show; only the macOS app draws charts.
-pub(super) fn draws(cx: &Cx) -> Draws {
+pub(super) fn draws(cx: &Cx, secrets: bool) -> Draws {
     let desktop = cx.device == (DeviceKind::Desktop {});
     Draws {
         charts: desktop,
         cards: true,
         sources: true,
+        secrets,
     }
 }
 
@@ -235,6 +239,7 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         run_id,
         after,
         progress,
+        secrets,
     } = req;
 
     if after < 0 {
@@ -242,28 +247,30 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
     }
 
     let run = owned_run(&cx, &run_id).await?;
-    follow(&cx, run, after, Progress::from(progress), &sink).await
+    let progress = Progress {
+        compacting: progress,
+        secrets,
+    };
+    follow(&cx, run, after, progress, &sink).await
 }
 
-/// Whether a stream carries the events older apps cannot read, which say
-/// what the run does while nothing else streams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Progress {
-    Shown,
-    Hidden,
-}
-
-impl From<bool> for Progress {
-    fn from(asked: bool) -> Self {
-        if asked { Self::Shown } else { Self::Hidden }
-    }
+/// Which events older apps cannot read a stream carries: those that say
+/// what the run does while nothing else streams, and secret cards.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Progress {
+    pub(super) compacting: bool,
+    pub(super) secrets: bool,
 }
 
 impl Progress {
     /// Whether a stream with this setting sends `event`.
     pub(super) fn sends(self, event: &RunEvent) -> bool {
         match event {
-            RunEvent::Compacting {} | RunEvent::Compacted {} => self == Self::Shown,
+            RunEvent::Compacting {} | RunEvent::Compacted {} => self.compacting,
+            RunEvent::DeviceQuery {
+                query: DeviceQuery::Secret { .. },
+                ..
+            } => self.secrets,
             _ => true,
         }
     }
@@ -327,6 +334,21 @@ pub(super) async fn follow(
     }
 }
 
+/// Takes the user's answer to a secret card; the secret is never logged or kept.
+pub(super) async fn answer_secret(cx: Cx, req: AnswerSecret) -> Reply<bool> {
+    let AnswerSecret {
+        run_id,
+        query_id,
+        answer,
+    } = req;
+    owned_run(&cx, &run_id).await?;
+
+    cx.app
+        .answer_secret(cx.user.id(), &run_id, &query_id, answer)
+        .await
+        .map_err(ApiError::bad_request)
+}
+
 pub(super) async fn device_result(cx: Cx, req: DeviceResult) -> Reply<bool> {
     owned_run(&cx, &req.run_id).await?;
     Ok(cx.app.resolve_device_query(&req.query_id, req.answer).await)
@@ -339,6 +361,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         query_id,
         decision,
         for_session,
+        secrets,
     } = req;
     // A call of an agent the running turn spawned waits for its answer in the turn.
     if let Some(run) = cx
@@ -367,7 +390,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         thinking: None,
         origin: cx.device,
         platform: None,
-        draws: draws(&cx),
+        draws: draws(&cx, secrets),
         handed: None,
         resumed: false,
         voice: None,

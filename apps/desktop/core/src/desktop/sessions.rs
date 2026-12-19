@@ -8,11 +8,10 @@
 use super::shell::folder;
 use secrecy::SecretString;
 use std::path::Path;
+#[cfg(all(unix, not(test)))]
+use std::sync::LazyLock;
 #[cfg(unix)]
-use std::{
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use thingy_proto::desktop::{Reply, SessionRead};
 use thingy_terminal::Scrubber;
 #[cfg(unix)]
@@ -29,8 +28,26 @@ const FIRST_WAIT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
-#[cfg(unix)]
+#[cfg(all(unix, not(test)))]
 static SESSIONS: LazyLock<Arc<Sessions<()>>> = LazyLock::new(|| Sessions::new(IDLE));
+
+/// This Mac's sessions.
+#[cfg(all(unix, not(test)))]
+fn sessions() -> Arc<Sessions<()>> {
+    SESSIONS.clone()
+}
+
+// Each test thread has sessions of its own, so a test that ends a link,
+// which stops them all, leaves another test's alone.
+#[cfg(all(unix, test))]
+thread_local! {
+    static SESSIONS: Arc<Sessions<()>> = Sessions::new(IDLE);
+}
+
+#[cfg(all(unix, test))]
+fn sessions() -> Arc<Sessions<()>> {
+    SESSIONS.with(Arc::clone)
+}
 
 /// Starts `command` in `cwd` or else the home folder.
 pub(super) async fn start(command: &str, cwd: Option<&Path>) -> Reply {
@@ -51,7 +68,7 @@ pub(super) async fn start(command: &str, cwd: Option<&Path>) -> Reply {
             .env("NO_COLOR", "1");
         let shown = cwd.map(|cwd| cwd.display().to_string()).unwrap_or_default();
 
-        match SESSIONS.start((), shell, command, shown) {
+        match sessions().start((), shell, command, shown) {
             Ok((number, session)) => {
                 let output = session.read(FIRST_WAIT, &others()).await;
                 Reply::Session(to_read(number, output))
@@ -71,7 +88,7 @@ pub(super) async fn start(command: &str, cwd: Option<&Path>) -> Reply {
 pub(super) async fn read(number: u32, wait_ms: u32) -> Reply {
     #[cfg(unix)]
     {
-        let Some(session) = SESSIONS.get(&(), number) else {
+        let Some(session) = sessions().get(&(), number) else {
             return missing(number);
         };
         let wait = Duration::from_millis(wait_ms.into()).min(MAX_WAIT);
@@ -90,7 +107,7 @@ pub(super) async fn read(number: u32, wait_ms: u32) -> Reply {
 pub(super) async fn write(number: u32, text: &str) -> Reply {
     #[cfg(unix)]
     {
-        let Some(session) = SESSIONS.get(&(), number) else {
+        let Some(session) = sessions().get(&(), number) else {
             return missing(number);
         };
 
@@ -112,7 +129,7 @@ pub(super) async fn write(number: u32, text: &str) -> Reply {
 /// Stops session `number`.
 pub(super) fn stop(number: u32) -> Reply {
     #[cfg(unix)]
-    let stopped = SESSIONS.stop(&(), number);
+    let stopped = sessions().stop(&(), number);
     #[cfg(not(unix))]
     let stopped = false;
 
@@ -127,7 +144,7 @@ pub(super) fn stop(number: u32) -> Reply {
 /// Stops every session, as the link to the server ended.
 pub fn stop_all() {
     #[cfg(unix)]
-    SESSIONS.stop_all(&());
+    sessions().stop_all(&());
 }
 
 /// The command line and folder of session `number`, as the secret card
@@ -135,7 +152,7 @@ pub fn stop_all() {
 pub fn describe(number: u32) -> Option<(String, String)> {
     #[cfg(unix)]
     {
-        SESSIONS
+        sessions()
             .get(&(), number)
             .filter(|session| session.running())
             .map(|session| (session.command.clone(), session.cwd.clone()))
@@ -154,7 +171,7 @@ pub fn describe(number: u32) -> Option<(String, String)> {
 pub async fn write_secret(number: u32, secret: SecretString) -> Result<usize, String> {
     #[cfg(unix)]
     {
-        let session = SESSIONS
+        let session = sessions()
             .get(&(), number)
             .filter(|session| session.running())
             .ok_or_else(|| format!("mac-{number} is no longer running."))?;
@@ -188,7 +205,7 @@ pub(super) fn scrub(text: String) -> String {
 fn others() -> Vec<SecretString> {
     #[cfg(unix)]
     {
-        SESSIONS.secrets(|_| true)
+        sessions().secrets(|_| true)
     }
 
     #[cfg(not(unix))]

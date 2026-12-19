@@ -23,3 +23,8 @@ Never move file bytes through a command's text, and never look for kept chat fil
 `server_run_command` runs a command on Thingy's own Linux server, not the Mac: use it for work
 that does not need the Mac, such as a headless browser with agent-browser or a service that
 keeps running.
+
+For a command that asks questions, such as a CLI login, pass `interactive: true` to either
+tool: it keeps running with its input open as a session (`mac-1`, `server-1`). Read it and
+type answers with `command_session`, and use `ask_secret` for any password or code. Stop a
+session you no longer need.

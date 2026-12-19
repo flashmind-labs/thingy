@@ -29,6 +29,7 @@ mod route;
 pub(crate) mod save_file;
 pub mod search;
 pub(crate) mod server_shell;
+pub(crate) mod sessions;
 pub(crate) mod shell;
 pub(crate) mod skills;
 pub(crate) mod stocks;

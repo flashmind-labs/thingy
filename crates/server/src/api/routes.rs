@@ -48,6 +48,7 @@ pub fn router() -> Router {
         .call(stop_agent)
         .stream(get_events)
         .call(device_result)
+        .call(answer_secret)
         .call(list_sessions)
         .call(list_chats)
         .call(search_chats)

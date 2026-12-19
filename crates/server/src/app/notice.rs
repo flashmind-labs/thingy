@@ -137,6 +137,8 @@ pub struct Draws {
     pub cards: bool,
     /// Source chips: the app shows the web pages a reply used, so the model need not list them.
     pub sources: bool,
+    /// Secret cards (`DeviceQuery::Secret`), so the turn may ask for a password with `ask_secret`.
+    pub secrets: bool,
 }
 
 /// The user's answer to the tool call a session stopped on.

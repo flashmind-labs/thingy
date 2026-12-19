@@ -8,7 +8,7 @@
 //! Homebrew it is outside the user's rules, so neither Always nor a turn's
 //! Mac allow covers it.
 
-use super::connect::keep_alive;
+use super::{connect::keep_alive, sessions::Place};
 use crate::{
     app::desktop::{MacError, ask_once},
     apps::permissions::{
@@ -16,7 +16,7 @@ use crate::{
         safety::{self, Risk},
     },
     protocol::{
-        Approval, ApprovalField,
+        Approval, ApprovalField, SessionHost,
         desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply, Request},
     },
 };
@@ -102,6 +102,11 @@ impl Call {
     }
 }
 
+/// Whether a call asks for a command session rather than one run.
+pub(crate) fn interactive(args: &Value) -> bool {
+    args.get("interactive").and_then(Value::as_bool) == Some(true)
+}
+
 /// What the model reads of a finished command.
 pub(crate) fn report(run: &CommandRun) -> String {
     let ended = match (run.timed_out, run.exit_code) {
@@ -125,6 +130,8 @@ pub(crate) struct RunCommandTool {
     pub(crate) desktop: Connection,
     /// The call the user just allowed, when [`ASKS_BEFORE_RUNNING`].
     pub(crate) approved: Option<String>,
+    /// Where `interactive` starts a session.
+    pub(crate) sessions: Option<Place>,
 }
 
 #[async_trait]
@@ -136,9 +143,11 @@ impl Tool for RunCommandTool {
     fn description(&self) -> &str {
         "Run a shell command on the user's Mac with their interactive login zsh (their .zprofile and \
          .zshrc, so Homebrew is on PATH) and read its exit code and the end of its stdout and stderr. Use this whenever \
-         a task needs the command line: never open Terminal and type commands into it. It \
-         takes no input, so nothing interactive (no sudo password, no prompts; pass flags \
-         such as -y). It runs in the home folder unless cwd is given, for at most \
+         a task needs the command line: never open Terminal and type commands into it. \
+         Without interactive it takes no input (pass flags such as -y). With interactive: true \
+         it starts in a terminal of its own with its input open and returns a session such as \
+         mac-1 and its first output: use command_session to read it and type lines, and \
+         ask_secret when it asks for a password or code. It runs in the home folder unless cwd is given, for at most \
          timeout_secs (default 900, also the most), then everything it started is stopped. \
          Send the output of anything left running in the background to a file. Never use it \
          to type into or control other apps."
@@ -161,6 +170,10 @@ impl Tool for RunCommandTool {
                     "minimum": 1,
                     "maximum": COMMAND_TIMEOUT_MAX_SECS,
                     "description": "Seconds before it is stopped. Default 900, the most."
+                },
+                "interactive": {
+                    "type": "boolean",
+                    "description": "Keep it running with its input open, as a session, for logins and prompts. timeout_secs does not apply."
                 }
             },
             "required": ["command"],
@@ -206,6 +219,18 @@ impl Tool for RunCommandTool {
                     approval: call.card(),
                 }),
             ));
+        }
+
+        if interactive(&ctx.args) {
+            let started = match &self.sessions {
+                Some(place) => place.start(SessionHost::Mac, &call).await,
+                None => Err("Interactive commands are not available here.".to_owned()),
+            };
+
+            return Ok(match started {
+                Ok(said) => ToolResult::success(id, said),
+                Err(reason) => ToolResult::failure(id, reason),
+            });
         }
 
         let wait = Duration::from_secs(call.timeout_secs) + REPLY_MARGIN;

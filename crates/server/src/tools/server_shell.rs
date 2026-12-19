@@ -14,9 +14,13 @@
 
 use super::{
     connect::keep_alive,
-    shell::{Call, report},
+    sessions::Place,
+    shell::{Call, interactive, report},
 };
-use crate::protocol::desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun};
+use crate::protocol::{
+    SessionHost,
+    desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun},
+};
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
@@ -142,15 +146,8 @@ async fn run_with(
     };
     let limit = Duration::from_secs(timeout_secs.clamp(1, COMMAND_TIMEOUT_MAX_SECS));
 
-    let mut process = Command::new(program);
+    let mut process = shell_command(program, args, command, cwd);
     process
-        .args(args)
-        .arg(SCRIPT)
-        .arg("bash")
-        .arg(folder(cwd))
-        .arg(command)
-        .env_clear()
-        .envs(command_env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -195,6 +192,28 @@ async fn run_with(
         stderr: collect(stderr).await,
         timed_out,
     })
+}
+
+/// `program` with `args` running [`SCRIPT`] for `command` in `cwd`, with
+/// [`command_env`] and nothing else: no stdio set, for a pipe or a terminal.
+fn shell_command(program: &str, args: &[&str], command: &str, cwd: Option<&Path>) -> Command {
+    let mut process = Command::new(program);
+    process
+        .args(args)
+        .arg(SCRIPT)
+        .arg("bash")
+        .arg(folder(cwd))
+        .arg(command)
+        .env_clear()
+        .envs(command_env());
+    process
+}
+
+/// `command` as the shell runs it in `cwd`, for a command session: the
+/// terminal gives it its stdio and its own session and process group.
+pub(crate) fn session_command(command: &str, cwd: Option<&Path>) -> Command {
+    let [program, flags] = SHELL;
+    shell_command(program, &[flags], command, cwd)
 }
 
 enum Ended {
@@ -315,7 +334,10 @@ impl Tail {
     }
 }
 
-pub(crate) struct ServerCommandTool;
+pub(crate) struct ServerCommandTool {
+    /// Where `interactive` starts a session; `None` for an agent's calls.
+    pub(crate) sessions: Option<Place>,
+}
 
 #[async_trait]
 impl Tool for ServerCommandTool {
@@ -327,8 +349,11 @@ impl Tool for ServerCommandTool {
         "Run a shell command on Thingy's own Linux server (Debian, in a container), not on the \
          user's Mac: use mac_run_command for the Mac. It runs as root with bash -lc and returns \
          its exit code and the end of its stdout and stderr. You fully own this machine: \
-         install with apt-get install -y, npm install -g, pip, run services. It takes no input, \
-         so nothing interactive (pass flags such as -y). It runs in /data/workspace unless cwd \
+         install with apt-get install -y, npm install -g, pip, run services. Without \
+         interactive it takes no input (pass flags such as -y). With interactive: true it starts \
+         in a terminal of its own with its input open and returns a session such as server-1 \
+         and its first output: use command_session to read it and type lines, and ask_secret \
+         when it asks for a password or code. It runs in /data/workspace unless cwd \
          is given, for at most timeout_secs (default 900, also the most); a command still \
          running then is stopped with everything in its process group. Only /data survives a \
          redeploy: keep files, clones and installs you want to keep under /data/workspace \
@@ -359,6 +384,10 @@ impl Tool for ServerCommandTool {
                     "minimum": 1,
                     "maximum": COMMAND_TIMEOUT_MAX_SECS,
                     "description": "Seconds before it is stopped. Default 900, the most."
+                },
+                "interactive": {
+                    "type": "boolean",
+                    "description": "Keep it running with its input open, as a session, for logins and prompts. timeout_secs does not apply."
                 }
             },
             "required": ["command"],
@@ -383,6 +412,19 @@ impl Tool for ServerCommandTool {
             Ok(call) => call,
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
+
+        if interactive(&ctx.args) {
+            let started = match &self.sessions {
+                Some(place) => place.start(SessionHost::Server, &call).await,
+                None => Err("Interactive commands are not available here.".to_owned()),
+            };
+
+            return Ok(match started {
+                Ok(said) => ToolResult::success(id, said),
+                Err(reason) => ToolResult::failure(id, reason),
+            });
+        }
+
         let cancel = ctx.cancel_token().clone();
         let ran = keep_alive(
             &ctx,

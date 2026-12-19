@@ -17,7 +17,7 @@ use super::{
     linked, mac_prompt, register_web_tools,
     steer::{self, Pass},
 };
-use crate::app::TurnKind;
+use crate::app::{TurnKind, terminals::ChatKey};
 use crate::{
     account::user::User,
     agent::attachments::{self, Handed},
@@ -395,10 +395,44 @@ impl App {
             }));
         }
 
+        // Command sessions keep running between calls for this chat, on the server
+        // and on a Mac that lets Thingy run commands; a turn nobody watches, or one
+        // on untrusted text, gets none.
+        let owner = ChatKey {
+            user: user.id().to_owned(),
+            chat,
+        };
+        let sessions = (!background && !untrusted)
+            .then(|| tools::sessions::Place {
+                app: self.clone(),
+                owner: owner.clone(),
+                server: tools::server_shell::available(),
+                mac: commands
+                    .clone()
+                    .filter(|_| permissions::mac_free(&rules).is_some()),
+            })
+            .filter(tools::sessions::Place::any);
+
+        if let Some(place) = &sessions {
+            registry.register(Arc::new(tools::sessions::CommandSessionTool {
+                place: place.clone(),
+            }));
+            // Only an app that shows secret cards gets to ask for a secret.
+            if message.draws.secrets {
+                registry.register(Arc::new(tools::sessions::AskSecretTool {
+                    place: place.clone(),
+                    run_id: run.id.clone(),
+                }));
+            }
+            tools::sessions::stop_on_cancel(place.clone(), live.cancel.clone(), live.done.clone());
+        }
+
         // Commands on the server run without asking, like the Mac's, so a turn
         // on untrusted text never gets them.
         if !untrusted && tools::server_shell::available() {
-            registry.register(Arc::new(tools::ServerCommandTool));
+            registry.register(Arc::new(tools::ServerCommandTool {
+                sessions: sessions.clone(),
+            }));
             // Files the commands work on: from the Mac, the chat or the web.
             registry.register(Arc::new(tools::ServerSaveFileTool {
                 user: user.clone(),
@@ -475,6 +509,7 @@ impl App {
                 registry.register(Arc::new(tools::RunCommandTool {
                     desktop: connection,
                     approved: allowed_once.clone(),
+                    sessions: sessions.clone(),
                 }));
             }
         }
@@ -510,8 +545,11 @@ impl App {
             }
 
             if tools::server_shell::available() {
-                plain.push(Arc::new(tools::ServerCommandTool));
+                plain.push(Arc::new(tools::ServerCommandTool { sessions: None }));
             }
+            // An agent reads no secret typed into the chat's sessions either.
+            let plain = tools::sessions::scrub_tools(plain, self, &owner);
+            let agent_app_tools = tools::sessions::scrub_tools(agent_app_tools, self, &owner);
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
@@ -577,6 +615,8 @@ impl App {
         if let Some(agent_turn) = &agent_turn {
             registry.register(agent_turn.tool());
         }
+        // No tool result shows a secret typed into the chat's sessions.
+        tools::sessions::scrub(&mut registry, self, &owner);
 
         let kind = if is_cron {
             "routine"
