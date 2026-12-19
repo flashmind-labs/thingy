@@ -16,3 +16,15 @@ test("an app step reads as its tool, with a batch's count, live and saved alike"
   assert.equal(stepLabel("connect_app", "Connecting Fastmail…"), "Connecting Fastmail…");
   assert.equal(stepLabel("", ""), "Using a tool");
 });
+
+test("device tools show the server's words, and the tools before them still read in older chats", () => {
+  for (const name of ["run_command", "read_file", "send_file"]) {
+    assert.ok(DESCRIBED.has(name), name);
+  }
+  assert.equal(stepLabel("run_command", "Running ls on Sam's Mac"), "Running ls on Sam's Mac");
+  assert.equal(toolLabel("run_command"), "Running a command");
+  assert.equal(toolLabel("read_file"), "Reading a file");
+  for (const name of ["mac_run_command", "server_run_command", "mac_save_file", "server_save_file", "attach_file", "mac_brew_install"]) {
+    assert.notEqual(toolLabel(name), name, name);
+  }
+});

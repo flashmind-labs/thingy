@@ -25,7 +25,9 @@ pub const DETAIL_MAX: usize = 8 * 1024;
 const LABELS_WAIT: Duration = Duration::from_millis(500);
 /// The server saves follow-up replies as this tool's result.
 pub const SUGGEST_REPLIES: &str = "suggest_replies";
-/// Its result names a file Thingy sent, which shows as a card.
+/// Its result names a file Thingy sent, which shows as a card, or lists the
+/// picture it sent, the same as `send_image`'s; a picture names its file too,
+/// for apps released before.
 const SEND_FILE: &str = "send_file";
 /// Its result lists pictures, from the web or kept with the chat.
 const SEND_IMAGE: &str = "send_image";
@@ -386,8 +388,8 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         label: tool_labels::action_label(name, output).map(str::to_owned),
         call_id: call_id.to_owned(),
         success,
-        file: sent_file(name, output),
         images: sent_images(name, output),
+        file: sent_file(name, output),
         products: (name == SHOW_PRODUCTS)
             .then(|| products::shown(output))
             .flatten(),
@@ -485,9 +487,14 @@ struct FileOutput {
 }
 
 /// The file a `send_file`, `video_gen` or `3d_gen` result names, or `None`
-/// for any other tool.
+/// for any other tool and for a result that lists pictures, which show as
+/// pictures instead.
 fn sent_file(name: &str, output: &str) -> Option<SentFile> {
     if name != SEND_FILE && name != ATTACH_FILE && !MADE_FILES.contains(&name) {
+        return None;
+    }
+
+    if !sent_images(name, output).is_empty() {
         return None;
     }
 
@@ -501,10 +508,10 @@ struct ImagesOutput {
     images: Vec<SentImage>,
 }
 
-/// The pictures a `send_image`, `image_gen` or `attach_file` result lists,
-/// or none for any other tool.
+/// The pictures a `send_image`, `image_gen`, `send_file` or `attach_file`
+/// result lists, or none for any other tool.
 fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
-    if ![SEND_IMAGE, IMAGE_GEN, ATTACH_FILE].contains(&name) {
+    if ![SEND_IMAGE, IMAGE_GEN, SEND_FILE, ATTACH_FILE].contains(&name) {
         return Vec::new();
     }
 

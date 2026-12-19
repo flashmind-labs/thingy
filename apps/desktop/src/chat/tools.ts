@@ -83,6 +83,9 @@ export const TOOL_LABELS: Record<string, string> = {
   end_routine: "Ending this routine",
   request_grant: "Asking to allow a routine",
   install_skill: "Installing a skill",
+  run_command: "Running a command",
+  read_file: "Reading a file",
+  // Tools from before devices, still in older chats.
   mac_brew_search: "Searching Homebrew",
   mac_brew_install: "Installing with Homebrew",
   mac_run_command: "Running a command on the Mac",
@@ -109,7 +112,7 @@ export const DESCRIBED = new Set([
   "desktop", "send_file", "exec", "attach", "connect_app",
   "install_skill", "mac_brew_search", "mac_brew_install",
   "mac_run_command", "server_run_command", "attach_file",
-  "mac_save_file", "server_save_file",
+  "mac_save_file", "server_save_file", "run_command", "read_file",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.

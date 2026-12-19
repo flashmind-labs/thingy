@@ -62,7 +62,7 @@ fn sent_images_reads_urls_and_kept_files() {
     );
     assert_eq!(images[0].caption, "A");
     assert!(matches!(&images[1].source, ImageSource::File(file) if file.id == "f2"));
-    assert!(sent_images(SEND_FILE, output).is_empty());
+    assert!(sent_images("web_search", output).is_empty());
     assert!(sent_images(SEND_IMAGE, "failed").is_empty());
 }
 
@@ -79,6 +79,20 @@ fn attached_files_show_as_pictures_or_file_cards() {
     let file = sent_file("attach_file", zip).expect("a file card");
     assert_eq!(file.name, "backup.zip");
     assert!(sent_images("attach_file", zip).is_empty());
+}
+
+#[test]
+fn a_picture_send_file_sent_shows_as_a_picture_and_its_file_stays_for_older_apps() {
+    let picture = r#"{"action":"send_image","images":[{"file":{"id":"f7","name":"qr.png","mime":"image/png","size":120},"caption":""}],"file":{"id":"f7","name":"qr.png","mime":"image/png","size":120}}"#;
+    let step = tool_step(SEND_FILE, "c1", picture, true);
+    assert_eq!(step.images.len(), 1);
+    assert!(matches!(&step.images[0].source, ImageSource::File(file) if file.id == "f7"));
+    assert!(step.file.is_none());
+
+    let pdf = r#"{"action":"send_file","file":{"id":"f8","name":"a.pdf","mime":"application/pdf","size":9},"caption":""}"#;
+    let step = tool_step(SEND_FILE, "c2", pdf, true);
+    assert!(step.images.is_empty());
+    assert_eq!(step.file.expect("a file card").id, "f8");
 }
 
 #[test]
