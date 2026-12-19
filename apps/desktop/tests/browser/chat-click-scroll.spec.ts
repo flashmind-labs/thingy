@@ -109,7 +109,9 @@ test("scrolling right after a click is not undone", async ({ page }) => {
   await clickInPlace(page, copy);
   await page.mouse.wheel(0, -300);
   await expect.poll(() => scrollTop(page)).toBeLessThan(end);
-  const scrolled = await scrollTop(page);
+  // WebKit animates the wheel: wait for it to come to rest.
+  let scrolled = Number.NaN;
+  await expect.poll(async () => { const was = scrolled; scrolled = await scrollTop(page); return scrolled === was; }, { intervals: [100] }).toBe(true);
   await settle(page);
   expect(await scrollTop(page)).toBe(scrolled);
   await expect(page.locator("#latest")).toBeVisible();
@@ -131,14 +133,81 @@ test("a click at the end of a reply still arriving keeps following it", async ({
   await page.locator("#ask").fill("Show code");
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(60)}</p>` }));
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(60)}</p>` }));
   const copy = page.locator("#body pre button[data-copy]").last();
   await expect(copy).toBeVisible();
   await settle(page);
 
   await clickInPlace(page, copy);
-  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(400)}</p>` }));
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: `<pre><code>example</code></pre><p>${"Streaming text. ".repeat(400)}</p>` }));
   await settle(page);
   expect(await page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
+});
+
+const asked = (text: string) => ({ role: "user", text, at: 10, images: [], model: "", thinking: "" });
+const answered = (steps: unknown[], replies: string[] = []) => ({ role: "assistant", steps, replies, model: "" });
+const gap = (page: Page) => page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight);
+
+/// Hands the channel of the next `command` to `window.sendChatEvent`, leaving the call open.
+async function captureChannel(page: Page, command: string) {
+  await page.evaluate(name => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+      if (called === name && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(called, args);
+    };
+  }, command);
+}
+
+const atEnd: { name: string; turns: unknown[]; target: (page: Page) => Locator }[] = [
+  { name: "Copy", turns: [asked("Show code"), answered([{ kind: "text", html: "<pre><code>example</code></pre>" }])], target: page => page.locator("#body pre button[data-copy]").last() },
+  { name: "a suggested reply", turns: [asked("Explain"), answered([{ kind: "text", html: "<p>Answer</p>" }], ["Tell me more", "Show an example"])], target: page => page.getByRole("button", { name: "Tell me more" }) },
+  { name: "a file", turns: [asked("Make a file"), answered([{ kind: "tool", ...search, name: "send_file", label: "Send file", file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 } }, { kind: "text", html: "<p>Done.</p>" }])], target: page => page.locator("#body .dfile").last() },
+  { name: "a link", turns: [asked("Find it"), answered([{ kind: "text", html: "<p>See <a href=\"https://example.com\">example</a>.</p>" }])], target: page => page.locator("#body a[href='https://example.com']") },
+];
+
+for (const { name, turns, target } of atEnd) test(`clicking ${name} at the end of a followed chat keeps it at its end`, async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [...earlier(4), ...turns]);
+  await page.evaluate(() => window.__navigation.hold("send_prompt"));
+  await expect(target(page)).toBeVisible();
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+
+  await clickInPlace(page, target(page));
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// WebKit pulled the log up as the card's buttons went, and the scroll that
+// came once the card was redrawn read as the reader's.
+test("allowing a card at the end of the chat keeps following the reply after it", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [...earlier(4), asked("Send it"), { role: "approval", query_id: "send-1", app: "Fastmail", action: "send email", fields: [{ label: "To", value: "sam@example.com", item: null }, { label: "Subject", value: "Hello", item: null }] }]);
+  await captureChannel(page, "answer_approval");
+  const allow = page.locator(".dcard button[data-d='allow']");
+  await expect(allow).toBeVisible();
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+
+  await clickInPlace(page, allow);
+  await expect(allow).toHaveCount(0);
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "started", run_id: "run-1" }));
+  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: `<p>${"Sent. ".repeat(300)}</p>` }));
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

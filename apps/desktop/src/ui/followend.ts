@@ -47,7 +47,16 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
     for (const element of next) if (!observed.has(element)) resize.observe(element);
     observed = next;
   };
-  const changes = new MutationObserver(update);
+  // WebKit pulls a log at its end up to a shorter end as soon as rows go,
+  // even ones put back in the same render, and fires the scroll only once
+  // they are back, when it reads as the reader's. A following log goes
+  // back to its end before that, unless a click holds it.
+  const changes = new MutationObserver(() => {
+    update();
+
+    const hold = followed.get(box)?.hold;
+    if (box.isConnected && box.stuck !== false && !hold?.element.isConnected) box.scrollTop = box.scrollHeight;
+  });
   changes.observe(box, { childList: true, subtree: true });
   const follow: Follow = { resize, changes, hold: null, off: holdClicks(box, hooks) };
   followed.set(box, follow);
