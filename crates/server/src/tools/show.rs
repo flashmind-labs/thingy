@@ -74,8 +74,8 @@ impl Tool for ShowTool {
                         "type": "object",
                         "properties": {
                             "app": { "type": "string", "enum": ["gmail", "outlook", "fastmail"] },
-                            "id": { "type": "string", "description": "The mailbox's message id." },
-                            "account": { "type": "string", "description": "The Fastmail account id, when the call that found it named one." },
+                            "id": { "type": "string", "description": "The message id: Gmail's messageId (not its threadId), Outlook's message id or Fastmail's email id." },
+                            "account": { "type": "string", "description": "For Fastmail, the account argument the mail call used, when it gave one." },
                             "from": { "type": "string" },
                             "subject": { "type": "string" },
                             "date": { "type": "string", "description": "RFC 3339." },
