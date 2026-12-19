@@ -41,8 +41,9 @@ pub(crate) const ASK_SECRET: &str = "ask_secret";
 const FIRST_WAIT: Duration = Duration::from_secs(3);
 /// The longest a read waits for something new.
 const MAX_WAIT_SECS: u64 = 60;
-/// How long a secret card waits for the user.
-const SECRET_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How long a secret card waits for the user: well within the turn's own
+/// limit, so a slow answer does not end the turn and its sessions with it.
+const SECRET_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How long past its own wait the Mac may take to answer.
 const REPLY_MARGIN: Duration = Duration::from_secs(30);
 
