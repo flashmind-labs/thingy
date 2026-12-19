@@ -90,7 +90,7 @@ fn a_save_to_the_home_folder_expands_the_tilde() {
     let home = tempfile::tempdir().unwrap();
     let path = expand(Path::new("~/Documents/a.txt"), Some(home.path()));
 
-    assert!(matches!(save_at(&path, b"x", false), Ok(_)));
+    assert!(save_at(&path, b"x", false).is_ok());
     assert_eq!(
         std::fs::read(home.path().join("Documents/a.txt")).unwrap(),
         b"x"
