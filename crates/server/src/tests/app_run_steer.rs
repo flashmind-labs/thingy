@@ -570,3 +570,98 @@ fn recovery_that_summarizes_says_so() {
     assert!(recovery_compacts(&summarizing));
     assert!(!recovery_compacts(&retrying));
 }
+
+#[tokio::test]
+async fn a_message_taken_back_before_the_run_takes_it_answers_ended() {
+    let live = crate::agent::live::LiveRun::new(Default::default());
+    assert!(!live.drop_steer("Hello"), "nothing waits in a closed run");
+
+    live.open_steering();
+    let first = live.steer("Same".into());
+    let second = live.steer("Same".into());
+    let other = live.steer("Other".into());
+    assert!(live.drop_steer("Same"), "the oldest one is taken back");
+    assert_eq!(first.await.expect("answered"), Steered::Ended {});
+    assert!(!live.drop_steer("Missing"));
+
+    let taken: Vec<String> = live
+        .take_steers()
+        .into_iter()
+        .map(|steer| {
+            let message = steer.message.clone();
+            steer.taken();
+            message
+        })
+        .collect();
+    assert_eq!(taken, ["Same", "Other"]);
+    assert_eq!(second.await.expect("answered"), Steered::Taken {});
+    assert_eq!(other.await.expect("answered"), Steered::Taken {});
+
+    assert!(!live.drop_steer("Same"), "one the run took stays taken");
+    assert!(!live.has_steers());
+}
+
+#[tokio::test]
+async fn a_message_taken_back_during_the_tool_calls_never_reaches_the_model() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let provider = Arc::new(Lister {
+        started: started.clone(),
+        go: go.clone(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let CreateRun::Created(run) = app.submit(&user, message(chat)).await.expect("submitted") else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    let _ = timeout(Duration::from_secs(30), started.acquire())
+        .await
+        .expect("the model starts");
+
+    let dropped = live.steer(STEERED.into());
+    assert!(live.drop_steer(STEERED));
+    assert_eq!(dropped.await.expect("answered"), Steered::Ended {});
+    go.add_permits(1);
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+
+    let requests = provider
+        .requests
+        .lock()
+        .expect("the requests are available")
+        .clone();
+    assert!(
+        requests
+            .iter()
+            .flatten()
+            .all(|(_, content)| content != STEERED),
+        "{requests:?}"
+    );
+    let kept = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's");
+    assert!(
+        !kept
+            .iter()
+            .any(|message| matches!(&message.body, StoredBody::User { content, .. } if content == STEERED)),
+        "{kept:?}"
+    );
+}

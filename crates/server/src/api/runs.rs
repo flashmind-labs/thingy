@@ -213,6 +213,16 @@ pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) ->
     Ok(live.steer(message).await.unwrap_or(Steered::Ended {}))
 }
 
+/// Takes back a message sent into a running run before the run takes it.
+pub(super) async fn drop_steer(cx: Cx, DropSteer { run_id, message }: DropSteer) -> Reply<bool> {
+    owned_run(&cx, &run_id).await?;
+    let Some(live) = cx.app.live(&run_id).await else {
+        return Ok(false);
+    };
+
+    Ok(live.drop_steer(&message))
+}
+
 /// Stops one agent a running run spawned; the run goes on.
 pub(super) async fn stop_agent(cx: Cx, StopAgent { run_id, agent }: StopAgent) -> Reply<bool> {
     owned_run(&cx, &run_id).await?;

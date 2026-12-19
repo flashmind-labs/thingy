@@ -58,6 +58,30 @@ export function joinQueued(list: readonly string[]) {
   return list.map(text => text.trim()).filter(Boolean).join("\n\n");
 }
 
-/// Whether a prompt the server did not take goes back in the queue to send
-/// once the reply ends.
-export const requeued = (outcome: SteerOutcome) => outcome !== "taken";
+/// What the user asked of a prompt sent into the reply that the server has
+/// not answered yet: to leave it, to take it back, or to take it back into
+/// the field to edit.
+export type TakeBack = "keep" | "remove" | "edit";
+
+/// What the server said of `drop_steer`: it took the prompt back, it had none
+/// waiting (the reply took it, or ended), or it cannot take one back.
+export type DropOutcome = "dropped" | "missed" | "unsupported" | "failed";
+
+/// What becomes of a prompt sent into the reply once the server answers: the
+/// reply shows it, it goes back in the queue to send once the reply ends, or
+/// the user took it back and it is gone, or back in the field.
+export type Settled = "shown" | "requeued" | "removed" | "edited";
+
+/// A prompt the reply took stays taken whatever the user asked meanwhile.
+export function settle(outcome: SteerOutcome, takeBack: TakeBack): Settled {
+  if (outcome === "taken") return "shown";
+  switch (takeBack) {
+    case "keep": return "requeued";
+    case "remove": return "removed";
+    case "edit": return "edited";
+  }
+}
+
+/// Whether a take back still waits for the prompt's own answer: only a server
+/// that cannot take prompts back, or a request that failed, leaves it to go.
+export const stillTakingBack = (outcome: DropOutcome) => outcome === "dropped" || outcome === "missed";

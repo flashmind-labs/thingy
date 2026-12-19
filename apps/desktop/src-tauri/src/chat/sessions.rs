@@ -10,10 +10,10 @@ use crate::{
 use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
-    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, GetContextUsage,
-    GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources, ListActiveRuns, PinSession,
-    ReasoningLevel, RenameSession, RouteCard, SentFiles, Session, SessionMatch, SteerRun, Steered,
-    StockChart, StopAgent, TurnAgent, TurnSources,
+    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DropSteer,
+    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
+    ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard, SentFiles, Session,
+    SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -136,6 +136,29 @@ pub async fn steer_run(thingy: Service<'_>, run_id: String, message: String) -> 
         Ok(Steered::Taken {}) => Ok(Steer::Taken),
         Ok(Steered::Ended {}) => Ok(Steer::Ended),
         Err(e) if unknown_op(&e) => Ok(Steer::Unsupported),
+        Err(e) => Err(e),
+    }
+}
+
+/// What became of taking back a message sent into a running reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakeBack {
+    /// The reply will not read it.
+    Dropped,
+    /// None waited: the reply took it already, or ended.
+    Missed,
+    /// The server is older than taking one back.
+    Unsupported,
+}
+
+/// Takes back `message`, sent into run `run_id`, before the run takes it.
+#[tauri::command]
+pub async fn drop_steer(thingy: Service<'_>, run_id: String, message: String) -> Result<TakeBack> {
+    match thingy.call(DropSteer { run_id, message }).await {
+        Ok(true) => Ok(TakeBack::Dropped),
+        Ok(false) => Ok(TakeBack::Missed),
+        Err(e) if unknown_op(&e) => Ok(TakeBack::Unsupported),
         Err(e) => Err(e),
     }
 }

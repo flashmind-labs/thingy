@@ -1434,6 +1434,12 @@ requests! {
     /// `NotFound` when the caller has no such chat. Servers from before it
     /// do not answer it, and the app shows no gauge.
     446 GetContextUsage { session_id: Uuid } => Call<ContextUsage>
+    /// Takes back a message sent with `SteerRun` into the caller's run
+    /// `run_id` that the run has not taken yet: the oldest waiting one
+    /// that reads `message`. Its `SteerRun` answers `Ended`. `false` when
+    /// none waits, because the run took it already or ended. Servers from
+    /// before it do not answer it, and the app cannot take one back.
+    447 DropSteer { run_id: String, message: String } => Call<bool>
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { drain, joinQueued, requeued, route, type ChatQueue } from "../src/chat/queue-state.ts";
+import { drain, joinQueued, route, settle, stillTakingBack, type ChatQueue } from "../src/chat/queue-state.ts";
 
 const idle = { running: false, runId: false, approval: false, attached: false, steerable: true };
 
@@ -20,8 +20,23 @@ test("the queue goes out as one message, oldest first", () => {
 });
 
 test("only a prompt the reply took stays out of the queue", () => {
-  assert.equal(requeued("taken"), false);
-  for (const outcome of ["ended", "unsupported", "failed"] as const) assert.equal(requeued(outcome), true);
+  assert.equal(settle("taken", "keep"), "shown");
+  for (const outcome of ["ended", "unsupported", "failed"] as const) assert.equal(settle(outcome, "keep"), "requeued");
+});
+
+test("a prompt taken back before the reply read it is gone, or back in the field", () => {
+  for (const outcome of ["ended", "unsupported", "failed"] as const) {
+    assert.equal(settle(outcome, "remove"), "removed");
+    assert.equal(settle(outcome, "edit"), "edited");
+  }
+  // Too late: the reply has it, so it shows.
+  assert.equal(settle("taken", "remove"), "shown");
+  assert.equal(settle("taken", "edit"), "shown");
+  // A server that dropped it, or had none waiting, leaves it to the prompt's own answer.
+  assert.equal(stillTakingBack("dropped"), true);
+  assert.equal(stillTakingBack("missed"), true);
+  assert.equal(stillTakingBack("unsupported"), false);
+  assert.equal(stillTakingBack("failed"), false);
 });
 
 const queue = (list: string[], over: Partial<ChatQueue> = {}): ChatQueue => ({ list, sending: [], held: false, ...over });
@@ -38,7 +53,7 @@ test("a prompt typed while an approval waits goes into the run the answer resume
 test("a prompt the reply did not take tries again when the run carries on", () => {
   const q = queue([]);
   // Sent into the run, which answered `ended`: it goes back in the queue.
-  assert.equal(requeued("ended"), true);
+  assert.equal(settle("ended", "keep"), "requeued");
   q.list.push("also archive it");
   assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
   // An older server waits for the end of the reply instead.

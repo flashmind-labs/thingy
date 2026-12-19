@@ -79,6 +79,48 @@ test("chat queue updates keep the prompt and running controls mounted", async ({
   await expect(first).toBeVisible();
 });
 
+test("a prompt sent into a running reply can be taken back with x and is not sent when the reply ends", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke, prompts: string[] = [], dropped: unknown[] = [];
+    let ended: ((value: string) => void) | null = null;
+    Reflect.set(window, "prompts", prompts);
+    Reflect.set(window, "dropped", dropped);
+    // The server holds a prompt sent into the reply until it is dropped, which answers it `ended`.
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        prompts.push(String(args.message));
+        Reflect.set(window, "turnEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      if (command === "steer_run") return new Promise<T>(resolve => { ended = value => resolve(value as T); });
+      if (command === "drop_steer") { dropped.push(args); ended?.("ended"); return "dropped" as T; }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  const ask = page.locator("#ask");
+  await ask.fill("Write the report");
+  await ask.press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "turnEvent"))).toBe("function");
+  const emit = (event: unknown) => page.evaluate(value => Reflect.get(window, "turnEvent")(value), event);
+  await emit({ kind: "started", run_id: "run-1" });
+
+  await ask.fill("Keep it to one page");
+  await ask.press("Enter");
+  const row = page.locator("#queue .it.sending").filter({ hasText: "Keep it to one page" });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Take back" }).click();
+  await expect(page.locator("#queue .it")).toHaveCount(0);
+
+  await emit({ kind: "finished", status: "completed" });
+  await expect(page.locator("#stopRun")).toHaveCount(0);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => Reflect.get(window, "prompts"))).toEqual(["Write the report"]);
+  expect(await page.evaluate(() => Reflect.get(window, "dropped"))).toEqual([{ runId: "run-1", message: "Keep it to one page" }]);
+});
+
 test("go on typed while a paused reply runs lets it go on instead of queueing", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => {

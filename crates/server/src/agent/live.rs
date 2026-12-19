@@ -97,6 +97,22 @@ impl LiveRun {
             .collect()
     }
 
+    /// Takes back the oldest waiting message that reads `message`, answering
+    /// its sender `Ended`. False when none waits: the run took it already,
+    /// or ended.
+    pub fn drop_steer(&self, message: &str) -> bool {
+        let dropped = {
+            let mut steering = self.steering();
+            let at = steering
+                .waiting
+                .iter()
+                .position(|steer| steer.message == message);
+            at.and_then(|at| steering.waiting.remove(at))
+        };
+
+        dropped.map(Steer::ended).is_some()
+    }
+
     /// Whether a message sent into the run waits to be taken.
     pub fn has_steers(&self) -> bool {
         let steering = self.steering();

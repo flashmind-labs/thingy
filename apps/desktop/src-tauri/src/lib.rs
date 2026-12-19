@@ -201,6 +201,7 @@ pub fn run() {
             chat::sessions::active_runs,
             chat::sessions::cancel_run,
             chat::sessions::steer_run,
+            chat::sessions::drop_steer,
             chat::sessions::stop_agent,
             chat::sessions::delete_session,
             chat::sessions::follow_run,

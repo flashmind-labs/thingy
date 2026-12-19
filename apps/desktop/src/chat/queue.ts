@@ -10,7 +10,8 @@ import { drawQueue } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { send, steered, stop } from "./runs.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import { drain, joinQueued, requeued, type ChatQueue, type SteerOutcome } from "./queue-state.ts";
+import { notice } from "./media.ts";
+import { drain, joinQueued, settle, stillTakingBack, type ChatQueue, type DropOutcome, type SteerOutcome, type TakeBack } from "./queue-state.ts";
 
 /// Whether the server takes prompts sent into a reply; an older one does not,
 /// and then prompts wait in the queue for the reply to end. Asked again once
@@ -72,24 +73,61 @@ export function steerQueued(id: string | null, runId: string) {
   void steerInto(id, runId, text);
 }
 
+/// A prompt sent into run `runId` of chat `id` that the server has not
+/// answered yet, as `sending` lists it, and what the user asked of it.
+interface InFlight { id: string; runId: string; text: string; takeBack: TakeBack }
+const inFlight: InFlight[] = [];
+
 async function steerInto(id: string, runId: string, text: string) {
+  const flight: InFlight = { id, runId, text, takeBack: "keep" };
+  inFlight.push(flight);
   queueOf(id).sending.push(text);
   if (id === S.session) { drawQueue(); refreshHints(); }
 
   const answer: unknown = await invoke("steer_run", { runId, message: text }).catch(() => "failed");
   const outcome: SteerOutcome = answer === "taken" || answer === "ended" || answer === "unsupported" ? answer : "failed";
+  inFlight.splice(inFlight.indexOf(flight), 1);
   const q = queueOf(id), at = q.sending.indexOf(text);
   if (at >= 0) q.sending.splice(at, 1);
   if (outcome === "unsupported") steerable = false;
+
   // A reply that took it shows it in the transcript, or the chat's history
   // does once the reply is no longer drawn here; one that did not leaves it
-  // to go into the next run or out with the queue.
-  if (requeued(outcome)) q.list.push(text);
-  else steered(id, runId, text);
+  // to go into the next run or out with the queue, unless the user took it
+  // back.
+  const settled = settle(outcome, flight.takeBack);
+  if (settled === "shown") steered(id, runId, text);
+  if (settled === "shown" && flight.takeBack !== "keep") notice("It already went into the reply");
+  if (settled === "requeued") q.list.push(text);
+  if (settled === "edited" && id === S.session) editText(text);
+  // The chat is no longer open: it waits in its queue, held, for the user to edit.
+  if (settled === "edited" && id !== S.session) { q.list.push(text); q.held = true; }
   tidy(id);
   if (id === S.session) { drawQueue(); refreshHints(); }
   // The reply ended while this waited: the queue goes now.
   if (!q.held) sendQueued(id);
+}
+
+/// Takes back the open chat's prompt at `index` of `sending`, which went into
+/// the reply and waits for it; `edit` puts it back in the field. The server
+/// drops it unless the reply took it already: its own answer then says what
+/// became of it.
+export async function takeBackSending(index: number, edit: boolean) {
+  const id = S.session, text = queued.get(id)?.sending[index];
+  const flight = inFlight.find(item => item.id === id && item.text === text && item.takeBack === "keep");
+  if (!flight) return;
+  flight.takeBack = edit ? "edit" : "remove";
+
+  const answer: unknown = await invoke("drop_steer", { runId: flight.runId, message: flight.text }).catch(() => "failed");
+  const outcome: DropOutcome = answer === "dropped" || answer === "missed" || answer === "unsupported" ? answer : "failed";
+  if (stillTakingBack(outcome)) return;
+  flight.takeBack = "keep";
+  notice(outcome === "unsupported" ? "This server cannot take back a message sent into the reply" : "Could not take the message back", { bad: true });
+}
+
+/// Puts `text` in the field before what is typed there.
+function editText(text: string) {
+  setAsk([text, chatAsk.current?.value ?? ""].filter(value => value.trim()).join("\n\n"));
 }
 
 /// Sends everything queued in chat `id` as one message, once no reply runs
@@ -146,11 +184,20 @@ export function sendAllNow() {
 }
 
 /// Takes the open chat's last queued prompt back into the empty field to
-/// edit. False when nothing is queued.
+/// edit, or else the last one sent into the reply that it has not taken yet.
+/// False when neither waits.
 export function popQueued() {
   const q = queued.get(S.session);
   const text = q?.list.pop();
-  if (text == null) return false;
+
+  if (text == null) {
+    const flight = inFlight.findLast(item => item.id === S.session && item.takeBack === "keep");
+    const at = flight ? q?.sending.lastIndexOf(flight.text) ?? -1 : -1;
+    if (at < 0) return false;
+    void takeBackSending(at, true);
+    return true;
+  }
+
   tidy(S.session);
   setAsk(text);
   drawQueue();

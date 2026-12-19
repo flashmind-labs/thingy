@@ -7,6 +7,7 @@ import { turnElement, turnsOf, viewOf, type Turn } from "../src/chat/transcript.
 import { body, renderChat } from "../src/chat/chat.ts";
 import { follow, send, startRun, stop, type BarEvent } from "../src/chat/runs.ts";
 import { queued, S } from "../src/bar/core.ts";
+import { popQueued } from "../src/chat/queue.ts";
 
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 
@@ -150,6 +151,98 @@ test("a stopped reply keeps what it showed: its steps, open, and its text", asyn
   assert.match(element.textContent ?? "", /Looking it up/);
   (element.querySelector(".dcoderturn button") as HTMLButtonElement).click();
   assert.equal(turnElement(turn)!.querySelector(".tool.step"), null, "the steps fold");
+});
+
+/// A prompt sent into the running reply that the server holds until `answer`.
+async function sentInto(text: string) {
+  let answer: (value: string) => void = () => {};
+  answers.steer_run = new Promise<string>(resolve => { answer = resolve; });
+  const steering = send(text);
+  await settle();
+  return { steering, answer: async (value: string) => { answer(value); await steering; await later(); } };
+}
+
+const sendingRow = (text: string) => [...bar.querySelectorAll("#queue .it.sending")].find(row => row.textContent?.includes(text)) ?? null;
+const ask = () => bar.querySelector("#ask") as unknown as HTMLTextAreaElement;
+
+test("x takes back a prompt the reply has not read, and it is not sent when the reply ends", async () => {
+  const { emit } = running("Draft the email");
+  calls.length = 0;
+  const steer = await sentInto("Make it shorter");
+  const row = sendingRow("Make it shorter");
+  assert.ok(row, "it shows as sending");
+
+  answers.drop_steer = "dropped";
+  (row.querySelector('button[aria-label="Take back"]') as HTMLButtonElement).click();
+  await settle();
+  assert.deepEqual(calls.find(call => call.cmd === "drop_steer")?.args, { runId: "run-1", message: "Make it shorter" });
+  // The server answers the prompt it dropped `ended`.
+  await steer.answer("ended");
+  assert.equal(sendingRow("Make it shorter"), null);
+  assert.equal(queued.has(SESSION), false, "it is not queued again");
+
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(sent(), [], "nothing goes out once the reply ends");
+  delete answers.steer_run;
+  delete answers.drop_steer;
+});
+
+test("Edit and Up take a prompt the reply has not read back into the field", async () => {
+  const { emit } = running("Plan the week");
+  answers.drop_steer = "dropped";
+  const first = await sentInto("Skip Friday");
+  (sendingRow("Skip Friday")!.querySelector('button[data-act="edit"]') as HTMLButtonElement).click();
+  await settle();
+  await first.answer("ended");
+  assert.equal(ask().value, "Skip Friday");
+
+  ask().value = "";
+  const second = await sentInto("Add the gym");
+  assert.equal(popQueued(), true, "Up with an empty field takes it back");
+  await settle();
+  await second.answer("ended");
+  assert.equal(ask().value, "Add the gym");
+  assert.equal(popQueued(), false, "nothing else waits");
+
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  assert.deepEqual(sent(), []);
+  ask().value = "";
+  delete answers.steer_run;
+  delete answers.drop_steer;
+});
+
+test("a prompt the reply already read stays when taken back too late", async () => {
+  const { emit } = running("Book the hotel");
+  const steer = await sentInto("Near the station");
+  answers.drop_steer = "missed";
+  (sendingRow("Near the station")!.querySelector('button[aria-label="Take back"]') as HTMLButtonElement).click();
+  await settle();
+  await steer.answer("taken");
+  assert.match(said(turnsOf(body()!).at(-1)!), /Near the station/, "it shows as sent into the reply");
+  assert.match(bar.textContent ?? "", /already went into the reply/);
+  emit({ kind: "finished", status: "completed" });
+  delete answers.steer_run;
+  delete answers.drop_steer;
+});
+
+test("a server that cannot take a prompt back leaves it to go into the reply", async () => {
+  const { emit } = running("Find a plumber");
+  calls.length = 0;
+  const steer = await sentInto("Open on Sunday");
+  answers.drop_steer = "unsupported";
+  (sendingRow("Open on Sunday")!.querySelector('button[aria-label="Take back"]') as HTMLButtonElement).click();
+  await settle();
+  await steer.answer("ended");
+  assert.deepEqual(queued.get(SESSION)?.list, ["Open on Sunday"], "it waits for the end of the reply as before");
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(sent(), ["Open on Sunday"]);
+  delete answers.steer_run;
+  delete answers.drop_steer;
 });
 
 // Last: an older server is remembered for the rest of the run of the app.

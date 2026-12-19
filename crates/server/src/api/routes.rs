@@ -43,6 +43,7 @@ pub fn router() -> Router {
         .call(active_run)
         .call(cancel_run)
         .call(steer_run)
+        .call(drop_steer)
         .call(stop_agent)
         .stream(get_events)
         .call(device_result)

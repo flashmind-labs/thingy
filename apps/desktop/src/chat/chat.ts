@@ -18,7 +18,7 @@ import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
-import { canSteer, sendNow, setAsk } from "./queue.ts";
+import { canSteer, sendNow, setAsk, takeBackSending } from "./queue.ts";
 import { openSession } from "./history.ts";
 
 const retiringBodies = new WeakSet<ChatBody>();
@@ -104,8 +104,9 @@ export function setChatDock(view: LiveView | null) {
   drawQueue();
 }
 
-/// The open chat's queued prompts, between the reply and the hints. x puts
-/// one back in the field.
+/// The open chat's queued prompts, between the reply and the hints, and the
+/// ones sent into the reply that it has not read yet. Edit puts one back in
+/// the field; x takes it back.
 export function drawQueue() {
   const shell = chatShell;
   if (!shell || shell.page.host.parentElement !== bar || S.view !== "chat") return;
@@ -126,6 +127,7 @@ export function drawQueue() {
 
     unattach: (index: number) => { unattach(index); focusAsk(); },
     edit: (index: number) => update(index, true), remove: (index: number) => update(index, false), send: (index: number) => sendNow(index),
+    takeBack: (index: number, edit: boolean) => { void takeBackSending(index, edit); focusAsk(); },
   } }));
 }
 
