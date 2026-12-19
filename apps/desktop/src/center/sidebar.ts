@@ -61,9 +61,9 @@ export function paneOn(): { view: View | null; session: string | null } {
 export function drawSide() {
   const on = paneOn(), linked = S.link === "linked";
   const links: SideLink[] = [
-    { svg: IC.find, label: "Search", current: false, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
     // The chat is the window's home.
-    { svg: IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null, className: "", shortcut: "", open: goHome },
+    { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null, className: "", shortcut: "", open: goHome },
+    { svg: IC.find, label: "Search", current: false, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
   ];
   const side: ReactNode[] = [];
 
@@ -217,7 +217,7 @@ registerSidebarGroup("views", {
     { view: "memories" as const, label: "Memories", svg: IC.mem },
     { view: "routines" as const, label: "Routines", svg: IC.loop },
     { view: "skills" as const, label: "Skills", svg: IC.doc },
-    { view: "apps" as const, label: "Apps", svg: IC.plus },
+    { view: "apps" as const, label: "Apps", svg: IC.app },
     { view: "settings" as const, label: "Settings", svg: IC.gear },
   ], state.subscribed),
   key: v => v.view,

@@ -1049,17 +1049,41 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cc-side-toggle:hover { background: var(--elev); color: var(--fg) }
 .cc-side-toggle:active { transform: scale(.98) }
 .cc-side-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.cwin.side-collapsed { grid-template-columns: 80px minmax(0, 1fr) }
+/* Collapsed, the sidebar is a 52px rail: the toggle under the traffic lights, then New chat and
+   Search, and the pages with Settings at the bottom. Every item is the same 32px square; the
+   chats are in the open sidebar only. */
+.cwin.side-collapsed { grid-template-columns: 52px minmax(0, 1fr) }
 .side-collapsed .cc-mark, .side-collapsed > .cc-grip,
 .side-collapsed .cc-foot, .side-collapsed .cc-grp h3,
-.side-collapsed .cc-si.none, .side-collapsed .cc-thread,
-.side-collapsed .cc-si > :not(svg):not(.sidebar-icon):not(.cc-pdot):not(.ddot):not(.open),
-.side-collapsed .cc-si .open > :not(svg):not(.sidebar-icon):not(.cc-pdot):not(.ddot),
-.side-collapsed .cc-org > :not(svg):not(.sidebar-icon):not(.twist) { display: none }
-.side-collapsed .cc-si, .side-collapsed .cc-org { justify-content: center; padding: 8px; min-height: 32px; box-sizing: border-box }
-.side-collapsed .cc-si .open { justify-content: center; padding: 0 }
-.side-collapsed .cc-si:focus-visible, .side-collapsed .cc-org:focus-visible, .side-collapsed .cc-si .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-.side-collapsed .cc-side > .cc-brand { justify-content: center; padding: 0 }
+.side-collapsed .cc-si > :not(svg):not(.sidebar-icon) { display: none }
+:root .cwin.side-collapsed > .cc-side { padding: 0 10px; align-items: center }
+:root .cwin.side-collapsed > .cc-side > .cc-head { align-self: stretch }
+:root .cwin.side-collapsed > .cc-side > .cc-brand { justify-content: center; margin: 0 0 12px; padding: 0 }
+:root .cwin.side-collapsed .cc-side-list { gap: 0; width: 32px; padding-bottom: 12px; overflow: visible }
+:root .cwin.side-collapsed .cc-side .cc-grp { display: flex; flex-direction: column; gap: 4px }
+:root .cwin.side-collapsed .cc-side :is(.cc-grp.pinned, .cc-grp.chats, .cc-grp:has(> .cc-skel)) { display: none }
+:root .cwin.side-collapsed .cc-side .cc-grp.views { margin-top: auto }
+/* A thin gap sets Settings apart from the pages. */
+:root .cwin.side-collapsed .cc-side .cc-grp.views .cc-si:not(:only-child):last-child { margin-top: 8px }
+:root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle) { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--muted); font-weight: 400; box-sizing: border-box; transition: background-color .15s, color .15s }
+:root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle) svg { width: 18px; height: 18px; color: inherit }
+:root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle):hover { background: var(--hover); color: var(--fg) }
+:root .cwin.side-collapsed .cc-side .cc-si[aria-current="true"] { background: var(--elev); color: var(--fg) }
+:root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+/* The title clears the traffic lights, which reach past the rail. */
+.cwin.side-collapsed .cc-top { padding-left: 36px }
+/* A toggle swaps the width at once and fades the sidebar's contents in: transform and opacity
+   only, so the page lays out once. */
+.cwin[data-side-moved].side-collapsed > .cc-side > :not(.cc-head, .cc-tip) { animation: rail-in .18s cubic-bezier(.2, 0, 0, 1) both }
+.cwin[data-side-moved]:not(.side-collapsed) > .cc-side > :not(.cc-head, .cc-tip) { animation: side-in .2s cubic-bezier(.2, 0, 0, 1) both }
+@keyframes rail-in { from { opacity: 0; transform: translateX(6px) } }
+@keyframes side-in { from { opacity: 0; transform: translateX(-8px) } }
+@media (prefers-reduced-motion: reduce) { .cwin[data-side-moved] > .cc-side > * { animation: none } }
+/* The rail's labels: a tip beside the item, with its shortcut. */
+.cc-tip { position: fixed; z-index: 40; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--fg); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px color-mix(in srgb, var(--shade) 30%, transparent) }
+.cc-tip kbd { font: inherit; font-size: 11px; color: var(--muted) }
 
 /* The board: Home's first tab and a project's front page. */
 .bd-lanes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start }
@@ -1121,10 +1145,10 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 32px }
 :root[data-detail="simple"] .cc-si.cc-chat .sidebar-icon { display: none }
 /* Search reads as a field, and a new chat is a plain chip at the top. */
-:root[data-detail="simple"] .cc-si.cc-search { min-height: 32px; padding: 4px 12px; border: 1px solid var(--elev) }
-:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search) { min-height: 36px; padding: 8px 12px; background: var(--elev); color: var(--fg); font-weight: 500 }
-:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search) svg { color: inherit }
-:root[data-detail="simple"] .cc-nav:not(.views) .cc-si:not(.cc-search):hover { background: var(--hover) }
+:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-si.cc-search { min-height: 32px; padding: 4px 12px; border: 1px solid var(--elev) }
+:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search) { min-height: 36px; padding: 8px 12px; background: var(--elev); color: var(--fg); font-weight: 500 }
+:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search) svg { color: inherit }
+:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search):hover { background: var(--hover) }
 :root[data-detail="simple"] .cc-grp h3 { margin-bottom: 4px; padding: 0 8px; font-weight: 500; line-height: 16px }
 :root[data-detail="simple"] .cc-foot { padding: 8px; font-size: 12px }
 :root[data-detail="simple"] .cc-top { min-height: 40px; padding: 8px 24px; border-bottom: 0 }
