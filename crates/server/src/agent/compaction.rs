@@ -5,6 +5,7 @@ use crate::{
     agent::models::ModelChoices,
     app::App,
     apps::permissions,
+    protocol::ContextUsage,
     store::{SessionRef, Store},
 };
 use anyhow::Result;
@@ -50,7 +51,7 @@ pub struct Summarizer<'a> {
 
 impl Summarizer<'_> {
     /// The offered model `session`'s latest turn ran on, else the default.
-    async fn model_for(&self, store: &Store, session: &SessionRef) -> &Model {
+    pub(crate) async fn model_for(&self, store: &Store, session: &SessionRef) -> &Model {
         match store.last_turn(session.id).await {
             Ok(Some(turn)) => self.models.find(&turn.model).unwrap_or(self.default),
             Ok(None) => self.default,
@@ -79,6 +80,23 @@ impl Summarizer<'_> {
 /// Token limit for a context window: 250k, or 80% of a smaller window.
 pub fn compact_at(window: Option<u32>) -> u32 {
     LIMIT.min(window.unwrap_or(DEFAULT_WINDOW) / 5 * 4)
+}
+
+/// How full `session`'s context is on the model its chat last ran on: the
+/// prompt size and limit compaction itself goes by.
+pub async fn usage(
+    store: &Store,
+    summarizer: Summarizer<'_>,
+    session: &SessionRef,
+) -> Result<ContextUsage> {
+    let used = store.context_tokens(session.id).await?;
+    let model = summarizer.model_for(store, session).await;
+    let window = summarizer.provider.context_window(model).await;
+    Ok(ContextUsage {
+        used,
+        window,
+        compacts_at: window.map(|window| compact_at(Some(window))),
+    })
 }
 
 /// Compacts every idle session over its model's `compact_at`.

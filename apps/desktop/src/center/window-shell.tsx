@@ -5,7 +5,7 @@ import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
 
 /// The places of the window that modules fill.
-export type ShellPart = "sidebar" | "title" | "date" | "tools" | "credits" | "notices" | "palette";
+export type ShellPart = "sidebar" | "title" | "date" | "context" | "tools" | "credits" | "notices" | "palette";
 
 interface Shell {
   /// Whether the pane shows; false before the first page.
@@ -49,6 +49,7 @@ export function CenterWindow() {
       <div className="cc-top" data-tauri-drag-region="">
         <h2 data-tauri-drag-region="" id="title">{parts.title}</h2>
         <small id="date" data-tauri-drag-region="">{parts.date}</small>
+        <span id="context" hidden={!parts.context}>{parts.context}</span>
         <span className="tools" id="tools">{parts.tools}</span>
         <span id="credits" className="cr" ref={refs.credits} hidden={!parts.credits}>{parts.credits}</span>
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>

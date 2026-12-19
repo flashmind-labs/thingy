@@ -782,6 +782,14 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .us-seg button.on { background: var(--border); color: var(--fg) }
 .us-pop h5.us-sub { margin-top: 8px }
 /* The bell and its notifications pane, beside the usage pill. */
+#context { flex: none; display: flex }
+#context[hidden] { display: none }
+.cx { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default }
+.cx svg { flex: none }
+.cx-track, .cx-fill { fill: none; stroke-width: 2.5 }
+.cx-track { stroke: var(--border) }
+.cx-fill { stroke: var(--muted); stroke-linecap: round }
+.cx.near .cx-fill { stroke: var(--warn) }
 .cr { position: relative; flex: none; margin-left: 10px }
 .cr[hidden] { display: none }
 .cr-pill { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer }

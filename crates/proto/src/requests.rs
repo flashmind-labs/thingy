@@ -1430,6 +1430,10 @@ requests! {
     /// few seconds. Servers from before it do not answer it, and the app
     /// shows no balance.
     445 GetCredits {} => Call<Credits>
+    /// How full the context of the caller's chat `session_id` is.
+    /// `NotFound` when the caller has no such chat. Servers from before it
+    /// do not answer it, and the app shows no gauge.
+    446 GetContextUsage { session_id: Uuid } => Call<ContextUsage>
 }
 
 #[cfg(test)]

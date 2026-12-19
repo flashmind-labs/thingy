@@ -391,6 +391,26 @@ impl App {
         compaction::compact_idle(&self.store, self.summarizer()).await;
     }
 
+    /// How full the context of `user`'s chat `session` is; `None` when they
+    /// have no such chat.
+    pub async fn context_usage(
+        &self,
+        user: &User,
+        session: Uuid,
+    ) -> Result<Option<crate::protocol::ContextUsage>> {
+        if !user.owns_session(session).await? {
+            return Ok(None);
+        }
+
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: session,
+        };
+        compaction::usage(&self.store, self.summarizer(), &session)
+            .await
+            .map(Some)
+    }
+
     /// Compacts `session` in the background when its last prompt on `model` hit the limit.
     pub(super) fn compact_after_turn(
         self: &Arc<Self>,

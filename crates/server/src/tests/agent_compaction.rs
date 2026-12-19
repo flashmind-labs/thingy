@@ -363,3 +363,75 @@ fn unread_turns_inside_the_kept_window_do_not_hold_compaction_back() {
         KEEP_RECENT_TOKENS
     ));
 }
+
+/// A provider whose models have a 200k window.
+struct Windowed;
+
+#[async_trait]
+impl LlmProvider for Windowed {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _: CompletionRequest) -> CompletionStream {
+        Box::pin(futures::stream::empty())
+    }
+    async fn context_window(&self, _: &Model) -> Option<u32> {
+        Some(200_000)
+    }
+}
+
+#[tokio::test]
+async fn usage_is_the_last_prompt_against_the_models_window() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let model: Model = "openai:test".parse().unwrap();
+    let models = ModelChoices::only(model.clone());
+    let summarizer = |provider: &'static dyn LlmProvider| Summarizer {
+        provider,
+        models: &models,
+        default: &model,
+    };
+    let session = save(&store, "measured", 58_000).await;
+
+    let measured = usage(&store, summarizer(&Windowed), &session)
+        .await
+        .unwrap();
+    assert_eq!(measured.used, Some(58_000));
+    assert_eq!(measured.window, Some(200_000));
+    assert_eq!(measured.compacts_at, Some(160_000));
+
+    // A provider that does not say its window leaves it unknown.
+    let stub: &'static SummaryStub = Box::leak(Box::default());
+    let unknown = usage(&store, summarizer(stub), &session).await.unwrap();
+    assert_eq!(
+        (unknown.used, unknown.window, unknown.compacts_at),
+        (Some(58_000), None, None)
+    );
+
+    // Compacting resets the count until the next turn measures it.
+    let before = store.session_context(&session).await.unwrap().unwrap();
+    let context = before.conversation.clone();
+    assert!(
+        store
+            .save_compacted(&session, &before, &context)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        usage(&store, summarizer(&Windowed), &session)
+            .await
+            .unwrap()
+            .used,
+        None
+    );
+
+    // A chat with no session row yet has no count.
+    let fresh = SessionRef {
+        user: "alice".into(),
+        id: Uuid::new_v4(),
+    };
+    assert_eq!(store.context_tokens(fresh.id).await.unwrap(), None);
+}

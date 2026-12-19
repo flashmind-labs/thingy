@@ -73,6 +73,17 @@ pub(super) async fn get_tool_arguments(
         .ok_or(ApiError::NotFound {})
 }
 
+/// How full the context of one of the caller's chats is.
+pub(super) async fn get_context_usage(
+    cx: Cx,
+    GetContextUsage { session_id }: GetContextUsage,
+) -> Reply<ContextUsage> {
+    cx.app
+        .context_usage(&cx.user, session_id)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
 pub(super) async fn get_session_sources(
     cx: Cx,
     GetSessionSources { session_id }: GetSessionSources,

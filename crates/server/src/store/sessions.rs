@@ -621,6 +621,19 @@ impl Store {
         Ok(changed == 1)
     }
 
+    /// The size of `chat`'s last prompt, as compaction counts it; `None` when
+    /// no turn has measured it since the chat began or was last compacted.
+    pub async fn context_tokens(&self, chat: Uuid) -> Result<Option<u32>> {
+        let tokens: Option<i64> =
+            sqlx::query_scalar("SELECT context_tokens FROM sessions WHERE chat_id = $1")
+                .bind(chat)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(tokens
+            .filter(|tokens| *tokens > 0)
+            .map(|tokens| u32::try_from(tokens).unwrap_or(u32::MAX)))
+    }
+
     /// Sessions whose last prompt reached `min_tokens`, idle for `idle`, with no run.
     pub async fn sessions_to_compact(
         &self,

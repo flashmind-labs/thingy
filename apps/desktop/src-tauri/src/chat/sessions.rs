@@ -10,10 +10,10 @@ use crate::{
 use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
-    CancelRun, Chart, ChartRange, DeleteSession, GetRouteCard, GetSessionAgents, GetSessionFiles,
-    GetSessionSources, ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard,
-    SentFiles, Session, SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent,
-    TurnSources,
+    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, GetContextUsage,
+    GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources, ListActiveRuns, PinSession,
+    ReasoningLevel, RenameSession, RouteCard, SentFiles, Session, SessionMatch, SteerRun, Steered,
+    StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -185,6 +185,22 @@ pub async fn session_sources(thingy: Service<'_>, id: String) -> Result<Vec<Turn
     let session_id =
         Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
     thingy.call(GetSessionSources { session_id }).await
+}
+
+/// How full the context of chat `id` is; `None` from a server too old to say,
+/// or for a chat the server does not have yet.
+#[tauri::command]
+pub async fn context_usage(thingy: Service<'_>, id: String) -> Result<Option<ContextUsage>> {
+    let session_id =
+        Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+
+    match thingy.call(GetContextUsage { session_id }).await {
+        Ok(usage) => Ok(Some(usage)),
+        Err(e) if unknown_op(&e) || matches!(e, DesktopError::Api(ApiError::NotFound {})) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The agent each turn of session `id` ran as, by the `at` of its user turn.

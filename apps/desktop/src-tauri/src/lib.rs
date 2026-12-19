@@ -217,6 +217,7 @@ pub fn run() {
             chat::sessions::session_agents,
             chat::sessions::session_files,
             chat::sessions::session_sources,
+            chat::sessions::context_usage,
             chat::sessions::stock_chart,
             notices::work::answer_work,
             palette::center_find_text,

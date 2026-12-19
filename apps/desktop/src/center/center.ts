@@ -12,6 +12,7 @@ import { type LinkState, S, type View } from "../bar/core.ts";
 import type { Status } from "../bar/views.ts";
 import { mountNotices } from "./notices.ts";
 import { mountCredits } from "./credits.ts";
+import { mountContext } from "./context.ts";
 import { mountMacAccess, openMacAccess } from "./mac-access.tsx";
 import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
@@ -31,6 +32,7 @@ followSkin();
 guardClicks();
 mountNotices();
 mountCredits();
+mountContext();
 mountMacAccess();
 initPalette({ go, ask: askThingy, settings: openSettings });
 

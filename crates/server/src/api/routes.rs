@@ -17,9 +17,10 @@ use super::{
     },
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
-        get_file, get_route, get_route_card, get_session, get_session_agents, get_session_files,
-        get_session_images, get_session_sources, get_tool_arguments, get_tool_labels, list_chats,
-        list_sessions, pin_session, rename_session, search_chats, search_sessions,
+        get_context_usage, get_file, get_route, get_route_card, get_session, get_session_agents,
+        get_session_files, get_session_images, get_session_sources, get_tool_arguments,
+        get_tool_labels, list_chats, list_sessions, pin_session, rename_session, search_chats,
+        search_sessions,
     },
     settings::{
         add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server,
@@ -92,6 +93,7 @@ pub fn router() -> Router {
         .call(list_owner_model_choices)
         .call(test_owner_model)
         .call(get_credits)
+        .call(get_context_usage)
         .call(get_speaking_languages)
         .call(set_speaking_languages)
         .call(existing_sessions)

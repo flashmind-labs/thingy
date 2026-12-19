@@ -115,6 +115,21 @@ ffi_structs! {
         pub total: Option<f64>,
     }
 
+    /// How full a chat's context is, in tokens: what its last prompt took of
+    /// the window of the model it last ran on. Each is `None` when unknown,
+    /// such as before the first reply or right after the chat was compacted.
+    pub struct ContextUsage {
+        /// The last prompt's size.
+        #[serde(default)]
+        pub used: Option<u32>,
+        /// The model's context window.
+        #[serde(default)]
+        pub window: Option<u32>,
+        /// The prompt size at which the server compacts the chat.
+        #[serde(default)]
+        pub compacts_at: Option<u32>,
+    }
+
     /// The OpenRouter models the owner may pick: those that write text and call tools.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.
