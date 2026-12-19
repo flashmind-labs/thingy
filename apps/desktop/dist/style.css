@@ -475,7 +475,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dreader .rfiles li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--radius-sm); background: var(--elev); font-size: 12px; line-height: 18px }
 .dreader .rfiles small { color: var(--muted) }
 .dreader .rtext { flex: 1; min-height: 0; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; user-select: text }
-.dreader .rframe { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: #fff }
+.dreader .rframe { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; color: #1d1d1f }
 
 /* Shortcut sheet: every key in the bar, opened with Cmd-/. */
 .dkeys { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; align-content: start; padding: 12px 18px 16px; scrollbar-width: none }

@@ -76,7 +76,9 @@ function EmailHtml({ html }: { html: string }) {
     mail.className = "mail";
     mail.append(...content.nodes);
     root.replaceChildren(mail);
-    root.adoptedStyleSheets = [sheet(EMAIL_STYLE), sheet(content.css)];
+    // Shared sheets came to WebKit with macOS 13.3; before it the email
+    // shows with its own inline styles only, as the policy refuses `<style>`.
+    if (SHARED_SHEETS) root.adoptedStyleSheets = [sheet(EMAIL_STYLE), sheet(content.css)];
     for (const { element, css } of content.inline) element.style.cssText = css;
   }, [html]);
 
@@ -101,6 +103,10 @@ function EmailHtml({ html }: { html: string }) {
 
   return <div ref={host} className="rframe" role="document" aria-label="Email" />;
 }
+
+/// Whether this web view can share style sheets with a shadow root.
+const SHARED_SHEETS = typeof CSSStyleSheet === "function" && "replaceSync" in CSSStyleSheet.prototype
+  && typeof ShadowRoot === "function" && "adoptedStyleSheets" in ShadowRoot.prototype;
 
 /// A style sheet built from `css`; `@import` rules in it are ignored.
 function sheet(css: string): CSSStyleSheet {
