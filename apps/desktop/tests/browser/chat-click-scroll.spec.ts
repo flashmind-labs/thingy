@@ -27,6 +27,7 @@ async function openChat(page: Page, turns: unknown[]) {
 }
 
 const scrollTop = (page: Page) => page.locator("#body").evaluate(body => body.scrollTop);
+const gap = (page: Page) => page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight);
 const top = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
 
 /// Clicks `target` where it is, as a reader does, without scrolling it into view first.
@@ -39,25 +40,65 @@ async function clickInPlace(page: Page, target: Locator) {
 /// Waits out a fold's transition and the frames after it.
 const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => setTimeout(() => requestAnimationFrame(() => resolve()), 400)));
 
-test("opening a turn's steps at the end of the chat keeps them where they were", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openChat(page, [...earlier(4),
+/// A finished turn with a long thought and steps, last in the chat.
+function workedTurn() {
+  return [
     { role: "user", text: "Tidy my inbox", at: 10, images: [], model: "", thinking: "" },
     { role: "assistant", steps: [{ kind: "thinking", text: "Looking at the inbox. ".repeat(40) }, { kind: "text", html: "<p>Progress so far.</p>" }, { kind: "tool", ...search }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" },
-  ]);
+  ];
+}
+
+test("opening a turn's steps at the end of the chat follows them down to the end", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [...earlier(4), ...workedTurn()]);
   const heading = page.locator("#body .tools .hd[data-turn]").last();
   await expect(heading).toBeVisible();
   await settle(page);
   const [before, scrolled] = [await top(heading), await scrollTop(page)];
+  expect(await gap(page)).toBeLessThan(2);
 
-  // The chat follows its end, so the opened steps used to push the heading up.
+  // Where the chat is each frame after the click.
+  const frames = page.evaluate(() => new Promise<number[]>(resolve => {
+    const seen: number[] = [], until = performance.now() + 700;
+    const sample = () => { seen.push(document.querySelector("#body")?.scrollTop ?? 0); if (performance.now() < until) requestAnimationFrame(sample); else resolve(seen); };
+    requestAnimationFrame(sample);
+  }));
+  await clickInPlace(page, heading);
+  await expect(heading).toHaveClass(/open/);
+  const seen = await frames;
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+  // It scrolls there over several frames rather than jumping, and never up
+  // past where it was; the steps settling can take back some of the end.
+  const peak = seen.indexOf(Math.max(...seen));
+  expect(new Set(seen.slice(0, peak).filter(at => at > scrolled)).size).toBeGreaterThan(1);
+  expect(Math.min(...seen)).toBeGreaterThanOrEqual(scrolled);
+  expect(await top(heading)).toBeLessThan(before);
+  await expect(page.locator("#latest")).toHaveCount(0);
+
+  // A thought opened at the end is followed too.
+  const thought = page.locator("#body button[data-thought]").last();
+  await clickInPlace(page, thought);
+  await expect(thought).toHaveAttribute("aria-expanded", "true");
+  await settle(page);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("opening a turn's steps after scrolling up leaves the view where it was", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [...earlier(4), ...workedTurn(), ...earlier(2, 20)]);
+  const heading = page.locator("#body .tools .hd[data-turn]").last();
+  await heading.evaluate(button => { const body = button.closest(".dbody"); if (body) body.scrollTop += button.getBoundingClientRect().top - 400; });
+  await settle(page);
+  await expect(page.locator("#latest")).toBeVisible();
+  const [before, scrolled] = [await top(heading), await scrollTop(page)];
+
   await clickInPlace(page, heading);
   await expect(heading).toHaveClass(/open/);
   await settle(page);
   expect(await top(heading)).toBe(before);
   expect(await scrollTop(page)).toBe(scrolled);
-  // The steps run on below the view, so the chat no longer follows its end.
-  await expect(page.locator("#latest")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -147,7 +188,6 @@ test("a click at the end of a reply still arriving keeps following it", async ({
 
 const asked = (text: string) => ({ role: "user", text, at: 10, images: [], model: "", thinking: "" });
 const answered = (steps: unknown[], replies: string[] = []) => ({ role: "assistant", steps, replies, model: "" });
-const gap = (page: Page) => page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight);
 
 /// Hands the channel of the next `command` to `window.sendChatEvent`, leaving the call open.
 async function captureChannel(page: Page, command: string) {

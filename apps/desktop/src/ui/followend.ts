@@ -6,6 +6,8 @@ import type { ChatBody } from "./turn.ts";
 const SETTLE_MS = 600;
 /// How near the end, in pixels, a held view still follows it.
 const END_SLACK = 2;
+/// The share of the way to the end a reveal scrolls each frame.
+const REVEAL_STEP = 0.2;
 
 /// What the reader last clicked in a log, held where it was on screen.
 /// `scrollTop` is where the hold last left the log; null until its first
@@ -13,7 +15,10 @@ const END_SLACK = 2;
 /// pulls a log at its end up as soon as React takes out rows it is about
 /// to put back, and keeps it there once they are back.
 interface Hold { element: Element; top: number; until: number; frame: number; scrollTop: number | null }
-interface Follow { resize: ResizeObserver; changes: MutationObserver; hold: Hold | null; off: () => void }
+/// A fold opened at the end, which the log follows down to its new end.
+/// `scrollTop` is where the reveal last left the log.
+interface Reveal { until: number; frame: number; scrollTop: number }
+interface Follow { resize: ResizeObserver; changes: MutationObserver; hold: Hold | null; reveal: Reveal | null; off: () => void }
 const followed = new WeakMap<ChatBody, Follow>();
 
 // Display-contents hosts have no size of their own, so observe their boxes.
@@ -34,11 +39,14 @@ export interface EndHooks {
 /// Pins a following log when its content grows; a reader above the end stays
 /// put. What the reader clicks stays where it was on screen while the layout
 /// the click changed settles, whatever grew or shrank around it; when that
-/// leaves the view above the end, the log lets go of it.
+/// leaves the view above the end, the log lets go of it. A fold marked
+/// `data-reveal` and opened at the end keeps the log at its end instead, so
+/// the log follows it open.
 export function followEnd(box: ChatBody, hooks: EndHooks) {
   if (followed.has(box)) return;
   const resize = frameResize(() => {
-    if (box.isConnected && box.stuck !== false && !followed.get(box)?.hold) box.scrollTop = box.scrollHeight;
+    const follow = followed.get(box);
+    if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.reveal) box.scrollTop = box.scrollHeight;
   });
   let observed = new Set<HTMLElement>();
   const update = () => {
@@ -54,11 +62,15 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
   const changes = new MutationObserver(() => {
     update();
 
-    const hold = followed.get(box)?.hold;
-    if (box.isConnected && box.stuck !== false && !hold?.element.isConnected) box.scrollTop = box.scrollHeight;
+    const follow = followed.get(box);
+    if (!box.isConnected || box.stuck === false || follow?.hold?.element.isConnected) return;
+
+    // A reveal only undoes the pull, and goes on scrolling from there.
+    if (follow?.reveal) { if (box.scrollTop < follow.reveal.scrollTop) box.scrollTop = follow.reveal.scrollTop; return; }
+    box.scrollTop = box.scrollHeight;
   });
   changes.observe(box, { childList: true, subtree: true });
-  const follow: Follow = { resize, changes, hold: null, off: holdClicks(box, hooks) };
+  const follow: Follow = { resize, changes, hold: null, reveal: null, off: holdClicks(box, hooks) };
   followed.set(box, follow);
   update();
 }
@@ -72,12 +84,41 @@ export function unfollowEnd(box: ChatBody) {
   followed.delete(box);
 }
 
-/// Stops keeping the last clicked element in place, as a jump to the end does.
+/// Stops keeping the last clicked element in place, or following an opened
+/// fold, as a jump to the end does.
 export function releaseClick(box: ChatBody) {
   const current = followed.get(box);
-  if (!current?.hold) return;
-  cancelAnimationFrame(current.hold.frame);
+  if (!current) return;
+
+  if (current.hold) cancelAnimationFrame(current.hold.frame);
+  if (current.reveal) cancelAnimationFrame(current.reveal.frame);
   current.hold = null;
+  current.reveal = null;
+}
+
+/// Scrolls a log at its end down to its new end, a share of the way each
+/// frame, while the fold a click opened settles. Only ever down, so the log
+/// stays at its end; the reader scrolling stops it.
+function reveal(box: ChatBody) {
+  const follow = followed.get(box);
+  if (!follow) return;
+
+  releaseClick(box);
+  const current: Reveal = { until: performance.now() + SETTLE_MS, frame: 0, scrollTop: box.scrollTop };
+  const step = () => {
+    if (follow.reveal !== current) return;
+    if (!box.isConnected || box.stuck === false || scrolledAway(box, current.scrollTop)) { follow.reveal = null; return; }
+
+    const end = box.scrollHeight - box.clientHeight;
+    const gap = end - box.scrollTop;
+    if (gap > 0) box.scrollTop += Math.max(1, Math.ceil(gap * REVEAL_STEP));
+    current.scrollTop = box.scrollTop;
+
+    if (performance.now() > current.until && box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK) { box.scrollTop = box.scrollHeight; follow.reveal = null; return; }
+    current.frame = requestAnimationFrame(step);
+  };
+  follow.reveal = current;
+  current.frame = requestAnimationFrame(step);
 }
 
 /// Holds what a click, or a key the log handles, lands on in `box`. Scroll
@@ -109,8 +150,16 @@ function holdClicks(box: ChatBody, hooks: EndHooks): () => void {
   };
   const target = (event: Event) => event.target instanceof Element && event.target !== box ? event.target : null;
 
-  // Capture runs before the click's own handlers change the page.
-  const click = (event: MouseEvent) => { const on = target(event); if (on) start(on, on.getBoundingClientRect().top); };
+  // Capture runs before the click's own handlers change the page. A fold
+  // marked `data-reveal` opened at the end is followed instead, so what it
+  // opens comes into view.
+  const click = (event: MouseEvent) => {
+    const on = target(event);
+    if (!on) return;
+
+    if (box.stuck !== false && on.closest("[data-reveal]")) { reveal(box); return; }
+    start(on, on.getBoundingClientRect().top);
+  };
   // A key only holds when a handler took it, like the arrows that page a
   // card's items; the others scroll the log or type.
   const keyDown = (event: KeyboardEvent) => { const on = target(event); keyed = on && { element: on, top: on.getBoundingClientRect().top }; };
