@@ -10,7 +10,7 @@ export function ThinkingPicker() {
   const pick = useStore(picks, shownPick);
   const label = pickLabel(pick);
   return <MenuTrigger>
-    <Button className="dthink" id="thinkAsk" aria-label={`Thinking: ${label}`} data-pick={pick}>
+    <Button className="dthinkpick" id="thinkAsk" aria-label={`Thinking: ${label}`} data-pick={pick}>
       <span className="dthinkico" aria-hidden="true">{THINK}</span>{label}
     </Button>
     <Popover className="agctx dthinkmenu" placement="top end" offset={6} containerPadding={8}>
