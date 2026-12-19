@@ -589,6 +589,7 @@ fn refused(request: &Request, access: Access) -> Option<Reply> {
         Request::ConnectApp { .. } | Request::End {} => return None,
         Request::RunCommand { .. }
         | Request::ReadFile { .. }
+        | Request::SaveFile { .. }
         | Request::BrewSearch { .. }
         | Request::BrewInstall { .. } => {
             if access.commands {
