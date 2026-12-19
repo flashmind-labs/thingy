@@ -641,12 +641,16 @@ async fn the_registry_keeps_the_newest_link_of_each_key() {
         .await
         .expect("a link");
     let desktops = Desktops::default();
-    desktops.add("alice", first.clone());
+    desktops.add("alice", first.clone(), Some("Sam's Mac".into()));
     assert_eq!(
         desktops
             .of_user("alice")
             .map(|link| link.connection.stable_id()),
         Some(first.stable_id())
+    );
+    assert_eq!(
+        desktops.of_user("alice").and_then(|link| link.name),
+        Some("Sam's Mac".to_owned())
     );
     assert!(desktops.of_user("bob").is_none());
 
@@ -654,7 +658,7 @@ async fn the_registry_keeps_the_newest_link_of_each_key() {
     let second = within("the link", connections.recv())
         .await
         .expect("a link");
-    desktops.add("alice", second.clone());
+    desktops.add("alice", second.clone(), None);
     // The older connection is closed, and removing it keeps the newer one.
     assert!(matches!(
         within("the old link to close", first_mac.closed()).await,
@@ -1155,8 +1159,30 @@ async fn the_planner_s_choice_of_where_to_work_goes_out_with_begin() {
     );
 }
 
+/// The turn's devices with the Mac on `connection`, named and allowed to act.
+fn devices_with(connection: Connection, workspace: &std::path::Path) -> Arc<crate::tools::Devices> {
+    use crate::tools::{Devices, MacAccess, ServerAccess};
+
+    Arc::new(Devices {
+        server: ServerAccess::Runs,
+        workspace: workspace.to_owned(),
+        mac_name: Some("Sam's MacBook Air".to_owned()),
+        mac: MacAccess::Full(connection),
+    })
+}
+
+async fn call_tool(tool: &dyn Tool, id: &str, args: Value) -> ToolResult {
+    let cancel = CancellationToken::new();
+    within(
+        "the call",
+        tool.execute(ToolContext::new(id, args, None, &cancel)),
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
-async fn attach_file_sends_a_file_the_mac_reads() {
+async fn send_file_sends_a_file_the_mac_reads() {
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let (router, mut connections) = server().await;
@@ -1171,29 +1197,27 @@ async fn attach_file_sends_a_file_the_mac_reads() {
                 data: b"%PDF-1.7".to_vec(),
             })
         }
+        Request::ReadFile { path } if path.as_os_str() == "~/notes.txt" => Reply::File(MacFile {
+            name: "notes.txt".into(),
+            data: b"milk, eggs".to_vec(),
+        }),
         _ => Reply::Failed {
             reason: "No such file on the Mac.".into(),
             missing: None,
         },
     });
-    let tool = crate::tools::AttachFileTool {
-        user: user.clone(),
-        session_id: uuid::Uuid::new_v4(),
-        desktop: Some(connection),
-    };
-    let cancel = CancellationToken::new();
-    let call = |path: &str| {
-        let args = json!({ "mac_path": path });
-        let tool = &tool;
-        let cancel = &cancel;
-        async move {
-            tool.execute(ToolContext::new("send", args, None, cancel))
-                .await
-                .unwrap()
-        }
-    };
+    let workspace = tempfile::tempdir().unwrap();
+    let devices = devices_with(connection, workspace.path());
+    let send =
+        crate::tools::SendFileTool::new(user.clone(), uuid::Uuid::new_v4(), devices.clone(), None);
+    let read = crate::tools::ReadFileTool::new(user.clone(), uuid::Uuid::new_v4(), devices);
 
-    let sent = within("the file", call("~/Desktop/report.pdf")).await;
+    let sent = call_tool(
+        &send,
+        "send",
+        json!({ "source": { "path": "~/Desktop/report.pdf", "device": "Sam's MacBook Air" } }),
+    )
+    .await;
     assert!(sent.is_success(), "{}", sent.output());
     let sent: Value = serde_json::from_str(&sent.output()).unwrap();
     assert_eq!(sent["action"], "send_file");
@@ -1207,7 +1231,20 @@ async fn attach_file_sends_a_file_the_mac_reads() {
         .expect("its bytes");
     assert_eq!(part.data, b"%PDF-1.7");
 
-    let missing = within("the answer", call("~/gone.txt")).await;
+    let text = call_tool(
+        &read,
+        "read",
+        json!({ "path": "~/notes.txt", "device": "mac" }),
+    )
+    .await;
+    assert_eq!(text.output(), "milk, eggs");
+
+    let missing = call_tool(
+        &send,
+        "send",
+        json!({ "source": { "path": "~/gone.txt", "device": "mac" } }),
+    )
+    .await;
     assert!(!missing.is_success());
     assert!(
         missing.output().contains("No such file"),
@@ -1220,9 +1257,8 @@ async fn attach_file_sends_a_file_the_mac_reads() {
 }
 
 #[tokio::test]
-async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
+async fn send_file_to_the_mac_asks_then_sends_the_bytes_of_each_source() {
     use crate::protocol::desktop::{FileBytes, SavedFile};
-    use crate::tools::{MacAccess, SaveFileTool};
     use base64::{Engine, engine::general_purpose::STANDARD};
 
     let db = TestDb::new().await.unwrap();
@@ -1249,25 +1285,21 @@ async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
             missing: None,
         },
     });
-    let cancel = CancellationToken::new();
-    let save = |approved: Option<&str>, args: Value| {
-        let tool = SaveFileTool {
-            user: user.clone(),
-            session_id: chat,
-            mac: MacAccess::Connected(connection.clone()),
-            approved: approved.map(str::to_owned),
-        };
-        let cancel = &cancel;
-        async move {
-            tool.execute(ToolContext::new("save", args, None, cancel))
-                .await
-                .unwrap()
-        }
+    let workspace = tempfile::tempdir().unwrap();
+    let devices = devices_with(connection, workspace.path());
+    let tool = |approved: Option<&str>| {
+        crate::tools::SendFileTool::new(
+            user.clone(),
+            chat,
+            devices.clone(),
+            approved.map(str::to_owned),
+        )
     };
 
-    let asked = save(
-        None,
-        json!({ "path": "~/Documents/a.pdf", "file_id": kept }),
+    let asked = call_tool(
+        &tool(None),
+        "save",
+        json!({ "source": { "file_id": kept }, "to": { "device": "mac", "path": "~/Documents/a.pdf" } }),
     )
     .await;
     assert!(asked.is_interrupt(), "{}", asked.output());
@@ -1279,18 +1311,20 @@ async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
             b"base64 bytes".to_vec(),
         ),
         (
-            json!({ "server_path": on_server.path() }),
+            json!({ "path": on_server.path() }),
             b"from the server".to_vec(),
         ),
     ];
     let mut expected = Vec::new();
 
-    for (n, (mut args, data)) in sources.into_iter().enumerate() {
+    for (n, (source, data)) in sources.into_iter().enumerate() {
         let path = format!("~/Documents/HSBC/{n}.pdf");
-        args["path"] = json!(path);
-        args["overwrite"] = json!(n == 2);
+        let args = json!({
+            "source": source,
+            "to": { "device": "mac", "path": path, "overwrite": n == 2 }
+        });
 
-        let saved = within("the save", save(Some("save"), args)).await;
+        let saved = call_tool(&tool(Some("save")), "save", args).await;
         assert!(saved.is_success(), "{}", saved.output());
         assert!(
             saved
@@ -1306,9 +1340,10 @@ async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
         });
     }
 
-    let missing = save(
-        Some("save"),
-        json!({ "path": "~/a.pdf", "file_id": "gone" }),
+    let missing = call_tool(
+        &tool(Some("save")),
+        "save",
+        json!({ "source": { "file_id": "gone" }, "to": { "device": "mac", "path": "~/a.pdf" } }),
     )
     .await;
     assert!(!missing.is_success());
@@ -1326,7 +1361,7 @@ async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
 }
 
 #[tokio::test]
-async fn server_save_file_pulls_a_file_from_the_mac() {
+async fn send_file_copies_a_file_from_the_mac_onto_the_server() {
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let (router, mut connections) = server().await;
@@ -1347,21 +1382,18 @@ async fn server_save_file_pulls_a_file_from_the_mac() {
         },
     });
     let workspace = tempfile::tempdir().unwrap();
-    let tool = crate::tools::ServerSaveFileTool {
+    let tool = crate::tools::SendFileTool::new(
         user,
-        session_id: uuid::Uuid::new_v4(),
-        desktop: Some(connection),
-        workspace: workspace.path().to_owned(),
-    };
-    let cancel = CancellationToken::new();
-    let args = json!({ "mac_path": "~/Downloads/card.pdf", "path": "hsbc/" });
+        uuid::Uuid::new_v4(),
+        devices_with(connection, workspace.path()),
+        None,
+    );
+    let args = json!({
+        "source": { "path": "~/Downloads/card.pdf", "device": "mac" },
+        "to": { "path": "hsbc/" }
+    });
 
-    let saved = within(
-        "the pull",
-        tool.execute(ToolContext::new("pull", args, None, &cancel)),
-    )
-    .await
-    .unwrap();
+    let saved = call_tool(&tool, "pull", args).await;
     assert!(saved.is_success(), "{}", saved.output());
     assert_eq!(
         std::fs::read(workspace.path().join("hsbc/card.pdf")).unwrap(),
@@ -1370,4 +1402,74 @@ async fn server_save_file_pulls_a_file_from_the_mac() {
 
     mac_connection.close(0u32.into(), b"done");
     let _ = fake.await;
+}
+
+#[tokio::test]
+async fn run_command_runs_on_the_mac_it_names_and_asks_before_a_brew_install() {
+    use crate::protocol::desktop::CommandRun;
+
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::RunCommand { command, .. } => Reply::Ran(CommandRun {
+            exit_code: Some(0),
+            stdout: format!("ran {command}"),
+            stderr: String::new(),
+            timed_out: false,
+        }),
+        _ => Reply::Failed {
+            reason: "unexpected".into(),
+            missing: None,
+        },
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let devices = devices_with(connection, workspace.path());
+    let tool = |approved: Option<&str>| {
+        crate::tools::RunCommandTool::new(devices.clone(), approved.map(str::to_owned), None)
+    };
+
+    let ran = call_tool(
+        &tool(None),
+        "run",
+        json!({ "command": "sw_vers", "device": "mac" }),
+    )
+    .await;
+    assert!(ran.is_success(), "{}", ran.output());
+    assert!(ran.output().contains("ran sw_vers"), "{}", ran.output());
+
+    let install = json!({ "command": "brew install ripgrep", "device": "Sam's MacBook Air" });
+    let asked = call_tool(&tool(None), "brew", install.clone()).await;
+    assert!(asked.is_interrupt(), "{}", asked.output());
+
+    let installed = call_tool(&tool(Some("brew")), "brew", install).await;
+    assert!(installed.is_success(), "{}", installed.output());
+
+    let blocked = call_tool(
+        &tool(None),
+        "run",
+        json!({ "command": "security find-generic-password -s x -w", "device": "mac" }),
+    )
+    .await;
+    assert!(
+        !blocked.is_success() && !blocked.is_interrupt(),
+        "{}",
+        blocked.output()
+    );
+
+    mac_connection.close(0u32.into(), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    let commands: Vec<&str> = sessions
+        .iter()
+        .flatten()
+        .filter_map(|request| match request {
+            Request::RunCommand { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands, ["sw_vers", "brew install ripgrep"]);
 }

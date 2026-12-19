@@ -65,11 +65,6 @@ pub(crate) struct Fetched {
     pub(crate) data: Vec<u8>,
 }
 
-/// Fetches at most `MAX_DOWNLOAD` from a public URL.
-pub(crate) async fn fetch_public(url: &str) -> Result<Fetched> {
-    fetch_up_to(url, MAX_DOWNLOAD).await
-}
-
 /// Fetches at most `max` bytes (and never past `MAX_DOWNLOAD`) from a public URL.
 pub(crate) async fn fetch_up_to(url: &str, max: u64) -> Result<Fetched> {
     fetch_at_most(url, max.min(MAX_DOWNLOAD)).await

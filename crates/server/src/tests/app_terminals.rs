@@ -8,7 +8,7 @@ use crate::{
     app::{ServerTools, testing},
     protocol::SecretText,
     tools::{
-        ServerCommandTool,
+        Devices, MacAccess, RunCommandTool, ServerAccess,
         sessions::{self, CommandSessionTool, Place},
         shell::Call,
     },
@@ -69,6 +69,7 @@ fn call(command: &str) -> Call {
         command: command.to_owned(),
         cwd: Some("/tmp".into()),
         timeout_secs: 60,
+        device: None,
     }
 }
 
@@ -201,9 +202,17 @@ async fn an_interactive_command_reads_a_secret_and_says_its_length() {
     assert!(!said.contains(secret), "{said:?}");
 
     // Other commands of the chat cannot print it either, plain or in base64.
-    let command: Arc<dyn Tool> = Arc::new(ServerCommandTool {
-        sessions: Some(place.clone()),
-    });
+    let devices = Devices {
+        server: ServerAccess::Runs,
+        workspace: "/tmp".into(),
+        mac_name: None,
+        mac: MacAccess::NotConnected,
+    };
+    let command: Arc<dyn Tool> = Arc::new(RunCommandTool::new(
+        Arc::new(devices),
+        None,
+        Some(place.clone()),
+    ));
     let command = sessions::scrub_tools(vec![command], &app, &place.owner).remove(0);
     let encoded = STANDARD.encode(secret);
     let printed = run(

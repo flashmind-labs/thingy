@@ -1,28 +1,67 @@
-//! Sends the user a file in the chat.
+//! `send_file`: takes a file from the chat, a device, the web, base64 or a
+//! Fastmail attachment, and sends it to the user in the chat, or saves it on
+//! a device when `to` says where.
+//!
+//! Sent to the user, a picture comes back in the shape `send_image` uses and
+//! any other file in the shape `send_file` always used, so the apps draw a
+//! picture inline and anything else as a file card. Saved on the server, it
+//! stays inside the workspace and runs without asking, like commands there.
+//! Saved on the Mac, it shows the user a card every time and runs only once
+//! they allow it: like Homebrew it is outside the user's rules, so neither
+//! Always nor a turn's Mac allow covers it.
 
-use super::args::text;
-use crate::{account::user::User, tools::fetch};
-use anyhow::{Context, Result, bail};
-use async_trait::async_trait;
-use base64::{Engine, engine::general_purpose::STANDARD};
-use flashmind::{
-    tools::mcp::{McpContent, McpToolCallResult},
-    types::tool::{Tool, ToolContext, ToolResult},
+use super::{
+    args::text,
+    connect::keep_alive,
+    devices::{Devices, Need, Target},
+    files::{
+        Here, Loaded, MAX_CAPTION, MAX_FILE, attachment, clean_name, fastmail_attachment,
+        is_picture, kept, load, output, read_on_mac, server_target, write_new,
+    },
 };
+use crate::{
+    account::user::User,
+    app::desktop::{MacError, ask_once},
+    apps::permissions::ApprovalPayload,
+    protocol::{
+        Approval, ApprovalField, FileRef,
+        desktop::{FileBytes, MAX_SAVE_FILE, Reply, Request, SavedFile},
+    },
+};
+use anyhow::Context;
+use async_trait::async_trait;
+use flashmind::types::tool::{Tool, ToolContext, ToolResult};
+use iroh::endpoint::Connection;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use uuid::Uuid;
 
 pub(crate) const NAME: &str = "send_file";
 
-pub(crate) struct SendFileTool {
-    pub(crate) user: Arc<User>,
-    pub(crate) session_id: Uuid,
-}
+/// The card's app and action for a save on the Mac.
+pub(crate) const APP_NAME: &str = "Mac";
+pub(crate) const ACTION: &str = "save a file";
 
-/// Where the file comes from, by which arguments were given.
-enum Source<'a> {
-    Url(&'a str),
+/// How long the Mac may take to write a file and answer.
+const MAC_WAIT: Duration = Duration::from_secs(2 * 60);
+
+/// Where the file comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Source<'a> {
+    /// A file kept with the chat, such as an attachment a tool returned.
+    Kept(&'a str),
+    /// A file on a device; `None` is the default device.
+    Device {
+        device: Option<&'a str>,
+        path: &'a Path,
+    },
+    /// A URL or base64, which the server gets itself.
+    Here(Here<'a>),
+    /// A Fastmail attachment, by its email and blob.
     Fastmail {
         account: Option<&'a str>,
         email_id: &'a str,
@@ -30,11 +69,159 @@ enum Source<'a> {
     },
 }
 
-/// The bytes to send, with what is known of their name and type.
-struct Loaded {
-    name: String,
-    mime: Option<String>,
-    data: Vec<u8>,
+/// The arguments of `source` that each name one.
+const SOURCES: &[&str] = &["file_id", "path", "url", "data_base64", "email_id"];
+
+/// The one source the call names, in `source` or, as older calls gave it,
+/// among its own arguments.
+pub(super) fn source(args: &Value) -> Result<Source<'_>, &'static str> {
+    let given = args
+        .get("source")
+        .filter(|source| source.is_object())
+        .unwrap_or(args);
+    let named: Vec<(&str, &str)> = SOURCES
+        .iter()
+        .filter_map(|&key| text(given, key).map(|value| (key, value)))
+        .collect();
+    let [(key, value)] = named[..] else {
+        return Err(
+            "Give `source` exactly one of: `file_id`, `path` (with `device` for a file on \
+             another device), `url`, `data_base64`, or `email_id` with `blob_id`.",
+        );
+    };
+
+    Ok(match key {
+        "file_id" => Source::Kept(value),
+        "path" => Source::Device {
+            device: text(given, "device"),
+            path: Path::new(value),
+        },
+        "url" => Source::Here(Here::Url(value)),
+        "data_base64" => Source::Here(Here::Base64 {
+            data: value,
+            mime: text(given, "mime"),
+        }),
+        _ => Source::Fastmail {
+            account: text(given, "account"),
+            email_id: value,
+            blob_id: text(given, "blob_id").ok_or("Give `blob_id` with `email_id`.")?,
+        },
+    })
+}
+
+/// Where to save the file, when not to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct To<'a> {
+    /// `None` is the default device.
+    pub(super) device: Option<&'a str>,
+    /// The file's path there; on the server a folder or none is fine.
+    pub(super) path: Option<&'a str>,
+    pub(super) overwrite: bool,
+}
+
+/// Where the call saves the file, or `None` to send it to the user.
+pub(super) fn to(args: &Value) -> Option<To<'_>> {
+    match args.get("to")? {
+        Value::String(path) => Some(To {
+            device: None,
+            path: Some(path.trim()).filter(|path| !path.is_empty()),
+            overwrite: false,
+        }),
+        to @ Value::Object(_) => Some(To {
+            device: text(to, "device"),
+            path: text(to, "path"),
+            overwrite: to.get("overwrite").and_then(Value::as_bool) == Some(true),
+        }),
+        _ => None,
+    }
+}
+
+/// The card the user allows a save on the Mac on.
+pub(super) fn card(source: Source<'_>, path: &Path, overwrite: bool) -> Approval {
+    let field = |label: &str, value: String| ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
+    };
+    let from = match source {
+        Source::Kept(_) => "A file in this chat".to_owned(),
+        Source::Here(Here::Url(url)) => url.to_owned(),
+        Source::Here(Here::Path(path)) | Source::Device { path, .. } => {
+            format!("The server's {}", path.display())
+        }
+        Source::Fastmail { .. } => "An email attachment".to_owned(),
+        Source::Here(Here::Base64 { .. }) => "A file Thingy made".to_owned(),
+    };
+    let mut fields = vec![
+        field("Save", clean_name(&path.to_string_lossy())),
+        field("To", path.display().to_string()),
+        field("From", from),
+    ];
+
+    if overwrite {
+        fields.push(field(
+            "Replaces",
+            "The file there, if there is one".to_owned(),
+        ));
+    }
+
+    Approval {
+        app: APP_NAME.to_owned(),
+        action: ACTION.to_owned(),
+        fields,
+    }
+}
+
+pub(crate) struct SendFileTool {
+    user: Arc<User>,
+    session_id: Uuid,
+    devices: Arc<Devices>,
+    /// The call the user just allowed, which saves on the Mac.
+    approved: Option<String>,
+    description: String,
+}
+
+impl SendFileTool {
+    pub(crate) fn new(
+        user: Arc<User>,
+        session_id: Uuid,
+        devices: Arc<Devices>,
+        approved: Option<String>,
+    ) -> Self {
+        let description = format!(
+            "Send the user any file or picture you can get, in this chat, or save one on a \
+             device with `to`. Never say you cannot send one, and never describe a picture the \
+             user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can \
+             open full size; any other file, such as a PDF, zip, CSV or APK, as a file they can \
+             open or save. Use it whenever the user asks you to send, give or share a file, \
+             rather than emailing it. `source` is exactly one of: `file_id`, the id a tool \
+             result in this chat gave for a file it kept, such as an attachment or a \
+             screenshot; `path`, a file on a device, with `device` for one other than the \
+             default (on the server a relative path is inside /data/workspace; on the Mac ~ is \
+             the home folder, up to 15 MiB); `url`, an http or https file, such as the s3url \
+             GMAIL_GET_ATTACHMENT returns; `data_base64`, the bytes as base64 (with `mime` when \
+             known); or `email_id` with `blob_id` (and `account` when the FASTMAIL tools take \
+             one) for a Fastmail attachment. {} Leave out `to` to send it to the user. With \
+             `to`, it saves the file instead: `to.device` as for commands, `to.path` where. On \
+             the server it saves only inside /data/workspace (relative to it, ending in / for a \
+             folder; default files/ with the file's own name), without asking. On the Mac \
+             `to.path` is the full path of the new file, such as ~/Documents/a.pdf (missing \
+             folders are made, up to 15 MiB), and each save shows the user a card and runs \
+             once they allow it. An existing file is kept unless `to.overwrite`, which only the \
+             user may ask for. Up to 100 MiB; one file per call. For pictures on the web the \
+             user only needs to look at, send_image is lighter.",
+            devices.summary()
+        );
+
+        Self {
+            user,
+            session_id,
+            devices,
+            approved,
+            description,
+        }
+    }
 }
 
 #[async_trait]
@@ -42,216 +229,328 @@ impl Tool for SendFileTool {
     fn name(&self) -> &str {
         NAME
     }
+
     fn description(&self) -> &str {
-        "Send the user a file, such as a PDF, in this chat; it shows as a file they can open or share. For an image to look at, use send_image instead; for a file on this server, use attach_file. Use it whenever the user asks you to send, give or share a file with them, rather than emailing it. Give exactly one source: `url` for a file at an https URL, such as the s3url GMAIL_GET_ATTACHMENT or OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT returns; or `email_id` with `blob_id` for a Fastmail attachment, as FASTMAIL_READ_EMAIL lists it. Files up to 20 MiB."
+        &self.description
     }
+
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "url": { "type": "string", "description": "https URL of the file" },
-                "email_id": { "type": "string", "description": "Fastmail email id the attachment belongs to" },
-                "blob_id": { "type": "string", "description": "The Fastmail attachment's blobId" },
-                "account": { "type": "string", "description": "The Fastmail account the email is in, when the FASTMAIL tools take an `account`" },
-                "filename": { "type": "string", "description": "Name to show, such as 'BoardingPass.pdf'; taken from the source when left out" }
+                "source": {
+                    "type": "object",
+                    "description": "Where the file comes from: exactly one of file_id, path, url, data_base64, or email_id with blob_id.",
+                    "properties": {
+                        "file_id": { "type": "string", "description": "Id of a file a tool result in this chat kept" },
+                        "path": { "type": "string", "description": "Path of a file on a device" },
+                        "device": { "type": "string", "description": "The device path is on: a device's name, or mac. Default the server" },
+                        "url": { "type": "string", "description": "http or https URL of the file" },
+                        "data_base64": { "type": "string", "description": "The file's bytes as base64, or a data: URL" },
+                        "mime": { "type": "string", "description": "Type of data_base64, such as 'image/png'" },
+                        "email_id": { "type": "string", "description": "Fastmail email id the attachment belongs to" },
+                        "blob_id": { "type": "string", "description": "The Fastmail attachment's blobId" },
+                        "account": { "type": "string", "description": "The Fastmail account the email is in" }
+                    },
+                    "additionalProperties": false
+                },
+                "to": {
+                    "type": "object",
+                    "description": "Save it on a device instead of sending it to the user.",
+                    "properties": {
+                        "device": { "type": "string", "description": "A device's name, or mac. Default the server" },
+                        "path": { "type": "string", "description": "Where: on the Mac the new file's full path, such as ~/Documents/a.pdf; on the server inside /data/workspace, such as hsbc/ or hsbc/a.pdf" },
+                        "overwrite": { "type": "boolean", "description": "Replace a file already there. Default false; only when the user asked." }
+                    },
+                    "additionalProperties": false
+                },
+                "name": { "type": "string", "description": "Name to show or save under, such as 'report.pdf'; taken from the source when left out" },
+                "caption": { "type": "string", "maxLength": MAX_CAPTION }
             },
+            "required": ["source"],
             "additionalProperties": false
         })
     }
-    fn humanize(&self, args: &Value) -> String {
-        if args.get("paper").and_then(Value::as_bool) == Some(true) {
-            return "Typesetting the paper…".into();
-        }
-        "Sending file…".into()
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(2 * MAC_WAIT.as_secs() + 3 * 60)
     }
+
+    fn humanize(&self, args: &Value) -> String {
+        // Apps that do not know this tool show only this line, so it names
+        // the file.
+        match to(args) {
+            Some(to) => {
+                let place = self.devices.place(to.device);
+                match to.path {
+                    Some(path) => format!("Saving {path} {place}"),
+                    None => format!("Saving a file {place}"),
+                }
+            }
+            None => match shown_name(args) {
+                Some(name) => format!("Sending {name}…"),
+                None => "Sending a file…".into(),
+            },
+        }
+    }
+
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        self.send(ctx).await
+        let id = ctx.tool_call_id;
+        let source = match source(&ctx.args) {
+            Ok(source) => source,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
+
+        match to(&ctx.args) {
+            None => self.send(&ctx, source).await,
+            Some(to) => Ok(self.save(&ctx, source, to).await),
+        }
     }
 }
 
 impl SendFileTool {
-    async fn send(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let arg = |key| text(&ctx.args, key);
-        let source = match (arg("url"), arg("email_id"), arg("blob_id")) {
-            (Some(url), None, None) => Source::Url(url),
-            (None, Some(email_id), Some(blob_id)) => Source::Fastmail {
-                account: arg("account"),
-                email_id,
-                blob_id,
-            },
-            _ => {
-                return Ok(ToolResult::failure(
-                    ctx.tool_call_id,
-                    "Give exactly one source: `url`, or `email_id` with `blob_id`.",
-                ));
-            }
-        };
-        let loaded = match self.load(source).await {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                return Ok(ToolResult::failure(
-                    ctx.tool_call_id,
-                    format!("Could not get the file: {error:#}"),
-                ));
-            }
-        };
+    /// Sends the file to the user in the chat.
+    async fn send(&self, ctx: &ToolContext<'_>, source: Source<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let caption: String = text(&ctx.args, "caption")
+            .unwrap_or("")
+            .chars()
+            .take(MAX_CAPTION)
+            .collect();
 
-        if loaded.data.is_empty() {
-            return Ok(ToolResult::failure(ctx.tool_call_id, "The file is empty."));
+        if let Source::Kept(file_id) = source {
+            let Some(file) = self.user.kept_file(self.session_id, file_id).await? else {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("No file {file_id} is kept in this chat."),
+                ));
+            };
+            return Ok(ToolResult::success(
+                id,
+                output(&file, is_picture(&file.mime), &caption).to_string(),
+            ));
         }
 
-        let name = arg("filename")
-            .map(clean_name)
-            .unwrap_or_else(|| clean_name(&loaded.name));
-        let mime = loaded
-            .mime
-            .filter(|mime| mime.contains('/') && mime != "application/octet-stream")
-            .unwrap_or_else(|| mime_for(&name, &loaded.data).to_owned());
-        let id = self
+        let loaded = match self.load(ctx, source, MAX_FILE).await {
+            Ok(loaded) => loaded,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
+        let attachment = match attachment(shown_arg(&ctx.args), loaded) {
+            Ok(attachment) => attachment,
+            Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+        };
+
+        let file_id = self
             .user
-            .save_file(self.session_id, &name, &mime, &loaded.data)
-            .await?;
-        let output = json!({
-            "action": NAME,
-            "file": { "id": id, "name": name, "mime": mime, "size": loaded.data.len() },
-        });
-        Ok(ToolResult::success(ctx.tool_call_id, output.to_string()))
+            .save_file(
+                self.session_id,
+                &attachment.name,
+                &attachment.mime,
+                &attachment.data,
+            )
+            .await
+            .context("could not keep the file with the chat")?;
+        let file = FileRef {
+            id: file_id,
+            name: attachment.name,
+            mime: attachment.mime,
+            size: u64::try_from(attachment.data.len())?,
+        };
+        Ok(ToolResult::success(
+            id,
+            output(&file, attachment.picture, &caption).to_string(),
+        ))
     }
 
-    async fn load(&self, source: Source<'_>) -> Result<Loaded> {
-        match source {
-            Source::Url(url) => {
-                if !url.starts_with("https://") {
-                    bail!("only https URLs are allowed");
-                }
+    /// Saves the file on the device `to` names.
+    async fn save(&self, ctx: &ToolContext<'_>, source: Source<'_>, to: To<'_>) -> ToolResult {
+        let id = ctx.tool_call_id;
 
-                let fetched = fetch::fetch_public(url).await?;
-                Ok(Loaded {
-                    name: fetched.name,
-                    mime: fetched
-                        .content_type
-                        .map(|t| t.split(';').next().unwrap_or("").trim().to_owned()),
-                    data: fetched.data,
-                })
+        match self.devices.resolve(to.device, Need::Act) {
+            Ok(Target::Server) => self.save_on_server(ctx, source, to).await,
+            Ok(Target::Mac(desktop)) => self.save_on_mac(ctx, desktop, source, to).await,
+            Err(reason) => ToolResult::failure(id, reason),
+        }
+    }
+
+    async fn save_on_server(
+        &self,
+        ctx: &ToolContext<'_>,
+        source: Source<'_>,
+        to: To<'_>,
+    ) -> ToolResult {
+        let id = ctx.tool_call_id;
+        let loaded = match self.load(ctx, source, MAX_FILE).await {
+            Ok(loaded) => loaded,
+            Err(reason) => return ToolResult::failure(id, reason),
+        };
+        let name = shown_arg(&ctx.args).unwrap_or(&loaded.name);
+        let target = match server_target(&self.devices.workspace, to.path, name) {
+            Ok(target) => target,
+            Err(reason) => return ToolResult::failure(id, reason),
+        };
+
+        if let Err(reason) = write_new(&target, &loaded.data, to.overwrite).await {
+            return ToolResult::failure(id, reason);
+        }
+
+        ToolResult::success(
+            id,
+            format!(
+                "Saved {} on the server ({} bytes).",
+                target.display(),
+                loaded.data.len()
+            ),
+        )
+    }
+
+    async fn save_on_mac(
+        &self,
+        ctx: &ToolContext<'_>,
+        desktop: &Connection,
+        source: Source<'_>,
+        to: To<'_>,
+    ) -> ToolResult {
+        let id = ctx.tool_call_id;
+        let mac = self.devices.mac_label();
+        let Some(path) = to
+            .path
+            .map(Path::new)
+            .filter(|path| path.is_absolute() || path.starts_with("~"))
+        else {
+            return ToolResult::failure(
+                id,
+                format!(
+                    "Give `to.path`, the full path of the new file on {mac}, starting with / or \
+                     ~/, such as ~/Documents/a.pdf."
+                ),
+            );
+        };
+
+        if let Source::Device { device, .. } = source
+            && matches!(self.devices.resolve(device, Need::Read), Ok(Target::Mac(_)))
+        {
+            return ToolResult::failure(
+                id,
+                format!(
+                    "The file is already on {mac}: copy it there with run_command, such as cp."
+                ),
+            );
+        }
+
+        if self.approved.as_deref() != Some(id) {
+            return ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload {
+                    approval: card(source, path, to.overwrite),
+                }),
+            );
+        }
+
+        let loaded = match self.load(ctx, source, MAX_SAVE_FILE).await {
+            Ok(loaded) => loaded,
+            Err(reason) => return ToolResult::failure(id, reason),
+        };
+        let request = Request::SaveFile {
+            path: path.to_owned(),
+            data: FileBytes(loaded.data),
+            overwrite: to.overwrite,
+        };
+        let progress = format!("Saving the file on {mac}");
+
+        match keep_alive(ctx, &progress, ask_once(desktop, &request, MAC_WAIT)).await {
+            Ok(Reply::Saved(SavedFile { path, size })) => ToolResult::success(
+                id,
+                format!(
+                    "The user allowed it: saved {} on {mac} ({size} bytes).",
+                    path.display()
+                ),
+            ),
+            Ok(Reply::Failed { reason, .. }) => {
+                ToolResult::failure(id, format!("Not saved: {reason}"))
             }
+            Ok(other) => {
+                ToolResult::failure(id, format!("{mac} gave an unexpected answer: {other:?}."))
+            }
+            Err(MacError::Stopped) => ToolResult::failure(
+                id,
+                format!("The user stopped Thingy on {mac}, so the file was not saved."),
+            ),
+            Err(MacError::Lost(why)) => ToolResult::failure(
+                id,
+                format!(
+                    "{mac} did not save the file ({why}). Thingy on the Mac may need an update \
+                     to save files. Tell the user in one line, and do not send the file through \
+                     a command instead."
+                ),
+            ),
+        }
+    }
+
+    /// The bytes `source` names, at most `max`.
+    async fn load(
+        &self,
+        ctx: &ToolContext<'_>,
+        source: Source<'_>,
+        max: u64,
+    ) -> Result<Loaded, String> {
+        let unread = |e: anyhow::Error| format!("Could not get the file: {e:#}");
+
+        let loaded = match source {
+            Source::Kept(file_id) => kept(&self.user, self.session_id, file_id, max).await?,
+            Source::Here(here) => load(here).await.map_err(unread)?,
+            Source::Device { device, path } => match self.devices.resolve(device, Need::Read)? {
+                Target::Server => {
+                    let path = self.on_server(path);
+                    load(Here::Path(&path)).await.map_err(unread)?
+                }
+                Target::Mac(desktop) => read_on_mac(desktop, ctx, path).await?,
+            },
             Source::Fastmail {
                 account,
                 email_id,
                 blob_id,
             } => {
-                let attachment =
-                    fastmail_attachment(&self.user, account, email_id, blob_id).await?;
-                Ok(Loaded {
-                    name: attachment.name.unwrap_or_else(|| "attachment".to_owned()),
-                    mime: attachment.mime,
-                    data: attachment.data,
-                })
+                let file = fastmail_attachment(&self.user, account, email_id, blob_id)
+                    .await
+                    .map_err(unread)?;
+                Loaded {
+                    name: file.name.unwrap_or_else(|| "attachment".to_owned()),
+                    mime: file.mime,
+                    data: file.data,
+                }
             }
+        };
+
+        if loaded.data.len() as u64 > max {
+            return Err(format!("The file is larger than {} MiB.", max >> 20));
+        }
+
+        Ok(loaded)
+    }
+
+    /// `path` on the server: as given when absolute, else inside the workspace.
+    fn on_server(&self, path: &Path) -> PathBuf {
+        match path.is_absolute() {
+            true => path.to_owned(),
+            false => self.devices.workspace.join(path),
         }
     }
 }
 
-/// The Fastmail attachment `blob_id` of `email_id` as the file itself, not its text.
-pub(crate) async fn fastmail_attachment(
-    user: &User,
-    account: Option<&str>,
-    email_id: &str,
-    blob_id: &str,
-) -> Result<Attachment> {
-    let args = json!({ "emailId": email_id, "blobId": blob_id, "format": "original" });
-    let server = user.fastmail_server(account).await?;
-    let result = user
-        .call_mcp_content(&server, "read_attachment", args)
-        .await?;
-    let attachment =
-        attachment_in(result).context("Fastmail only gives the file itself for PDFs and images")?;
-    if attachment.data.len() as u64 > fetch::MAX_DOWNLOAD {
-        bail!("the file is larger than {} MiB", fetch::MAX_DOWNLOAD >> 20);
-    }
-
-    Ok(attachment)
+/// The name the call gives the file, by `name` or, as older calls gave it, `filename`.
+fn shown_arg(args: &Value) -> Option<&str> {
+    text(args, "name").or_else(|| text(args, "filename"))
 }
 
-/// A file decoded from an MCP result.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Attachment {
-    pub(crate) name: Option<String>,
-    pub(crate) mime: Option<String>,
-    pub(crate) data: Vec<u8>,
-}
-
-/// The file in Fastmail's `read_attachment` result: a file block, or JSON text.
-fn attachment_in(result: McpToolCallResult) -> Option<Attachment> {
-    let mut text = String::new();
-
-    for content in result.content {
-        match content {
-            McpContent::Blob(blob) => {
-                return Some(Attachment {
-                    name: None,
-                    data: STANDARD.decode(&blob.data).ok()?,
-                    mime: blob.mime_type,
-                });
-            }
-            McpContent::Text(part) | McpContent::Other(part) => text.push_str(&part),
-        }
-    }
-
-    let Value::Object(fields) = serde_json::from_str(&text).ok()? else {
-        return None;
-    };
-    let field = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| fields.get(*key).and_then(Value::as_str))
-    };
-    let data = STANDARD.decode(field(&["data", "blob"])?).ok()?;
-    Some(Attachment {
-        name: field(&["name"]).map(str::to_owned),
-        mime: field(&["mimeType", "type"]).map(str::to_owned),
-        data,
-    })
-}
-
-/// A name safe to show and to save under on the phone.
-pub(super) fn clean_name(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let cleaned: String = base.chars().filter(|c| !c.is_control()).take(120).collect();
-    let cleaned = cleaned.trim().trim_start_matches('.');
-    if cleaned.is_empty() {
-        "file".to_owned()
-    } else {
-        cleaned.to_owned()
-    }
-}
-
-/// The MIME type for a file with no usable one, from its extension or PDF magic bytes.
-pub(super) fn mime_for(name: &str, data: &[u8]) -> &'static str {
-    if data.starts_with(b"%PDF") {
-        return "application/pdf";
-    }
-
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "txt" | "md" => "text/plain",
-        "csv" => "text/csv",
-        "json" => "application/json",
-        "ics" => "text/calendar",
-        "zip" => "application/zip",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "mp3" => "audio/mpeg",
-        "mp4" => "video/mp4",
-        _ => "application/octet-stream",
-    }
+/// The name the user will see, from `name` or the end of the source's path or URL.
+fn shown_name(args: &Value) -> Option<String> {
+    let given = args.get("source").unwrap_or(args);
+    let named = shown_arg(args)
+        .or_else(|| text(given, "path"))
+        .or_else(|| text(given, "url").map(|url| url.split(['?', '#']).next().unwrap_or(url)))?;
+    let name = clean_name(named);
+    (name != "file").then_some(name)
 }
 
 #[cfg(test)]

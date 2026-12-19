@@ -19,7 +19,7 @@ use crate::{
     config::RoleModel,
     lock,
     protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, agent_step_id},
-    tools::{self, attach_file},
+    tools::{self, files},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -56,7 +56,7 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const STEP_OUTPUT_CHARS: usize = 400;
 
 /// Tools whose results the apps draw as files or pictures sent to the user, kept whole.
-const SENDS_TO_USER: &[&str] = &[attach_file::NAME, "send_file", tools::SEND_IMAGE];
+const SENDS_TO_USER: &[&str] = &[files::NAME, tools::file::NAME, tools::SEND_IMAGE];
 
 /// The result of an agent the user stopped.
 const STOPPED: &str = "Stopped by the user before it finished.";

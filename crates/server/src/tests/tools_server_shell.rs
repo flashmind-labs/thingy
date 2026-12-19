@@ -1,23 +1,4 @@
 use super::*;
-use crate::apps::permissions::lookup;
-
-#[test]
-fn a_call_reads_its_command_folder_and_timeout() {
-    assert_eq!(
-        Call::try_from(
-            &json!({"command": " apt-get install -y jq ", "cwd": "site", "timeout_secs": 60})
-        ),
-        Ok(Call {
-            command: "apt-get install -y jq".into(),
-            cwd: Some("site".into()),
-            timeout_secs: 60,
-        })
-    );
-
-    let long = Call::try_from(&json!({"command": "make", "timeout_secs": 100_000})).unwrap();
-    assert_eq!(long.timeout_secs, COMMAND_TIMEOUT_MAX_SECS);
-    assert!(Call::try_from(&json!({"cwd": "/tmp"})).is_err());
-}
 
 #[test]
 fn commands_run_in_the_workspace_unless_told_otherwise() {
@@ -57,12 +38,6 @@ fn the_environment_holds_nothing_of_the_servers() {
             "BUN_INSTALL",
         ]
     );
-}
-
-/// Like the Mac's commands, these are outside the user's rules.
-#[test]
-fn commands_are_not_under_the_rules() {
-    assert!(lookup(NAME).is_none());
 }
 
 #[test]

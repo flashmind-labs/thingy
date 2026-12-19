@@ -26,7 +26,7 @@ fn a_server_command_keeps_its_exit_code_and_the_end_of_its_output() {
     let args = json!({"command": "df -h /data"});
     let output =
         "Exit code 0.\nstdout:\nFilesystem Size Used\n/dev/sda1 100G 42G\nstderr: (nothing)";
-    let log = log(&[done(tools::server_shell::NAME, &args, output)], madrid());
+    let log = log(&[done(tools::shell::SERVER_NAME, &args, output)], madrid());
 
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(
@@ -118,7 +118,7 @@ fn attached_files_and_agents_are_named() {
     let file = json!({"path": "/srv/reports/march.pdf", "caption": "March report"});
     let agent = json!({"task": "Compare three flights to Lisbon"});
     let calls = [
-        done(tools::attach_file::NAME, &file, "{\"id\":\"a1\"}"),
+        done(tools::files::NAME, &file, "{\"id\":\"a1\"}"),
         done(SPAWN_AGENT, &agent, "TAP 214 at 9:05 is cheapest, 89 EUR."),
     ];
     let log = log(&calls, madrid());
@@ -160,4 +160,38 @@ fn a_declined_call_says_the_user_did_not_allow_it() {
     let log = log(&[sent], madrid());
 
     assert!(log[0].ends_with("the user did not allow it"), "{log:?}");
+}
+
+#[test]
+fn device_commands_and_files_say_where() {
+    let on_mac = json!({"command": "ls ~/Desktop", "device": "Sam's Mac"});
+    let here = json!({"command": "uptime"});
+    let sent = json!({"source": {"path": "~/a.pdf", "device": "mac"}});
+    let saved = json!({"source": {"file_id": "f1"}, "name": "a.pdf", "to": {"device": "mac", "path": "~/Documents/a.pdf"}});
+    let calls = [
+        done(
+            tools::shell::NAME,
+            &on_mac,
+            "Exit code 0.\nstdout:\na.txt\nstderr: (nothing)",
+        ),
+        done(
+            tools::shell::NAME,
+            &here,
+            "Exit code 0.\nstdout:\nup\nstderr: (nothing)",
+        ),
+        done(tools::file::NAME, &sent, "{\"id\":\"a1\"}"),
+        done(tools::file::NAME, &saved, "saved"),
+    ];
+    let log = log(&calls, madrid());
+
+    assert!(
+        log[0].contains("ran `ls ~/Desktop` on Sam's Mac"),
+        "{log:?}"
+    );
+    assert!(log[1].contains("ran `uptime` on the server"), "{log:?}");
+    assert!(log[2].contains("sent the user the file ~/a.pdf"), "{log:?}");
+    assert!(
+        log[3].contains("saved the file a.pdf on mac ~/Documents/a.pdf"),
+        "{log:?}"
+    );
 }

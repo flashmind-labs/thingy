@@ -1,14 +1,20 @@
-//! A shell command on the user's Mac, through its desktop link:
-//! `mac_run_command` runs it with their login shell and returns its exit
-//! code and the end of its output. The model uses it instead of typing into
-//! Terminal, where keystrokes can land in another window.
+//! `run_command`: a shell command on a device (see [`super::devices`]). On
+//! the server it runs in its container (`server_shell`); on the user's Mac it
+//! runs through the desktop link with their login shell, instead of typing
+//! into Terminal, where keystrokes can land in another window. Either way it
+//! returns the exit code and the end of the output.
 //!
 //! It runs without asking: the user chose that. [`ASKS_BEFORE_RUNNING`] is
-//! the one switch that turns a card before every command back on. Like
-//! Homebrew it is outside the user's rules, so neither Always nor a turn's
-//! Mac allow covers it.
+//! the one switch that turns a card before every command on the Mac back on,
+//! and a Homebrew install on the Mac asks every time. Both are outside the
+//! user's rules, so neither Always nor a turn's Mac allow covers them.
 
-use super::{connect::keep_alive, sessions::Place};
+use super::{
+    connect::keep_alive,
+    devices::{Devices, Need, Target},
+    server_shell::{self, Stopped},
+    sessions::Place,
+};
 use crate::{
     app::desktop::{MacError, ask_once},
     apps::permissions::{
@@ -26,7 +32,10 @@ use iroh::endpoint::Connection;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-pub(crate) const NAME: &str = "mac_run_command";
+pub(crate) const NAME: &str = "run_command";
+/// The tools it replaced, still in older chats.
+pub(crate) const MAC_NAME: &str = "mac_run_command";
+pub(crate) const SERVER_NAME: &str = "server_run_command";
 
 /// Whether every command shows the user a card and runs only once they allow
 /// it. Off by the user's choice: commands run without asking.
@@ -40,13 +49,19 @@ const REPLY_MARGIN: Duration = Duration::from_secs(30);
 /// The card's app and action, when [`ASKS_BEFORE_RUNNING`].
 pub(crate) const APP_NAME: &str = "Mac";
 pub(crate) const ACTION: &str = "run a command";
+/// The card's app and action for a Homebrew install on the Mac. The desktop
+/// offers only Allow and Deny for an action starting "install ".
+pub(crate) const BREW_APP: &str = "Homebrew";
+pub(crate) const BREW_ACTION: &str = "install with Homebrew";
 
-/// One call's arguments, for this tool and `server_run_command`.
+/// One call's arguments.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Call {
     pub(crate) command: String,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) timeout_secs: u64,
+    /// The device it runs on, as the model named it; `None` is the default.
+    pub(crate) device: Option<String>,
 }
 
 impl TryFrom<&Value> for Call {
@@ -71,16 +86,20 @@ impl TryFrom<&Value> for Call {
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, COMMAND_TIMEOUT_MAX_SECS);
+        let device = super::args::text(args, "device").map(str::to_owned);
 
         Ok(Self {
             command,
             cwd,
             timeout_secs,
+            device,
         })
     }
 }
 
 impl Call {
+    /// The card a command on the Mac asks on: a Homebrew install's, or any
+    /// command's when [`ASKS_BEFORE_RUNNING`].
     fn card(&self) -> Approval {
         let field = |label: &str, value: String| ApprovalField {
             label: label.to_owned(),
@@ -94,12 +113,36 @@ impl Call {
             fields.push(field("In", cwd.display().to_string()));
         }
 
+        let (app, action) = match installs_with_brew(&self.command) {
+            true => (BREW_APP, BREW_ACTION),
+            false => (APP_NAME, ACTION),
+        };
+
         Approval {
-            app: APP_NAME.to_owned(),
-            action: ACTION.to_owned(),
+            app: app.to_owned(),
+            action: action.to_owned(),
             fields,
         }
     }
+}
+
+/// Whether `command` installs something with Homebrew, which on the Mac asks
+/// every time, as its own tool did.
+pub(crate) fn installs_with_brew(command: &str) -> bool {
+    command
+        .split([';', '&', '|', '\n', '(', ')', '`'])
+        .any(|part| {
+            let mut words = part.split_whitespace().skip_while(|word| {
+                word.contains('=') || matches!(*word, "sudo" | "env" | "command" | "exec")
+            });
+            let brew = words
+                .next()
+                .is_some_and(|word| word.rsplit('/').next() == Some("brew"));
+
+            brew && words
+                .find(|word| !word.starts_with('-'))
+                .is_some_and(|word| matches!(word, "install" | "reinstall"))
+        })
 }
 
 /// Whether a call asks for a command session rather than one run.
@@ -127,11 +170,50 @@ pub(crate) fn report(run: &CommandRun) -> String {
 }
 
 pub(crate) struct RunCommandTool {
-    pub(crate) desktop: Connection,
-    /// The call the user just allowed, when [`ASKS_BEFORE_RUNNING`].
-    pub(crate) approved: Option<String>,
-    /// Where `interactive` starts a session.
-    pub(crate) sessions: Option<Place>,
+    devices: Arc<Devices>,
+    /// The call the user just allowed, after a card.
+    approved: Option<String>,
+    /// Where `interactive` starts a session; `None` for an agent's calls.
+    sessions: Option<Place>,
+    description: String,
+}
+
+impl RunCommandTool {
+    pub(crate) fn new(
+        devices: Arc<Devices>,
+        approved: Option<String>,
+        sessions: Option<Place>,
+    ) -> Self {
+        let description = format!(
+            "Run a shell command on a device and read its exit code and the end of its stdout and \
+             stderr. {} Leave device out for the default; name the Mac to run there. Use this \
+             whenever a task needs the command line: never open Terminal and type into it, and \
+             never use it to type into or control other apps. On the server it runs as root \
+             with bash -lc in /data/workspace (a relative cwd is inside it), and you fully own \
+             it: apt-get install -y, npm install -g, pip, services. Only /data survives a \
+             redeploy, so keep files, clones and installs under /data/workspace (npm -g already \
+             goes there). Node (npx), uv (uvx), Bun (bunx), git, python3, curl, jq and \
+             agent-browser (a headless Chromium: agent-browser open URL, snapshot -i, click @e2, \
+             fill @e3 \"text\", close) are installed. On the Mac it runs with the user's login \
+             zsh (.zprofile and .zshrc, so Homebrew is on PATH) in the home folder; a brew \
+             install there shows the user a card first. Without interactive it takes no input \
+             (pass flags such as -y) and runs for at most timeout_secs (default 900, also the \
+             most), then everything it started is stopped; send the output of anything left in \
+             the background to a file (on the server: setsid nohup CMD > \
+             /data/workspace/CMD.log 2>&1 &). With interactive: true it starts in a terminal of \
+             its own with its input open and returns a session such as server-1 or mac-1 and \
+             its first output: use command_session to read it and type lines, and ask_secret \
+             when it asks for a password or code.",
+            devices.summary()
+        );
+
+        Self {
+            devices,
+            approved,
+            sessions,
+            description,
+        }
+    }
 }
 
 #[async_trait]
@@ -141,16 +223,7 @@ impl Tool for RunCommandTool {
     }
 
     fn description(&self) -> &str {
-        "Run a shell command on the user's Mac with their interactive login zsh (their .zprofile and \
-         .zshrc, so Homebrew is on PATH) and read its exit code and the end of its stdout and stderr. Use this whenever \
-         a task needs the command line: never open Terminal and type commands into it. \
-         Without interactive it takes no input (pass flags such as -y). With interactive: true \
-         it starts in a terminal of its own with its input open and returns a session such as \
-         mac-1 and its first output: use command_session to read it and type lines, and \
-         ask_secret when it asks for a password or code. It runs in the home folder unless cwd is given, for at most \
-         timeout_secs (default 900, also the most), then everything it started is stopped. \
-         Send the output of anything left running in the background to a file. Never use it \
-         to type into or control other apps."
+        &self.description
     }
 
     fn parameters(&self) -> Value {
@@ -159,11 +232,15 @@ impl Tool for RunCommandTool {
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "The command line, as typed in zsh."
+                    "description": "The command line, as typed in the device's shell."
+                },
+                "device": {
+                    "type": "string",
+                    "description": "Where to run it: a device's name, or mac for the user's Mac. Default the server."
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "The folder to run in, such as ~/Projects/site. Default the home folder."
+                    "description": "The folder to run in, such as ~/Projects/site. Default /data/workspace on the server, the home folder on the Mac."
                 },
                 "timeout_secs": {
                     "type": "integer",
@@ -186,9 +263,11 @@ impl Tool for RunCommandTool {
     }
 
     fn humanize(&self, args: &Value) -> String {
+        let place = self.devices.place(super::args::text(args, "device"));
+
         match args.get("command").and_then(Value::as_str) {
-            Some(command) => format!("Running {} on the Mac", command.trim()),
-            None => "Running a command on the Mac".to_owned(),
+            Some(command) => format!("Running {} {place}", command.trim()),
+            None => format!("Running a command {place}"),
         }
     }
 
@@ -199,38 +278,77 @@ impl Tool for RunCommandTool {
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
 
+        Ok(
+            match self.devices.resolve(call.device.as_deref(), Need::Act) {
+                Ok(Target::Server) => self.on_server(&ctx, call).await,
+                Ok(Target::Mac(desktop)) => self.on_mac(&ctx, desktop, call).await,
+                Err(reason) => ToolResult::failure(id, reason),
+            },
+        )
+    }
+}
+
+impl RunCommandTool {
+    async fn on_server(&self, ctx: &ToolContext<'_>, call: Call) -> ToolResult {
+        let id = ctx.tool_call_id;
+
+        if interactive(&ctx.args) {
+            return self.start(id, SessionHost::Server, &call).await;
+        }
+
+        let cancel = ctx.cancel_token().clone();
+        let ran = keep_alive(
+            ctx,
+            "Running a command on the server",
+            server_shell::run(
+                &call.command,
+                call.cwd.as_deref(),
+                call.timeout_secs,
+                &cancel,
+            ),
+        )
+        .await;
+
+        match ran {
+            Ok(run) if run.timed_out => ToolResult::failure(id, report(&run)),
+            Ok(run) => ToolResult::success(id, report(&run)),
+            Err(Stopped::Cancelled) => {
+                ToolResult::failure(id, "The turn was stopped, and the command with it.")
+            }
+            Err(Stopped::Failed(reason)) => ToolResult::failure(id, reason),
+        }
+    }
+
+    async fn on_mac(&self, ctx: &ToolContext<'_>, desktop: &Connection, call: Call) -> ToolResult {
+        let id = ctx.tool_call_id;
+        let mac = self.devices.mac_label();
+
         // Commands run without asking, but never ones that read the user's
         // secrets or change Thingy's settings.
         if let Some(Risk::Blocked(why)) = safety::command(&call.command) {
             log::info!("refused a command on the Mac: {why}");
-            return Ok(ToolResult::failure(
+            return ToolResult::failure(
                 id,
                 format!(
                     "Not run: {why}. Thingy never does this. Tell the user, and do not try \
                      another way."
                 ),
-            ));
+            );
         }
 
-        if ASKS_BEFORE_RUNNING && self.approved.as_deref() != Some(id) {
-            return Ok(ToolResult::interrupt(
+        let asks = ASKS_BEFORE_RUNNING || installs_with_brew(&call.command);
+
+        if asks && self.approved.as_deref() != Some(id) {
+            return ToolResult::interrupt(
                 id,
                 Arc::new(ApprovalPayload {
                     approval: call.card(),
                 }),
-            ));
+            );
         }
 
         if interactive(&ctx.args) {
-            let started = match &self.sessions {
-                Some(place) => place.start(SessionHost::Mac, &call).await,
-                None => Err("Interactive commands are not available here.".to_owned()),
-            };
-
-            return Ok(match started {
-                Ok(said) => ToolResult::success(id, said),
-                Err(reason) => ToolResult::failure(id, reason),
-            });
+            return self.start(id, SessionHost::Mac, &call).await;
         }
 
         let wait = Duration::from_secs(call.timeout_secs) + REPLY_MARGIN;
@@ -239,36 +357,41 @@ impl Tool for RunCommandTool {
             cwd: call.cwd,
             timeout_secs: call.timeout_secs,
         };
+        let progress = format!("Running a command on {mac}");
 
-        Ok(
-            match keep_alive(
-                &ctx,
-                "Running a command on the Mac",
-                ask_once(&self.desktop, &request, wait),
-            )
-            .await
-            {
-                Ok(Reply::Ran(run)) if run.timed_out => ToolResult::failure(id, report(&run)),
-                Ok(Reply::Ran(run)) => ToolResult::success(id, report(&run)),
-                Ok(Reply::Failed { reason, .. }) => ToolResult::failure(id, reason),
-                Ok(other) => ToolResult::failure(
-                    id,
-                    format!("The Mac gave an unexpected answer: {other:?}."),
+        match keep_alive(ctx, &progress, ask_once(desktop, &request, wait)).await {
+            Ok(Reply::Ran(run)) if run.timed_out => ToolResult::failure(id, report(&run)),
+            Ok(Reply::Ran(run)) => ToolResult::success(id, report(&run)),
+            Ok(Reply::Failed { reason, .. }) => ToolResult::failure(id, reason),
+            Ok(other) => {
+                ToolResult::failure(id, format!("{mac} gave an unexpected answer: {other:?}."))
+            }
+            Err(MacError::Stopped) => ToolResult::failure(
+                id,
+                format!("The user stopped Thingy on {mac}, so the command did not run."),
+            ),
+            Err(MacError::Lost(why)) => ToolResult::failure(
+                id,
+                format!(
+                    "The command did not finish on {mac} ({why}). Thingy on the Mac may need an \
+                     update to run commands. Tell the user in one line, and do not type the \
+                     command into Terminal instead."
                 ),
-                Err(MacError::Stopped) => ToolResult::failure(
-                    id,
-                    "The user stopped Thingy on their Mac, so the command did not run.",
-                ),
-                Err(MacError::Lost(why)) => ToolResult::failure(
-                    id,
-                    format!(
-                        "The command did not finish on the Mac ({why}). Thingy on the Mac may \
-                         need an update to run commands. Tell the user in one line, and do not \
-                         type the command into Terminal instead."
-                    ),
-                ),
-            },
-        )
+            ),
+        }
+    }
+
+    /// Starts `call` as a session on `host`.
+    async fn start(&self, id: &str, host: SessionHost, call: &Call) -> ToolResult {
+        let started = match &self.sessions {
+            Some(place) => place.start(host, call).await,
+            None => Err("Interactive commands are not available here.".to_owned()),
+        };
+
+        match started {
+            Ok(said) => ToolResult::success(id, said),
+            Err(reason) => ToolResult::failure(id, reason),
+        }
     }
 }
 

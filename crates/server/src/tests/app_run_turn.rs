@@ -325,7 +325,7 @@ mod mac_access {
     }
 
     const SCREEN: &[&str] = &["mac_look", "mac_screenshot", "mac_click", "chrome_read"];
-    const COMMANDS: &[&str] = &["mac_run_command", "mac_brew_search", "mac_brew_install"];
+    const COMMANDS: &[&str] = &["run_command", "read_file", "send_file"];
 
     fn has(offered: &Offered, names: &[&str]) -> bool {
         names
@@ -349,7 +349,7 @@ mod mac_access {
 
         assert!(has(&offered, COMMANDS), "{:?}", offered.tools);
         assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
-        assert!(offered.system.contains("mac_run_command"));
+        assert!(offered.system.contains("run_command"));
         assert!(offered.system.contains("does not let you see the screen"));
         assert!(!offered.system.contains("mac_look"));
     }
@@ -363,10 +363,10 @@ mod mac_access {
         .await;
 
         assert!(has(&offered, SCREEN), "{:?}", offered.tools);
-        assert!(has_none(&offered, COMMANDS), "{:?}", offered.tools);
+        // run_command stays, to say the Mac's commands are off.
         assert!(offered.system.contains("mac_look"));
         assert!(offered.system.contains("does not let you run commands"));
-        assert!(!offered.system.contains("mac_run_command"));
+        assert!(!offered.system.contains("run_command"));
     }
 
     #[tokio::test]
@@ -387,7 +387,7 @@ mod mac_access {
         .await;
 
         assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
-        assert!(has_none(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(has_none(&offered, &["run_command"]), "{:?}", offered.tools);
         assert!(!offered.system.contains("user's Mac"));
     }
 }

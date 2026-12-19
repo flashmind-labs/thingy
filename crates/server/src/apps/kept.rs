@@ -1,9 +1,9 @@
 //! Keeps the pictures and files app tools return with the chat, so the model can send one to
-//! the user with `attach_file` instead of describing it. Nothing is posted unless it does.
+//! the user with `send_file` instead of describing it. Nothing is posted unless it does.
 
 use crate::{
     account::user::User,
-    tools::attach_file::{self, Loaded, MAX_FILE},
+    tools::files::{self, Loaded, MAX_FILE},
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -99,7 +99,7 @@ pub(crate) struct ChatFiles {
 impl ChatFiles {
     /// Keeps `loaded` with the chat and returns the line telling the model how to send it.
     pub(crate) async fn keep(&self, loaded: Loaded) -> Option<String> {
-        let attachment = attach_file::attachment(None, loaded).ok()?;
+        let attachment = files::attachment(None, loaded).ok()?;
         let saved = self
             .user
             .save_file(
@@ -123,8 +123,8 @@ impl ChatFiles {
             "File"
         };
         Some(format!(
-            "{what} {} kept as file {id}; if the user wants it, send it with attach_file \
-             file_id=\"{id}\".",
+            "{what} {} kept as file {id}; if the user wants it, send it with send_file and \
+             source.file_id=\"{id}\".",
             attachment.name
         ))
     }

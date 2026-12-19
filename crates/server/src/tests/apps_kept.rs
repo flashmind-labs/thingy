@@ -1,5 +1,8 @@
 use super::*;
-use crate::{store::TestDb, tools::AttachFileTool};
+use crate::{
+    store::TestDb,
+    tools::{Devices, MacAccess, SendFileTool, ServerAccess},
+};
 use flashmind::tools::mcp::{McpBlob, McpContent, McpToolCallResult};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -64,13 +67,23 @@ fn files(user: &Arc<User>, chat: Uuid) -> ChatFiles {
     }
 }
 
+fn sender(user: &Arc<User>, chat: Uuid) -> SendFileTool {
+    let devices = Devices {
+        server: ServerAccess::Off,
+        workspace: std::env::temp_dir(),
+        mac_name: None,
+        mac: MacAccess::NotConnected,
+    };
+    SendFileTool::new(user.clone(), chat, Arc::new(devices), None)
+}
+
 fn kept_id(output: &str) -> Option<String> {
     let (_, rest) = output.split_once("file_id=\"")?;
     Some(rest.split('"').next()?.to_owned())
 }
 
 #[tokio::test]
-async fn a_picture_an_mcp_tool_returns_is_kept_and_attach_file_sends_it() {
+async fn a_picture_an_mcp_tool_returns_is_kept_and_send_file_sends_it() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let user = User::for_test(store, "alice");
@@ -100,12 +113,8 @@ async fn a_picture_an_mcp_tool_returns_is_kept_and_attach_file_sends_it() {
         .expect("its bytes");
     assert_eq!(part.data, PNG);
 
-    let attach = AttachFileTool {
-        user: user.clone(),
-        session_id: chat,
-        desktop: None,
-    };
-    let args = json!({ "file_id": id, "caption": "Your screen" });
+    let attach = sender(&user, chat);
+    let args = json!({ "source": { "file_id": id }, "caption": "Your screen" });
     let sent = attach
         .execute(ToolContext::new("send", args, None, &cancel))
         .await
@@ -119,15 +128,11 @@ async fn a_picture_an_mcp_tool_returns_is_kept_and_attach_file_sends_it() {
     assert_eq!(sent["images"][0]["caption"], "Your screen");
 
     // Another chat cannot send it.
-    let elsewhere = AttachFileTool {
-        user: user.clone(),
-        session_id: Uuid::new_v4(),
-        desktop: None,
-    };
+    let elsewhere = sender(&user, Uuid::new_v4());
     let refused = elsewhere
         .execute(ToolContext::new(
             "send",
-            json!({ "file_id": id }),
+            json!({ "source": { "file_id": id } }),
             None,
             &cancel,
         ))

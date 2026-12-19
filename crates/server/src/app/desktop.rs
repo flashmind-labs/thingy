@@ -60,19 +60,23 @@ struct Link {
     screens: Arc<Screens>,
     /// What the user lets the assistant do on it, as it last pushed.
     access: Arc<Mutex<Access>>,
+    /// Its name as the user sees it, from when its key was linked.
+    name: Option<String>,
 }
 
 /// A user's linked Mac, and what they let the assistant do on it.
 pub(crate) struct LinkedMac {
     pub(crate) connection: Connection,
     pub(crate) access: Access,
+    /// Its name as the user sees it, such as "Sam's MacBook Air".
+    pub(crate) name: Option<String>,
 }
 
 impl Desktops {
     /// Adds `connection` for `user`, replacing and closing an older one
     /// from the same key. Returns where its pushes go. Until the Mac pushes
     /// its access, it allows everything, as apps released before it do.
-    pub(crate) fn add(&self, user: &str, connection: Connection) -> Pushed {
+    pub(crate) fn add(&self, user: &str, connection: Connection, name: Option<String>) -> Pushed {
         let pushed = Pushed {
             screens: Arc::new(Screens::default()),
             access: Arc::new(Mutex::new(Access::ALL)),
@@ -83,6 +87,7 @@ impl Desktops {
             connection: connection.clone(),
             screens: pushed.screens.clone(),
             access: pushed.access.clone(),
+            name,
         };
         let old = self.lock().insert(connection.remote_id(), link);
 
@@ -114,6 +119,7 @@ impl Desktops {
         self.newest(user, |link| LinkedMac {
             connection: link.connection.clone(),
             access: *link.access.lock().unwrap_or_else(PoisonError::into_inner),
+            name: link.name.clone(),
         })
     }
 
@@ -148,7 +154,14 @@ impl App {
         };
 
         log::info!("desktop linked; user={user} key={endpoint}");
-        let pushed = self.desktops.add(&user, connection.clone());
+        let name = match self.store.key_name(&endpoint).await {
+            Ok(name) => name.filter(|name| !name.trim().is_empty()),
+            Err(e) => {
+                log::warn!("reading the linked Mac's name: {e:#}");
+                None
+            }
+        };
+        let pushed = self.desktops.add(&user, connection.clone(), name);
         let closed = tokio::select! {
             closed = connection.closed() => closed,
             () = take_pushes(&connection, pushed) => connection.closed().await,

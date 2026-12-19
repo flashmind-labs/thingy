@@ -1,9 +1,7 @@
-//! A shell command on Thingy's own Linux server: `server_run_command` runs it
-//! with `bash -lc` inside the server's container, as root, and returns its
-//! exit code and the end of its output. The Mac has its own tool,
-//! `mac_run_command`.
+//! A shell command on Thingy's own Linux server, for `run_command` on the
+//! server: it runs with `bash -lc` inside the server's container, as root.
 //!
-//! It runs without asking: the user chose that, as for the Mac tool. The
+//! It runs without asking: the user chose that, as on the Mac. The
 //! command gets a small environment of its own, never the server's, so the
 //! server's settings are not handed to it by default. That keeps them out of
 //! casual reach only: a root command can read anything in the container.
@@ -12,18 +10,7 @@
 //! stopped turn kills that group; a normal end leaves it alone, so whatever
 //! the command started in the background keeps running.
 
-use super::{
-    connect::keep_alive,
-    sessions::Place,
-    shell::{Call, interactive, report},
-};
-use crate::protocol::{
-    SessionHost,
-    desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun},
-};
-use async_trait::async_trait;
-use flashmind::types::tool::{Tool, ToolContext, ToolResult};
-use serde_json::{Value, json};
+use crate::protocol::desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -36,8 +23,6 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
-
-pub(crate) const NAME: &str = "server_run_command";
 
 /// Where commands run unless the call says otherwise. It lives on the data
 /// volume, the one place that survives a redeploy; the entrypoint makes it.
@@ -331,121 +316,6 @@ impl Tail {
             true => format!("...{}", &text[start..]),
             false => text.to_owned(),
         }
-    }
-}
-
-pub(crate) struct ServerCommandTool {
-    /// Where `interactive` starts a session; `None` for an agent's calls.
-    pub(crate) sessions: Option<Place>,
-}
-
-#[async_trait]
-impl Tool for ServerCommandTool {
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn description(&self) -> &str {
-        "Run a shell command on Thingy's own Linux server (Debian, in a container), not on the \
-         user's Mac: use mac_run_command for the Mac. It runs as root with bash -lc and returns \
-         its exit code and the end of its stdout and stderr. You fully own this machine: \
-         install with apt-get install -y, npm install -g, pip, run services. Without \
-         interactive it takes no input (pass flags such as -y). With interactive: true it starts \
-         in a terminal of its own with its input open and returns a session such as server-1 \
-         and its first output: use command_session to read it and type lines, and ask_secret \
-         when it asks for a password or code. It runs in /data/workspace unless cwd \
-         is given, for at most timeout_secs (default 900, also the most); a command still \
-         running then is stopped with everything in its process group. Only /data survives a \
-         redeploy: keep files, clones and installs you want to keep under /data/workspace \
-         (npm -g already installs there); anything else, apt packages included, is gone after \
-         one. To keep something running after the command returns, such as a bridge or a \
-         server, detach it with its output in a file: setsid nohup CMD > \
-         /data/workspace/CMD.log 2>&1 &. Node (npx), uv (uvx, Pythons on demand), Bun (bunx), git, python3, curl and jq are installed, and \
-         agent-browser drives a headless Chromium: agent-browser open https://example.com, \
-         then agent-browser snapshot -i for the page's elements with refs such as @e2, then \
-         agent-browser click @e2 or agent-browser fill @e3 \"text\", snapshot again after each \
-         change, and agent-browser close when done."
-    }
-
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The command line, as typed in bash."
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "The folder to run in; a relative one is inside /data/workspace. Default /data/workspace."
-                },
-                "timeout_secs": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": COMMAND_TIMEOUT_MAX_SECS,
-                    "description": "Seconds before it is stopped. Default 900, the most."
-                },
-                "interactive": {
-                    "type": "boolean",
-                    "description": "Keep it running with its input open, as a session, for logins and prompts. timeout_secs does not apply."
-                }
-            },
-            "required": ["command"],
-            "additionalProperties": false
-        })
-    }
-
-    fn timeout_secs(&self) -> Option<u64> {
-        Some(COMMAND_TIMEOUT_MAX_SECS + 30)
-    }
-
-    fn humanize(&self, args: &Value) -> String {
-        match args.get("command").and_then(Value::as_str) {
-            Some(command) => format!("Running {} on the server", command.trim()),
-            None => "Running a command on the server".to_owned(),
-        }
-    }
-
-    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let id = ctx.tool_call_id;
-        let call = match Call::try_from(&ctx.args) {
-            Ok(call) => call,
-            Err(reason) => return Ok(ToolResult::failure(id, reason)),
-        };
-
-        if interactive(&ctx.args) {
-            let started = match &self.sessions {
-                Some(place) => place.start(SessionHost::Server, &call).await,
-                None => Err("Interactive commands are not available here.".to_owned()),
-            };
-
-            return Ok(match started {
-                Ok(said) => ToolResult::success(id, said),
-                Err(reason) => ToolResult::failure(id, reason),
-            });
-        }
-
-        let cancel = ctx.cancel_token().clone();
-        let ran = keep_alive(
-            &ctx,
-            "Running a command on the server",
-            run(
-                &call.command,
-                call.cwd.as_deref(),
-                call.timeout_secs,
-                &cancel,
-            ),
-        )
-        .await;
-
-        Ok(match ran {
-            Ok(run) if run.timed_out => ToolResult::failure(id, report(&run)),
-            Ok(run) => ToolResult::success(id, report(&run)),
-            Err(Stopped::Cancelled) => {
-                ToolResult::failure(id, "The turn was stopped, and the command with it.")
-            }
-            Err(Stopped::Failed(reason)) => ToolResult::failure(id, reason),
-        })
     }
 }
 

@@ -1,5 +1,5 @@
-//! Commands that keep running with their input open. `server_run_command`
-//! and `mac_run_command` start one with `interactive`; `command_session`
+//! Commands that keep running with their input open. `run_command` starts
+//! one with `interactive`, on the server or the Mac; `command_session`
 //! reads what it printed, types a line into it or stops it; `ask_secret`
 //! shows the user a card for a password the command asks for, which goes to
 //! its input without the model reading it.
@@ -353,8 +353,8 @@ impl Tool for CommandSessionTool {
     }
 
     fn description(&self) -> &str {
-        "Use a command session started with interactive: true by server_run_command or \
-         mac_run_command. action read returns what it printed since the last read (waiting up \
+        "Use a command session started with interactive: true by run_command, on any \
+         device. action read returns what it printed since the last read (waiting up \
          to wait_secs for something new), write types text and Enter into it and returns what \
          followed, stop ends it with everything it started. Never write a password, 2FA code, \
          API key or other secret with this: use ask_secret, which lets the user type it \

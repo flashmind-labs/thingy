@@ -101,9 +101,16 @@ fn line(call: &DoneCall<'_>) -> String {
     }
 
     match call.name {
-        tools::server_shell::NAME => return command_line("on the server", call),
-        tools::shell::NAME => return command_line("on the Mac", call),
-        tools::attach_file::NAME => return attach_line(call),
+        tools::shell::NAME => {
+            let place = match text_arg(call.args, "device") {
+                Some(device) => format!("on {device}"),
+                None => "on the server".to_owned(),
+            };
+            return command_line(&place, call);
+        }
+        tools::shell::SERVER_NAME => return command_line("on the server", call),
+        tools::shell::MAC_NAME => return command_line("on the Mac", call),
+        tools::files::NAME | tools::file::NAME => return attach_line(call),
         SPAWN_AGENT => {
             let task = text_arg(call.args, "task")
                 .or_else(|| text_arg(call.args, "prompt"))
@@ -234,11 +241,26 @@ fn command_line(place: &str, call: &DoneCall<'_>) -> String {
     line
 }
 
+/// A file sent to the user or, with `to`, saved on a device.
 fn attach_line(call: &DoneCall<'_>) -> String {
+    let given = call.args.get("source").unwrap_or(call.args);
     let source = text_arg(call.args, "name")
-        .or_else(|| text_arg(call.args, "path"))
-        .or_else(|| text_arg(call.args, "url"))
+        .or_else(|| text_arg(given, "path"))
+        .or_else(|| text_arg(given, "mac_path"))
+        .or_else(|| text_arg(given, "url"))
         .unwrap_or_else(|| "a file".to_owned());
+
+    if let Some(to) = call.args.get("to") {
+        let device = text_arg(to, "device").unwrap_or_else(|| "the server".to_owned());
+        let path = text_arg(to, "path").unwrap_or_default();
+        return format!(
+            "saved the file {} on {device} {}: {}",
+            clip(&source, 120),
+            clip(&path, 120),
+            outcome(call, MAX_RESULT_CHARS)
+        );
+    }
+
     let mut line = format!("sent the user the file {}", clip(&source, 120));
 
     if let Some(caption) = text_arg(call.args, "caption") {

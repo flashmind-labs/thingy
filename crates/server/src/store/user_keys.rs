@@ -121,6 +121,16 @@ impl Store {
             .map(signed_in))
     }
 
+    /// The name `endpoint`'s key was linked with, such as the Mac's own name.
+    pub(crate) async fn key_name(&self, endpoint: &EndpointId) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT name FROM user_keys WHERE endpoint_id=$1")
+                .bind(endpoint.to_string())
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     async fn key_account(&self, endpoint_id: &str) -> Result<Option<SignInRow>> {
         Ok(sqlx::query_as(
             "SELECT u.id, u.external_id, k.kind, k.is_primary, k.revoked_at IS NOT NULL

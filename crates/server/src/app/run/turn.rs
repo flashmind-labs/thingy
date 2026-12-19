@@ -266,20 +266,7 @@ impl App {
                 user: user.clone(),
             }));
         }
-        // Sending a file fetches with the user's accounts, so it goes under the rules with the
-        // app tools below.
-        let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool {
-            user: user.clone(),
-            session_id: chat,
-        });
         registry.register(Arc::new(tools::SendImageTool));
-        // A turn on untrusted text does not read the Mac's files.
-        let mac_files = commands.clone().filter(|_| !untrusted);
-        registry.register(Arc::new(tools::AttachFileTool {
-            user: user.clone(),
-            session_id: chat,
-            desktop: mac_files.clone(),
-        }));
         let notify = Arc::new(AtomicBool::new(message.always_sent));
 
         if background {
@@ -438,38 +425,75 @@ impl App {
             tools::sessions::stop_on_cancel(place.clone(), live.cancel.clone(), live.done.clone());
         }
 
-        // Commands on the server run without asking, like the Mac's, so a turn
-        // on untrusted text never gets them.
-        if !untrusted && tools::server_shell::available() {
-            registry.register(Arc::new(tools::ServerCommandTool {
-                sessions: sessions.clone(),
-            }));
-            // Files the commands work on: from the Mac, the chat or the web.
-            registry.register(Arc::new(tools::ServerSaveFileTool {
-                user: user.clone(),
-                session_id: chat,
-                desktop: mac_files.clone(),
-                workspace: tools::server_shell::WORKSPACE.into(),
-            }));
-        }
-
-        // Saving a file on the Mac asks every time, outside the rules. It is
-        // there without a Mac too, so the model says why it cannot save.
-        let save_mac = match (&desktop, commands.clone()) {
+        // The devices commands and files work on: the server, and the Mac as the user lets
+        // Thingy use it. Commands and saves run without asking, so a turn on untrusted text
+        // only reads, and a Mac kept to reading only reads too.
+        let server = match (tools::server_shell::available(), untrusted) {
+            (false, _) => tools::ServerAccess::Off,
+            (true, true) => tools::ServerAccess::Untrusted,
+            (true, false) => tools::ServerAccess::Runs,
+        };
+        let mac_name = linked_mac.as_ref().and_then(|mac| mac.name.clone());
+        let mac_access = match (&desktop, commands.clone()) {
             _ if untrusted => tools::MacAccess::Untrusted,
             (None, _) => tools::MacAccess::NotConnected,
             (Some(_), None) => tools::MacAccess::FilesOff,
-            (Some(_), Some(_)) if permissions::mac_free(&rules).is_none() => {
-                tools::MacAccess::ReadOnly
+            (Some(_), Some(link)) if permissions::mac_free(&rules).is_none() => {
+                tools::MacAccess::Reads {
+                    link,
+                    acting: tools::devices::READ_ONLY,
+                }
             }
-            (Some(_), Some(connection)) => tools::MacAccess::Connected(connection),
+            (Some(_), Some(link)) => tools::MacAccess::Full(link),
         };
-        registry.register(Arc::new(tools::SaveFileTool {
-            user: user.clone(),
-            session_id: chat,
-            mac: save_mac,
-            approved: allowed_once.clone(),
-        }));
+        // Agents read the Mac when the turn may, and never act on it: a card for them would
+        // stop no one's turn.
+        let agent_mac = match &mac_access {
+            tools::MacAccess::Full(link) | tools::MacAccess::Reads { link, .. } => {
+                tools::MacAccess::Reads {
+                    link: link.clone(),
+                    acting: tools::devices::AGENT,
+                }
+            }
+            other => other.clone(),
+        };
+        let devices = Arc::new(tools::Devices {
+            server,
+            workspace: tools::server_shell::WORKSPACE.into(),
+            mac_name: mac_name.clone(),
+            mac: mac_access,
+        });
+        let agent_devices = Arc::new(tools::Devices {
+            mac: agent_mac,
+            ..(*devices).clone()
+        });
+
+        if !untrusted && (server != tools::ServerAccess::Off || desktop.is_some()) {
+            registry.register(Arc::new(tools::RunCommandTool::new(
+                devices.clone(),
+                allowed_once.clone(),
+                sessions.clone(),
+            )));
+        }
+
+        registry.register(Arc::new(tools::ReadFileTool::new(
+            user.clone(),
+            chat,
+            devices.clone(),
+        )));
+        // Saving a file on the Mac asks every time, outside the rules.
+        registry.register(Arc::new(tools::SendFileTool::new(
+            user.clone(),
+            chat,
+            devices.clone(),
+            allowed_once.clone(),
+        )));
+        let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
+            user.clone(),
+            chat,
+            agent_devices.clone(),
+            None,
+        ));
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
@@ -502,29 +526,6 @@ impl App {
             None => None,
         };
 
-        if let Some(connection) = commands {
-            registry.register(Arc::new(tools::BrewSearchTool {
-                desktop: connection.clone(),
-            }));
-            // Installing asks every time, outside the rules; a Mac kept
-            // to reading never installs.
-            if act {
-                registry.register(Arc::new(tools::BrewInstallTool {
-                    desktop: connection.clone(),
-                    approved: allowed_once.clone(),
-                }));
-            }
-            // Commands run without asking (`shell::ASKS_BEFORE_RUNNING`), so
-            // a Mac kept to reading and a turn on untrusted text never get them.
-            if act && !untrusted {
-                registry.register(Arc::new(tools::RunCommandTool {
-                    desktop: connection,
-                    approved: allowed_once.clone(),
-                    sessions: sessions.clone(),
-                }));
-            }
-        }
-
         let said = mcp.said;
         let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp.tools).collect();
         let app_tools = if untrusted {
@@ -535,8 +536,7 @@ impl App {
         let app_tools = kept::wrap(markdown::wrap(app_tools), &chat_files);
         // Each agent keeps to its own few app calls at a time, as a turn does.
         let agent_app_tools = app_tools.clone();
-        let mut tools = bound::wrap(app_tools);
-        tools.push(send_file.clone());
+        let tools = bound::wrap(app_tools);
         // Agents the turn spawns get its app tools under the same rules, and what reads.
         // A turn nobody watches, or one on untrusted text, spawns none.
         let toolkit = (!background && !untrusted).then(|| {
@@ -544,19 +544,23 @@ impl App {
                 tools::recall_tool(user),
                 Arc::new(TimeTool),
                 Arc::new(tools::SendImageTool),
-                Arc::new(tools::AttachFileTool {
-                    user: user.clone(),
-                    session_id: chat,
-                    desktop: mac_files.clone(),
-                }),
+                Arc::new(tools::ReadFileTool::new(
+                    user.clone(),
+                    chat,
+                    agent_devices.clone(),
+                )),
             ];
 
             if let Some(search) = &self.tools.search {
                 plain.push(search.clone());
             }
 
-            if tools::server_shell::available() {
-                plain.push(Arc::new(tools::ServerCommandTool { sessions: None }));
+            if server == tools::ServerAccess::Runs {
+                plain.push(Arc::new(tools::RunCommandTool::new(
+                    agent_devices.clone(),
+                    None,
+                    None,
+                )));
             }
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner);

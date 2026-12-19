@@ -4,7 +4,7 @@
 //! to ask; then the turn's first such action asks once, and after they allow
 //! it, the rest of the turn acts without asking.
 
-use super::{args::text, attach_file::Loaded};
+use super::{args::text, files::Loaded};
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
