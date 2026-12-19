@@ -382,7 +382,7 @@ mod mac_access {
         assert!(has(&offered, SCREEN), "{:?}", offered.tools);
         assert!(offered.system.contains("mac_look"));
         assert!(offered.system.contains("does not let you run commands"));
-        assert!(!offered.system.contains("run_command"));
+        assert!(!offered.system.contains("Homebrew"));
     }
 
     #[tokio::test]

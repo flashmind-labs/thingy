@@ -75,6 +75,8 @@ fn everything_on_explains_every_part() {
     assert!(prompt.contains("`request_grant`"));
     assert!(!prompt.contains("does not let you"));
     assert!(!prompt.contains("## Nobody watching"));
+    // Asking in the chat before acting is for the Mac's screen alone, said once.
+    assert_eq!(prompt.matches("ask the user in the chat").count(), 1);
 }
 
 #[test]
