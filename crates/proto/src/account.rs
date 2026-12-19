@@ -135,6 +135,58 @@ ffi_structs! {
         pub auto_compact_off: bool,
     }
 
+    /// What the server's OpenRouter account and one of the caller's chats
+    /// spent, for the credits popover.
+    pub struct UsageDetails {
+        /// What the server's key spent, in USD.
+        pub account: AccountSpend,
+        /// The chat's turns, all of them; `None` when no chat was named or
+        /// the chat has no counted turn yet.
+        #[serde(default)]
+        pub chat: Option<UsageTotals>,
+        /// Work the server did for the chat besides its turns, such as
+        /// compacting it and writing its title; `None` when there was none.
+        #[serde(default)]
+        pub background: Option<UsageTotals>,
+        /// The chat's latest turn on its own.
+        #[serde(default)]
+        pub last_reply: Option<UsageTotals>,
+    }
+
+    /// USD the server's OpenRouter key spent, each `None` when OpenRouter
+    /// does not say. Days, weeks and months are UTC, as OpenRouter counts them.
+    pub struct AccountSpend {
+        #[serde(default)]
+        pub today: Option<f64>,
+        #[serde(default)]
+        pub week: Option<f64>,
+        #[serde(default)]
+        pub month: Option<f64>,
+        /// Spent ever: by the account when the key can read it, else by the key.
+        #[serde(default)]
+        pub total: Option<f64>,
+    }
+
+    /// The tokens and cost of a set of model calls.
+    pub struct UsageTotals {
+        /// Model calls.
+        pub calls: u32,
+        /// Prompt tokens, cached ones included.
+        pub input_tokens: u64,
+        pub output_tokens: u64,
+        /// Prompt tokens read from the provider's cache.
+        pub cached_tokens: u64,
+        /// Prompt tokens written to the provider's cache.
+        #[serde(default)]
+        pub cache_write_tokens: u64,
+        /// Output tokens spent reasoning, part of `output_tokens`; `None`
+        /// when the provider did not report them.
+        #[serde(default)]
+        pub reasoning_tokens: Option<u64>,
+        /// USD, as the provider billed it or from its list prices.
+        pub cost: f64,
+    }
+
     /// When the server compacts the caller's chats on its own: once a
     /// prompt reaches `percent` of the model's window or `cap_tokens`,
     /// whichever is lower, but never past the room the model needs to reply.

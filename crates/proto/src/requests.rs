@@ -1475,6 +1475,12 @@ requests! {
     /// no option, an option the card lacks, several on a card that takes
     /// one, or empty words. Servers from before it do not answer it.
     452 AnswerChoice { run_id: String, query_id: String, answer: ChoiceAnswer } => Call<bool>
+    /// What the server's OpenRouter key spent, and the tokens and cost of
+    /// the caller's chat `session_id`: its turns, its background work and
+    /// its latest turn. With no `session_id`, or one the caller does not
+    /// own, only the account. Servers from before it do not answer it, and
+    /// the app shows only the balance.
+    453 GetUsageDetails { #[serde(default)] session_id: Option<Uuid> } => Call<UsageDetails>
 }
 
 #[cfg(test)]
