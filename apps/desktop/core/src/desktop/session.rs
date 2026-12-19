@@ -455,6 +455,12 @@ impl Desktop {
                 }
                 // Reading a file to send the user needs no permission and shows no overlay.
                 Request::ReadFile { path } => blocking(move || super::files::read(&path)).await,
+                // Saving needs no permission either: the user allowed this one save on the server.
+                Request::SaveFile {
+                    path,
+                    data,
+                    overwrite,
+                } => blocking(move || super::files::save(&path, &data.0, overwrite)).await,
                 // A command needs no permission and shows no overlay.
                 Request::RunCommand {
                     command,

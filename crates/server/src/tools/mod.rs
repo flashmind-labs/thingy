@@ -25,6 +25,7 @@ mod places;
 mod products;
 mod progress;
 mod route;
+pub(crate) mod save_file;
 pub mod search;
 pub(crate) mod server_shell;
 pub(crate) mod shell;
@@ -42,6 +43,7 @@ pub(crate) use memory::recall_tool;
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
 pub(crate) use route::GetRouteTool;
 pub use route::Transitous;
+pub(crate) use save_file::{MacAccess, SaveFileTool, ServerSaveFileTool};
 pub(crate) use server_shell::ServerCommandTool;
 pub(crate) use shell::RunCommandTool;
 pub(crate) use suggest::{

@@ -1214,3 +1214,156 @@ async fn attach_file_sends_a_file_the_mac_reads() {
     mac_connection.close(0u32.into(), b"done");
     let _ = fake.await;
 }
+
+#[tokio::test]
+async fn mac_save_file_asks_then_sends_the_bytes_of_each_source() {
+    use crate::protocol::desktop::{FileBytes, SavedFile};
+    use crate::tools::{MacAccess, SaveFileTool};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let chat = uuid::Uuid::new_v4();
+    let kept = user
+        .save_file(chat, "statement.pdf", "application/pdf", b"%PDF-kept")
+        .await
+        .unwrap();
+    let mut on_server = tempfile::NamedTempFile::new().unwrap();
+    std::io::Write::write_all(&mut on_server, b"from the server").unwrap();
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::SaveFile { path, data, .. } => Reply::Saved(SavedFile {
+            path: path.to_string_lossy().replace('~', "/Users/someone").into(),
+            size: data.0.len() as u64,
+        }),
+        _ => Reply::Failed {
+            reason: "unexpected".into(),
+            missing: None,
+        },
+    });
+    let cancel = CancellationToken::new();
+    let save = |approved: Option<&str>, args: Value| {
+        let tool = SaveFileTool {
+            user: user.clone(),
+            session_id: chat,
+            mac: MacAccess::Connected(connection.clone()),
+            approved: approved.map(str::to_owned),
+        };
+        let cancel = &cancel;
+        async move {
+            tool.execute(ToolContext::new("save", args, None, cancel))
+                .await
+                .unwrap()
+        }
+    };
+
+    let asked = save(
+        None,
+        json!({ "path": "~/Documents/a.pdf", "file_id": kept }),
+    )
+    .await;
+    assert!(asked.is_interrupt(), "{}", asked.output());
+
+    let sources = [
+        (json!({ "file_id": kept }), b"%PDF-kept".to_vec()),
+        (
+            json!({ "data_base64": STANDARD.encode("base64 bytes") }),
+            b"base64 bytes".to_vec(),
+        ),
+        (
+            json!({ "server_path": on_server.path() }),
+            b"from the server".to_vec(),
+        ),
+    ];
+    let mut expected = Vec::new();
+
+    for (n, (mut args, data)) in sources.into_iter().enumerate() {
+        let path = format!("~/Documents/HSBC/{n}.pdf");
+        args["path"] = json!(path);
+        args["overwrite"] = json!(n == 2);
+
+        let saved = within("the save", save(Some("save"), args)).await;
+        assert!(saved.is_success(), "{}", saved.output());
+        assert!(
+            saved
+                .output()
+                .contains(&format!("/Users/someone/Documents/HSBC/{n}.pdf")),
+            "{}",
+            saved.output()
+        );
+        expected.push(Request::SaveFile {
+            path: path.into(),
+            data: FileBytes(data),
+            overwrite: n == 2,
+        });
+    }
+
+    let missing = save(
+        Some("save"),
+        json!({ "path": "~/a.pdf", "file_id": "gone" }),
+    )
+    .await;
+    assert!(!missing.is_success());
+    assert!(
+        missing.output().contains("No file gone"),
+        "{}",
+        missing.output()
+    );
+
+    mac_connection.close(0u32.into(), b"done");
+    let sessions = within("the fake Mac", fake)
+        .await
+        .expect("the fake Mac ran");
+    assert_eq!(sessions.concat(), expected);
+}
+
+#[tokio::test]
+async fn server_save_file_pulls_a_file_from_the_mac() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::ReadFile { path } if path.as_os_str() == "~/Downloads/card.pdf" => {
+            Reply::File(MacFile {
+                name: "card.pdf".into(),
+                data: b"%PDF-card".to_vec(),
+            })
+        }
+        _ => Reply::Failed {
+            reason: "No such file on the Mac.".into(),
+            missing: None,
+        },
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let tool = crate::tools::ServerSaveFileTool {
+        user,
+        session_id: uuid::Uuid::new_v4(),
+        desktop: Some(connection),
+        workspace: workspace.path().to_owned(),
+    };
+    let cancel = CancellationToken::new();
+    let args = json!({ "mac_path": "~/Downloads/card.pdf", "path": "hsbc/" });
+
+    let saved = within(
+        "the pull",
+        tool.execute(ToolContext::new("pull", args, None, &cancel)),
+    )
+    .await
+    .unwrap();
+    assert!(saved.is_success(), "{}", saved.output());
+    assert_eq!(
+        std::fs::read(workspace.path().join("hsbc/card.pdf")).unwrap(),
+        b"%PDF-card"
+    );
+
+    mac_connection.close(0u32.into(), b"done");
+    let _ = fake.await;
+}

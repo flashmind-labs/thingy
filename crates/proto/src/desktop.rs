@@ -225,6 +225,18 @@ pub enum Request {
     ReadFile {
         path: PathBuf,
     },
+    /// Saves `data` as the file at `path` (a leading `~` is the user's home
+    /// folder), creating missing folders. An existing file is replaced only
+    /// when `overwrite`. The server sends it only after the user allowed that
+    /// one save, and never more than `MAX_SAVE_FILE` bytes. Like `ReadFile`
+    /// it needs no `Begin`; answered `Saved`, else `Failed`. Apps released
+    /// before it drop the stream.
+    SaveFile {
+        path: PathBuf,
+        data: FileBytes,
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// Runs `action` (a click, typing, a key, a scroll or an open), then
     /// waits up to `settle_ms` for the screen to change and reads it again,
     /// with at most `max_elements` elements. Answered with `Reply::Acted`, or
@@ -598,6 +610,8 @@ pub enum Reply {
     Ran(CommandRun),
     /// A file's bytes, for `ReadFile`.
     File(MacFile),
+    /// Where a file was saved, for `SaveFile`.
+    Saved(SavedFile),
     /// Not an answer: the request waits for the user, for `held`, and its
     /// reply follows. Sent every `HOLDING_EVERY` while it waits, and only in
     /// a session whose `Begin` set `holds`. A server that gets one waits on.
@@ -612,6 +626,28 @@ pub const HOLDING_EVERY: Duration = Duration::from_secs(15);
 
 /// The largest file a `ReadFile` reads, so its reply fits in a frame.
 pub const MAX_READ_FILE: u64 = 15 * 1024 * 1024;
+
+/// The largest file a `SaveFile` carries, so the request fits in a frame
+/// like a `ReadFile` reply.
+pub const MAX_SAVE_FILE: u64 = MAX_READ_FILE;
+
+/// A file's bytes, logged only by their count.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FileBytes(#[serde(with = "serde_bytes")] pub Vec<u8>);
+
+impl fmt::Debug for FileBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+/// A file saved for `SaveFile`: its full path on the Mac and its size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFile {
+    pub path: PathBuf,
+    pub size: u64,
+}
 
 /// A file read for `ReadFile`: its name, without the folder, and its bytes.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

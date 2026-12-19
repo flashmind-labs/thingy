@@ -448,6 +448,54 @@ async fn a_file_read_and_its_bytes_go_both_ways() {
     assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
 }
 
+#[tokio::test]
+async fn a_file_to_save_and_where_it_went_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let sent = Request::SaveFile {
+        path: "~/Documents/statement.pdf".into(),
+        data: FileBytes(b"%PDF-1.7".to_vec()),
+        overwrite: true,
+    };
+    let reply = Reply::Saved(SavedFile {
+        path: "/Users/someone/Documents/statement.pdf".into(),
+        size: 8,
+    });
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &reply).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
+    assert_eq!(format!("{:?}", FileBytes(vec![0; 3])), "3 bytes");
+}
+
+/// `SaveFile` as a server that leaves out `overwrite` sends it.
+#[derive(Serialize)]
+enum BareSave {
+    SaveFile {
+        path: PathBuf,
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+}
+
+#[test]
+fn a_save_without_overwrite_keeps_an_existing_file() {
+    let bytes = rmp_serde::to_vec_named(&BareSave::SaveFile {
+        path: "/tmp/a.txt".into(),
+        data: b"hi".to_vec(),
+    })
+    .unwrap();
+
+    assert_eq!(
+        rmp_serde::from_slice::<Request>(&bytes).unwrap(),
+        Request::SaveFile {
+            path: "/tmp/a.txt".into(),
+            data: FileBytes(b"hi".to_vec()),
+            overwrite: false,
+        }
+    );
+}
+
 /// `Begin` as apps released before `holds` read it.
 #[derive(Debug, PartialEq, Deserialize)]
 enum OldRequest {

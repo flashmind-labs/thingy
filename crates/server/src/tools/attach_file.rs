@@ -47,7 +47,7 @@ pub(crate) struct AttachFileTool {
 }
 
 /// Where the file comes from, by which argument was given.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Source<'a> {
     /// Bytes the server gets itself.
     Here(Here<'a>),
@@ -58,7 +58,7 @@ pub(super) enum Source<'a> {
 }
 
 /// A source the server reads without help.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Here<'a> {
     Path(&'a Path),
     Url(&'a str),
@@ -93,7 +93,7 @@ impl Tool for AttachFileTool {
         NAME
     }
     fn description(&self) -> &str {
-        "Send the user any file or picture you can get, in this chat. Never say you cannot send one, and never describe a picture the user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can open full size; any other file, such as a PDF, zip, CSV or APK, shows as a file they can open or save. Give exactly one source: `file_id`, the id a tool result gives for a picture or file it returned, such as a screenshot; `path`, the absolute path of a file on this server, such as one a command wrote; `url`, an http or https file to download; `data_base64`, the file's bytes as base64 (with `name`, and `mime` when known); or `mac_path`, a file on the user's Mac, such as ~/Desktop/report.pdf, read by Thingy on the Mac (up to 15 MiB). Up to 100 MiB. `name` sets the name the user sees. For pictures on the web the user only needs to look at, send_image is lighter."
+        "Send the user any file or picture you can get, in this chat. Never say you cannot send one, and never describe a picture the user asked to see: send it. A PNG, JPEG, WebP or GIF shows as a picture they can open full size; any other file, such as a PDF, zip, CSV or APK, shows as a file they can open or save. Give exactly one source: `file_id`, the id a tool result gives for a picture or file it returned, such as a screenshot; `path`, the absolute path of a file on this server, such as one a command wrote; `url`, an http or https file to download; `data_base64`, the file's bytes as base64 (with `name`, and `mime` when known); or `mac_path`, a file on the user's Mac, such as ~/Desktop/report.pdf, read by Thingy on the Mac (up to 15 MiB). Up to 100 MiB. `name` sets the name the user sees. For pictures on the web the user only needs to look at, send_image is lighter. To save a file on the Mac use mac_save_file; to put one on the server for server_run_command use server_save_file."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -144,7 +144,7 @@ impl Tool for AttachFileTool {
                 let output = output(&file, is_picture(&file.mime), &caption);
                 return Ok(ToolResult::success(ctx.tool_call_id, output.to_string()));
             }
-            Source::Mac(path) => match self.read_on_mac(&ctx, path).await {
+            Source::Mac(path) => match read_on_mac(self.desktop.as_ref(), &ctx, path).await {
                 Ok(loaded) => loaded,
                 Err(reason) => return Ok(ToolResult::failure(ctx.tool_call_id, reason)),
             },
@@ -184,42 +184,44 @@ impl Tool for AttachFileTool {
     }
 }
 
-impl AttachFileTool {
-    /// Asks Thingy on the user's Mac for the file at `path`.
-    async fn read_on_mac(&self, ctx: &ToolContext<'_>, path: &Path) -> Result<Loaded, String> {
-        let Some(desktop) = &self.desktop else {
-            return Err(
-                "Thingy on the user's Mac is not connected, so files on the Mac cannot \
-                        be read now. Tell the user to open Thingy on their Mac and ask again."
-                    .to_owned(),
-            );
-        };
-        let request = Request::ReadFile {
-            path: path.to_owned(),
-        };
-        let asked = keep_alive(
-            ctx,
-            "Reading the file on the Mac",
-            ask_once(desktop, &request, MAC_WAIT),
-        )
-        .await;
+/// Asks Thingy on the user's Mac, when `desktop` is connected, for the file at `path`.
+pub(super) async fn read_on_mac(
+    desktop: Option<&Connection>,
+    ctx: &ToolContext<'_>,
+    path: &Path,
+) -> Result<Loaded, String> {
+    let Some(desktop) = desktop else {
+        return Err(
+            "Thingy on the user's Mac is not connected, so files on the Mac cannot \
+                    be read now. Tell the user to open Thingy on their Mac and ask again."
+                .to_owned(),
+        );
+    };
+    let request = Request::ReadFile {
+        path: path.to_owned(),
+    };
+    let asked = keep_alive(
+        ctx,
+        "Reading the file on the Mac",
+        ask_once(desktop, &request, MAC_WAIT),
+    )
+    .await;
 
-        match asked {
-            Ok(Reply::File(file)) => Ok(Loaded {
-                name: file.name,
-                mime: None,
-                data: file.data,
-            }),
-            Ok(Reply::Failed { reason, .. }) => Err(reason),
-            Ok(other) => Err(format!("The Mac gave an unexpected answer: {other:?}.")),
-            Err(MacError::Stopped) => {
-                Err("The user stopped Thingy on their Mac, so the file was not read.".to_owned())
-            }
-            Err(MacError::Lost(why)) => Err(format!(
-                "The Mac did not send the file ({why}). Thingy on the Mac may need an update \
-                 to send files. Tell the user in one line."
-            )),
+    match asked {
+        Ok(Reply::File(file)) => Ok(Loaded {
+            name: file.name,
+            mime: None,
+            data: file.data,
+        }),
+        Ok(Reply::Failed { reason, .. }) => Err(reason),
+        Ok(other) => Err(format!("The Mac gave an unexpected answer: {other:?}.")),
+        Err(MacError::Stopped) => {
+            Err("The user stopped Thingy on their Mac, so the file was not read.".to_owned())
         }
+        Err(MacError::Lost(why)) => Err(format!(
+            "The Mac did not send the file ({why}). Thingy on the Mac may need an update \
+             to send files. Tell the user in one line."
+        )),
     }
 }
 

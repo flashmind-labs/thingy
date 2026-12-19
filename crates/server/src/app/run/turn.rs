@@ -365,7 +365,29 @@ impl App {
         // on untrusted text never gets them.
         if !untrusted && tools::server_shell::available() {
             registry.register(Arc::new(tools::ServerCommandTool));
+            // Files the commands work on: from the Mac, the chat or the web.
+            registry.register(Arc::new(tools::ServerSaveFileTool {
+                user: user.clone(),
+                session_id: chat,
+                desktop: mac_files.clone(),
+                workspace: tools::server_shell::WORKSPACE.into(),
+            }));
         }
+
+        // Saving a file on the Mac asks every time, outside the rules. It is
+        // there without a Mac too, so the model says why it cannot save.
+        let save_mac = match desktop.clone() {
+            _ if untrusted => tools::MacAccess::Untrusted,
+            None => tools::MacAccess::NotConnected,
+            Some(_) if permissions::mac_free(&rules).is_none() => tools::MacAccess::ReadOnly,
+            Some(connection) => tools::MacAccess::Connected(connection),
+        };
+        registry.register(Arc::new(tools::SaveFileTool {
+            user: user.clone(),
+            session_id: chat,
+            mac: save_mac,
+            approved: allowed_once.clone(),
+        }));
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
