@@ -6,8 +6,10 @@ use crate::{
     thingy::Service,
 };
 use thingy_proto::{
-    ApiError, CompactionSettings, Credits, GetCompactionSettings, ModelTest, ModelUse,
-    OwnerModelChoices, OwnerModels, SetCompactionSettings, UsageDetails,
+    ApiError, CompactionSettings, Credits, GetCompactionSettings, GetProviderRouting,
+    ListModelEndpoints, ModelEndpoint, ModelTest, ModelUse, OwnerModelChoices, OwnerModels,
+    ProviderRouting, ProviderRoutingSettings, SetCompactionSettings, SetProviderRouting,
+    UsageDetails,
 };
 use uuid::Uuid;
 
@@ -76,6 +78,43 @@ pub async fn set_compaction_settings(
     settings: CompactionSettings,
 ) -> Result<CompactionSettings> {
     match thingy.call(SetCompactionSettings { settings }).await {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        answer => answer,
+    }
+}
+
+/// How the user's calls to the chat model pick OpenRouter's providers;
+/// `None` from a server too old to say.
+#[tauri::command]
+pub async fn provider_routing(thingy: Service<'_>) -> Result<Option<ProviderRoutingSettings>> {
+    match thingy.call(GetProviderRouting {}).await {
+        Ok(settings) => Ok(Some(settings)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Saves the user's provider routing, or with none goes back to the
+/// server's; the server answers with what it saved, or says why it refused.
+#[tauri::command]
+pub async fn set_provider_routing(
+    thingy: Service<'_>,
+    routing: Option<ProviderRouting>,
+) -> Result<ProviderRoutingSettings> {
+    match thingy.call(SetProviderRouting { routing }).await {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        answer => answer,
+    }
+}
+
+/// The OpenRouter endpoints that serve the chat model.
+#[tauri::command]
+pub async fn model_endpoints(thingy: Service<'_>) -> Result<Vec<ModelEndpoint>> {
+    match thingy.call(ListModelEndpoints {}).await {
         Err(DesktopError::Api(ApiError::BadRequest { message })) => {
             Err(DesktopError::BadRequest(message))
         }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
+import { ProvidersSection } from "./providers-view.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
@@ -60,6 +61,7 @@ export function ModelsView(p: ModelsViewProps) {
         {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok" : "derr"} role="status">{testLine(testing.test)}</div>}
       </div>;
     })}
+    <ProvidersSection key={p.models.chat.model} />
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
   </>;
 }

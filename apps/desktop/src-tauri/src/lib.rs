@@ -280,6 +280,9 @@ pub fn run() {
             settings::languages::set_speaking_languages,
             settings::models::compaction_settings,
             settings::models::set_compaction_settings,
+            settings::models::provider_routing,
+            settings::models::set_provider_routing,
+            settings::models::model_endpoints,
         ]))
         .build(context)
         .expect("the app failed to start")
