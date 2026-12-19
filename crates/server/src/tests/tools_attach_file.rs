@@ -227,3 +227,25 @@ async fn a_mac_file_without_a_connected_mac_fails_plainly() {
     assert!(!sent.is_success());
     assert!(sent.output().contains("not connected"), "{}", sent.output());
 }
+
+#[test]
+fn a_kept_file_named_by_an_id_gets_the_extension_of_its_type() {
+    let pdf = attachment(
+        None,
+        Loaded {
+            name: "Gf877ac5abe83".to_owned(),
+            mime: Some("application/pdf".to_owned()),
+            data: b"%PDF-1.7 body".to_vec(),
+        },
+    )
+    .expect("a PDF");
+    assert_eq!(pdf.name, "Gf877ac5abe83.pdf");
+    assert_eq!(
+        with_extension("May statement.pdf".to_owned(), "application/pdf"),
+        "May statement.pdf"
+    );
+    assert_eq!(
+        with_extension("notes".to_owned(), "text/plain"),
+        "notes.txt"
+    );
+}

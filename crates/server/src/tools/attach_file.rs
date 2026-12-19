@@ -358,11 +358,54 @@ pub(crate) fn attachment(name: Option<&str>, loaded: Loaded) -> Result<Attachmen
         mime
     };
     Ok(Attachment {
-        name,
+        name: with_extension(name, &mime),
         mime,
         picture: false,
         data: loaded.data,
     })
+}
+
+/// `name` with the extension its type takes when it has none, so the file
+/// opens in the right app once saved: a PDF named by an ID gets `.pdf`.
+pub(crate) fn with_extension(name: String, mime: &str) -> String {
+    let has_extension = name
+        .rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty() && !ext.contains(' '));
+
+    if has_extension {
+        return name;
+    }
+
+    match usual_extension(mime) {
+        Some(ext) => format!("{name}.{ext}"),
+        None => name,
+    }
+}
+
+/// The usual extension of `mime`: common types by name, as the type library
+/// lists some in alphabetical order (plain text first as `asm`).
+fn usual_extension(mime: &str) -> Option<&'static str> {
+    let common = match mime {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "text/html" => "html",
+        "text/markdown" => "md",
+        "text/calendar" => "ics",
+        "application/json" => "json",
+        "application/zip" => "zip",
+        "application/msword" => "doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.ms-excel" => "xls",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" => "m4a",
+        "video/mp4" => "mp4",
+        "image/jpeg" => "jpg",
+        _ => return mime_guess::get_mime_extensions_str(mime)?.first().copied(),
+    };
+    Some(common)
 }
 
 /// Whether `mime` is a type the apps draw as a picture.

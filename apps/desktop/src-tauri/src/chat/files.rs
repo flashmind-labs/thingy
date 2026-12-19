@@ -19,10 +19,11 @@ pub async fn open_file(
     thingy: Service<'_>,
     id: String,
     name: String,
+    mime: Option<String>,
 ) -> Result<(), CommandError> {
     let cache = app.path().app_cache_dir()?;
     Ok(open(
-        files::cached_file(&thingy, &cache, &id, &name).await?,
+        files::cached_file(&thingy, &cache, &id, &name, mime.as_deref()).await?,
     )?)
 }
 
@@ -34,10 +35,11 @@ pub async fn save_file(
     thingy: Service<'_>,
     id: String,
     name: String,
+    mime: Option<String>,
 ) -> Result<PathBuf, CommandError> {
     let cache = app.path().app_cache_dir()?;
     let downloads = app.path().download_dir()?;
-    Ok(files::save_file(&thingy, &cache, &downloads, &id, &name).await?)
+    Ok(files::save_file(&thingy, &cache, &downloads, &id, &name, mime.as_deref()).await?)
 }
 
 /// Shows a file `save_file` put in Downloads in Finder.

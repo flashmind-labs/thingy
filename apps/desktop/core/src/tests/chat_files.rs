@@ -1,4 +1,4 @@
-use super::{file_name, free_name, image_mime, picture_name};
+use super::{file_name, free_name, image_mime, picture_name, typed_name};
 use std::{env, fs};
 use uuid::Uuid;
 
@@ -38,4 +38,21 @@ fn a_saved_picture_gets_its_types_extension() {
     assert_eq!(picture_name("photo", "image/jpeg"), "photo.jpg");
     assert_eq!(picture_name("shot.png", "image/png"), "shot.png");
     assert_eq!(picture_name("../x", "image/webp"), "x.webp");
+}
+
+#[test]
+fn a_file_named_by_an_id_gets_the_extension_of_its_type() {
+    assert_eq!(
+        typed_name("Gf877ac5abe83", Some("application/pdf")),
+        "Gf877ac5abe83.pdf"
+    );
+    assert_eq!(
+        typed_name("statement.pdf", Some("application/pdf")),
+        "statement.pdf"
+    );
+    assert_eq!(typed_name("notes", None), "notes");
+    assert_eq!(
+        typed_name("notes", Some("application/x-unknown-thing")),
+        "notes"
+    );
 }

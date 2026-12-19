@@ -36,14 +36,20 @@ async fn cached(thingy: &Thingy, id: &str, path: &Path) -> Result<()> {
 
 /// File `id` in the app's cache folder `cache`, downloaded the first time it
 /// is asked for.
-pub async fn cached_file(thingy: &Thingy, cache: &Path, id: &str, name: &str) -> Result<PathBuf> {
+pub async fn cached_file(
+    thingy: &Thingy,
+    cache: &Path,
+    id: &str,
+    name: &str,
+    mime: Option<&str>,
+) -> Result<PathBuf> {
     if !file_id(id) {
         return Err(DesktopError::BadRequest("bad file".into()));
     }
 
     let dir = cache.join("files").join(id);
     fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
-    let path = dir.join(file_name(name));
+    let path = dir.join(typed_name(name, mime));
     cached(thingy, id, &path).await?;
     Ok(path)
 }
@@ -56,9 +62,10 @@ pub async fn save_file(
     downloads: &Path,
     id: &str,
     name: &str,
+    mime: Option<&str>,
 ) -> Result<PathBuf> {
-    let from = cached_file(thingy, cache, id, name).await?;
-    let to = free_name(downloads, &file_name(name));
+    let from = cached_file(thingy, cache, id, name, mime).await?;
+    let to = free_name(downloads, &typed_name(name, mime));
     fs::copy(&from, &to).map_err(anyhow::Error::from)?;
     Ok(to)
 }
@@ -147,6 +154,50 @@ pub fn image_mime(mime: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
     })
+}
+
+/// `name` as a file name, with the extension `mime` takes when it has none,
+/// so macOS opens it in the right app: a PDF named by an ID gets `.pdf`.
+pub fn typed_name(name: &str, mime: Option<&str>) -> String {
+    let name = file_name(name);
+    let has_extension = name
+        .rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty() && !ext.contains(' '));
+
+    if has_extension {
+        return name;
+    }
+
+    match mime.and_then(usual_extension) {
+        Some(ext) => format!("{name}.{ext}"),
+        None => name,
+    }
+}
+
+/// The usual extension of `mime`: common types by name, as the type library
+/// lists some in alphabetical order (plain text first as `asm`).
+fn usual_extension(mime: &str) -> Option<&'static str> {
+    let common = match mime {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "text/html" => "html",
+        "text/markdown" => "md",
+        "text/calendar" => "ics",
+        "application/json" => "json",
+        "application/zip" => "zip",
+        "application/msword" => "doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.ms-excel" => "xls",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" => "m4a",
+        "video/mp4" => "mp4",
+        "image/jpeg" => "jpg",
+        _ => return mime_guess::get_mime_extensions_str(mime)?.first().copied(),
+    };
+    Some(common)
 }
 
 /// `name` without anything that would leave the file's folder.

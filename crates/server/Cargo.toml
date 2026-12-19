@@ -58,6 +58,7 @@ html5ever = "0.40"
 # An email part's charset, for the reader.
 encoding_rs = "0.8"
 mime = "0.3"
+mime_guess = "2"
 # Finds the links in a message, to read the ones open in Chrome.
 linkify = "0.10"
 imagesize = "0.15"
