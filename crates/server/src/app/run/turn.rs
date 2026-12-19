@@ -17,6 +17,7 @@ use super::{
     register_web_tools,
     steer::{self, Pass},
 };
+use crate::account::user::Recall;
 use crate::app::{TurnKind, terminals::ChatKey};
 use crate::{
     account::user::User,
@@ -825,12 +826,18 @@ impl App {
         };
 
         if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
-            let span = memories::mentioned_span(query, Utc::now(), zone);
             // The last turn gives a short follow-up like "and her address?" its subject.
-            let query = memory_context::recall_query(query, &conversation);
+            let with_context = memory_context::recall_query(query, &conversation);
+            let recall = Recall {
+                message: query,
+                with_context: &with_context,
+                span: memories::mentioned_span(query, Utc::now(), zone),
+                chat,
+                compacted: memory_context::compacted_at(&conversation),
+            };
             let started = std::time::Instant::now();
 
-            match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&query, span)).await {
+            match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&recall)).await {
                 Ok(Ok(found)) => {
                     let fresh = memory_context::select(found, &recalled, zone);
                     log::debug!(

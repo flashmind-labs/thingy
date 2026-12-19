@@ -68,6 +68,58 @@ impl Store {
             .collect())
     }
 
+    /// The embedding model memories are compared with, as its provider names it.
+    pub(crate) fn embedding_model(&self) -> &str {
+        self.memories.embedder().name()
+    }
+
+    /// The user's memories sharing a rare word with `text`, best first, at most `limit`: a
+    /// keyword search for names and exact terms that meaning alone misses. Stop words and words
+    /// in more than one memory in 50 are left out, and each word counts by how rare it is (BM25's
+    /// inverse document frequency).
+    pub(crate) async fn keyword_memories(
+        &self,
+        user: &UserKey,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryRow>> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "WITH mine AS (
+                 SELECT m.id, m.fts FROM memories m
+                 WHERE m.id IN (SELECT memory_id FROM memory_meta WHERE key = $1 AND value = $2)
+                   AND (m.expires_at IS NULL OR m.expires_at > $5)
+             ),
+             total AS (SELECT count(*)::float8 AS n FROM mine),
+             terms AS (
+                 SELECT DISTINCT word FROM regexp_split_to_table(lower($3), '[^[:alnum:]]+') AS word
+                 WHERE length(word) >= 3
+                   AND to_tsvector('english', word) <> ''::tsvector
+                   AND to_tsvector('spanish', word) <> ''::tsvector
+             ),
+             rare AS (
+                 SELECT t.word, count(m.id)::float8 AS df
+                 FROM terms t JOIN mine m ON m.fts @@ to_tsquery('simple', quote_literal(t.word))
+                 GROUP BY t.word
+                 HAVING count(m.id) <= greatest(2, (SELECT n FROM total) / 50)
+             )
+             SELECT m.id FROM mine m
+             JOIN rare r ON m.fts @@ to_tsquery('simple', quote_literal(r.word))
+             GROUP BY m.id
+             ORDER BY sum(ln(1 + ((SELECT n FROM total) - r.df + 0.5) / (r.df + 0.5))) DESC, m.id
+             LIMIT $4",
+        )
+        .bind(USER)
+        .bind(user.as_ref())
+        .bind(text)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(Utc::now().timestamp())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut rows = self.memories_by_ids(user, &ids).await?;
+        rows.sort_by_key(|row| ids.iter().position(|id| *id == row.id));
+        Ok(rows)
+    }
+
     /// The user's memory in `scope` closest to `text` scoring at least `threshold`, with its score.
     pub(crate) async fn closest_memory(
         &self,

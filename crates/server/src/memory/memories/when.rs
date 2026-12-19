@@ -81,6 +81,108 @@ pub(crate) fn mentioned_span(
     Some((from, to))
 }
 
+/// Whether `text` asks about what happened, with a recall verb or a past tense such as "what did
+/// we do today" or "¿qué hicimos ayer?"; "summarize my messages from today" does not.
+pub(crate) fn asks_about_past(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .any(|word| PAST.contains(&word))
+}
+
+/// Recall verbs and common past tenses, in the languages of the lists below.
+const PAST: &[&str] = &[
+    // English
+    "did",
+    "didn",
+    "was",
+    "were",
+    "happened",
+    "remember",
+    "recall",
+    "remind",
+    "went",
+    "told",
+    "said",
+    "talked",
+    "discussed",
+    "sent",
+    "done",
+    "earlier",
+    "previously",
+    // Spanish
+    "hicimos",
+    "hice",
+    "hiciste",
+    "hizo",
+    "pasó",
+    "paso",
+    "recuerdas",
+    "recuerda",
+    "recuérdame",
+    "dijiste",
+    "dije",
+    "fue",
+    "fuimos",
+    "hablamos",
+    "enviaste",
+    "envié",
+    "mandaste",
+    // Catalan
+    "vam",
+    "vaig",
+    "vas",
+    "recordes",
+    "recorda",
+    // French
+    "fait",
+    "était",
+    "souviens",
+    "rappelle",
+    "rappelles",
+    "dit",
+    "envoyé",
+    "parlé",
+    // German
+    "haben",
+    "habe",
+    "hast",
+    "hatten",
+    "gemacht",
+    "erinnerst",
+    "erinnere",
+    "gesagt",
+    "gesendet",
+    "passiert",
+    "war",
+    "waren",
+    // Italian
+    "abbiamo",
+    "fatto",
+    "ricordi",
+    "ricordami",
+    "detto",
+    "successo",
+    "inviato",
+    // Portuguese
+    "fizemos",
+    "fiz",
+    "fez",
+    "lembra",
+    "lembras",
+    "disse",
+    "aconteceu",
+    "enviou",
+    // Dutch
+    "deden",
+    "deed",
+    "gedaan",
+    "herinner",
+    "gezegd",
+    "gebeurd",
+    "gestuurd",
+];
+
 // Each list holds the word in English, Spanish, Catalan, French, German, Italian, Portuguese and
 // Dutch. Words split at apostrophes, so "aujourd'hui" is "aujourd" and "hui".
 const YESTERDAY: &[&str] = &[

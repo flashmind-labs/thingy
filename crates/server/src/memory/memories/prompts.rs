@@ -221,3 +221,17 @@ pub(crate) fn curate_prompt(rows: &[MemoryRow], today: NaiveDate) -> String {
 
     text
 }
+
+/// How the log of one task becomes one summary memory.
+pub(crate) const LOG_MERGE_SYSTEM: &str = "You merge the log of what Thingy, a personal assistant, did for the user in one chat on one day into one memory. Write one or two short sentences in the third person, in the language of the log, starting with the date you are given, then what was done and how it ended, keeping names, places, counts and folders (\"2026-03-14: Thingy cleaned the work mailbox: job applications moved to Jobs, newsletters trashed, 3 receipts restored.\"). Leave out each click and retry, and never copy secrets such as passwords, codes or card numbers. Answer with the memory only.";
+
+/// The log of one chat on `day`, one line per memory, oldest first.
+pub(crate) fn log_merge_prompt(day: NaiveDate, lines: &[String]) -> String {
+    let mut text = format!("Date: {}\nLog:\n", day.format("%Y-%m-%d"));
+
+    for line in lines {
+        let _ = writeln!(text, "- {line}");
+    }
+
+    text
+}

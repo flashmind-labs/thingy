@@ -85,6 +85,8 @@ pub enum MemoryKind {
     Event,
     Action,
     Decision,
+    /// One memory for a task's logs, written once the chat is over.
+    Summary,
 }
 
 impl MemoryKind {
@@ -92,8 +94,14 @@ impl MemoryKind {
     pub fn is_record(self) -> bool {
         matches!(
             self,
-            MemoryKind::Event | MemoryKind::Action | MemoryKind::Decision
+            MemoryKind::Event | MemoryKind::Action | MemoryKind::Decision | MemoryKind::Summary
         )
+    }
+
+    /// The step by step log of what happened, which automatic recall leaves to the `memory`
+    /// tool; a summary of it is recalled instead.
+    pub fn is_log(self) -> bool {
+        matches!(self, MemoryKind::Event | MemoryKind::Action)
     }
 
     /// Whether the store deletes it a while after its days end; records and plans stay as history.
@@ -118,6 +126,8 @@ pub struct MemoryRow {
     /// When it happened or was said, to the hour; the creation time for older memories.
     pub at: DateTime<Utc>,
     pub kind: MemoryKind,
+    /// The summary a log was merged into.
+    pub merged_into: Option<String>,
 }
 
 impl MemoryRow {

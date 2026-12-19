@@ -2,10 +2,14 @@
 //!
 //! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `split-memories USER_ID`
 //! reviews one user's memories in batches; `tidy-memories USER_ID` merges duplicates and
-//! drops stale facts across all of one user's memories, then picks their profile again.
+//! drops stale facts across all of one user's memories, then picks their profile again;
+//! `merge-logs USER_ID [apply]` counts, or with `apply` merges, the logs of finished tasks into
+//! one summary each.
 
 use super::App;
-use crate::memory::profile;
+use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
+
+const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply]";
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -65,9 +69,9 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
         ["rescan", user] => rescan(app, Some(user)).await,
         ["split-memories", user] => split_memories(app, user).await,
         ["tidy-memories", user] => tidy_memories(app, user).await,
-        _ => Ok(vec![
-            "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID".to_owned(),
-        ]),
+        ["merge-logs", user] => merge_logs(app, user, false).await,
+        ["merge-logs", user, "apply"] => merge_logs(app, user, true).await,
+        _ => Ok(vec![USAGE.to_owned()]),
     };
     let lines = reply.unwrap_or_else(|error| vec![format!("error: {error:#}")]);
 
@@ -97,6 +101,24 @@ async fn tidy_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
         .tidy_memories(app.background_generator(user.id()))
         .await?;
     Ok(vec![format!("tidied memories: {changed} changes")])
+}
+
+/// Merges the logs of a user's finished tasks into summaries; a dry run only counts them.
+/// Prints counts only, never memory text.
+async fn merge_logs(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>> {
+    let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
+        return Ok(vec!["no such user".to_owned()]);
+    };
+    let merge = match apply {
+        true => Merge::Apply(app.background_generator(user.id())),
+        false => Merge::DryRun,
+    };
+    let merged = user.merge_logs(merge, LOG_IDLE).await?;
+    let mode = if apply { "merged" } else { "dry run" };
+    Ok(vec![format!(
+        "{mode}: {} log clusters, {} logs, {} summaries written",
+        merged.clusters, merged.logs, merged.summaries
+    )])
 }
 
 async fn rescan(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {

@@ -106,3 +106,19 @@ fn days_are_named_in_many_languages() {
 fn german_hier_means_here() {
     assert!(mentioned_span("ich bin hier", now(), madrid()).is_none());
 }
+
+#[test]
+fn a_question_about_the_past_is_told_apart_from_a_request() {
+    for asked in [
+        "what did we do today?",
+        "¿Qué hicimos ayer?",
+        "remind me what happened on Tuesday",
+        "was haben wir gestern gemacht",
+    ] {
+        assert!(asks_about_past(asked), "{asked}");
+    }
+
+    for request in ["summarize msgs from today", "plan my day tomorrow"] {
+        assert!(!asks_about_past(request), "{request}");
+    }
+}

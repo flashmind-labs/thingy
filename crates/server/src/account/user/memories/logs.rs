@@ -1,0 +1,143 @@
+//! Merging the log of a finished task into one summary memory, which automatic recall finds in
+//! place of the steps. The steps stay for the `memory` tool. Memory text is never logged.
+
+use super::super::User;
+use crate::{
+    memory::memories::{LOG_MERGE_SYSTEM, clip, local_hour, log_merge_prompt},
+    memory::starters::Generator,
+    protocol::MemorySource,
+    store::{Fact, MemoryKind, MemoryRow, Origin, Scope},
+};
+use anyhow::{Result, bail};
+use chrono::{DateTime, NaiveDate, Utc};
+use std::{collections::BTreeMap, time::Duration};
+use uuid::Uuid;
+
+/// Most log memories one summary is written from; the rest wait for the next pass.
+const MAX_MERGED: usize = 60;
+/// Longest summary kept, in characters.
+const MAX_SUMMARY_CHARS: usize = 600;
+
+/// What a merge pass does with the clusters it finds.
+#[derive(Clone, Copy)]
+pub(crate) enum Merge<'a> {
+    /// Only counts them.
+    DryRun,
+    /// Writes a summary of each with this model.
+    Apply(Generator<'a>),
+}
+
+/// What a merge pass found and did, in counts only.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Merged {
+    /// Groups of a chat's logs on one day, with at least two logs.
+    pub(crate) clusters: usize,
+    pub(crate) logs: usize,
+    /// Summaries written.
+    pub(crate) summaries: usize,
+}
+
+impl User {
+    /// Merges each chat's unmerged logs of one local day into a summary, once its newest log is
+    /// older than `idle`, so the chat is taken as over.
+    pub(crate) async fn merge_logs(&self, merge: Merge<'_>, idle: Duration) -> Result<Merged> {
+        let zone = self.zone().await;
+        let quiet_since = Utc::now() - idle;
+        let mut clusters: BTreeMap<(Uuid, NaiveDate), Vec<MemoryRow>> = BTreeMap::new();
+
+        for row in self.memory_rows().await? {
+            if !row.kind.is_log() || row.merged_into.is_some() {
+                continue;
+            }
+
+            let Some(chat) = row
+                .origin
+                .as_ref()
+                .and_then(|origin| origin.chat(row.source))
+            else {
+                continue;
+            };
+            let day = row.at.with_timezone(&zone).date_naive();
+            clusters.entry((chat, day)).or_default().push(row);
+        }
+
+        let mut merged = Merged::default();
+
+        for ((chat, day), mut logs) in clusters {
+            let newest = logs.iter().filter_map(changed_at).max();
+
+            if logs.len() < 2 || newest.is_none_or(|newest| newest > quiet_since) {
+                continue;
+            }
+
+            logs.sort_by_key(|row| row.at);
+            logs.truncate(MAX_MERGED);
+            merged.clusters += 1;
+            merged.logs += logs.len();
+
+            let Merge::Apply(generator) = merge else {
+                continue;
+            };
+
+            match self.summarize_logs(generator, chat, day, &logs).await {
+                Ok(()) => merged.summaries += 1,
+                Err(error) => log::info!("memory log merge skipped: {error}; user={self}"),
+            }
+        }
+
+        Ok(merged)
+    }
+
+    /// Writes one summary of `logs`, from chat `chat` on `day`, and marks them merged into it.
+    async fn summarize_logs(
+        &self,
+        generator: Generator<'_>,
+        chat: Uuid,
+        day: NaiveDate,
+        logs: &[MemoryRow],
+    ) -> Result<()> {
+        let zone = self.zone().await;
+        let lines: Vec<String> = logs
+            .iter()
+            .map(|row| format!("{} {}", local_hour(row.at, zone), clip(&row.content, 300)))
+            .collect();
+        let answer = generator
+            .text(LOG_MERGE_SYSTEM, log_merge_prompt(day, &lines))
+            .await?;
+        let summary = clip(answer.trim().trim_matches('"').trim(), MAX_SUMMARY_CHARS);
+
+        if summary.is_empty() {
+            bail!("empty summary");
+        }
+
+        let at = logs.iter().map(|row| row.at).max().unwrap_or_else(Utc::now);
+        let id = self
+            .add_memory(Fact {
+                content: &summary,
+                category: None,
+                source: MemorySource::Learned {},
+                valid: None,
+                origin: Some(Origin {
+                    reference: chat.to_string(),
+                    quote: None,
+                }),
+                scope: Some(Scope::User),
+                at: Some(at),
+                kind: Some(MemoryKind::Summary),
+            })
+            .await?;
+
+        for row in logs {
+            self.store.set_merged(&self.key, &row.id, &id).await?;
+        }
+
+        Ok(())
+    }
+}
+
+/// When `row` was last changed, which for a log is when the keeper stored it.
+fn changed_at(row: &MemoryRow) -> Option<DateTime<Utc>> {
+    chrono::NaiveDateTime::parse_from_str(&row.updated_at, "%Y-%m-%d %H:%M:%S")
+        .ok()
+        .map(|time| time.and_utc())
+}

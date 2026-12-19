@@ -26,8 +26,9 @@ use crate::{
         Composio,
         mcp::{KEEP_ALIVE, McpSlot},
     },
-    memory::memories::{CURATE_SWEEP, FILE_SWEEP},
+    memory::memories::{CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_SWEEP},
     memory::starters::Cached,
+    memory::starters::background_paused,
     store::{Account, Feed, Store},
 };
 use chrono::{NaiveDate, Utc};
@@ -46,6 +47,7 @@ use tokio::{
 
 pub use apps::AppTools;
 pub use events::Topics;
+pub(crate) use memories::{Merge, Merged, Recall};
 
 /// Proof that a store call is made for one user. Only `User` makes one.
 #[derive(Clone)]
@@ -216,6 +218,30 @@ impl User {
                     Ok(0) => {}
                     Ok(filed) => log::info!("filed {filed} memories; user={user}"),
                     Err(error) => log::warn!("unable to file memories: {error}; user={user}"),
+                }
+            }
+        });
+
+        let (merge_app, user) = (app.clone(), self.clone());
+        tokio::spawn(async move {
+            let mut ticks = interval(LOG_MERGE_SWEEP);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+            while user.tick(&mut ticks).await {
+                if background_paused() {
+                    continue;
+                }
+
+                let generator = merge_app.background_generator(user.id());
+
+                match user.merge_logs(Merge::Apply(generator), LOG_IDLE).await {
+                    Ok(Merged { summaries: 0, .. }) => {}
+                    Ok(merged) => log::info!(
+                        "merged {} memory logs into {} summaries; user={user}",
+                        merged.logs,
+                        merged.summaries
+                    ),
+                    Err(error) => log::warn!("unable to merge memory logs: {error}; user={user}"),
                 }
             }
         });

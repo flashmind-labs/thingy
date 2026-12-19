@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 const SAVED: &str = "beep_recalled_memory";
 const ACTIVE: &str = "memory";
-/// Most memories one turn adds; the relevance threshold is in `User::prompt_memories`.
+/// Most memories one turn adds; what is relevant is decided in `User::prompt_memories`.
 const MAX_HITS: usize = 12;
 pub(super) const MAX_CHARS: usize = 4000;
 
@@ -124,7 +124,16 @@ pub(super) fn retain_current(
     entries.retain(|entry| matches_current(entry, &rows, today, zone));
 }
 
-/// What automatic recall embeds: the message, then the last exchange before it, clipped.
+/// When `chat` was last compacted: the time of its newest summary; `None` when it never was.
+pub(super) fn compacted_at(chat: &Conversation) -> Option<chrono::DateTime<chrono::Utc>> {
+    chat.entries()
+        .iter()
+        .rev()
+        .find(|entry| entry.is_summary())
+        .map(|entry| entry.timestamp)
+}
+
+/// What automatic recall embeds with the message alone: the message, then the last exchange before it, clipped.
 pub(super) fn recall_query(message: &str, chat: &Conversation) -> String {
     const LAST_TURN_CHARS: usize = 300;
     let mut query = clip(message, MAX_CHARS);

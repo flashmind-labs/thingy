@@ -5,46 +5,103 @@ use crate::{
     memory::memories::{
         CURATE_MAX_TOKENS, CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES,
         LearnKind, LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR,
-        READING_LEARN_TIMEOUT, RECALLABLE, Reading, Remembered, Signal, Step, clip, core_ids,
-        crowded_scopes, curate_prompt, curate_system, curation_needs, current, hit, parse_curation,
-        parse_learn_ops, plan_curation, reading_prompt, settle,
+        READING_LEARN_TIMEOUT, RECALLABLE, Reading, Remembered, Signal, Step, asks_about_past,
+        clip, core_ids, crowded_scopes, curate_prompt, curate_system, curation_needs, current, hit,
+        parse_curation, parse_learn_ops, plan_curation, reading_prompt, recall_floor, settle,
     },
     memory::starters::{Generator, background_paused},
     protocol::MemorySource,
-    store::{Fact, MAX_MEMORY_ROWS, MemoryRow, Origin, Scope, Scored, Superseded},
+    store::{Fact, MAX_MEMORY_ROWS, MemoryRow, Origin, Scope, Scored, Superseded, time_text},
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
+use flashmind::memory::search::rrf_fuse;
 use std::{collections::HashMap, time::Instant};
+use uuid::Uuid;
+
+mod logs;
+pub(crate) use logs::{Merge, Merged};
+
+/// What automatic recall looks for, in which chat.
+pub(crate) struct Recall<'a> {
+    /// What the user wrote.
+    pub(crate) message: &'a str,
+    /// The message with the last exchange, which gives a short follow-up its subject.
+    pub(crate) with_context: &'a str,
+    /// The span of time the message names.
+    pub(crate) span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub(crate) chat: Uuid,
+    /// When the chat was last compacted; `None` when it never was.
+    pub(crate) compacted: Option<DateTime<Utc>>,
+}
+
+impl Recall<'_> {
+    /// Whether the chat still shows what `row` says: it was learned in this chat after its last
+    /// compaction, so the transcript holds it.
+    fn echoes(&self, row: &MemoryRow) -> bool {
+        let from_here = row
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.chat(row.source))
+            == Some(self.chat);
+        from_here
+            && self
+                .compacted
+                .is_none_or(|compacted| row.updated_at.as_str() >= time_text(compacted).as_str())
+    }
+}
+
+/// The store score of a cosine similarity: 1 - L2 distance / 2 over unit vectors.
+fn score_of_cosine(cosine: f32) -> f32 {
+    1.0 - ((1.0 - cosine) / 2.0).sqrt()
+}
 
 impl User {
-    /// Memories for prompt context; the score is 1 - L2 distance / 2 over unit vectors.
-    /// With a `span` the message named, what happened then comes first, ended or not,
-    /// those that also match the query leading.
-    pub(crate) async fn prompt_memories(
-        &self,
-        query: &str,
-        span: Option<(DateTime<Utc>, DateTime<Utc>)>,
-    ) -> Result<Vec<Scored>> {
-        const MIN_COSINE: f32 = 0.7;
+    /// Memories for prompt context, the score being 1 - L2 distance / 2 over unit vectors: the
+    /// closest by meaning above the model's floor and those sharing a rare word with the message,
+    /// fused by rank. Logs and what the chat itself still shows are left out. With a `span` the
+    /// message named, what happened then and also matches leads, and a few more from then follow
+    /// when the message asks about the past.
+    pub(crate) async fn prompt_memories(&self, recall: &Recall<'_>) -> Result<Vec<Scored>> {
+        /// How many memories by meaning or word one turn adds at most.
+        const TOP: usize = 6;
         const CANDIDATES: usize = 32;
-        /// Memories from a named span read; the prompt budget picks among them.
+        const KEYWORD_CANDIDATES: usize = 10;
+        /// Memories from a named span read, before the cap.
         const SPAN_CANDIDATES: usize = 40;
-        /// The score a memory from the span gets when the query does not match it.
+        /// Most memories from the span that match nothing in the message.
+        const SPAN_ONLY: usize = 3;
+        /// The score a memory from the span gets when the message does not match it.
         const SPAN_SCORE: f32 = 0.5;
-        let query = query.trim();
+        /// RRF's constant, as commonly used.
+        const RRF_K: f32 = 60.0;
+        let message = recall.message.trim();
 
-        if query.is_empty() {
+        if message.is_empty() {
             return Ok(Vec::new());
         }
 
-        let threshold = 1.0 - ((1.0 - MIN_COSINE) / 2.0).sqrt();
+        let floor = score_of_cosine(recall_floor(self.store.embedding_model()));
+        let with_context = recall.with_context.trim();
         let today = self.today().await;
-        let similar = self
+        let alone = self
             .store
-            .similar_memories(&self.key, query, threshold, CANDIDATES);
+            .similar_memories(&self.key, message, floor, CANDIDATES);
+        let in_context = async {
+            match with_context != message && !with_context.is_empty() {
+                true => {
+                    self.store
+                        .similar_memories(&self.key, with_context, floor, CANDIDATES)
+                        .await
+                }
+                false => Ok(Vec::new()),
+            }
+        };
+        let words = self
+            .store
+            .keyword_memories(&self.key, message, KEYWORD_CANDIDATES);
         let between = async {
-            match span {
+            match recall.span {
                 Some((from, to)) => {
                     self.store
                         .memories_between(&self.key, from, to, SPAN_CANDIDATES)
@@ -53,40 +110,97 @@ impl User {
                 None => Ok(Vec::new()),
             }
         };
-        let (similar, between) = tokio::try_join!(similar, between)?;
-        let similar: Vec<Scored> = similar
-            .into_iter()
-            .filter(|found| {
-                !found.row.valid.ended(today)
-                    && found.row.valid.from.is_none_or(|from| from <= today)
-            })
-            .collect();
-        // What happened then and also matches leads, then what matches, then the rest of then.
-        let shown: std::collections::HashSet<&str> =
-            between.iter().map(|row| row.id.as_str()).collect();
-        let mut ranked: Vec<(bool, Scored)> = similar
+        let (alone, in_context, words, between) =
+            tokio::try_join!(alone, in_context, words, between)?;
+
+        // Each memory by meaning keeps the better of its two scores.
+        let mut close: Vec<Scored> = Vec::new();
+
+        for found in alone.into_iter().chain(in_context) {
+            match close.iter_mut().find(|known| known.row.id == found.row.id) {
+                Some(known) => known.score = known.score.max(found.score),
+                None => close.push(found),
+            }
+        }
+
+        close.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let shown = |row: &MemoryRow| {
+            !row.valid.ended(today)
+                && row.valid.from.is_none_or(|from| from <= today)
+                && !recall.echoes(row)
+        };
+        let recalled = |row: &MemoryRow| shown(row) && !row.kind.is_log();
+        let by_meaning: Vec<&str> = close
             .iter()
-            .filter(|found| !shown.contains(found.row.id.as_str()))
-            .map(|found| {
-                let scored = Scored {
-                    row: found.row.clone(),
-                    score: found.score,
-                };
-                (false, scored)
-            })
+            .filter(|found| recalled(&found.row))
+            .map(|found| found.row.id.as_str())
             .collect();
-        ranked.extend(between.into_iter().map(|row| {
-            let matched = similar.iter().find(|found| found.row.id == row.id);
-            let scored = Scored {
-                score: matched.map_or(SPAN_SCORE, |found| found.score),
-                row,
-            };
-            (matched.is_some(), scored)
-        }));
-        ranked.sort_by(|(a_then, a), (b_then, b)| {
-            b_then.cmp(a_then).then(b.score.total_cmp(&a.score))
-        });
-        Ok(ranked.into_iter().map(|(_, scored)| scored).collect())
+        let by_word: Vec<&str> = words
+            .iter()
+            .filter(|row| recalled(row))
+            .map(|row| row.id.as_str())
+            .collect();
+        let fused: Vec<String> = rrf_fuse(&[by_meaning, by_word], RRF_K)
+            .into_iter()
+            .take(TOP)
+            .map(|(id, _)| id)
+            .collect();
+        let score = |id: &str| {
+            close
+                .iter()
+                .find(|found| found.row.id == id)
+                .map_or(floor, |found| found.score)
+        };
+        let matched = |id: &str| {
+            fused.iter().any(|fused| fused == id)
+                || close.iter().any(|found| found.row.id == id)
+                || words.iter().any(|row| row.id == id)
+        };
+
+        // What happened then and also matches leads, ended or not and logs included.
+        let mut then = Vec::new();
+        let mut then_only = Vec::new();
+
+        for row in between.into_iter().filter(|row| !recall.echoes(row)) {
+            match matched(&row.id) {
+                true => then.push(Scored {
+                    score: score(&row.id),
+                    row,
+                }),
+                false => then_only.push(Scored {
+                    score: SPAN_SCORE,
+                    row,
+                }),
+            }
+        }
+
+        then.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let rows: HashMap<&str, &MemoryRow> = close
+            .iter()
+            .map(|found| (found.row.id.as_str(), &found.row))
+            .chain(words.iter().map(|row| (row.id.as_str(), row)))
+            .collect();
+        let mut ranked = then;
+
+        for id in &fused {
+            if ranked.iter().any(|found| found.row.id == *id) {
+                continue;
+            }
+
+            if let Some(row) = rows.get(id.as_str()) {
+                ranked.push(Scored {
+                    row: (*row).clone(),
+                    score: score(id),
+                });
+            }
+        }
+
+        // The rest of then only when the message asks about the past, newest first.
+        if asks_about_past(message) {
+            ranked.extend(then_only.into_iter().take(SPAN_ONLY));
+        }
+
+        Ok(ranked)
     }
 
     /// Memories that still hold, ranked against `query`; an empty query lists the newest.

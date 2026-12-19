@@ -51,6 +51,8 @@ const UPDATED: &str = "updated";
 const AT: &str = "at";
 /// `MemoryKind`, snake case.
 const KIND: &str = "kind";
+/// The id of the summary a log was merged into.
+const MERGED_INTO: &str = "merged_into";
 /// `Scope::stored`; missing for a memory about the user.
 const SCOPE: &str = "scope";
 /// How many close memories are read to find the closest in one scope.
@@ -157,6 +159,7 @@ impl Store {
             scope: &scope,
             at: fact.at.unwrap_or_else(Utc::now),
             kind,
+            merged_into: None,
         };
         let content = pg_text(fact.content);
         let mut builder = self
@@ -291,6 +294,12 @@ impl Store {
         Ok(rows)
     }
 
+    /// Marks the log `id` merged into the summary `by`, keeping its change date; returns whether it changed.
+    pub(crate) async fn set_merged(&self, user: &UserKey, id: &str, by: &str) -> Result<bool> {
+        self.retag(user, id, |row| row.merged_into = Some(by.to_owned()))
+            .await
+    }
+
     /// Puts a memory in or out of the profile, keeping its change date; returns whether it changed.
     pub(crate) async fn set_core(&self, user: &UserKey, id: &str, core: bool) -> Result<bool> {
         self.retag(user, id, |row| row.core = core).await
@@ -318,10 +327,10 @@ impl Store {
             return Ok(false);
         };
         let mut row = MemoryRow::from(record);
-        let (core, category) = (row.core, row.category.clone());
+        let before = (row.core, row.category.clone(), row.merged_into.clone());
         change(&mut row);
 
-        if row.core == core && row.category == category {
+        if (row.core, row.category.clone(), row.merged_into.clone()) == before {
             return Ok(false);
         }
 

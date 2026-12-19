@@ -244,7 +244,13 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
 
     // Automatic recall puts what happened in the named span first.
     let recalled = user
-        .prompt_memories("what did I do", Some((from, to)))
+        .prompt_memories(&crate::account::user::Recall {
+            message: "what did I do",
+            with_context: "what did I do",
+            span: Some((from, to)),
+            chat: uuid::Uuid::new_v4(),
+            compacted: None,
+        })
         .await
         .unwrap();
     assert_eq!(

@@ -42,6 +42,8 @@ Start with read_new, and read every page of it. Then store one memory per fact, 
 
 Fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
 
+Actions and events are a log: the memory tool finds them when the user asks what happened, but they are left out of what Thingy recalls by itself, and once the chat is over one task's log is merged into a single summary. So store one action memory per task and outcome, not one per step, and store anything a later chat needs to know as its own fact, preference, person, plan or decision memory, such as a new contact, a booking that still holds, or where the user files their receipts.
+
 Skip only true noise: small talk, thanks, retries, and general knowledge they did not act on. When in doubt, store it: Thingy should be able to recall everything it did and everything it was told. Never store secrets: passwords, codes, tokens, full card or account numbers.
 
 Rules:
@@ -635,7 +637,7 @@ impl Tool for RememberTool {
             "properties": {
                 "text": {"type": "string", "description": "One short third-person sentence naming its subject."},
                 "at": {"type": "string", "description": "When it happened or was said, in the user's local time: YYYY-MM-DD HH."},
-                "kind": {"type": "string", "enum": MemoryKind::VARIANTS},
+                "kind": {"type": "string", "enum": keeper_kinds()},
                 "valid_from": {"type": "string", "description": "YYYY-MM-DD of the first day it holds, for a stay, trip or other thing that starts later or holds only for a while."},
                 "valid_until": {"type": "string", "description": "YYYY-MM-DD of the last day it holds, for plans, deadlines and other things that end."},
                 "replaces": {"type": "string", "description": "The id of a known memory this corrects or updates."},
@@ -666,7 +668,9 @@ impl RememberTool {
         let kind: MemoryKind = text_arg(args, "kind")
             .ok_or_else(|| anyhow!("kind is required"))?
             .parse()
-            .map_err(|_| anyhow!("kind must be one of {}", MemoryKind::VARIANTS.join(", ")))?;
+            .ok()
+            .filter(|kind| *kind != MemoryKind::Summary)
+            .ok_or_else(|| anyhow!("kind must be one of {}", keeper_kinds().join(", ")))?;
         let from = day_arg(args, "valid_from")?;
         let until = day_arg(args, "valid_until")?;
         let fact = Fact {
@@ -740,6 +744,16 @@ impl RememberTool {
             "note": "If one of these says the same thing, forget the one you just stored. If what you stored makes one of them untrue or out of date, forget that one, naming why."
         }))
     }
+}
+
+/// The kinds the keeper stores; summaries are written when a chat's logs are merged.
+fn keeper_kinds() -> Vec<&'static str> {
+    let summary: &str = MemoryKind::Summary.as_ref();
+    MemoryKind::VARIANTS
+        .iter()
+        .copied()
+        .filter(|kind| *kind != summary)
+        .collect()
 }
 
 /// A `YYYY-MM-DD` argument, `None` when left out.

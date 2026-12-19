@@ -2,8 +2,8 @@
 
 use super::{
     super::{MemoryKind, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date, pg_text},
-    AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, ORIGIN, QUOTE, SCOPE, SOURCE,
-    Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
+    AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, MERGED_INTO, ORIGIN, QUOTE, SCOPE,
+    SOURCE, Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
 };
 use crate::{account::user::UserKey, protocol::MemorySource};
 use anyhow::{Error, anyhow};
@@ -52,6 +52,7 @@ pub(super) struct Meta<'a> {
     pub(super) scope: &'a Scope,
     pub(super) at: DateTime<Utc>,
     pub(super) kind: MemoryKind,
+    pub(super) merged_into: Option<&'a str>,
 }
 
 impl<'a> Meta<'a> {
@@ -68,6 +69,7 @@ impl<'a> Meta<'a> {
             scope: &row.scope,
             at: row.at,
             kind: row.kind,
+            merged_into: row.merged_into.as_deref(),
         }
     }
 
@@ -88,6 +90,9 @@ impl<'a> Meta<'a> {
         }
         if self.core {
             pairs.push((CORE, "1".to_owned()));
+        }
+        if let Some(summary) = self.merged_into {
+            pairs.push((MERGED_INTO, summary.to_owned()));
         }
         if let Some(scope) = self.scope.stored() {
             pairs.push((SCOPE, scope));
@@ -150,6 +155,7 @@ pub(super) fn row_from(id: String, content: String, meta: &[(String, String)]) -
             .get(KIND)
             .and_then(|kind| kind.parse().ok())
             .unwrap_or_default(),
+        merged_into: meta.get(MERGED_INTO).map(|id| id.to_string()),
     }
 }
 

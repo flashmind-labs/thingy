@@ -9,7 +9,9 @@ pub(crate) use curation::{
     CurateOp, LearnKind, LearnOp, Step, core_ids, current, languages, parse_curation,
     parse_learn_ops, plan_curation, profile,
 };
-pub(crate) use prompts::{LEARN_RULES, curate_prompt, curate_system, reading_prompt};
+pub(crate) use prompts::{
+    LEARN_RULES, LOG_MERGE_SYSTEM, curate_prompt, curate_system, log_merge_prompt, reading_prompt,
+};
 pub use prompts::{Reading, ReadingKind};
 
 mod needs;
@@ -17,7 +19,7 @@ mod needs;
 pub(crate) mod did;
 pub(crate) mod keeper;
 mod when;
-pub(crate) use when::{local_hour, mentioned_span};
+pub(crate) use when::{asks_about_past, local_hour, mentioned_span};
 
 #[cfg(test)]
 pub(crate) use needs::ScopeNeed;
@@ -47,6 +49,15 @@ use uuid::Uuid;
 /// Same name on OpenAI and OpenRouter, so stored embeddings stay comparable.
 pub const EMBEDDING_MODEL: &str = "text-embedding-3-small";
 pub const OPENROUTER_EMBEDDING_MODEL: &str = "openai/text-embedding-3-small";
+
+/// The lowest cosine at which a memory is recalled automatically with embeddings from `model`,
+/// as its provider names it. Below it a memory is unrelated even when among the closest.
+pub(crate) fn recall_floor(model: &str) -> f32 {
+    match model.trim_start_matches("openai/") {
+        EMBEDDING_MODEL => 0.35,
+        _ => 0.35,
+    }
+}
 
 /// Embeds through OpenAI when `openai_key` is set, else through OpenRouter.
 pub fn embedder(config: &Config) -> Result<Arc<dyn EmbeddingProvider>> {
@@ -84,6 +95,10 @@ pub const LEARN_CONTEXT_TURNS: usize = 3;
 pub(crate) const FILE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// How often each user's memories are checked for curation needs.
 pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
+/// How often each user's finished task logs are merged into summaries.
+pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(60 * 60);
+/// How long a chat's logs of a day stay unchanged before the task is taken as over.
+pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
 /// How often memories whose days ended are deleted.
 const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// Newest memories one curation pass reads.

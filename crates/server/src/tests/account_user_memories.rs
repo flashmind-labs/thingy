@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     memory::memories,
-    store::{TestDb, Validity},
+    store::{MemoryKind, TestDb, Validity},
 };
 use async_trait::async_trait;
 use flashmind::types::{
@@ -179,8 +179,37 @@ const AT_ACME: &str =
 const MOVED: &str =
     "Works remotely for Acme building mobile apps with the design team from Porto every week.";
 
+/// Recall of `message` alone in a new chat that was never compacted.
+fn recall(message: &str) -> Recall<'_> {
+    Recall {
+        message,
+        with_context: message,
+        span: None,
+        chat: Uuid::new_v4(),
+        compacted: None,
+    }
+}
+
+/// `fact` learned in `chat` as a memory of `kind`.
+fn learned<'a>(content: &'a str, chat: Uuid, kind: MemoryKind) -> Fact<'a> {
+    Fact {
+        source: MemorySource::Learned {},
+        origin: Some(Origin {
+            reference: chat.to_string(),
+            quote: None,
+        }),
+        kind: Some(kind),
+        ..fact(content)
+    }
+}
+
+/// The cosine similarity a store score stands for.
+fn cosine(score: f32) -> f32 {
+    1.0 - 2.0 * (1.0 - score).powi(2)
+}
+
 #[tokio::test]
-async fn automatic_recall_uses_cosine_threshold_and_current_owned_memories() {
+async fn automatic_recall_keeps_current_owned_memories_above_the_floor() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let alice = User::for_test(store.clone(), "alice");
@@ -191,9 +220,15 @@ async fn automatic_recall_uses_cosine_threshold_and_current_owned_memories() {
         .add_memory(&alice.key, fact("alpha bravo echo golf"))
         .await
         .unwrap();
-    alice
+    let low = alice
         .store
         .add_memory(&alice.key, fact("alpha bravo golf charlie"))
+        .await
+        .unwrap();
+    // One shared word in four: below the floor.
+    alice
+        .store
+        .add_memory(&alice.key, fact("alpha zulu yankee xray"))
         .await
         .unwrap();
     alice
@@ -229,12 +264,266 @@ async fn automatic_recall_uses_cosine_threshold_and_current_owned_memories() {
         .await
         .unwrap();
     let found = alice
-        .prompt_memories("alpha bravo echo foxtrot", None)
+        .prompt_memories(&recall("alpha bravo echo foxtrot"))
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.iter().map(|found| found.row.id.as_str()).collect();
+    assert_eq!(ids, [high.as_str(), low.as_str()]);
+    assert!(
+        alice
+            .prompt_memories(&recall("  "))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_fact_from_another_chat_is_recalled_at_a_realistic_low_cosine() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let id = alice
+        .store
+        .add_memory(
+            &alice.key,
+            learned(
+                "Marta keeps bees near Girona.",
+                Uuid::new_v4(),
+                MemoryKind::Fact,
+            ),
+        )
+        .await
+        .unwrap();
+    let found = alice
+        .prompt_memories(&recall("Should Marta's bees get winter feed?"))
+        .await
+        .unwrap();
+
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].row.id, id);
+    // Found by meaning: well under the old 0.7 cut, over the floor.
+    let similarity = cosine(found[0].score);
+    assert!((0.35..0.7).contains(&similarity), "{similarity}");
+    assert!(similarity > recall_floor("words") + 0.001, "{similarity}");
+}
+
+#[tokio::test]
+async fn memories_from_a_named_span_are_capped_and_need_a_question_about_the_past() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let other = Uuid::new_v4();
+    let hour_ago = Utc::now() - chrono::Duration::hours(1);
+
+    for content in [
+        "Thingy archived invoice 101 for Kappa.",
+        "Thingy renamed the Lambda folder.",
+        "Thingy booked a haircut with Omicron.",
+        "Thingy paid the Sigma plumber.",
+        "Thingy muted the Tau group.",
+    ] {
+        alice
+            .store
+            .add_memory(
+                &alice.key,
+                Fact {
+                    at: Some(hour_ago),
+                    ..learned(content, other, MemoryKind::Action)
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let span = Some((
+        Utc::now() - chrono::Duration::days(1),
+        Utc::now() + chrono::Duration::hours(1),
+    ));
+    let summarize = Recall {
+        span,
+        ..recall("summarize msgs from today")
+    };
+    assert!(alice.prompt_memories(&summarize).await.unwrap().is_empty());
+
+    let asked = Recall {
+        span,
+        ..recall("what did we do today?")
+    };
+    let found = alice.prompt_memories(&asked).await.unwrap();
+    assert_eq!(found.len(), 3);
+    assert!(
+        found
+            .iter()
+            .all(|found| found.row.kind == MemoryKind::Action)
+    );
+}
+
+#[tokio::test]
+async fn logs_stay_out_of_automatic_recall_but_the_memory_tool_finds_them() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let chat = Uuid::new_v4();
+    let log = alice
+        .store
+        .add_memory(
+            &alice.key,
+            learned(
+                "Thingy moved the Zephyr invoices to Archive.",
+                chat,
+                MemoryKind::Action,
+            ),
+        )
+        .await
+        .unwrap();
+    alice
+        .store
+        .add_memory(
+            &alice.key,
+            learned(
+                "Thingy trashed the Zephyr newsletters.",
+                chat,
+                MemoryKind::Action,
+            ),
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        alice
+            .prompt_memories(&recall("Zephyr invoices"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let tool = alice
+        .search_memories("Zephyr invoices", None, None, 10)
+        .await
+        .unwrap();
+    assert!(tool.iter().any(|hit| hit.id == log));
+
+    // Once the chat is over, the task's log becomes one summary that recall finds.
+    let counted = alice
+        .merge_logs(Merge::DryRun, std::time::Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        counted,
+        Merged {
+            clusters: 1,
+            logs: 2,
+            summaries: 0
+        }
+    );
+    let answer = Answer("2026-03-14: Thingy tidied the Zephyr invoices and newsletters.".into());
+    let llm = llm();
+    let generator = Generator {
+        provider: &answer,
+        llm: &llm,
+        user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Low,
+    };
+    // A chat still going is left alone.
+    let busy = alice
+        .merge_logs(
+            Merge::Apply(generator),
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .unwrap();
+    assert_eq!(busy, Merged::default());
+    let merged = alice
+        .merge_logs(Merge::Apply(generator), std::time::Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(merged.summaries, 1);
+
+    let rows = alice.memory_rows().await.unwrap();
+    let summary = rows
+        .iter()
+        .find(|row| row.kind == MemoryKind::Summary)
+        .unwrap();
+    assert!(
+        rows.iter()
+            .filter(|row| row.kind == MemoryKind::Action)
+            .all(|row| row.merged_into.as_deref() == Some(summary.id.as_str()))
+    );
+    let found = alice
+        .prompt_memories(&recall("Zephyr invoices"))
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].row.id, high);
-    assert!(alice.prompt_memories("  ", None).await.unwrap().is_empty());
+    assert_eq!(found[0].row.id, summary.id);
+    assert_eq!(
+        alice
+            .merge_logs(Merge::DryRun, std::time::Duration::ZERO)
+            .await
+            .unwrap(),
+        Merged::default()
+    );
+}
+
+#[tokio::test]
+async fn keyword_search_finds_an_exact_name_the_vector_misses() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let id = alice
+        .store
+        .add_memory(
+            &alice.key,
+            fact("Kestrel Analytics invoices are due monthly on the first business day."),
+        )
+        .await
+        .unwrap();
+    // Shares only a stop word with the message.
+    alice
+        .store
+        .add_memory(&alice.key, fact("Notes about the weekly plan."))
+        .await
+        .unwrap();
+    let message = "what about Kestrel";
+    let floor = score_of_cosine(recall_floor("words"));
+    let by_meaning = alice
+        .store
+        .similar_memories(&alice.key, message, floor, 10)
+        .await
+        .unwrap();
+    assert!(by_meaning.is_empty());
+
+    let found = alice.prompt_memories(&recall(message)).await.unwrap();
+    let ids: Vec<&str> = found.iter().map(|found| found.row.id.as_str()).collect();
+    assert_eq!(ids, [id.as_str()]);
+}
+
+#[tokio::test]
+async fn what_the_chat_still_shows_is_not_recalled_again() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let chat = Uuid::new_v4();
+    let id = alice
+        .store
+        .add_memory(
+            &alice.key,
+            learned("Marta keeps bees near Girona.", chat, MemoryKind::Fact),
+        )
+        .await
+        .unwrap();
+    let message = "Should Marta's bees get winter feed?";
+    let here = Recall {
+        chat,
+        ..recall(message)
+    };
+    assert!(alice.prompt_memories(&here).await.unwrap().is_empty());
+
+    // Learned before the last compaction, the chat no longer shows it.
+    let compacted = Recall {
+        compacted: Some(Utc::now() + chrono::Duration::minutes(1)),
+        ..here
+    };
+    let found = alice.prompt_memories(&compacted).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].row.id, id);
+
+    let elsewhere = alice.prompt_memories(&recall(message)).await.unwrap();
+    assert_eq!(elsewhere.len(), 1);
 }
 
 #[tokio::test]
