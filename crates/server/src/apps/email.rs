@@ -48,7 +48,18 @@ pub(crate) async fn read_email(user: &User, email: &EmailRef) -> Result<Email> {
         MailApp::Gmail => {
             let args = object(json!({"message_id": email.id, "format": "full"}));
             let found = read_record(user, "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", None, args).await?;
-            Ok(gmail_email(&found))
+            let read = gmail_email(&found);
+            log::info!(
+                "reader: gmail message read; html={} text_len={} payload_parts={} message_text_len={}",
+                matches!(read.body, EmailBody::Html { .. }),
+                match &read.body {
+                    EmailBody::Html { html } => html.len(),
+                    EmailBody::Text { text } => text.len(),
+                },
+                found["payload"]["parts"].as_array().map_or(0, Vec::len),
+                found["messageText"].as_str().map_or(0, str::len),
+            );
+            Ok(read)
         }
         MailApp::Outlook => {
             let args = object(json!({"message_id": email.id, "select": OUTLOOK_FIELDS}));
@@ -88,9 +99,11 @@ pub(crate) fn gmail_email(data: &Value) -> Email {
             .and_then(|header| header["value"].as_str())
             .map(|value| value.trim().to_owned())
     };
-    let body = gmail_part(payload, "text/html")
+    // A part can come back with an empty body, so an empty one counts as missing.
+    let filled = |part: Option<String>| part.filter(|text| !text.trim().is_empty());
+    let body = filled(gmail_part(payload, "text/html"))
         .map(|html| EmailBody::Html { html })
-        .or_else(|| gmail_part(payload, "text/plain").map(|text| EmailBody::Text { text }))
+        .or_else(|| filled(gmail_part(payload, "text/plain")).map(|text| EmailBody::Text { text }))
         .unwrap_or_else(|| EmailBody::Text {
             text: text_of(&data["messageText"]),
         });

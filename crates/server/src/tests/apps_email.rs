@@ -143,3 +143,20 @@ fn a_long_body_is_cut_on_a_character() {
     assert!(text.len() <= MAX_BODY_BYTES);
     assert!(text.chars().all(|c| c == 'é'));
 }
+
+#[test]
+fn an_empty_html_part_falls_back_to_the_text_part() {
+    let data = json!({
+        "messageText": "fallback",
+        "payload": {"mimeType": "multipart/alternative", "parts": [
+            {"mimeType": "text/plain", "body": {"data": "SGkgdGhlcmU"}},
+            {"mimeType": "text/html", "body": {"data": ""}},
+        ]},
+    });
+    assert_eq!(
+        gmail_email(&data).body,
+        EmailBody::Text {
+            text: "Hi there".to_owned()
+        }
+    );
+}
