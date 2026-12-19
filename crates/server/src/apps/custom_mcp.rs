@@ -1,29 +1,34 @@
 //! Remote MCP servers the user adds by URL.
 //! Calls are rate limited per host and per user, and the URL may be any http or https address.
 
+pub(crate) mod direct;
 pub(crate) mod icon;
+pub(crate) mod transport;
 mod url;
 
+pub(crate) use direct::{Direct, Target};
+pub(crate) use transport::{Auth, Transport};
 pub(crate) use url::{UrlError, check_url, host_of};
 
 use crate::{
     account::user::User,
+    app::desktop::Desktops,
     apps::{
         kept,
         mcp::lost_login,
         permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
     },
     lock,
-    protocol::{McpServer as McpServerInfo, McpTool, McpTools},
+    protocol::{McpProcess, McpServer as McpServerInfo, McpTool, McpTools},
     store::{CustomMcp, McpServerRow},
 };
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use flashmind::{
-    tools::mcp::{McpConfigProvider, McpRegistry, McpServerConfig, McpToolDef},
+    tools::mcp::{McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef},
     types::tool::{Tool, ToolContext, ToolResult},
 };
-use secrecy::ExposeSecret;
+use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -46,8 +51,6 @@ const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// Longest name and URL a user may give.
 pub(crate) const MAX_LABEL: usize = 60;
 pub(crate) const MAX_URL: usize = 2000;
-/// Longest bearer token a user may give.
-pub(crate) const MAX_TOKEN: usize = 8 * 1024;
 /// Most servers one user may add.
 pub(crate) const MAX_SERVERS: usize = 10;
 
@@ -350,12 +353,13 @@ pub(crate) fn tools_changed(
     ))
 }
 
-/// What the app lists for an added server.
+/// What the app lists for an added server; `process` is a stdio server's.
 pub(crate) fn info(
     name: &str,
     custom: &CustomMcp,
     connected: bool,
     tools: Vec<String>,
+    process: Option<McpProcess>,
 ) -> McpServerInfo {
     McpServerInfo {
         id: name.to_owned(),
@@ -365,30 +369,51 @@ pub(crate) fn info(
         sign_in: custom.sign_in,
         tools,
         icon_url: custom.icon_url.clone(),
+        transport: Some(custom.transport.info()),
+        process: matches!(custom.transport, Transport::Stdio(_))
+            .then(|| process.unwrap_or(McpProcess::Stopped)),
     }
+}
+
+/// Whether the server is reached over HTTP, so its URL and host mean something.
+pub(crate) fn is_http(custom: &CustomMcp) -> bool {
+    matches!(custom.transport, Transport::Http { .. })
+}
+
+/// The tools an added server listed at its last connect.
+pub(crate) fn cached_tools(row: &McpServerRow) -> Vec<McpToolDef> {
+    serde_json::from_value::<McpServerConfig>(row.config.clone())
+        .map(|stored| stored.cached_tools)
+        .unwrap_or_default()
 }
 
 /// The registry config for an added server: URL and token from the row, tools from its last
 /// connect. `CustomProvider::save_config` keeps only the tools, so the token is never saved here.
 pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConfig {
-    let cached_tools = serde_json::from_value::<McpServerConfig>(row.config.clone())
-        .map(|stored| stored.cached_tools)
-        .unwrap_or_default();
+    use secrecy::ExposeSecret;
+
     McpServerConfig {
         name: row.name.clone(),
         url: Some(custom.url.clone()),
         bearer_token: custom
-            .token
-            .as_ref()
+            .transport
+            .bearer()
             .map(|token| token.expose_secret().to_owned()),
-        cached_tools,
+        cached_tools: cached_tools(row),
         ..Default::default()
     }
 }
 
-/// Whether the server at `url` turns `token` down. A failed connect does not say why, so this
-/// asks once more with a plain `initialize` and reads the status.
-pub(crate) async fn token_refused(url: &str, token: &str) -> bool {
+/// Whether the server at `url` turns the credentials in `headers` down. A failed connect does
+/// not say why, so this asks once more with a plain `initialize` and reads the status.
+pub(crate) async fn refused(url: &str, auth: &Auth) -> bool {
+    match auth.headers() {
+        Ok(headers) if !headers.is_empty() => headers_refused(url, headers).await,
+        _ => false,
+    }
+}
+
+async fn headers_refused(url: &str, headers: HeaderMap) -> bool {
     let Ok(client) = reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() else {
         return false;
     };
@@ -404,7 +429,7 @@ pub(crate) async fn token_refused(url: &str, token: &str) -> bool {
     });
     let answer = client
         .post(url)
-        .bearer_auth(token)
+        .headers(headers)
         .header(
             reqwest::header::ACCEPT,
             "application/json, text/event-stream",
@@ -422,9 +447,9 @@ pub(crate) async fn token_refused(url: &str, token: &str) -> bool {
 
 /// Whether the server needs no sign-in or the user signed in.
 pub(crate) fn ready(row: &McpServerRow) -> bool {
-    row.custom
-        .as_ref()
-        .is_some_and(|custom| !custom.sign_in || row.credentials.is_some())
+    row.custom.as_ref().is_some_and(|custom| {
+        !custom.transport.via_registry() || !custom.sign_in || row.credentials.is_some()
+    })
 }
 
 /// Stores added servers' tools and tokens; lists none, so the registry connects each lazily.
@@ -514,13 +539,15 @@ impl Reaps {
     }
 }
 
-/// Closes `user`'s idle registry connections after `IDLE`, one waiting task per user.
-fn reap_later(registry: &McpRegistry, user: &str) {
+/// Closes `user`'s idle connections after `IDLE`, one waiting task per user. A stdio server's
+/// process stops with its connection and starts again on the next call.
+fn reap_later(registry: &McpRegistry, direct: &Arc<Direct>, user: &str) {
     if !REAPS.called(user, TokioInstant::now()) {
         return;
     }
 
     let registry = registry.clone();
+    let direct = direct.clone();
     let user = user.to_owned();
     tokio::spawn(async move {
         while let Some(at) = REAPS.due(&user, TokioInstant::now()) {
@@ -528,7 +555,17 @@ fn reap_later(registry: &McpRegistry, user: &str) {
         }
 
         registry.reap_idle(IDLE).await;
+        direct.reap_idle(IDLE).await;
     });
+}
+
+/// How the agent's tools reach an added server, beyond the registry.
+#[derive(Clone)]
+pub(crate) struct Ways {
+    pub(crate) registry: McpRegistry,
+    pub(crate) direct: Arc<Direct>,
+    /// The users' Macs, for servers that run on one.
+    pub(crate) desktops: Arc<Desktops>,
 }
 
 /// The agent's name for `tool` of server `name`, such as `MCP_MY-NOTES_SEARCH_PAGES`.
@@ -649,7 +686,7 @@ fn hint_of(def: &McpToolDef) -> Option<ServerHint> {
 /// The agent tools the user turned on, from the ready servers' cached schemas, and what the
 /// servers say of them.
 pub(crate) fn custom_tools(
-    registry: &McpRegistry,
+    reach: &Ways,
     owner: &Weak<User>,
     user: &str,
     rows: &[McpServerRow],
@@ -662,6 +699,7 @@ pub(crate) fn custom_tools(
             continue;
         };
         let config = config_of(row, custom);
+        let target = Target::of(&custom.transport, &custom.url);
         let host = host_of(&custom.url);
         let defs = &config.cached_tools;
         let on = enabled(&row.name, defs, &custom.tools_off);
@@ -674,7 +712,8 @@ pub(crate) fn custom_tools(
             }
 
             tools.push(Arc::new(CustomTool {
-                registry: registry.clone(),
+                reach: reach.clone(),
+                target: target.clone(),
                 owner: owner.clone(),
                 config: config.clone(),
                 label: custom.label.clone(),
@@ -698,7 +737,9 @@ pub(crate) fn custom_tools(
 
 /// A tool of a server the user added.
 struct CustomTool {
-    registry: McpRegistry,
+    reach: Ways,
+    /// Where to reach the server directly; `None` when the registry does.
+    target: Option<Target>,
     /// The user, to forget a login the server rejected.
     owner: Weak<User>,
     /// The server's config, registered on the first call.
@@ -721,8 +762,23 @@ impl CustomTool {
     /// tell the model when the list changed.
     async fn reread_tools(&self) -> Option<String> {
         let server = self.config.name.as_str();
-        let reread = self.registry.reconnect(server).await;
-        self.registry.drain_pending_ops();
+        let reread = match &self.target {
+            Some(target) => {
+                let mac = self.reach.desktops.of_user(&self.user);
+                let reread = self.reach.direct.connect(server, target, mac).await;
+
+                if let (Ok(defs), Some(owner)) = (&reread, self.owner.upgrade()) {
+                    owner.save_custom_tools(server, defs).await;
+                }
+
+                reread
+            }
+            None => {
+                let reread = self.reach.registry.reconnect(server).await;
+                self.reach.registry.drain_pending_ops();
+                reread
+            }
+        };
 
         let after = match reread {
             Ok(after) => after,
@@ -746,6 +802,74 @@ impl CustomTool {
             &self.off,
         )
     }
+
+    /// Calls a stdio server, which has no host to limit.
+    async fn execute_stdio(
+        &self,
+        ctx: &ToolContext<'_>,
+        target: &Target,
+        args: Value,
+    ) -> anyhow::Result<ToolResult> {
+        let server = self.config.name.as_str();
+        let desktops = &self.reach.desktops;
+        let user = self.user.as_str();
+        let result = self
+            .reach
+            .direct
+            .call(server, target, || desktops.of_user(user), &self.tool, args)
+            .await;
+        reap_later(&self.reach.registry, &self.reach.direct, &self.user);
+
+        match result {
+            Ok(result) => self.answered(ctx, result).await,
+            Err(error) => {
+                log::warn!("mcp: {server}/{} failed: {error:#}", self.tool);
+
+                if unknown_tool(&format!("{error:#}"))
+                    && let Some(changed) = self.reread_tools().await
+                {
+                    return Ok(ToolResult::failure(ctx.tool_call_id, changed));
+                }
+
+                Ok(ToolResult::failure(
+                    ctx.tool_call_id,
+                    format!("{} could not run the tool: {error:#}", self.label),
+                ))
+            }
+        }
+    }
+
+    /// The model's result of a call the server answered, reading its tools again when it said
+    /// it has no such tool.
+    async fn answered(
+        &self,
+        ctx: &ToolContext<'_>,
+        result: McpToolCallResult,
+    ) -> anyhow::Result<ToolResult> {
+        if result.is_error
+            && said(&result).iter().any(|text| unknown_tool(text))
+            && let Some(changed) = self.reread_tools().await
+        {
+            return Ok(ToolResult::failure(ctx.tool_call_id, changed));
+        }
+
+        // A file comes at full size; `kept` keeps it and fits it to the model.
+        Ok(kept::tool_result(result, ctx.tool_call_id))
+    }
+}
+
+/// The text of an error result.
+fn said(result: &McpToolCallResult) -> Vec<String> {
+    if !result.is_error {
+        return Vec::new();
+    }
+
+    result
+        .content
+        .iter()
+        .filter_map(|content| content.as_text())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[async_trait]
@@ -764,6 +888,15 @@ impl Tool for CustomTool {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
         let server = self.config.name.as_str();
+        let args = match ctx.args {
+            Value::Object(_) => ctx.args.clone(),
+            _ => json!({}),
+        };
+
+        if let Some(target) = self.target.as_ref().filter(|target| target.is_stdio()) {
+            return self.execute_stdio(&ctx, target, args).await;
+        }
+
         let url = self.config.url.as_deref().unwrap_or_default();
 
         if let Err(error) = recheck(url).await {
@@ -784,50 +917,43 @@ impl Tool for CustomTool {
                 ));
             }
         };
-        register(&self.registry, &self.config).await?;
-        let args = match ctx.args {
-            Value::Object(_) => ctx.args.clone(),
-            _ => json!({}),
+        let result = match &self.target {
+            Some(target) => {
+                let desktops = &self.reach.desktops;
+                let user = self.user.as_str();
+                self.reach
+                    .direct
+                    .call(server, target, || desktops.of_user(user), &self.tool, args)
+                    .await
+            }
+            None => {
+                register(&self.reach.registry, &self.config).await?;
+                self.reach
+                    .registry
+                    .call_tool(server, &self.tool, args)
+                    .await
+            }
         };
-        let result = self.registry.call_tool(server, &self.tool, args).await;
-        reap_later(&self.registry, &self.user);
+        reap_later(&self.reach.registry, &self.reach.direct, &self.user);
 
         match result {
             Ok(result) => {
-                let said: Vec<String> = if result.is_error {
-                    result
-                        .content
-                        .iter()
-                        .filter_map(|content| content.as_text())
-                        .map(str::to_owned)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let limited = said
+                let limited = said(&result)
                     .iter()
                     .any(|text| limited_text(&text.to_ascii_lowercase()));
-
-                if said.iter().any(|text| unknown_tool(text))
-                    && let Some(changed) = self.reread_tools().await
-                {
-                    permit.finish(Outcome::Ok);
-                    return Ok(ToolResult::failure(ctx.tool_call_id, changed));
-                }
-
                 permit.finish(if limited {
                     Outcome::Limited
                 } else {
                     Outcome::Ok
                 });
-                // A file comes at full size; `kept` keeps it and fits it to the model.
-                Ok(kept::tool_result(result, ctx.tool_call_id))
+                self.answered(&ctx, result).await
             }
             Err(error) => {
                 log::warn!("mcp: {server}/{} failed: {error:#}", self.tool);
                 permit.finish(outcome_of(&error));
 
-                if lost_login(&error)
+                if self.target.is_none()
+                    && lost_login(&error)
                     && let Some(owner) = self.owner.upgrade()
                 {
                     owner.drop_lost_mcp_login(server).await;
@@ -846,14 +972,23 @@ impl Tool for CustomTool {
                     return Ok(ToolResult::failure(ctx.tool_call_id, changed));
                 }
 
-                if let Some(token) = &self.config.bearer_token
-                    && token_refused(url, token).await
+                let auth = match &self.target {
+                    Some(Target::Http { auth, .. }) => Some(auth.clone()),
+                    _ => self
+                        .config
+                        .bearer_token
+                        .as_ref()
+                        .map(|token| Auth::Bearer(token.clone().into())),
+                };
+
+                if let Some(auth) = auth
+                    && refused(url, &auth).await
                 {
                     return Ok(ToolResult::failure(
                         ctx.tool_call_id,
                         format!(
-                            "{} refused its token. Tell the user to remove the server under Apps \
-                             in Thingy's menu and add it again with a new token.",
+                            "{} refused its credentials. Tell the user to change its sign-in \
+                             under Apps in Thingy's menu.",
                             self.label
                         ),
                     ));

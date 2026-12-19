@@ -22,11 +22,11 @@ use super::{
         list_sessions, pin_session, rename_session, search_chats, search_sessions,
     },
     settings::{
-        add_app_account, add_mcp_server, connect_app, connect_mcp_server, disconnect_app,
+        add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server, disconnect_app,
         finish_app_auth, finish_mcp_auth, get_agents, get_app_permissions, get_app_tools,
         get_models, get_owner_models, get_speaking_languages, list_app_accounts, list_apps,
         list_mcp_servers, list_mcp_tools, list_owner_model_choices, read_email, remove_app_account,
-        remove_mcp_server, set_agents, set_app_permissions, set_auto_model, set_mcp_tool,
+        remove_mcp_server, set_agents, set_app_permissions, set_auto_model, set_mcp_auth, set_mcp_tool,
         set_model, set_owner_model, set_speaking_languages, set_thinking, start_app_auth,
         test_owner_model,
     },
@@ -122,6 +122,8 @@ pub fn router() -> Router {
         .call(get_route_card)
         .call(list_mcp_servers)
         .call(add_mcp_server)
+        .call(add_mcp_server_with)
+        .call(set_mcp_auth)
         .call(connect_mcp_server)
         .call(finish_mcp_auth)
         .call(remove_mcp_server)

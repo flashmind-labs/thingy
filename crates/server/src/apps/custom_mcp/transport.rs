@@ -1,0 +1,536 @@
+//! How Thingy reaches a server the user added: Streamable HTTP with one of
+//! several sign-in methods, or a stdio process on the user's Mac or on the
+//! server. Secrets stay in `SecretString`s; the app only ever sees the method
+//! and the names (`Transport::info`).
+
+use crate::protocol::{
+    McpAuth, McpAuthInfo, McpPlace, McpSecretPair, McpTransport, McpTransportInfo, SecretText,
+};
+use base64::Engine;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fmt;
+
+/// Longest secret a user may give: a token, a header value, a password or
+/// an environment value.
+pub(crate) const MAX_SECRET: usize = 8 * 1024;
+/// Longest command line of a stdio server.
+pub(crate) const MAX_COMMAND: usize = 4000;
+
+/// How Thingy reaches an added server.
+#[derive(Clone, Debug)]
+pub enum Transport {
+    /// Streamable HTTP at the row's `url`.
+    Http { auth: Auth },
+    Stdio(Stdio),
+}
+
+/// How Thingy signs in to an HTTP server.
+#[derive(Clone)]
+pub enum Auth {
+    /// No credentials. A server that asks for a sign-in still gets the OAuth
+    /// one, as servers added before the choice did.
+    None,
+    OAuth,
+    Bearer(SecretString),
+    /// Headers sent with every request.
+    Headers(Vec<Header>),
+    Basic {
+        user: String,
+        password: SecretString,
+    },
+}
+
+#[derive(Clone)]
+pub struct Header {
+    pub name: HeaderName,
+    pub value: SecretString,
+}
+
+/// A process spoken to over its standard input and output.
+#[derive(Clone, Debug)]
+pub struct Stdio {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<EnvVar>,
+    pub place: McpPlace,
+}
+
+#[derive(Clone)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: SecretString,
+}
+
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Auth::None => "None",
+            Auth::OAuth => "OAuth",
+            Auth::Bearer(_) => "Bearer",
+            Auth::Headers(_) => "Headers",
+            Auth::Basic { .. } => "Basic",
+        })
+    }
+}
+
+impl fmt::Debug for EnvVar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// Why a transport the user gave is refused, worded for them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransportError {
+    #[error("Give the token.")]
+    NoToken,
+    #[error("A token, header value, password or environment value is too long.")]
+    TooLong,
+    #[error("Give at least one header with a name and a value.")]
+    NoHeaders,
+    #[error("{0:?} is not a header name.")]
+    HeaderName(String),
+    #[error("The value of the header {0} has characters a header cannot carry.")]
+    HeaderValue(String),
+    #[error("Give the user name for basic sign-in.")]
+    NoUser,
+    #[error("A basic sign-in user name cannot hold a colon.")]
+    UserColon,
+    #[error("Give the command that starts the server.")]
+    NoCommand,
+    #[error("The command line is too long.")]
+    CommandTooLong,
+    #[error("{0:?} is not an environment variable name.")]
+    EnvName(String),
+    #[error("Choose where the server runs: on the Mac or on the server.")]
+    NoPlace,
+}
+
+impl Transport {
+    /// The transport the app asked for, checked. `Http`'s URL is checked
+    /// apart, by `check_url`.
+    pub(crate) fn from_request(transport: McpTransport) -> Result<(Self, String), TransportError> {
+        match transport {
+            McpTransport::Http { url, auth } => Ok((
+                Transport::Http {
+                    auth: Auth::try_from(auth)?,
+                },
+                url,
+            )),
+            McpTransport::Stdio {
+                command,
+                args,
+                env,
+                place,
+            } => {
+                let stdio = Stdio::new(command, args, env, place)?;
+                let line = stdio.command_line();
+                Ok((Transport::Stdio(stdio), line))
+            }
+        }
+    }
+
+    /// The transport saved in the row's `transport` column, or for a row
+    /// from before it, HTTP with its `token` or else OAuth when it signed in.
+    pub(crate) fn stored(stored: Option<Value>, token: Option<SecretString>, sign_in: bool) -> Self {
+        let parsed = stored.and_then(|value| match serde_json::from_value::<Stored>(value) {
+            Ok(stored) => Some(stored.into()),
+            Err(error) => {
+                log::warn!("mcp: unreadable stored transport, reading it as HTTP: {error}");
+                None
+            }
+        });
+
+        parsed.unwrap_or_else(|| Transport::Http {
+            auth: match (token, sign_in) {
+                (Some(token), _) => Auth::Bearer(token),
+                (None, true) => Auth::OAuth,
+                (None, false) => Auth::None,
+            },
+        })
+    }
+
+    /// The transport as the `transport` column keeps it, secrets included.
+    pub(crate) fn to_stored(&self) -> Value {
+        serde_json::to_value(Stored::from(self)).unwrap_or(Value::Null)
+    }
+
+    /// The bearer token, also kept in the `token` column for servers
+    /// released before `transport`.
+    pub(crate) fn bearer(&self) -> Option<&SecretString> {
+        match self {
+            Transport::Http {
+                auth: Auth::Bearer(token),
+            } => Some(token),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn auth(&self) -> Option<&Auth> {
+        match self {
+            Transport::Http { auth } => Some(auth),
+            Transport::Stdio(_) => None,
+        }
+    }
+
+    /// Whether the flashmind registry connects it: plain HTTP, OAuth or a
+    /// bearer token. Every other transport connects directly.
+    pub(crate) fn via_registry(&self) -> bool {
+        matches!(
+            self,
+            Transport::Http {
+                auth: Auth::None | Auth::OAuth | Auth::Bearer(_)
+            }
+        )
+    }
+
+    pub(crate) fn info(&self) -> McpTransportInfo {
+        match self {
+            Transport::Http { auth } => McpTransportInfo::Http { auth: auth.info() },
+            Transport::Stdio(stdio) => McpTransportInfo::Stdio {
+                command: stdio.command.clone(),
+                args: stdio.args.clone(),
+                env: stdio.env.iter().map(|var| var.name.clone()).collect(),
+                place: stdio.place,
+            },
+        }
+    }
+}
+
+impl Auth {
+    fn info(&self) -> McpAuthInfo {
+        match self {
+            Auth::None => McpAuthInfo::None,
+            Auth::OAuth => McpAuthInfo::OAuth,
+            Auth::Bearer(_) => McpAuthInfo::Bearer,
+            Auth::Headers(headers) => McpAuthInfo::Headers {
+                names: headers.iter().map(|h| h.name.to_string()).collect(),
+            },
+            Auth::Basic { user, .. } => McpAuthInfo::Basic { user: user.clone() },
+        }
+    }
+
+    /// The headers every request carries for this method; empty for none
+    /// and OAuth, whose tokens the registry adds.
+    pub(crate) fn headers(&self) -> Result<HeaderMap, TransportError> {
+        let mut map = HeaderMap::new();
+
+        match self {
+            Auth::None | Auth::OAuth => {}
+            Auth::Bearer(token) => {
+                map.insert(
+                    AUTHORIZATION,
+                    secret_value(&format!("Bearer {}", token.expose_secret()), "Authorization")?,
+                );
+            }
+            Auth::Headers(headers) => {
+                for header in headers {
+                    let name = header.name.as_str();
+                    map.append(
+                        header.name.clone(),
+                        secret_value(header.value.expose_secret(), name)?,
+                    );
+                }
+            }
+            Auth::Basic { user, password } => {
+                let pair = format!("{user}:{}", password.expose_secret());
+                let encoded = base64::engine::general_purpose::STANDARD.encode(pair);
+                map.insert(
+                    AUTHORIZATION,
+                    secret_value(&format!("Basic {encoded}"), "Authorization")?,
+                );
+            }
+        }
+
+        Ok(map)
+    }
+}
+
+/// A header value marked sensitive, so it never shows in a debug print.
+fn secret_value(value: &str, name: &str) -> Result<HeaderValue, TransportError> {
+    let mut value =
+        HeaderValue::from_str(value).map_err(|_| TransportError::HeaderValue(name.to_owned()))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+impl TryFrom<McpAuth> for Auth {
+    type Error = TransportError;
+
+    fn try_from(auth: McpAuth) -> Result<Self, Self::Error> {
+        Ok(match auth {
+            McpAuth::None => Auth::None,
+            McpAuth::OAuth => Auth::OAuth,
+            McpAuth::Bearer { token } => {
+                let token = secret(&token)?.ok_or(TransportError::NoToken)?;
+                Auth::Bearer(token)
+            }
+            McpAuth::Headers { headers } => {
+                let headers = headers
+                    .into_iter()
+                    .filter(|pair| !pair.name.trim().is_empty())
+                    .map(Header::try_from)
+                    .collect::<Result<Vec<_>, _>>()?;
+
+                if headers.is_empty() {
+                    return Err(TransportError::NoHeaders);
+                }
+
+                Auth::Headers(headers)
+            }
+            McpAuth::Basic { user, password } => {
+                let user = user.trim().to_owned();
+
+                if user.is_empty() {
+                    return Err(TransportError::NoUser);
+                }
+
+                if user.contains(':') {
+                    return Err(TransportError::UserColon);
+                }
+
+                let password = secret(&password)?.unwrap_or_else(|| SecretString::from(""));
+                Auth::Basic { user, password }
+            }
+        })
+    }
+}
+
+impl TryFrom<McpSecretPair> for Header {
+    type Error = TransportError;
+
+    fn try_from(pair: McpSecretPair) -> Result<Self, Self::Error> {
+        let given = pair.name.trim();
+        let name = HeaderName::from_bytes(given.as_bytes())
+            .map_err(|_| TransportError::HeaderName(given.to_owned()))?;
+        let value = secret(&pair.value)?.ok_or(TransportError::NoHeaders)?;
+        secret_value(value.expose_secret(), given)?;
+        Ok(Header { name, value })
+    }
+}
+
+impl TryFrom<McpSecretPair> for EnvVar {
+    type Error = TransportError;
+
+    fn try_from(pair: McpSecretPair) -> Result<Self, Self::Error> {
+        let name = pair.name.trim();
+        let valid = name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+
+        if !valid {
+            return Err(TransportError::EnvName(name.to_owned()));
+        }
+
+        if pair.value.expose().len() > MAX_SECRET {
+            return Err(TransportError::TooLong);
+        }
+
+        Ok(EnvVar {
+            name: name.to_owned(),
+            value: SecretString::from(pair.value.expose()),
+        })
+    }
+}
+
+/// A trimmed secret, `None` when empty.
+fn secret(text: &SecretText) -> Result<Option<SecretString>, TransportError> {
+    let text = text.expose().trim();
+
+    if text.len() > MAX_SECRET {
+        return Err(TransportError::TooLong);
+    }
+
+    Ok((!text.is_empty()).then(|| SecretString::from(text)))
+}
+
+impl Stdio {
+    fn new(
+        command: String,
+        args: Vec<String>,
+        env: Vec<McpSecretPair>,
+        place: McpPlace,
+    ) -> Result<Self, TransportError> {
+        let command = command.trim().to_owned();
+
+        if command.is_empty() {
+            return Err(TransportError::NoCommand);
+        }
+
+        if place == McpPlace::Unknown {
+            return Err(TransportError::NoPlace);
+        }
+
+        let env = env
+            .into_iter()
+            .filter(|pair| !pair.name.trim().is_empty())
+            .map(EnvVar::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let stdio = Stdio {
+            command,
+            args,
+            env,
+            place,
+        };
+
+        if stdio.command_line().len() > MAX_COMMAND {
+            return Err(TransportError::CommandTooLong);
+        }
+
+        Ok(stdio)
+    }
+
+    /// The command and its arguments as one line, quoting what needs it.
+    pub(crate) fn command_line(&self) -> String {
+        std::iter::once(&self.command)
+            .chain(&self.args)
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// `word` as a shell reads it back: bare when plain, else in single quotes.
+fn quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,~".contains(c));
+
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// The `transport` column's JSON. Secrets are plain here, as `token` is.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Stored {
+    Http {
+        auth: StoredAuth,
+    },
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        place: McpPlace,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum StoredAuth {
+    None,
+    #[serde(rename = "oauth")]
+    OAuth,
+    Bearer {
+        token: String,
+    },
+    Headers {
+        headers: Vec<(String, String)>,
+    },
+    Basic {
+        user: String,
+        password: String,
+    },
+}
+
+impl From<&Transport> for Stored {
+    fn from(transport: &Transport) -> Self {
+        let pairs = |pairs: Vec<(String, &SecretString)>| {
+            pairs
+                .into_iter()
+                .map(|(name, value)| (name, value.expose_secret().to_owned()))
+                .collect()
+        };
+
+        match transport {
+            Transport::Http { auth } => Stored::Http {
+                auth: match auth {
+                    Auth::None => StoredAuth::None,
+                    Auth::OAuth => StoredAuth::OAuth,
+                    Auth::Bearer(token) => StoredAuth::Bearer {
+                        token: token.expose_secret().to_owned(),
+                    },
+                    Auth::Headers(headers) => StoredAuth::Headers {
+                        headers: pairs(
+                            headers
+                                .iter()
+                                .map(|h| (h.name.to_string(), &h.value))
+                                .collect(),
+                        ),
+                    },
+                    Auth::Basic { user, password } => StoredAuth::Basic {
+                        user: user.clone(),
+                        password: password.expose_secret().to_owned(),
+                    },
+                },
+            },
+            Transport::Stdio(stdio) => Stored::Stdio {
+                command: stdio.command.clone(),
+                args: stdio.args.clone(),
+                env: pairs(
+                    stdio
+                        .env
+                        .iter()
+                        .map(|var| (var.name.clone(), &var.value))
+                        .collect(),
+                ),
+                place: stdio.place,
+            },
+        }
+    }
+}
+
+impl From<Stored> for Transport {
+    fn from(stored: Stored) -> Self {
+        match stored {
+            Stored::Http { auth } => Transport::Http {
+                auth: match auth {
+                    StoredAuth::None => Auth::None,
+                    StoredAuth::OAuth => Auth::OAuth,
+                    StoredAuth::Bearer { token } => Auth::Bearer(token.into()),
+                    StoredAuth::Headers { headers } => Auth::Headers(
+                        headers
+                            .into_iter()
+                            .filter_map(|(name, value)| {
+                                Some(Header {
+                                    name: HeaderName::from_bytes(name.as_bytes()).ok()?,
+                                    value: value.into(),
+                                })
+                            })
+                            .collect(),
+                    ),
+                    StoredAuth::Basic { user, password } => Auth::Basic {
+                        user,
+                        password: password.into(),
+                    },
+                },
+            },
+            Stored::Stdio {
+                command,
+                args,
+                env,
+                place,
+            } => Transport::Stdio(Stdio {
+                command,
+                args,
+                env: env
+                    .into_iter()
+                    .map(|(name, value)| EnvVar {
+                        name,
+                        value: value.into(),
+                    })
+                    .collect(),
+                place,
+            }),
+        }
+    }
+}

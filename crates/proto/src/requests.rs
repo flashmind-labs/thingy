@@ -1416,6 +1416,16 @@ requests! {
     /// `NotFound` when the caller has no such session. Servers from before
     /// it do not answer it, and the app shows steps without their arguments.
     442 GetToolArguments { session_id: Uuid } => Call<Vec<ToolArguments>>
+    /// Adds an MCP server reached over `transport`: Streamable HTTP with
+    /// any of `McpAuth`'s methods, or a stdio process on the user's Mac or
+    /// on the server. Answers as `AddMcpServer` does, with `redirect_uri`
+    /// for an OAuth sign-in. Servers from before it do not answer it, and
+    /// the app offers only `AddMcpServer`'s choices.
+    443 AddMcpServerWith { name: String, transport: McpTransport, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
+    /// Changes how Thingy signs in to the added HTTP server `id`, then
+    /// connects it again as `ConnectMcpServer` does. `BadRequest` for a
+    /// stdio server. Servers from before it do not answer it.
+    444 SetMcpAuth { id: String, auth: McpAuth, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
 }
 
 #[cfg(test)]

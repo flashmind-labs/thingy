@@ -8,7 +8,8 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            CustomProvider, config_of, custom_tools, enabled_names, info, is_custom, ready,
+            CustomProvider, Direct, Ways, config_of, custom_tools, enabled_names, info, is_custom,
+            ready,
         },
         mcp::{
             FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail, lost_login, preset,
@@ -178,7 +179,12 @@ impl User {
         if rows.iter().any(ready) {
             let registry = self.custom_registry().await;
             registry.drain_pending_ops();
-            let (custom, hints) = custom_tools(registry, &self.me, self.id(), &rows);
+            let reach = Ways {
+                registry: registry.clone(),
+                direct: self.direct_mcp.clone(),
+                desktops: self.desktops.clone(),
+            };
+            let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &rows);
             tools.extend(custom);
             said = hints;
         }
@@ -315,11 +321,17 @@ fn state_of(auth_url: &str) -> Option<String> {
 }
 
 /// What the app lists for an added server's row.
-fn server_info(row: &McpServerRow) -> Option<McpServer> {
+fn server_info(row: &McpServerRow, direct: &Direct) -> Option<McpServer> {
     let custom = row.custom.as_ref()?;
     let defs = config_of(row, custom).cached_tools;
     let tools = enabled_names(&row.name, &defs, &custom.tools_off);
-    Some(info(&row.name, custom, ready(row), tools))
+    Some(info(
+        &row.name,
+        custom,
+        ready(row),
+        tools,
+        Some(direct.process(&row.name)),
+    ))
 }
 
 /// Why a custom server that offers no usable sign-in was not added.

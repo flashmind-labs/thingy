@@ -250,6 +250,32 @@ pub(super) async fn add_mcp_server(
         .await
 }
 
+pub(super) async fn add_mcp_server_with(
+    cx: Cx,
+    AddMcpServerWith {
+        name,
+        transport,
+        redirect_uri,
+    }: AddMcpServerWith,
+) -> Reply<McpConnect> {
+    cx.user
+        .add_custom_mcp_with(&name, transport, redirect_uri.as_deref())
+        .await
+}
+
+pub(super) async fn set_mcp_auth(
+    cx: Cx,
+    SetMcpAuth {
+        id,
+        auth,
+        redirect_uri,
+    }: SetMcpAuth,
+) -> Reply<McpConnect> {
+    cx.user
+        .set_custom_mcp_auth(&id, auth, redirect_uri.as_deref())
+        .await
+}
+
 pub(super) async fn connect_mcp_server(
     cx: Cx,
     ConnectMcpServer { id, redirect_uri }: ConnectMcpServer,

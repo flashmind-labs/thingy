@@ -247,6 +247,32 @@ pub enum Request {
         settle_ms: u32,
         max_elements: u32,
     },
+    /// Starts the stdio MCP server `command` with `args` and `env` on the
+    /// Mac, with the `PATH` of the user's login shell, and stops it when the
+    /// stream ends. It must be the stream's first frame and needs no
+    /// `Begin`. Answered `Done` once the process runs, else `Failed`; after
+    /// `Done` the stream carries the server's newline-delimited JSON-RPC
+    /// both ways, unframed, until either side ends it. Apps released before
+    /// it drop the stream.
+    McpStdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: StdioEnv,
+    },
+}
+
+/// The environment a stdio MCP server gets. Its values may be secrets, so
+/// `Debug` shows only the names.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StdioEnv(pub std::collections::BTreeMap<String, String>);
+
+impl fmt::Debug for StdioEnv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
 }
 
 /// Where the assistant works on the Mac.

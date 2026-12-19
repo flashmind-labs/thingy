@@ -81,6 +81,10 @@ pub struct User {
     pub(crate) mcp: Arc<McpSlot>,
     /// The servers the user added by URL, which connect only when called.
     pub(crate) custom_mcp: OnceCell<McpRegistry>,
+    /// Added servers reached without the registry: other sign-ins and stdio.
+    pub(crate) direct_mcp: Arc<crate::apps::custom_mcp::Direct>,
+    /// The users' linked Macs, where stdio servers the user runs there start.
+    pub(crate) desktops: Arc<crate::app::desktop::Desktops>,
     /// Sign-ins to added servers under way, by their OAuth `state`.
     pub(crate) mcp_flows: Mutex<HashMap<String, mcp::Flow>>,
     pub(crate) notifications: broadcast::Sender<UserNotice>,
@@ -100,6 +104,7 @@ pub(crate) struct Shared {
     pub notifications: broadcast::Sender<UserNotice>,
     pub composio: Option<Arc<Composio>>,
     pub decision: Option<Arc<DecisionTool>>,
+    pub desktops: Arc<crate::app::desktop::Desktops>,
 }
 
 impl User {
@@ -115,6 +120,8 @@ impl User {
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),
+            direct_mcp: Arc::default(),
+            desktops: shared.desktops.clone(),
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
             starters: AsyncMutex::new(None),
@@ -135,6 +142,7 @@ impl User {
                 notifications,
                 composio: None,
                 decision: None,
+                desktops: Arc::default(),
             },
         )
     }

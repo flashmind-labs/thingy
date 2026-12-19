@@ -1,6 +1,6 @@
 //! Connected apps, their MCP servers and how freely Thingy acts in them.
 
-use crate::ApprovalField;
+use crate::{ApprovalField, SecretText};
 use std::time::SystemTime;
 
 ffi_structs! {
@@ -25,6 +25,13 @@ ffi_structs! {
         /// The icon of the server's site, when it has one.
         #[serde(default)]
         pub icon_url: Option<String>,
+        /// How Thingy reaches it, without any secret. `None` from servers
+        /// released before it. A stdio server's `url` is its command line.
+        #[serde(default)]
+        pub transport: Option<McpTransportInfo>,
+        /// The state of a stdio server's process; `None` for HTTP servers.
+        #[serde(default)]
+        pub process: Option<McpProcess>,
     }
 
     /// The tools of an added server, in the order it lists them.
@@ -53,6 +60,125 @@ ffi_structs! {
         pub server: McpServer,
         pub auth_url: Option<String>,
     }
+}
+
+/// How Thingy signs in to an HTTP server the user adds. The app sends the
+/// secrets only when adding or changing it; the server never sends them back.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpAuth {
+    /// No sign-in.
+    None,
+    /// The server's own OAuth sign-in, in the browser.
+    #[serde(rename = "oauth")]
+    OAuth,
+    /// `Authorization: Bearer <token>`.
+    Bearer { token: SecretText },
+    /// Headers sent with every request, such as `X-API-Key`.
+    Headers { headers: Vec<McpSecretPair> },
+    /// HTTP basic auth.
+    Basic { user: String, password: SecretText },
+}
+
+/// A name and a secret value: a header, or an environment variable.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpSecretPair {
+    pub name: String,
+    pub value: SecretText,
+}
+
+/// Where a stdio server runs.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, strum::Display,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum McpPlace {
+    /// On the user's Mac, which starts it and passes its messages on. It
+    /// works only while the Mac is linked.
+    #[default]
+    #[strum(to_string = "the user's Mac")]
+    Mac,
+    /// In the server's own workspace.
+    #[strum(to_string = "the Thingy server")]
+    Server,
+    /// A place a later app knows.
+    #[serde(other)]
+    #[strum(to_string = "an unknown place")]
+    Unknown,
+}
+
+/// How Thingy reaches a server the user adds.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpTransport {
+    /// Streamable HTTP at `url`.
+    Http { url: String, auth: McpAuth },
+    /// A process started with `command` and `args`, spoken to over its
+    /// standard input and output.
+    Stdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: Vec<McpSecretPair>,
+        #[serde(default)]
+        place: McpPlace,
+    },
+}
+
+/// `McpAuth` as the app lists it: the method and the names, no secret.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpAuthInfo {
+    None,
+    #[serde(rename = "oauth")]
+    OAuth,
+    Bearer,
+    Headers {
+        names: Vec<String>,
+    },
+    Basic {
+        user: String,
+    },
+    /// A method a later server has.
+    #[serde(other)]
+    Unknown,
+}
+
+/// `McpTransport` as the app lists it, without secrets.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpTransportInfo {
+    Http {
+        auth: McpAuthInfo,
+    },
+    Stdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        /// The names of the environment variables it gets.
+        #[serde(default)]
+        env: Vec<String>,
+        #[serde(default)]
+        place: McpPlace,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A stdio server's process. It starts on first use and stops when idle.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpProcess {
+    /// Not running; it starts when a tool needs it.
+    Stopped,
+    Running,
+    /// It failed to start or stopped on its own; the next use tries again.
+    Failed {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 ffi_enum! {

@@ -5635,6 +5635,7 @@ dependencies = [
  "qrcode",
  "regex",
  "reqwest",
+ "rmcp",
  "rmp-serde",
  "rust_decimal",
  "rustls",

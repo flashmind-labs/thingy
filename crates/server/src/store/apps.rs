@@ -1,7 +1,9 @@
 //! Per-user app settings: server-managed MCP servers and app permissions.
 
 use super::Store;
-use crate::{account::user::UserKey, protocol::PermissionLevel};
+use crate::{
+    account::user::UserKey, apps::custom_mcp::Transport, protocol::PermissionLevel,
+};
 use anyhow::Result;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -33,8 +35,8 @@ pub struct CustomMcp {
     pub sign_in: bool,
     /// The tools the user turned off, by server name; every other tool is on.
     pub tools_off: Vec<String>,
-    /// The bearer token the user gave, sent instead of signing in.
-    pub token: Option<SecretString>,
+    /// How Thingy reaches it, with its secrets.
+    pub transport: Transport,
     /// The icon of the server's site, once found.
     pub icon_url: Option<String>,
 }
@@ -43,7 +45,8 @@ impl Store {
     /// The user's server-managed MCP servers.
     pub(crate) async fn mcp_servers(&self, user: &UserKey) -> Result<Vec<McpServerRow>> {
         let rows = sqlx::query(
-            "SELECT name, config, credentials, url, label, sign_in, tools_off, token, icon_url
+            "SELECT name, config, credentials, url, label, sign_in, tools_off, token, icon_url,
+                 transport
              FROM mcp_servers
              WHERE user_id=$1 ORDER BY created_at, name",
         )
@@ -59,16 +62,21 @@ impl Store {
                     config: r.try_get(1)?,
                     credentials: r.try_get(2)?,
                     address: label.clone().filter(|_| url.is_none()),
-                    custom: url.map(|url| CustomMcp {
-                        label: label.unwrap_or_else(|| url.clone()),
-                        url,
-                        sign_in: r.try_get(5).unwrap_or(false),
-                        tools_off: r.try_get(6).unwrap_or_default(),
-                        token: r
+                    custom: url.map(|url| {
+                        let sign_in = r.try_get(5).unwrap_or(false);
+                        let token = r
                             .try_get::<Option<String>, _>(7)
                             .unwrap_or(None)
-                            .map(SecretString::from),
-                        icon_url: r.try_get(8).unwrap_or(None),
+                            .map(SecretString::from);
+                        let stored = r.try_get::<Option<Value>, _>(9).unwrap_or(None);
+                        CustomMcp {
+                            label: label.unwrap_or_else(|| url.clone()),
+                            url,
+                            sign_in,
+                            tools_off: r.try_get(6).unwrap_or_default(),
+                            transport: Transport::stored(stored, token, sign_in),
+                            icon_url: r.try_get(8).unwrap_or(None),
+                        }
                     }),
                 })
             })
@@ -83,10 +91,12 @@ impl Store {
         custom: &CustomMcp,
     ) -> Result<bool> {
         let added = sqlx::query(
-            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in, token, icon_url)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "INSERT INTO mcp_servers (user_id, name, url, label, sign_in, token, icon_url,
+                 transport)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (user_id, name) DO UPDATE SET url=excluded.url, label=excluded.label,
-                 sign_in=excluded.sign_in, token=excluded.token, icon_url=excluded.icon_url
+                 sign_in=excluded.sign_in, token=excluded.token, icon_url=excluded.icon_url,
+                 transport=excluded.transport
              WHERE mcp_servers.url IS NOT NULL",
         )
         .bind(user.as_ref())
@@ -94,11 +104,33 @@ impl Store {
         .bind(&custom.url)
         .bind(&custom.label)
         .bind(custom.sign_in)
-        .bind(custom.token.as_ref().map(ExposeSecret::expose_secret))
+        .bind(custom.transport.bearer().map(ExposeSecret::expose_secret))
         .bind(&custom.icon_url)
+        .bind(custom.transport.to_stored())
         .execute(&self.pool)
         .await?;
         Ok(added.rows_affected() > 0)
+    }
+
+    /// Saves how Thingy reaches an added server, after the user changed its
+    /// sign-in; any saved OAuth login and the sign-in mark go with the old one.
+    pub(crate) async fn set_mcp_transport(
+        &self,
+        user: &UserKey,
+        name: &str,
+        transport: &Transport,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE mcp_servers SET transport = $3, token = $4, sign_in = FALSE, credentials = NULL
+             WHERE user_id=$1 AND name=$2 AND url IS NOT NULL",
+        )
+        .bind(user.as_ref())
+        .bind(name)
+        .bind(transport.to_stored())
+        .bind(transport.bearer().map(ExposeSecret::expose_secret))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Records that an added server asked to sign in.

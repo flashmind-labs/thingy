@@ -91,7 +91,7 @@ pub struct App {
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
     device_queries: device::DeviceQueries,
     /// The users' Macs linked now, which the assistant can use.
-    desktops: desktop::Desktops,
+    desktops: Arc<desktop::Desktops>,
     /// Set once the server starts stopping.
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
@@ -221,7 +221,9 @@ impl App {
             notifications: notifications.clone(),
             composio: composio.map(|settings| Arc::new(Composio::new(settings))),
             decision: decision.clone(),
+            desktops: Arc::default(),
         };
+        let desktops = shared.desktops.clone();
         let voice = Voice::new(provider.clone(), mistral, voice);
         let voice = match speaker {
             Some(speaker) => voice.speaking_with(speaker),
@@ -251,7 +253,7 @@ impl App {
             users: Mutex::new(HashMap::new()),
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
-            desktops: desktop::Desktops::default(),
+            desktops,
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             voice,

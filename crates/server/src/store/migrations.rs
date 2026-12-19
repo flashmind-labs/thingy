@@ -487,6 +487,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp tools off and icon",
         include_str!("../../migrations/0112_mcp_tools_off_and_icon.sql"),
     ),
+    (
+        113,
+        "mcp transport",
+        include_str!("../../migrations/0113_mcp_transport.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

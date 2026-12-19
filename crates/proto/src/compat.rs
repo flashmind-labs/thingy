@@ -176,6 +176,90 @@ impl Sample for SecretText {
     }
 }
 
+impl Sample for McpSecretPair {
+    fn samples() -> Vec<Self> {
+        vec![McpSecretPair {
+            name: "X-API-Key".to_owned(),
+            value: SecretText::new("secret-1234"),
+        }]
+    }
+}
+
+impl Sample for McpAuth {
+    fn samples() -> Vec<Self> {
+        vec![
+            McpAuth::None,
+            McpAuth::OAuth,
+            McpAuth::Bearer {
+                token: SecretText::new("secret-1234"),
+            },
+            McpAuth::Headers {
+                headers: McpSecretPair::samples(),
+            },
+            McpAuth::Basic {
+                user: "jo".to_owned(),
+                password: SecretText::new("secret-1234"),
+            },
+        ]
+    }
+}
+
+impl Sample for McpTransport {
+    fn samples() -> Vec<Self> {
+        let mut out: Vec<Self> = McpAuth::samples()
+            .into_iter()
+            .map(|auth| McpTransport::Http {
+                url: "https://mcp.example.com/mcp".to_owned(),
+                auth,
+            })
+            .collect();
+        for place in [McpPlace::Mac, McpPlace::Server] {
+            out.push(McpTransport::Stdio {
+                command: "npx".to_owned(),
+                args: vec!["-y".to_owned(), "server-everything".to_owned()],
+                env: McpSecretPair::samples(),
+                place,
+            });
+        }
+        out
+    }
+}
+
+impl Sample for McpTransportInfo {
+    fn samples() -> Vec<Self> {
+        vec![
+            McpTransportInfo::Http {
+                auth: McpAuthInfo::Headers {
+                    names: vec!["X-API-Key".to_owned()],
+                },
+            },
+            McpTransportInfo::Http {
+                auth: McpAuthInfo::Basic {
+                    user: "jo".to_owned(),
+                },
+            },
+            McpTransportInfo::Stdio {
+                command: "npx".to_owned(),
+                args: vec!["-y".to_owned()],
+                env: vec!["API_KEY".to_owned()],
+                place: McpPlace::Mac,
+            },
+        ]
+    }
+}
+
+impl Sample for McpProcess {
+    fn samples() -> Vec<Self> {
+        vec![
+            McpProcess::Stopped,
+            McpProcess::Running,
+            McpProcess::Failed {
+                reason: "exited with status 1".to_owned(),
+            },
+        ]
+    }
+}
+
 impl Sample for LinkOffer {
     fn samples() -> Vec<Self> {
         let device = SecretKey::from_bytes(&[3; 32]);

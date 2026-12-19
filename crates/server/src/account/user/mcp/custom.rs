@@ -5,18 +5,23 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            self, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_TOKEN, MAX_URL, Outcome, check_url, choose,
-            config_of, enabled_names, host_of, icon, info, is_custom, recheck, register,
-            server_name, server_tools, token_refused, tool_list,
+            self, Auth, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Outcome, Target, Transport,
+            check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http,
+            recheck, refused, register, server_name, server_tools, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
         permissions::ServerTool,
     },
-    protocol::{ApiError, MCP_APP_CALLBACK, McpConnect, McpServer, McpTools, Notice},
+    protocol::{
+        ApiError, MCP_APP_CALLBACK, McpAuth, McpConnect, McpPlace, McpServer, McpTools,
+        McpTransport, Notice, SecretText,
+    },
     store::{CustomMcp, McpServerRow},
+    tools::server_shell,
 };
 use anyhow::Result;
+use flashmind::tools::mcp::{McpServerConfig, McpToolDef};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::Instant;
@@ -29,14 +34,17 @@ impl User {
             .await
             .map_err(internal("list MCP servers"))?;
         self.find_missing_icons(&rows);
-        Ok(rows.iter().filter_map(server_info).collect())
+        Ok(rows
+            .iter()
+            .filter_map(|row| server_info(row, &self.direct_mcp))
+            .collect())
     }
 
     /// Looks for the site icons of servers that have none yet, in the background, so a later
     /// list shows them.
     fn find_missing_icons(&self, rows: &[McpServerRow]) {
         let missing = rows.iter().filter_map(|row| {
-            let custom = row.custom.as_ref()?;
+            let custom = row.custom.as_ref().filter(|custom| is_http(custom))?;
             (custom.icon_url.is_none() && icon::due(&custom.url))
                 .then(|| (row.name.clone(), custom.url.clone()))
         });
@@ -65,30 +73,57 @@ impl User {
         token: Option<SecretString>,
         redirect_uri: Option<&str>,
     ) -> Result<McpConnect, ApiError> {
+        let token = token.filter(|token| !token.expose_secret().trim().is_empty());
+        let auth = match token {
+            Some(token) => McpAuth::Bearer {
+                token: SecretText::new(token.expose_secret()),
+            },
+            None => McpAuth::None,
+        };
+        let transport = McpTransport::Http {
+            url: url.to_owned(),
+            auth,
+        };
+        self.add_custom_mcp_with(label, transport, redirect_uri)
+            .await
+    }
+
+    /// Adds a server reached over `transport` and connects it, or starts its sign-in back to
+    /// `redirect_uri` (see `sign_in_redirect`).
+    pub async fn add_custom_mcp_with(
+        &self,
+        label: &str,
+        transport: McpTransport,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
         let redirect_uri = sign_in_redirect(redirect_uri)?;
         let label = label.trim();
-        let token = token
-            .map(|token| SecretString::from(token.expose_secret().trim()))
-            .filter(|token| !token.expose_secret().is_empty());
+        let (transport, given) = Transport::from_request(transport)
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
 
-        if token
-            .as_ref()
-            .is_some_and(|token| token.expose_secret().len() > MAX_TOKEN)
-        {
-            return Err(ApiError::bad_request("That token is too long."));
-        }
-
-        if label.is_empty() || label.chars().count() > MAX_LABEL || url.len() > MAX_URL {
+        if label.is_empty() || label.chars().count() > MAX_LABEL || given.len() > MAX_URL {
             return Err(ApiError::bad_request(
-                "Give the server a short name and its URL.",
+                "Give the server a short name and its URL or command.",
             ));
         }
 
         let name = server_name(label)
             .ok_or_else(|| ApiError::bad_request("The name needs at least one letter or digit."))?;
-        let url = check_url(url)
-            .await
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        let url = match &transport {
+            Transport::Http { .. } => check_url(&given)
+                .await
+                .map_err(|error| ApiError::bad_request(error.to_string()))?
+                .to_string(),
+            Transport::Stdio(stdio) => {
+                if stdio.place == McpPlace::Server && !server_shell::available() {
+                    return Err(ApiError::bad_request(
+                        "This Thingy server cannot run commands. Run the server on the Mac.",
+                    ));
+                }
+
+                given
+            }
+        };
         let rows = self
             .mcp_servers()
             .await
@@ -106,11 +141,11 @@ impl User {
         }
 
         let custom = CustomMcp {
-            url: url.to_string(),
+            url,
             label: label.to_owned(),
             sign_in: false,
             tools_off: Vec::new(),
-            token,
+            transport,
             icon_url: None,
         };
         let added = self
@@ -122,33 +157,106 @@ impl User {
             return Err(ApiError::bad_request("That name is taken."));
         }
 
+        let http = is_http(&custom);
         let url = custom.url.clone();
-        icon::due(&url);
-        let (mut connect, found) = tokio::join!(
-            self.connect_custom(&name, custom, &redirect_uri),
-            icon::find(&url)
-        );
+        let mut connect = if http {
+            icon::due(&url);
+            let (connect, found) = tokio::join!(
+                self.connect_custom(&name, custom, &redirect_uri),
+                icon::find(&url)
+            );
 
-        match (&mut connect, found) {
-            (Err(_), _) => {
-                // Nothing was saved worth keeping: the user fixes the URL and adds again.
-                let _ = self.delete_mcp_server(&name).await;
-            }
-            (Ok(connect), Some(found)) => {
-                if let Err(error) = self
-                    .store
-                    .set_mcp_icon(&self.key, &name, &url, &found)
-                    .await
-                {
-                    log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
+            match (connect, found) {
+                (Ok(mut connect), Some(found)) => {
+                    if let Err(error) = self
+                        .store
+                        .set_mcp_icon(&self.key, &name, &url, &found)
+                        .await
+                    {
+                        log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
+                    }
+
+                    connect.server.icon_url = Some(found);
+                    Ok(connect)
                 }
-
-                connect.server.icon_url = Some(found);
+                (connect, _) => connect,
             }
-            (Ok(_), None) => {}
+        } else {
+            self.connect_custom(&name, custom, &redirect_uri).await
+        };
+
+        if connect.is_err() {
+            // Nothing was saved worth keeping: the user fixes it and adds again.
+            self.direct_mcp.close(&name).await;
+            let _ = self.delete_mcp_server(&name).await;
+        }
+
+        if let Ok(connect) = &mut connect {
+            connect.server.process = connect
+                .server
+                .process
+                .as_ref()
+                .map(|_| self.direct_mcp.process(&name));
         }
 
         connect
+    }
+
+    /// Changes how Thingy signs in to the added HTTP server `id`, forgetting its old login,
+    /// then connects it again as `reconnect_custom_mcp` does.
+    pub async fn set_custom_mcp_auth(
+        &self,
+        id: &str,
+        auth: McpAuth,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
+        let redirect_uri = sign_in_redirect(redirect_uri)?;
+        let row = self.custom_row(id).await?;
+        let mut custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
+
+        if !is_http(&custom) {
+            return Err(ApiError::bad_request(
+                "Only a server reached by URL signs in. Remove this one and add it again to \
+                 change its command or environment.",
+            ));
+        }
+
+        let auth = Auth::try_from(auth).map_err(|error| ApiError::bad_request(error.to_string()))?;
+        custom.transport = Transport::Http { auth };
+        custom.sign_in = false;
+        self.store
+            .set_mcp_transport(&self.key, id, &custom.transport)
+            .await
+            .map_err(internal("save MCP sign-in"))?;
+        self.close_custom(id).await;
+        self.connect_custom(id, custom, &redirect_uri).await
+    }
+
+    /// Closes the connection to an added server, wherever it is.
+    async fn close_custom(&self, id: &str) {
+        if let Some(registry) = self.custom_mcp.get() {
+            let _ = registry.remove(id).await;
+            registry.drain_pending_ops();
+        }
+
+        self.direct_mcp.close(id).await;
+    }
+
+    /// Saves the tools an added server listed, as the registry does for its servers.
+    pub(crate) async fn save_custom_tools(&self, name: &str, defs: &[McpToolDef]) {
+        let kept = McpServerConfig {
+            name: name.to_owned(),
+            cached_tools: defs.to_vec(),
+            ..Default::default()
+        };
+        let saved = match serde_json::to_value(&kept) {
+            Ok(config) => self.save_mcp_config(name, config).await,
+            Err(error) => Err(error.into()),
+        };
+
+        if let Err(error) = saved {
+            log::warn!("mcp: unable to save tools; server={name} error={error:#}");
+        }
     }
 
     /// Connects an added server again, starting a new sign-in back to
@@ -161,13 +269,8 @@ impl User {
         let redirect_uri = sign_in_redirect(redirect_uri)?;
         let row = self.custom_row(id).await?;
         let custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
-
-        if let Some(registry) = self.custom_mcp.get() {
-            // Drops the old connection, so the next one starts from the saved login.
-            let _ = registry.remove(id).await;
-            registry.drain_pending_ops();
-        }
-
+        // Drops the old connection, so the next one starts from the saved login.
+        self.close_custom(id).await;
         self.connect_custom(id, custom, &redirect_uri).await
     }
 
@@ -217,17 +320,13 @@ impl User {
 
         permit.finish(Outcome::Ok);
         let row = self.custom_row(&flow.server).await?;
-        server_info(&row).ok_or(ApiError::NotFound {})
+        server_info(&row, &self.direct_mcp).ok_or(ApiError::NotFound {})
     }
 
     /// Removes an added server and its login.
     pub async fn remove_custom_mcp(&self, id: &str) -> Result<(), ApiError> {
         self.custom_row(id).await?;
-
-        if let Some(registry) = self.custom_mcp.get() {
-            let _ = registry.remove(id).await;
-            registry.drain_pending_ops();
-        }
+        self.close_custom(id).await;
 
         if let Ok(mut flows) = self.mcp_flows.lock() {
             flows.retain(|_, flow| flow.server != id);
@@ -293,6 +392,10 @@ impl User {
         mut custom: CustomMcp,
         redirect_uri: &str,
     ) -> Result<McpConnect, ApiError> {
+        if let Some(target) = Target::of(&custom.transport, &custom.url) {
+            return self.connect_direct(name, &custom, &target).await;
+        }
+
         let busy =
             || ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label));
         let host = host_of(&custom.url);
@@ -303,7 +406,7 @@ impl User {
         register(registry, &config)
             .await
             .map_err(internal("register MCP server"))?;
-        let with_token = custom.token.is_some();
+        let with_token = custom.transport.bearer().is_some();
 
         if with_token || !custom.sign_in || row.credentials.is_some() {
             let connected = registry.connect(config.clone()).await;
@@ -314,7 +417,7 @@ impl User {
                     permit.finish(Outcome::Ok);
                     let tools = enabled_names(name, &tools, &custom.tools_off);
                     return Ok(McpConnect {
-                        server: info(name, &custom, true, tools),
+                        server: info(name, &custom, true, tools, None),
                         auth_url: None,
                     });
                 }
@@ -322,8 +425,8 @@ impl User {
                 Err(error) => {
                     permit.finish(custom_mcp::outcome_of(&error));
                     log::info!("mcp: connect failed; server={name} error={error:#}");
-                    let refused = match &custom.token {
-                        Some(token) => token_refused(&custom.url, token.expose_secret()).await,
+                    let refused = match custom.transport.auth() {
+                        Some(auth) => refused(&custom.url, auth).await,
                         None => false,
                     };
                     let message = if refused {
@@ -377,8 +480,75 @@ impl User {
         }
 
         Ok(McpConnect {
-            server: info(name, &custom, false, Vec::new()),
+            server: info(name, &custom, false, Vec::new(), None),
             auth_url: Some(auth_url),
+        })
+    }
+
+    /// Connects `name`, which the registry cannot reach, and saves its tools.
+    async fn connect_direct(
+        &self,
+        name: &str,
+        custom: &CustomMcp,
+        target: &Target,
+    ) -> Result<McpConnect, ApiError> {
+        let permit = match target {
+            Target::Http { url, .. } => {
+                recheck(url)
+                    .await
+                    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+                let permit = LIMITS.begin(&host_of(url), self.id()).map_err(|_| {
+                    ApiError::bad_request(format!(
+                        "{} is busy. Try again in a moment.",
+                        custom.label
+                    ))
+                })?;
+                Some(permit)
+            }
+            Target::Stdio(_) => None,
+        };
+        let mac = self.desktops.of_user(self.id());
+        let connected = self.direct_mcp.connect(name, target, mac).await;
+
+        let tools = match connected {
+            Ok(tools) => tools,
+            Err(error) => {
+                log::info!("mcp: connect failed; server={name} error={error:#}");
+
+                if let Some(permit) = permit {
+                    permit.finish(custom_mcp::outcome_of(&error));
+                }
+
+                let message = match target {
+                    Target::Http { url, auth } if refused(url, auth).await => format!(
+                        "{} refused the sign-in. Check it, or ask for new credentials.",
+                        custom.label
+                    ),
+                    Target::Http { .. } => format!(
+                        "Thingy could not connect to {}. Check the URL.",
+                        custom.label
+                    ),
+                    Target::Stdio(_) => format!("{} did not start: {error:#}", custom.label),
+                };
+                return Err(ApiError::bad_request(message));
+            }
+        };
+
+        if let Some(permit) = permit {
+            permit.finish(Outcome::Ok);
+        }
+
+        self.save_custom_tools(name, &tools).await;
+        let enabled = enabled_names(name, &tools, &custom.tools_off);
+        Ok(McpConnect {
+            server: info(
+                name,
+                custom,
+                true,
+                enabled,
+                Some(self.direct_mcp.process(name)),
+            ),
+            auth_url: None,
         })
     }
 
