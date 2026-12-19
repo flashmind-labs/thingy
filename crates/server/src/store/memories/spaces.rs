@@ -483,3 +483,7 @@ impl Store {
         self.moves_changed.notify_one();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/store_memories_spaces.rs"]
+mod tests;
