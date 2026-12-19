@@ -1,5 +1,5 @@
 // The email reader's model: which email an approval card's item is, what
-// `read_email` answers, and the frame an HTML email shows in.
+// `read_email` answers, and how an HTML email shows.
 
 /// A mailbox an email is in (`MailApp`).
 export type MailApp = "gmail" | "outlook" | "fastmail" | "unknown";
@@ -41,35 +41,51 @@ export type ReaderState =
   | { kind: "ready"; email: EmailView; images: boolean }
   | { kind: "failed"; message: string };
 
-/// The frame's sandbox: same origin, so the reader can catch link clicks in
-/// it, and nothing else. No scripts run, no form submits, nothing opens a
-/// window or moves the app's own page.
-export const FRAME_SANDBOX = "allow-same-origin";
-
-/// The frame's own policy, on top of the app's: inline styles, pictures
-/// inside the email, and remote pictures only once the user asks.
-export function frameCsp(images: boolean): string {
-  const img = images ? "img-src data: https: http:" : "img-src data:";
-  return `default-src 'none'; style-src 'unsafe-inline'; ${img}; font-src data:; form-action 'none'; base-uri 'none'`;
-}
-
-/// The look the frame gives an email that sets none: the sender's HTML sits
+/// The look the reader gives an email that sets none: the sender's HTML sits
 /// on white paper in both themes, as most HTML mail is written for it.
-const FRAME_STYLE = `:root{color-scheme:light}
-html,body{margin:0;background:#fff;color:#1d1d1f}
-body{padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;overflow-wrap:anywhere}
+/// `:host` drops what the app's page would pass down, so only this and the
+/// email's own CSS style it; both stay inside the email's shadow root.
+export const EMAIL_STYLE = `:host{all:initial;display:block;color-scheme:light;background:#fff;color:#1d1d1f;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;cursor:auto}
+.mail{padding:16px}
 img{max-width:100%;height:auto}
 a{color:#0a5fd0}
 table{max-width:100%}
 blockquote{margin:0 0 0 8px;padding-left:10px;border-left:2px solid #d0d0d6;color:#55555c}`;
 
-/// The whole document an HTML email shows in. `body` is already clean;
-/// this only adds the policy and the base look ahead of it.
-export function frameDocument(body: string, images: boolean): string {
-  return `<!doctype html><html><head><meta charset="utf-8">`
-    + `<meta http-equiv="Content-Security-Policy" content="${frameCsp(images)}">`
-    + `<meta name="referrer" content="no-referrer">`
-    + `<style>${FRAME_STYLE}</style></head><body>${body}</body></html>`;
+/// Elements that never belong in the reader. The core's cleaner already
+/// drops them; this keeps one that slips through from changing the page.
+const DROPPED = "script, style, base, meta, link, title, iframe, frame, object, embed, form, template, noscript";
+
+/// An email's clean HTML as the reader shows it: its nodes, the CSS of its
+/// `style` blocks, and each element's own `style`. The app's page has a
+/// nonce in its policy, which refuses inline CSS, so the reader hands both
+/// kinds of CSS to the CSSOM instead of the parser.
+export interface EmailContent {
+  nodes: Node[];
+  css: string;
+  inline: { element: HTMLElement; css: string }[];
+}
+
+/// Parses `html` in an inert document, where nothing loads or runs, and
+/// takes its CSS out of the markup.
+export function emailContent(html: string): EmailContent {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const css = [...doc.querySelectorAll("style")].map(style => style.textContent ?? "").join("\n");
+  for (const element of doc.querySelectorAll(DROPPED)) element.remove();
+
+  const inline: EmailContent["inline"] = [];
+  for (const element of doc.body.querySelectorAll("*")) {
+    for (const name of element.getAttributeNames()) {
+      if (name.toLowerCase().startsWith("on")) element.removeAttribute(name);
+    }
+
+    const style = element.getAttribute("style");
+    if (style === null) continue;
+    element.removeAttribute("style");
+    if (element instanceof HTMLElement) inline.push({ element, css: style });
+  }
+
+  return { nodes: [...doc.body.childNodes], css, inline };
 }
 
 /// The HTML an email's body shows now, `null` for a text email.

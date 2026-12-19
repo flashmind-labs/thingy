@@ -84,7 +84,7 @@ pub struct CleanEmail {
 }
 
 /// Layout tags emails use beyond ammonia's defaults. `style` blocks stay so
-/// emails keep their look; the reader's frame lets their CSS load nothing.
+/// emails keep their look; their CSS loads nothing once cleaned below.
 const EMAIL_TAGS: &[&str] = &["center", "font", "style"];
 /// Tags whose content goes with them, rather than showing as text.
 const DROPPED_WITH_CONTENT: &[&str] = &["script", "title", "head", "noscript", "template"];
@@ -167,7 +167,7 @@ pub fn clean_email_html(html: &str, pictures: Pictures) -> CleanEmail {
         );
     let clean = builder.clean(html).to_string();
     // `style` blocks are text to the cleaner, so their imports and remote
-    // URLs are taken out here; the frame's policy refuses them as well.
+    // URLs are taken out here.
     let clean = clean_style_blocks(&clean, blocked, &remote);
 
     CleanEmail {

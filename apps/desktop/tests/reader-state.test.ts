@@ -1,35 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FRAME_SANDBOX, frameCsp, frameDocument, offersImages, openableLink, readerDate, readFailure, shownHtml, type EmailBody, type EmailView } from "../src/chat/reader-state.ts";
+import { JSDOM } from "jsdom";
+import { EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, shownHtml, type EmailBody, type EmailView } from "../src/chat/reader-state.ts";
 
 const html: EmailBody = { kind: "html", blocked: "<p>no pictures</p>", shown: '<p><img src="https://example.com/a.png"></p>', remote_images: true };
 const email = (body: EmailBody): EmailView => ({ subject: "Hi", from: "a@example.com", to: "", cc: "", date: null, body, attachments: [] });
 
-test("the frame runs no scripts, submits no forms and moves no page", () => {
-  const allowed = FRAME_SANDBOX.split(/\s+/).filter(Boolean);
-  assert.deepEqual(allowed, ["allow-same-origin"]);
-  for (const never of ["allow-scripts", "allow-forms", "allow-top-navigation", "allow-popups", "allow-modals"]) assert.ok(!allowed.includes(never), never);
+const { window } = new JSDOM("");
+Object.assign(globalThis, { DOMParser: window.DOMParser, HTMLElement: window.HTMLElement });
+
+test("an email's CSS leaves its markup for the CSSOM and nothing that runs or loads stays", () => {
+  const content = emailContent([
+    "<style>.big{font-size:20px}</style>",
+    '<base href="https://evil.example/"><meta http-equiv="refresh" content="0;url=https://evil.example/"><link rel="stylesheet" href="https://evil.example/a.css">',
+    '<p class="big" style="color:red" onclick="alert(1)">Hello <b>there</b></p><script>alert(2)</script><iframe src="https://evil.example/"></iframe>',
+  ].join(""));
+  assert.equal(content.css, ".big{font-size:20px}");
+  assert.equal(content.inline.length, 1);
+  assert.equal(content.inline[0]?.css, "color:red");
+  const holder = window.document.createElement("div");
+  holder.append(...content.nodes);
+  assert.equal(holder.innerHTML, '<p class="big">Hello <b>there</b></p>');
 });
 
-test("remote pictures load only once the user asks", () => {
-  assert.match(frameCsp(false), /img-src data:;/);
-  assert.doesNotMatch(frameCsp(false), /https:/);
-  assert.match(frameCsp(true), /img-src data: https: http:;/);
-  for (const images of [false, true]) {
-    assert.match(frameCsp(images), /default-src 'none'/);
-    assert.match(frameCsp(images), /form-action 'none'/);
-    assert.doesNotMatch(frameCsp(images), /script-src/);
-  }
+test("remote pictures show only once the user asks", () => {
   assert.equal(shownHtml(html, false), "<p>no pictures</p>");
   assert.match(shownHtml(html, true) ?? "", /https:\/\/example.com\/a.png/);
   assert.equal(shownHtml({ kind: "text", text: "hi" }, false), null);
 });
 
-test("the frame's policy comes before the email", () => {
-  const doc = frameDocument("<p>body</p>", false);
-  assert.ok(doc.indexOf("Content-Security-Policy") < doc.indexOf("<p>body</p>"));
-  assert.match(doc, /<meta name="referrer" content="no-referrer">/);
-  assert.match(doc, /<body><p>body<\/p><\/body>/);
+test("the reader's look keeps the app's styles out of the email", () => {
+  assert.match(EMAIL_STYLE, /^:host\{all:initial;/);
+  assert.match(EMAIL_STYLE, /background:#fff/);
 });
 
 test("Show images is offered only for HTML with remote pictures not yet shown", () => {

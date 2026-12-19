@@ -23,7 +23,7 @@ const read: EmailView = {
   attachments: [{ name: "agenda.pdf", mime: "application/pdf", size: 2048 }],
 };
 
-test("an email row opens the reader, which reads it into a sandboxed frame", async () => {
+test("an email row opens the reader, which shows it in a shadow root", async () => {
   answers.read_email = read;
   const host = document.createElement("div");
   bar.append(host);
@@ -41,15 +41,24 @@ test("an email row opens the reader, which reads it into a sandboxed frame", asy
   const reader = bar.querySelector(".dreader");
   assert.ok(reader);
   assert.equal(reader.getAttribute("role"), "dialog");
-  const frame = reader.querySelector("iframe");
-  assert.equal(frame?.getAttribute("sandbox"), "allow-same-origin");
-  assert.doesNotMatch(frame?.getAttribute("srcdoc") ?? "", /example.com\/p.gif/);
+  const mail = () => reader.querySelector(".rframe")?.shadowRoot ?? null;
+  assert.equal(reader.querySelector("iframe"), null);
+  assert.match(mail()?.textContent ?? "", /Hello/);
+  assert.equal(mail()?.querySelector("img"), null);
+  assert.equal(mail()?.adoptedStyleSheets.length, 2);
   assert.match(reader.textContent ?? "", /agenda\.pdf/);
 
   const show = [...reader.querySelectorAll("button")].find(button => button.textContent?.includes("Show images"));
   assert.ok(show);
   await act(async () => { show.click(); });
-  assert.match(bar.querySelector(".dreader iframe")?.getAttribute("srcdoc") ?? "", /example.com\/p.gif/);
+  assert.equal(mail()?.querySelector("img")?.getAttribute("src"), "https://example.com/p.gif");
+
+  const link = window.document.createElement("a");
+  link.href = "https://example.com/news";
+  link.textContent = "news";
+  mail()?.querySelector(".mail")?.append(link);
+  await act(async () => { link.click(); });
+  assert.deepEqual(calls.findLast(call => call.cmd === "open_url")?.args, { url: "https://example.com/news" });
   assert.ok(![...bar.querySelectorAll(".dreader button")].some(button => button.textContent?.includes("Show images")));
 
   await act(async () => { closeReader(); });

@@ -5,7 +5,7 @@ import { linkified } from "../ui/format.ts";
 import { useDialogRef } from "../ui/parts.ts";
 import { fileSize } from "./media.ts";
 import {
-  FRAME_SANDBOX, frameDocument, offersImages, openableLink, readerDate, readFailure, shownHtml,
+  EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, shownHtml,
   type EmailRef, type EmailView, type ReaderState,
 } from "./reader-state.ts";
 
@@ -40,11 +40,11 @@ export function Reader({ email, title, onClose }: { email: EmailRef; title: stri
     </div>
     {state.kind === "loading" && <div className="dmuted dcenter dfill" role="status">Reading the email...</div>}
     {state.kind === "failed" && <div className="dmuted dcenter dfill" role="alert">{state.message}</div>}
-    {state.kind === "ready" && <ReadEmail email={state.email} images={state.images} onClose={onClose} />}
+    {state.kind === "ready" && <ReadEmail email={state.email} images={state.images} />}
   </div>;
 }
 
-function ReadEmail({ email, images, onClose }: { email: EmailView; images: boolean; onClose(): void }) {
+function ReadEmail({ email, images }: { email: EmailView; images: boolean }) {
   const people: [string, string][] = [["From", email.from], ["To", email.to], ["Cc", email.cc]];
   const html = shownHtml(email.body, images);
   return <div className="rbody">
@@ -52,19 +52,38 @@ function ReadEmail({ email, images, onClose }: { email: EmailView; images: boole
     {email.attachments.length > 0 && <ul className="rfiles" aria-label="Attachments">{email.attachments.map((file, index) => <li key={index} title={file.mime ?? undefined}><Icon name="save" size={12} />{file.name}{file.size ? <small>{fileSize(file.size)}</small> : null}</li>)}</ul>}
     {html === null
       ? <div className="rtext" dangerouslySetInnerHTML={{ __html: linkified(email.body.kind === "text" ? email.body.text : "") }} />
-      : <EmailFrame html={html} images={images} onClose={onClose} />}
+      : <EmailHtml html={html} />}
   </div>;
 }
 
-/// An HTML email in a sandboxed frame. Its links open in the browser; a
-/// click anywhere else in it does nothing. Escape in it closes the reader.
-function EmailFrame({ html, images, onClose }: { html: string; images: boolean; onClose(): void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
+/// An HTML email in a shadow root of the reader, so its CSS and the app's
+/// stay apart. Its links open in the browser; a click anywhere else in it
+/// does nothing. Its keys reach the reader, so Escape closes it.
+///
+/// A frame showed blank in the Mac app, so the email lives in the page:
+/// the core already cleaned it, `emailContent` parses it where nothing
+/// runs, and its CSS goes in through the CSSOM, which the page's policy
+/// allows where it refuses inline `style`.
+function EmailHtml({ html }: { html: string }) {
+  const host = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const root = el.shadowRoot ?? el.attachShadow({ mode: "open" });
+    const content = emailContent(html);
+    const mail = document.createElement("div");
+    mail.className = "mail";
+    mail.append(...content.nodes);
+    root.replaceChildren(mail);
+    root.adoptedStyleSheets = [sheet(EMAIL_STYLE), sheet(content.css)];
+    for (const { element, css } of content.inline) element.style.cssText = css;
+  }, [html]);
 
   useEffect(() => {
-    const el = frame.current;
-    if (!el) return;
-    const onClick = (event: MouseEvent) => {
+    const root = host.current?.shadowRoot;
+    if (!root) return;
+    const onClick = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
       const link = target?.closest("a[href]") ?? null;
       if (!link) return;
@@ -72,27 +91,20 @@ function EmailFrame({ html, images, onClose }: { html: string; images: boolean; 
       const url = openableLink(link.getAttribute("href"));
       if (url) void invoke("open_url", { url }).catch(() => {});
     };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-    };
-    const attach = () => {
-      const doc = el.contentDocument;
-      if (!doc) return;
-      doc.addEventListener("click", onClick);
-      doc.addEventListener("auxclick", onClick);
-      doc.addEventListener("keydown", onKey);
-    };
-    el.addEventListener("load", attach);
-    attach();
+    root.addEventListener("click", onClick);
+    root.addEventListener("auxclick", onClick);
     return () => {
-      el.removeEventListener("load", attach);
-      el.contentDocument?.removeEventListener("click", onClick);
-      el.contentDocument?.removeEventListener("auxclick", onClick);
-      el.contentDocument?.removeEventListener("keydown", onKey);
+      root.removeEventListener("click", onClick);
+      root.removeEventListener("auxclick", onClick);
     };
-  }, [onClose]);
+  }, []);
 
-  return <iframe ref={frame} className="rframe" title="Email" sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" srcDoc={frameDocument(html, images)} />;
+  return <div ref={host} className="rframe" role="document" aria-label="Email" />;
+}
+
+/// A style sheet built from `css`; `@import` rules in it are ignored.
+function sheet(css: string): CSSStyleSheet {
+  const built = new CSSStyleSheet();
+  built.replaceSync(css);
+  return built;
 }

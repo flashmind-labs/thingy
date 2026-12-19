@@ -45,8 +45,9 @@ export function pageErrors(page: Page): string[] {
 
 /// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
 /// Opens the window with `responses` for the native calls. The specs look at everything the
-/// windows can show unless they ask for the simple look the app starts in.
-export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full"): Promise<void> {
+/// windows can show unless they ask for the simple look the app starts in. `csp` is the policy
+/// the window's pages are served with.
+export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
   const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
   await page.route("https://app.test/**", async route => {
@@ -54,7 +55,8 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
     const within = relative(dist, path);
     if (within.startsWith("..") || isAbsolute(within)) return route.fulfill({ status: 403 });
 
-    try { await route.fulfill({ body: await readFile(path), contentType: contentTypes.get(extname(path)) ?? "application/octet-stream" }); }
+    const headers: Record<string, string> = csp && extname(path) === ".html" ? { "Content-Security-Policy": csp } : {};
+    try { await route.fulfill({ body: await readFile(path), contentType: contentTypes.get(extname(path)) ?? "application/octet-stream", headers }); }
     catch { await route.fulfill({ status: 404 }); }
   });
   await page.addInitScript(installNativeBoundary, responses);
