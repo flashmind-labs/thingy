@@ -5,7 +5,7 @@ use crate::{
         permissions::ServerHint,
     },
     protocol::PermissionLevel,
-    protocol::{ApiError, MCP_APP_CALLBACK},
+    protocol::{ApiError, MCP_APP_CALLBACK, McpAuth, McpTransport},
     store::{AppPermissionRow, CustomMcp, TestDb},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolContext};
@@ -82,7 +82,9 @@ async fn every_tool_of_an_added_server_is_on_until_turned_off() {
         label: "Notes".to_owned(),
         sign_in: false,
         tools_off: Vec::new(),
-        token: None,
+        transport: crate::apps::custom_mcp::Transport::Http {
+            auth: crate::apps::custom_mcp::Auth::None,
+        },
         icon_url: Some("https://notes.example.com/icon.svg".to_owned()),
     };
     assert!(
@@ -145,7 +147,9 @@ async fn an_icon_is_saved_only_for_the_url_it_was_found_for() {
         label: "Notes".to_owned(),
         sign_in: false,
         tools_off: Vec::new(),
-        token: None,
+        transport: crate::apps::custom_mcp::Transport::Http {
+            auth: crate::apps::custom_mcp::Auth::None,
+        },
         icon_url: None,
     };
     user.store
@@ -195,7 +199,9 @@ async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
         label: "Notes".to_owned(),
         sign_in: false,
         tools_off: Vec::new(),
-        token: None,
+        transport: crate::apps::custom_mcp::Transport::Http {
+            auth: crate::apps::custom_mcp::Auth::None,
+        },
         icon_url: None,
     };
     assert!(
@@ -428,6 +434,15 @@ async fn sign_ins_come_back_to_the_apps_loopback_or_its_link() {
 /// A streamable HTTP MCP server with one tool that answers only `Bearer secret-token`, counting
 /// the requests that carried it.
 async fn token_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    guarded_server("127.0.0.1", "authorization", "Bearer secret-token").await
+}
+
+/// `token_server`, on loopback `ip`, answering only requests whose header `name` is `expected`.
+async fn guarded_server(
+    ip: &str,
+    name: &'static str,
+    expected: &'static str,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use axum::{
         Json, Router,
         http::{HeaderMap, StatusCode, header},
@@ -441,10 +456,8 @@ async fn token_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     let answer = move |headers: HeaderMap, Json(body): Json<Value>| {
         let seen = counted.clone();
         async move {
-            let bearer = headers
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok());
-            if bearer != Some("Bearer secret-token") {
+            let given = headers.get(name).and_then(|value| value.to_str().ok());
+            if given != Some(expected) {
                 return (
                     StatusCode::UNAUTHORIZED,
                     [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -479,7 +492,7 @@ async fn token_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         "/mcp",
         post(answer).get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
     );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = TcpListener::bind(format!("{ip}:0")).await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     (url, seen)
@@ -690,4 +703,107 @@ async fn a_call_to_a_tool_the_server_dropped_reads_its_tools_again() {
         .collect();
     assert!(names.contains(&"MCP_STUB_FIND".to_owned()), "{names:?}");
     assert!(!names.contains(&"MCP_STUB_SEARCH".to_owned()), "{names:?}");
+}
+
+/// Adds a server at `url` signing in with `auth`, and calls its tool as the agent does.
+async fn add_and_call(user: &Arc<User>, label: &str, url: &str, auth: McpAuth) -> String {
+    let added = user
+        .add_custom_mcp_with(
+            label,
+            McpTransport::Http {
+                url: url.to_owned(),
+                auth,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(added.auth_url.is_none());
+    assert_eq!(added.server.tools, ["echo"]);
+    assert!(added.server.process.is_none());
+
+    let tools = user.mcp_tools().await.tools;
+    let name = format!("{}_ECHO", added.server.id.to_ascii_uppercase());
+    let echo = tools.iter().find(|tool| tool.name() == name).unwrap();
+    let cancel = CancellationToken::new();
+    let result = echo
+        .execute(ToolContext::new("call", json!({}), None, &cancel))
+        .await
+        .unwrap();
+    assert!(result.is_success(), "{result:?}");
+    result.output()
+}
+
+#[tokio::test]
+async fn custom_headers_and_basic_sign_in_go_with_every_call() {
+    use crate::protocol::{McpAuthInfo, McpSecretPair, McpTransportInfo, SecretText};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+
+    let (url, _) = guarded_server("127.0.0.7", "x-api-key", "key-1").await;
+    let header = |value: &str| McpAuth::Headers {
+        headers: vec![McpSecretPair {
+            name: "X-API-Key".to_owned(),
+            value: SecretText::new(value),
+        }],
+    };
+    let wrong = user
+        .add_custom_mcp_with(
+            "Keyed",
+            McpTransport::Http {
+                url: url.clone(),
+                auth: header("nope"),
+            },
+            None,
+        )
+        .await;
+    let Err(ApiError::BadRequest { message }) = wrong else {
+        panic!("{wrong:?}");
+    };
+    assert!(message.contains("refused the sign-in"), "{message}");
+    assert_eq!(
+        add_and_call(&user, "Keyed", &url, header("key-1")).await,
+        "hello"
+    );
+
+    let listed = user.list_custom_mcp().await.unwrap();
+    assert_eq!(
+        listed[0].transport,
+        Some(McpTransportInfo::Http {
+            auth: McpAuthInfo::Headers {
+                names: vec!["x-api-key".to_owned()]
+            }
+        })
+    );
+    let row = user.custom_row("mcp_keyed").await.unwrap();
+    assert!(!row.config.to_string().contains("key-1"));
+
+    // base64("jo:pw")
+    let (url, _) = guarded_server("127.0.0.8", "authorization", "Basic am86cHc=").await;
+    let basic = McpAuth::Basic {
+        user: "jo".to_owned(),
+        password: SecretText::new("pw"),
+    };
+    assert_eq!(add_and_call(&user, "Basic", &url, basic).await, "hello");
+
+    // Changing the sign-in reconnects with the new one.
+    let (url, _) = guarded_server("127.0.0.9", "x-api-key", "key-2").await;
+    assert_eq!(
+        add_and_call(&user, "Moved", &url, header("key-2")).await,
+        "hello"
+    );
+    let changed = user
+        .set_custom_mcp_auth("mcp_moved", header("key-3"), None)
+        .await;
+    assert!(
+        matches!(changed, Err(ApiError::BadRequest { .. })),
+        "{changed:?}"
+    );
+    let changed = user
+        .set_custom_mcp_auth("mcp_moved", header("key-2"), None)
+        .await
+        .unwrap();
+    assert!(changed.server.connected);
 }

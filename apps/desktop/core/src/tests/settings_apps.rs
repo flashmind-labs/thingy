@@ -135,3 +135,34 @@ async fn the_loopback_ends_on_a_refusal_or_after_its_time() {
     assert!(matches!(late, Err(DesktopError::BadRequest(_))));
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
 }
+
+#[test]
+fn an_older_server_takes_only_what_add_mcp_server_carries() {
+    let http = |auth| McpTransport::Http {
+        url: "https://notes.example/mcp".into(),
+        auth,
+    };
+
+    assert!(matches!(older_add(http(McpAuth::None)), Ok((_, None))));
+    assert!(matches!(older_add(http(McpAuth::OAuth)), Ok((_, None))));
+    assert!(matches!(
+        older_add(http(McpAuth::Bearer { token: SecretText::new("t") })),
+        Ok((url, Some(token))) if url == "https://notes.example/mcp" && token.expose() == "t"
+    ));
+
+    let basic = http(McpAuth::Basic {
+        user: "jo".into(),
+        password: SecretText::new("p"),
+    });
+    let stdio = McpTransport::Stdio {
+        command: "npx".into(),
+        args: vec![],
+        env: vec![],
+        place: thingy_proto::McpPlace::Mac,
+    };
+    for transport in [basic, stdio] {
+        assert!(
+            matches!(older_add(transport), Err(DesktopError::BadRequest(why)) if why == SERVER_TOO_OLD)
+        );
+    }
+}

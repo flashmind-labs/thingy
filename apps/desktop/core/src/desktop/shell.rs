@@ -117,7 +117,7 @@ fn folder(cwd: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 /// Kills the command and everything in its process group.
-fn kill_group(child: &mut Child) {
+pub(super) fn kill_group(child: &mut Child) {
     #[cfg(unix)]
     if let Some(group) = child.id().and_then(|id| i32::try_from(id).ok()) {
         // SAFETY: killpg only sends a signal. The child leads its own group

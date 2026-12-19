@@ -33,13 +33,13 @@ use secrecy::ExposeSecret;
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio as ProcessStdio,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
     process::Command,
     time::timeout,
 };
@@ -336,7 +336,9 @@ fn note_failure(slot: &mut Slot, reason: String) {
 fn backoff_left(slot: &Slot) -> Option<Duration> {
     let failed_at = slot.failed_at?;
     let backoff = backoff(slot.failures);
-    backoff.checked_sub(failed_at.elapsed()).filter(|left| !left.is_zero())
+    backoff
+        .checked_sub(failed_at.elapsed())
+        .filter(|left| !left.is_zero())
 }
 
 pub(crate) fn backoff(failures: u32) -> Duration {
@@ -399,27 +401,47 @@ async fn open(target: &Target, mac: MacLink) -> Result<Live> {
         }
         Target::Stdio(stdio) => match stdio.place {
             McpPlace::Mac => open_on_mac(stdio, mac).await,
-            McpPlace::Server => {
-                if !server_shell::available() {
-                    bail!(
-                        "This Thingy server cannot run commands, so it cannot start this server. \
-                         Run it on the Mac instead."
-                    );
-                }
-
-                open_here(stdio, Path::new(server_shell::WORKSPACE)).await
-            }
+            McpPlace::Server => match server_dir() {
+                Some(dir) => open_here(stdio, &dir).await,
+                None => bail!(
+                    "This Thingy server cannot run commands, so it cannot start this server. \
+                     Run it on the Mac instead."
+                ),
+            },
             McpPlace::Unknown => bail!("This server runs in a place this Thingy does not know."),
         },
     }
 }
 
+/// Whether this server can start stdio servers of its own.
+pub(crate) fn runs_commands() -> bool {
+    server_dir().is_some()
+}
+
+/// Where server-run processes start: the workspace, only inside the server's container. Tests
+/// start theirs in the temporary folder.
+fn server_dir() -> Option<PathBuf> {
+    if server_shell::available() {
+        return Some(PathBuf::from(server_shell::WORKSPACE));
+    }
+
+    cfg!(test).then(std::env::temp_dir)
+}
+
 /// Starts `stdio` on this machine in `cwd`, with only the environment a
 /// server command gets and the server's own variables.
-pub(crate) async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
+async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
+    let home = server_shell::command_env()
+        .into_iter()
+        .find_map(|(name, value)| (name == "HOME").then_some(value));
     let mut command = Command::new(&stdio.command);
     command
-        .args(&stdio.args)
+        .args(
+            stdio
+                .args
+                .iter()
+                .map(|arg| expand_home(arg, home.as_deref())),
+        )
         .current_dir(cwd)
         .env_clear()
         .envs(server_shell::command_env())
@@ -463,6 +485,15 @@ pub(crate) async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
     })
 }
 
+/// `word` with a leading `~` read as `home`, as a shell would.
+fn expand_home(word: &str, home: Option<&str>) -> String {
+    match (word.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_owned(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => format!("{home}{rest}"),
+        _ => word.to_owned(),
+    }
+}
+
 /// Keeps the end of what `stream` writes in `tail`.
 async fn keep_tail(mut stream: impl AsyncRead + Unpin, tail: Arc<Mutex<String>>) {
     let mut buffer = [0u8; 1024];
@@ -495,10 +526,19 @@ async fn open_on_mac(stdio: &Stdio, mac: MacLink) -> Result<Live> {
     let Some(connection) = mac else {
         bail!(MAC_NOT_LINKED);
     };
-    let (mut send, mut recv) = connection
+    let (send, recv) = connection
         .open_bi()
         .await
         .map_err(|error| anyhow!("Thingy could not reach the Mac: {error}"))?;
+    start_bridged(send, recv, stdio).await
+}
+
+/// Asks the Mac on `send` and `recv` to start `stdio`, then speaks MCP over them.
+pub(crate) async fn start_bridged(
+    mut send: impl AsyncWrite + Unpin + Send + 'static,
+    mut recv: impl AsyncRead + Unpin + Send + 'static,
+    stdio: &Stdio,
+) -> Result<Live> {
     let request = Request::McpStdio {
         command: stdio.command.clone(),
         args: stdio.args.clone(),
@@ -542,20 +582,10 @@ async fn list(peer: &Peer<RoleClient>) -> Result<Vec<McpToolDef>> {
     Ok(tools.iter().map(tool_def).collect())
 }
 
-/// Lists `name`'s tools on a running connection, for tests.
+/// Lists the tools of a connection a test started itself.
 #[cfg(test)]
-pub(crate) async fn list_tools_of(direct: &Direct, name: &str) -> Result<Vec<McpToolDef>> {
-    let slot = direct.slot(name);
-    let slot = slot.lock().await;
-    let live = slot.live.as_ref().ok_or_else(|| anyhow!("not running"))?;
+pub(crate) async fn list_live(live: &Live) -> Result<Vec<McpToolDef>> {
     list(live.service.peer()).await
-}
-
-/// Puts `live` in `name`'s slot, for tests that start a process themselves.
-#[cfg(test)]
-pub(crate) async fn insert_live(direct: &Direct, name: &str, live: Live) {
-    direct.slot(name).lock().await.live = Some(live);
-    direct.set_state(name, McpProcess::Running);
 }
 
 /// The server's tool as flashmind's registry keeps it.
@@ -613,3 +643,7 @@ fn call_result(result: CallToolResult) -> McpToolCallResult {
         is_error: result.is_error.unwrap_or(false),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/apps_custom_mcp_direct.rs"]
+pub(crate) mod tests;

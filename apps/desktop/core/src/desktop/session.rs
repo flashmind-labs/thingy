@@ -334,6 +334,17 @@ impl Desktop {
         send: impl AsyncWrite + Unpin,
         mut recv: impl AsyncRead + Unpin,
     ) -> anyhow::Result<Ending> {
+        let first = match read_frame::<Request>(&mut recv).await? {
+            Some(first) => first,
+            None => return Ok(Ending::Finished),
+        };
+
+        // A stdio MCP server's stream carries its own bytes from here on.
+        if let Request::McpStdio { command, args, env } = first {
+            super::mcp::bridge(&command, &args, env, send, recv).await?;
+            return Ok(Ending::Finished);
+        }
+
         // Requests are read apart from the session, so one that comes while
         // an action waits for the user is seen.
         let (sender, mut requests) = mpsc::channel(1);
@@ -352,7 +363,7 @@ impl Desktop {
         };
 
         tokio::select! {
-            ending = self.session(send, &mut requests) => ending,
+            ending = self.session(send, first, &mut requests) => ending,
             ending = reading => ending,
         }
     }
@@ -360,6 +371,7 @@ impl Desktop {
     async fn session(
         &self,
         mut send: impl AsyncWrite + Unpin,
+        first: Request,
         requests: &mut mpsc::Receiver<io::Result<Request>>,
     ) -> anyhow::Result<Ending> {
         let id = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
@@ -373,8 +385,9 @@ impl Desktop {
         let mut goal = String::new();
         // Whether the server reads `Holding`, from `Begin`.
         let mut holds = false;
-        // A request that came while an action waited for the user.
-        let mut next = None;
+        // A request that came while an action waited for the user, or the
+        // stream's first.
+        let mut next = Some(first);
         // Where the overlay says the work is, once shown.
         let mut place = None;
         // Whether `Begin` came: a later one does not start the task over.

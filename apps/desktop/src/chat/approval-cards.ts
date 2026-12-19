@@ -34,9 +34,11 @@ export type Decision = "allow" | "session" | "always" | "deny";
 /// its card has no Always, and the Always key allows it.
 export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");
 
-/// A card the user can only allow once: a routine's grant, or installing a
-/// program or a skill, which asks every time. Always and the session key allow it.
-export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || /^install /.test(action ?? "");
+/// A card the user can only allow once: a routine's grant, installing a
+/// program, a skill or an MCP server, or removing an MCP server, which ask
+/// every time. Always and the session key allow it.
+export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
+const ONCE = /^install |^remove an MCP server$/;
 
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();

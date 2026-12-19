@@ -1,0 +1,525 @@
+//! `add_mcp_server`, `list_mcp_servers` and `remove_mcp_server`: the agent
+//! manages the MCP servers the user added, as Apps does. Adding and removing
+//! ask every time, outside the user's rules, and a turn on untrusted text
+//! never does either. The card shows header and variable names, never their
+//! values.
+
+use crate::{
+    account::user::User,
+    apps::{
+        custom_mcp::{Transport, tool_name},
+        permissions::ApprovalPayload,
+    },
+    protocol::{
+        ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpPlace, McpProcess,
+        McpSecretPair, McpServer, McpTransport, McpTransportInfo, SecretText,
+    },
+};
+use anyhow::Result;
+use async_trait::async_trait;
+use flashmind::types::tool::{Tool, ToolContext, ToolResult};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+pub(crate) const ADD: &str = "add_mcp_server";
+pub(crate) const LIST: &str = "list_mcp_servers";
+pub(crate) const REMOVE: &str = "remove_mcp_server";
+
+/// The cards' app and actions. The desktop offers only Allow and Deny for
+/// an action starting "install " and for `REMOVE_ACTION`.
+pub(crate) const APP_NAME: &str = "MCP servers";
+pub(crate) const ADD_ACTION: &str = "install an MCP server";
+pub(crate) const REMOVE_ACTION: &str = "remove an MCP server";
+
+/// Why a turn on untrusted text cannot change the user's servers.
+const UNTRUSTED: &str = "Not done: this turn started from text that came in from outside, such \
+     as an email, so it cannot add or remove MCP servers. Tell the user they can ask for it \
+     themselves.";
+
+pub(crate) struct AddMcpServerTool {
+    pub(crate) user: Arc<User>,
+    /// The call the user just allowed, which adds.
+    pub(crate) approved: Option<String>,
+    /// The turn started from untrusted text, so it never adds.
+    pub(crate) untrusted: bool,
+}
+
+pub(crate) struct ListMcpServersTool {
+    pub(crate) user: Arc<User>,
+}
+
+pub(crate) struct RemoveMcpServerTool {
+    pub(crate) user: Arc<User>,
+    pub(crate) approved: Option<String>,
+    pub(crate) untrusted: bool,
+}
+
+/// What the model passes to `add_mcp_server`.
+#[derive(Deserialize)]
+pub(crate) struct AddArgs {
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    auth: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    headers: Map<String, Value>,
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: Map<String, Value>,
+    #[serde(default)]
+    runs_on: Option<String>,
+}
+
+impl AddArgs {
+    /// The transport the arguments describe, or why they describe none.
+    pub(crate) fn transport(&self) -> Result<McpTransport, String> {
+        let pairs = |map: &Map<String, Value>| -> Vec<McpSecretPair> {
+            map.iter()
+                .map(|(name, value)| McpSecretPair {
+                    name: name.clone(),
+                    value: SecretText::new(match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    }),
+                })
+                .collect()
+        };
+        let secret = |text: &Option<String>| SecretText::new(text.clone().unwrap_or_default());
+
+        match (&self.url, &self.command) {
+            (Some(_), Some(_)) => Err("give either a url or a command, not both.".to_owned()),
+            (None, None) => Err("give the server's url, or the command that starts it.".to_owned()),
+            (Some(url), None) => {
+                let auth = match self.auth.as_deref().unwrap_or("none") {
+                    "none" => McpAuth::None,
+                    "oauth" => McpAuth::OAuth,
+                    "bearer" => McpAuth::Bearer {
+                        token: secret(&self.token),
+                    },
+                    "headers" => McpAuth::Headers {
+                        headers: pairs(&self.headers),
+                    },
+                    "basic" => McpAuth::Basic {
+                        user: self.user.clone().unwrap_or_default(),
+                        password: secret(&self.password),
+                    },
+                    other => {
+                        return Err(format!(
+                            "{other:?} is not a sign-in method: use none, oauth, bearer, headers \
+                             or basic."
+                        ));
+                    }
+                };
+                Ok(McpTransport::Http {
+                    url: url.clone(),
+                    auth,
+                })
+            }
+            (None, Some(command)) => {
+                let place = match self.runs_on.as_deref().unwrap_or("mac") {
+                    "mac" => McpPlace::Mac,
+                    "server" => McpPlace::Server,
+                    other => {
+                        return Err(format!("{other:?} is not a place: use mac or server."));
+                    }
+                };
+                Ok(McpTransport::Stdio {
+                    command: command.clone(),
+                    args: self.args.clone(),
+                    env: pairs(&self.env),
+                    place,
+                })
+            }
+        }
+    }
+}
+
+/// What the card shows of a server to add: everything but secrets.
+pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approval {
+    let field = |label: &str, value: String| ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
+    };
+    let mut fields = vec![field("Name", name.to_owned())];
+
+    match transport.info() {
+        McpTransportInfo::Http { auth } => {
+            fields.push(field("URL", given.to_owned()));
+            fields.push(field("Sign-in", auth_label(&auth)));
+        }
+        McpTransportInfo::Stdio {
+            env, place: where_, ..
+        } => {
+            fields.push(field("Runs", given.to_owned()));
+            fields.push(field("Where", place_label(where_).to_owned()));
+
+            if !env.is_empty() {
+                fields.push(field("Environment", env.join(", ")));
+            }
+        }
+        McpTransportInfo::Unknown => {}
+    }
+
+    Approval {
+        app: APP_NAME.to_owned(),
+        action: ADD_ACTION.to_owned(),
+        fields,
+    }
+}
+
+fn auth_label(auth: &McpAuthInfo) -> String {
+    match auth {
+        McpAuthInfo::None => "None, or the server's own sign-in if it asks".to_owned(),
+        McpAuthInfo::OAuth => "The server's own sign-in, in the browser".to_owned(),
+        McpAuthInfo::Bearer => "A bearer token".to_owned(),
+        McpAuthInfo::Headers { names } => format!("Headers: {}", names.join(", ")),
+        McpAuthInfo::Basic { user } => format!("Basic, as {user}"),
+        McpAuthInfo::Unknown => "Another method".to_owned(),
+    }
+}
+
+fn place_label(place: McpPlace) -> &'static str {
+    match place {
+        McpPlace::Mac => "On the user's Mac",
+        McpPlace::Server => "On the Thingy server",
+        McpPlace::Unknown => "Somewhere unknown",
+    }
+}
+
+#[async_trait]
+impl Tool for AddMcpServerTool {
+    fn name(&self) -> &str {
+        ADD
+    }
+
+    fn description(&self) -> &str {
+        "Add an MCP server to the user's apps, so its tools are yours from their next message. \
+         Use it when the user asks for a server, or when a well-known MCP server would do what \
+         they ask and they agree to add it. Give a url for a remote server (Streamable HTTP), \
+         with auth: none (the server's own sign-in starts if it asks), oauth, bearer (token), \
+         headers (name to value, such as X-API-Key) or basic (user and password). Or give the \
+         command and args that start a stdio server, such as npx with [\"-y\", \
+         \"@modelcontextprotocol/server-filesystem\", \"~/Documents\"], with env for its \
+         variables and runs_on: mac (the user's Mac, the default) or server. The user sees \
+         everything but the secrets and allows it first. Only use credentials the user gave \
+         you in this chat."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "A short name, such as Notion."},
+                "url": {"type": "string", "description": "The server's http or https URL."},
+                "auth": {
+                    "type": "string",
+                    "enum": ["none", "oauth", "bearer", "headers", "basic"],
+                    "description": "How to sign in to a url server; none when not given."
+                },
+                "token": {"type": "string", "description": "The bearer token."},
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "Header names to values, for auth headers."
+                },
+                "user": {"type": "string", "description": "The basic sign-in user."},
+                "password": {"type": "string", "description": "The basic sign-in password."},
+                "command": {"type": "string", "description": "The program that starts a stdio server, such as npx."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Its arguments."},
+                "env": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "Environment variables for a stdio server."
+                },
+                "runs_on": {
+                    "type": "string",
+                    "enum": ["mac", "server"],
+                    "description": "Where a stdio server runs; mac when not given."
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        })
+    }
+
+    /// Starting a stdio server may fetch its package first.
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(150)
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        match args.get("name").and_then(Value::as_str) {
+            Some(name) => format!("Adding the MCP server {name}"),
+            None => "Adding an MCP server".to_owned(),
+        }
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: AddArgs = match ctx.parse_args(ADD) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let transport = match args.transport() {
+            Ok(transport) => transport,
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not added: {reason}"))),
+        };
+        let (checked, given) = match Transport::from_request(transport.clone()) {
+            Ok(checked) => checked,
+            Err(error) => return Ok(ToolResult::failure(id, format!("Not added: {error}"))),
+        };
+
+        if self.approved.as_deref() != Some(id) {
+            let approval = add_card(args.name.trim(), &checked, &given);
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
+        }
+
+        let connect = match self
+            .user
+            .add_custom_mcp_with(&args.name, transport, None)
+            .await
+        {
+            Ok(connect) => connect,
+            Err(error) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Not added: {} Tell the user in one line.", said(&error)),
+                ));
+            }
+        };
+
+        Ok(match connect.auth_url {
+            Some(url) => ToolResult::success(
+                id,
+                format!(
+                    "Added {}, and it needs the user to sign in. Give them this link to open \
+                     on their Mac: {url}\nIts tools are yours from the message after they \
+                     signed in.",
+                    connect.server.name
+                ),
+            ),
+            None => ToolResult::success(id, added(&connect.server)),
+        })
+    }
+}
+
+/// What an error says to the user, without its kind.
+fn said(error: &ApiError) -> String {
+    match error {
+        ApiError::BadRequest { message } => message.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// What the model hears once a server connected: its tools, by the names it calls them.
+fn added(server: &McpServer) -> String {
+    let tools: Vec<String> = server
+        .tools
+        .iter()
+        .map(|tool| tool_name(&server.id, tool))
+        .collect();
+    let tools = if tools.is_empty() {
+        "none".to_owned()
+    } else {
+        tools.join(", ")
+    };
+    format!(
+        "Added and connected {} ({}). Its tools, yours from the user's next message: {tools}. \
+         Tell the user in one or two lines.",
+        server.name, server.id
+    )
+}
+
+#[async_trait]
+impl Tool for ListMcpServersTool {
+    fn name(&self) -> &str {
+        LIST
+    }
+
+    fn description(&self) -> &str {
+        "List the MCP servers the user added: each one's id, name, how it connects, whether it \
+         is ready and its tools."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({"type": "object", "properties": {}, "additionalProperties": false})
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Listing MCP servers".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let servers = match self.user.list_custom_mcp().await {
+            Ok(servers) => servers,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+
+        if servers.is_empty() {
+            return Ok(ToolResult::success(
+                id,
+                "The user has added no MCP servers.",
+            ));
+        }
+
+        let lines: Vec<String> = servers.iter().map(server_line).collect();
+        Ok(ToolResult::success(id, lines.join("\n")))
+    }
+}
+
+/// One server as `list_mcp_servers` tells it.
+fn server_line(server: &McpServer) -> String {
+    let how = match &server.transport {
+        Some(McpTransportInfo::Stdio { place, .. }) => {
+            format!(
+                "runs `{}` {}",
+                server.url,
+                place_label(*place).to_lowercase()
+            )
+        }
+        Some(McpTransportInfo::Http { auth }) => {
+            format!("{} with {}", server.url, auth_label(auth).to_lowercase())
+        }
+        _ => server.url.clone(),
+    };
+    let state = match &server.process {
+        Some(McpProcess::Running) => "running",
+        Some(McpProcess::Failed { .. }) => "failed last time",
+        _ if server.connected => "ready",
+        _ => "needs the user to sign in under Apps",
+    };
+    let tools: Vec<String> = server
+        .tools
+        .iter()
+        .map(|tool| tool_name(&server.id, tool))
+        .collect();
+    let mut line = format!(
+        "- {} (id {}): {how}; {state}; tools: {}",
+        server.name,
+        server.id,
+        if tools.is_empty() {
+            "none".to_owned()
+        } else {
+            tools.join(", ")
+        }
+    );
+
+    if let Some(McpProcess::Failed { reason }) = &server.process {
+        line.push_str(&format!(" (last failure: {reason})"));
+    }
+
+    line
+}
+
+#[derive(Deserialize)]
+struct RemoveArgs {
+    id: String,
+}
+
+#[async_trait]
+impl Tool for RemoveMcpServerTool {
+    fn name(&self) -> &str {
+        REMOVE
+    }
+
+    fn description(&self) -> &str {
+        "Remove an MCP server the user added, by the id list_mcp_servers gives, with its \
+         sign-in. The user allows it first."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "The server's id, such as mcp_notion."}
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Removing an MCP server".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: RemoveArgs = match ctx.parse_args(REMOVE) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let servers = match self.user.list_custom_mcp().await {
+            Ok(servers) => servers,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let Some(server) = servers.iter().find(|server| server.id == args.id.trim()) else {
+            return Ok(ToolResult::failure(
+                id,
+                "No added server has that id. Call list_mcp_servers for the ids.",
+            ));
+        };
+
+        if self.approved.as_deref() != Some(id) {
+            let field = |label: &str, value: String| ApprovalField {
+                label: label.to_owned(),
+                value,
+                item: None,
+                email: None,
+            };
+            let approval = Approval {
+                app: APP_NAME.to_owned(),
+                action: REMOVE_ACTION.to_owned(),
+                fields: vec![
+                    field("Name", server.name.clone()),
+                    field("Connects to", server.url.clone()),
+                ],
+            };
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
+        }
+
+        Ok(match self.user.remove_custom_mcp(&server.id).await {
+            Ok(()) => ToolResult::success(
+                id,
+                format!(
+                    "Removed {}. Its tools are gone from the user's next message.",
+                    server.name
+                ),
+            ),
+            Err(error) => ToolResult::failure(id, format!("Not removed: {}", said(&error))),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/tools_mcp_servers.rs"]
+mod tests;

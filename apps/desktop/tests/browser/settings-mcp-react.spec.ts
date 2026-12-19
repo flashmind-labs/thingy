@@ -96,3 +96,39 @@ test("the server header refreshes its tools and lists them again", async ({ page
   await expect(settings.getByRole("alert")).toHaveText("Tools did not refresh: Thingy could not connect to Notes. Check the URL.");
   await expect(settings.getByText("2 of 3 on")).toBeVisible();
 });
+
+test("an HTTP server shows its sign-in by name and changes it", async ({ page }) => {
+  const headers = { ...server, transport: { kind: "http", auth: { kind: "headers", names: ["X-API-Key"] } }, process: null };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [headers], list_mcp_tools: tools });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await settings.getByRole("button", { name: /Notes/ }).click();
+  await expect(settings.getByText("Custom headers: X-API-Key")).toBeVisible();
+  await settings.getByRole("button", { name: "Change sign-in" }).click();
+  await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("headers");
+  await expect(settings.getByRole("textbox", { name: "Header 1 name" })).toHaveValue("X-API-Key");
+  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
+  await settings.locator("#matoken").fill("new-token");
+  const changed = { ...server, transport: { kind: "http", auth: { kind: "bearer" } }, process: null };
+  await page.evaluate(value => { window.__navigation.respond("set_mcp_auth", value); window.__navigation.respond("list_mcp_servers", [value]); }, changed);
+  await settings.getByRole("button", { name: "Save and connect" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_mcp_auth").map(call => call.args))).toEqual([{ id: "notes", auth: { kind: "bearer", token: "new-token" } }]);
+  await expect(settings.getByText("Bearer token")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Change sign-in" })).toBeVisible();
+});
+
+test("a stdio server shows its command, variables, place and why it failed", async ({ page }) => {
+  const stdio = { ...server, url: "npx -y pkg", transport: { kind: "stdio", command: "npx", args: ["-y", "pkg"], env: ["API_KEY", "TEAM"], place: "server" }, process: { kind: "failed", reason: "npx: command not found" } };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [stdio], list_mcp_tools: tools });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await settings.getByRole("button", { name: /Notes/ }).click();
+  const connection = settings.locator(".dconn");
+  await expect(connection).toContainText("npx -y pkg");
+  await expect(connection).toContainText("API_KEY, TEAM");
+  await expect(connection).toContainText("Thingy server");
+  await expect(connection.getByRole("alert")).toHaveText("npx: command not found");
+  await expect(settings.getByRole("button", { name: "Change sign-in" })).toHaveCount(0);
+});

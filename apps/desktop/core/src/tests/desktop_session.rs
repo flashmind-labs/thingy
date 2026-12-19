@@ -820,3 +820,34 @@ async fn a_later_begin_does_not_undo_a_stop() {
         .await;
     assert_eq!(again, Reply::Stopped {});
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stdio_mcp_server_runs_on_a_stream_of_its_own() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let overlay = Arc::new(Recorded::default());
+    let link = Link::open(clicker(overlay.clone())).await;
+    let Session { mut send, recv } = link.session().await;
+    let mut recv = BufReader::new(recv);
+    let start = Request::McpStdio {
+        command: "sh".into(),
+        args: vec!["-c".into(), super::mcp::tests::FAKE_SERVER.into()],
+        env: super::mcp::tests::fake_env(),
+    };
+    write_frame(&mut send, &start).await.unwrap();
+    let started: Reply = read_frame(&mut recv).await.unwrap().unwrap();
+    assert!(matches!(started, Reply::Done { .. }), "{started:?}");
+
+    send.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{}}\n")
+        .await
+        .unwrap();
+    let line = recv.lines().next_line().await.unwrap().unwrap();
+    assert!(
+        line.contains("\"id\":7") && line.contains("hello from the Mac"),
+        "{line}"
+    );
+
+    send.finish().unwrap();
+    // It shows no overlay.
+    assert!(overlay.seen().is_empty(), "{:?}", overlay.seen());
+}

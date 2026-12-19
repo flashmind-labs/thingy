@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const app = { slug: "mail", name: "Mail", description: "Messages", logo_url: null, connected: true, configured: true, kind: "composio" };
 const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search"], icon_url: null };
 test("live list refresh keeps MCP draft, focus and selection", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
@@ -20,23 +20,26 @@ test("live list refresh keeps MCP draft, focus and selection", async ({ page }) 
   await expect(url).toHaveValue("https://example.test/mcp");
   expect(await url.evaluate(el => el === Reflect.get(window, "mcpDraft") && document.activeElement === el && el instanceof HTMLInputElement && el.selectionStart === 3 && el.selectionEnd === 7)).toBe(true);
   await url.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "My notes", url: "https://example.test/mcp", token: null }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "My notes", transport: { kind: "http", url: "https://example.test/mcp", auth: { kind: "none" } } }]);
 });
 
 test("a token typed into the add form is sent once and not kept", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "Add MCP server" }).click();
   await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://example.test/mcp");
+  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
   const token = settings.locator("#mtoken");
   await expect(token).toHaveAttribute("type", "password");
   await token.fill(" secret-token ");
   await token.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "My notes", url: "https://example.test/mcp", token: "secret-token" }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "My notes", transport: { kind: "http", url: "https://example.test/mcp", auth: { kind: "bearer", token: "secret-token" } } }]);
   await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("none");
+  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
   await expect(settings.locator("#mtoken")).toHaveValue("");
 });
 
@@ -51,23 +54,23 @@ test("connected list rows open with the keyboard", async ({ page }) => {
 });
 
 test("pending MCP add completes after Settings is reopened", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   let settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "Add MCP server" }).click();
   await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://example.test/mcp");
-  await page.evaluate(() => window.__navigation.hold("add_mcp_server"));
+  await page.evaluate(() => window.__navigation.hold("add_mcp_server_with"));
   await settings.getByRole("button", { name: /Add server/ }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").length)).toBe(1);
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("My notes");
   await expect(settings.getByRole("textbox", { name: "Name" })).toBeDisabled();
-  await page.evaluate(() => window.__navigation.release("add_mcp_server"));
+  await page.evaluate(() => window.__navigation.release("add_mcp_server_with"));
   await expect(settings.getByRole("button", { name: "Add MCP server" })).toBeVisible();
   await expect(settings.getByRole("textbox", { name: "Name" })).toHaveCount(0);
 });
@@ -87,14 +90,14 @@ test("an updated app logo retries after a previous image failed", async ({ page 
 });
 
 test("the add form starts at the URL and names the server after its host", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server: server });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "Add MCP server" }).click();
   const name = settings.getByRole("textbox", { name: "Name" }), url = settings.getByRole("textbox", { name: "Server URL" });
   await expect(url).toBeFocused();
-  expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname", "mtoken"]);
+  expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname"]);
 
   await url.fill("http://127.0.0.1:8080/mcp");
   await expect(name).toHaveValue("");
@@ -106,7 +109,7 @@ test("the add form starts at the URL and names the server after its host", async
   await url.fill("https://notes.example.com/mcp");
   await expect(name).toHaveValue("Notes");
   await url.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server").map(call => call.args))).toEqual([{ name: "Notes", url: "https://notes.example.com/mcp", token: null }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Notes", transport: { kind: "http", url: "https://notes.example.com/mcp", auth: { kind: "none" } } }]);
 });
 
 test("a name the user typed stays when the URL changes", async ({ page }) => {
@@ -176,4 +179,73 @@ test("refresh all reads every connected server's tools, one after another", asyn
   await page.evaluate(() => window.__navigation.release("connect_mcp_server"));
   await expect(settings.getByRole("button", { name: "Refresh all" })).toBeEnabled();
   expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "connect_mcp_server").map(call => call.args))).toEqual([{ id: "notes" }, { id: "wiki" }]);
+});
+
+test("custom headers and basic auth are sent with their values, then forgotten", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
+  const auth = settings.getByRole("combobox", { name: "Auth" });
+  await auth.selectOption("headers");
+  await settings.getByRole("textbox", { name: "Header 1 name" }).fill("X-API-Key");
+  await settings.getByLabel("Header 1 value").fill("k1");
+  await settings.getByRole("button", { name: "Add header" }).click();
+  await settings.getByRole("textbox", { name: "Header 2 name" }).fill("X-Org");
+  await settings.getByLabel("Header 2 value").fill("org");
+  await expect(settings.getByLabel("Header 1 value")).toHaveAttribute("type", "password");
+  await settings.getByRole("button", { name: /Add server/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Notes", transport: { kind: "http", url: "https://notes.example.com/mcp", auth: { kind: "headers", headers: [{ name: "X-API-Key", value: "k1" }, { name: "X-Org", value: "org" }] } } }]);
+
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://wiki.example.com/mcp");
+  await settings.getByRole("combobox", { name: "Auth" }).selectOption("basic");
+  await settings.getByRole("button", { name: /Add server/ }).click();
+  await expect(settings.getByText("Type the user name")).toBeVisible();
+  await settings.getByRole("textbox", { name: "User" }).fill("jo");
+  await settings.getByLabel("Password", { exact: true }).fill("pw");
+  await settings.getByRole("button", { name: /Add server/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").length)).toBe(2);
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args)[1])).toEqual({ name: "Wiki", transport: { kind: "http", url: "https://wiki.example.com/mcp", auth: { kind: "basic", user: "jo", password: "pw" } } });
+});
+
+test("a command server is split into its words and runs on this Mac unless moved", async ({ page }) => {
+  const stdio = { ...server, id: "files", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem '/srv/my files'", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: ["API_KEY"], place: "mac" }, process: { kind: "stopped" } };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await settings.getByRole("radio", { name: "Command (stdio)" }).click();
+  const line = settings.getByRole("textbox", { name: "Command" });
+  await expect(line).toBeFocused();
+  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toBeVisible();
+  await line.fill("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
+  await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Filesystem");
+  await settings.getByRole("button", { name: "Add variable" }).click();
+  await settings.getByRole("textbox", { name: "Variable 1 name" }).fill("API_KEY");
+  await settings.getByLabel("Variable 1 value").fill("secret");
+  await settings.getByRole("radio", { name: "Thingy server" }).click();
+  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toHaveCount(0);
+  await settings.getByRole("radio", { name: "This Mac" }).click();
+  await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
+  await line.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac" } }]);
+  await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
+});
+
+test("an error from the server shows on the add form", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "Add MCP server" }).click();
+  await settings.getByRole("radio", { name: "Command (stdio)" }).click();
+  await settings.getByRole("textbox", { name: "Command" }).fill("uvx mcp-server-git");
+  await page.evaluate(() => window.__navigation.rejectWith("add_mcp_server_with", "Update Thingy's server to use this."));
+  await settings.getByRole("button", { name: /Add server/ }).click();
+  await expect(settings.getByText("Update Thingy's server to use this.")).toBeVisible();
+  await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Git");
 });

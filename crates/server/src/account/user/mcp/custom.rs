@@ -18,7 +18,6 @@ use crate::{
         McpTransport, Notice, SecretText,
     },
     store::{CustomMcp, McpServerRow},
-    tools::server_shell,
 };
 use anyhow::Result;
 use flashmind::tools::mcp::{McpServerConfig, McpToolDef};
@@ -115,7 +114,7 @@ impl User {
                 .map_err(|error| ApiError::bad_request(error.to_string()))?
                 .to_string(),
             Transport::Stdio(stdio) => {
-                if stdio.place == McpPlace::Server && !server_shell::available() {
+                if stdio.place == McpPlace::Server && !custom_mcp::direct::runs_commands() {
                     return Err(ApiError::bad_request(
                         "This Thingy server cannot run commands. Run the server on the Mac.",
                     ));
@@ -221,7 +220,8 @@ impl User {
             ));
         }
 
-        let auth = Auth::try_from(auth).map_err(|error| ApiError::bad_request(error.to_string()))?;
+        let auth =
+            Auth::try_from(auth).map_err(|error| ApiError::bad_request(error.to_string()))?;
         custom.transport = Transport::Http { auth };
         custom.sign_in = false;
         self.store

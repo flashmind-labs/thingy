@@ -23,7 +23,9 @@ pub(crate) const MAX_COMMAND: usize = 4000;
 #[derive(Clone, Debug)]
 pub enum Transport {
     /// Streamable HTTP at the row's `url`.
-    Http { auth: Auth },
+    Http {
+        auth: Auth,
+    },
     Stdio(Stdio),
 }
 
@@ -33,7 +35,8 @@ pub enum Auth {
     /// No credentials. A server that asks for a sign-in still gets the OAuth
     /// one, as servers added before the choice did.
     None,
-    OAuth,
+    /// The server's own OAuth sign-in.
+    SignIn,
     Bearer(SecretString),
     /// Headers sent with every request.
     Headers(Vec<Header>),
@@ -68,7 +71,7 @@ impl fmt::Debug for Auth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Auth::None => "None",
-            Auth::OAuth => "OAuth",
+            Auth::SignIn => "OAuth",
             Auth::Bearer(_) => "Bearer",
             Auth::Headers(_) => "Headers",
             Auth::Basic { .. } => "Basic",
@@ -135,7 +138,11 @@ impl Transport {
 
     /// The transport saved in the row's `transport` column, or for a row
     /// from before it, HTTP with its `token` or else OAuth when it signed in.
-    pub(crate) fn stored(stored: Option<Value>, token: Option<SecretString>, sign_in: bool) -> Self {
+    pub(crate) fn stored(
+        stored: Option<Value>,
+        token: Option<SecretString>,
+        sign_in: bool,
+    ) -> Self {
         let parsed = stored.and_then(|value| match serde_json::from_value::<Stored>(value) {
             Ok(stored) => Some(stored.into()),
             Err(error) => {
@@ -147,7 +154,7 @@ impl Transport {
         parsed.unwrap_or_else(|| Transport::Http {
             auth: match (token, sign_in) {
                 (Some(token), _) => Auth::Bearer(token),
-                (None, true) => Auth::OAuth,
+                (None, true) => Auth::SignIn,
                 (None, false) => Auth::None,
             },
         })
@@ -182,7 +189,7 @@ impl Transport {
         matches!(
             self,
             Transport::Http {
-                auth: Auth::None | Auth::OAuth | Auth::Bearer(_)
+                auth: Auth::None | Auth::SignIn | Auth::Bearer(_)
             }
         )
     }
@@ -204,7 +211,7 @@ impl Auth {
     fn info(&self) -> McpAuthInfo {
         match self {
             Auth::None => McpAuthInfo::None,
-            Auth::OAuth => McpAuthInfo::OAuth,
+            Auth::SignIn => McpAuthInfo::OAuth,
             Auth::Bearer(_) => McpAuthInfo::Bearer,
             Auth::Headers(headers) => McpAuthInfo::Headers {
                 names: headers.iter().map(|h| h.name.to_string()).collect(),
@@ -219,11 +226,14 @@ impl Auth {
         let mut map = HeaderMap::new();
 
         match self {
-            Auth::None | Auth::OAuth => {}
+            Auth::None | Auth::SignIn => {}
             Auth::Bearer(token) => {
                 map.insert(
                     AUTHORIZATION,
-                    secret_value(&format!("Bearer {}", token.expose_secret()), "Authorization")?,
+                    secret_value(
+                        &format!("Bearer {}", token.expose_secret()),
+                        "Authorization",
+                    )?,
                 );
             }
             Auth::Headers(headers) => {
@@ -263,7 +273,7 @@ impl TryFrom<McpAuth> for Auth {
     fn try_from(auth: McpAuth) -> Result<Self, Self::Error> {
         Ok(match auth {
             McpAuth::None => Auth::None,
-            McpAuth::OAuth => Auth::OAuth,
+            McpAuth::OAuth => Auth::SignIn,
             McpAuth::Bearer { token } => {
                 let token = secret(&token)?.ok_or(TransportError::NoToken)?;
                 Auth::Bearer(token)
@@ -455,7 +465,7 @@ impl From<&Transport> for Stored {
             Transport::Http { auth } => Stored::Http {
                 auth: match auth {
                     Auth::None => StoredAuth::None,
-                    Auth::OAuth => StoredAuth::OAuth,
+                    Auth::SignIn => StoredAuth::OAuth,
                     Auth::Bearer(token) => StoredAuth::Bearer {
                         token: token.expose_secret().to_owned(),
                     },
@@ -495,7 +505,7 @@ impl From<Stored> for Transport {
             Stored::Http { auth } => Transport::Http {
                 auth: match auth {
                     StoredAuth::None => Auth::None,
-                    StoredAuth::OAuth => Auth::OAuth,
+                    StoredAuth::OAuth => Auth::SignIn,
                     StoredAuth::Bearer { token } => Auth::Bearer(token.into()),
                     StoredAuth::Headers { headers } => Auth::Headers(
                         headers
@@ -534,3 +544,7 @@ impl From<Stored> for Transport {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/apps_custom_mcp_transport.rs"]
+mod tests;

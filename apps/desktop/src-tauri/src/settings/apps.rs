@@ -10,8 +10,9 @@ use thingy_desktop_core::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpServer, McpTools,
-    RemoveAppAccount, RemoveMcpServer, SecretText, SetMcpTool,
+    AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpAuth,
+    McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
+    SecretText, SetMcpTool,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -87,24 +88,89 @@ pub async fn list_mcp_servers(thingy: Service<'_>) -> Result<Vec<McpServer>> {
     thingy.call(ListMcpServers {}).await
 }
 
-/// Adds a server by its URL, with the bearer `token` the server gave, if
-/// any. One that needs a sign-in opens it in the browser and comes back not
-/// connected yet; the browser coming back to this Mac finishes it, as
-/// `signed_in` tells.
+/// Adds a server reached over `transport`: a URL with its sign-in, or a
+/// command this Mac or the server runs. One that needs a sign-in opens it
+/// in the browser and comes back not connected yet; the browser coming
+/// back to this Mac finishes it, as `signed_in` tells.
 #[tauri::command]
-pub async fn add_mcp_server(
+pub async fn add_mcp_server_with(
     app: AppHandle,
     sign_in: State<'_, SignIn>,
     name: String,
-    url: String,
-    token: Option<String>,
+    transport: McpTransport,
 ) -> Result<McpServer> {
-    let token = token
-        .filter(|token| !token.trim().is_empty())
-        .map(SecretText::new);
     sign_in
-        .add_mcp_server(name, url, token, signed_in(app))
+        .add_mcp_server_with(name, tidy_transport(transport), signed_in(app))
         .await
+}
+
+/// Changes how Thingy signs in to server `id`, then connects it again as
+/// `connect_mcp_server` does.
+#[tauri::command]
+pub async fn set_mcp_auth(
+    app: AppHandle,
+    sign_in: State<'_, SignIn>,
+    id: String,
+    auth: McpAuth,
+) -> Result<McpServer> {
+    sign_in
+        .set_mcp_auth(id, tidy_auth(auth), signed_in(app))
+        .await
+}
+
+/// `transport` with its text trimmed and rows without a name dropped.
+fn tidy_transport(transport: McpTransport) -> McpTransport {
+    match transport {
+        McpTransport::Http { url, auth } => McpTransport::Http {
+            url: url.trim().to_owned(),
+            auth: tidy_auth(auth),
+        },
+        McpTransport::Stdio {
+            command,
+            args,
+            env,
+            place,
+        } => McpTransport::Stdio {
+            command: command.trim().to_owned(),
+            args,
+            env: tidy_pairs(env),
+            place,
+        },
+    }
+}
+
+/// `auth` with its secrets trimmed. An empty bearer token is no sign-in,
+/// and headers without a name are dropped.
+fn tidy_auth(auth: McpAuth) -> McpAuth {
+    match auth {
+        McpAuth::Bearer { token } => match token.expose().trim() {
+            "" => McpAuth::None,
+            token => McpAuth::Bearer {
+                token: SecretText::new(token),
+            },
+        },
+        McpAuth::Headers { headers } => McpAuth::Headers {
+            headers: tidy_pairs(headers),
+        },
+        McpAuth::Basic { user, password } => McpAuth::Basic {
+            user: user.trim().to_owned(),
+            password: SecretText::new(password.expose().trim()),
+        },
+        auth @ (McpAuth::None | McpAuth::OAuth) => auth,
+    }
+}
+
+fn tidy_pairs(pairs: Vec<McpSecretPair>) -> Vec<McpSecretPair> {
+    pairs
+        .into_iter()
+        .filter_map(|pair| {
+            let name = pair.name.trim();
+            (!name.is_empty()).then(|| McpSecretPair {
+                name: name.to_owned(),
+                value: SecretText::new(pair.value.expose().trim()),
+            })
+        })
+        .collect()
 }
 
 /// Connects server `id` again, signing in again when it has to.

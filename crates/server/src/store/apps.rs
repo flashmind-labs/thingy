@@ -1,9 +1,7 @@
 //! Per-user app settings: server-managed MCP servers and app permissions.
 
 use super::Store;
-use crate::{
-    account::user::UserKey, apps::custom_mcp::Transport, protocol::PermissionLevel,
-};
+use crate::{account::user::UserKey, apps::custom_mcp::Transport, protocol::PermissionLevel};
 use anyhow::Result;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;

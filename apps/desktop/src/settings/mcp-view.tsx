@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import { Spinner } from "../ui/kit.tsx";
-import { RefreshButton, ServerIcon } from "./apps-list-view.tsx";
+import { AuthFields, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
+import { authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
@@ -9,18 +11,54 @@ interface Props {
   /// The server's tools being read again, or why that failed.
   refresh: McpRefresh | null; refreshTools(): void;
   toggle(name: string): void; confirmRemove(): void; cancelRemove(): void; remove(): void;
+  /// Whether its browser sign-in is open; the Change sign-in fields while open, and why the change failed.
+  waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
+  startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
 }
 type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
   return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
+    <Connection p={p} />
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span>{count} of {tools.tools.length} on</span></div>
       {p.perms ? <Grouped tools={tools} perms={p.perms} p={p} /> : tools.tools.map(tool => <Row key={tool.name} tool={tool} p={p} />)}
       <div className="dmuted dpad dblock">Tools the server marks as read only run without asking; the rest ask first unless you allow them.</div></>}
     <div className="dpad dline">{p.confirming ? <><span className="dmuted">Thingy stops using this server</span><button className="dbtn quiet" disabled={p.busy} onClick={p.cancelRemove}>Cancel</button><button className="dbtn warn" disabled={p.busy} onClick={p.remove}>Remove</button></> : <button className="dbtn warn" disabled={p.busy} onClick={p.confirmRemove}>Remove server</button>}</div>
   </div></>;
+}
+
+/// How Thingy reaches the server, with no secret: an HTTP server's sign-in, which it can
+/// change, or a stdio server's command, variables, place and process.
+function Connection({ p }: { p: Props }) {
+  const transport = p.server.transport;
+  if (!transport || transport.kind === "unknown") return null;
+
+  if (transport.kind === "stdio") {
+    const process = p.server.process ? processLine(p.server.process) : null;
+    return <><div className="dsec">Connection</div><div className="dform dconn">
+      <Fact title="Command"><span className="dmono">{joinCommandLine(transport.command, transport.args)}</span></Fact>
+      {transport.env.length > 0 && <Fact title="Environment"><span className="dmono">{transport.env.join(", ")}</span></Fact>}
+      <Fact title="Runs on">{placeLabel(transport.place)}</Fact>
+      {process && <Fact title="Status">{process.kind === "error" ? <span className="derr" role="alert">{process.text}</span> : process.text}</Fact>}
+    </div></>;
+  }
+
+  const edit = p.authEdit, failed = p.authError?.field === "form" ? p.authError.message : "";
+  return <><div className="dsec">Connection</div>
+    {edit
+      ? <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
+        <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
+        {failed && <div className="derr" role="alert">{failed}</div>}
+        <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Save and connect</button><button type="button" className="dbtn quiet" onClick={p.cancelAuth}>Cancel</button></>}</div>
+      </form>
+      : <div className="dform dconn"><Fact title="Sign-in">{authSummary(transport.auth)}</Fact>
+        <div className="dline">{p.waiting ? <span className="dmuted"><Spinner /> Waiting for browser…</span> : <button type="button" className="dbtn small" disabled={p.busy} onClick={p.startAuth}>Change sign-in</button>}</div></div>}</>;
+}
+
+function Fact({ title, children }: { title: string; children: ReactNode }) {
+  return <div className="dfact"><span>{title}</span><span>{children}</span></div>;
 }
 
 /// The server's tools grouped by what it says each does, then those Thingy cannot use.

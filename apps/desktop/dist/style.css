@@ -624,6 +624,16 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dform.dmcp { padding: 6px 10px 4px; gap: 10px }
 .dfield input.url { font-family: var(--mono); font-size: 12.5px }
 .dappr .dtag, .dappr .dbtn { flex: none; white-space: nowrap }
+.dpairs { gap: 6px }
+.dpair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; align-items: center }
+.dpair input { min-width: 0 }
+.dfield small.note { font-size: 12px; color: var(--muted) }
+/* How an added server connects, in its detail view. */
+.dform.dconn { padding: 6px 10px 10px; gap: 6px }
+.dfact { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 19px }
+.dfact > span:first-child { color: var(--muted) }
+.dfact > span:last-child { overflow-wrap: anywhere }
+.dfact .dmono { font-size: 12.5px }
 
 /* A file attached to a prompt: name and size beside a document icon. In the
    prompt it has a remove button like a picture; under a sent prompt it opens. */

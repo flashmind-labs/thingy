@@ -1,12 +1,12 @@
-import { createElement, createRef, type ReactElement } from "react";
+import { createElement, createRef, type ReactElement, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { openBarPage } from "../bar/bar-app.tsx";
-import { AppsListView } from "./apps-list-view.tsx";
+import { AppsListView, type Edit } from "./apps-list-view.tsx";
 import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
-import { nameAfterUrl } from "./mcp-add-state.ts";
+import { authDraftOf, checkAuth, checkDraft, emptyDraft, nameAfterCommand, nameAfterUrl, type AddDraft, type AuthDraft, type FormField } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -46,7 +46,27 @@ export interface McpServer {
   tools: string[];
   /// The icon of the server's site; null when it has none or the server is too old to send it.
   icon_url: string | null;
+  /// How Thingy reaches it, without any secret; null from a server too old to say.
+  transport: McpTransportInfo | null;
+  /// A stdio server's process; null for an HTTP server or from an older server.
+  process: McpProcess | null;
 }
+
+/// How an HTTP server signs in, as the server lists it: the method and its names, no secret.
+export type McpAuthInfo =
+  | { kind: "none" } | { kind: "oauth" } | { kind: "bearer" }
+  | { kind: "headers"; names: string[] }
+  | { kind: "basic"; user: string }
+  | { kind: "unknown" };
+
+/// How Thingy reaches an added server, as the server lists it.
+export type McpTransportInfo =
+  | { kind: "http"; auth: McpAuthInfo }
+  | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown" }
+  | { kind: "unknown" };
+
+/// A stdio server's process. It starts on first use and stops when idle.
+export type McpProcess = { kind: "stopped" } | { kind: "running" } | { kind: "failed"; reason: string } | { kind: "unknown" };
 
 /// A server's tools being read again, or why that failed, shown on its row and in its header.
 export type McpRefresh = { kind: "busy" } | { kind: "failed"; message: string };
@@ -101,13 +121,10 @@ interface AppsState {
   /// whose sign-in is open in the browser.
   servers: McpServer[] | null;
   adding: boolean;
-  serverName: string;
-  /// Whether the user typed the name, which stops it following the URL.
-  nameTyped: boolean;
-  serverUrl: string;
-  /// The token typed into the add form; cleared once the form closes.
-  serverToken: string;
-  addError: string;
+  /// What is typed into the add form, secrets included; cleared once the form closes.
+  draft: AddDraft;
+  /// The field the last add failed on, and why.
+  addError: { field: FormField | "form"; message: string } | null;
   waiting: string | null;
   /// A server id, "new" or `account:<id>` while that is busy.
   busy: string | null;
@@ -120,6 +137,9 @@ interface AppsState {
   /// What each of the open server's tools does, when the server says.
   serverPerms: AppTools | null;
   unadd: boolean;
+  /// The open server's Change sign-in fields while they are open, and why the change failed.
+  authEdit: AuthDraft | null;
+  authError: { field: FormField | "form"; message: string } | null;
   /// Fastmail's accounts by app slug, the agent's default first; missing when
   /// the server is too old to list them.
   accounts: Record<string, AppAccount[]>;
@@ -131,8 +151,8 @@ interface AppsState {
 /// The Apps view: every app, the one being connected and the one whose
 /// permissions are open.
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
-  servers: null, adding: false, serverName: "", nameTyped: false, serverUrl: "", serverToken: "", addError: "", waiting: null, busy: null, refresh: new Map(),
-  server: null, tools: null, serverPerms: null, unadd: false,
+  servers: null, adding: false, draft: emptyDraft(), addError: null, waiting: null, busy: null, refresh: new Map(),
+  server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null,
   accounts: {}, removing: null, accountsError: "" };
 
 /// Stops waiting for a browser sign-in.
@@ -167,7 +187,9 @@ export function appsOut() {
 }
 const hosted = () => host;
 /// The add form's fields, so a failed add can put focus back.
-const addFields = { name: createRef<HTMLInputElement>(), url: createRef<HTMLInputElement>(), token: createRef<HTMLInputElement>() };
+const addFields: AddFields = { name: createRef<HTMLInputElement>(), url: createRef<HTMLInputElement>(), line: createRef<HTMLInputElement>() };
+/// The add form's inputs that focus moves to.
+export interface AddFields { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null>; line: RefObject<HTMLInputElement | null> }
 /// Whether Apps shows `view`, in Settings or on the page.
 const viewIs = (view: AppsView) => {
   const at = hosted();
@@ -264,9 +286,9 @@ export function drawApps() {
   if (!current || !viewIs("apps")) return;
   current.render(createElement(AppsListView, {
     apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
-    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, serverName: A.serverName, serverUrl: A.serverUrl, serverToken: A.serverToken,
-    fields: addFields, changeName: (value: string) => { A.serverName = value; A.nameTyped = true; }, changeUrl, changeToken: (value: string) => { A.serverToken = value; },
-    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.serverName = ""; A.nameTyped = false; A.serverUrl = ""; A.serverToken = ""; A.addError = ""; drawApps(); },
+    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, draft: A.draft,
+    fields: addFields, changeDraft,
+    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.draft = emptyDraft(); A.addError = null; drawApps(); },
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
@@ -282,36 +304,52 @@ export function hostOf(url: string) {
   try { return new URL(url).host; } catch { return url; }
 }
 
-/// Takes the URL typed into the add form, and names the server after it until the user types a name.
-function changeUrl(value: string) {
-  A.serverUrl = value;
-  A.serverName = nameAfterUrl({ name: A.serverName, nameTyped: A.nameTyped }, value);
+/// Takes a change to the add form. Typed text only updates the draft, since the inputs keep
+/// their own value; a change of choice or rows (`redraw`) draws the form again. The name follows
+/// the URL or command line until the user types one.
+function changeDraft(edit: Edit<AddDraft>, redraw: boolean) {
+  const previous = A.draft, next = edit(previous);
+  const follows = !next.nameTyped && (next.via !== previous.via || next.url !== previous.url || next.line !== previous.line);
+  A.draft = follows ? { ...next, name: next.via === "http" ? nameAfterUrl(next, next.url) : nameAfterCommand(next, next.line) } : next;
   const field = addFields.name.current;
-  if (field && field.value !== A.serverName) field.value = A.serverName;
+  if (field && field.value !== A.draft.name) field.value = A.draft.name;
+  if (A.addError && A.addError.field !== "form") A.addError = null;
+  if (redraw) drawApps();
+}
+
+/// The add form's input that shows `field`'s mistake, when it has one of its own.
+function addInput(field: FormField | "form"): RefObject<HTMLInputElement | null> {
+  return field === "name" ? addFields.name : field === "line" ? addFields.line : field === "url" || A.draft.via === "http" ? addFields.url : addFields.line;
 }
 
 let addFormVersion = 0;
-export function cancelServerAdd() { addFormVersion++; A.adding = false; A.serverToken = ""; A.addError = ""; drawApps(); }
+export function cancelServerAdd() { addFormVersion++; A.adding = false; A.draft = emptyDraft(); A.addError = null; drawApps(); }
 export async function addServer() {
   if (A.busy) return;
-  const version = addFormVersion;
-  const name = A.serverName.trim(), url = A.serverUrl.trim(), token = A.serverToken.trim() || null;
-  if (!name || !url) return (url ? addFields.name : addFields.url).current?.focus();
+  const version = addFormVersion, checked = checkDraft(A.draft);
+
+  if (checked.kind === "invalid") {
+    const empty = checked.field === "url" || checked.field === "name" || checked.field === "line" && checked.message === "Command";
+    A.addError = empty ? null : { field: checked.field, message: checked.message };
+    drawApps();
+    return addInput(checked.field).current?.focus();
+  }
+
   A.busy = "new";
-  A.addError = "";
+  A.addError = null;
   drawApps();
 
   try {
-    const server = await invoke<McpServer>("add_mcp_server", { name, url, token });
-    if (addFormVersion === version) { A.adding = false; A.serverName = ""; A.nameTyped = false; A.serverUrl = ""; A.serverToken = ""; }
-    if (!server.connected) A.waiting = server.id;
+    const server = await invoke<McpServer>("add_mcp_server_with", checked.value);
+    if (addFormVersion === version) { A.adding = false; A.draft = emptyDraft(); }
+    if (waitsForBrowser(server)) A.waiting = server.id;
   } catch (e) {
-    if (addFormVersion === version) A.addError = String(e);
+    if (addFormVersion === version) A.addError = { field: "form", message: String(e) };
   }
 
   A.busy = null;
   await loadApps();
-  if (A.adding && addFormVersion === version) addFields.url.current?.focus();
+  if (A.adding && addFormVersion === version) addInput("form").current?.focus();
 }
 
 async function serverAction(kind: "connect" | "remove", id: string) {
@@ -323,7 +361,7 @@ async function serverAction(kind: "connect" | "remove", id: string) {
   try {
     if (kind === "connect") {
       const server = await invoke<McpServer>("connect_mcp_server", { id });
-      if (!server.connected) A.waiting = id;
+      if (waitsForBrowser(server)) A.waiting = id;
     } else {
       await invoke("remove_mcp_server", { id });
     }
@@ -360,13 +398,17 @@ async function readToolsAgain(id: string) {
   try {
     const server = await invoke<McpServer>("connect_mcp_server", { id });
     A.refresh.delete(id);
-    if (!server.connected) { A.waiting = id; return; }
+    if (waitsForBrowser(server)) { A.waiting = id; return; }
     A.servers = A.servers?.map(item => item.id === id ? { ...server, icon_url: server.icon_url ?? item.icon_url } : item) ?? null;
     if (A.server?.id === id) await reloadServerTools(id);
   } catch (error) {
     A.refresh.set(id, { kind: "failed", message: refreshFailure(error) });
   }
 }
+
+/// Whether a server that came back not connected is waiting on a browser sign-in. A stdio
+/// server has none: it failed to start, and says why in its process.
+const waitsForBrowser = (server: McpServer) => !server.connected && server.transport?.kind !== "stdio";
 
 /// What a server's row and header say when its tools could not be read again.
 export function refreshFailure(error: unknown): string {
@@ -388,7 +430,17 @@ listen<string | null>("mcp-signed-in", e => {
   A.waiting = null;
   if (e.payload) A.error = `Sign-in did not finish: ${e.payload}`;
   if (viewIs("apps")) loadApps();
+  if (viewIs("mcp") && A.server) void signedInHere(A.server.id);
 });
+
+/// The open server after a browser sign-in ended: listed again, with its tools.
+async function signedInHere(id: string) {
+  const servers = await invoke<McpServer[] | null>("list_mcp_servers").catch(() => null);
+  if (servers) A.servers = servers;
+  if (A.server?.id !== id) return;
+  await reloadServerTools(id);
+  drawMcpTools();
+}
 
 /// Signs in to `app` through the browser, with `add` to add an account to
 /// it. The error, unless the user cancelled, is kept on the app's row, where
@@ -454,7 +506,7 @@ export async function renderMcpServer(server: McpServer | undefined) {
   disposePerms();
   disposeApps();
   showView("mcp", server.id);
-  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, error: "" });
+  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, authEdit: null, authError: null, error: "" });
   mcpBusy = false;
   mcpRoot = mountView("mcp");
   const owner = mcpRoot;
@@ -496,10 +548,40 @@ export function drawMcpTools() {
     cancel: () => { A.confirmTool = null; drawMcpTools(); } };
   current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
+    waiting: A.waiting === server.id, authEdit: A.authEdit, authError: A.authError,
+    startAuth: () => { if (server.transport?.kind === "http") { A.authEdit = authDraftOf(server.transport.auth); A.authError = null; drawMcpTools(); } },
+    changeAuth: (edit: Edit<AuthDraft>, redraw: boolean) => { if (!A.authEdit) return; A.authEdit = edit(A.authEdit); if (A.authError) { A.authError = null; drawMcpTools(); } else if (redraw) drawMcpTools(); },
+    cancelAuth: () => { A.authEdit = null; A.authError = null; drawMcpTools(); },
+    saveAuth: () => void saveAuth(server),
     confirmRemove: () => { A.unadd = true; drawMcpTools(); },
     cancelRemove: () => { A.unadd = false; drawMcpTools(); },
     remove: () => void removeServer(server),
   }));
+}
+/// Sends the Change sign-in fields, then shows the server as it connected, or waits for its
+/// browser sign-in as reconnecting does.
+async function saveAuth(server: McpServer) {
+  const draft = A.authEdit;
+  if (!draft || mcpBusy) return;
+  const checked = checkAuth(draft);
+  if (checked.kind === "invalid") { A.authError = { field: checked.field, message: checked.message }; drawMcpTools(); return; }
+
+  const owner = mcpRoot, here = () => mcpRoot === owner && viewIs("mcp") && A.server?.id === server.id;
+  mcpBusy = true; A.authError = null; drawMcpTools();
+
+  try {
+    const changed = await invoke<McpServer>("set_mcp_auth", { id: server.id, auth: checked.value });
+    A.servers = A.servers?.map(item => item.id === server.id ? { ...changed, icon_url: changed.icon_url ?? item.icon_url } : item) ?? null;
+    if (here()) {
+      A.authEdit = null;
+      if (changed.connected) await reloadServerTools(server.id);
+      else { if (waitsForBrowser(changed)) A.waiting = server.id; A.server = { ...changed, icon_url: changed.icon_url ?? server.icon_url }; }
+    }
+  } catch (error) {
+    if (here()) A.authError = { field: "form", message: String(error) };
+  }
+
+  if (here()) { mcpBusy = false; drawMcpTools(); }
 }
 async function setTool(name: string, enabled: boolean) {
   const server = A.server;

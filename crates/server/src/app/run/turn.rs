@@ -376,6 +376,24 @@ impl App {
             }));
         }
 
+        // Adding or removing an MCP server asks every time, outside the rules, so a turn
+        // nobody watches never gets them; one on untrusted text gets them only to refuse.
+        registry.register(Arc::new(tools::mcp_servers::ListMcpServersTool {
+            user: user.clone(),
+        }));
+        if !background {
+            registry.register(Arc::new(tools::mcp_servers::AddMcpServerTool {
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+            registry.register(Arc::new(tools::mcp_servers::RemoveMcpServerTool {
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+        }
+
         // Commands on the server run without asking, like the Mac's, so a turn
         // on untrusted text never gets them.
         if !untrusted && tools::server_shell::available() {

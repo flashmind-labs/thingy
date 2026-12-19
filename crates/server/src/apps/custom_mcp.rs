@@ -1002,8 +1002,13 @@ impl Tool for CustomTool {
         }
     }
 
+    /// A stdio server may fetch its package before it starts.
     fn timeout_secs(&self) -> Option<u64> {
-        Some(60)
+        Some(if self.target.as_ref().is_some_and(Target::is_stdio) {
+            150
+        } else {
+            60
+        })
     }
 
     fn max_output_bytes(&self) -> usize {

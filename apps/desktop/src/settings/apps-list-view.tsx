@@ -2,15 +2,25 @@ import { appLogo } from "../chat/approvals.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
-import { hostOf, type App, type AppAccount, type ConnectError, type McpRefresh, type McpServer } from "./apps.ts";
+import type { AddFields, App, AppAccount, ConnectError, McpRefresh, McpServer } from "./apps.ts";
+import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow } from "./mcp-add-state.ts";
+
+/// A mistake shown on the field it belongs to; `form` is one the server sent back.
+/// A change to a form's draft, made to the draft as it is when the change lands, since inputs
+/// keep their own text and the form is not drawn again for each key.
+export type Edit<T> = (current: T) => T;
+
+export type FormError = { field: FormField | "form"; message: string } | null;
 
 interface Props {
   apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null; connectError: ConnectError | null;
-  servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: string; serverName: string; serverUrl: string; serverToken: string; fields: { name: RefObject<HTMLInputElement | null>; url: RefObject<HTMLInputElement | null>; token: RefObject<HTMLInputElement | null> }; changeName(value: string): void; changeUrl(value: string): void; changeToken(value: string): void;
+  servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: FormError; draft: AddDraft; fields: AddFields;
+  /// Takes the add form as typed; `redraw` when a choice or a row changed rather than text.
+  changeDraft(edit: Edit<AddDraft>, redraw: boolean): void;
   /// Servers whose tools are being read again, or failed to be, by id.
   refresh: ReadonlyMap<string, McpRefresh>; refreshServer(id: string): void; refreshAll(): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
@@ -42,7 +52,7 @@ function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   const openable = server.connected && p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
   const refresh = p.refresh.get(server.id) ?? null, failed = refresh?.kind === "failed" ? refresh.message : null;
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
-    <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{hostOf(server.url)}</small>}</span>
+    <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small className={server.transport?.kind === "stdio" ? "dmono" : undefined}>{serverSubtitle(server)}</small>}</span>
     {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton server={server} refresh={refresh} run={p.refreshServer} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
   </div>;
 }
@@ -52,14 +62,53 @@ export function RefreshButton({ server, refresh, run }: { server: McpServer; ref
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${server.name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(server.id); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
 function AddServer({ p }: { p: Props }) {
-  const url = p.fields.url, busy = p.busy === "new";
-  useLayoutEffect(() => { url.current?.focus(); }, []);
+  const draft = p.draft, busy = p.busy === "new", error = p.addError, change = p.changeDraft;
+  const http = draft.via === "http", first = http ? p.fields.url : p.fields.line;
+  useLayoutEffect(() => { first.current?.focus(); }, [draft.via]);
+  const top = error?.field === "form" || error?.field === (http ? "url" : "line") ? error.message : "";
   return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.add(); }}>
-    <label className={`dfield${p.addError ? " err" : ""}`}><span>{p.addError || "Server URL"}</span><input ref={url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={p.serverUrl} onChange={e => p.changeUrl(e.currentTarget.value)} disabled={busy} /></label>
-    <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={p.serverName} onChange={e => p.changeName(e.currentTarget.value)} disabled={busy} /></label>
-    <label className="dfield"><span>Token <small className="dmuted">Only if the server gives you one</small></span><input ref={p.fields.token} id="mtoken" type="password" maxLength={8192} placeholder="Optional" autoComplete="off" spellCheck={false} defaultValue={p.serverToken} onChange={e => p.changeToken(e.currentTarget.value)} disabled={busy} /></label>
+    <div className="dfield"><span>Connect with</span><div className="dchips" role="radiogroup" aria-label="Connect with">{([["http", "URL (HTTP)"], ["stdio", "Command (stdio)"]] as const).map(([via, label]) => <button key={via} type="button" className="dchip" role="radio" aria-checked={draft.via === via} aria-pressed={draft.via === via} data-via={via} disabled={busy} onClick={() => change(d => ({ ...d, via }), true)}>{label}</button>)}</div></div>
+    {http
+      ? <label className={`dfield${top ? " err" : ""}`}><span>{top || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} disabled={busy} /></label>
+      : <label className={`dfield${top ? " err" : ""}`}><span>{top || "Command"}</span><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" autoComplete="off" spellCheck={false} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} disabled={busy} /></label>}
+    <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} disabled={busy} /></label>
+    {http
+      ? <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
+      : <>
+        <PairRows rows={draft.env} title="Environment variables" what="Variable" placeholder="API_KEY" add="Add variable" prefix="menv" error={error?.field === "env" ? error.message : ""} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
+        <div className="dfield"><span>Runs on</span><div className="dchips" role="radiogroup" aria-label="Runs on">{([["mac", "This Mac"], ["server", "Thingy server"]] as const).map(([place, label]) => <button key={place} type="button" className="dchip" role="radio" aria-checked={draft.place === place} aria-pressed={draft.place === place} data-place={place} disabled={busy} onClick={() => change(d => ({ ...d, place }), true)}>{label}</button>)}</div>{draft.place === "mac" && <small className="note">Works only while this Mac is linked to Thingy.</small>}</div>
+      </>}
     <div className="dline">{busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Add server<kbd><Icon name="ret" /></kbd></button><button type="button" className="dbtn quiet" onClick={p.cancelAdd}>Cancel</button></>}</div>
   </form>;
+}
+
+/// How an HTTP server signs in: the method, then the fields it needs. Secrets are password
+/// inputs. Shared by the add form and a server's Change sign-in.
+export function AuthFields({ auth, error, busy, prefix, change }: { auth: AuthDraft; error: FormError; busy: boolean; prefix: string; change(edit: Edit<AuthDraft>, redraw: boolean): void }) {
+  const said = (field: FormField) => error?.field === field ? error.message : "";
+  const secret = { type: "password", autoComplete: "off", spellCheck: false, maxLength: 8192, disabled: busy } as const;
+  return <>
+    <label className="dfield"><span>Auth</span><select id={`${prefix}auth`} value={auth.choice} disabled={busy} onChange={e => { const choice = parseAuthChoice(e.currentTarget.value); change(a => chooseAuth(a, choice), true); }}>{AUTH_CHOICES.map(item => <option key={item.choice} value={item.choice}>{item.label}</option>)}</select></label>
+    {auth.choice === "oauth" && <small className="dmuted">Thingy opens the server's sign-in in your browser.</small>}
+    {auth.choice === "bearer" && <label className={`dfield${said("token") ? " err" : ""}`}><span>{said("token") || "Token"}</span><input id={`${prefix}token`} {...secret} placeholder="Paste the token" defaultValue={auth.token} onChange={e => { const token = e.currentTarget.value; change(a => ({ ...a, token }), false); }} /></label>}
+    {auth.choice === "headers" && <PairRows rows={auth.headers} title="Headers" what="Header" placeholder="X-API-Key" add="Add header" prefix={`${prefix}hdr`} error={said("headers")} busy={busy} change={(edit, redraw) => change(a => ({ ...a, headers: edit(a.headers) }), redraw)} />}
+    {auth.choice === "basic" && <div className="dtwo">
+      <label className={`dfield${said("user") ? " err" : ""}`}><span>{said("user") || "User"}</span><input id={`${prefix}user`} maxLength={500} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={auth.user} onChange={e => { const user = e.currentTarget.value; change(a => ({ ...a, user }), false); }} /></label>
+      <label className="dfield"><span>Password</span><input id={`${prefix}password`} {...secret} defaultValue={auth.password} onChange={e => { const password = e.currentTarget.value; change(a => ({ ...a, password }), false); }} /></label>
+    </div>}
+  </>;
+}
+
+/// Name and value rows, such as headers or environment variables, each with Remove.
+function PairRows({ rows, title, what, placeholder, add, prefix, error, busy, change }: { rows: PairRow[]; title: string; what: string; placeholder: string; add: string; prefix: string; error: string; busy: boolean; change(edit: Edit<PairRow[]>, redraw: boolean): void }) {
+  return <div className={`dfield dpairs${error ? " err" : ""}`} role="group" aria-label={title}><span>{error || title}</span>
+    {rows.map((row, index) => <div className="dpair" key={row.id}>
+      <input id={`${prefix}${row.id}n`} aria-label={`${what} ${index + 1} name`} className="url" maxLength={200} placeholder={placeholder} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.name} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "name", text), false); }} />
+      <input id={`${prefix}${row.id}v`} aria-label={`${what} ${index + 1} value`} type="password" maxLength={8192} placeholder="Value" autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.value} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "value", text), false); }} />
+      <button type="button" className="dbtn quiet small" aria-label={`Remove ${what.toLowerCase()} ${index + 1}`} disabled={busy} onClick={() => change(current => removeRow(current, row.id), true)}><Icon name="x" size={12} /></button>
+    </div>)}
+    <div><button type="button" className="dbtn quiet small" disabled={busy} onClick={() => change(addRow, true)}>{add}</button></div>
+  </div>;
 }
 function ServersHeader({ servers, p }: { servers: McpServer[]; p: Props }) {
   const connected = servers.filter(server => server.connected), busy = connected.some(server => p.refresh.get(server.id)?.kind === "busy");

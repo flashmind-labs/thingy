@@ -11,7 +11,7 @@
 
 use crate::{
     desktop,
-    error::{DesktopError, Result},
+    error::{DesktopError, Result, known},
     events::{CoreEvent, Events},
     platform::open_url,
     thingy::Thingy,
@@ -22,10 +22,11 @@ use std::{
     time::Duration,
 };
 use thingy_proto::{
-    AddAppAccount, AddMcpServer, AppIntegration, AppKind, AppPermissions, AppTools, ConnectApp,
-    ConnectLink, ConnectMcpServer, FinishAppAuth, FinishMcpAuth, GetAppPermissions, GetAppTools,
-    ListApps, McpCallback, McpConnect, McpServer, PermissionLevel, SecretText, SetAppPermissions,
-    StartAppAuth, ToolKind, mcp_callback,
+    AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
+    AppTools, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth, FinishMcpAuth,
+    GetAppPermissions, GetAppTools, ListApps, McpAuth, McpCallback, McpConnect, McpServer,
+    McpTransport, PermissionLevel, SecretText, SetAppPermissions, SetMcpAuth, StartAppAuth,
+    ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -46,6 +47,8 @@ const REQUEST_LIMIT: usize = 16 * 1024;
 const APP_PATH: &str = "/callback";
 /// Where sign-ins to added MCP servers come back to.
 const MCP_PATH: &str = "/mcp/callback";
+/// What the app says when a server too old for a choice is asked for it.
+const SERVER_TOO_OLD: &str = "Update Thingy's server to use this.";
 
 /// How an app signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,33 +214,71 @@ impl SignIn {
         replace(&self.task, None);
     }
 
-    /// Adds a server by its URL, called with `token` when the server gave
-    /// one. One that needs a sign-in opens it in the browser and comes back
-    /// not connected yet; `done` hears how the sign-in ended: None when it
-    /// connected, or why it did not.
-    pub async fn add_mcp_server(
+    /// Adds a server reached over `transport`. One that needs a sign-in
+    /// opens it in the browser and comes back not connected yet; `done`
+    /// hears how the sign-in ended: None when it connected, or why it did
+    /// not. A server too old for it still takes an HTTP server with no sign-in,
+    /// OAuth or a bearer token; anything else asks for a newer server.
+    pub async fn add_mcp_server_with(
         &self,
         name: String,
-        url: String,
-        token: Option<SecretText>,
+        transport: McpTransport,
         done: impl FnOnce(Option<String>) + Send + 'static,
     ) -> Result<McpServer> {
         let loopback = Loopback::bind(MCP_PATH).await?;
         let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
-        let connect = self
-            .thingy
-            .call(AddMcpServer {
-                name,
-                url,
-                redirect_uri,
-                token,
-            })
-            .await?;
+        let added = known(
+            self.thingy
+                .call(AddMcpServerWith {
+                    name: name.clone(),
+                    transport: transport.clone(),
+                    redirect_uri: redirect_uri.clone(),
+                })
+                .await,
+        )?;
+
+        let connect = match added {
+            Some(connect) => connect,
+            None => {
+                let (url, token) = older_add(transport)?;
+                self.thingy
+                    .call(AddMcpServer {
+                        name,
+                        url,
+                        redirect_uri,
+                        token,
+                    })
+                    .await?
+            }
+        };
+        self.follow_mcp(loopback, connect, done)
+    }
+
+    /// Changes how Thingy signs in to the HTTP server `id`, then connects
+    /// it again as `connect_mcp_server` does.
+    pub async fn set_mcp_auth(
+        &self,
+        id: String,
+        auth: McpAuth,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let loopback = Loopback::bind(MCP_PATH).await?;
+        let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        let connect = known(
+            self.thingy
+                .call(SetMcpAuth {
+                    id,
+                    auth,
+                    redirect_uri,
+                })
+                .await,
+        )?
+        .ok_or_else(|| DesktopError::BadRequest(SERVER_TOO_OLD.into()))?;
         self.follow_mcp(loopback, connect, done)
     }
 
     /// Connects server `id` again, signing in again when it has to, as
-    /// `add_mcp_server` does.
+    /// `add_mcp_server_with` does.
     pub async fn connect_mcp_server(
         &self,
         id: String,
@@ -312,6 +353,22 @@ impl SignIn {
             Err(e) if e.is_cancelled() => Err(DesktopError::BadRequest("cancelled".into())),
             Err(e) => Err(anyhow::Error::from(e).into()),
         }
+    }
+}
+
+/// The URL and token `AddMcpServer` takes for `transport`, for a server
+/// that does not know `AddMcpServerWith`; an error for what it cannot add.
+fn older_add(transport: McpTransport) -> Result<(String, Option<SecretText>)> {
+    match transport {
+        McpTransport::Http {
+            url,
+            auth: McpAuth::None | McpAuth::OAuth,
+        } => Ok((url, None)),
+        McpTransport::Http {
+            url,
+            auth: McpAuth::Bearer { token },
+        } => Ok((url, Some(token))),
+        _ => Err(DesktopError::BadRequest(SERVER_TOO_OLD.into())),
     }
 }
 
