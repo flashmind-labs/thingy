@@ -218,6 +218,33 @@ pub enum Request {
         cwd: Option<PathBuf>,
         timeout_secs: u64,
     },
+    /// Starts `command` like `RunCommand`, but in a terminal of its own with
+    /// its input open, so it can ask for things. Like `RunCommand` it needs
+    /// no `Begin`; answered `Session` with what it printed in its first
+    /// moments, else `Failed`. The session stays until `StopSession`, until
+    /// it has been left alone for a while, or until the link ends. Apps
+    /// released before it drop the stream.
+    StartSession {
+        command: String,
+        #[serde(default)]
+        cwd: Option<PathBuf>,
+    },
+    /// What session `session` printed since the last read, waiting up to
+    /// `wait_ms` for something new. Answered `Session`, else `Failed`.
+    ReadSession {
+        session: u32,
+        wait_ms: u32,
+    },
+    /// Types `text` and Enter into session `session`, then answers `Session`
+    /// with what followed, else `Failed`.
+    WriteSession {
+        session: u32,
+        text: String,
+    },
+    /// Stops session `session` and everything it started. Answered `Done`.
+    StopSession {
+        session: u32,
+    },
     /// Reads the file at `path` (a leading `~` is the user's home folder) to
     /// send it to the user in the chat. Like `BrewSearch` it needs no
     /// `Begin`; answered `File`, else `Failed` when it is missing, not a file
@@ -638,6 +665,9 @@ pub enum Reply {
     File(MacFile),
     /// Where a file was saved, for `SaveFile`.
     Saved(SavedFile),
+    /// A command session's new output, for `StartSession`, `ReadSession`
+    /// and `WriteSession`.
+    Session(SessionRead),
     /// Not an answer: the request waits for the user, for `held`, and its
     /// reply follows. Sent every `HOLDING_EVERY` while it waits, and only in
     /// a session whose `Begin` set `holds`. A server that gets one waits on.
@@ -704,6 +734,19 @@ pub struct CommandRun {
     pub stderr: String,
     /// It ran out of time and was killed, with everything it started.
     pub timed_out: bool,
+}
+
+/// What a command session printed since it was last read, with any secret
+/// typed into it hidden, and whether it still runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRead {
+    pub session: u32,
+    pub output: String,
+    pub running: bool,
+    /// Its exit code once it ended, `None` while it runs or when a signal
+    /// ended it.
+    #[serde(default)]
+    pub exit_code: Option<i32>,
 }
 
 /// What `Act` did: the action's detail, the screen after it and how long

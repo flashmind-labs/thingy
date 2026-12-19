@@ -170,6 +170,21 @@ impl Sample for desktop::Tree {
     }
 }
 
+impl Sample for CommandSession {
+    fn samples() -> Vec<Self> {
+        vec![
+            CommandSession {
+                host: SessionHost::Mac,
+                number: 3,
+            },
+            CommandSession {
+                host: SessionHost::Server,
+                number: 1,
+            },
+        ]
+    }
+}
+
 impl Sample for SecretText {
     fn samples() -> Vec<Self> {
         vec![SecretText::new("secret-1234")]

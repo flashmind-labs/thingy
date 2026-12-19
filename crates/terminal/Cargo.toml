@@ -1,0 +1,22 @@
+[package]
+name = "thingy-terminal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+hex = "0.4"
+log = "0.4"
+percent-encoding = "2"
+secrecy = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+pty-process = { version = "0.5.4", features = ["async"] }
+rustix = { version = "1", features = ["process", "termios"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }

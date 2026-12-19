@@ -55,6 +55,8 @@ requests! {
     /// `thinking_pick` is a thinking level the user fixed for the chat: the
     /// turn runs on Auto's model with it instead of Auto's thinking. `None`
     /// leaves the thinking to Auto. `thinking` from older apps is ignored.
+    /// `secrets` says the app shows `DeviceQuery::Secret` cards: only then
+    /// may the turn ask for a secret, and only then does the stream carry them.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -78,15 +80,19 @@ requests! {
         progress: bool,
         #[serde(default)]
         thinking_pick: Option<ReasoningLevel>,
+        #[serde(default)]
+        secrets: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
-    /// `progress` as for `Chat`.
+    /// `progress` and `secrets` as for `Chat`.
     5 GetEvents {
         run_id: String,
         after: i64,
         #[serde(default)]
         progress: bool,
+        #[serde(default)]
+        secrets: bool,
     } => Stream<Event>
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>
@@ -155,8 +161,9 @@ requests! {
     /// run without asking for the rest of this chat ("Allow for this
     /// session"); for a card of background work in the chat, such as a
     /// coding agent's question, its later cards of the same kind are
-    /// allowed too. Servers from before it allow once.
-    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool } => Call<Run>
+    /// allowed too. Servers from before it allow once. `secrets` as for
+    /// `Chat`, for the run it resumes.
+    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool } => Call<Run>
     /// The models the caller can pick for their own turns.
     41 GetModels {} => Call<Models>
     /// Picks the model for the caller's turns.
@@ -1447,6 +1454,12 @@ requests! {
     /// what it saved. `BadRequest` for a percent outside 50 to 95 or a cap
     /// outside 16k to 10M tokens.
     449 SetCompactionSettings { settings: CompactionSettings } => Call<CompactionSettings>
+    /// Answers the `DeviceQuery::Secret` card `query_id` of run `run_id`.
+    /// Returns whether the run was still waiting for it. The server writes
+    /// a `Typed` secret to the server session the card named, keeps it only
+    /// to hide it from what the assistant reads, and never stores it.
+    /// Servers from before it do not answer it.
+    450 AnswerSecret { run_id: String, query_id: String, answer: SecretAnswer } => Call<bool>
 }
 
 #[cfg(test)]

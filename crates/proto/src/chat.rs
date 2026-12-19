@@ -5,11 +5,13 @@ mod group_chats;
 mod media;
 mod research;
 pub mod search;
+mod secrets;
 
 pub use cards::*;
 pub use group_chats::*;
 pub use media::*;
 pub use research::*;
+pub use secrets::*;
 
 use crate::{AutoPick, EmailRef};
 use std::time::SystemTime;
@@ -234,13 +236,16 @@ ffi_enum! {
     /// decision is `allow`, `always` or `deny`. `Browser` and `MacFiles` are
     /// unused: the agent no longer drives the in-app browser or reads Mac
     /// files, so the server never sends them. They stay so released apps
-    /// still decode the enum.
+    /// still decode the enum. `Secret` asks the user for a password or code
+    /// for a command session, answered with `AnswerSecret`; only streams
+    /// whose request set `secrets` carry it.
     #[derive(Debug, Clone, PartialEq)]
     pub enum DeviceQuery {
         0 Contacts { name: String }
         1 Browser { command: BrowserCommand }
         3 Approve { approval: Approval }
         4 MacFiles { command: MacFileCommand }
+        5 Secret { ask: SecretAsk }
     }
 }
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/projects", "crates/server", "crates/live", "crates/report", "crates/openui", "apps/desktop/core"]
+members = ["crates/proto", "crates/projects", "crates/server", "crates/live", "crates/report", "crates/openui", "crates/terminal", "apps/desktop/core"]
 
 [profile.release]
 strip = true
