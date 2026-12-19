@@ -9,7 +9,7 @@ import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
-import type { MacAccess } from "./mac-settings-state.ts";
+import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -372,7 +372,8 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const set = SET.local?.set;
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")]];
   if (S.server && set?.mac) out.push(["computer", sec("computer", "Computer")]);
-  if (S.server && set?.mac && set.privacy) out.push(["privacy", sec("privacy", "Privacy")]);
+  // The bar has no Computer page to point to, so it shows the shield only while the screen is allowed.
+  if (S.server && set?.mac && set.privacy && (sheet || screenOptionsShown(set.mac_access))) out.push(["privacy", sec("privacy", "Privacy")]);
   if (S.server) out.push(["voice", sec("voice", "Voice")]);
   out.push(["appearance", sec("appearance", "Appearance")]);
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
