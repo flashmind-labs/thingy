@@ -4628,6 +4628,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6508,6 +6518,7 @@ dependencies = [
  "thingy-live",
  "thingy-proto",
  "thingy-report",
+ "thingy-terminal",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
@@ -6574,6 +6585,21 @@ dependencies = [
  "tokio",
  "url",
  "zip",
+]
+
+[[package]]
+name = "thingy-terminal"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "hex",
+ "log",
+ "percent-encoding",
+ "pty-process",
+ "rustix",
+ "secrecy",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

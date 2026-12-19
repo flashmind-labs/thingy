@@ -177,6 +177,7 @@ pub fn run() {
             chat::approvals::answer_agent_approval,
             chat::approvals::read_email,
             chat::approvals::answer_approval,
+            chat::approvals::answer_secret,
             chat::files::copy_diagram_image,
             chat::files::open_file,
             chat::files::picture,

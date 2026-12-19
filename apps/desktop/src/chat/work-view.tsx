@@ -23,7 +23,8 @@ import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
-import { placeTurnElement, type ApprovalView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { destination, phaseNotice } from "./secret-cards-state.ts";
+import { placeTurnElement, type ApprovalView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -48,6 +49,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} /></div>}
     {view.approval && <div className="dcard"><Approval value={view.approval} /></div>}
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
+    {view.secret && <SecretCard value={view.secret} />}
     {view.error !== null && <div className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></div>}
     {view.stopped && <Stopped value={view.stopped} />}
     {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
@@ -324,6 +326,30 @@ const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
     <ApprovalFields fields={value.fields} />
     <div className="acts"><button className="dbtn pri" data-d="allow" onClick={() => value.answer("allow")}>Allow<kbd>⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button>{!value.once && <><button className="dbtn" data-d="session" title="Allow this action without asking until this chat ends" onClick={() => value.answer("session")}>Allow for this session<kbd>⇧⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button><button className="dbtn" data-d="always" title="Let this tool run without asking from now on. Change it under Apps in Settings." onClick={() => value.answer("always")}>Always allow this tool<kbd>⌥⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button></>}<button className="dbtn warn" data-d="deny" onClick={() => value.answer("deny")}>Deny<kbd>⌘D</kbd></button></div></>;
+});
+/// A running command asking for a secret. The field is left to the browser,
+/// so the secret is in no state: it is read once on send, then cleared.
+const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {
+  const field = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
+  const notice = phaseNotice(value.phase);
+  if (notice !== null) return <div className="dmuted dsecret-done">{notice}</div>;
+
+  const sending = value.phase.kind === "sending";
+  const error = value.phase.kind === "asking" ? value.phase.error : null;
+  const send = () => {
+    const input = field.current;
+    if (!input) return;
+    const secret = input.value;
+    input.value = "";
+    value.answer({ kind: "send", secret });
+  };
+  return <form className="dcard dsecret" onSubmit={event => { event.preventDefault(); send(); }}>
+    <div className="head"><div className="dcol"><label htmlFor={fieldId}><b>{value.ask.prompt}</b></label><small>{destination(value.ask)}</small></div></div>
+    <div className="dsecret-field"><input id={fieldId} ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} disabled={sending} /></div>
+    {error !== null && <div className="dsecret-error" role="alert">{error}</div>}
+    <div className="acts"><button type="submit" className="dbtn pri" disabled={sending}>Send</button><button type="button" className="dbtn warn" disabled={sending} onClick={() => { if (field.current) field.current.value = ""; value.answer({ kind: "cancel" }); }}>Cancel</button></div>
+  </form>;
 });
 const Suggestions = memo(function Suggestions({ replies, send }: { replies: readonly string[]; send: (text: string) => void }) {
   return <>{replies.map((reply, i) => <button className="dbtn" key={`${i}:${reply}`} onClick={() => send(reply)}>{reply}</button>)}</>;

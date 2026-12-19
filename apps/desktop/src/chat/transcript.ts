@@ -17,6 +17,7 @@ import type { ToolKind } from "./turn-format.ts";
 import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
+import type { SecretAnswer, SecretAsk, SecretPhase } from "./secret-cards-state.ts";
 
 /// A turn of one chat's transcript.
 export interface Turn {
@@ -46,6 +47,9 @@ export interface WorkView { key: string; heading: TurnHeading | null; blocks: Wo
 export type Source = WebSource & { site: string };
 export interface ReplyActions { copy: boolean; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; once: boolean; answer: (decision: Decision) => void }
+/// A command asking for a secret: its card while it asks, then what became
+/// of it. The secret itself is never part of the view.
+export interface SecretView { ask: SecretAsk; phase: SecretPhase; answer: (answer: SecretAnswer) => void }
 export interface Replies { list: readonly string[]; send(text: string): void }
 export interface StoppedView { message: string; retry: (() => void) | null }
 
@@ -78,6 +82,8 @@ export interface TurnView {
   approval: ApprovalView | null;
   /// How the approval card was answered, in its place.
   answered: string | null;
+  /// A running command asking for a secret, or how that card was answered.
+  secret: SecretView | null;
   error: string | null;
   stopped: StoppedView | null;
   actions: ReplyActions | null;
@@ -139,7 +145,7 @@ export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">>
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
     turn, at: null, system: null, prompt: null, steered: false, pictures: null, files: null, work: null,
-    sent: null, sources: [], approval: null, answered: null, error: null, stopped: null, actions: null, replies: null, ...view,
+    sent: null, sources: [], approval: null, answered: null, secret: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
 }

@@ -2,15 +2,16 @@
 //! command center or a notification, and following the run it resumes.
 
 use crate::{
-    error::Result,
+    error::{DesktopError, Result},
     thingy::{BarEvent, Decision, Failure, RunNews, Service, Thingy, to_bar},
     voice::{Answered, Voice},
 };
+use secrecy::SecretString;
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
 use thingy_desktop_core::chat::email::EmailView;
-use thingy_proto::{EmailRef, ReadEmail};
+use thingy_proto::{CommandSession, EmailRef, ReadEmail};
 
 /// One email an approval card names, read whole and cleaned for the reader.
 /// Cleaning a long HTML email is slow work, so it runs off the async workers.
@@ -53,6 +54,26 @@ pub async fn answer_approval(
         decision,
     };
     answer_chat(&app, answer, Some(on_event)).await
+}
+
+/// Answers secret card `query_id` of run `run_id` for command session
+/// `session`, such as `mac-3`: `None` cancels it. The secret is wrapped at
+/// once and never logged or put in an error. Returns whether the run was
+/// still waiting.
+#[tauri::command]
+pub async fn answer_secret(
+    thingy: Service<'_>,
+    run_id: String,
+    query_id: String,
+    session: String,
+    secret: Option<String>,
+) -> Result<bool> {
+    let secret = secret.map(SecretString::from);
+    let session: CommandSession = session.parse().map_err(DesktopError::BadRequest)?;
+
+    thingy
+        .answer_secret(run_id, query_id, session, secret)
+        .await
 }
 
 /// Answers a call of an agent a running turn spawned. The turn goes on, so

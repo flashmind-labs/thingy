@@ -192,6 +192,12 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dcard .ditems .mn { font-size: 13px; line-height: 18px; font-weight: 600 }
 .dcard .ditems .sc { font-size: 12px; line-height: 16px; color: var(--muted) }
 .dcard .ditems .dt { font-size: 11px; line-height: 16px; color: var(--dim) }
+.dsecret .head b { white-space: pre-wrap; overflow-wrap: anywhere }
+.dsecret .head small { overflow-wrap: anywhere }
+.dsecret-field { padding: 12px 12px 0 }
+.dsecret-field input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 14px; outline: 0; user-select: text }
+.dsecret-field input:focus-visible { border-color: var(--accent) }
+.dsecret-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
 /* An email row opens the reader. */
 .dcard .ditems li.opens { padding: 0 }
 .dcard .ditems .dopen { display: grid; min-width: 0; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }

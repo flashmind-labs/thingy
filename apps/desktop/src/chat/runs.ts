@@ -20,6 +20,8 @@ import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestion
 import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
+import { dropSecretCard, secretCard } from "./secret-cards.ts";
+import type { SecretAsk } from "./secret-cards-state.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
@@ -39,6 +41,8 @@ export type BarEvent =
   | { kind: "sources"; sources: WebSource[] }
   | { kind: "replies"; replies: string[] }
   | ({ kind: "approval" } & Asking)
+  /// A command of the run asks for a secret, typed into it from a card.
+  | ({ kind: "secret" } & SecretAsk)
   | { kind: "transcript"; text: string }
   | { kind: "error"; message: string }
   | { kind: "finished"; status: string }
@@ -251,11 +255,15 @@ export function follow(id: string | null, first: Turn) {
       case "approval":
         approvalCard(id, turn, ev);
         break;
+      case "secret":
+        secretCard(turn, ev);
+        break;
       case "error": failed(turn, ev.message); break;
       case "finished":
         turnState(turn).status = ev.status;
         if (ev.status === "cancelled") stoppedRow(turn);
         if (ev.status === "interrupted") stoppedRow(turn, "Cut off by a server restart");
+        dropSecretCard(turn);
         finish(id, turn);
         break;
       case "compacting":
