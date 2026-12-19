@@ -131,6 +131,7 @@ const OWN: &[&str] = &[
     "grants",
     "instructions_versions",
     "flsh_settings",
+    "memory_spaces",
 ];
 
 impl Store {
@@ -297,6 +298,12 @@ impl Store {
         .bind(&target)
         .execute(&mut *tx)
         .await?;
+        // The joined account keeps its embedding model; the memories that
+        // came are embedded with it by the next heal.
+        sqlx::query("DELETE FROM memory_spaces WHERE user_id=$1")
+            .bind(source)
+            .execute(&mut *tx)
+            .await?;
         let keys: Vec<String> = sqlx::query_scalar(
             "UPDATE user_keys SET user_id=$2, is_primary=false WHERE user_id=$1
              RETURNING endpoint_id",

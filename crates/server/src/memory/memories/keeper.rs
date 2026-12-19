@@ -2,7 +2,7 @@
 //! and stores what it teaches as separate, timestamped memories with `remember` and `forget`.
 //! Memory text is never logged.
 
-use super::{Hit, did::redact, when::local_instant};
+use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
 use crate::{
     account::user::User,
     agent::subagents::Kind,
@@ -79,8 +79,7 @@ const MAX_EARLIER_TURNS: usize = 10;
 const MAX_EARLIER_CHARS: usize = 1500;
 /// Most known memories one search returns.
 const MAX_FOUND: usize = 15;
-/// How close a known memory must be to show up beside a stored one (cosine 0.6), and how many do.
-const RELATED: f32 = 0.553;
+/// How many known memories show up beside a stored one, at least `Cut::Related` close.
 const MAX_RELATED: usize = 3;
 
 /// The keeper's first message: the zone, the local time now and the related known memories.
@@ -725,7 +724,7 @@ impl RememberTool {
 
         let related: Vec<Value> = ledger
             .user
-            .close_memories(&text, RELATED, MAX_RELATED + 1)
+            .close_memories(&text, Cut::Related, MAX_RELATED + 1)
             .await?
             .into_iter()
             .filter(|hit| hit.id != remembered.id)

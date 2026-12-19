@@ -1493,6 +1493,18 @@ requests! {
     /// OpenRouter with its zero data retention list. `BadRequest` when
     /// OpenRouter cannot be read.
     456 ListModelEndpoints {} => Call<Vec<ModelEndpoint>>
+    /// The embedding models the caller's memories can be in and how a move
+    /// between them is going; the app asks again every few seconds while
+    /// one runs. Servers from before it do not answer it, and the app shows
+    /// no such setting.
+    457 GetEmbeddingSettings {} => Call<EmbeddingSettings>
+    /// Picks the model the caller's memories are embedded with, `None` for
+    /// the server's default, and starts moving them to it. `BadRequest` for
+    /// a model the server does not embed with, or while a move runs; a
+    /// failed move may be switched back or to another model.
+    458 SetEmbeddingModel { model: Option<String> } => Call<EmbeddingSettings>
+    /// Starts the caller's failed move again.
+    459 RetryEmbeddingMove {} => Call<EmbeddingSettings>
 }
 
 #[cfg(test)]

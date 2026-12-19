@@ -13,7 +13,7 @@ use chrono::{Duration, Utc};
 use flashmind::memory::MemoryRecord;
 
 /// The owner of a superseded entry, in place of `user`.
-const HISTORY_OF: &str = "history_of";
+pub(super) const HISTORY_OF: &str = "history_of";
 /// The id of the memory that replaced an entry.
 const SUPERSEDED_BY: &str = "superseded_by";
 /// `YYYY-MM-DD HH:MM:SS` in UTC of when an entry was replaced.
@@ -140,6 +140,7 @@ impl Store {
     ) -> Result<()> {
         let mut builder = self
             .memories
+            .any()
             .store(&row.content)
             .expires_at(history_expiry());
         let mut pairs = history_pairs(user, row, by, &now_text());
@@ -199,6 +200,7 @@ impl Store {
         ));
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.memories
+            .any()
             .update(&row.id, None, Some(&pairs), Some(None))
             .await?;
         Ok(true)
@@ -215,6 +217,7 @@ impl Store {
         let pairs = history_pairs(user, row, by, superseded_at);
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.memories
+            .any()
             .update(&row.id, None, Some(&pairs), Some(Some(history_expiry())))
             .await?;
         Ok(())
@@ -223,6 +226,7 @@ impl Store {
     async fn history_records(&self, user: &UserKey, id: &str) -> Result<Vec<MemoryRecord>> {
         Ok(self
             .memories
+            .any()
             .records()
             .filter(HISTORY_OF, user.as_ref())
             .filter(SUPERSEDED_BY, id)
@@ -246,6 +250,7 @@ impl Store {
     pub(crate) async fn all_memory_history(&self, user: &UserKey) -> Result<Vec<Superseded>> {
         let mut history: Vec<Superseded> = self
             .memories
+            .any()
             .records()
             .filter(HISTORY_OF, user.as_ref())
             .limit(MAX_LISTED)
@@ -265,7 +270,7 @@ impl Store {
             .into_iter()
             .skip(MAX_VERSIONS)
         {
-            self.memories.delete(&old.row.id).await?;
+            self.memories.any().delete(&old.row.id).await?;
         }
 
         Ok(())
@@ -274,6 +279,7 @@ impl Store {
     /// Deletes the history of the user's memory `id`.
     pub(super) async fn forget_history(&self, user: &UserKey, id: &str) -> Result<()> {
         self.memories
+            .any()
             .delete_matching(&[(HISTORY_OF, user.as_ref()), (SUPERSEDED_BY, id)])
             .await?;
         Ok(())
@@ -283,6 +289,7 @@ impl Store {
     pub(super) async fn forget_all_history(&self, user: &UserKey) -> Result<usize> {
         Ok(self
             .memories
+            .any()
             .delete_matching(&[(HISTORY_OF, user.as_ref())])
             .await?)
     }

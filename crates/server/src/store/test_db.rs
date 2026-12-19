@@ -2,15 +2,14 @@
 //! without seeing each other's rows.
 
 use super::{
-    CreateRun, FinishedTurn, RunStatus, Store, WordEmbedder,
+    CreateRun, FinishedTurn, RunStatus, Store, WORDS, WORDS_32, WordEmbedder,
     messages::{Step, TurnRecord},
 };
-use crate::{account::user::UserKey, agent::steps};
+use crate::{account::user::UserKey, agent::steps, memory::memories::embeddings::Embedders};
 use anyhow::{Context, Result, bail};
 use chrono::DateTime;
 use flashmind::{
     core::{Conversation, ConversationEntry},
-    memory::EmbeddingProvider,
     types::ToolCall,
 };
 use serde_json::json;
@@ -18,12 +17,7 @@ use sqlx::{
     Connection, Executor, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{
-    collections::HashMap,
-    str::FromStr,
-    sync::{Arc, mpsc},
-    thread,
-};
+use std::{collections::HashMap, str::FromStr, sync::mpsc, thread};
 use uuid::Uuid;
 
 /// Names the database tests run against, such as
@@ -193,7 +187,8 @@ impl TestDb {
 
     /// Opens a store on this database. Opening it again sees the same data.
     pub async fn store(&self) -> Result<Store> {
-        self.store_with(Arc::new(WordEmbedder)).await
+        self.store_with(WordEmbedder::embedders(&WORDS, &[&WORDS, &WORDS_32]))
+            .await
     }
 
     /// An empty database migrated as it was before chats had message rows,
@@ -226,8 +221,8 @@ impl TestDb {
 
     /// [`Self::store`] with a real embedder, for evals that need memory
     /// search by meaning.
-    pub async fn store_with(&self, embedder: Arc<dyn EmbeddingProvider>) -> Result<Store> {
-        let store = Store::with_pool(self.pool().await?, embedder).await?;
+    pub async fn store_with(&self, embedders: Embedders) -> Result<Store> {
+        let store = Store::with_pool(self.pool().await?, embedders).await?;
         add_users(&store.pool).await?;
         Ok(store)
     }

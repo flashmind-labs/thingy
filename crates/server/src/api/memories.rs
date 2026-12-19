@@ -1,6 +1,6 @@
 //! Memories and skills.
 
-use super::{Reply, found};
+use super::{ApiError, Reply, found};
 use crate::{
     api::router::Cx,
     memory::profile,
@@ -189,4 +189,50 @@ fn is_unique_violation(error: &anyhow::Error) -> bool {
         error.downcast_ref::<sqlx::Error>(),
         Some(sqlx::Error::Database(error)) if error.is_unique_violation()
     )
+}
+
+/// The embedding models the caller's memories can be in, and how a move is going.
+pub(super) async fn get_embedding_settings(
+    cx: Cx,
+    _: GetEmbeddingSettings,
+) -> Reply<EmbeddingSettings> {
+    Ok(cx.user.embedding_settings().await?)
+}
+
+/// Picks the caller's embedding model and starts moving their memories to it.
+pub(super) async fn set_embedding_model(
+    cx: Cx,
+    SetEmbeddingModel { model }: SetEmbeddingModel,
+) -> Reply<EmbeddingSettings> {
+    let settings = cx.user.embedding_settings().await?;
+
+    if let Some(model) = &model
+        && !settings.models.iter().any(|choice| choice.id == *model)
+    {
+        return Err(ApiError::bad_request(format!(
+            "{model} is not a model this server embeds with"
+        )));
+    }
+
+    if settings
+        .moving
+        .as_ref()
+        .is_some_and(|moving| moving.error.is_none())
+    {
+        return Err(ApiError::bad_request(
+            "memories are still moving to another model",
+        ));
+    }
+
+    cx.user.set_embedding_model(model.as_deref()).await?;
+    Ok(cx.user.embedding_settings().await?)
+}
+
+/// Starts the caller's failed move again.
+pub(super) async fn retry_embedding_move(
+    cx: Cx,
+    _: RetryEmbeddingMove,
+) -> Reply<EmbeddingSettings> {
+    cx.user.retry_embedding_move().await?;
+    Ok(cx.user.embedding_settings().await?)
 }

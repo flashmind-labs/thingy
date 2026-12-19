@@ -7,7 +7,7 @@ use std::{
     os::unix::net::UnixStream,
 };
 
-const USAGE: &str = "usage: thingy-admin rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply]; socket from THINGY_ADMIN_SOCKET, /data/admin.sock if unset";
+const USAGE: &str = "usage: thingy-admin rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | reembed-memories [USER_ID]; socket from THINGY_ADMIN_SOCKET, /data/admin.sock if unset";
 const DEFAULT_SOCKET: &str = "/data/admin.sock";
 
 fn main() -> Result<()> {

@@ -199,9 +199,10 @@ impl Server {
             .await
             .expect("THINGY_TEST_DATABASE_URL names a database");
         // Memory search by meaning needs the embedder production uses.
-        let embedder = memories::embedder(config).expect("the embedder builds");
+        let embedders =
+            memories::embeddings::Embedders::from_config(config).expect("the embedders build");
         let store = db
-            .store_with(embedder)
+            .store_with(embedders)
             .await
             .expect("the test schema opens");
         let key = config

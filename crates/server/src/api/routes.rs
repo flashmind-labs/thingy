@@ -11,9 +11,9 @@ use super::{
         cross_place, delete_place, list_places, set_timezone, update_location, update_place,
     },
     memories::{
-        clear_memories, delete_memory, delete_skill, list_memories, list_memory_history,
-        list_memory_reads, list_memory_scopes, list_skills, undo_skill, update_memory,
-        update_skill,
+        clear_memories, delete_memory, delete_skill, get_embedding_settings, list_memories,
+        list_memory_history, list_memory_reads, list_memory_scopes, list_skills,
+        retry_embedding_move, set_embedding_model, undo_skill, update_memory, update_skill,
     },
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
@@ -107,6 +107,9 @@ pub fn router() -> Router {
         .call(get_provider_routing)
         .call(set_provider_routing)
         .call(list_model_endpoints)
+        .call(get_embedding_settings)
+        .call(set_embedding_model)
+        .call(retry_embedding_move)
         .call(existing_sessions)
         .call(delete_turn)
         .call(delete_turns_from)

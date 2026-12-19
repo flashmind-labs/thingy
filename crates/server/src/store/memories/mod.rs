@@ -7,6 +7,8 @@ use meta::{Meta, expiry, meta_map, now_text, owned_by, row_from};
 pub use scope::Scope;
 
 mod search;
+mod spaces;
+pub(crate) use spaces::{Moved, Spaces};
 
 mod curation;
 mod history;
@@ -17,6 +19,7 @@ use super::{
     MEMORY_CATEGORIES, MemoryKind, MemoryRow, Origin, Store, UNFILED, Validity, format_date,
     format_time, pg_text,
 };
+use crate::memory::memories::embeddings::{Embedder, Embedders, EmbeddingModel, Thresholds};
 use crate::{
     account::user::UserKey,
     protocol::{Memory, MemorySource},
@@ -27,6 +30,7 @@ use chrono::{DateTime, Utc};
 use flashmind::memory::{EmbeddingProvider, MemoryRecord};
 use sqlx::PgPool;
 use std::collections::HashSet;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Memories whose days are over are kept this long, then deleted.
@@ -79,10 +83,12 @@ pub struct Fact<'a> {
     pub kind: Option<MemoryKind>,
 }
 
-/// A memory found by a search, with its relevance.
+/// A memory found by a search, with its relevance in the model searched.
 pub struct Scored {
     pub row: MemoryRow,
     pub score: f32,
+    /// The model the score is in, whose thresholds it is compared with.
+    pub model: &'static EmbeddingModel,
 }
 
 fn check_memory(content: &str) -> Result<()> {
@@ -106,14 +112,65 @@ fn validate_category(category: Option<&str>) -> Result<String> {
     }
 }
 
-/// Hashed bag-of-words embedder so tests get meaning-like closeness offline.
+/// The word embedder's model for tests, with the cuts tuned on text-embedding-3-small.
 #[doc(hidden)]
-pub struct WordEmbedder;
+pub const WORDS: EmbeddingModel = EmbeddingModel {
+    id: "test/words",
+    label: "Words",
+    dimensions: 64,
+    usd_per_million: 0.0,
+    thresholds: Thresholds {
+        recall: 0.35,
+        duplicate: 0.88,
+        near: 0.748,
+        related: 0.6,
+        recallable: 0.22,
+    },
+    batches: true,
+};
+
+/// `WORDS` half as wide under another name, so tests can move memories between them.
+#[doc(hidden)]
+pub const WORDS_32: EmbeddingModel = EmbeddingModel {
+    id: "test/words-32",
+    label: "Words 32",
+    dimensions: 32,
+    ..WORDS
+};
+
+impl WordEmbedder {
+    /// A word embedder for each of `models`, `default` the server's default and legacy model.
+    #[doc(hidden)]
+    pub fn embedders(
+        default: &'static EmbeddingModel,
+        models: &[&'static EmbeddingModel],
+    ) -> Embedders {
+        Embedders {
+            models: models
+                .iter()
+                .map(|&model| Embedder {
+                    model,
+                    provider: Arc::new(WordEmbedder { model }),
+                })
+                .collect(),
+            default,
+            legacy: default,
+        }
+    }
+}
+
+/// Hashed bag-of-words embedder so tests get meaning-like closeness offline,
+/// with `model` as its vectors' label.
+#[doc(hidden)]
+pub struct WordEmbedder {
+    pub model: &'static EmbeddingModel,
+}
 
 #[async_trait]
 impl EmbeddingProvider for WordEmbedder {
     async fn embed(&self, text: &str) -> flashmind::memory::Result<Vec<f32>> {
-        let mut vector = vec![0.0f32; 64];
+        let dimensions = self.dimensions();
+        let mut vector = vec![0.0f32; dimensions];
 
         for word in text
             .split(|c: char| !c.is_alphanumeric())
@@ -123,7 +180,7 @@ impl EmbeddingProvider for WordEmbedder {
                 .to_lowercase()
                 .bytes()
                 .fold(5381u32, |h, b| h.wrapping_mul(33) ^ u32::from(b));
-            vector[hash as usize % 64] += 1.0;
+            vector[hash as usize % dimensions] += 1.0;
         }
 
         let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt().max(1.0);
@@ -131,11 +188,15 @@ impl EmbeddingProvider for WordEmbedder {
     }
 
     fn dimensions(&self) -> usize {
-        64
+        self.model.dimensions as usize
     }
 
     fn name(&self) -> &str {
         "words"
+    }
+
+    fn model(&self) -> &str {
+        self.model.id
     }
 }
 
@@ -162,8 +223,9 @@ impl Store {
             merged_into: None,
         };
         let content = pg_text(fact.content);
-        let mut builder = self
-            .memories
+        let space = self.memory_space(user).await?;
+        let mut builder = space
+            .store
             .store(&content)
             .expires_at_opt(expiry(&valid, kind));
         for (key, value) in meta.pairs() {
@@ -177,6 +239,7 @@ impl Store {
     async fn owned_memory(&self, user: &UserKey, id: &str) -> Result<Option<MemoryRecord>> {
         Ok(self
             .memories
+            .any()
             .get(id)
             .await?
             .filter(|record| owned_by(record, user)))
@@ -200,7 +263,11 @@ impl Store {
         let updated = now_text();
         let pairs = Meta::of(user, &row, &updated).pairs();
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        self.memories
+        // New text keeps only the vector of the model it is embedded with
+        // here; a move under way embeds it again.
+        self.memory_space(user)
+            .await?
+            .store
             .update(
                 &row.id,
                 Some(&pg_text(content)),
@@ -285,6 +352,7 @@ impl Store {
     pub(crate) async fn memory_rows(&self, user: &UserKey) -> Result<Vec<MemoryRow>> {
         let records = self
             .memories
+            .any()
             .records()
             .filter(USER, user.as_ref())
             .limit(MAX_ROWS)
@@ -337,6 +405,7 @@ impl Store {
         let pairs = Meta::of(user, &row, &row.updated_at).pairs();
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.memories
+            .any()
             .update(&row.id, None, Some(&pairs), None)
             .await?;
         Ok(true)
@@ -346,7 +415,7 @@ impl Store {
         let Some(record) = self.owned_memory(user, id).await? else {
             return Ok(false);
         };
-        self.memories.delete(&record.id).await?;
+        self.memories.any().delete(&record.id).await?;
         // Forgetting a memory forgets what it said before too.
         self.forget_history(user, &record.id).await?;
         Ok(true)
@@ -356,6 +425,7 @@ impl Store {
     pub(crate) async fn forget_all(&self, user: &UserKey) -> Result<u64> {
         let deleted = self
             .memories
+            .any()
             .delete_matching(&[(USER, user.as_ref())])
             .await?;
         self.forget_all_history(user).await?;
@@ -405,7 +475,7 @@ impl Store {
 
     /// Deletes memories whose days ended a while ago and returns how many.
     pub async fn purge_ended_memories(&self) -> Result<u64> {
-        Ok(self.memories.delete_expired().await? as u64)
+        Ok(self.memories.any().delete_expired().await? as u64)
     }
 }
 

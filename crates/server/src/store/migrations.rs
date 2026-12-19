@@ -517,6 +517,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "provider routing",
         include_str!("../../migrations/0118_provider_routing.sql"),
     ),
+    (
+        119,
+        "embedding models",
+        include_str!("../../migrations/0119_embedding_models.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

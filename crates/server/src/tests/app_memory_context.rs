@@ -27,6 +27,7 @@ fn score(row: &MemoryRow) -> Scored {
     Scored {
         row: row.clone(),
         score: 0.8,
+        model: &crate::store::WORDS,
     }
 }
 

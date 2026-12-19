@@ -2,9 +2,9 @@
 
 use super::{
     super::Store, AT, CATEGORY, CLOSEST_CANDIDATES, CORE, SCOPE, Scope, Scored, USER, VALID_FROM,
-    VALID_UNTIL, row_from, time_text,
+    VALID_UNTIL, meta::scored, row_from, time_text,
 };
-use crate::{account::user::UserKey, store::MemoryRow};
+use crate::{account::user::UserKey, memory::memories::embeddings::Cut, store::MemoryRow};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
@@ -26,8 +26,9 @@ impl Store {
         } else {
             limit
         };
-        let mut search = self
-            .memories
+        let space = self.memory_space(user).await?;
+        let mut search = space
+            .store
             .search(query)
             .filter(USER, user.as_ref())
             .limit(read);
@@ -42,35 +43,31 @@ impl Store {
         Ok(search
             .await?
             .into_iter()
-            .filter_map(|result| Scored::try_from(result).ok())
+            .filter_map(|result| scored(result, space.model))
             .filter(|found| scope.is_none_or(|scope| found.row.scope == *scope))
             .take(limit)
             .collect())
     }
 
-    /// Vector-only candidates for automatic recall, scoped to one user.
+    /// Vector-only candidates for automatic recall, scoped to one user, scoring at least `cut`.
     pub(crate) async fn similar_memories(
         &self,
         user: &UserKey,
         query: &str,
-        threshold: f32,
+        cut: Cut,
         limit: usize,
     ) -> Result<Vec<Scored>> {
-        Ok(self
-            .memories
+        let space = self.memory_space(user).await?;
+        Ok(space
+            .store
             .similar(query)
             .filter(USER, user.as_ref())
-            .threshold(threshold)
+            .threshold(space.model.score(cut))
             .limit(limit)
             .await?
             .into_iter()
-            .filter_map(|result| Scored::try_from(result).ok())
+            .filter_map(|result| scored(result, space.model))
             .collect())
-    }
-
-    /// The embedding model memories are compared with, as its provider names it.
-    pub(crate) fn embedding_model(&self) -> &str {
-        self.memories.embedder().name()
     }
 
     /// The user's memories sharing a rare word with `text`, best first, at most `limit`: a
@@ -120,34 +117,35 @@ impl Store {
         Ok(rows)
     }
 
-    /// The user's memory in `scope` closest to `text` scoring at least `threshold`, with its score.
+    /// The user's memory in `scope` closest to `text` scoring at least `cut`, with its score.
     pub(crate) async fn closest_memory(
         &self,
         user: &UserKey,
         text: &str,
         scope: &Scope,
-        threshold: f32,
+        cut: Cut,
     ) -> Result<Option<Scored>> {
         Ok(self
-            .close_memories(user, text, scope, threshold)
+            .close_memories(user, text, scope, cut)
             .await?
             .into_iter()
             .next())
     }
 
-    /// The user's memories in `scope` scoring at least `threshold` against `text`, closest first.
+    /// The user's memories in `scope` scoring at least `cut` against `text`, closest first.
     pub(crate) async fn close_memories(
         &self,
         user: &UserKey,
         text: &str,
         scope: &Scope,
-        threshold: f32,
+        cut: Cut,
     ) -> Result<Vec<Scored>> {
-        let mut similar = self
-            .memories
+        let space = self.memory_space(user).await?;
+        let mut similar = space
+            .store
             .similar(text)
             .filter(USER, user.as_ref())
-            .threshold(threshold)
+            .threshold(space.model.score(cut))
             .limit(CLOSEST_CANDIDATES);
         let stored = scope.stored();
 
@@ -158,7 +156,7 @@ impl Store {
         Ok(similar
             .await?
             .into_iter()
-            .filter_map(|result| Scored::try_from(result).ok())
+            .filter_map(|result| scored(result, space.model))
             .filter(|found| found.row.scope == *scope)
             .collect())
     }

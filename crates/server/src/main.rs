@@ -62,8 +62,8 @@ async fn main() -> Result<()> {
         .provider_key
         .as_deref()
         .context("provider_key is required for OpenRouter")?;
-    let embedder = memories::embedder(&config)?;
-    let store = Store::open(&config.database_url()?, embedder).await?;
+    let embedders = memories::embeddings::Embedders::from_config(&config)?;
+    let store = Store::open(&config.database_url()?, embedders).await?;
     store.recover().await?;
     // Loaded before the provider, which names its cache sessions after it.
     let secret_key = config::load_secret_key(config.secret_key.as_deref())?;
@@ -164,6 +164,7 @@ async fn main() -> Result<()> {
     thingy_server::agent::compaction::start(app.clone());
     thingy_server::agent::titles::start(app.clone());
     thingy_server::memory::memories::start_purge(app.clone());
+    thingy_server::memory::memories::moves::start_moves(app.clone());
     thingy_server::store::start_pruning(app.store.clone());
     thingy_server::routines::events::start(
         &app,

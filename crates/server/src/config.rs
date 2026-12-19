@@ -74,8 +74,14 @@ pub struct Config {
     pub provider_quantizations: HashMap<Model, Vec<Quantization>>,
     pub provider_key: Option<String>,
     pub firecrawl_key: Option<String>,
-    /// OpenAI key for memory embeddings. Without it they go through OpenRouter.
+    /// OpenAI key for memory embeddings with OpenAI's models. Without it they
+    /// go through OpenRouter.
     pub openai_key: Option<String>,
+    /// The OpenRouter id of the model memories are embedded with, unless a
+    /// user picks another: `google/gemini-embedding-2` when unset, or
+    /// `openai/text-embedding-3-small` with only an `openai_key`.
+    #[serde(default)]
+    pub embedding_model: Option<String>,
     pub composio_key: Option<String>,
     /// Mistral key for live transcription.
     pub mistral_key: Option<SecretString>,

@@ -1,21 +1,18 @@
 //! When a scope of the user's memories needs curating (growth, near-duplicates, crowded recalls, ended memories).
 
-use super::DUPLICATE;
+use super::embeddings::Cut;
 use crate::store::{MemoryRow, Scope, Scored};
 use chrono::NaiveDateTime;
 use std::collections::HashMap;
 
-/// A memory this close to another in its scope, not a duplicate, is a `Signal::Close` (cosine 0.75).
-pub(crate) const NEAR: f32 = 0.645;
 /// Memories a scope gains since its last curation that make it due.
 const GROWTH: usize = 25;
 /// Close memories stored since the last curation that make a scope due.
 const CLOSE_PILE: u32 = 3;
 /// Crowded recalls since the last curation that make a scope due.
 const CROWDED_PILE: u32 = 3;
-/// Hits scoring at least `CROWDED_SCORE` in one scope that make a recall crowded.
+/// Hits scoring at least their model's duplicate cut in one scope that make a recall crowded.
 const CROWDED_HITS: usize = 5;
-const CROWDED_SCORE: f32 = DUPLICATE;
 /// Most scopes one check (`CURATE_SWEEP`) curates; the rest wait for the next.
 pub(crate) const MAX_SCOPES_PER_SWEEP: usize = 3;
 
@@ -129,7 +126,10 @@ pub(crate) fn curation_needs(
 pub(crate) fn crowded_scopes(found: &[Scored]) -> Vec<Scope> {
     let mut close: HashMap<&Scope, usize> = HashMap::new();
 
-    for hit in found.iter().filter(|hit| hit.score >= CROWDED_SCORE) {
+    for hit in found
+        .iter()
+        .filter(|hit| hit.score >= hit.model.score(Cut::Duplicate))
+    {
         *close.entry(&hit.row.scope).or_default() += 1;
     }
 

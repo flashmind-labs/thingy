@@ -6,9 +6,9 @@ pub(crate) use memory_rows::{MEMORY_CATEGORIES, READ_PREFIX, UNFILED};
 pub use memory_rows::{MemoryKind, MemoryRow, Origin, Validity};
 use migrations::{MIGRATIONS, migrate};
 
+use crate::memory::memories::embeddings::Embedders;
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use flashmind::memory::{EmbeddingProvider, MemoryStore};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{borrow::Cow, sync::Arc};
@@ -78,8 +78,8 @@ pub use findings::{FindingRow, NewFinding, SeenIn, Sighting};
 pub(crate) use grants::{GrantRow, NewGrant};
 pub use location::Location;
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
-pub(crate) use memories::time_text;
-pub use memories::{Fact, Scope, Scored, Superseded, WordEmbedder};
+pub use memories::{Fact, Scope, Scored, Superseded, WORDS, WORDS_32, WordEmbedder};
+pub(crate) use memories::{Moved, time_text};
 pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
 pub use nodes::{NewNode, NodeRow};
@@ -100,8 +100,10 @@ const MAX_CONNECTIONS: u32 = 10;
 #[derive(Clone)]
 pub struct Store {
     pool: PgPool,
-    /// Every user's memories, each tagged with its owner.
-    memories: MemoryStore,
+    /// Every user's memories, each tagged with its owner, with a store per embedding model.
+    memories: memories::Spaces,
+    /// Woken when a user's memories start moving to another embedding model.
+    moves_changed: Arc<Notify>,
     /// Woken after any write to `crons`, so the scheduler picks the change up.
     crons_changed: Arc<Notify>,
     /// The bytes of kept files and pictures.
@@ -135,26 +137,33 @@ fn format_time(time: DateTime<Utc>) -> String {
 
 impl Store {
     /// Connects to `url`, migrates the schema and opens the memory store.
-    pub async fn open(url: &SecretString, embedder: Arc<dyn EmbeddingProvider>) -> Result<Self> {
+    pub async fn open(url: &SecretString, embedders: Embedders) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
             .connect(url.expose_secret())
             .await?;
-        Self::with_pool(pool, embedder).await
+        Self::with_pool(pool, embedders).await
     }
 
     /// Runs the migrations on `pool` and opens the store on it.
-    pub async fn with_pool(pool: PgPool, embedder: Arc<dyn EmbeddingProvider>) -> Result<Self> {
+    pub async fn with_pool(pool: PgPool, embedders: Embedders) -> Result<Self> {
         migrate(&pool).await?;
-        let memories = MemoryStore::connect_postgres(pool.clone(), embedder).await?;
+        let memories = memories::Spaces::connect(&pool, embedders).await?;
+        memories.adopt_legacy(&pool).await?;
         memories::backfill_times(&pool).await?;
         Ok(Self {
             blobs: Arc::new(PgBlobs::new(pool.clone())),
             pool,
             memories,
+            moves_changed: Arc::new(Notify::new()),
             crons_changed: Arc::new(Notify::new()),
             updates: Arc::default(),
         })
+    }
+
+    /// Woken when a user's memories start moving to another embedding model.
+    pub fn moves_changed(&self) -> Arc<Notify> {
+        self.moves_changed.clone()
     }
 
     /// Woken after any write to `crons`.

@@ -2,16 +2,19 @@
 
 use super::User;
 use crate::{
+    memory::memories::embeddings::Cut,
     memory::memories::{
-        CURATE_MAX_TOKENS, CURATE_TIMEOUT, Change, CurateOp, DUPLICATE, Exchange, Hit, LEARN_RULES,
-        LearnKind, LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, NEAR,
-        READING_LEARN_TIMEOUT, RECALLABLE, Reading, Remembered, Signal, Step, asks_about_past,
-        clip, core_ids, crowded_scopes, curate_prompt, curate_system, curation_needs, current, hit,
-        parse_curation, parse_learn_ops, plan_curation, reading_prompt, recall_floor, settle,
+        CURATE_MAX_TOKENS, CURATE_TIMEOUT, Change, CurateOp, Exchange, Hit, LEARN_RULES, LearnKind,
+        LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, READING_LEARN_TIMEOUT, Reading,
+        Remembered, Signal, Step, asks_about_past, clip, core_ids, crowded_scopes, curate_prompt,
+        curate_system, curation_needs, current, hit, parse_curation, parse_learn_ops,
+        plan_curation, reading_prompt, settle,
     },
     memory::starters::{Generator, background_paused},
-    protocol::MemorySource,
-    store::{Fact, MAX_MEMORY_ROWS, MemoryRow, Origin, Scope, Scored, Superseded, time_text},
+    protocol::{EmbeddingSettings, MemorySource},
+    store::{
+        Fact, MAX_MEMORY_ROWS, MemoryRow, Moved, Origin, Scope, Scored, Superseded, time_text,
+    },
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -51,11 +54,6 @@ impl Recall<'_> {
     }
 }
 
-/// The store score of a cosine similarity: 1 - L2 distance / 2 over unit vectors.
-fn score_of_cosine(cosine: f32) -> f32 {
-    1.0 - ((1.0 - cosine) / 2.0).sqrt()
-}
-
 impl User {
     /// Memories for prompt context, the score being 1 - L2 distance / 2 over unit vectors: the
     /// closest by meaning above the model's floor and those sharing a rare word with the message,
@@ -86,17 +84,18 @@ impl User {
             return Ok(Vec::new());
         }
 
-        let floor = score_of_cosine(recall_floor(self.store.embedding_model()));
+        let model = self.store.memory_space(&self.key).await?.model;
+        let floor = model.score(Cut::Recall);
         let with_context = recall.with_context.trim();
         let today = self.today().await;
         let alone = self
             .store
-            .similar_memories(&self.key, message, floor, CANDIDATES);
+            .similar_memories(&self.key, message, Cut::Recall, CANDIDATES);
         let in_context = async {
             match with_context != message && !with_context.is_empty() {
                 true => {
                     self.store
-                        .similar_memories(&self.key, with_context, floor, CANDIDATES)
+                        .similar_memories(&self.key, with_context, Cut::Recall, CANDIDATES)
                         .await
                 }
                 false => Ok(Vec::new()),
@@ -174,10 +173,12 @@ impl User {
             match matched(&row.id) {
                 true => then.push(Scored {
                     score: score(&row.id),
+                    model,
                     row,
                 }),
                 false => then_only.push(Scored {
                     score: SPAN_SCORE,
+                    model,
                     row,
                 }),
             }
@@ -200,6 +201,7 @@ impl User {
                 ranked.push(Scored {
                     row: (*row).clone(),
                     score: score(id),
+                    model,
                 });
             }
         }
@@ -247,7 +249,7 @@ impl User {
 
         Ok(found
             .into_iter()
-            .filter(|found| found.score >= RECALLABLE && holds(&found.row))
+            .filter(|found| found.score >= found.model.score(Cut::Recallable) && holds(&found.row))
             .take(limit)
             .map(|found| hit(found.row))
             .collect())
@@ -258,11 +260,11 @@ impl User {
         let scope = fact.scope.clone().unwrap_or_default();
         let closest = self
             .store
-            .closest_memory(&self.key, fact.content, &scope, NEAR)
+            .closest_memory(&self.key, fact.content, &scope, Cut::Near)
             .await?;
         let close = closest.is_some();
         if let Some(found) = closest.filter(|found| {
-            found.score >= DUPLICATE
+            found.score >= found.model.score(Cut::Duplicate)
                 && found
                     .row
                     .content
@@ -307,7 +309,7 @@ impl User {
                 &self.key,
                 fact.content,
                 &fact.scope.clone().unwrap_or_default(),
-                DUPLICATE,
+                Cut::Duplicate,
             )
             .await?;
         Ok(close
@@ -316,17 +318,17 @@ impl User {
             .find(|row| !row.valid.ended(today) && row.valid.until == valid.until))
     }
 
-    /// Memories about the user that still hold and score at least `threshold` against `text`, closest first.
+    /// Memories about the user that still hold and score at least `cut` against `text`, closest first.
     pub(crate) async fn close_memories(
         &self,
         text: &str,
-        threshold: f32,
+        cut: Cut,
         limit: usize,
     ) -> Result<Vec<Hit>> {
         let today = self.today().await;
         Ok(self
             .store
-            .close_memories(&self.key, text, &Scope::User, threshold)
+            .close_memories(&self.key, text, &Scope::User, cut)
             .await?
             .into_iter()
             .filter(|found| !found.row.valid.ended(today))
@@ -871,6 +873,49 @@ impl User {
                 log::warn!("unable to mark memories curated: {error}; user={self}");
             }
         }
+    }
+}
+
+/// The embedding model the user's memories are in, and moving them to another.
+impl User {
+    /// The models the user can pick, their pick and how a move is going.
+    pub async fn embedding_settings(&self) -> Result<EmbeddingSettings> {
+        self.store.embedding_settings(&self.key).await
+    }
+
+    /// Picks the model, `None` for the server's default, and starts moving the memories to it.
+    pub async fn set_embedding_model(&self, model: Option<&str>) -> Result<()> {
+        self.store.set_embedding_model(&self.key, model).await
+    }
+
+    /// Starts a failed move again.
+    pub async fn retry_embedding_move(&self) -> Result<()> {
+        self.store.retry_embedding_move(&self.key).await
+    }
+
+    /// Moves the memories to the model the user wants, or embeds them again in it.
+    pub async fn reembed_memories(&self) -> Result<()> {
+        self.store.reembed_memories(&self.key).await
+    }
+
+    /// Starts a move when the server's default changed under a user who picked none.
+    pub(crate) async fn reconcile_memory_space(&self) -> Result<()> {
+        self.store.reconcile_space(&self.key).await
+    }
+
+    /// Embeds the next `batch` memories of a move, or ends it.
+    pub(crate) async fn move_memories(&self, batch: usize) -> Result<Moved> {
+        self.store.move_step(&self.key, batch).await
+    }
+
+    /// Stops a move until the user retries it.
+    pub(crate) async fn fail_memory_move(&self, error: &str) -> Result<()> {
+        self.store.fail_move(&self.key, error).await
+    }
+
+    /// Embeds up to `batch` memories missing a vector in the model they are in.
+    pub(crate) async fn heal_memory_vectors(&self, batch: usize) -> Result<usize> {
+        self.store.heal_vectors(&self.key, batch).await
     }
 }
 

@@ -205,6 +205,51 @@ ffi_structs! {
         pub cap_tokens: u32,
     }
 
+    /// The embedding models the caller's memories can be in, which one
+    /// they are in, and how a move to another is going.
+    pub struct EmbeddingSettings {
+        /// Every model the server embeds with, its default first.
+        pub models: Vec<EmbeddingModelChoice>,
+        /// The model the server uses unless the caller picks one.
+        pub default: String,
+        /// The caller's pick; `None` follows `default`.
+        #[serde(default)]
+        pub picked: Option<String>,
+        /// The model the caller's memories are in now, which recall reads.
+        pub current: String,
+        /// The move under way, or stopped by an error; `None` when settled.
+        #[serde(default)]
+        pub moving: Option<EmbeddingMove>,
+    }
+
+    /// One embedding model, as the picker lists it.
+    pub struct EmbeddingModelChoice {
+        /// The OpenRouter id, such as `vendor/model`.
+        pub id: String,
+        /// Its name, such as `Gemini Embedding 2`.
+        pub label: String,
+        /// How many numbers each vector holds.
+        pub dimensions: u32,
+        /// USD per million input tokens.
+        pub usd_per_million: f64,
+    }
+
+    /// The caller's memories moving to another embedding model. Recall
+    /// reads the old model until every memory is in the new one. With the
+    /// same model as `EmbeddingSettings::current` they are embedded again.
+    pub struct EmbeddingMove {
+        /// The model they move to.
+        pub to: String,
+        /// Memories in the new model so far.
+        pub done: u32,
+        /// The caller's memories.
+        pub total: u32,
+        /// Why the move stopped; it waits for `RetryEmbeddingMove` or
+        /// `SetEmbeddingModel` back to `current`.
+        #[serde(default)]
+        pub error: Option<String>,
+    }
+
     /// The OpenRouter models the owner may pick: those that write text and call tools.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::WORDS;
 use crate::{
     memory::memories,
     store::{MemoryKind, TestDb, Validity},
@@ -304,7 +305,7 @@ async fn a_fact_from_another_chat_is_recalled_at_a_realistic_low_cosine() {
     // Found by meaning: well under the old 0.7 cut, over the floor.
     let similarity = cosine(found[0].score);
     assert!((0.35..0.7).contains(&similarity), "{similarity}");
-    assert!(similarity > recall_floor("words") + 0.001, "{similarity}");
+    assert!(similarity > WORDS.thresholds.recall + 0.001, "{similarity}");
 
     // A short follow-up finds it through the turn before it.
     let follow_up = Recall {
@@ -497,10 +498,9 @@ async fn keyword_search_finds_an_exact_name_the_vector_misses() {
         .await
         .unwrap();
     let message = "what about Kestrel";
-    let floor = score_of_cosine(recall_floor("words"));
     let by_meaning = alice
         .store
-        .similar_memories(&alice.key, message, floor, 10)
+        .similar_memories(&alice.key, message, Cut::Recall, 10)
         .await
         .unwrap();
     assert!(by_meaning.is_empty());

@@ -14,6 +14,8 @@ pub(crate) use prompts::{
 };
 pub use prompts::{Reading, ReadingKind};
 
+pub mod embeddings;
+pub mod moves;
 mod needs;
 
 pub(crate) mod did;
@@ -23,20 +25,16 @@ pub(crate) use when::{asks_about_past, local_hour, mentioned_span};
 
 #[cfg(test)]
 pub(crate) use needs::ScopeNeed;
-pub(crate) use needs::{
-    MAX_SCOPES_PER_SWEEP, NEAR, ScopeState, Signal, crowded_scopes, curation_needs,
-};
+pub(crate) use needs::{MAX_SCOPES_PER_SWEEP, ScopeState, Signal, crowded_scopes, curation_needs};
 
 use crate::{
     app::App,
-    config::Config,
     protocol::MemorySource,
     store::{MemoryKind, MemoryRow, Scope, Validity},
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding, OpenRouterEmbedding};
 use serde_json::{Value, json};
 use std::{
     fmt::{self},
@@ -46,47 +44,14 @@ use std::{
 use tokio::time::{error::Elapsed, interval};
 use uuid::Uuid;
 
-/// Same name on OpenAI and OpenRouter, so stored embeddings stay comparable.
-pub const EMBEDDING_MODEL: &str = "text-embedding-3-small";
-pub const OPENROUTER_EMBEDDING_MODEL: &str = "openai/text-embedding-3-small";
-
-/// The lowest cosine at which a memory is recalled automatically with embeddings from `model`,
-/// as its provider names it. Below it a memory is unrelated even when among the closest.
-pub(crate) fn recall_floor(model: &str) -> f32 {
-    match model.trim_start_matches("openai/") {
-        EMBEDDING_MODEL => 0.35,
-        _ => 0.35,
-    }
-}
-
-/// Embeds through OpenAI when `openai_key` is set, else through OpenRouter.
-pub fn embedder(config: &Config) -> Result<Arc<dyn EmbeddingProvider>> {
-    Ok(match &config.openai_key {
-        Some(openai_key) => Arc::new(OpenAIEmbedding::new(
-            Some(openai_key.clone()),
-            EMBEDDING_MODEL.to_owned(),
-            None,
-        )?),
-        None => Arc::new(OpenRouterEmbedding::new(
-            config
-                .provider_key
-                .clone()
-                .context("provider_key is required for OpenRouter")?,
-            OPENROUTER_EMBEDDING_MODEL.to_owned(),
-        )?),
-    })
-}
 /// Mail and Slack sync run in the background, so a slow model can take its time.
 pub(crate) const READING_LEARN_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) const CURATE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Room for a curation answer: up to `MAX_CURATE_OPS` ops over a full batch, with merged text.
 pub(crate) const CURATE_MAX_TOKENS: u32 = 16_000;
 // Memory store scores are `1 - distance / 2` over unit vectors, plus up to
-// 0.3 for shared words in a search.
-/// Similarity threshold used when checking for identical memories.
-pub(crate) const DUPLICATE: f32 = 0.755;
-/// How close a memory must be to show up in a `memory` recall (cosine 0.22).
-pub(crate) const RECALLABLE: f32 = 0.375;
+// 0.3 for shared words in a search. Their thresholds are per embedding
+// model, in `embeddings`.
 const MAX_LEARN_OPS: usize = 5;
 const MAX_TURN_CHARS: usize = 1500;
 /// Earlier turns the extractor sees to resolve "she" or "that place".

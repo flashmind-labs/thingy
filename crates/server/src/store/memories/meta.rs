@@ -5,8 +5,9 @@ use super::{
     AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, MERGED_INTO, ORIGIN, QUOTE, SCOPE,
     SOURCE, Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
 };
-use crate::{account::user::UserKey, protocol::MemorySource};
-use anyhow::{Error, anyhow};
+use crate::{
+    account::user::UserKey, memory::memories::embeddings::EmbeddingModel, protocol::MemorySource,
+};
 use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use flashmind::memory::{MemoryRecord, MemorySearchResult};
 use std::{borrow::Cow, collections::HashMap};
@@ -165,18 +166,13 @@ impl From<MemoryRecord> for MemoryRow {
     }
 }
 
-impl TryFrom<MemorySearchResult> for Scored {
-    type Error = Error;
-
-    fn try_from(result: MemorySearchResult) -> Result<Self, Self::Error> {
-        let id = result
-            .id
-            .ok_or_else(|| anyhow!("memory search result has no id"))?;
-        Ok(Self {
-            score: result.score,
-            row: row_from(id, result.content, &result.meta),
-        })
-    }
+/// A search result scored in `model`; `None` for a result with no id.
+pub(super) fn scored(result: MemorySearchResult, model: &'static EmbeddingModel) -> Option<Scored> {
+    Some(Scored {
+        row: row_from(result.id?, result.content, &result.meta),
+        score: result.score,
+        model,
+    })
 }
 
 pub(super) fn owned_by(record: &MemoryRecord, user: &UserKey) -> bool {

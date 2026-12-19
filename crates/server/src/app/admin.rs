@@ -5,11 +5,13 @@
 //! drops stale facts across all of one user's memories, then picks their profile again;
 //! `merge-logs USER_ID [apply]` counts, or with `apply` merges, the logs of finished tasks into
 //! one summary each.
+//! `reembed-memories [USER_ID]` moves memories to the embedding model each user wants,
+//! or embeds them again in the model they are in.
 
 use super::App;
 use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
 
-const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply]";
+const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | reembed-memories [USER_ID]";
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -71,6 +73,8 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
         ["tidy-memories", user] => tidy_memories(app, user).await,
         ["merge-logs", user] => merge_logs(app, user, false).await,
         ["merge-logs", user, "apply"] => merge_logs(app, user, true).await,
+        ["reembed-memories"] => reembed_memories(app, None).await,
+        ["reembed-memories", user] => reembed_memories(app, Some(user)).await,
         _ => Ok(vec![USAGE.to_owned()]),
     };
     let lines = reply.unwrap_or_else(|error| vec![format!("error: {error:#}")]);
@@ -119,6 +123,38 @@ async fn merge_logs(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>
         "{mode}: {} log clusters, {} logs, {} summaries written",
         merged.clusters, merged.logs, merged.summaries
     )])
+}
+
+/// Starts re-embedding the memories of `only`, or of every user; the mover does the work.
+async fn reembed_memories(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {
+    let users: Vec<_> = app
+        .users()
+        .into_iter()
+        .filter(|user| only.is_none_or(|id| user.id() == id))
+        .collect();
+    if users.is_empty() {
+        return Ok(vec!["no such user".to_owned()]);
+    }
+
+    let mut lines = Vec::new();
+
+    for user in &users {
+        user.reembed_memories().await?;
+        let settings = user.embedding_settings().await?;
+        let line = match settings.moving {
+            Some(moving) => format!(
+                "{}: {} memories to {}, {} done",
+                user.id(),
+                moving.total,
+                moving.to,
+                moving.done
+            ),
+            None => format!("{}: no memories", user.id()),
+        };
+        lines.push(line);
+    }
+
+    Ok(lines)
 }
 
 async fn rescan(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {
