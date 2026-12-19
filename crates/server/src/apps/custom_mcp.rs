@@ -764,7 +764,11 @@ impl CustomTool {
         let server = self.config.name.as_str();
         let reread = match &self.target {
             Some(target) => {
-                let mac = self.reach.desktops.of_user(&self.user);
+                let mac = self
+                    .reach
+                    .desktops
+                    .of_user(&self.user)
+                    .map(|mac| mac.connection);
                 let reread = self.reach.direct.connect(server, target, mac).await;
 
                 if let (Ok(defs), Some(owner)) = (&reread, self.owner.upgrade()) {
@@ -816,7 +820,13 @@ impl CustomTool {
         let result = self
             .reach
             .direct
-            .call(server, target, || desktops.of_user(user), &self.tool, args)
+            .call(
+                server,
+                target,
+                || desktops.of_user(user).map(|mac| mac.connection),
+                &self.tool,
+                args,
+            )
             .await;
         reap_later(&self.reach.registry, &self.reach.direct, &self.user);
 
@@ -923,7 +933,13 @@ impl Tool for CustomTool {
                 let user = self.user.as_str();
                 self.reach
                     .direct
-                    .call(server, target, || desktops.of_user(user), &self.tool, args)
+                    .call(
+                        server,
+                        target,
+                        || desktops.of_user(user).map(|mac| mac.connection),
+                        &self.tool,
+                        args,
+                    )
                     .await
             }
             None => {

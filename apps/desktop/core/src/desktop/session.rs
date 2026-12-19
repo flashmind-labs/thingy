@@ -339,7 +339,18 @@ impl Desktop {
             None => return Ok(Ending::Finished),
         };
 
-        // A stdio MCP server's stream carries its own bytes from here on.
+        // A stdio MCP server's stream carries its own bytes from here on. It
+        // runs a program, so it needs the commands group.
+        let access = *self.access.borrow();
+
+        if matches!(first, Request::McpStdio { .. })
+            && let Some(refused) = refused(&first, access)
+        {
+            let mut send = send;
+            write_frame(&mut send, &refused).await?;
+            return Ok(Ending::Finished);
+        }
+
         if let Request::McpStdio { command, args, env } = first {
             super::mcp::bridge(&command, &args, env, send, recv).await?;
             return Ok(Ending::Finished);
@@ -616,7 +627,8 @@ fn refused(request: &Request, access: Access) -> Option<Reply> {
         | Request::ReadFile { .. }
         | Request::SaveFile { .. }
         | Request::BrewSearch { .. }
-        | Request::BrewInstall { .. } => {
+        | Request::BrewInstall { .. }
+        | Request::McpStdio { .. } => {
             if access.commands {
                 return None;
             }

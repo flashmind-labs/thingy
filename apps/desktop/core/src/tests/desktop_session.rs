@@ -851,3 +851,27 @@ async fn a_stdio_mcp_server_runs_on_a_stream_of_its_own() {
     // It shows no overlay.
     assert!(overlay.seen().is_empty(), "{:?}", overlay.seen());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stdio_mcp_server_needs_the_commands_group() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay);
+    desktop.set_access(thingy_proto::desktop::Access {
+        commands: false,
+        screen: true,
+    });
+    let link = Link::open(desktop).await;
+    let mut session = link.session().await;
+
+    let refused = session
+        .ask(Request::McpStdio {
+            command: "sh".into(),
+            args: vec![],
+            env: Default::default(),
+        })
+        .await;
+    let Reply::Failed { reason, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("Run commands"), "{reason}");
+}

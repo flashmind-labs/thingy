@@ -531,7 +531,7 @@ impl User {
             }
             Target::Stdio(_) => None,
         };
-        let mac = self.desktops.of_user(self.id());
+        let mac = self.desktops.of_user(self.id()).map(|mac| mac.connection);
         let connected = self.direct_mcp.connect(name, target, mac).await;
 
         let tools = match connected {
