@@ -526,6 +526,17 @@ impl Desktop {
                     cwd,
                     timeout_secs,
                 } => super::shell::run(&command, cwd.as_deref(), timeout_secs).await,
+                // A command session is a command too: no permission, no overlay.
+                Request::StartSession { command, cwd } => {
+                    super::sessions::start(&command, cwd.as_deref()).await
+                }
+                Request::ReadSession { session, wait_ms } => {
+                    super::sessions::read(session, wait_ms).await
+                }
+                Request::WriteSession { session, text } => {
+                    super::sessions::write(session, &text).await
+                }
+                Request::StopSession { session } => super::sessions::stop(session),
                 request => match too_wide(&request, &goal) {
                     Some(refused) => refused,
                     None => {
@@ -624,6 +635,10 @@ fn refused(request: &Request, access: Access) -> Option<Reply> {
     let reason = match request {
         Request::ConnectApp { .. } | Request::End {} => return None,
         Request::RunCommand { .. }
+        | Request::StartSession { .. }
+        | Request::ReadSession { .. }
+        | Request::WriteSession { .. }
+        | Request::StopSession { .. }
         | Request::ReadFile { .. }
         | Request::SaveFile { .. }
         | Request::BrewSearch { .. }
@@ -701,6 +716,8 @@ pub enum Ending {
 /// the connection closes. Sessions still running then end with it.
 pub async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
     let mut sessions = JoinSet::new();
+    // Command sessions belong to the server on the other end.
+    let _commands = StopCommands;
 
     loop {
         tokio::select! {
@@ -727,6 +744,15 @@ pub async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
                 }
             }
         }
+    }
+}
+
+/// Stops the command sessions when the link ends, however it ends.
+struct StopCommands;
+
+impl Drop for StopCommands {
+    fn drop(&mut self) {
+        super::sessions::stop_all();
     }
 }
 

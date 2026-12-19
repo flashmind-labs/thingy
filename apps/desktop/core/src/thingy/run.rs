@@ -15,6 +15,7 @@ use crate::{
     thingy::Thingy,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use thingy_proto::{
@@ -22,6 +23,7 @@ use thingy_proto::{
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
     RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
+use thingy_proto::{AnswerSecret, CommandSession, SecretAnswer, SecretText, SessionHost};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -137,6 +139,17 @@ pub enum BarEvent {
         app: String,
         action: String,
         fields: Vec<Field>,
+    },
+    /// The assistant asks for a secret for command session `session`, which
+    /// runs `command` in `cwd` (empty when not given) on `host`.
+    Secret {
+        run_id: String,
+        query_id: String,
+        prompt: String,
+        session: CommandSession,
+        host: SessionHost,
+        command: String,
+        cwd: String,
     },
     /// What the user said, once the server transcribed a spoken message.
     Transcript {
@@ -375,6 +388,7 @@ impl Thingy {
             spoken: sent.spoken,
             screen: sent.screen,
             progress: true,
+            secrets: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -396,6 +410,7 @@ impl Thingy {
                         run_id: run_id.clone(),
                         after: seq,
                         progress: true,
+                        secrets: true,
                     };
                     self.stream(more).await
                 }
@@ -469,9 +484,44 @@ impl Thingy {
                 query_id,
                 decision: decision.into(),
                 for_session: decision.for_session(),
+                secrets: true,
             })
             .await?;
         Ok(run.id)
+    }
+
+    /// Answers secret card `query_id` of run `run_id`: `None` cancels it. A
+    /// secret for a Mac session is typed into it here and never leaves this
+    /// Mac; one for a server session goes to the server, which types it in.
+    /// Returns whether the run was still waiting.
+    pub async fn answer_secret(
+        &self,
+        run_id: String,
+        query_id: String,
+        session: CommandSession,
+        secret: Option<SecretString>,
+    ) -> Result<bool> {
+        let answer = match (secret, session.host) {
+            (None, _) => SecretAnswer::Cancelled {},
+            (Some(secret), SessionHost::Mac) => {
+                let chars = crate::desktop::sessions::write_secret(session.number, secret)
+                    .await
+                    .map_err(DesktopError::BadRequest)?;
+                SecretAnswer::Sent {
+                    chars: u32::try_from(chars).unwrap_or(u32::MAX),
+                }
+            }
+            (Some(secret), SessionHost::Server) => SecretAnswer::Typed {
+                secret: SecretText::new(secret.expose_secret()),
+            },
+        };
+
+        self.call(AnswerSecret {
+            run_id,
+            query_id,
+            answer,
+        })
+        .await
     }
 
     /// Streams run `run_id`, resumed by an answer given here, into `sink`.
@@ -716,6 +766,26 @@ impl Thingy {
                             app: asking.app,
                             action: asking.action,
                             fields: asking.fields,
+                        }
+                    }
+                    DeviceQuery::Secret { ask } => {
+                        // A Mac session's card shows what this Mac runs, not
+                        // what the server says it runs.
+                        let (command, cwd) = match ask.session.host {
+                            SessionHost::Mac => {
+                                crate::desktop::sessions::describe(ask.session.number)
+                                    .unwrap_or((ask.command, ask.cwd))
+                            }
+                            SessionHost::Server => (ask.command, ask.cwd),
+                        };
+                        BarEvent::Secret {
+                            run_id: run_id.clone(),
+                            query_id,
+                            prompt: ask.prompt,
+                            session: ask.session,
+                            host: ask.session.host,
+                            command,
+                            cwd,
                         }
                     }
                     // Another device's run asks that device, not this one.

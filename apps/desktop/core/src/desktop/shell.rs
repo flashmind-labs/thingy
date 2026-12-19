@@ -89,15 +89,16 @@ async fn run_with(shell: &[&str], command: &str, cwd: Option<&Path>, timeout_sec
 
     Reply::Ran(CommandRun {
         exit_code: status.code(),
-        stdout: collect(stdout).await,
-        stderr: collect(stderr).await,
+        // A command could print a secret typed into a session.
+        stdout: super::sessions::scrub(collect(stdout).await),
+        stderr: super::sessions::scrub(collect(stderr).await),
         timed_out,
     })
 }
 
 /// Where the command runs: `cwd` with a leading `~` read as `home`, else
 /// `home`. It must be a folder that exists.
-fn folder(cwd: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
+pub(super) fn folder(cwd: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
     let home_or = |rest: &Path| match home {
         Some(home) => Ok(home.join(rest)),
         None => Err("This computer has no home folder to run the command in.".to_owned()),

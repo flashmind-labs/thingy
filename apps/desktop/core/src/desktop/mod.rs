@@ -19,6 +19,7 @@ mod mcp;
 pub mod presses;
 pub mod privacy;
 pub mod session;
+pub mod sessions;
 mod shell;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tables;
