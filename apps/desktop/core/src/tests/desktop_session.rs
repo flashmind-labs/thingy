@@ -503,6 +503,28 @@ async fn a_request_outside_what_the_user_allows_is_refused() {
     session.finish().await;
 }
 
+#[test]
+fn live_mode_pushes_the_screen_only_while_the_screen_is_allowed() {
+    let desktop = clicker(Arc::new(Recorded::default()));
+    let live = desktop.live();
+    desktop.set_access(Access {
+        commands: true,
+        screen: false,
+    });
+
+    desktop.set_live(true);
+    assert!(!*live.borrow());
+
+    desktop.set_access(Access::ALL);
+    assert!(*live.borrow());
+
+    desktop.set_access(Access {
+        commands: true,
+        screen: false,
+    });
+    assert!(!*live.borrow());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_run_side_by_side() {
     let overlay = Arc::new(Recorded::default());
