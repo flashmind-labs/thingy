@@ -7,6 +7,8 @@ export interface ContextUsage {
   used: number | null;
   window: number | null;
   compacts_at: number | null;
+  /// The user turned auto-compact off.
+  auto_compact_off: boolean;
 }
 
 /// The gauge hides when the chat or its window is not measured yet.
@@ -27,8 +29,9 @@ export function gauge(usage: ContextUsage | null): Gauge {
   const compacts = count(usage.compacts_at);
   const limit = compacts !== null && compacts > 0 ? Math.min(compacts, window) : window;
   const left = Math.max(0, limit - used);
+  const off = usage.auto_compact_off;
   const title = compacts === null
-    ? `${tokens(used)} of ${tokens(window)} used`
+    ? `${tokens(used)} of ${tokens(window)} used` + (off ? "; auto-compact off" : "")
     : `${tokens(used)} used; compacts automatically at ${tokens(compacts)} (model window ${tokens(window)})`;
   return {
     kind: "shown",

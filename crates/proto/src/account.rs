@@ -125,9 +125,27 @@ ffi_structs! {
         /// The model's context window.
         #[serde(default)]
         pub window: Option<u32>,
-        /// The prompt size at which the server compacts the chat.
+        /// The prompt size at which the server compacts the chat; `None`
+        /// when unknown or when the caller turned auto-compact off.
         #[serde(default)]
         pub compacts_at: Option<u32>,
+        /// The caller turned auto-compact off: the chat is only summarized
+        /// when a request no longer fits the window.
+        #[serde(default)]
+        pub auto_compact_off: bool,
+    }
+
+    /// When the server compacts the caller's chats on its own: once a
+    /// prompt reaches `percent` of the model's window or `cap_tokens`,
+    /// whichever is lower, but never past the room the model needs to reply.
+    #[derive(Eq)]
+    pub struct CompactionSettings {
+        /// Off: never on its own, only when a request overflows the window.
+        pub enabled: bool,
+        /// Percent of the model's context window, 50 to 95.
+        pub percent: u8,
+        /// The most tokens a prompt may reach, whatever the window.
+        pub cap_tokens: u32,
     }
 
     /// The OpenRouter models the owner may pick: those that write text and call tools.

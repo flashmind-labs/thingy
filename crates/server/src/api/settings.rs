@@ -3,8 +3,9 @@
 use super::Reply;
 use crate::app::TurnKind;
 use crate::{
-    api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom, apps::email, apps::feeds,
-    apps::permissions, memory::profile, protocol::*, store::Feed, voice::stt::Languages,
+    agent::compaction, api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom,
+    apps::email, apps::feeds, apps::permissions, memory::profile, protocol::*, store::Feed,
+    voice::stt::Languages,
 };
 use secrecy::SecretString;
 
@@ -102,6 +103,27 @@ pub(super) async fn set_speaking_languages(
         .map_err(|error| ApiError::bad_request(error.to_string()))?;
     cx.user.set_speaking_languages(&languages).await?;
     Ok(cx.user.speaking_languages().await?)
+}
+
+/// When the caller's chats compact on their own.
+pub(super) async fn get_compaction_settings(
+    cx: Cx,
+    _: GetCompactionSettings,
+) -> Reply<CompactionSettings> {
+    Ok(cx.app.store.compaction_settings(cx.user.id()).await?)
+}
+
+/// Saves when the caller's chats compact on their own.
+pub(super) async fn set_compaction_settings(
+    cx: Cx,
+    SetCompactionSettings { settings }: SetCompactionSettings,
+) -> Reply<CompactionSettings> {
+    if let Some(refusal) = compaction::refusal(&settings) {
+        return Err(ApiError::bad_request(refusal));
+    }
+
+    cx.user.set_compaction_settings(&settings).await?;
+    Ok(cx.app.store.compaction_settings(cx.user.id()).await?)
 }
 
 /// Accepted and ignored: the server picks the model.

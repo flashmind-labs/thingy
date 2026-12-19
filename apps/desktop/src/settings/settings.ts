@@ -9,6 +9,7 @@ import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
+import type { CompactionSettings } from "./compaction-state.ts";
 import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
@@ -125,7 +126,9 @@ export const SET: {
   modelChoices: ListedModel[] | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null };
+  /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
+  compaction: CompactionSettings | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -192,6 +195,10 @@ function loadServerParts(alive: () => boolean) {
     .then(() => { if (alive()) redrawSettings(); });
   speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
     if (l !== STALE) SET.speaking = l;
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  compactionRead.run(invoke<CompactionSettings | null>("compaction_settings")).then(c => {
+    if (c !== STALE) SET.compaction = c;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
@@ -480,6 +487,8 @@ function localView(kind: LocalView): ReactNode {
       models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
       pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
       test: (use: ModelUse) => void testModel(use),
+      compaction: SET.compaction, compactionBusy: compactionSaving, compactionError,
+      compact: (settings: CompactionSettings) => void changeCompaction(settings),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
 
@@ -522,6 +531,23 @@ async function pickLanguages(languages: LanguageCode[]) {
     speakingError = String(error); speakingNext = null;
     SET.speaking = saved;
   } finally { speakingSaving = false; redrawSettings(); }
+}
+
+// A change shows at once and makes a read before or during it stale; the server answers
+// with what it saved, or the settings stay as they were with why it refused.
+let compactionSaving = false, compactionError: string | null = null;
+const compactionRead = latest();
+async function changeCompaction(settings: CompactionSettings) {
+  const shown = SET.compaction;
+  if (!shown || compactionSaving) return;
+  SET.compaction = settings; compactionError = null; compactionSaving = true; compactionRead.cancel();
+  redrawSettings();
+  try {
+    SET.compaction = await invoke<CompactionSettings>("set_compaction_settings", { settings });
+  } catch (error) {
+    compactionError = String(error);
+    SET.compaction = shown;
+  } finally { compactionSaving = false; redrawSettings(); }
 }
 
 // A pick makes a list of models read before or during it stale.

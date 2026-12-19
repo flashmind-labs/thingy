@@ -21,6 +21,7 @@ use crate::app::TurnKind;
 use crate::{
     account::user::User,
     agent::attachments::{self, Handed},
+    agent::compaction,
     agent::followups,
     agent::gates,
     agent::images,
@@ -669,10 +670,21 @@ impl App {
 
         timer.context_built(building.elapsed());
 
+        // Within the turn the agent compacts by the user's rule, as after it.
+        let settings = self
+            .store
+            .compaction_settings(user.id())
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("reading compaction settings failed: {error:#}; user={user}");
+                compaction::DEFAULTS
+            });
+        let window = self.provider.context_window(&model).await;
         let mut agent = Agent::builder(self.provider.clone())
             .llm(llm)
             .tools(registry)
             .allow_parallel_tool_calls(true)
+            .compaction_override(Some(compaction::agent_rule(window, &settings)))
             .build()
             .await;
 

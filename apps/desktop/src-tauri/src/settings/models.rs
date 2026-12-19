@@ -1,7 +1,14 @@
-//! The models the assistant runs on, which its owner may change.
+//! The models the assistant runs on, which its owner may change, and when
+//! the user's chats compact on their own.
 
-use crate::{error::Result, thingy::Service};
-use thingy_proto::{Credits, ModelTest, ModelUse, OwnerModelChoices, OwnerModels};
+use crate::{
+    error::{DesktopError, Result, unknown_op},
+    thingy::Service,
+};
+use thingy_proto::{
+    ApiError, CompactionSettings, Credits, GetCompactionSettings, ModelTest, ModelUse,
+    OwnerModelChoices, OwnerModels, SetCompactionSettings,
+};
 
 /// The assistant's models; `None` from a server too old to say.
 #[tauri::command]
@@ -37,4 +44,29 @@ pub async fn set_owner_model(
 #[tauri::command]
 pub async fn test_owner_model(thingy: Service<'_>, model: String) -> Result<ModelTest> {
     thingy.test_owner_model(model).await
+}
+
+/// When the user's chats compact on their own; `None` from a server too old to say.
+#[tauri::command]
+pub async fn compaction_settings(thingy: Service<'_>) -> Result<Option<CompactionSettings>> {
+    match thingy.call(GetCompactionSettings {}).await {
+        Ok(settings) => Ok(Some(settings)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Saves when the user's chats compact on their own; the server answers with
+/// what it saved, or says in plain words why it refused.
+#[tauri::command]
+pub async fn set_compaction_settings(
+    thingy: Service<'_>,
+    settings: CompactionSettings,
+) -> Result<CompactionSettings> {
+    match thingy.call(SetCompactionSettings { settings }).await {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        answer => answer,
+    }
 }

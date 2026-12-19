@@ -5,21 +5,29 @@ use crate::{
     agent::models::ModelChoices,
     app::App,
     apps::permissions,
-    protocol::ContextUsage,
+    protocol::{CompactionSettings, ContextUsage},
     store::{SessionRef, Store},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
-    core::{Conversation, EntryKind},
+    core::{CompactionOverride, Conversation, EntryKind, agent::DEFAULT_RESERVE_TOKENS},
     types::{LlmProvider, Model},
 };
-use std::{sync::Arc, time::Duration};
+use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 /// How long a session over `compact_at` must be idle before the sweep compacts it.
 pub const IDLE_BEFORE_COMPACT: Duration = Duration::from_secs(15 * 60);
-/// Prompt size that triggers compaction.
-const LIMIT: u32 = 250_000;
+/// What a user who never changed them gets: 80% of the window, at most 250k.
+pub const DEFAULTS: CompactionSettings = CompactionSettings {
+    enabled: true,
+    percent: 80,
+    cap_tokens: 250_000,
+};
+/// The percents of the window a user may pick.
+pub const PERCENTS: RangeInclusive<u8> = 50..=95;
+/// The caps a user may pick, in tokens.
+pub const CAPS: RangeInclusive<u32> = 16_000..=10_000_000;
 /// Assumed window when the provider does not report one, as flashmind does.
 const DEFAULT_WINDOW: u32 = 128_000;
 /// Recent history kept verbatim, tool output included.
@@ -65,21 +73,71 @@ impl Summarizer<'_> {
         }
     }
 
-    /// The lowest `compact_at` of any model that can be summarized.
-    async fn lowest_limit(&self) -> u32 {
-        let mut lowest = compact_at(self.provider.context_window(self.default).await);
+    /// The smallest window of any model that can be summarized, where every
+    /// user's `compact_at` is lowest.
+    async fn smallest_window(&self) -> u32 {
+        let mut smallest = window_or_default(self.provider.context_window(self.default).await);
 
         for model in self.models.all() {
-            lowest = lowest.min(compact_at(self.provider.context_window(model).await));
+            smallest = smallest.min(window_or_default(self.provider.context_window(model).await));
         }
 
-        lowest
+        smallest
     }
 }
 
-/// Token limit for a context window: 250k, or 80% of a smaller window.
-pub fn compact_at(window: Option<u32>) -> u32 {
-    LIMIT.min(window.unwrap_or(DEFAULT_WINDOW) / 5 * 4)
+/// Why `settings` cannot be saved, in words Settings shows; `None` when they can.
+pub fn refusal(settings: &CompactionSettings) -> Option<String> {
+    if !PERCENTS.contains(&settings.percent) {
+        return Some(format!(
+            "Pick a share of the window from {}% to {}%.",
+            PERCENTS.start(),
+            PERCENTS.end()
+        ));
+    }
+
+    if !CAPS.contains(&settings.cap_tokens) {
+        return Some(format!(
+            "Pick a cap from {} to {} tokens.",
+            CAPS.start(),
+            CAPS.end()
+        ));
+    }
+
+    None
+}
+
+/// The prompt size at which a chat on a model with `window` compacts on its
+/// own; `None` when `settings` turn auto-compact off.
+pub fn compact_at(window: Option<u32>, settings: &CompactionSettings) -> Option<u32> {
+    settings
+        .enabled
+        .then(|| limit(window_or_default(window), settings))
+}
+
+/// The rule the agent compacts by within a turn, the same as after it.
+pub fn agent_rule(window: Option<u32>, settings: &CompactionSettings) -> CompactionOverride {
+    compact_at(window, settings).map_or(CompactionOverride::Off, CompactionOverride::Tokens)
+}
+
+/// `percent` of `window` or the cap, whichever is lower, and never past the
+/// room the agent keeps for the reply, as it never compacts later than that.
+fn limit(window: u32, settings: &CompactionSettings) -> u32 {
+    let share = u64::from(window) * u64::from(settings.percent) / 100;
+    let share = u32::try_from(share).unwrap_or(u32::MAX);
+    settings.cap_tokens.min(share).min(reply_room(window))
+}
+
+/// Where the agent compacts at the latest: keeping room for the reply, but
+/// not below 80% of a small window.
+fn reply_room(window: u32) -> u32 {
+    window
+        .saturating_sub(DEFAULT_RESERVE_TOKENS)
+        .max(window / 5 * 4)
+}
+
+fn window_or_default(window: Option<u32>) -> u32 {
+    window.unwrap_or(DEFAULT_WINDOW)
 }
 
 /// How full `session`'s context is on the model its chat last ran on: the
@@ -90,19 +148,25 @@ pub async fn usage(
     session: &SessionRef,
 ) -> Result<ContextUsage> {
     let used = store.context_tokens(session.id).await?;
+    let settings = store.compaction_settings(&session.user).await?;
     let model = summarizer.model_for(store, session).await;
     let window = summarizer.provider.context_window(model).await;
     Ok(ContextUsage {
         used,
         window,
-        compacts_at: window.map(|window| compact_at(Some(window))),
+        compacts_at: window.and_then(|window| compact_at(Some(window), &settings)),
+        auto_compact_off: !settings.enabled,
     })
 }
 
 /// Compacts every idle session over its model's `compact_at`.
 pub async fn compact_idle(store: &Store, summarizer: Summarizer<'_>) {
-    let lowest = summarizer.lowest_limit().await;
-    let sessions = match store.sessions_to_compact(lowest, IDLE_BEFORE_COMPACT).await {
+    let window = summarizer.smallest_window().await;
+    let floor = SweepFloor {
+        window,
+        reply_room: reply_room(window),
+    };
+    let sessions = match store.sessions_to_compact(floor, IDLE_BEFORE_COMPACT).await {
         Ok(sessions) => sessions,
         Err(error) => {
             log::warn!("unable to list sessions to compact: {error}");
@@ -112,7 +176,10 @@ pub async fn compact_idle(store: &Store, summarizer: Summarizer<'_>) {
 
     for quiet in sessions {
         let model = summarizer.model_for(store, &quiet.session).await;
-        let limit = compact_at(summarizer.provider.context_window(model).await);
+        let window = summarizer.provider.context_window(model).await;
+        let Some(limit) = compact_at(window, &quiet.settings) else {
+            continue;
+        };
 
         if quiet.context_tokens < limit {
             continue;
@@ -120,6 +187,13 @@ pub async fn compact_idle(store: &Store, summarizer: Summarizer<'_>) {
 
         compact_session(store, summarizer.provider, model, &quiet.session, limit).await;
     }
+}
+
+/// The lowest `compact_at` of any model, for each user's settings to cut
+/// down to: the smallest window and the room the agent keeps for a reply there.
+pub struct SweepFloor {
+    pub window: u32,
+    pub reply_room: u32,
 }
 
 /// Compacts one session and logs how it went.

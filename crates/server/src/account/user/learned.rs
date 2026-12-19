@@ -6,7 +6,7 @@ use crate::{
         FILE_CONCURRENCY, FILE_QUESTION, FILING, MAX_FILED, file_question_for, languages, profile,
     },
     memory::starters::background_paused,
-    protocol::{LanguageChoice, Memory, SpeakingLanguages},
+    protocol::{CompactionSettings, LanguageChoice, Memory, SpeakingLanguages},
     store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillPatch, SkillRow},
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
@@ -221,6 +221,20 @@ impl User {
         let codes: Vec<&str> = languages.all().iter().map(|lang| lang.code()).collect();
         self.store.set_speaking_languages(&self.key, &codes).await?;
         log::info!("the user picked their languages; user={self} languages={languages}");
+        Ok(())
+    }
+
+    /// Saves when the user's chats compact on their own.
+    pub async fn set_compaction_settings(&self, settings: &CompactionSettings) -> Result<()> {
+        self.store
+            .set_compaction_settings(&self.key, settings)
+            .await?;
+        log::info!(
+            "the user changed auto-compact; user={self} enabled={} percent={} cap={}",
+            settings.enabled,
+            settings.percent,
+            settings.cap_tokens
+        );
         Ok(())
     }
 

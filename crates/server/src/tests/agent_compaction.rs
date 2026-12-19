@@ -1,5 +1,5 @@
 use super::*;
-use crate::account::user::User;
+use crate::account::user::{User, UserKey};
 use crate::store::{CreateRun, FinishedTurn, RunStatus, TestDb, test_chat, test_steps};
 use async_trait::async_trait;
 use flashmind::{
@@ -173,7 +173,7 @@ async fn compacts_only_long_idle_sessions_and_keeps_the_messages() {
 
     // Compacting resets the token count, so the next sweep leaves it alone.
     let picked = store
-        .sessions_to_compact(compact_at(None), IDLE_BEFORE_COMPACT)
+        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
         .await
         .unwrap();
     assert!(picked.is_empty());
@@ -434,4 +434,101 @@ async fn usage_is_the_last_prompt_against_the_models_window() {
         id: Uuid::new_v4(),
     };
     assert_eq!(store.context_tokens(fresh.id).await.unwrap(), None);
+}
+
+fn default_floor() -> SweepFloor {
+    SweepFloor {
+        window: DEFAULT_WINDOW,
+        reply_room: reply_room(DEFAULT_WINDOW),
+    }
+}
+
+fn settings(enabled: bool, percent: u8, cap_tokens: u32) -> CompactionSettings {
+    CompactionSettings {
+        enabled,
+        percent,
+        cap_tokens,
+    }
+}
+
+#[test]
+fn compact_at_follows_the_users_settings() {
+    // The defaults: 80% of the window, at most 250k.
+    assert_eq!(compact_at(Some(1_000_000), &DEFAULTS), Some(250_000));
+    assert_eq!(compact_at(Some(200_000), &DEFAULTS), Some(160_000));
+    assert_eq!(compact_at(None, &DEFAULTS), Some(102_400));
+    // A lower share and cap.
+    assert_eq!(
+        compact_at(Some(200_000), &settings(true, 50, 250_000)),
+        Some(100_000)
+    );
+    assert_eq!(
+        compact_at(Some(1_000_000), &settings(true, 95, 600_000)),
+        Some(600_000)
+    );
+    // Never past the room the agent keeps for the reply.
+    assert_eq!(
+        compact_at(Some(128_000), &settings(true, 95, 250_000)),
+        Some(111_616)
+    );
+    // Off.
+    assert_eq!(
+        compact_at(Some(200_000), &settings(false, 80, 250_000)),
+        None
+    );
+    assert!(matches!(
+        agent_rule(Some(200_000), &settings(false, 80, 250_000)),
+        CompactionOverride::Off
+    ));
+    assert!(matches!(
+        agent_rule(Some(200_000), &DEFAULTS),
+        CompactionOverride::Tokens(160_000)
+    ));
+}
+
+#[test]
+fn refuses_settings_out_of_range() {
+    assert_eq!(refusal(&DEFAULTS), None);
+    assert!(refusal(&settings(true, 40, 250_000)).is_some());
+    assert!(refusal(&settings(true, 80, 1_000)).is_some());
+}
+
+#[tokio::test]
+async fn the_sweep_follows_each_users_settings() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+
+    let medium = save(&store, "medium", 80_000).await;
+    make_idle(&store, medium.id).await;
+    // 80k is under the default 102k on a 128k window.
+    let picked = store
+        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
+        .await
+        .unwrap();
+    assert!(picked.is_empty());
+
+    // At 50% it is over the 64k limit.
+    let half = settings(true, 50, 250_000);
+    store.set_compaction_settings(&alice, &half).await.unwrap();
+    assert_eq!(store.compaction_settings("alice").await.unwrap(), half);
+    let picked = store
+        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
+        .await
+        .unwrap();
+    assert_eq!(picked.len(), 1);
+    assert_eq!(picked[0].settings, half);
+
+    // Off: never picked.
+    store
+        .set_compaction_settings(&alice, &settings(false, 50, 250_000))
+        .await
+        .unwrap();
+    let picked = store
+        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
+        .await
+        .unwrap();
+    assert!(picked.is_empty());
+    // A user the server does not know gets the defaults.
+    assert_eq!(store.compaction_settings("nobody").await.unwrap(), DEFAULTS);
 }

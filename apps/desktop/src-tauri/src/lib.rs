@@ -274,6 +274,8 @@ pub fn run() {
             settings::models::set_owner_model,
             settings::languages::speaking_languages,
             settings::languages::set_speaking_languages,
+            settings::models::compaction_settings,
+            settings::models::set_compaction_settings,
         ]))
         .build(context)
         .expect("the app failed to start")

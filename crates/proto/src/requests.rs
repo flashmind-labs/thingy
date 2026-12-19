@@ -1440,6 +1440,13 @@ requests! {
     /// none waits, because the run took it already or ended. Servers from
     /// before it do not answer it, and the app cannot take one back.
     447 DropSteer { run_id: String, message: String } => Call<bool>
+    /// When the server compacts the caller's chats on its own. Servers from
+    /// before it do not answer it, and the app shows no such setting.
+    448 GetCompactionSettings {} => Call<CompactionSettings>
+    /// Saves when the server compacts the caller's chats and answers with
+    /// what it saved. `BadRequest` for a percent outside 50 to 95 or a cap
+    /// outside 16k to 10M tokens.
+    449 SetCompactionSettings { settings: CompactionSettings } => Call<CompactionSettings>
 }
 
 #[cfg(test)]

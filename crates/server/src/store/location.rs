@@ -1,10 +1,11 @@
-//! The phone's last position, the user's timezone and the languages they speak.
+//! The phone's last position, the user's timezone, the languages they speak
+//! and when their chats compact.
 
 use super::Store;
-use crate::account::user::UserKey;
+use crate::{account::user::UserKey, protocol::CompactionSettings};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::Row;
+use sqlx::{Row, postgres::PgRow};
 
 /// The phone's last reported position.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +114,49 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// When `user`'s chats compact on their own; the defaults for an unknown user.
+    pub(crate) async fn compaction_settings(&self, user: &str) -> Result<CompactionSettings> {
+        let row =
+            sqlx::query("SELECT auto_compact, compact_percent, compact_cap FROM users WHERE id=$1")
+                .bind(user)
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map_or_else(
+            || Ok(crate::agent::compaction::DEFAULTS),
+            |row| compaction_settings(&row, 0),
+        )
+    }
+
+    /// Saves when the user's chats compact on their own.
+    pub(crate) async fn set_compaction_settings(
+        &self,
+        user: &UserKey,
+        settings: &CompactionSettings,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE users SET auto_compact=$2, compact_percent=$3, compact_cap=$4 WHERE id=$1",
+        )
+        .bind(user.as_ref())
+        .bind(settings.enabled)
+        .bind(i16::from(settings.percent))
+        .bind(i32::try_from(settings.cap_tokens)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// The compaction settings in `row`'s three columns from `first` on:
+/// `auto_compact`, `compact_percent`, `compact_cap`.
+pub(super) fn compaction_settings(row: &PgRow, first: usize) -> Result<CompactionSettings> {
+    let percent: i16 = row.try_get(first + 1)?;
+    let cap: i32 = row.try_get(first + 2)?;
+    Ok(CompactionSettings {
+        enabled: row.try_get(first)?,
+        percent: u8::try_from(percent)?,
+        cap_tokens: u32::try_from(cap)?,
+    })
 }
 
 #[cfg(test)]

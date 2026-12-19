@@ -1,6 +1,7 @@
 import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
+import { CAP_CHOICES, compactionNote, PERCENT_CHOICES, withChoice, type CompactionSettings } from "./compaction-state.ts";
 import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
@@ -26,6 +27,14 @@ interface ModelsViewProps {
   pick(use: ModelUse, model: string | null): void;
   /// Tries the model `use` runs on with a one-token request.
   test(use: ModelUse): void;
+  /// When the user's chats compact on their own; null when the server has no such setting.
+  compaction: CompactionSettings | null;
+  /// The server is saving a change to it.
+  compactionBusy: boolean;
+  /// Why the server refused the last change.
+  compactionError: string | null;
+  /// Saves a change to it.
+  compact(settings: CompactionSettings): void;
 }
 
 /// The models the assistant runs on: a searchable dropdown per kind of turn, with the
@@ -50,7 +59,32 @@ export function ModelsView(p: ModelsViewProps) {
         {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok" : "derr"} role="status">{testLine(testing.test)}</div>}
       </div>;
     })}
+    {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
   </>;
+}
+
+/// Auto-compact: whether and when the server summarizes a long chat's older
+/// messages on its own, with what that gives on the chat model. Each user sets their own.
+function AutoCompact(p: { settings: CompactionSettings; model: ListedModel; busy: boolean; error: string | null; change(settings: CompactionSettings): void }) {
+  const s = p.settings;
+  const chips = (label: string, key: string, choices: readonly number[], current: number, text: (n: number) => string, pick: (n: number) => CompactionSettings) =>
+    <div className="dchips dgap" role="radiogroup" aria-label={label}>{choices.map(n => {
+      const on = current === n;
+      return <button key={n} type="button" className="dchip" role="radio" aria-checked={on} aria-pressed={on} id={`compact-${key}-${n}`} disabled={p.busy} onClick={() => { if (!on) p.change(pick(n)); }}>{text(n)}</button>;
+    })}</div>;
+
+  return <div className="dslot" role="group" aria-label="Auto-compact">
+    <div className="dtoggle"><span><b>Auto-compact</b><small>Summarizes a long chat's older messages so it stays fast and cheap. The chat itself keeps every message.</small></span>
+      <button type="button" className="dswitch" role="switch" id="autoCompact" aria-label="Auto-compact" aria-checked={s.enabled} disabled={p.busy} onClick={() => p.change(withChoice(s, { enabled: !s.enabled }))} /></div>
+    {s.enabled && <div className="dset-nest">
+      <div className="dtoggle"><span><b>When</b><small>Share of the model's context window</small></span></div>
+      {chips("When", "percent", PERCENT_CHOICES, s.percent, n => `${n}%`, percent => withChoice(s, { percent }))}
+      <div className="dtoggle"><span><b>At most</b><small>Tokens, whatever the window</small></span></div>
+      {chips("At most", "cap", CAP_CHOICES, s.cap_tokens, n => formatContext(n), cap_tokens => withChoice(s, { cap_tokens }))}
+    </div>}
+    <div className="dmuted" role="status" id="compactNote">{compactionNote(s, p.model.name, p.model.context_length)}</div>
+    {p.error && <div className="derr" role="alert">{p.error}</div>}
+  </div>;
 }
 
 /// The running model: its maker's badge, name, id, prices per million, context and speed.

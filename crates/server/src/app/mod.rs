@@ -411,7 +411,8 @@ impl App {
             .map(Some)
     }
 
-    /// Compacts `session` in the background when its last prompt on `model` hit the limit.
+    /// Compacts `session` in the background when its last prompt on `model` hit its
+    /// user's limit, unless they turned auto-compact off.
     pub(super) fn compact_after_turn(
         self: &Arc<Self>,
         session: SessionRef,
@@ -420,7 +421,20 @@ impl App {
     ) {
         let app = self.clone();
         tokio::spawn(async move {
-            let limit = compaction::compact_at(app.provider.context_window(&model).await);
+            let settings = match app.store.compaction_settings(&session.user).await {
+                Ok(settings) => settings,
+                Err(error) => {
+                    log::warn!(
+                        "reading compaction settings failed: {error:#}; session={}",
+                        session.id
+                    );
+                    return;
+                }
+            };
+            let window = app.provider.context_window(&model).await;
+            let Some(limit) = compaction::compact_at(window, &settings) else {
+                return;
+            };
 
             if prompt_tokens < limit {
                 return;

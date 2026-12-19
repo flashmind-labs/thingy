@@ -492,6 +492,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp transport",
         include_str!("../../migrations/0113_mcp_transport.sql"),
     ),
+    (
+        114,
+        "compaction settings",
+        include_str!("../../migrations/0114_compaction_settings.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

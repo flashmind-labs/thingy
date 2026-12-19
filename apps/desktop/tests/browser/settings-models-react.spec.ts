@@ -79,3 +79,26 @@ test("a refused pick says why under its slot", async ({ page }) => {
   await expect(sheet.getByRole("alert")).toHaveText(/no endpoint matches the privacy settings/);
   if (shots) await sheet.screenshot({ path: `${shots}/models-refused.png` });
 });
+
+test("Auto-compact turns off and picks when, with what it gives on the chat model", async ({ page }) => {
+  const on = { enabled: true, percent: 80, cap_tokens: 250_000 };
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 50 } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  const note = sheet.locator("#compactNote");
+  await expect(note).toHaveText("Chats on DeepSeek: V4.1 Flash (164K window) compact at 131K tokens: 80% of the model's window, at most 250K tokens.");
+  await expect(sheet.locator("#compact-percent-80")).toHaveAttribute("aria-checked", "true");
+  if (shots) await sheet.screenshot({ path: `${shots}/models-compact.png` });
+
+  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_compaction_settings").map(call => call.args));
+  await sheet.locator("#compact-percent-50").click();
+  await expect.poll(sent).toEqual([{ settings: { ...on, percent: 50 } }]);
+  await expect(note).toHaveText(/compact at 82K tokens: 50%/);
+
+  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), { ...on, percent: 50, enabled: false });
+  await sheet.getByRole("switch", { name: "Auto-compact" }).click();
+  await expect.poll(sent).toHaveLength(2);
+  await expect(note).toHaveText("Off: a chat is summarized only when it no longer fits the model's window.");
+  await expect(sheet.locator("#compact-percent-50")).toHaveCount(0);
+});
