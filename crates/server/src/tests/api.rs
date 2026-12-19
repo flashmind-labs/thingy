@@ -6,7 +6,9 @@ fn every_op_is_routed_once() {
 #[test]
 fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
     use super::runs::Progress;
-    use crate::protocol::{CommandSession, DeviceQuery, RunEvent, SecretAsk, SessionHost};
+    use crate::protocol::{
+        ChoiceAsk, ChoiceOption, CommandSession, DeviceQuery, RunEvent, SecretAsk, SessionHost,
+    };
 
     let compacting = RunEvent::Compacting {};
     let compacted = RunEvent::Compacted {};
@@ -25,17 +27,39 @@ fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
             },
         },
     };
+    let choice = RunEvent::DeviceQuery {
+        query_id: "c".into(),
+        query: DeviceQuery::Choice {
+            ask: ChoiceAsk {
+                question: "Which account?".into(),
+                options: vec![
+                    ChoiceOption {
+                        label: "Work".into(),
+                        description: String::new(),
+                    },
+                    ChoiceOption {
+                        label: "Personal".into(),
+                        description: String::new(),
+                    },
+                ],
+                multi_select: false,
+            },
+        },
+    };
     let all = Progress {
         compacting: true,
         secrets: true,
+        choices: true,
     };
     let none = Progress::default();
 
     assert!(all.sends(&compacting));
     assert!(all.sends(&compacted));
     assert!(all.sends(&secret));
+    assert!(all.sends(&choice));
     assert!(!none.sends(&compacting));
     assert!(!none.sends(&compacted));
     assert!(!none.sends(&secret));
+    assert!(!none.sends(&choice));
     assert!(none.sends(&text));
 }

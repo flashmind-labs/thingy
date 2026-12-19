@@ -18,6 +18,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     let progress = Progress {
         compacting: req.progress,
         secrets: req.secrets,
+        choices: req.choices,
     };
     let untyped = req.message.trim().is_empty();
 
@@ -85,7 +86,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx, req.secrets),
+        draws: draws(&cx, req.secrets, req.choices),
         handed: None,
         resumed: false,
         voice: req.voice,
@@ -131,13 +132,14 @@ pub(super) async fn speak_notice(
 }
 
 /// What a run started by this caller can show; only the macOS app draws charts.
-pub(super) fn draws(cx: &Cx, secrets: bool) -> Draws {
+pub(super) fn draws(cx: &Cx, secrets: bool, choices: bool) -> Draws {
     let desktop = cx.device == (DeviceKind::Desktop {});
     Draws {
         charts: desktop,
         cards: true,
         sources: true,
         secrets,
+        choices,
     }
 }
 
@@ -214,6 +216,14 @@ pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) ->
         return Ok(Steered::Ended {});
     };
 
+    // A message sent while a choice card waits is the user's answer to it.
+    if cx
+        .app
+        .answer_choice_with_message(cx.user.id(), &run_id, &message)
+    {
+        return Ok(Steered::Taken {});
+    }
+
     Ok(live.steer(message).await.unwrap_or(Steered::Ended {}))
 }
 
@@ -240,6 +250,7 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         after,
         progress,
         secrets,
+        choices,
     } = req;
 
     if after < 0 {
@@ -250,16 +261,18 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
     let progress = Progress {
         compacting: progress,
         secrets,
+        choices,
     };
     follow(&cx, run, after, progress, &sink).await
 }
 
 /// Which events older apps cannot read a stream carries: those that say
-/// what the run does while nothing else streams, and secret cards.
+/// what the run does while nothing else streams, and secret and choice cards.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Progress {
     pub(super) compacting: bool,
     pub(super) secrets: bool,
+    pub(super) choices: bool,
 }
 
 impl Progress {
@@ -271,6 +284,10 @@ impl Progress {
                 query: DeviceQuery::Secret { .. },
                 ..
             } => self.secrets,
+            RunEvent::DeviceQuery {
+                query: DeviceQuery::Choice { .. },
+                ..
+            } => self.choices,
             _ => true,
         }
     }
@@ -349,6 +366,20 @@ pub(super) async fn answer_secret(cx: Cx, req: AnswerSecret) -> Reply<bool> {
         .map_err(ApiError::bad_request)
 }
 
+/// Takes the user's answer to a choice card.
+pub(super) async fn answer_choice(cx: Cx, req: AnswerChoice) -> Reply<bool> {
+    let AnswerChoice {
+        run_id,
+        query_id,
+        answer,
+    } = req;
+    owned_run(&cx, &run_id).await?;
+
+    cx.app
+        .answer_choice(cx.user.id(), &run_id, &query_id, answer)
+        .map_err(ApiError::bad_request)
+}
+
 pub(super) async fn device_result(cx: Cx, req: DeviceResult) -> Reply<bool> {
     owned_run(&cx, &req.run_id).await?;
     Ok(cx.app.resolve_device_query(&req.query_id, req.answer).await)
@@ -362,6 +393,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         decision,
         for_session,
         secrets,
+        choices,
     } = req;
     // A call of an agent the running turn spawned waits for its answer in the turn.
     if let Some(run) = cx
@@ -390,7 +422,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         thinking: None,
         origin: cx.device,
         platform: None,
-        draws: draws(&cx, secrets),
+        draws: draws(&cx, secrets, choices),
         handed: None,
         resumed: false,
         voice: None,

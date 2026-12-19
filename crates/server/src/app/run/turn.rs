@@ -395,6 +395,17 @@ impl App {
             }));
         }
 
+        // A question with answers to click waits for the user, so a turn nobody
+        // watches never gets it.
+        if !background {
+            registry.register(Arc::new(tools::ask_user::AskUserTool {
+                app: self.clone(),
+                user: user.id().to_owned(),
+                run_id: run.id.clone(),
+                cards: message.draws.choices,
+            }));
+        }
+
         // Command sessions keep running between calls for this chat, on the server
         // and on a Mac that lets Thingy run commands; a turn nobody watches, or one
         // on untrusted text, gets none.

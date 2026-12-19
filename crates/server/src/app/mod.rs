@@ -5,6 +5,7 @@ pub mod admin;
 mod admission;
 mod agents;
 mod auto;
+pub(crate) mod choices;
 mod context;
 mod credits;
 pub(crate) mod desktop;
@@ -96,6 +97,8 @@ pub struct App {
     device_queries: device::DeviceQueries,
     /// Command sessions kept running for chats, and their secret cards.
     terminals: terminals::Terminals,
+    /// Choice cards of `ask_user`, waiting for the user.
+    choices: choices::Choices,
     /// The users' Macs linked now, which the assistant can use.
     desktops: Arc<desktop::Desktops>,
     /// Set once the server starts stopping.
@@ -264,6 +267,7 @@ impl App {
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
             terminals: terminals::Terminals::default(),
+            choices: choices::Choices::default(),
             desktops,
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),

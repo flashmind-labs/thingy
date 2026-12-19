@@ -47,6 +47,7 @@ async fn main() -> Result<()> {
                 after: 0,
                 progress: false,
                 secrets: false,
+                choices: false,
             };
             let mut events = c.stream(&request).await?;
             let wait = Duration::from_secs(45);
@@ -79,6 +80,7 @@ async fn chat(c: &Client, message: &str) -> Result<()> {
         screen: None,
         progress: false,
         secrets: false,
+        choices: false,
         thinking_pick: None,
     };
     let mut events = c.stream(&request).await?;

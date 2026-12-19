@@ -156,6 +156,7 @@ impl App {
                     cards: true,
                     sources: true,
                     secrets: false,
+                    choices: false,
                 },
                 handed: None,
                 screen: None,

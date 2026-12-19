@@ -2,6 +2,7 @@
 
 mod alarm;
 pub(crate) mod args;
+pub(crate) mod ask_user;
 pub(crate) mod attach_file;
 pub(crate) mod blocked;
 mod brew;

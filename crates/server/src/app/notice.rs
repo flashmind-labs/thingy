@@ -139,6 +139,9 @@ pub struct Draws {
     pub sources: bool,
     /// Secret cards (`DeviceQuery::Secret`), so the turn may ask for a password with `ask_secret`.
     pub secrets: bool,
+    /// Choice cards (`DeviceQuery::Choice`): `ask_user` shows its options as
+    /// buttons, rather than asking the model to write them out.
+    pub choices: bool,
 }
 
 /// The user's answer to the tool call a session stopped on.

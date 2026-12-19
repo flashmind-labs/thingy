@@ -79,6 +79,7 @@ fn message(cron_id: Option<String>) -> Message {
             cards: true,
             sources: true,
             secrets: false,
+            choices: false,
         },
         handed: None,
         resumed: false,
