@@ -1,6 +1,7 @@
 // Shared command-center controls, dialog lifetimes, focus and clipboard behavior.
 import { createElement, createRef, useCallback, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { createDocumentScope } from "./document-root.tsx";
+import { pushLayer } from "./escape.ts";
 
 /// `text` on the clipboard. The webview may refuse the async way; the old way
 /// still works.
@@ -112,20 +113,19 @@ export function openSheet(label: string, cls: string, options: SheetOptions = {}
     const index = openSheets.indexOf(root);
     if (index !== -1) openSheets.splice(index, 1);
     document.removeEventListener("keydown", keys, true);
+    leave();
     dispose();
     focusBack(back);
     options.onClose?.();
   };
+  // Esc is the layer's; other keys go to `onKey` ahead of the page.
   const keys = (e: KeyboardEvent) => {
-    if (openSheets.at(-1) !== root) return;
-    // Esc closes an open suggestion menu first; its field handles that.
-    if (e.key === "Escape" && document.activeElement?.getAttribute("aria-expanded") === "true") return;
-    if (options.onKey?.(e) || e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (allowed()) close();
+    if (openSheets.at(-1) !== root || e.key === "Escape") return;
+    options.onKey?.(e);
   };
+  const escape = (e: KeyboardEvent) => { if (!options.onKey?.(e) && allowed()) close(); };
   document.addEventListener("keydown", keys, true);
+  const leave = pushLayer(escape);
   openSheets.push(root);
   return { root, sheet, close, render: (content: ReactNode, named = label) => { if (open) render(content, named); } };
 }

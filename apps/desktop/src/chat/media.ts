@@ -5,6 +5,7 @@ import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk } from "./chat.ts";
 import { $, bar } from "../bar/core.ts";
 import { invoke } from "../ui/tauri.ts";
+import { pushLayer } from "../ui/escape.ts";
 
 // ---------- Files ----------
 
@@ -112,9 +113,12 @@ let viewerFocus: HTMLElement | null = null;
 /// The viewer and its notes, drawn at the end of the element they cover.
 const overlays = createDocumentScope<"viewer" | "notice">();
 let viewerOpen = false;
+let leaveViewer: (() => void) | null = null;
 
 function disposeViewer() {
   viewerOpen = false;
+  leaveViewer?.();
+  leaveViewer = null;
   overlays.remove(["viewer"]);
 }
 
@@ -125,6 +129,7 @@ export function openViewer(pics: ViewerPic[], at: number, host = bar) {
   Object.assign(V, { pics, at });
   $("#keys")?.remove();
   drawViewer();
+  leaveViewer = pushLayer(() => closeViewer());
 }
 
 export function closeViewer() {

@@ -15,7 +15,7 @@ import { HOLD_MS, type HoldInput, type HoldState, nextHold, recentIndex } from "
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
-import { $, $$, bar, here, PANE, queued, S } from "./core.ts";
+import { $, $$, bar, here, PANE, queued, S, windowHooks } from "./core.ts";
 import { composeMessage } from "../chat/compose.ts";
 import { quoteSelection, typingIn } from "../chat/quote.tsx";
 import { isQuoteKey } from "../chat/quote-state.ts";
@@ -46,27 +46,37 @@ const decision = (e: KeyboardEvent) => e.altKey ? "always" : e.shiftKey ? "sessi
 /// Back on the open chat, or a new one.
 const backToChat = () => S.session ? openSession(S.session) : renderChat();
 
-export function back() {
+/// One step back in the bar or the pane; false when there is none, as on
+/// the chat itself.
+export function back(): boolean {
+  const step = backStep();
+  if (!step) return false;
+  void step();
+  return true;
+}
 
-  if (S.view === "chats") {
-    if (S.chats.mode !== "list") return chatMode("list");
-    return backToChat();
-  }
+function backStep(): (() => unknown) | null {
+  if (S.view === "chats") return S.chats.mode !== "list" ? () => chatMode("list") : backToChat;
 
-  if (S.view === "memories" && M.mode !== "list") { M.mode = "list"; drawMemories(); return $("#mfind")?.focus(); }
-  if (S.view === "routines" && R.mode !== "list") return routineAction("list");
-  if (S.view === "grants" && GR.mode !== "list") { GR.mode = "list"; return drawGrants(); }
-  if (S.view === "grants") return renderRoutines();
+  if (S.view === "memories" && M.mode !== "list") return () => { M.mode = "list"; drawMemories(); $("#mfind")?.focus(); };
+  if (S.view === "routines" && R.mode !== "list") return () => routineAction("list");
+  if (S.view === "grants" && GR.mode !== "list") return () => { GR.mode = "list"; drawGrants(); };
+  if (S.view === "grants") return renderRoutines;
 
-  if (S.view === "skills" && K.mode !== "list") return skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
-  if (S.view === "rnew") return renderRoutines();
-  if (S.view === "appperms") return renderApps();
-  if (S.view === "mcp") return renderApps();
-  if (S.view === "apps" && A.adding) return cancelServerAdd();
-  if (S.view === "apps") return renderSettings();
-  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "settings") && S.link === "linked") return backToChat();
+  if (S.view === "skills" && K.mode !== "list") return () => skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
+  if (S.view === "rnew") return renderRoutines;
+  if (S.view === "appperms" || S.view === "mcp") return renderApps;
+  if (S.view === "apps" && A.adding) return cancelServerAdd;
+  if (S.view === "apps") return () => renderSettings();
+  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "settings") && S.link === "linked") return backToChat;
+  return null;
+}
 
-  if (!PANE) invoke("hide_bar");
+/// Escape with nothing left to go back from: the bar hides, and the window
+/// goes back a page or closes.
+function escapeAtRoot() {
+  if (!PANE) return void invoke("hide_bar");
+  windowHooks?.escapeAtRoot();
 }
 
 export function chatsKeys(e: KeyboardEvent, cmd: boolean) {
@@ -175,7 +185,7 @@ document.addEventListener("keydown", e => {
   if (LV.on && liveKeys(e, cmd)) return;
   if (cmd && e.key === "/") { e.preventDefault(); return toggleShortcuts(); }
   if (e.key === "Escape" && LV.on) { e.preventDefault(); return invoke("cancel_live").catch(() => {}); }
-  if (e.key === "Escape") { e.preventDefault(); return back(); }
+  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); if (!back()) escapeAtRoot(); return; }
   if (S.view === "link" || S.view === "revoked") return;
   const key = e.key.toLowerCase();
   // These views live in the window now; before linking the bar keeps them.

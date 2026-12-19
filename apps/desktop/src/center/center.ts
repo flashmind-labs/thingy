@@ -41,7 +41,7 @@ document.addEventListener("keydown", e => {
 
   switch (command.kind) {
     case "history": return goHistory(command.forward);
-    case "close": return invoke("center_close_window").catch(() => window.close());
+    case "close": return closeWindow();
     case "blocked": return;
     case "palette": return openPalette();
     case "settings": return openSettings();
@@ -75,7 +75,14 @@ pane.connect({
   openChat(id) {
     go({ chat: { session: id } });
   },
+  escapeAtRoot() {
+    if (!goHistory(false)) closeWindow();
+  },
 });
+
+function closeWindow() {
+  invoke("center_close_window").catch(() => window.close());
+}
 
 /// A new chat that starts with `prompt`, from the palette's ⌘↵ or another window.
 export function askThingy(prompt: string) {

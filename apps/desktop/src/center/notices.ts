@@ -11,6 +11,7 @@ import { invoke, listen } from "../ui/tauri.ts";
 import { commandKey, WINDOWS } from "../ui/platform.ts";
 import { type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
 import { go } from "./views.ts";
+import { pushLayer } from "../ui/escape.ts";
 
 /// Opens the pane, on alert `session` when one is named. Set by `mountNotices`.
 let show: (session: string | null) => void = () => {};
@@ -29,6 +30,8 @@ export function mountNotices() {
   let returnFocus: HTMLElement | null = null;
   /// An alert a click asked for before the list had come.
   let wanted: string | null = null;
+  /// Its Escape layer while open: back to the list first, then closed.
+  let leave: (() => void) | null = null;
 
   const setAlerts = (next: Alerts) => {
     const list = rows(next);
@@ -71,6 +74,8 @@ export function mountNotices() {
   };
 
   const draw = () => {
+    if (open && !leave) leave = pushLayer(() => { if (opened) backToList(); else toggle(false, true); });
+    if (!open && leave) { leave(); leave = null; }
     const active = document.activeElement;
     const inPop = active instanceof HTMLElement && host.contains(active) && !!active.closest(".nt-pop");
     const focused = inPop ? active.closest<HTMLElement>(".nt-row") : null;
@@ -150,13 +155,7 @@ export function mountNotices() {
         !(e.target instanceof Element && e.target.closest("[contenteditable]:not([contenteditable=false])"))) {
       e.preventDefault();
       toggle(!open, true);
-      return;
     }
-
-    if (!open || e.key !== "Escape") return;
-    e.preventDefault();
-    // Esc goes back to the list first, then closes the pane.
-    if (opened) backToList(); else toggle(false, true);
   });
   listen<Alerts>("alerts", e => setAlerts(e.payload));
   for (const name of ["link-state", "reconnected"]) listen(name, () => void loadAlerts());

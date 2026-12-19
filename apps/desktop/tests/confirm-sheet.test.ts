@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const dom = new JSDOM("<!doctype html><body></body>");
 Object.assign(globalThis, {
   window: dom.window, document: dom.window.document,
-  Node: dom.window.Node, HTMLElement: dom.window.HTMLElement,
+  Node: dom.window.Node, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
 });
 const { flushSync } = await import("react-dom");
 const { confirmSheet, renameSheet } = await import("../src/ui/menu.ts");

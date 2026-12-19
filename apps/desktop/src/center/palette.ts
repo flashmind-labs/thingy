@@ -2,6 +2,7 @@ import { createElement, createRef, type MouseEvent as ReactMouseEvent } from "re
 import { placeWindowParts } from "./window-root.ts";
 import { PaletteView } from "./palette-view.tsx";
 import { commandKey } from "../ui/platform.ts";
+import { pushLayer } from "../ui/escape.ts";
 // The Cmd+K palette: one search over actions, settings, chats, memories and
 // routines. The window holds the index, so a keystroke waits on nothing.
 import { invoke, listen } from "../ui/tauri.ts";
@@ -51,10 +52,14 @@ export function initPalette(window_: PaletteDeps) {
   listen("palette-changed", () => { if (open) readIndex(); else behind = true; });
 }
 
+/// The palette's Escape layer while open.
+let leave: (() => void) | null = null;
+
 export function openPalette() {
   if (!deps) return;
   if (open) return field.current?.focus();
   open = true;
+  leave = pushLayer(() => close());
   back = document.activeElement as HTMLElement | null;
   hits = [];
   sel = 0;
@@ -82,6 +87,8 @@ function close() {
   searching = null;
   placeWindowParts({ palette: null });
   open = false;
+  leave?.();
+  leave = null;
   const to = back;
   back = null;
   // The sidebar is redrawn now and then, so its Search row may be a new element.

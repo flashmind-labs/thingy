@@ -3,6 +3,7 @@ import { Icon } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { linkified } from "../ui/format.ts";
 import { useDialogRef } from "../ui/parts.ts";
+import { pushLayer } from "../ui/escape.ts";
 import { fileSize } from "./media.ts";
 import {
   EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, shownHtml,
@@ -23,13 +24,11 @@ export function Reader({ email, title, onClose }: { email: EmailRef; title: stri
     return () => { active = false; };
   }, [email.app, email.id, email.account]);
   useLayoutEffect(() => { close.current?.focus(); }, []);
+  // Escape closes it wherever focus is, even after a click in the email.
+  useEffect(() => pushLayer(() => onClose()), [onClose]);
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    event.stopPropagation();
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    onClose();
-  };
+  // Its other keys stay out of the chat behind it.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => event.stopPropagation();
   const subject = state.kind === "ready" ? state.email.subject || "(no subject)" : title;
 
   return <div ref={dialog} className="dover dreader" role="dialog" aria-modal="true" aria-label={subject} onKeyDown={onKeyDown}>
@@ -58,7 +57,7 @@ function ReadEmail({ email, images }: { email: EmailView; images: boolean }) {
 
 /// An HTML email in a shadow root of the reader, so its CSS and the app's
 /// stay apart. Its links open in the browser; a click anywhere else in it
-/// does nothing. Its keys reach the reader, so Escape closes it.
+/// does nothing.
 ///
 /// A frame showed blank in the Mac app, so the email lives in the page:
 /// the core already cleaned it, `emailContent` parses it where nothing

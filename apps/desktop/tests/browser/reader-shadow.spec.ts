@@ -67,3 +67,27 @@ test("an HTML email shows its text and its own look in the reader under the app'
   const parsedStyle = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear/;
   expect(errors.slice(before).filter(error => !parsedStyle.test(error))).toEqual([]);
 });
+
+test("Escape after a click in the email's body closes the reader and leaves the window open", async ({ page }) => {
+  const card = {
+    role: "approval", query_id: "move-1", app: "Fastmail", action: "update email",
+    fields: [{ label: "Subject", value: EMAIL.subject, item: 1, email: { app: "fastmail", id: "m1", account: null } }],
+  };
+  const user = { role: "user", text: "File this email", at: 1, images: [], model: "", thinking: "" };
+  await openDesktop(page, { open_session: [user, card], session_agents: [], session_files: [], session_sources: [], list_apps: [], read_email: EMAIL });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  await page.locator(".ditems button.dopen").first().click();
+  const reader = page.locator(".dreader");
+  const lead = reader.locator(".rframe .lead");
+  await expect(lead).toBeVisible();
+  // The body has nothing to focus, so focus leaves the reader.
+  await lead.click();
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(reader).toHaveCount(0);
+  await expect(page.locator(".ditems button.dopen")).toBeVisible();
+  const closing = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "center_close_window" || call.command === "hide_bar"));
+  expect(closing).toEqual([]);
+});
