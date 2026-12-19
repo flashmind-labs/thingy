@@ -57,6 +57,8 @@ requests! {
     /// leaves the thinking to Auto. `thinking` from older apps is ignored.
     /// `secrets` says the app shows `DeviceQuery::Secret` cards: only then
     /// may the turn ask for a secret, and only then does the stream carry them.
+    /// `choices` says the same of `DeviceQuery::Choice` cards; without it the
+    /// turn's questions come as text.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -82,10 +84,12 @@ requests! {
         thinking_pick: Option<ReasoningLevel>,
         #[serde(default)]
         secrets: bool,
+        #[serde(default)]
+        choices: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
-    /// `progress` and `secrets` as for `Chat`.
+    /// `progress`, `secrets` and `choices` as for `Chat`.
     5 GetEvents {
         run_id: String,
         after: i64,
@@ -93,6 +97,8 @@ requests! {
         progress: bool,
         #[serde(default)]
         secrets: bool,
+        #[serde(default)]
+        choices: bool,
     } => Stream<Event>
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>
@@ -161,9 +167,9 @@ requests! {
     /// run without asking for the rest of this chat ("Allow for this
     /// session"); for a card of background work in the chat, such as a
     /// coding agent's question, its later cards of the same kind are
-    /// allowed too. Servers from before it allow once. `secrets` as for
-    /// `Chat`, for the run it resumes.
-    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool } => Call<Run>
+    /// allowed too. Servers from before it allow once. `secrets` and
+    /// `choices` as for `Chat`, for the run it resumes.
+    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool } => Call<Run>
     /// The models the caller can pick for their own turns.
     41 GetModels {} => Call<Models>
     /// Picks the model for the caller's turns.
@@ -1464,6 +1470,11 @@ requests! {
     /// `NotFound` for a call that showed nothing or is not the caller's.
     /// Servers from before it do not answer it.
     451 GetShownCard { call_id: String } => Call<ShownCard>
+    /// Answers the `DeviceQuery::Choice` card `query_id` of run `run_id`.
+    /// Returns whether the run was still waiting for it. `BadRequest` for
+    /// no option, an option the card lacks, several on a card that takes
+    /// one, or empty words. Servers from before it do not answer it.
+    452 AnswerChoice { run_id: String, query_id: String, answer: ChoiceAnswer } => Call<bool>
 }
 
 #[cfg(test)]

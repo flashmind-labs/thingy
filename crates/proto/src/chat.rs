@@ -1,6 +1,7 @@
 //! Chats with the assistant: runs and their events, history, approvals and notices.
 
 mod cards;
+mod choices;
 mod group_chats;
 mod media;
 mod research;
@@ -8,6 +9,7 @@ pub mod search;
 mod secrets;
 
 pub use cards::*;
+pub use choices::*;
 pub use group_chats::*;
 pub use media::*;
 pub use research::*;
@@ -238,7 +240,9 @@ ffi_enum! {
     /// files, so the server never sends them. They stay so released apps
     /// still decode the enum. `Secret` asks the user for a password or code
     /// for a command session, answered with `AnswerSecret`; only streams
-    /// whose request set `secrets` carry it.
+    /// whose request set `secrets` carry it. `Choice` asks the user to pick
+    /// an answer, answered with `AnswerChoice` or a message sent into the
+    /// turn; only streams whose request set `choices` carry it.
     #[derive(Debug, Clone, PartialEq)]
     pub enum DeviceQuery {
         0 Contacts { name: String }
@@ -246,6 +250,7 @@ ffi_enum! {
         3 Approve { approval: Approval }
         4 MacFiles { command: MacFileCommand }
         5 Secret { ask: SecretAsk }
+        6 Choice { ask: ChoiceAsk }
     }
 }
 
