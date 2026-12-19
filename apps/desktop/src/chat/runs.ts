@@ -22,6 +22,7 @@ import type { Step } from "../ui/turn.ts";
 import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
+import { liveCard } from "./shown-state.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
@@ -246,7 +247,7 @@ export function follow(id: string | null, first: Turn) {
         endTool(turnState(at).steps, ev.call_id, ev.success, ev.output);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
-        toolOutput(at, ev, ev.name === "get_route" && ev.success && ev.call_id ? ev.call_id : null);
+        toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;
       }
       case "sources": sourceRow(turn, ev.sources); break;

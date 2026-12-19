@@ -49,6 +49,8 @@ const CODE_AGENT: &str = "code_agent";
 const SHOW_PRODUCTS: &str = "show_products";
 /// Its result lists recommendations, which show as a row of cards.
 const SHOW_CARDS: &str = "show_cards";
+/// Puts emails and files in the chat; its card is fetched with `GetShownCard`.
+const SHOW: &str = "show";
 
 /// One message of a chat, as the bar shows it.
 #[derive(Debug, Clone, Serialize)]
@@ -147,6 +149,8 @@ pub struct ToolStep {
     pub chart: Option<Chart>,
     /// A `get_route` call's id, to fetch its transit card with `GetRoute`.
     pub route: Option<String>,
+    /// A `show` call's id, to fetch its card of emails and files with `GetShownCard`.
+    pub shown: Option<String>,
     /// A `code_agent` result's text, which names the session the bar shows
     /// a card for.
     pub code_agent: Option<String>,
@@ -372,6 +376,7 @@ pub fn suggested_replies(output: &str) -> Option<Vec<String>> {
 pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> ToolStep {
     ToolStep {
         route: (name == GET_ROUTE && success && !call_id.is_empty()).then(|| call_id.to_owned()),
+        shown: (name == SHOW && success && !call_id.is_empty()).then(|| call_id.to_owned()),
         name: name.to_owned(),
         label: tool_labels::action_label(name, output).map(str::to_owned),
         call_id: call_id.to_owned(),

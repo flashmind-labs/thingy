@@ -3,7 +3,7 @@
 export const SPAWN_AGENT = "spawn_agent";
 
 /// Tools that get no step: what they do is already on screen, or is bookkeeping.
-export const QUIET_TOOLS = new Set(["suggest_replies", "show_products", "show_cards", "show_chart", "notify_user", "task_progress"]);
+export const QUIET_TOOLS = new Set(["suggest_replies", "show_products", "show_cards", "show_chart", "show", "notify_user", "task_progress"]);
 
 /// What a tool is doing, in words, the same as the phone's toolLabel.
 /// Unknown tools fall back to their name: "GMAIL_SEND_EMAIL" becomes "Gmail: send email".
@@ -26,6 +26,7 @@ export const TOOL_LABELS: Record<string, string> = {
   attach: "Looking at a file",
   show_products: "Showing products",
   show_cards: "Showing recommendations",
+  show: "Showing",
   show_chart: "Drawing a chart",
   show_stock_chart: "Looking up stocks",
   task_progress: "Updating progress",

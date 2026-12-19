@@ -216,6 +216,7 @@ pub fn run() {
             chat::sessions::route_card,
             chat::sessions::search_sessions,
             chat::sessions::send_prompt,
+            chat::sessions::shown_card,
             chat::sessions::session_agents,
             chat::sessions::session_files,
             chat::sessions::session_sources,

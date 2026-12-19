@@ -1,5 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { savedCard } from "./shown-state.ts";
 import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
@@ -28,6 +29,8 @@ export interface ToolStep extends ToolOutput {
   success: boolean;
   /// A `get_route` call's id, to fetch its transit card.
   route: string | null;
+  /// A `show` call's id, to fetch its card of emails and files.
+  shown: string | null;
   /// A `spawn_agent` call's agent.
   agent: SpawnedAgent | null;
   /// What it returned, with secrets blanked and cut short.
@@ -307,7 +310,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turn ??= drawTurn("");
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" ? { kind: "text", html: answerHtml(x.html) } : x);
       turnState(turn).steps.push(...savedSteps(steps, savedCall));
-      for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, call.route);
+      for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, savedCard(call));
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
       turnState(turn).folded = t.cut_short !== true;

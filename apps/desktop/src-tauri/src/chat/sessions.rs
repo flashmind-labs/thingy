@@ -12,8 +12,9 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_proto::{
     ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DropSteer,
     GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
-    ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard, SentFiles, Session,
-    SessionMatch, SteerRun, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
+    GetShownCard, ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard, SentFiles,
+    Session, SessionMatch, ShownCard, SteerRun, Steered, StockChart, StopAgent, TurnAgent,
+    TurnSources,
 };
 use uuid::Uuid;
 
@@ -271,6 +272,12 @@ pub async fn delete_session(
 #[tauri::command]
 pub async fn stock_chart(thingy: Service<'_>, symbol: String, range: ChartRange) -> Result<Chart> {
     thingy.call(StockChart { symbol, range }).await
+}
+
+/// The card of emails and files a `show` call put in the chat.
+#[tauri::command]
+pub async fn shown_card(thingy: Service<'_>, call_id: String) -> Result<ShownCard> {
+    thingy.call(GetShownCard { call_id }).await
 }
 
 /// The transit card a `get_route` call planned.

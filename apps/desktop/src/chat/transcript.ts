@@ -18,6 +18,7 @@ import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 import type { SecretAnswer, SecretAsk, SecretPhase } from "./secret-cards-state.ts";
+import type { CalledCard } from "./shown-state.ts";
 
 /// A turn of one chat's transcript.
 export interface Turn {
@@ -58,7 +59,7 @@ export type SentItem =
   | { kind: "products"; cards: SentCards }
   | { kind: "file"; file: SentFile }
   | { kind: "chart"; chart: Chart }
-  | { kind: "route"; callId: string };
+  | CalledCard;
 export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem[] }
 
 /// What a turn shows, part by part, in the order it shows them. Null leaves

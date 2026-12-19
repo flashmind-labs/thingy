@@ -17,6 +17,7 @@ import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
+import type { CalledCard } from "./shown-state.ts";
 
 /// What a tool sent with its result, shown under the reply.
 export interface ToolOutput {
@@ -183,9 +184,9 @@ export function addThought(turn: Turn, delta: string) { think(turnState(turn).st
 /// The text of `segment` of the reply so far is `html`, sanitized.
 export function setChatText(turn: Turn, segment: number, html: string) { write(turnState(turn).steps, segment, html, Date.now()); }
 
-/// What a tool sent, under the reply. `route` is a `get_route` call's id,
-/// whose transit card is fetched.
-export function toolOutput(turn: Turn, x: ToolOutput, route: string | null) {
+/// What a tool sent, under the reply. `called` is a card its call names,
+/// fetched by the call's id: a transit route or what `show` put in the chat.
+export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null) {
   const before = viewOf(turn).sent, pictures = [...before?.pictures ?? []], items: SentItem[] = [...before?.items ?? []];
 
   if (x.file) {
@@ -198,7 +199,7 @@ export function toolOutput(turn: Turn, x: ToolOutput, route: string | null) {
   if (x.products) items.push({ kind: "products", cards: { kind: "products", cards: x.products } });
   if (x.cards) items.push({ kind: "products", cards: { kind: "html", html: x.cards } });
   if (x.chart) items.push({ kind: "chart", chart: x.chart });
-  if (route) items.push({ kind: "route", callId: route });
+  if (called) items.push(called);
   const sent: Sent = { pictures, items };
   if (pictures.length || items.length) setView(turn, { sent });
 }

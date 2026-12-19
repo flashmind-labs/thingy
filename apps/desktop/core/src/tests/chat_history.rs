@@ -197,3 +197,18 @@ fn arguments_stay_json_with_their_secrets_blanked() {
     assert_eq!(value["n"], 3);
     assert_eq!(arguments_detail(r#"{"query":"#), r#"{"query":"#);
 }
+
+#[test]
+fn a_shown_card_is_fetched_by_its_call() {
+    let output = "Shown: 1 email.\n- Ada: Your invoice";
+    assert_eq!(
+        tool_step("show", "c1", output, true).shown.as_deref(),
+        Some("c1")
+    );
+    assert_eq!(
+        tool_step("show", "c1", "Nothing could be shown", false).shown,
+        None
+    );
+    assert_eq!(tool_step("show", "", output, true).shown, None);
+    assert_eq!(tool_step("get_route", "c1", output, true).shown, None);
+}

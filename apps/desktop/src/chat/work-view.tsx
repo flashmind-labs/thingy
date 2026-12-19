@@ -14,6 +14,7 @@ import { KIND_ICONS } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
+import { ShownView } from "./shown-view.tsx";
 import { argumentsView, OUTPUT_FIRST, OUTPUT_MORE, outputView } from "./step-details-state.ts";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
@@ -192,6 +193,7 @@ function SentPart({ item }: { item: SentItem }) {
     case "file": return <SentFileCard file={item.file} />;
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
+    case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
   }
 }
 
