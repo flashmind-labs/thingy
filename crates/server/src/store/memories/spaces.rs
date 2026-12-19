@@ -375,13 +375,17 @@ impl Store {
         }
 
         let space = self.memories.space(&target)?;
-        let embedded = space
-            .store
-            .embed_missing(&[(USER, user.as_ref())], batch)
-            .await?;
 
-        if embedded > 0 {
-            return Ok(Moved::Some(embedded));
+        // Memories first, then their earlier versions.
+        for key in [USER, HISTORY_OF] {
+            let embedded = space
+                .store
+                .embed_missing(&[(key, user.as_ref())], batch)
+                .await?;
+
+            if embedded > 0 {
+                return Ok(Moved::Some(embedded));
+            }
         }
 
         let flipped = sqlx::query(
@@ -398,7 +402,16 @@ impl Store {
             return Ok(Moved::Idle);
         }
 
+        // A memory written between the last batch and the flip has only the
+        // old model's vector, which goes next.
         for key in [USER, HISTORY_OF] {
+            while space
+                .store
+                .embed_missing(&[(key, user.as_ref())], batch)
+                .await?
+                > 0
+            {}
+
             space
                 .store
                 .drop_other_vectors(&[(key, user.as_ref())])

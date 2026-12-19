@@ -138,11 +138,8 @@ impl Store {
         by: &str,
         reason: Option<&str>,
     ) -> Result<()> {
-        let mut builder = self
-            .memories
-            .any()
-            .store(&row.content)
-            .expires_at(history_expiry());
+        let space = self.memory_space(user).await?;
+        let mut builder = space.store.store(&row.content).expires_at(history_expiry());
         let mut pairs = history_pairs(user, row, by, &now_text());
 
         if let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) {
