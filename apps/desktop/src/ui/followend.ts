@@ -158,7 +158,10 @@ function holdClicks(box: ChatBody, hooks: EndHooks): () => void {
     if (!on) return;
 
     if (box.stuck !== false && on.closest("[data-reveal]")) { reveal(box); return; }
-    start(on, on.getBoundingClientRect().top);
+
+    // A button that goes once clicked, marked `data-hold-before`, holds what is just above it.
+    const held = on.closest("[data-hold-before]")?.previousElementSibling ?? on;
+    start(held, held.getBoundingClientRect().top);
   };
   // A key only holds when a handler took it, like the arrows that page a
   // card's items; the others scroll the log or type.

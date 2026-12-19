@@ -50,8 +50,18 @@ test("a card of hundreds of emails draws the first ten until Show all", async ({
 
   const card = page.locator(".dshown");
   await expect(card.locator("button.dopen")).toHaveCount(10);
-  await card.getByRole("button", { name: "Show all 300 emails" }).click();
+  // At the end of the chat, the rows already read stay where they were.
+  const tenth = card.locator("button.dopen").nth(9);
+  await expect.poll(() => page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight)).toBeLessThan(2);
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(() => requestAnimationFrame(() => resolve()), 400)));
+  const before = (await tenth.boundingBox())?.y;
+  const button = card.getByRole("button", { name: "Show all 300 emails" });
+  const box = await button.boundingBox();
+  if (!box) throw new Error("not on screen");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(card.locator("button.dopen")).toHaveCount(300);
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(() => requestAnimationFrame(() => resolve()), 700)));
+  expect((await tenth.boundingBox())?.y).toBe(before);
   await expect(card).toContainText("Receipt 300");
   await expect(card.getByRole("button", { name: /Show all/ })).toHaveCount(0);
   expect(errors).toEqual([]);

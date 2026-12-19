@@ -27,7 +27,7 @@ export function ShownView({ callId, File }: { callId: string; File: ComponentTyp
   const emails = rows.flatMap(row => row.kind === "email" ? [row] : []);
   const files = rows.flatMap(row => row.kind === "file" ? [row] : []);
   const [firstEmails, firstFiles] = [firstShown(emails, all), firstShown(files, all)];
-  const showAll = (count: number, noun: string) => <button type="button" className="dshowall" data-reveal="" onClick={event => { event.stopPropagation(); setAll(true); }}>Show all {count} {noun}</button>;
+  const showAll = (count: number, noun: string) => <button type="button" className="dshowall" data-hold-before="" onClick={event => { event.stopPropagation(); setAll(true); }}>Show all {count} {noun}</button>;
   return <>
     {emails.length > 0 && <div className="dchart dshown"><ol>{firstEmails.shown.map(row => <li key={row.key}>
       <button type="button" className="dopen" aria-label={`Open ${row.subject}`} onClick={event => { event.stopPropagation(); openReader(row.email, row.subject); }}>
