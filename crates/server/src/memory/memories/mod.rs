@@ -99,6 +99,9 @@ pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
 pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// How long a chat's logs of a day stay unchanged before the task is taken as over.
 pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
+/// How recent a chat's logs must be for the sweep to merge them; `thingy-admin merge-logs`
+/// merges older ones.
+pub(crate) const LOG_SWEPT: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 /// How often memories whose days ended are deleted.
 const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// Newest memories one curation pass reads.

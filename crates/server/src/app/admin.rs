@@ -113,7 +113,7 @@ async fn merge_logs(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>
         true => Merge::Apply(app.background_generator(user.id())),
         false => Merge::DryRun,
     };
-    let merged = user.merge_logs(merge, LOG_IDLE).await?;
+    let merged = user.merge_logs(merge, LOG_IDLE, None).await?;
     let mode = if apply { "merged" } else { "dry run" };
     Ok(vec![format!(
         "{mode}: {} log clusters, {} logs, {} summaries written",

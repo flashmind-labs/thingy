@@ -305,6 +305,22 @@ async fn a_fact_from_another_chat_is_recalled_at_a_realistic_low_cosine() {
     let similarity = cosine(found[0].score);
     assert!((0.35..0.7).contains(&similarity), "{similarity}");
     assert!(similarity > recall_floor("words") + 0.001, "{similarity}");
+
+    // A short follow-up finds it through the turn before it.
+    let follow_up = Recall {
+        with_context: "and in December?\nDo Marta's bees need feed?",
+        ..recall("and in December?")
+    };
+    let found = alice.prompt_memories(&follow_up).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].row.id, id);
+    assert!(
+        alice
+            .prompt_memories(&recall("and in December?"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -402,7 +418,7 @@ async fn logs_stay_out_of_automatic_recall_but_the_memory_tool_finds_them() {
 
     // Once the chat is over, the task's log becomes one summary that recall finds.
     let counted = alice
-        .merge_logs(Merge::DryRun, std::time::Duration::ZERO)
+        .merge_logs(Merge::DryRun, std::time::Duration::ZERO, None)
         .await
         .unwrap();
     assert_eq!(
@@ -426,12 +442,13 @@ async fn logs_stay_out_of_automatic_recall_but_the_memory_tool_finds_them() {
         .merge_logs(
             Merge::Apply(generator),
             std::time::Duration::from_secs(3600),
+            None,
         )
         .await
         .unwrap();
     assert_eq!(busy, Merged::default());
     let merged = alice
-        .merge_logs(Merge::Apply(generator), std::time::Duration::ZERO)
+        .merge_logs(Merge::Apply(generator), std::time::Duration::ZERO, None)
         .await
         .unwrap();
     assert_eq!(merged.summaries, 1);
@@ -454,7 +471,7 @@ async fn logs_stay_out_of_automatic_recall_but_the_memory_tool_finds_them() {
     assert_eq!(found[0].row.id, summary.id);
     assert_eq!(
         alice
-            .merge_logs(Merge::DryRun, std::time::Duration::ZERO)
+            .merge_logs(Merge::DryRun, std::time::Duration::ZERO, None)
             .await
             .unwrap(),
         Merged::default()

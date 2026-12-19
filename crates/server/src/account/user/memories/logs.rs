@@ -39,10 +39,18 @@ pub(crate) struct Merged {
 
 impl User {
     /// Merges each chat's unmerged logs of one local day into a summary, once its newest log is
-    /// older than `idle`, so the chat is taken as over.
-    pub(crate) async fn merge_logs(&self, merge: Merge<'_>, idle: Duration) -> Result<Merged> {
+    /// older than `idle`, so the chat is taken as over. With `within`, logs older than that are
+    /// left to the admin command, so a first sweep does not merge years of them at once.
+    pub(crate) async fn merge_logs(
+        &self,
+        merge: Merge<'_>,
+        idle: Duration,
+        within: Option<Duration>,
+    ) -> Result<Merged> {
         let zone = self.zone().await;
-        let quiet_since = Utc::now() - idle;
+        let now = Utc::now();
+        let quiet_since = now - idle;
+        let recent_since = within.map(|within| now - within);
         let mut clusters: BTreeMap<(Uuid, NaiveDate), Vec<MemoryRow>> = BTreeMap::new();
 
         for row in self.memory_rows().await? {
@@ -66,7 +74,14 @@ impl User {
         for ((chat, day), mut logs) in clusters {
             let newest = logs.iter().filter_map(changed_at).max();
 
-            if logs.len() < 2 || newest.is_none_or(|newest| newest > quiet_since) {
+            let Some(newest) = newest else {
+                continue;
+            };
+
+            if logs.len() < 2
+                || newest > quiet_since
+                || recent_since.is_some_and(|since| newest < since)
+            {
                 continue;
             }
 

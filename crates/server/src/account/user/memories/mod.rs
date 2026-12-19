@@ -75,7 +75,12 @@ impl User {
         const SPAN_SCORE: f32 = 0.5;
         /// RRF's constant, as commonly used.
         const RRF_K: f32 = 60.0;
-        let message = recall.message.trim();
+        /// How much of the message is embedded, and searched for words.
+        const MESSAGE_CHARS: usize = 4000;
+        const KEYWORD_CHARS: usize = 500;
+        let message = clip(recall.message.trim(), MESSAGE_CHARS);
+        let message = message.as_str();
+        let keywords = clip(message, KEYWORD_CHARS);
 
         if message.is_empty() {
             return Ok(Vec::new());
@@ -99,7 +104,7 @@ impl User {
         };
         let words = self
             .store
-            .keyword_memories(&self.key, message, KEYWORD_CANDIDATES);
+            .keyword_memories(&self.key, &keywords, KEYWORD_CANDIDATES);
         let between = async {
             match recall.span {
                 Some((from, to)) => {
@@ -161,7 +166,11 @@ impl User {
         let mut then = Vec::new();
         let mut then_only = Vec::new();
 
-        for row in between.into_iter().filter(|row| !recall.echoes(row)) {
+        // A merged log's summary stands for it.
+        for row in between
+            .into_iter()
+            .filter(|row| !recall.echoes(row) && row.merged_into.is_none())
+        {
             match matched(&row.id) {
                 true => then.push(Scored {
                     score: score(&row.id),

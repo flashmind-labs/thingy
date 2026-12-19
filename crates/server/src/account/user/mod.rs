@@ -26,7 +26,7 @@ use crate::{
         Composio,
         mcp::{KEEP_ALIVE, McpSlot},
     },
-    memory::memories::{CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_SWEEP},
+    memory::memories::{CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_SWEEP, LOG_SWEPT},
     memory::starters::Cached,
     memory::starters::background_paused,
     store::{Account, Feed, Store},
@@ -234,7 +234,10 @@ impl User {
 
                 let generator = merge_app.background_generator(user.id());
 
-                match user.merge_logs(Merge::Apply(generator), LOG_IDLE).await {
+                match user
+                    .merge_logs(Merge::Apply(generator), LOG_IDLE, Some(LOG_SWEPT))
+                    .await
+                {
                     Ok(Merged { summaries: 0, .. }) => {}
                     Ok(merged) => log::info!(
                         "merged {} memory logs into {} summaries; user={user}",
