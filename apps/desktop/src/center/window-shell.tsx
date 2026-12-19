@@ -5,7 +5,7 @@ import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
 
 /// The places of the window that modules fill.
-export type ShellPart = "sidebar" | "title" | "date" | "tools" | "notices" | "palette";
+export type ShellPart = "sidebar" | "title" | "date" | "tools" | "credits" | "notices" | "palette";
 
 interface Shell {
   /// Whether the pane shows; false before the first page.
@@ -16,12 +16,13 @@ interface Shell {
 export const shell = createStore<Shell>(() => ({ shown: false, parts: { title: "Thingy" } }));
 
 /// The window's elements other modules work in.
-type Host = "side" | "pane-box" | "bell";
+type Host = "side" | "pane-box" | "credits" | "bell";
 const hosts = new Map<Host, HTMLElement>();
 const keep = (name: Host) => (el: HTMLElement | null) => { if (el) hosts.set(name, el); else hosts.delete(name); };
 const refs = {
   side: keep("side"),
   paneBox: (el: HTMLElement | null) => { keep("pane-box")(el); adoptBar(el); },
+  credits: keep("credits"),
   bell: keep("bell"),
 };
 
@@ -49,6 +50,7 @@ export function CenterWindow() {
         <h2 data-tauri-drag-region="" id="title">{parts.title}</h2>
         <small id="date" data-tauri-drag-region="">{parts.date}</small>
         <span className="tools" id="tools">{parts.tools}</span>
+        <span id="credits" className="cr" ref={refs.credits} hidden={!parts.credits}>{parts.credits}</span>
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>
       </div>
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />

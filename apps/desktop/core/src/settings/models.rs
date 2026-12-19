@@ -5,14 +5,20 @@ use crate::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    ApiError, GetOwnerModels, ListOwnerModelChoices, ModelTest, ModelUse, OwnerModelChoices,
-    OwnerModels, SetOwnerModel, TestOwnerModel,
+    ApiError, Credits, GetCredits, GetOwnerModels, ListOwnerModelChoices, ModelTest, ModelUse,
+    OwnerModelChoices, OwnerModels, SetOwnerModel, TestOwnerModel,
 };
 
 impl Thingy {
     /// The assistant's models; `None` from a server too old to say.
     pub async fn owner_models(&self) -> Result<Option<OwnerModels>> {
         known(self.call(GetOwnerModels {}).await)
+    }
+
+    /// What is left of the assistant's OpenRouter balance; `None` from a
+    /// server too old to say.
+    pub async fn credits(&self) -> Result<Option<Credits>> {
+        known(self.call(GetCredits {}).await)
     }
 
     /// The OpenRouter models the owner may pick; `None` from a server too old

@@ -99,6 +99,22 @@ ffi_structs! {
         pub picked: bool,
     }
 
+    /// What is left of the server's OpenRouter balance, in USD. Each amount
+    /// is `None` when the server cannot read it, such as with no OpenRouter
+    /// key: the app then shows no balance.
+    pub struct Credits {
+        /// Left to spend: the account's credits less its usage, or what is
+        /// left of the key's own limit when the account cannot be read.
+        #[serde(default)]
+        pub remaining: Option<f64>,
+        /// Spent so far.
+        #[serde(default)]
+        pub used: Option<f64>,
+        /// Bought so far, or the key's limit.
+        #[serde(default)]
+        pub total: Option<f64>,
+    }
+
     /// The OpenRouter models the owner may pick: those that write text and call tools.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.

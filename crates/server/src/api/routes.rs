@@ -24,11 +24,11 @@ use super::{
     settings::{
         add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server,
         disconnect_app, finish_app_auth, finish_mcp_auth, get_agents, get_app_permissions,
-        get_app_tools, get_models, get_owner_models, get_speaking_languages, list_app_accounts,
-        list_apps, list_mcp_servers, list_mcp_tools, list_owner_model_choices, read_email,
-        remove_app_account, remove_mcp_server, set_agents, set_app_permissions, set_auto_model,
-        set_mcp_auth, set_mcp_tool, set_model, set_owner_model, set_speaking_languages,
-        set_thinking, start_app_auth, test_owner_model,
+        get_app_tools, get_credits, get_models, get_owner_models, get_speaking_languages,
+        list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools, list_owner_model_choices,
+        read_email, remove_app_account, remove_mcp_server, set_agents, set_app_permissions,
+        set_auto_model, set_mcp_auth, set_mcp_tool, set_model, set_owner_model,
+        set_speaking_languages, set_thinking, start_app_auth, test_owner_model,
     },
     *,
 };
@@ -91,6 +91,7 @@ pub fn router() -> Router {
         .call(set_owner_model)
         .call(list_owner_model_choices)
         .call(test_owner_model)
+        .call(get_credits)
         .call(get_speaking_languages)
         .call(set_speaking_languages)
         .call(existing_sessions)

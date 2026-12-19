@@ -11,6 +11,7 @@ import { pane } from "../bar/pane.ts";
 import { type LinkState, S, type View } from "../bar/core.ts";
 import type { Status } from "../bar/views.ts";
 import { mountNotices } from "./notices.ts";
+import { mountCredits } from "./credits.ts";
 import { mountMacAccess, openMacAccess } from "./mac-access.tsx";
 import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
@@ -29,6 +30,7 @@ import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 followSkin();
 guardClicks();
 mountNotices();
+mountCredits();
 mountMacAccess();
 initPalette({ go, ask: askThingy, settings: openSettings });
 

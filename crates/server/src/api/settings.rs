@@ -54,6 +54,11 @@ pub(super) async fn get_owner_models(cx: Cx, _: GetOwnerModels) -> Reply<OwnerMo
     Ok(cx.app.owner_models(&cx.user).await?)
 }
 
+/// What is left of the server's OpenRouter balance.
+pub(super) async fn get_credits(cx: Cx, _: GetCredits) -> Reply<Credits> {
+    Ok(cx.app.credits().await)
+}
+
 /// The OpenRouter models the owner may pick.
 pub(super) async fn list_owner_model_choices(
     cx: Cx,

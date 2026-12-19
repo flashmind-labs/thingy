@@ -6,6 +6,7 @@ mod admission;
 mod agents;
 mod auto;
 mod context;
+mod credits;
 pub(crate) mod desktop;
 mod device;
 mod learning;
@@ -82,6 +83,8 @@ pub struct App {
     picked: RwLock<owner_models::Picked>,
     /// OpenRouter's models, kept a while for the picker.
     catalog: owner_models::Catalog,
+    /// The server's OpenRouter balance, kept a few seconds for the app's header.
+    credits: credits::OpenRouterCredits,
     /// What a new `User` is built from.
     shared: Shared,
     /// Every user signed in since the server started, by id.
@@ -151,6 +154,8 @@ pub struct ServerTools {
     pub brains: Brains,
     /// The memory keeper's model (`memory_model`); without it, the assistant's model without thinking.
     pub memory_model: Option<RoleModel>,
+    /// The OpenRouter key, for the balance the app shows; none shows no balance.
+    pub openrouter_key: Option<SecretString>,
 }
 
 /// The part of `ServerTools` a run registers itself.
@@ -212,6 +217,7 @@ impl App {
             credential_key,
             brains,
             memory_model,
+            openrouter_key,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -243,6 +249,7 @@ impl App {
             models,
             picked: RwLock::default(),
             catalog: owner_models::Catalog::default(),
+            credits: credits::OpenRouterCredits::new(openrouter_key),
             tools: RunTools {
                 search,
                 firecrawl_key,

@@ -1,12 +1,18 @@
 //! The models the assistant runs on, which its owner may change.
 
 use crate::{error::Result, thingy::Service};
-use thingy_proto::{ModelTest, ModelUse, OwnerModelChoices, OwnerModels};
+use thingy_proto::{Credits, ModelTest, ModelUse, OwnerModelChoices, OwnerModels};
 
 /// The assistant's models; `None` from a server too old to say.
 #[tauri::command]
 pub async fn owner_models(thingy: Service<'_>) -> Result<Option<OwnerModels>> {
     thingy.owner_models().await
+}
+
+/// What is left of the assistant's OpenRouter balance; `None` from a server too old to say.
+#[tauri::command]
+pub async fn credits(thingy: Service<'_>) -> Result<Option<Credits>> {
+    thingy.credits().await
 }
 
 /// The OpenRouter models the owner may pick; `None` from a server too old to list them.

@@ -1426,6 +1426,10 @@ requests! {
     /// connects it again as `ConnectMcpServer` does. `BadRequest` for a
     /// stdio server. Servers from before it do not answer it.
     444 SetMcpAuth { id: String, auth: McpAuth, #[serde(default)] redirect_uri: Option<String> } => Call<McpConnect>
+    /// What is left of the server's OpenRouter balance, read at most every
+    /// few seconds. Servers from before it do not answer it, and the app
+    /// shows no balance.
+    445 GetCredits {} => Call<Credits>
 }
 
 #[cfg(test)]
