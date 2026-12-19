@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { gauge, tokens } from "../src/center/context-state.ts";
 
-test("the gauge says what is left of the window and what is used", () => {
-  assert.deepEqual(gauge({ used: 58_000, window: 200_000, compacts_at: 160_000 }), {
-    kind: "shown", left: "142k left", title: "58k of 200k used, compacts at 160k",
-    label: "Context: 142k tokens left. 58k of 200k used, compacts at 160k", fraction: 0.29, near: false,
+test("the gauge counts down to automatic compaction, not the whole window", () => {
+  assert.deepEqual(gauge({ used: 178_000, window: 1_000_000, compacts_at: 250_000 }), {
+    kind: "shown", left: "72k to compact",
+    title: "178k used; compacts automatically at 250k (model window 1M)",
+    label: "Context: 72k tokens until it compacts. 178k used; compacts automatically at 250k (model window 1M)",
+    fraction: 0.712, near: false,
   });
 });
 

@@ -1,6 +1,6 @@
 // What the header's context gauge shows of the open chat (GetContextUsage):
-// how much of the model's context window its last prompt left, by the same
-// count the server compacts the chat by.
+// how much room its last prompt left before the server compacts the chat on
+// its own, by the same count compaction goes by.
 
 /// The server's answer, in tokens; each null when it cannot say.
 export interface ContextUsage {
@@ -23,15 +23,20 @@ export const AFTER_TURN_MS = 1500;
 export function gauge(usage: ContextUsage | null): Gauge {
   const used = count(usage?.used ?? null), window = count(usage?.window ?? null);
   if (!usage || used === null || window === null || window <= 0) return HIDDEN;
-  const left = Math.max(0, window - used), compacts = count(usage.compacts_at);
-  const title = `${tokens(used)} of ${tokens(window)} used` + (compacts === null ? "" : `, compacts at ${tokens(compacts)}`);
+  // The chat compacts on its own at `compacts`, so that is the room that counts.
+  const compacts = count(usage.compacts_at);
+  const limit = compacts !== null && compacts > 0 ? Math.min(compacts, window) : window;
+  const left = Math.max(0, limit - used);
+  const title = compacts === null
+    ? `${tokens(used)} of ${tokens(window)} used`
+    : `${tokens(used)} used; compacts automatically at ${tokens(compacts)} (model window ${tokens(window)})`;
   return {
     kind: "shown",
-    left: `${tokens(left)} left`,
+    left: compacts === null ? `${tokens(left)} left` : `${tokens(left)} to compact`,
     title,
-    label: `Context: ${tokens(left)} tokens left. ${title}`,
-    fraction: Math.min(1, used / window),
-    near: compacts !== null && used >= compacts * 0.9,
+    label: `Context: ${tokens(left)} tokens ${compacts === null ? "left" : "until it compacts"}. ${title}`,
+    fraction: Math.min(1, used / limit),
+    near: used >= limit * 0.9,
   };
 }
 
