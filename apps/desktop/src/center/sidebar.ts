@@ -6,7 +6,6 @@ import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
-import { openInWindow } from "../chat/chat.ts";
 import { type ChatItem, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
@@ -45,6 +44,13 @@ export async function reloadGroup(name: string) {
 
   drawSide();
   if (g.again) { g.again = false; reloadGroup(name); }
+}
+
+/// The ids of the chats the sidebar lists, top to bottom: Pinned, then Chats.
+export function sidebarChats(): string[] {
+  if (!state.subscribed) return [];
+  const pinned = chatList.filter(c => c.pinned), rest = chatList.filter(c => !c.pinned).slice(0, SIDE_CHATS);
+  return [...pinned, ...rest].map(c => c.id);
 }
 
 /// What the pane shows, for the sidebar's highlight.
@@ -148,7 +154,6 @@ export async function setPinned(c: ChatItem, pinned: boolean) {
 function chatMenu(e: MouseEvent, c: ChatItem) {
   openMenu(e, c.title, [
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
-    { label: "Open in window", on: () => void openInWindow(c.id) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
   ]);

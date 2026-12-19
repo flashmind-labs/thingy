@@ -21,6 +21,21 @@ export function recentIndex(e: DigitKey): number | null {
   return Number(e.key) - 1;
 }
 
+type NextChatKey = Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "isComposing">;
+
+/// Whether the key is Shift+Tab alone, which goes to the next chat. Not while an IME composes.
+export function isNextChatKey(e: NextChatKey): boolean {
+  return e.key === "Tab" && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing;
+}
+
+/// The chat after `current` in the sidebar's order (pinned first), back to the first after the
+/// last. A chat not listed, or none, goes to the first. Null when there is nowhere else to go.
+export function nextChat(order: readonly string[], current: string | null): string | null {
+  const at = current === null ? -1 : order.indexOf(current);
+  const next = order[(at + 1) % order.length] ?? null;
+  return next === current ? null : next;
+}
+
 /// Holding the command key in a chat: nothing yet, a short wait so ⌘C and the
 /// like do not flash the strip, then the strip of numbered chats.
 export type HoldState = "idle" | "waiting" | "shown";

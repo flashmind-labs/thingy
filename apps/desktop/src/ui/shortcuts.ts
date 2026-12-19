@@ -47,6 +47,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘,", does: "Settings" },
     { keys: "⌘/", does: "Keyboard shortcuts" },
     { keys: "⌘N", does: "New chat", needs: "server" },
+    { keys: "⇧tab", does: "Next chat in the sidebar, from the chat", needs: "server" },
     { keys: "⌘[", does: "Back" },
     { keys: "⌘]", does: "Forward" },
     { keys: "⌘W", does: "Close the window" },

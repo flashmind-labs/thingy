@@ -170,6 +170,8 @@ export interface WindowHooks {
   settingsAway(view: PanePage | null): void;
   /// ⌘1 to ⌘9 in the pane's chat: the window goes to chat `id`, as a click in its sidebar does.
   openChat(id: string): void;
+  /// The chats in the window's sidebar, in its order: pinned first. Shift+Tab steps through them.
+  sidebarChats(): readonly string[];
   /// Escape on the pane's first page: the window goes back a page, or closes
   /// when it has none.
   escapeAtRoot(): void;

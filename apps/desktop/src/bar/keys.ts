@@ -11,7 +11,7 @@ import { A, addServer, cancelServerAdd, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
 import { barRecent, newChat, openInWindow, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
-import { HOLD_MS, type HoldInput, type HoldState, nextHold, recentIndex } from "./recent-state.ts";
+import { HOLD_MS, type HoldInput, type HoldState, isNextChatKey, nextChat, nextHold, recentIndex } from "./recent-state.ts";
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
@@ -154,6 +154,19 @@ document.addEventListener("pointermove", e => holdStep({ kind: "pointer", comman
 window.addEventListener("blur", () => holdStep({ kind: "away" }));
 document.addEventListener("visibilitychange", () => { if (document.hidden) holdStep({ kind: "away" }); });
 onShownChange(shown => { if (!shown) holdStep({ kind: "away" }); }, PANE);
+// Shift+Tab in the window's chat, from the prompt or nothing focused, goes to the next chat in
+// the sidebar. Capturing, so it comes before the prompt's own keys and focus stays put. Plain
+// Tab, and Shift+Tab on a button or in the sidebar, move focus as always.
+window.addEventListener("keydown", e => {
+  if (!PANE || !paneMounted || !windowHooks || !isNextChatKey(e)) return;
+  const t = target(e);
+  if (t !== document.body && !(t instanceof HTMLTextAreaElement && t.id === "ask")) return;
+  if (S.view !== "chat" || $("#viewer") || dialogOpen()) return;
+  const next = nextChat(windowHooks.sidebarChats(), S.session);
+  e.preventDefault();
+  if (next) void openRecent(next);
+}, true);
+
 document.addEventListener("keydown", e => {
   const cmd = commandKey(e);
   if (PANE && !paneMounted) return;

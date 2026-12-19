@@ -16,7 +16,7 @@ import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
 import { state } from "./state.ts";
 import { currentLocation, go, goHistory, goHome } from "./views.ts";
-import { reloadGroup, paneOn, reloadChats } from "./sidebar.ts";
+import { reloadGroup, paneOn, reloadChats, sidebarChats } from "./sidebar.ts";
 import { readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { followSkin } from "../ui/skin.ts";
@@ -75,6 +75,7 @@ pane.connect({
   openChat(id) {
     go({ chat: { session: id } });
   },
+  sidebarChats,
   escapeAtRoot() {
     if (!goHistory(false)) closeWindow();
   },
