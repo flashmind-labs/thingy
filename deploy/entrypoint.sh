@@ -4,6 +4,6 @@
 # survives a redeploy, so their workspace and npm installs live there.
 set -eu
 
-mkdir -p /data/workspace/.npm-global
+mkdir -p /data/workspace/.npm-global /data/workspace/.uv /data/workspace/.bun
 
 exec env HOME=/root thingy-server "$@"

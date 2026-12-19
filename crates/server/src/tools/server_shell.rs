@@ -40,6 +40,10 @@ pub(crate) const NAME: &str = "server_run_command";
 pub(crate) const WORKSPACE: &str = "/data/workspace";
 /// Where `npm install -g` puts packages, so they survive a redeploy too.
 const NPM_PREFIX: &str = "/data/workspace/.npm-global";
+/// Where uv keeps its tools, Pythons and cache, so `uvx` installs survive a redeploy.
+const UV_HOME: &str = "/data/workspace/.uv";
+/// Where Bun keeps its global installs and cache, for the same reason.
+const BUN_HOME: &str = "/data/workspace/.bun";
 /// The home folder commands see.
 const HOME: &str = "/root";
 /// The browser `agent-browser` drives: Debian's Chromium.
@@ -70,7 +74,7 @@ pub(crate) fn command_env() -> Vec<(&'static str, String)> {
         (
             "PATH",
             format!(
-                "{NPM_PREFIX}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                "{NPM_PREFIX}/bin:{UV_HOME}/bin:{BUN_HOME}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             ),
         ),
         ("HOME", HOME.to_owned()),
@@ -82,6 +86,11 @@ pub(crate) fn command_env() -> Vec<(&'static str, String)> {
         ("DEBIAN_FRONTEND", "noninteractive".to_owned()),
         ("NPM_CONFIG_PREFIX", NPM_PREFIX.to_owned()),
         ("AGENT_BROWSER_EXECUTABLE_PATH", BROWSER.to_owned()),
+        ("UV_TOOL_DIR", format!("{UV_HOME}/tools")),
+        ("UV_TOOL_BIN_DIR", format!("{UV_HOME}/bin")),
+        ("UV_PYTHON_INSTALL_DIR", format!("{UV_HOME}/python")),
+        ("UV_CACHE_DIR", format!("{UV_HOME}/cache")),
+        ("BUN_INSTALL", BUN_HOME.to_owned()),
     ]
 }
 
@@ -326,7 +335,7 @@ impl Tool for ServerCommandTool {
          (npm -g already installs there); anything else, apt packages included, is gone after \
          one. To keep something running after the command returns, such as a bridge or a \
          server, detach it with its output in a file: setsid nohup CMD > \
-         /data/workspace/CMD.log 2>&1 &. Node, git, python3, curl and jq are installed, and \
+         /data/workspace/CMD.log 2>&1 &. Node (npx), uv (uvx, Pythons on demand), Bun (bunx), git, python3, curl and jq are installed, and \
          agent-browser drives a headless Chromium: agent-browser open https://example.com, \
          then agent-browser snapshot -i for the page's elements with refs such as @e2, then \
          agent-browser click @e2 or agent-browser fill @e3 \"text\", snapshot again after each \

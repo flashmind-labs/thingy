@@ -50,6 +50,11 @@ fn the_environment_holds_nothing_of_the_servers() {
             "DEBIAN_FRONTEND",
             "NPM_CONFIG_PREFIX",
             "AGENT_BROWSER_EXECUTABLE_PATH",
+            "UV_TOOL_DIR",
+            "UV_TOOL_BIN_DIR",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_CACHE_DIR",
+            "BUN_INSTALL",
         ]
     );
 }
