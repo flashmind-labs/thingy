@@ -60,3 +60,109 @@ export function asOf(at: number, now: number) {
 function amount(value: number | null) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+
+/// Where the popover's shortcut goes: OpenRouter's page to add credits.
+export const CREDITS_PAGE = "https://openrouter.ai/settings/credits";
+
+/// The server's GetUsageDetails answer: what its key spent and what the open
+/// chat cost. Null from a server too old to say.
+export interface UsageDetails {
+  account: AccountSpend;
+  chat: UsageTotals | null;
+  background: UsageTotals | null;
+  last_reply: UsageTotals | null;
+}
+
+/// USD the server's OpenRouter key spent, each null when OpenRouter does not say.
+export interface AccountSpend {
+  today: number | null;
+  week: number | null;
+  month: number | null;
+  total: number | null;
+}
+
+export interface UsageTotals {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens: number;
+  /// Null when the provider did not report reasoning.
+  reasoning_tokens: number | null;
+  cost: number;
+}
+
+/// One line of the popover: a label and its value, with an aside in grey.
+export interface UsageRow {
+  label: string;
+  value: string;
+  aside: string | null;
+}
+
+/// A titled group of rows: Account, This chat or Last reply.
+export interface UsageSection {
+  title: "Account" | "This chat" | "Last reply";
+  rows: UsageRow[];
+}
+
+/// The popover's sections, leaving out those with nothing known.
+export function usageSections(details: UsageDetails | null): UsageSection[] {
+  if (!details) return [];
+  const sections: UsageSection[] = [];
+  const account = accountRows(details.account);
+  if (account.length) sections.push({ title: "Account", rows: account });
+
+  if (details.chat) {
+    const rows = totalsRows(details.chat);
+    const upkeep = details.background;
+    if (upkeep) rows.push({ label: "Background", value: cost(upkeep.cost), aside: `${calls(upkeep.calls)}, ${tokens(upkeep.input_tokens + upkeep.output_tokens)} tokens` });
+    sections.push({ title: "This chat", rows });
+  }
+
+  if (details.last_reply) sections.push({ title: "Last reply", rows: totalsRows(details.last_reply) });
+  return sections;
+}
+
+function accountRows(spend: AccountSpend): UsageRow[] {
+  const rows: Array<[string, number | null]> = [["Today", spend.today], ["This week", spend.week], ["This month", spend.month], ["Total spent", spend.total]];
+  return rows.flatMap(([label, usd]) => {
+    const known = amount(usd);
+    return known === null ? [] : [{ label, value: cost(known), aside: null }];
+  });
+}
+
+function totalsRows(totals: UsageTotals): UsageRow[] {
+  const reasoning = totals.reasoning_tokens;
+  return [
+    { label: "Cost", value: cost(totals.cost), aside: calls(totals.calls) },
+    { label: "Input", value: tokens(totals.input_tokens), aside: totals.cached_tokens > 0 ? `${tokens(totals.cached_tokens)} cached` : null },
+    { label: "Output", value: tokens(totals.output_tokens), aside: reasoning !== null && reasoning > 0 ? `${tokens(reasoning)} reasoning` : null },
+  ];
+}
+
+/// "1 call", "12 calls".
+export function calls(n: number) {
+  return n === 1 ? "1 call" : `${n} calls`;
+}
+
+/// "950", "12.3k", "123k", "1.2M": one decimal below a hundred of a unit.
+export function tokens(n: number) {
+  const units: Array<[number, string]> = [[1e9, "B"], [1e6, "M"], [1e3, "k"]];
+  for (const [size, unit] of units) {
+    if (Math.abs(n) < size) continue;
+    const scaled = n / size;
+    const shown = Math.abs(scaled) < 100 ? (Math.round(scaled * 10) / 10).toString() : Math.round(scaled).toString();
+    return `${shown}${unit}`;
+  }
+  return Math.round(n).toString();
+}
+
+/// "$0.042", "$1.23", "$0.0004": cents from ten cents up, two significant
+/// digits below; "$0" for nothing.
+export function cost(usd: number) {
+  if (!Number.isFinite(usd) || usd === 0) return "$0";
+  if (Math.abs(usd) >= 0.1) return dollars(usd, 2);
+  const places = Math.min(6, Math.max(2, 1 - Math.floor(Math.log10(Math.abs(usd)))));
+  const sign = usd < 0 ? "-" : "";
+  return `${sign}$${Number(Math.abs(usd).toFixed(places)).toString()}`;
+}

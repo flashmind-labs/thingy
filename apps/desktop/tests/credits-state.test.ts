@@ -38,3 +38,50 @@ test("as of says how old the reading is", () => {
   assert.equal(asOf(now - 3 * 3_600_000, now), "as of 3 h ago");
   assert.equal(asOf(now - 2 * 86_400_000, now), "as of 2 d ago");
 });
+
+import { cost, tokens, usageSections, type UsageDetails } from "../src/center/credits-state.ts";
+
+test("token counts read short: 950, 12.3k, 123k, 1.2M", () => {
+  assert.equal(tokens(0), "0");
+  assert.equal(tokens(950), "950");
+  assert.equal(tokens(1000), "1k");
+  assert.equal(tokens(12_345), "12.3k");
+  assert.equal(tokens(123_456), "123k");
+  assert.equal(tokens(1_234_567), "1.2M");
+});
+
+test("costs show cents from ten cents up and two significant digits below", () => {
+  assert.equal(cost(0), "$0");
+  assert.equal(cost(0.0421), "$0.042");
+  assert.equal(cost(0.000437), "$0.00044");
+  assert.equal(cost(0.5), "$0.50");
+  assert.equal(cost(12.345), "$12.35");
+});
+
+const totals = { calls: 3, input_tokens: 45_210, output_tokens: 1_830, cached_tokens: 38_000, cache_write_tokens: 0, reasoning_tokens: 640, cost: 0.0421 };
+
+test("the popover groups the account, the chat with its background work, and the last reply", () => {
+  const details: UsageDetails = {
+    account: { today: 0.42, week: 3.1, month: null, total: 75.5 },
+    chat: totals,
+    background: { ...totals, calls: 1, input_tokens: 4000, output_tokens: 300, reasoning_tokens: null, cost: 0.004 },
+    last_reply: { ...totals, calls: 1, reasoning_tokens: null, cached_tokens: 0 },
+  };
+  const sections = usageSections(details);
+  assert.deepEqual(sections.map(s => s.title), ["Account", "This chat", "Last reply"]);
+  assert.deepEqual(sections[0]?.rows.map(r => [r.label, r.value]), [["Today", "$0.42"], ["This week", "$3.10"], ["Total spent", "$75.50"]]);
+  assert.deepEqual(sections[1]?.rows, [
+    { label: "Cost", value: "$0.042", aside: "3 calls" },
+    { label: "Input", value: "45.2k", aside: "38k cached" },
+    { label: "Output", value: "1.8k", aside: "640 reasoning" },
+    { label: "Background", value: "$0.004", aside: "1 call, 4.3k tokens" },
+  ]);
+  // Unknown reasoning and nothing cached leave the asides out.
+  assert.deepEqual(sections[2]?.rows.map(r => r.aside), ["1 call", null, null]);
+});
+
+test("an old server or a chat with no turns shows only what is known", () => {
+  assert.deepEqual(usageSections(null), []);
+  const none = { today: null, week: null, month: null, total: null };
+  assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null }), []);
+});

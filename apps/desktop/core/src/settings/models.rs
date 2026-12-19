@@ -5,9 +5,11 @@ use crate::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    ApiError, Credits, GetCredits, GetOwnerModels, ListOwnerModelChoices, ModelTest, ModelUse,
-    OwnerModelChoices, OwnerModels, SetOwnerModel, TestOwnerModel,
+    ApiError, Credits, GetCredits, GetOwnerModels, GetUsageDetails, ListOwnerModelChoices,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, SetOwnerModel, TestOwnerModel,
+    UsageDetails,
 };
+use uuid::Uuid;
 
 impl Thingy {
     /// The assistant's models; `None` from a server too old to say.
@@ -19,6 +21,17 @@ impl Thingy {
     /// server too old to say.
     pub async fn credits(&self) -> Result<Option<Credits>> {
         known(self.call(GetCredits {}).await)
+    }
+
+    /// What the assistant's OpenRouter key spent, and the tokens and cost of
+    /// chat `session`; `None` from a server too old to say.
+    pub async fn usage_details(&self, session: Option<Uuid>) -> Result<Option<UsageDetails>> {
+        known(
+            self.call(GetUsageDetails {
+                session_id: session,
+            })
+            .await,
+        )
     }
 
     /// The OpenRouter models the owner may pick; `None` from a server too old

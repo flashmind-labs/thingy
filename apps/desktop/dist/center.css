@@ -799,6 +799,14 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cr-pop h5 { margin: 0 0 6px; font-size: 11.5px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; gap: 8px }
 .cr-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-variant-numeric: tabular-nums }
 .cr-row small { color: var(--muted) }
+.cr-sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border) }
+.cr-sec h6 { margin: 0 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em }
+.cr-sec table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+.cr-sec th { text-align: left; font-weight: 400; padding: 2px 0; white-space: nowrap }
+.cr-sec td { text-align: right; padding: 2px 0 2px 8px; white-space: nowrap }
+.cr-sec td small { color: var(--muted); font-size: 11.5px }
+.cr-open { display: block; width: 100%; margin-top: 10px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer }
+.cr-open:hover, .cr-open:focus-visible { background: var(--elev) }
 .nt { position: relative; flex: none; margin-left: 10px }
 .nt[hidden] { display: none }
 .nt-bell { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer }

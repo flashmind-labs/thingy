@@ -8,35 +8,45 @@ import { CreditsView } from "./credits-view.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { ambient } from "../ui/active.ts";
 import { pushLayer } from "../ui/escape.ts";
-import { AFTER_TURN_MS, balance, HIDDEN, REFRESH_MS, type Balance, type Credits } from "./credits-state.ts";
+import { pane } from "../bar/pane.ts";
+import { AFTER_TURN_MS, balance, CREDITS_PAGE, HIDDEN, REFRESH_MS, usageSections, type Balance, type Credits, type UsageDetails, type UsageSection } from "./credits-state.ts";
 
 /// Draws the header's balance pill and keeps it current.
 export function mountCredits() {
   let shown: Balance = HIDDEN;
   let at = 0;
   let open = false;
+  /// What the account and the open chat spent; empty from an old server.
+  let sections: UsageSection[] = [];
+  /// Counts reads, so one that comes back after a later one is dropped.
+  let reads = 0;
   let leave: (() => void) | null = null;
 
   const draw = () => {
     if (shown.kind === "hidden") open = false;
     if (open && !leave) leave = pushLayer(() => toggle(false));
     if (!open && leave) { leave(); leave = null; }
-    placeWindowParts({ credits: shown.kind === "shown" ? createElement(CreditsView, { shown, open, at, toggle: () => toggle(!open) }) : null });
+    placeWindowParts({ credits: shown.kind === "shown" ? createElement(CreditsView, { shown, open, at, sections, toggle: () => toggle(!open), openCredits }) : null });
   };
 
   const load = async () => {
-    let next: Credits | null;
+    const read = ++reads;
+    const now = pane.current();
+    const session = now.view === "chat" ? now.session : null;
+    const [next, details] = await Promise.all([
+      invoke<Credits | null>("credits").catch((e: unknown) => { console.warn("reading OpenRouter credits:", e); return null; }),
+      invoke<UsageDetails | null>("usage_details", { session }).catch((e: unknown) => { console.warn("reading usage:", e); return null; }),
+    ]);
 
-    try {
-      next = await invoke<Credits | null>("credits");
-    } catch (e) {
-      console.warn("reading OpenRouter credits:", e);
-      next = null;
-    }
-
+    if (read !== reads) return;
     shown = balance(next);
+    sections = usageSections(details);
     at = Date.now();
     draw();
+  };
+
+  const openCredits = () => {
+    void invoke("open_url", { url: CREDITS_PAGE }).catch((e: unknown) => console.warn("opening OpenRouter credits:", e));
   };
 
   const toggle = (to: boolean) => {

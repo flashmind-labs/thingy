@@ -272,6 +272,7 @@ pub fn run() {
             settings::skills::update_skill,
             settings::models::owner_models,
             settings::models::credits,
+            settings::models::usage_details,
             settings::models::owner_model_choices,
             settings::models::test_owner_model,
             settings::models::set_owner_model,

@@ -7,8 +7,9 @@ use crate::{
 };
 use thingy_proto::{
     ApiError, CompactionSettings, Credits, GetCompactionSettings, ModelTest, ModelUse,
-    OwnerModelChoices, OwnerModels, SetCompactionSettings,
+    OwnerModelChoices, OwnerModels, SetCompactionSettings, UsageDetails,
 };
+use uuid::Uuid;
 
 /// The assistant's models; `None` from a server too old to say.
 #[tauri::command]
@@ -20,6 +21,17 @@ pub async fn owner_models(thingy: Service<'_>) -> Result<Option<OwnerModels>> {
 #[tauri::command]
 pub async fn credits(thingy: Service<'_>) -> Result<Option<Credits>> {
     thingy.credits().await
+}
+
+/// What the assistant's OpenRouter key spent, and the usage of chat
+/// `session` when it is one; `None` from a server too old to say.
+#[tauri::command]
+pub async fn usage_details(
+    thingy: Service<'_>,
+    session: Option<String>,
+) -> Result<Option<UsageDetails>> {
+    let session = session.and_then(|id| Uuid::parse_str(&id).ok());
+    thingy.usage_details(session).await
 }
 
 /// The OpenRouter models the owner may pick; `None` from a server too old to list them.
