@@ -1,5 +1,5 @@
 // The sheet that sets up what the assistant needs to use this Mac, one permission at a time. It
-// opens at launch when "Let Thingy use this Mac" is on and something is missing, and from
+// opens at launch when "See and control the screen" is on and something is missing, and from
 // Settings > General any time. While it is open it checks every POLL_MS what macOS grants.
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke, listen } from "../ui/tauri.ts";
@@ -58,7 +58,7 @@ function send(event: SetupEvent) {
 
 function show() {
   // Esc or a click beside the sheet is Not now.
-  const sheet = openSheet("Let Thingy use this Mac", "am-sheet ma-sheet", { onClose: () => { if (shown === sheet) { shown = null; send({ kind: "dismiss" }); } } });
+  const sheet = openSheet("Set up Mac access", "am-sheet ma-sheet", { onClose: () => { if (shown === sheet) { shown = null; send({ kind: "dismiss" }); } } });
   shown = sheet;
   sheet.render(<SetupSheet />);
 }
@@ -96,7 +96,7 @@ function SetupSheet() {
   if (now.kind !== "open") return null;
   const done = allGranted(now.granted);
   return <>
-    <div className="am-head"><b>Let Thingy use this Mac</b><kbd>esc</kbd></div>
+    <div className="am-head"><b>Set up Mac access</b><kbd>esc</kbd></div>
     <p className="am-sub">{done ? "Thingy has all three. When you ask, the assistant can see the screen and use the mouse and keyboard, and Thingy hears you in live mode." : "macOS needs three switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
     <ol className="ma-steps">
       {STEPS.map((permission, index) => <Step key={permission} permission={permission} number={index + 1} state={stepState(now, permission)} />)}

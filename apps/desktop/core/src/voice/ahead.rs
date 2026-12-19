@@ -150,7 +150,7 @@ impl Voice {
     /// it comes with the same words. Instant commands and turns whose
     /// clauses already ran need no pick.
     pub(super) fn expect_turn(self: &Arc<Self>, id: u64) {
-        if !self.thingy.use_mac() {
+        if !self.thingy.mac_screen() {
             return;
         }
 

@@ -18,7 +18,10 @@ use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use thingy_desktop_core::desktop::{background::Setting as Background, privacy::Shield};
-use thingy_proto::{LiveEngine, desktop::Permission};
+use thingy_proto::{
+    LiveEngine,
+    desktop::{Access, Permission},
+};
 
 #[derive(Serialize)]
 pub struct Status {
@@ -97,8 +100,9 @@ pub struct Settings {
     voice_sounds: bool,
     /// Whether this computer is a Mac the assistant could use.
     mac: bool,
-    /// Let Thingy use this Mac.
-    use_mac: bool,
+    /// What the assistant may do on this Mac: run commands and use files,
+    /// and see and control the screen.
+    mac_access: Access,
     /// The privacy shield.
     privacy: Shield,
     /// Working in the background.
@@ -120,7 +124,7 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         speak_replies: thingy.speak_replies(),
         voice_sounds: thingy.voice_sounds(),
         mac: cfg!(target_os = "macos"),
-        use_mac: thingy.use_mac(),
+        mac_access: thingy.mac_access(),
         privacy: thingy.privacy(),
         background: thingy.background(),
         show_avatar: thingy.show_avatar(),
@@ -140,21 +144,19 @@ pub fn set_background(thingy: Service<'_>, background: Background) {
     thingy.set_background(background);
 }
 
-/// Let Thingy use this Mac: on dials the desktop link at once, off closes
-/// it, so the server has no Mac to use.
+/// What the assistant may do on this Mac: either group dials the desktop
+/// link at once, and with neither it closes, so the server has no Mac.
 #[tauri::command]
-pub fn set_use_mac(app: AppHandle, thingy: Service<'_>, enabled: bool) {
-    thingy.set_use_mac(enabled);
+pub fn set_mac_access(app: AppHandle, thingy: Service<'_>, access: Access) {
+    thingy.set_mac_access(access);
 
     // Only a Mac has a link.
     if let Some(link) = app.try_state::<DesktopLink>() {
-        if enabled {
-            link.start();
-            return;
-        }
+        link.set_access(access);
+    }
 
-        link.stop();
-        // Nothing is asked for while the assistant may not use the Mac.
+    // Nothing is asked for while the assistant may not use the screen.
+    if !access.screen {
         let none: [Permission; 0] = [];
 
         if let Err(e) = app.emit(ACCESS_EVENT, none) {

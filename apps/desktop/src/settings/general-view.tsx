@@ -1,14 +1,15 @@
 import { useState } from "react";
 import type { BackgroundWork, LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
 import { blockApp, unblockApp } from "./privacy-state.ts";
+import { screenOptionsShown, withGroup, type MacAccess } from "./mac-settings-state.ts";
 import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 
 interface Props {
   settings: MacSettings; server: boolean; busy: ReadonlySet<string>;
-  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void; useMac(enabled: boolean): void; privacy(shield: PrivacyShield): void; background(background: BackgroundWork): void; avatar(enabled: boolean): void; shortcuts(): void;
+  autostart(enabled: boolean): void; voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void; macAccess(access: MacAccess): void; privacy(shield: PrivacyShield): void; background(background: BackgroundWork): void; avatar(enabled: boolean): void; shortcuts(): void;
   /// Opens the Mac access setup; null where the window has none.
-  macAccess: (() => void) | null; report(): void;
+  macSetup: (() => void) | null; report(): void;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// Why the server refused the last pick.
@@ -22,10 +23,10 @@ export function GeneralView(p: Props) {
   const s = p.settings;
   return <><div className="dtoggle"><span><b>Launch at login</b><small>Keep Thingy in the tray after a restart</small></span><button type="button" className="dswitch" role="switch" id="autostart" aria-label="Launch at login" aria-checked={s.autostart} disabled={p.busy.size > 0} onClick={() => p.autostart(!s.autostart)} /></div>
     <div className="dtoggle"><span><b>Show the assistant on screen</b><small>{s.show_avatar ? "A little robot in the corner: click it to talk, drag it anywhere" : "It only comes up while you talk or a message arrives"}</small></span><button type="button" className="dswitch" role="switch" id="showAvatar" aria-label="Show the assistant on screen" aria-checked={s.show_avatar} disabled={p.busy.size > 0} onClick={() => p.avatar(!s.show_avatar)} /></div>
-    {p.server && s.mac && <div className="dtoggle"><span><b>Let Thingy use this Mac</b><small>{s.use_mac ? "When you ask, the assistant can see the screen and use the mouse and keyboard" : "The assistant cannot see or use this Mac"}</small></span><button type="button" className="dswitch" role="switch" id="useMac" aria-label="Let Thingy use this Mac" aria-checked={s.use_mac} disabled={p.busy.size > 0} onClick={() => p.useMac(!s.use_mac)} /></div>}
-    {p.server && s.mac && s.use_mac && p.macAccess && <div className="dtoggle"><span><b>Set up Mac access</b><small>Accessibility and Screen Recording, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macAccess}>Set up…</button></div>}
-    {p.server && s.mac && s.use_mac && s.background && <BackgroundSetting work={s.background} busy={p.busy.size > 0} change={p.background} />}
-    {p.server && s.mac && s.use_mac && s.privacy && <PrivacySetting shield={s.privacy} busy={p.busy.size > 0} change={p.privacy} />}
+    {p.server && s.mac && <MacAccessSetting access={s.mac_access} busy={p.busy.size > 0} change={p.macAccess} />}
+    {p.server && s.mac && screenOptionsShown(s.mac_access) && p.macSetup && <div className="dtoggle"><span><b>Set up Mac access</b><small>Accessibility and Screen Recording, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macSetup}>Set up…</button></div>}
+    {p.server && s.mac && screenOptionsShown(s.mac_access) && s.background && <BackgroundSetting work={s.background} busy={p.busy.size > 0} change={p.background} />}
+    {p.server && s.mac && screenOptionsShown(s.mac_access) && s.privacy && <PrivacySetting shield={s.privacy} busy={p.busy.size > 0} change={p.privacy} />}
     {p.server && <><div className="dtoggle"><span><b>Voice notes</b><small>{voiceNotes[s.notice_voice] ?? ""}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Voice notes">{voices.map(([key, label]) => <button key={key} className="dchip" role="radio" aria-checked={s.notice_voice === key} aria-pressed={s.notice_voice === key} data-vn={key} disabled={p.busy.size > 0} onClick={() => p.voice(key)}>{label}</button>)}</div>
       <div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={p.busy.size > 0} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={p.busy.size > 0} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={p.busy.size > 0} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></>}</>}
@@ -34,6 +35,15 @@ export function GeneralView(p: Props) {
     {p.server && <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={p.busy.size > 0} onClick={() => p.speak(s.speak_replies !== true)} /></div>}
     {p.server && <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={p.busy.size > 0} onClick={() => p.sounds(s.voice_sounds === false)} /></div>}
     <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div><div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>
+  </>;
+}
+
+/// What the assistant may do on this Mac: running commands and using files needs no permission and shows nothing on
+/// screen, apart from seeing the screen and using the mouse and keyboard.
+function MacAccessSetting(p: { access: MacAccess; busy: boolean; change(access: MacAccess): void }) {
+  const { commands, screen } = p.access;
+  return <><div className="dtoggle"><span><b>Run commands and use files</b><small>{commands ? "When you ask, Thingy runs commands and reads or saves files on this Mac" : "Thingy cannot run commands or use files on this Mac"}</small></span><button type="button" className="dswitch" role="switch" id="macCommands" aria-label="Run commands and use files" aria-checked={commands} disabled={p.busy} onClick={() => p.change(withGroup(p.access, "commands", !commands))} /></div>
+    <div className="dtoggle"><span><b>See and control the screen</b><small>{screen ? "When you ask, Thingy can see the screen and use the mouse and keyboard" : "Thingy cannot see the screen or use the mouse and keyboard"}</small></span><button type="button" className="dswitch" role="switch" id="macScreen" aria-label="See and control the screen" aria-checked={screen} disabled={p.busy} onClick={() => p.change(withGroup(p.access, "screen", !screen))} /></div>
   </>;
 }
 

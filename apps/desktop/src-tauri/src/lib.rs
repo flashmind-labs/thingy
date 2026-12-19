@@ -110,7 +110,7 @@ pub fn run() {
             bar::app::quit,
             bar::app::set_autostart,
             bar::app::set_notice_voice,
-            bar::app::set_use_mac,
+            bar::app::set_mac_access,
             bar::app::set_privacy,
             bar::app::set_background,
             bar::app::settings,
@@ -443,17 +443,13 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     let desk = desktop::Desktop::new(screen, sign_in.connector());
     app.manage(desk.clone());
     // Only a Mac lets the assistant use it, so only a Mac dials the link,
-    // and only while "Let Thingy use this Mac" is on.
+    // and only while the user lets it run commands or use the screen.
     #[cfg(target_os = "macos")]
     {
         desktop::make_windows(app)?;
         voice::avatar::watch_screens(app.handle());
         let link = desktop::DesktopLink::new(thingy.clone(), desk);
-
-        if thingy.use_mac() {
-            link.start();
-        }
-
+        link.set_access(thingy.mac_access());
         app.manage(link);
     }
     #[cfg(not(target_os = "macos"))]

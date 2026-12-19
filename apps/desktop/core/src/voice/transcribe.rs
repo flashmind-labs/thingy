@@ -195,7 +195,7 @@ impl Voice {
                         s.clear_partial();
                     }
                     heard.push_str(&text);
-                    super::reply::warm_screen(self.thingy.use_mac());
+                    super::reply::warm_screen(self.thingy.mac_screen());
                     self.input(id, Input::Words(text));
                     self.check_early(id);
                 }
@@ -204,7 +204,7 @@ impl Voice {
                         break SttEnd::Stale;
                     }
 
-                    super::reply::warm_screen(self.thingy.use_mac());
+                    super::reply::warm_screen(self.thingy.mac_screen());
 
                     // They show while the user may be talking, greyed.
                     if self.set_partial(id, text) && self.hearing(id) {

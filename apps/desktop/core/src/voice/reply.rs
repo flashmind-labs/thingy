@@ -137,7 +137,7 @@ impl Voice {
         // The run goes on in the chat whatever happens to the reader, so
         // it marks itself over here.
         self.runtime.spawn(async move {
-            let screen = screen_now(thingy.use_mac()).await;
+            let screen = screen_now(thingy.mac_screen()).await;
             let sent = Sent {
                 message: text,
                 images: Vec::new(),
@@ -335,10 +335,10 @@ impl Voice {
 #[path = "../tests/voice/reply.rs"]
 mod tests;
 
-/// What the Mac shows, for a spoken message to carry when "Let Thingy use
-/// this Mac" is on (`use_mac`): live mode then acts on it at once.
-async fn screen_now(use_mac: bool) -> Option<Tree> {
-    if !use_mac {
+/// What the Mac shows, for a spoken message to carry when "See and control
+/// the screen" is on: live mode then acts on it at once.
+async fn screen_now(screen: bool) -> Option<Tree> {
+    if !screen {
         return None;
     }
 
@@ -359,8 +359,8 @@ async fn screen_now(use_mac: bool) -> Option<Tree> {
 
 /// Reads the screen ahead while the user talks, at most every
 /// `WARM_EVERY`, so the message finds it read when it is sent.
-pub(super) fn warm_screen(use_mac: bool) {
-    if !use_mac {
+pub(super) fn warm_screen(screen: bool) {
+    if !screen {
         return;
     }
 

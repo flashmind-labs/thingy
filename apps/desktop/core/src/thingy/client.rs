@@ -30,6 +30,7 @@ use thingy_proto::{
     ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, RemoveDevice, SearchChats,
     SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
+    desktop::Access,
     follow::{Follow, OnEvent},
     http::Refusal,
 };
@@ -512,13 +513,18 @@ impl Thingy {
         }
     }
 
-    /// Whether the assistant may use this Mac through the desktop link.
-    pub fn use_mac(&self) -> bool {
-        self.saved().use_mac
+    /// What the assistant may do on this Mac through the desktop link.
+    pub fn mac_access(&self) -> Access {
+        self.saved().mac_access()
     }
 
-    pub fn set_use_mac(&self, on: bool) {
-        self.update_saved(|s| s.use_mac = on);
+    /// Whether the assistant may see the screen and use the mouse and keyboard.
+    pub fn mac_screen(&self) -> bool {
+        self.mac_access().screen
+    }
+
+    pub fn set_mac_access(&self, access: Access) {
+        self.update_saved(|s| s.set_mac_access(access));
     }
 
     /// The privacy shield's settings.

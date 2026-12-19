@@ -50,10 +50,10 @@ pub(crate) fn desktop_work(screen: Screen<'_>) -> Option<String> {
 }
 
 /// The permissions the assistant needed on this Mac and still does not
-/// have, for the main window to ask for; none while it may not use the Mac.
+/// have, for the main window to ask for; none while it may not use the screen.
 #[tauri::command]
 pub(crate) fn desktop_access(screen: Screen<'_>, thingy: Service<'_>) -> Vec<Permission> {
-    if !thingy.use_mac() {
+    if !thingy.mac_screen() {
         return Vec::new();
     }
 

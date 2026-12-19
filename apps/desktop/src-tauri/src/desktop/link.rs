@@ -6,13 +6,14 @@
 
 use super::{Desktop, serve, watch};
 use crate::thingy::Thingy;
-use iroh::endpoint::VarInt;
+use iroh::endpoint::{Connection, VarInt};
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use tauri::async_runtime::JoinHandle;
-use tokio::time::sleep;
+use thingy_proto::desktop::{Access, Push, write_frame};
+use tokio::{sync::watch as channel, time::sleep};
 
 /// The first and longest pause before dialing again.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -22,9 +23,9 @@ const STEADY: Duration = Duration::from_secs(30);
 /// Why the app closes its link: it was signed out or is quitting.
 const CLOSED: u32 = 0;
 
-/// The task that keeps the link up while "Let Thingy use this Mac" is on.
-/// Turning it off or quitting stops the task, which closes the connection
-/// and ends its sessions.
+/// The task that keeps the link up while the user lets the assistant run
+/// commands or see the screen. Turning both off or quitting stops the task,
+/// which closes the connection and ends its sessions.
 pub(crate) struct DesktopLink {
     thingy: Arc<Thingy>,
     desktop: Arc<Desktop>,
@@ -41,8 +42,28 @@ impl DesktopLink {
         }
     }
 
+    /// Uses `access`: dials the link while it allows anything, and closes
+    /// it once it allows nothing. The server hears each change at once.
+    pub(crate) fn set_access(&self, access: Access) {
+        self.desktop.set_access(access);
+
+        if !access.any() {
+            self.stop();
+            return;
+        }
+
+        self.start();
+
+        // Only seeing and using the screen needs Accessibility and Screen
+        // Recording: the first time it is on in a launch, they are asked for.
+        if access.screen {
+            let desktop = self.desktop.clone();
+            tauri::async_runtime::spawn_blocking(move || desktop.ask_access());
+        }
+    }
+
     /// Dials the link, unless it is up already.
-    pub(crate) fn start(&self) {
+    fn start(&self) {
         let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
 
         if task.is_some() {
@@ -51,9 +72,6 @@ impl DesktopLink {
 
         let follow = follow(self.thingy.clone(), self.desktop.clone());
         *task = Some(tauri::async_runtime::spawn(follow));
-        // The first start of a launch asks for the permissions it lacks.
-        let desktop = self.desktop.clone();
-        tauri::async_runtime::spawn_blocking(move || desktop.ask_access());
     }
 
     /// Closes the link and hides the overlay of any session it served.
@@ -98,6 +116,7 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
                 log::info!("the desktop link closed: {ended}");
             }
             () = watch::push(&connection, desktop.live(), desktop.held()) => {}
+            () = push_access(&connection, desktop.access()) => {}
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");
             }
@@ -115,4 +134,28 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
         sleep(pause).await;
         pause = (pause * 2).min(LAST_PAUSE);
     }
+}
+
+/// Tells the server what the user lets the assistant do here: at once, so
+/// it hears before a turn starts, and again on each change. Each goes out
+/// alone on a stream of its own. Never returns.
+async fn push_access(connection: &Connection, mut access: channel::Receiver<Access>) {
+    loop {
+        let now = *access.borrow_and_update();
+
+        if let Err(e) = push_one(connection, now).await {
+            log::info!("telling the server what this Mac allows: {e}");
+        }
+
+        if access.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
+}
+
+async fn push_one(connection: &Connection, access: Access) -> anyhow::Result<()> {
+    let mut send = connection.open_uni().await?;
+    write_frame(&mut send, &Push::Access(access)).await?;
+    send.finish()?;
+    Ok(())
 }

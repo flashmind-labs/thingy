@@ -9,6 +9,7 @@ import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
+import type { MacAccess } from "./mac-settings-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -64,8 +65,8 @@ export interface MacSettings {
   voice_sounds?: boolean;
   /// Whether this computer is a Mac the assistant could use.
   mac: boolean;
-  /// Let Thingy use this Mac.
-  use_mac: boolean;
+  /// What the assistant may do on this Mac.
+  mac_access: MacAccess;
   /// The privacy shield. Older apps leave it out.
   privacy?: PrivacyShield;
   /// Working in the background. Older apps leave it out.
@@ -441,7 +442,7 @@ function localView(kind: LocalView): ReactNode {
       engine: (engine: LiveEngine) => void changeGeneral("engine", "set_live_engine", { engine }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
-      useMac: (enabled: boolean) => void changeGeneral("mac", "set_use_mac", { enabled }),
+      macAccess: (access: MacAccess) => void changeGeneral("mac", "set_mac_access", { access }),
       privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
       background: (background: BackgroundWork) => void changeGeneral("background", "set_background", { background }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
@@ -449,7 +450,7 @@ function localView(kind: LocalView): ReactNode {
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),
 
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
-      macAccess: windowHooks ? windowHooks.openMacAccess : null,
+      macSetup: windowHooks ? windowHooks.openMacAccess : null,
       report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
     }) : null;
     case "appearance": return createElement(AppearanceView);

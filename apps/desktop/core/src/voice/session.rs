@@ -260,9 +260,9 @@ impl Voice {
         };
         live.set_pause(self.thingy.pause_length().into());
         // "Type ..." types as it is heard only where Thingy may use the Mac.
-        live.set_dictation(self.thingy.use_mac());
+        live.set_dictation(self.thingy.mac_screen());
         // So do instant commands heard whole before the turn ends.
-        live.set_ahead(self.thingy.use_mac());
+        live.set_ahead(self.thingy.mac_screen());
         let card = {
             let mut state = self.state();
 

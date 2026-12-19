@@ -75,27 +75,39 @@ test("the live engine is picked from what the server offers, and one it lacks sa
   await expect(openai).toHaveAttribute("aria-checked", "true");
 });
 
-test("the switch to let Thingy use this Mac sends the choice and says what it does", async ({ page }) => {
-  const mac = { ...responses.settings, mac: true, use_mac: true };
+test("commands and the screen switch apart, and the screen's options follow the screen", async ({ page }) => {
+  const mac = { ...responses.settings, mac: true, mac_access: { commands: true, screen: true }, background: { on: false, bring_forward: true } };
   await openDesktop(page, { ...responses, settings: mac });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const use = settings.getByRole("switch", { name: "Let Thingy use this Mac" });
-  await expect(use).toHaveAttribute("aria-checked", "true");
-  await expect(settings.getByText("the assistant can see the screen")).toBeVisible();
-  await page.evaluate(value => window.__navigation.respond("settings", value), { ...mac, use_mac: false });
-  await use.click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_use_mac" && call.args.enabled === false))).toBe(true);
-  await expect(use).toHaveAttribute("aria-checked", "false");
-  await expect(settings.getByText("The assistant cannot see or use this Mac")).toBeVisible();
+  const commands = settings.getByRole("switch", { name: "Run commands and use files" });
+  const screen = settings.getByRole("switch", { name: "See and control the screen" });
+  const background = settings.getByRole("switch", { name: "Work in the background" });
+  await expect(commands).toHaveAttribute("aria-checked", "true");
+  await expect(screen).toHaveAttribute("aria-checked", "true");
+  await expect(background).toBeVisible();
+
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...mac, mac_access: { commands: true, screen: false } });
+  await screen.click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_mac_access" && JSON.stringify(call.args.access) === JSON.stringify({ commands: true, screen: false })))).toBe(true);
+  await expect(screen).toHaveAttribute("aria-checked", "false");
+  await expect(commands).toHaveAttribute("aria-checked", "true");
+  await expect(settings.getByText("Thingy cannot see the screen or use the mouse and keyboard")).toBeVisible();
+  await expect(background).toHaveCount(0);
+
+  await page.evaluate(value => window.__navigation.respond("settings", value), { ...mac, mac_access: { commands: false, screen: false } });
+  await commands.click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_mac_access" && JSON.stringify(call.args.access) === JSON.stringify({ commands: false, screen: false })))).toBe(true);
+  await expect(settings.getByText("Thingy cannot run commands or use files on this Mac")).toBeVisible();
 });
 
 test("a computer that is not a Mac has no switch for it", async ({ page }) => {
-  await openDesktop(page, { ...responses, settings: { ...responses.settings, mac: false, use_mac: true } });
+  await openDesktop(page, { ...responses, settings: { ...responses.settings, mac: false, mac_access: { commands: true, screen: true } } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("switch", { name: "Launch at login" })).toBeVisible();
-  await expect(settings.getByRole("switch", { name: "Let Thingy use this Mac" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "Run commands and use files" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "See and control the screen" })).toHaveCount(0);
 });
 
 test("the switch to show the assistant on screen sends the choice", async ({ page }) => {

@@ -115,13 +115,46 @@ fn the_privacy_shield_starts_on_with_password_managers_blocked() {
 
 #[test]
 fn the_assistant_may_use_this_mac_until_the_user_turns_it_off() {
-    assert!(parse("{}").use_mac);
-    assert!(Saved::default().use_mac);
+    assert_eq!(parse("{}").mac_access(), Access::ALL);
+    assert_eq!(Saved::default().mac_access(), Access::ALL);
     let file = state_file("use-mac");
     let mut saved = file.load();
-    saved.use_mac = false;
+    let none = Access {
+        commands: false,
+        screen: false,
+    };
+    saved.set_mac_access(none);
     file.save(&saved);
-    assert!(!file.load().use_mac);
+    assert_eq!(file.load().mac_access(), none);
+}
+
+#[test]
+fn the_old_switch_sets_both_groups_until_the_user_picks_them() {
+    assert_eq!(parse(r#"{"use_mac":true}"#).mac_access(), Access::ALL);
+    assert_eq!(
+        parse(r#"{"use_mac":false}"#).mac_access(),
+        Access {
+            commands: false,
+            screen: false,
+        }
+    );
+
+    let dir = tempfile::TempDir::new().expect("a temp dir");
+    let path = dir.path().join("state.json");
+    let file = StateFile::new(path.clone());
+    let mut saved = parse(r#"{"use_mac":true}"#);
+    let commands = Access {
+        commands: true,
+        screen: false,
+    };
+    saved.set_mac_access(commands);
+    file.save(&saved);
+    let written: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("the file reads"))
+            .expect("the file is JSON");
+    assert_eq!(file.load().mac_access(), commands);
+    // An older app reads the old switch: on while either group is.
+    assert_eq!(written["use_mac"], serde_json::Value::Bool(true));
 }
 
 #[test]
@@ -177,9 +210,9 @@ fn a_read_only_state_file_never_writes() {
     StateFile::new(path.clone()).save(&parse(r#"{"use_mac":false}"#));
     let file = StateFile::read_only(path.clone());
     let mut saved = file.load();
-    assert!(!saved.use_mac);
+    assert!(!saved.mac_access().any());
 
-    saved.use_mac = true;
+    saved.set_mac_access(Access::ALL);
     file.save(&saved);
-    assert!(!StateFile::new(path).load().use_mac);
+    assert!(!StateFile::new(path).load().mac_access().any());
 }

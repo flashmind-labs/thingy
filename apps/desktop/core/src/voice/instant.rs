@@ -60,7 +60,7 @@ impl Voice {
         text: &str,
     ) -> Option<(Action, Option<Request>)> {
         // "Let Thingy use this Mac" off: nothing acts on it.
-        if !self.thingy.use_mac() {
+        if !self.thingy.mac_screen() {
             return None;
         }
 

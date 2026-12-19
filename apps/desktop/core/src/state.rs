@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use thingy_proto::LiveEngine;
+use thingy_proto::{LiveEngine, desktop::Access};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -268,10 +268,15 @@ pub struct Saved {
     /// address stays saved while it runs locally, for switching back.
     #[serde(default)]
     pub server_mode: ServerMode,
-    /// Let Thingy use this Mac: off, the app never dials the desktop link,
-    /// so the assistant has no Mac and no tools for it.
+    /// The old "Let Thingy use this Mac" switch, which allowed both groups
+    /// of `mac_access`. Kept as either group being on, for an older app
+    /// reading this file.
     #[serde(default = "on")]
-    pub use_mac: bool,
+    use_mac: bool,
+    /// What the assistant may do on this Mac, once the user set it; until
+    /// then both groups follow `use_mac`. Read it with `mac_access`.
+    #[serde(default)]
+    mac_access: Option<Access>,
     /// The privacy shield: apps never captured or read, and whether
     /// secrets are masked before the screen leaves this Mac.
     #[serde(default)]
@@ -334,6 +339,20 @@ impl Saved {
         self.notice_voice = Some(choice);
         self.voice_notes = choice != NoticeVoice::Off;
     }
+
+    /// What the assistant may do on this Mac. Until the user sets it, both
+    /// groups are what the old single switch said.
+    pub fn mac_access(&self) -> Access {
+        self.mac_access.unwrap_or(Access {
+            commands: self.use_mac,
+            screen: self.use_mac,
+        })
+    }
+
+    pub fn set_mac_access(&mut self, access: Access) {
+        self.mac_access = Some(access);
+        self.use_mac = access.any();
+    }
 }
 
 impl Default for Saved {
@@ -355,6 +374,7 @@ impl Default for Saved {
             assistant: None,
             server_mode: ServerMode::Remote,
             use_mac: true,
+            mac_access: None,
             privacy: Shield::default(),
             background: background::Setting::default(),
             window: None,

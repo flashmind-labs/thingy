@@ -29,7 +29,7 @@ use std::{
     time::Duration,
 };
 use thingy_proto::desktop::{
-    HOLDING_EVERY, Held, Permission, Reply, Request, read_frame, write_frame,
+    Access, HOLDING_EVERY, Held, Permission, Reply, Request, read_frame, write_frame,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -102,6 +102,9 @@ pub struct Desktop {
     held: watch::Sender<Option<Held>>,
     /// How often a held action says it still waits: `HOLDING_EVERY`.
     holding_every: Duration,
+    /// What the user lets the assistant do here. A request outside it is
+    /// refused, whatever the server offered its model.
+    access: watch::Sender<Access>,
 }
 
 impl Desktop {
@@ -136,7 +139,19 @@ impl Desktop {
             live: watch::Sender::new(false),
             held: watch::Sender::new(None),
             holding_every: every,
+            access: watch::Sender::new(Access::ALL),
         })
+    }
+
+    /// Sets what the user lets the assistant do here, for the requests
+    /// still to come and for the server to hear.
+    pub fn set_access(&self, access: Access) {
+        self.access.send_replace(access);
+    }
+
+    /// Follows what the user lets the assistant do here.
+    pub fn access(&self) -> watch::Receiver<Access> {
+        self.access.subscribe()
     }
 
     /// Live mode started or ended: while it is on, a linked app pushes the
@@ -371,6 +386,14 @@ impl Desktop {
                 return Ok(Ending::Stopped);
             }
 
+            let access = *self.access.borrow();
+
+            if let Some(refused) = refused(&request, access) {
+                log::warn!("refused a request the user does not allow on this Mac");
+                write_frame(&mut send, &refused).await?;
+                continue;
+            }
+
             // The person took over: the action waits for them.
             if acts(&request) {
                 match self.hold(started, holds, &mut send, requests).await? {
@@ -554,6 +577,40 @@ fn too_wide(request: &Request, goal: &str) -> Option<Reply> {
             "Refused {press}: it {closes}, and the user did not ask for that. Close one tab \
              with cmd+w after checking it is the one they named, or ask them."
         ),
+        missing: None,
+    })
+}
+
+/// The refusal for `request` when `access` leaves out its group: commands,
+/// files and Homebrew, or the screen. Signing in to an app and ending a
+/// session need neither.
+fn refused(request: &Request, access: Access) -> Option<Reply> {
+    let reason = match request {
+        Request::ConnectApp { .. } | Request::End {} => return None,
+        Request::RunCommand { .. }
+        | Request::ReadFile { .. }
+        | Request::BrewSearch { .. }
+        | Request::BrewInstall { .. } => {
+            if access.commands {
+                return None;
+            }
+
+            "Not done: the user does not let Thingy run commands or use files on this Mac. \
+             Tell them it needs Run commands and use files, in Thingy's Settings."
+        }
+        _ => {
+            if access.screen {
+                return None;
+            }
+
+            "Not done: the user does not let Thingy see the screen or use the mouse and \
+             keyboard on this Mac. Do not try again; tell them it needs See and control the \
+             screen, in Thingy's Settings."
+        }
+    };
+
+    Some(Reply::Failed {
+        reason: reason.into(),
         missing: None,
     })
 }

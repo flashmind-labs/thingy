@@ -14,8 +14,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use thingy_proto::desktop::{
-    DESKTOP_ALPN, Held, MouseButton, Permission, Permissions, Reply, Request, Target, read_frame,
-    write_frame,
+    Access, DESKTOP_ALPN, Held, MouseButton, Permission, Permissions, Reply, Request, Target,
+    read_frame, write_frame,
 };
 use tokio::task::JoinHandle;
 
@@ -442,6 +442,64 @@ async fn keys_that_close_more_than_a_tab_need_the_users_words() {
         ),
         "{quit:?}"
     );
+    session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_outside_what_the_user_allows_is_refused() {
+    let overlay = Arc::new(Recorded::default());
+    let desktop = clicker(overlay.clone());
+    desktop.set_access(Access {
+        commands: true,
+        screen: false,
+    });
+    let link = Link::open(desktop.clone()).await;
+
+    let mut session = link.session().await;
+    let begun = session
+        .ask(Request::Begin {
+            goal: "take over".into(),
+            holds: false,
+            work: None,
+        })
+        .await;
+    assert!(
+        matches!(&begun, Reply::Failed { reason, .. } if reason.contains("See and control the screen")),
+        "{begun:?}"
+    );
+    let read = session.ask(Request::BrowserTabs {}).await;
+    assert!(matches!(read, Reply::Failed { .. }), "{read:?}");
+    session.finish().await;
+    assert!(
+        !overlay
+            .seen()
+            .iter()
+            .any(|seen| matches!(seen, Seen::Begin(..))),
+        "{:?}",
+        overlay.seen()
+    );
+
+    desktop.set_access(Access {
+        commands: false,
+        screen: true,
+    });
+    let mut session = link.session().await;
+    let ran = session
+        .ask(Request::ReadFile {
+            path: "~/notes.txt".into(),
+        })
+        .await;
+    assert!(
+        matches!(&ran, Reply::Failed { reason, .. } if reason.contains("Run commands and use files")),
+        "{ran:?}"
+    );
+    let connected = session
+        .ask(Request::ConnectApp {
+            slug: "fastmail".into(),
+            add: false,
+        })
+        .await;
+    assert!(matches!(connected, Reply::Done { .. }), "{connected:?}");
     session.finish().await;
 }
 

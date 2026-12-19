@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openDesktop, pageErrors } from "./harness.ts";
 
-const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, mac: true, use_mac: true };
+const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false, mac: true, mac_access: { commands: true, screen: true } };
 const none = { accessibility: false, screen_recording: false, microphone: false };
 
 /// Opens the window in the Quiet skin with `missing` reported at launch and `granted` as what
@@ -11,7 +11,7 @@ async function openWith(page: Page, missing: string[], granted: { accessibility:
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.addInitScript(() => localStorage.setItem("thingy.skin", "quiet"));
   await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, desktop_access: missing, desktop_permissions: granted }, "simple");
-  return page.getByRole("dialog", { name: "Let Thingy use this Mac" });
+  return page.getByRole("dialog", { name: "Set up Mac access" });
 }
 
 const called = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name), command);
