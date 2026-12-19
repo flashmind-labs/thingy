@@ -586,6 +586,9 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dshown .mn { font-size: 13px; line-height: 18px; font-weight: 600 }
 .dshown .sc { font-size: 12px; line-height: 16px; color: var(--muted) }
 .dshown .dt { font-size: 11px; line-height: 16px; color: var(--dim) }
+.dshowall { justify-self: start; margin: 2px 4px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer }
+.dshowall:hover { background: var(--hover) }
+.dshowall:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .droute .rs { position: relative; height: 150px; border-radius: var(--radius-sm); background: #242424; overflow: hidden }
 .droute .rs svg { display: block; width: 100%; height: 100% }
 .droute .rs small { position: absolute; right: 0; bottom: 0; padding: 0 5px; border-top-left-radius: 5px; font-size: 9.5px; line-height: 14px; color: var(--muted); background: color-mix(in srgb, var(--ink) 70%, transparent) }

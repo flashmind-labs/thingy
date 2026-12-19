@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { liveCard, parseShownCard, savedCard, shownRows } from "../src/chat/shown-state.ts";
+import { firstShown, liveCard, parseShownCard, savedCard, SHOWN_FIRST, shownRows } from "../src/chat/shown-state.ts";
 
 const card = {
   emails: [
@@ -48,4 +48,11 @@ test("a saved step and a live call name the card to fetch by the call's id", () 
   assert.equal(liveCard("show", "c1", false), null);
   assert.equal(liveCard("show", null, true), null);
   assert.equal(liveCard("web_search", "c3", true), null);
+});
+
+test("a long card draws its first rows until the reader asks for all", () => {
+  const rows = Array.from({ length: 300 }, (_, i) => i);
+  assert.deepEqual(firstShown(rows, false), { shown: rows.slice(0, SHOWN_FIRST), hidden: 300 - SHOWN_FIRST });
+  assert.deepEqual(firstShown(rows, true), { shown: rows, hidden: 0 });
+  assert.deepEqual(firstShown(rows.slice(0, SHOWN_FIRST), false), { shown: rows.slice(0, SHOWN_FIRST), hidden: 0 });
 });

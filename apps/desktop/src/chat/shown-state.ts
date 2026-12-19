@@ -57,6 +57,16 @@ export function parseShownCard(value: unknown): ShownCard | null {
   return { emails, files };
 }
 
+/// How many emails, and how many files, a card draws before "Show all".
+export const SHOWN_FIRST = 10;
+
+/// What a list of `rows` draws: all of them once the reader asked, else
+/// the first `SHOWN_FIRST`, with how many wait behind "Show all".
+export function firstShown<T>(rows: readonly T[], all: boolean): { shown: readonly T[]; hidden: number } {
+  if (all || rows.length <= SHOWN_FIRST) return { shown: rows, hidden: 0 };
+  return { shown: rows.slice(0, SHOWN_FIRST), hidden: rows.length - SHOWN_FIRST };
+}
+
 /// The rows `card` draws: its emails, then its files.
 export function shownRows(card: ShownCard, locale?: string): ShownRow[] {
   const emails = card.emails.map((shown, index): ShownRow => ({

@@ -38,3 +38,21 @@ test("a shown email card from history opens the email in the reader", async ({ p
   await expect(reader).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("a card of hundreds of emails draws the first ten until Show all", async ({ page }) => {
+  const errors = pageErrors(page);
+  const emails = Array.from({ length: 300 }, (_, i) => ({ email: { app: "fastmail", id: `m${i}`, account: null }, from: "Ada <ada@example.com>", subject: `Receipt ${i + 1}`, date: null, snippet: "" }));
+  const user = { role: "user", text: "Show all my receipts", at: 1, images: [], model: "", thinking: "" };
+  const show = { kind: "tool", name: "show", label: "Showing", success: true, route: null, shown: "call-show-2", file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "Shown: 300 emails.", arguments: null };
+  const assistant = { role: "assistant", steps: [show], replies: [], model: "" };
+  await openDesktop(page, { open_session: [user, assistant], session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: { emails, files: [] } });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const card = page.locator(".dshown");
+  await expect(card.locator("button.dopen")).toHaveCount(10);
+  await card.getByRole("button", { name: "Show all 300 emails" }).click();
+  await expect(card.locator("button.dopen")).toHaveCount(300);
+  await expect(card).toContainText("Receipt 300");
+  await expect(card.getByRole("button", { name: /Show all/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
