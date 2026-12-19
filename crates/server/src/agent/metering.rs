@@ -22,6 +22,11 @@ pub async fn billed_to<F: Future>(user: &str, work: F) -> F::Output {
     BILLED_TO.scope(user.to_owned(), work).await
 }
 
+/// The user calls in this task are billed to, when one is set.
+pub fn billed_user() -> Option<String> {
+    BILLED_TO.try_with(String::clone).ok()
+}
+
 tokio::task_local! {
     /// The chat a call works for, when it runs inside its turn or its upkeep.
     static CHARGED_TO: Charge;

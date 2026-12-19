@@ -14,6 +14,7 @@ pub mod metering;
 pub mod models;
 pub mod paging;
 pub(crate) mod planner;
+pub mod routing;
 pub mod sources;
 pub mod steps;
 pub mod subagents;

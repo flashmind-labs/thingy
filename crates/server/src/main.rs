@@ -19,6 +19,7 @@ use thingy_server::{
     agent::decision::DecisionTool,
     agent::metering::Metered,
     agent::models::ModelChoices,
+    agent::routing::{LearnedIgnores, Routed},
     api::{http, peer},
     app::{App, ServerTools, admin},
     apps::ComposioSettings,
@@ -66,7 +67,7 @@ async fn main() -> Result<()> {
     store.recover().await?;
     // Loaded before the provider, which names its cache sessions after it.
     let secret_key = config::load_secret_key(config.secret_key.as_deref())?;
-    let provider = Arc::new(
+    let metered = Arc::new(
         Metered::new(
             Arc::new(SharedCacheSessions::new(
                 // Requests that send no routing of their own, such as a voice turn on a
@@ -81,6 +82,12 @@ async fn main() -> Result<()> {
         )
         .await,
     );
+    // Outermost, so a retry after a leak is metered with its own provider.
+    let provider = Arc::new(Routed::new(
+        metered,
+        LearnedIgnores::load(store.clone()).await?,
+        config.routing.clone(),
+    ));
     let models = ModelChoices::resolve(
         provider.as_ref(),
         llm.model.clone(),

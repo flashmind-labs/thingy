@@ -43,6 +43,7 @@ mod messages;
 mod nodes;
 mod places;
 mod profile;
+mod provider_routing;
 mod routes;
 mod runs;
 mod saved_cards;
@@ -83,6 +84,7 @@ pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage,
 pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
 pub use profile::{ProfileNote, ProfileRead, StoredNote};
+pub use provider_routing::LearnedIgnore;
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunStatus, SavedTurn};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,

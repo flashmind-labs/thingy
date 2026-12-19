@@ -512,6 +512,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "model calls",
         include_str!("../../migrations/0117_model_calls.sql"),
     ),
+    (
+        118,
+        "learned provider ignores",
+        include_str!("../../migrations/0118_learned_provider_ignores.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.
