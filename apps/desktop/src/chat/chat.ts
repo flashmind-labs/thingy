@@ -177,6 +177,4 @@ export async function newChat() {
 export function toWindow(target: unknown) {
   return invoke("center_open", { target }).catch(() => {});
 }
-/// Opens chat `id` (null for a new one) in the window.
-export const openInWindow = (id: string | null | undefined) => toWindow({ chat: { session: id ?? null } });
 

@@ -10,7 +10,7 @@ import { keyHidden } from "../settings/subscription.ts";
 import { A, addServer, cancelServerAdd, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
-import { barRecent, newChat, openInWindow, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
+import { barRecent, newChat, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
 import { HOLD_MS, type HoldInput, type HoldState, isNextChatKey, nextChat, nextHold, recentIndex } from "./recent-state.ts";
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
@@ -91,7 +91,6 @@ export function chatsKeys(e: KeyboardEvent, cmd: boolean) {
   if (mode === "delete" && e.key === "Enter") { e.preventDefault(); return chatAction("delete-yes"); }
   if (arrowKey(e, S.chats)) { S.chats.mode = "list"; return drawChats(); }
   if (e.key === "Tab" && c) { e.preventDefault(); return chatMode(mode === "actions" ? "list" : "actions"); }
-  if (!PANE && cmd && key === "o" && c) { e.preventDefault(); return chatAction("window"); }
   if (cmd && key === "p" && c) { e.preventDefault(); return chatAction("pin"); }
   if (cmd && key === "r" && c) { e.preventDefault(); return chatAction("rename"); }
   if (cmd && e.key === "Backspace" && c) { e.preventDefault(); return chatAction("delete"); }
@@ -164,7 +163,7 @@ window.addEventListener("keydown", e => {
   if (S.view !== "chat" || $("#viewer") || dialogOpen()) return;
   const next = nextChat(windowHooks.sidebarChats(), S.session);
   e.preventDefault();
-  if (next) void openRecent(next);
+  if (next) windowHooks.openChat(next);
 }, true);
 
 document.addEventListener("keydown", e => {
@@ -228,7 +227,6 @@ document.addEventListener("keydown", e => {
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
     const typing = t instanceof HTMLTextAreaElement && t.id === "ask" && !!t.value.trim();
     if (cmd && e.key === "Enter" && here()?.run && queued.get(S.session)?.list.length && !typing) { e.preventDefault(); return sendAllNow(); }
-    if (!PANE && cmd && key === "o") { e.preventDefault(); return openInWindow(S.session); }
     const pick = cmd && !e.isComposing && !dialogOpen() ? recentIndex(e) : null;
     const recent = pick === null ? undefined : switchChats()[pick];
     if (recent) { e.preventDefault(); return void openRecent(recent.id); }

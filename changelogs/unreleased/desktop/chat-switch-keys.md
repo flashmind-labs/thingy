@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Desktop: the sidebar's chat menu no longer offers Open in window.
+- Desktop: Open in window is gone from the sidebar's chat menu, the quick bar's hints and its chat list, and ⌘O no longer does it.

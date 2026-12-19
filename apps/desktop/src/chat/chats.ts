@@ -1,7 +1,6 @@
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
-import { openInWindow } from "./chat.ts";
-import { $, $$, type ChatRow, type ChatsMode, live, PANE, S } from "../bar/core.ts";
+import { $, $$, type ChatRow, type ChatsMode, live, S } from "../bar/core.ts";
 import { hintModel, refreshHints } from "../bar/hints.ts";
 import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
@@ -30,7 +29,7 @@ interface SessionMatch {
 
 /// A chat action, as the row buttons name it.
 export type ChatAction =
-  | "rename" | "delete" | "cancel" | "window" | "rename-save" | "delete-yes" | "pin";
+  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin";
 
 // Pinned first, then the latest.
 const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
@@ -125,7 +124,7 @@ export function drawChats() {
   const { list, sel } = S.chats;
   const selected = list[sel], identity = selected ? selected.id : "";
   flushSync(() => current.show({ view: "chats", props: {
-    state: S.chats, error: listError, pane: PANE,
+    state: S.chats, error: listError,
     hints: hintModel([[ICON.ret, "open"], ["tab", "actions"], ["⌘N", "new chat"], ["esc", "back"]]),
     search: (value: string) => { if (searchTimer) clearTimeout(searchTimer); searchTimer = setTimeout(() => { searchTimer = null; void loadChats(value.trim()); }, 180); },
     running: new Set([...live].flatMap(([id, value]) => id !== null && value.run ? [id] : [])),
@@ -155,7 +154,6 @@ export async function chatAction(a: ChatAction) {
     switch (a) {
       case "rename": case "delete": chatMode(a); break;
       case "cancel": chatMode("list"); break;
-      case "window": await openInWindow(c.id); break;
       case "rename-save": {
         const title = $$<HTMLInputElement>("#rename").value.trim();
         if (title && title !== c.title) await invoke("rename_session", { id: c.id, title });

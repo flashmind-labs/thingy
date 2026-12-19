@@ -1,5 +1,5 @@
 import { attachedCount } from "../chat/attach.ts";
-import { barRecent, drawQueue, openInWindow, switchChats } from "../chat/chat.ts";
+import { barRecent, drawQueue, switchChats } from "../chat/chat.ts";
 import { forRoutine } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
@@ -19,7 +19,7 @@ import { canSteer } from "../chat/queue.ts";
 export type Hint = readonly string[];
 
 export function hintModel(items: readonly Hint[]): HintViewModel {
-  return { items: forPane(items), window: !PANE && S.view === "chat", link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
+  return { items: forPane(items), link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
 }
 
 /// Whether the avatar is on screen, for the bar's Show avatar / Hide avatar button; null where there is none: the
@@ -71,11 +71,10 @@ export const KNOWS_HOTKEY = "thingy.knowsHotkey";
 export function knowsHotkey() { try { return localStorage.getItem(KNOWS_HOTKEY) === "1"; } catch { return false; } }
 export function learnedHotkey() { try { localStorage.setItem(KNOWS_HOTKEY, "1"); } catch {} }
 /// What a button in the hint row does.
-export type HintAction = "window" | "link" | "avatar" | "live";
+export type HintAction = "link" | "avatar" | "live";
 
 export function runHint(action: HintAction) {
   switch (action) {
-    case "window": return openInWindow(S.session);
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
     // Rust answers with `avatar-shown`, which every window follows.
     case "avatar": return void invoke("set_show_avatar", { enabled: !S.avatar }).catch(() => {});
@@ -91,7 +90,7 @@ export function refreshHints() {
 }
 
 export function currentChatHints(): HintViewModel {
-  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), window: !PANE, link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
+  if (LV.on && LV.view && $("#ldock")) return { items: forPane(liveParts(LV.view).keys), link: linkChip(S.server, S.link, S.signedOut), avatar: avatarToggle(), live: liveToggle() };
   return chatHints();
 }
 
