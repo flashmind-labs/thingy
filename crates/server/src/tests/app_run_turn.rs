@@ -448,10 +448,11 @@ mod mac_access {
 /// the model loads it, reads the chat and sums it up, and the next turn starts with it loaded.
 mod telegram_on_demand {
     use crate::{
+        account::user::User,
         agent::models::ModelChoices,
-        app::{App, Draws, Message, ServerTools},
+        app::{Answer, App, Draws, Message, ServerTools},
         apps::shelf,
-        protocol::DeviceKind,
+        protocol::{ApprovalDecision, DeviceKind},
         store::{Account, CreateRun, TestDb},
     };
     use async_trait::async_trait;
@@ -480,9 +481,13 @@ mod telegram_on_demand {
         text: String,
     }
 
-    /// Loads Telegram when it is not offered, reads today's chat, then sums it up.
-    #[derive(Default)]
-    struct Model(Arc<Mutex<Vec<Request>>>);
+    /// Loads Telegram when it is not offered, calls `uses` on today's chat, then sums it up.
+    /// It keeps what each main request offered and the ids of the calls it made.
+    struct Model {
+        seen: Arc<Mutex<Vec<Request>>>,
+        calls: Arc<Mutex<Vec<String>>>,
+        uses: &'static str,
+    }
 
     #[async_trait]
     impl LlmProvider for Model {
@@ -519,8 +524,8 @@ mod telegram_on_demand {
                         .collect::<Vec<_>>()
                         .join("\n"),
                 };
-                let offered = seen.tools.iter().any(|name| name == READ);
-                self.0
+                let offered = seen.tools.iter().any(|name| name == self.uses);
+                self.seen
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(seen);
@@ -531,9 +536,9 @@ mod telegram_on_demand {
                 match result {
                     Some(result) if result.contains(CHAT) => None,
                     Some(result) if result.starts_with("Loaded") => {
-                        Some((READ, json!({"chat": "Family", "day": "today"})))
+                        Some((self.uses, json!({"chat": "Family", "day": "today"})))
                     }
-                    _ if offered => Some((READ, json!({"chat": "Family", "day": "today"}))),
+                    _ if offered => Some((self.uses, json!({"chat": "Family", "day": "today"}))),
                     _ => Some((
                         shelf::NAME,
                         json!({"action": "load", "app": "mcp_telegram"}),
@@ -541,12 +546,21 @@ mod telegram_on_demand {
                 }
             };
 
+            let id = format!("call-{}", Uuid::new_v4());
+
+            if call.is_some() {
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(id.clone());
+            }
+
             Box::pin(async_stream::stream! {
                 match call {
                     Some((name, args)) => {
                         yield Ok(StreamEvent::ToolCallStart {
                             index: 0,
-                            id: format!("call-{}", Uuid::new_v4()),
+                            id,
                             name: name.into(),
                         });
                         yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: args.to_string() });
@@ -635,27 +649,25 @@ mod telegram_on_demand {
         }
     }
 
-    async fn turn(app: &Arc<App>, user: &Arc<crate::account::user::User>, chat: Uuid, text: &str) {
-        let CreateRun::Created(run) = app
-            .submit(user, message(chat, text))
-            .await
-            .expect("submitted")
-        else {
-            panic!("the run was not created");
-        };
-        let live = app.live(&run.id).await.expect("the run is live");
-        timeout(Duration::from_secs(60), live.done.cancelled())
-            .await
-            .expect("the run finishes");
+    /// A user with Telegram added, on a model that calls `uses` once Telegram is loaded.
+    struct Setup {
+        _db: TestDb,
+        app: Arc<App>,
+        user: Arc<User>,
+        seen: Arc<Mutex<Vec<Request>>>,
+        calls: Arc<Mutex<Vec<String>>>,
     }
 
-    #[tokio::test]
-    async fn summarising_todays_telegram_chat_loads_its_tools_first_and_keeps_them() {
+    async fn setup(uses: &'static str) -> Setup {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let db = TestDb::new().await.expect("a test database");
         let store = db.store().await.expect("a store");
-        let model = Model::default();
-        let seen = model.0.clone();
+        let model = Model {
+            seen: Arc::default(),
+            calls: Arc::default(),
+            uses,
+        };
+        let (seen, calls) = (model.seen.clone(), model.calls.clone());
         let provider = Arc::new(model);
         let name = "openai:test".parse().expect("a model name");
         let models = ModelChoices::resolve(provider.as_ref(), name, Vec::new()).await;
@@ -675,11 +687,47 @@ mod telegram_on_demand {
             .await
             .expect("Telegram is added");
         assert_eq!(added.server.tools.len(), 50);
+        Setup {
+            _db: db,
+            app,
+            user,
+            seen,
+            calls,
+        }
+    }
+
+    fn taken<T>(list: &Mutex<Vec<T>>) -> Vec<T> {
+        std::mem::take(&mut *list.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    async fn turn(app: &Arc<App>, user: &Arc<User>, chat: Uuid, text: &str) {
+        run(app, user, message(chat, text)).await;
+    }
+
+    async fn run(app: &Arc<App>, user: &Arc<User>, message: Message) {
+        let CreateRun::Created(run) = app.submit(user, message).await.expect("submitted") else {
+            panic!("the run was not created");
+        };
+        let live = app.live(&run.id).await.expect("the run is live");
+        timeout(Duration::from_secs(60), live.done.cancelled())
+            .await
+            .expect("the run finishes");
+    }
+
+    #[tokio::test]
+    async fn summarising_todays_telegram_chat_loads_its_tools_first_and_keeps_them() {
+        let Setup {
+            _db,
+            app,
+            user,
+            seen,
+            ..
+        } = setup(READ).await;
         let chat = Uuid::new_v4();
 
         turn(&app, &user, chat, "Summarise today's Telegram chat").await;
 
-        let requests = std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));
+        let requests = taken(&seen);
         assert_eq!(requests.len(), 3, "load, read, reply");
         let [first, second, third] = &requests[..] else {
             unreachable!()
@@ -744,5 +792,54 @@ mod telegram_on_demand {
             1
         );
         assert_eq!(requests.len(), 2, "read, reply");
+    }
+
+    /// A Telegram tool that acts still shows its card once loaded, and runs after Allow.
+    #[tokio::test]
+    async fn a_loaded_tool_that_acts_asks_and_runs_after_allow() {
+        const ACTS: &str = "MCP_TELEGRAM_TOOL_01";
+        let Setup {
+            _db,
+            app,
+            user,
+            seen,
+            calls,
+            ..
+        } = setup(ACTS).await;
+        let chat = Uuid::new_v4();
+
+        turn(&app, &user, chat, "Summarise today's Telegram chat").await;
+
+        assert_eq!(taken(&seen).len(), 2, "load, then the call that asks");
+        let asked = taken(&calls).pop().expect("the call that asks");
+        let kept = user
+            .session_messages(chat)
+            .await
+            .expect("messages read")
+            .expect("the chat is alice's");
+        assert!(!format!("{kept:?}").contains(SUMMARY), "it waits: {kept:?}");
+
+        let mut allowed = message(chat, "");
+        allowed.answer = Some(Answer {
+            call_id: asked,
+            decision: ApprovalDecision::Allow {},
+            for_session: false,
+        });
+        run(&app, &user, allowed).await;
+
+        let requests = taken(&seen);
+        let first = requests.first().expect("the model goes on");
+        assert!(first.tools.iter().any(|name| name == ACTS));
+        assert!(
+            first.text.contains(CHAT),
+            "the allowed call ran: {}",
+            first.text
+        );
+        let kept = user
+            .session_messages(chat)
+            .await
+            .expect("messages read")
+            .expect("the chat is alice's");
+        assert!(format!("{kept:?}").contains(SUMMARY), "{kept:?}");
     }
 }
