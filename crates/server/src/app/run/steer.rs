@@ -207,6 +207,8 @@ pub(super) fn run<'a>(
                                 yield Pass::Agent(event);
                             }
                         }
+                        // A batch's results are kept while the next one runs.
+                        yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
 
                         if interrupted || cancel.is_cancelled() {
                             break;
