@@ -21,7 +21,7 @@ use crate::{
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
     routines::digest,
-    store::{CreateRun, Store},
+    store::{CreateRun, RoutineTitle, SessionRef, Store},
     tools,
 };
 
@@ -29,6 +29,8 @@ use crate::{
 pub struct ThingyCronStore {
     store: Store,
     user: Option<String>,
+    /// The chat the assistant writes from, named after the routine it last set up or changed.
+    chat: Option<SessionRef>,
 }
 
 impl ThingyCronStore {
@@ -36,6 +38,16 @@ impl ThingyCronStore {
         Self {
             store,
             user: Some(user.to_owned()),
+            chat: None,
+        }
+    }
+
+    /// One user's jobs, as the assistant changes them from `chat`.
+    pub fn in_chat(store: Store, chat: SessionRef) -> Self {
+        Self {
+            store,
+            user: Some(chat.user.clone()),
+            chat: Some(chat),
         }
     }
 }
@@ -53,6 +65,20 @@ impl CronStore for ThingyCronStore {
     async fn upsert(&self, job: &CronJob) -> Result<()> {
         self.store.upsert_cron_job(job).await?;
         self.store.notify_crons_changed();
+
+        // The job is saved either way; only the chat's title is left as it was.
+        if let Some(chat) = &self.chat
+            && let Err(error) = self
+                .store
+                .title_from_routine(chat, job.id, RoutineTitle::Always)
+                .await
+        {
+            log::warn!(
+                "unable to name the chat after its routine: {error}; job_id={}",
+                job.id
+            );
+        }
+
         Ok(())
     }
 
@@ -272,7 +298,26 @@ pub(crate) async fn submit(
     }
 
     match result {
-        Ok(CreateRun::Created(run)) => Ok(Some(run)),
+        Ok(CreateRun::Created(run)) => {
+            // A chat about a routine is named after it, unless another routine already names it.
+            let session = SessionRef {
+                user: user.id().to_owned(),
+                id: chat,
+            };
+
+            if let Err(error) = app
+                .store
+                .title_from_routine(&session, job.id, RoutineTitle::IfUnnamed)
+                .await
+            {
+                log::warn!(
+                    "unable to name a routine's chat: {error}; job_id={}",
+                    job.id
+                );
+            }
+
+            Ok(Some(run))
+        }
         Ok(CreateRun::Restarting) => {
             log::info!(
                 "cron run not created, the server is restarting; job_id={}",
@@ -429,7 +474,16 @@ pub fn register_tools(
     session_id: &str,
     timezone: Option<&str>,
 ) {
-    let cron_store = Arc::new(ThingyCronStore::for_user(store, user));
+    let cron_store = Arc::new(match session_id.parse() {
+        Ok(id) => ThingyCronStore::in_chat(
+            store,
+            SessionRef {
+                user: user.to_owned(),
+                id,
+            },
+        ),
+        Err(_) => ThingyCronStore::for_user(store, user),
+    });
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
     let user_meta = json!({"user_id": user, "session_id": session_id});
 

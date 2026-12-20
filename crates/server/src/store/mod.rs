@@ -89,7 +89,8 @@ pub use profile::{ProfileNote, ProfileRead, StoredNote};
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{
-    DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,
+    DeletedTurn, FoundSession, Listing, QuietSession, RoutineTitle, SessionRef, StoredContext,
+    TurnsToDelete,
 };
 pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillPatch, SkillRow};
 pub use test_db::{TestDb, TestTurn, test_chat, test_steps, test_turn, test_turn_with};

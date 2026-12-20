@@ -547,6 +547,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret allows",
         include_str!("../../migrations/0124_secret_allows.sql"),
     ),
+    (
+        125,
+        "chat title routine",
+        include_str!("../../migrations/0125_chat_title_routine.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -3,7 +3,7 @@
 use super::{
     Store,
     chats::{SESSION_TITLE, delete_chat, touch},
-    updates::{Readers, UpdateOp, log_chat, log_messages},
+    updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{
     account::user::UserKey,
@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, EntryKind};
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -49,6 +49,15 @@ pub struct FoundSession {
 pub struct SessionRef {
     pub user: String,
     pub id: Uuid,
+}
+
+/// When a routine gives a chat its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutineTitle {
+    /// Always: the chat is the routine's own, or the assistant just set the routine up or changed it there.
+    Always,
+    /// Only when no routine names the chat yet, as for a routine replying in the chat it was set up from.
+    IfUnnamed,
 }
 
 /// A quiet session and how big its last prompt was.
@@ -267,7 +276,8 @@ impl Store {
         // A title the user chose is never replaced by a generated one.
         let mut tx = self.pool.begin().await?;
         sqlx::query(
-            "UPDATE chats SET title = $2, title_manual = TRUE, titled_at = now() WHERE id = $1",
+            "UPDATE chats SET title = $2, title_manual = TRUE, title_routine = NULL, titled_at = now()
+             WHERE id = $1",
         )
         .bind(chat)
         .bind(title)
@@ -279,15 +289,49 @@ impl Store {
         Ok(true)
     }
 
-    /// Stores a generated title unless the user named the session; returns whether stored.
+    /// Stores a generated title unless the user or a routine named the session; returns whether stored.
     pub async fn set_generated_title(&self, session: &SessionRef, title: &str) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let stored = sqlx::query(
             "UPDATE chats SET title = $2, titled_at = now()
-             WHERE id = $1 AND kind = 'session' AND NOT title_manual",
+             WHERE id = $1 AND kind = 'session' AND NOT title_manual AND title_routine IS NULL",
         )
         .bind(session.id)
         .bind(title)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let bumped = if stored == 1 {
+            log_chat(&mut tx, session.id, UpdateOp::Chat, Readers::Members).await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(stored == 1)
+    }
+
+    /// Names `session` after `routine`, its label, unless the user named it; returns whether the title changed.
+    pub(crate) async fn title_from_routine(
+        &self,
+        session: &SessionRef,
+        routine: Uuid,
+        when: RoutineTitle,
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let stored = sqlx::query(
+            "UPDATE chats c SET title = cr.label, title_routine = cr.id, titled_at = now()
+             FROM crons cr
+             WHERE c.id = $1 AND c.kind = 'session' AND NOT c.title_manual
+               AND cr.user_id = $2 AND cr.id = $3 AND cr.label <> ''
+               AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = $2)
+               AND ($4 OR c.title_routine IS NULL)
+               AND (c.title IS DISTINCT FROM cr.label OR c.title_routine IS DISTINCT FROM cr.id)",
+        )
+        .bind(session.id)
+        .bind(&session.user)
+        .bind(routine.to_string())
+        .bind(when == RoutineTitle::Always)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -323,6 +367,7 @@ impl Store {
                AND c.updated_at >= now() - interval '1 day'
                AND (c.titled_at IS NULL OR c.titled_at < c.updated_at)
                AND NOT c.title_manual
+               AND c.title_routine IS NULL
                AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running')
              LIMIT 20",
         )
@@ -674,6 +719,35 @@ impl Store {
             })
             .collect()
     }
+}
+
+/// Gives the chats named after routine `routine` of `user` its label again, after a rename.
+/// Chats the user named keep their title.
+pub(super) async fn follow_routine_label(
+    tx: &mut PgConnection,
+    user: &str,
+    routine: &str,
+) -> Result<Vec<Bumped>> {
+    let chats: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE chats c SET title = cr.label, titled_at = now()
+         FROM crons cr
+         WHERE c.title_routine = cr.id AND cr.user_id = $1 AND cr.id = $2
+           AND c.kind = 'session' AND NOT c.title_manual AND cr.label <> ''
+           AND c.title IS DISTINCT FROM cr.label
+           AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = $1)
+         RETURNING c.id",
+    )
+    .bind(user)
+    .bind(routine)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut bumped = Vec::new();
+
+    for chat in chats {
+        bumped.extend(log_chat(&mut *tx, chat, UpdateOp::Chat, Readers::Members).await?);
+    }
+
+    Ok(bumped)
 }
 
 #[cfg(test)]

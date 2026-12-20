@@ -1,7 +1,7 @@
 //! The `crons` table as flashmind cron jobs; `user: None` sees all scheduled jobs except place-started routines.
 //! Reminders left from group chats (`group_id` set) are never read.
 
-use super::Store;
+use super::{Store, sessions::follow_routine_label};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::cron::{CronJob, JobSchedule};
@@ -54,6 +54,28 @@ fn meta<'a>(job: &'a CronJob, key: &str) -> Option<&'a str> {
     job.metadata.get(key).and_then(|v| v.as_str())
 }
 
+/// How long a name taken from a routine's task is.
+const TASK_LABEL_CHARS: usize = 40;
+
+/// The job's label, else the start of its task's first line, as the apps name a routine made without one.
+fn label(job: &CronJob) -> String {
+    match meta(job, "label")
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        Some(label) => label.to_owned(),
+        None => {
+            let line = job
+                .task
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
+            let start: String = line.unwrap_or("").chars().take(TASK_LABEL_CHARS).collect();
+            start.trim_end().to_owned()
+        }
+    }
+}
+
 /// A chat id kept in a job's metadata.
 fn meta_chat(job: &CronJob, key: &str) -> Option<Uuid> {
     meta(job, key).and_then(|id| Uuid::parse_str(id).ok())
@@ -84,8 +106,12 @@ impl Store {
         row.as_ref().map(job_from).transpose()
     }
 
+    /// Saves `job`; chats named after it follow a new label.
     pub(crate) async fn upsert_cron_job(&self, job: &CronJob) -> Result<()> {
         let schedule = encode_schedule(&job.schedule);
+        let user = meta(job, "user_id").unwrap_or("unknown");
+        let id = job.id.to_string();
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once,
                  created_at, last_run_at, chat_id, kind)
@@ -94,9 +120,9 @@ impl Store {
                  enabled=$6, run_once=$7, last_run_at=$9,
                  chat_id=COALESCE($10, crons.chat_id)",
         )
-        .bind(meta(job, "user_id").unwrap_or("unknown"))
-        .bind(job.id.to_string())
-        .bind(meta(job, "label").unwrap_or(""))
+        .bind(user)
+        .bind(&id)
+        .bind(label(job))
         .bind(&job.task)
         .bind(schedule)
         .bind(job.enabled)
@@ -105,8 +131,12 @@ impl Store {
         .bind(job.last_run)
         .bind(meta_chat(job, "session_id"))
         .bind(meta(job, "kind").unwrap_or(PROMPT_KIND))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+
+        let bumped = follow_routine_label(&mut tx, user, &id).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 //! The user's routines as the phone lists and edits them.
 
-use super::{Store, format_time};
+use super::{Store, format_time, sessions::follow_routine_label};
 use crate::{
     account::user::UserKey,
     protocol::Cron,
@@ -123,6 +123,7 @@ impl Store {
             self.check_place_schedule(user, schedule).await?;
         }
 
+        let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE crons SET enabled=COALESCE($1, enabled), label=COALESCE($2, label),
                  schedule=COALESCE($3, schedule),
@@ -137,9 +138,17 @@ impl Store {
         .bind(user.as_ref())
         .bind(id)
         .bind(schedule.and_then(place_once))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        // Chats named after the routine follow a new label.
+        let bumped = if changed > 0 && label.is_some() {
+            follow_routine_label(&mut tx, user.as_ref(), id).await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        self.announce(&bumped);
         self.notify_crons_changed();
         Ok(changed > 0)
     }

@@ -10,8 +10,8 @@ use anyhow::{Result, bail};
 use flashmind::types::{AgentLlmConfig, LlmProvider};
 use std::{sync::Arc, time::Duration};
 
-/// A session is retitled once nobody has used it for this long.
-pub const IDLE_BEFORE_RETITLE: Duration = Duration::from_secs(2 * 60);
+/// A session is retitled once nobody has used it for this long, and no run is going in it.
+pub const IDLE_BEFORE_RETITLE: Duration = Duration::from_secs(10 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 const MAX_TITLE_CHARS: usize = 60;
 /// How much of a chat the retitle reads, and of each message in it.

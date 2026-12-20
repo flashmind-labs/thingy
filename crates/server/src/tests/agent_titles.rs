@@ -2,6 +2,7 @@ use super::*;
 use crate::account::user::{User, UserKey};
 use crate::store::{TestDb, test_chat, test_turn};
 use flashmind::types::ReasoningLevel;
+use serde_json::json;
 use uuid::Uuid;
 
 async fn chat(store: &Store, name: &str) -> SessionRef {
@@ -32,8 +33,11 @@ async fn picks_quiet_changed_sessions_and_keeps_manual_titles() {
     let busy = chat(&store, "busy").await;
     let renamed = chat(&store, "renamed").await;
     let old = chat(&store, "old").await;
-    set_updated(&store, quiet.id, "5 minutes").await;
-    set_updated(&store, renamed.id, "5 minutes").await;
+    let recent = chat(&store, "recent").await;
+    set_updated(&store, quiet.id, "15 minutes").await;
+    // Changed 5 minutes ago: not quiet for long enough yet.
+    set_updated(&store, recent.id, "5 minutes").await;
+    set_updated(&store, renamed.id, "15 minutes").await;
     set_updated(&store, old.id, "2 days").await;
     assert!(
         User::for_test(store.clone(), "alice")
@@ -159,4 +163,184 @@ async fn a_greeting_keeps_the_users_words_as_its_title() {
         .map(|s| (s.id, s.title))
         .collect();
     assert_eq!(titles, vec![(greeted.id.to_string(), "hi".into())]);
+}
+
+/// The title `session` is listed with.
+async fn title(store: &Store, session: &SessionRef) -> String {
+    User::for_test(store.clone(), "alice")
+        .sessions()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == session.id.to_string())
+        .map(|s| s.title)
+        .unwrap()
+}
+
+/// Saves a routine of alice's named `label`, as the Routines list does.
+async fn routine(store: &Store, label: &str) -> Uuid {
+    let id = store
+        .create_cron(
+            &UserKey::for_test("alice"),
+            label,
+            "0 9 * * *",
+            "Water the plants",
+        )
+        .await
+        .unwrap();
+    id.parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_routines_chat_is_named_after_it_and_not_retitled() {
+    use crate::store::RoutineTitle;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let own = chat(&store, "own").await;
+    let plants = routine(&store, "Plants").await;
+    let digest = routine(&store, "Morning digest").await;
+
+    assert!(
+        store
+            .title_from_routine(&own, plants, RoutineTitle::IfUnnamed)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &own).await, "Plants");
+
+    // Another routine replying in it leaves the name it has.
+    assert!(
+        !store
+            .title_from_routine(&own, digest, RoutineTitle::IfUnnamed)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &own).await, "Plants");
+
+    // Neither the idle retitle nor a first title replaces it.
+    set_updated(&store, own.id, "15 minutes").await;
+    assert!(
+        !store
+            .sessions_to_title(IDLE_BEFORE_RETITLE)
+            .await
+            .unwrap()
+            .contains(&own)
+    );
+    assert!(!store.set_generated_title(&own, "Watering").await.unwrap());
+    assert_eq!(title(&store, &own).await, "Plants");
+}
+
+#[tokio::test]
+async fn a_chat_that_sets_up_routines_takes_the_last_ones_name_and_follows_renames() {
+    use crate::routines::cron::ThingyCronStore;
+    use flashmind::cron::{CronRegistry, JobSchedule};
+    use std::sync::Arc;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let talk = chat(&store, "talk").await;
+    let registry = CronRegistry::new(Arc::new(ThingyCronStore::in_chat(
+        store.clone(),
+        talk.clone(),
+    )));
+    let metadata = json!({"user_id": "alice", "session_id": talk.id.to_string()});
+
+    // The assistant names no routine: it is named from its task.
+    let first = registry
+        .create_with_metadata(
+            JobSchedule::Cron("0 9 * * *".to_owned()),
+            "Water the plants on the balcony and the kitchen window sill\nThen tell me".to_owned(),
+            false,
+            metadata.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        title(&store, &talk).await,
+        "Water the plants on the balcony and the"
+    );
+
+    let second = registry
+        .create_with_metadata(
+            JobSchedule::Cron("0 18 * * 5".to_owned()),
+            "Remind me to call mum".to_owned(),
+            false,
+            metadata,
+        )
+        .await
+        .unwrap();
+    assert_eq!(title(&store, &talk).await, "Remind me to call mum");
+
+    // Editing the first one names the chat after it again.
+    let mut edited = registry.get(first.id).await.unwrap().unwrap();
+    edited.enabled = false;
+    registry.update(&edited).await.unwrap();
+    let first_label = "Water the plants on the balcony and the";
+    assert_eq!(title(&store, &talk).await, first_label);
+
+    // Renamed in the Routines list, the chat follows; a rename of the other one changes nothing.
+    assert!(
+        store
+            .update_cron(&alice, &first.id.to_string(), None, Some("Plants"), None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &talk).await, "Plants");
+    assert!(
+        store
+            .update_cron(&alice, &second.id.to_string(), None, Some("Mum"), None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &talk).await, "Plants");
+
+    // Its chat stays named after it from the idle retitle.
+    set_updated(&store, talk.id, "15 minutes").await;
+    assert!(
+        !store
+            .sessions_to_title(IDLE_BEFORE_RETITLE)
+            .await
+            .unwrap()
+            .contains(&talk)
+    );
+}
+
+#[tokio::test]
+async fn a_typed_title_wins_over_a_routine() {
+    use crate::store::RoutineTitle;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let named = chat(&store, "named").await;
+    let plants = routine(&store, "Plants").await;
+    assert!(
+        store
+            .title_from_routine(&named, plants, RoutineTitle::Always)
+            .await
+            .unwrap()
+    );
+
+    assert!(
+        User::for_test(store.clone(), "alice")
+            .rename_session(named.id, "Garden")
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .update_cron(&alice, &plants.to_string(), None, Some("Balcony"), None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &named).await, "Garden");
+    assert!(
+        !store
+            .title_from_routine(&named, plants, RoutineTitle::Always)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &named).await, "Garden");
 }

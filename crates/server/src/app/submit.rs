@@ -98,9 +98,10 @@ impl App {
                 user: user.id().to_owned(),
                 id: message.session_id,
             };
-            // A woken chat is named after its event, and only if it is kept.
+            // A woken chat is named after its event, and only if it is kept; a routine's
+            // chat after the routine.
             match self.store.needs_first_title(&session).await {
-                Ok(true) if message.woken.is_none() => {
+                Ok(true) if message.woken.is_none() && message.cron_id.is_none() => {
                     let (app, text) = (self.clone(), message.message.clone());
                     tokio::spawn(async move {
                         let llm = app.llm_for(TurnKind::Helpers);

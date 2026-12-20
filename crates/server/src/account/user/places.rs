@@ -3,7 +3,10 @@
 use super::User;
 use crate::{
     routines::places::PlaceEvent,
-    store::{Crossed, Location, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace},
+    store::{
+        Crossed, Location, NewPlace, NewPlaceRoutine, PlaceRoutine, RoutineTitle, SavedPlace,
+        SessionRef,
+    },
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -67,6 +70,22 @@ impl User {
     pub async fn create_place_routine(&self, routine: &NewPlaceRoutine<'_>) -> Result<Uuid> {
         let id = self.store.create_place_routine(&self.key, routine).await?;
         self.changed("");
+
+        // The chat it was set up from is named after it.
+        if let Some(chat) = routine.chat {
+            let session = SessionRef {
+                user: self.key.as_ref().to_owned(),
+                id: chat,
+            };
+            if let Err(error) = self
+                .store
+                .title_from_routine(&session, id, RoutineTitle::Always)
+                .await
+            {
+                log::warn!("unable to name the chat after its routine: {error}; routine={id}");
+            }
+        }
+
         Ok(id)
     }
 
