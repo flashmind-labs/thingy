@@ -239,6 +239,21 @@ ffi_structs! {
         pub calls: u32,
     }
 
+    /// A secret the user saved for commands, as the apps see it: never its
+    /// value, which is write-only.
+    pub struct Secret {
+        /// Also its environment variable, such as `GITHUB_TOKEN`.
+        pub name: String,
+        /// Where it may go, such as `api.github.com` or `*.github.com`.
+        pub hosts: Vec<String>,
+        pub created_at: SystemTime,
+        /// When its value or hosts last changed.
+        pub updated_at: SystemTime,
+        /// The server can no longer open it; the user has to enter it again.
+        #[serde(default)]
+        pub unreadable: bool,
+    }
+
     /// Every model the server calls for the caller, by use case, and who
     /// served each over the last 24 hours.
     pub struct RoutedModels {

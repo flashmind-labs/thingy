@@ -1536,6 +1536,21 @@ requests! {
     /// has, `NotFound` for a server the caller did not add. Servers from
     /// before it do not answer it, and the app offers no rename.
     473 RenameMcpServer { id: String, name: String } => Call<McpServer>
+    /// The caller's secrets for commands, by name, without their values.
+    /// Servers from before it do not answer it, and the app shows no
+    /// Secrets settings.
+    474 ListSecrets {} => Call<Vec<Secret>>
+    /// Saves a secret the assistant's commands may use on `hosts`. Its value
+    /// never comes back to an app or the assistant. `BadRequest` for a name
+    /// that is not an environment variable or one Thingy sets, a host that is
+    /// not a name such as `api.github.com` or `*.github.com`, no hosts, or a
+    /// name the caller already has.
+    475 AddSecret { name: String, value: SecretText, hosts: Vec<String> } => Call<Secret>
+    /// Changes a secret's hosts, replaces its value, or both; `None` keeps
+    /// either. `NotFound` for a name the caller has no secret by.
+    476 UpdateSecret { name: String, #[serde(default)] hosts: Option<Vec<String>>, #[serde(default)] value: Option<SecretText> } => Call<Secret>
+    /// Deletes a secret. `NotFound` for a name the caller has no secret by.
+    477 DeleteSecret { name: String } => Call<()>
 }
 
 #[cfg(test)]
