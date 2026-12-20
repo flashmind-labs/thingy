@@ -199,6 +199,7 @@ async fn site(page: &'static str) -> String {
 
 #[tokio::test]
 async fn a_linked_icon_wins_over_a_favicon_that_needs_a_login() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let origin = site(r#"<link rel="icon" type="image/svg+xml" href="/app.svg">"#).await;
     assert_eq!(
         icon::find(&format!("{origin}/mcp")).await,
@@ -273,4 +274,22 @@ fn a_changed_tool_list_is_told_with_the_tools_on_from_now() {
     .unwrap();
     assert!(kept.starts_with("The tool list of Notes changed"), "{kept}");
     assert!(kept.ends_with("MCP_NOTES_SEARCH."), "{kept}");
+}
+
+#[tokio::test]
+async fn requirement_recovers_when_the_service_starts_listening() -> Result<()> {
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
+    let rule = Requirement {
+        service: "Local proxy".into(),
+        address: socket.local_addr()?,
+    };
+
+    let reason = rule.check().await.unwrap_err();
+    assert!(reason.contains("Local proxy"));
+    assert!(!reason.contains(&rule.address.to_string()));
+
+    let _listener = socket.listen(1)?;
+    assert_eq!(rule.check().await, Ok(()));
+    Ok(())
 }

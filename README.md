@@ -198,3 +198,29 @@ pushes. See `crates/proto/src/transport/http.rs`.
 Parts of the privacy shield and live mode follow
 [Benson](https://github.com/kenveroworks/benson) (MIT). See
 `THIRD_PARTY_NOTICES.md`.
+
+## Require a service for a custom MCP server
+
+For a server with ID `mcp_file-store`, set this environment variable on
+thingy-server. Replace the placeholders with a numeric address and port.
+
+```sh
+export THINGY_REQUIRES_MCP_FILE_STORE='{"service":"Local proxy","address":"<IP>:<port>"}'
+```
+
+Use the uppercase server ID with hyphens replaced by underscores. Restart
+thingy-server to apply the setting. The rule applies to every account using
+that ID. Before connecting or calling a tool, Thingy waits up to two seconds
+for a TCP connection from the server, even for Mac tools. It checks again
+on each attempt. Configure proxy routing and service startup separately.
+
+To route a custom HTTP MCP server through a proxy, set this separately
+or alongside the service check, then restart thingy-server.
+
+```sh
+export THINGY_PROXY_MCP_FILE_STORE='socks5h://<proxy-host>:<port>'
+```
+
+Use `socks5h` for names only the proxy can resolve. HTTP and HTTPS proxies
+also work. A failed proxy blocks the connection. OAuth sign-in is unavailable
+through a proxy. Stdio commands manage their own network connections.

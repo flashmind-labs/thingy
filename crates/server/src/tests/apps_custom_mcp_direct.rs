@@ -13,6 +13,7 @@ while IFS= read -r line; do
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"crash","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
     *'"name":"crash"'*)
+      if [ -n "$MARKER" ]; then echo called >> "$MARKER"; fi
       echo "boom" >&2
       exit 1 ;;
     *'"method":"tools/call"'*)
@@ -75,18 +76,25 @@ async fn a_server_run_process_starts_lists_calls_and_stops_when_idle() {
 }
 
 #[tokio::test]
-async fn a_process_that_crashes_starts_again_then_backs_off() {
+async fn a_crashed_process_starts_again_on_the_next_request() {
     let direct = Direct::default();
-    let target = Target::Stdio(fake(McpPlace::Server));
+    let marker = tempfile::NamedTempFile::new().unwrap();
+    let mut stdio = fake(McpPlace::Server);
+    stdio.env.push(super::super::transport::EnvVar {
+        name: "MARKER".into(),
+        value: marker.path().to_string_lossy().into_owned().into(),
+    });
+    let target = Target::Stdio(stdio);
     direct.connect("mcp_fake", &target, None).await.unwrap();
 
-    // The crash ends the call; the process starts again for the retry, which crashes too.
+    // A failed call is not replayed.
     let error = direct
         .call("mcp_fake", &target, || None, "crash", serde_json::json!({}))
         .await
         .err()
         .unwrap();
     assert!(format!("{error:#}").contains("crash"), "{error:#}");
+    assert_eq!(std::fs::read_to_string(marker.path()).unwrap(), "called\n");
     assert!(matches!(
         direct.process("mcp_fake"),
         McpProcess::Failed { .. } | McpProcess::Running
@@ -191,19 +199,18 @@ async fn a_mac_run_server_speaks_over_the_bridge() {
     let (mac_read, mac_write) = tokio::io::split(mac_side);
     tokio::spawn(fake_mac(mac_read, mac_write));
 
-    let live = start_bridged(server_write, server_read, &fake(McpPlace::Mac))
+    let transport = start_bridged(server_write, server_read, &fake(McpPlace::Mac))
         .await
         .unwrap();
-    let tools = list_live(&live).await.unwrap();
-    assert_eq!(tools.len(), 2);
+    let live = Live::new("bridge", transport).await.unwrap();
+    assert_eq!(live.offered.tools.len(), 2);
 
     let result = live
-        .service
-        .peer()
-        .call_tool(CallToolRequestParams::new("echo"))
+        .registry
+        .call_tool("bridge", "echo", serde_json::json!({}))
         .await
         .unwrap();
-    assert_eq!(text(&call_result(result)), "hello from the env");
+    assert_eq!(text(&result), "hello from the env");
 }
 
 #[tokio::test]
@@ -225,4 +232,50 @@ async fn a_mac_that_cannot_start_it_says_why() {
         .err()
         .unwrap();
     assert_eq!(error.to_string(), "npx is not installed on the Mac.");
+}
+
+#[tokio::test]
+async fn proxy_receives_unresolved_host_and_never_falls_back() -> Result<()> {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let local = (std::net::Ipv4Addr::LOCALHOST, 0);
+    let listener = TcpListener::bind(local).await?;
+    let proxy = parse_proxy(&format!("http://{}", listener.local_addr()?))?;
+    let client = reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_secs(3))
+        .build()?;
+    let request = client.get("http://example.invalid/mcp").send();
+    let serve = async {
+        let (mut socket, _) = listener.accept().await?;
+        let mut line = String::new();
+        BufReader::new(&mut socket).read_line(&mut line).await?;
+        assert!(line.starts_with("GET http://example.invalid/mcp "));
+        socket
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+
+    let (response, ()) = tokio::try_join!(async { Ok::<_, anyhow::Error>(request.await?) }, serve)?;
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+
+    let origin = TcpListener::bind(local).await?;
+    drop(listener);
+
+    let request = client.get(format!("http://{}/mcp", origin.local_addr()?));
+
+    tokio::select! {
+        biased;
+        _ = origin.accept() => panic!("client bypassed the proxy"),
+        result = request.send() => assert!(result.is_err()),
+    }
+
+    assert!(parse_proxy("socks5h://example.invalid").is_ok());
+    assert!(parse_proxy("invalid").is_err());
+    Ok(())
 }

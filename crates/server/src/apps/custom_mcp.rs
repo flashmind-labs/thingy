@@ -37,6 +37,56 @@ use std::{
 };
 use tokio::time::{Instant as TokioInstant, sleep_until};
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Requirement {
+    service: String,
+    address: std::net::SocketAddr,
+}
+
+fn setting(kind: &str, server: &str) -> String {
+    format!(
+        "THINGY_{kind}_{}",
+        server.replace('-', "_").to_ascii_uppercase()
+    )
+}
+
+pub(crate) fn proxy_key(server: &str) -> Option<String> {
+    let key = setting("PROXY", server);
+    std::env::var_os(&key).map(|_| key)
+}
+
+pub(crate) async fn check_requirement(server: &str) -> Result<(), String> {
+    let key = setting("REQUIRES", server);
+    let Some(value) = std::env::var_os(&key) else {
+        return Ok(());
+    };
+
+    let requirement = value
+        .to_str()
+        .and_then(|raw| serde_json::from_str::<Requirement>(raw).ok())
+        .filter(|rule| !rule.service.trim().is_empty() && rule.address.port() != 0)
+        .ok_or_else(|| {
+            format!("Check {key} on the server. Give a service name and TCP address.")
+        })?;
+
+    requirement.check().await
+}
+
+impl Requirement {
+    async fn check(&self) -> Result<(), String> {
+        let probe = tokio::net::TcpStream::connect(self.address);
+
+        match tokio::time::timeout(Duration::from_secs(2), probe).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(format!(
+                "This MCP server requires {}. Check that it is running and reachable from the Thingy server before retrying.",
+                self.service
+            )),
+        }
+    }
+}
+
 /// Prefix of every added server's row name and tool name, so "gmail" cannot pose as Gmail.
 pub(crate) const PREFIX: &str = "mcp_";
 /// Longest part of a row name after `PREFIX`.
@@ -710,7 +760,11 @@ pub(crate) fn custom_tools(
             continue;
         };
         let config = config_of(row, custom);
-        let target = Target::of(&custom.transport, &custom.url);
+        if custom.sign_in && proxy_key(&row.name).is_some() {
+            continue;
+        }
+
+        let target = Target::of(&row.name, &custom.transport, &custom.url);
         let host = host_of(&custom.url);
         let defs = &config.cached_tools;
         let on = enabled(&row.name, defs, &custom.tools_off);
@@ -773,6 +827,7 @@ impl CustomTool {
     /// tell the model when the list changed.
     async fn reread_tools(&self) -> Option<String> {
         let server = self.config.name.as_str();
+
         let reread = match &self.target {
             Some(target) => {
                 let mac = self
@@ -826,6 +881,7 @@ impl CustomTool {
         args: Value,
     ) -> anyhow::Result<ToolResult> {
         let server = self.config.name.as_str();
+
         let desktops = &self.reach.desktops;
         let user = self.user.as_str();
         let result = self
@@ -909,6 +965,11 @@ impl Tool for CustomTool {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
         let server = self.config.name.as_str();
+
+        if let Err(reason) = check_requirement(server).await {
+            return Ok(ToolResult::failure(ctx.tool_call_id, reason));
+        }
+
         let args = match ctx.args {
             Value::Object(_) => ctx.args.clone(),
             _ => json!({}),
@@ -1000,6 +1061,7 @@ impl Tool for CustomTool {
                 }
 
                 let auth = match &self.target {
+                    Some(Target::Http { proxy: Some(_), .. }) => None,
                     Some(Target::Http { auth, .. }) => Some(auth.clone()),
                     _ => self
                         .config

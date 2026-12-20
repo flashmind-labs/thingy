@@ -1,7 +1,5 @@
-//! Added servers the flashmind registry cannot reach: HTTP with custom
-//! headers or basic auth, and stdio processes on the server or on the user's
-//! Mac. Each connects with rmcp on first use, starts again once when it stops
-//! mid-call, waits out a backoff after failing, and closes when idle.
+//! Supervise custom HTTP and stdio connections while Flashmind handles MCP.
+//! Each slot owns one connection and any local child behind it.
 
 use super::transport::{Auth, Stdio, Transport};
 use crate::{
@@ -14,21 +12,9 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use flashmind::tools::mcp::{
-    McpBlob, McpContent, McpToolAnnotations, McpToolCallResult, McpToolDef,
+    McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef, McpTransport,
 };
 use iroh::endpoint::Connection;
-use rmcp::{
-    ServiceExt,
-    model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
-        Implementation, ResourceContents,
-    },
-    service::{Peer, RoleClient, RunningService},
-    transport::{
-        StreamableHttpClientTransport, TokioChildProcess,
-        streamable_http_client::StreamableHttpClientTransportConfig,
-    },
-};
 use secrecy::ExposeSecret;
 use serde_json::Value;
 use std::{
@@ -56,15 +42,21 @@ const STDERR_TAIL: usize = 2000;
 /// Where to reach an added server directly.
 #[derive(Clone, Debug)]
 pub(crate) enum Target {
-    Http { url: String, auth: Auth },
+    Http {
+        url: String,
+        auth: Auth,
+        proxy: Option<String>,
+    },
     Stdio(Stdio),
 }
 
 impl Target {
     /// The direct target of `transport` at `url`, `None` when the registry
     /// reaches it.
-    pub(crate) fn of(transport: &Transport, url: &str) -> Option<Self> {
-        if transport.via_registry() {
+    pub(crate) fn of(server: &str, transport: &Transport, url: &str) -> Option<Self> {
+        let proxy = super::proxy_key(server);
+
+        if proxy.is_none() && transport.via_registry() {
             return None;
         }
 
@@ -72,6 +64,7 @@ impl Target {
             Transport::Http { auth } => Target::Http {
                 url: url.to_owned(),
                 auth: auth.clone(),
+                proxy,
             },
             Transport::Stdio(stdio) => Target::Stdio(stdio.clone()),
         })
@@ -86,13 +79,79 @@ impl Target {
 /// linked now.
 pub(crate) type MacLink = Option<Connection>;
 
-type Service = RunningService<RoleClient, ClientConfig>;
+/// Flashmind normally retries failed calls by opening another connection.
+/// A tool may already have acted, so only a new request can start a new session.
+struct SingleConnection(Mutex<Option<McpTransport>>);
 
-pub(crate) struct Live {
-    service: Service,
+#[async_trait::async_trait]
+impl McpConfigProvider for SingleConnection {
+    async fn connect_transport(&self, _: &McpServerConfig) -> Result<Option<McpTransport>> {
+        let transport = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .context("The connection failed. Check whether the tool ran before retrying.")?;
+        Ok(Some(transport))
+    }
+
+    async fn list_configs(&self) -> Result<Vec<McpServerConfig>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_config(&self, _: &McpServerConfig) -> Result<()> {
+        Ok(())
+    }
+
+    async fn delete_config(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn load_credentials(&self, _: &str) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
+    async fn save_credentials(&self, _: &str, _: &Value) -> Result<()> {
+        bail!("Custom connections manage their own credentials")
+    }
+}
+
+struct Live {
+    registry: McpRegistry,
+    offered: Offered,
     last_used: Instant,
-    /// The end of the process's standard error, for a server-run process.
+    child: Option<tokio::process::Child>,
     stderr: Option<Arc<Mutex<String>>>,
+}
+
+impl Live {
+    async fn new(name: &str, transport: McpTransport) -> Result<Self> {
+        let provider = Arc::new(SingleConnection(Mutex::new(Some(transport))));
+        let registry = McpRegistry::new(provider, None);
+        registry
+            .add(McpServerConfig {
+                name: name.to_owned(),
+                ..Default::default()
+            })
+            .await?;
+        let tools = registry.reconnect(name).await?;
+        registry.drain_pending_ops();
+        let instructions = registry
+            .get_config(name)
+            .await
+            .and_then(|config| config.instructions);
+
+        Ok(Self {
+            registry,
+            offered: Offered {
+                tools,
+                instructions,
+            },
+            last_used: Instant::now(),
+            child: None,
+            stderr: None,
+        })
+    }
 }
 
 /// A server's connection, and how its last tries went.
@@ -134,52 +193,50 @@ impl Direct {
         drop_live(&mut slot).await;
         slot.failures = 0;
         slot.failed_at = None;
-        let peer = self.start(name, &mut slot, target, mac).await?;
-        let instructions = peer
-            .peer_info()
-            .and_then(|info| info.instructions.clone())
-            .filter(|text| !text.trim().is_empty());
-
-        Ok(Offered {
-            tools: list(&peer).await?,
-            instructions,
-        })
+        self.start(name, &mut slot, target, mac).await
     }
 
-    /// Calls `tool` on `name`, starting it when it is not running, and once
-    /// more when it stopped during the call.
     pub(crate) async fn call(
         &self,
         name: &str,
         target: &Target,
-        mac: impl Fn() -> MacLink,
+        mac: impl FnOnce() -> MacLink,
         tool: &str,
         args: Value,
     ) -> Result<McpToolCallResult> {
-        let args = match args {
-            Value::Object(map) => map,
-            _ => serde_json::Map::new(),
-        };
-        let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(args);
-        let peer = self.peer(name, target, mac()).await?;
+        let slot = self.slot(name);
+        let mut slot = slot.lock().await;
 
-        match peer.call_tool(params.clone()).await {
-            Ok(result) => {
-                self.touch(name).await;
-                Ok(call_result(result))
+        if let Some(child) = slot.live.as_mut().and_then(|live| live.child.as_mut())
+            && child.try_wait()?.is_some()
+        {
+            drop_live(&mut slot).await;
+        }
+
+        if slot.live.is_none() {
+            if let Some(wait) = backoff_left(&slot) {
+                let reason = slot.reason.clone().unwrap_or_default();
+                bail!(
+                    "{reason} Thingy tries it again in {} seconds.",
+                    wait.as_secs().max(1)
+                );
             }
-            Err(error) if peer.is_transport_closed() => {
-                let reason = self.stopped(name).await;
-                log::warn!("mcp: {name} stopped during a call, starting it again: {reason}");
-                let peer = self.peer(name, target, mac()).await?;
-                let result = peer
-                    .call_tool(params)
-                    .await
-                    .with_context(|| format!("tools/call failed for '{tool}' ({error})"))?;
-                self.touch(name).await;
-                Ok(call_result(result))
+
+            self.start(name, &mut slot, target, mac()).await?;
+        }
+
+        let live = slot.live.as_mut().context("MCP connection missing")?;
+        let result = live.registry.call_tool(name, tool, args).await;
+        live.last_used = Instant::now();
+
+        match result {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let reason = stopped_reason(live);
+                drop_live(&mut slot).await;
+                self.failed(name, target, reason.clone());
+                Err(error.context(format!("tools/call failed for '{tool}'. {reason}")))
             }
-            Err(error) => Err(anyhow!(error).context(format!("tools/call failed for '{tool}'"))),
         }
     }
 
@@ -227,35 +284,6 @@ impl Direct {
         }
     }
 
-    /// A running peer of `name`, starting it when it is not running.
-    async fn peer(&self, name: &str, target: &Target, mac: MacLink) -> Result<Peer<RoleClient>> {
-        let slot = self.slot(name);
-        let mut slot = slot.lock().await;
-
-        if let Some(live) = &mut slot.live {
-            if !live.service.is_closed() {
-                live.last_used = Instant::now();
-                return Ok(live.service.peer().clone());
-            }
-
-            // It stopped while idle: it starts again at once, as after a crash mid-call.
-            let reason = stopped_reason(live);
-            log::info!("mcp: {name} stopped while idle, starting it again: {reason}");
-            drop_live(&mut slot).await;
-            self.set_state(name, McpProcess::Failed { reason });
-        }
-
-        if let Some(wait) = backoff_left(&slot) {
-            let reason = slot.reason.clone().unwrap_or_default();
-            bail!(
-                "{reason} Thingy tries it again in {} seconds.",
-                wait.as_secs().max(1)
-            );
-        }
-
-        self.start(name, &mut slot, target, mac).await
-    }
-
     /// Starts `target` into `slot`, keeping how it failed.
     async fn start(
         &self,
@@ -263,10 +291,10 @@ impl Direct {
         slot: &mut Slot,
         target: &Target,
         mac: MacLink,
-    ) -> Result<Peer<RoleClient>> {
-        match timeout(CONNECT_WAIT, open(target, mac)).await {
-            Ok(Ok(live)) => {
-                let peer = live.service.peer().clone();
+    ) -> Result<Offered> {
+        match timeout(CONNECT_WAIT, open(name, target, mac)).await {
+            Ok(Ok(mut live)) => {
+                let offered = std::mem::take(&mut live.offered);
                 slot.live = Some(live);
                 slot.failures = 0;
                 slot.failed_at = None;
@@ -276,7 +304,7 @@ impl Direct {
                     self.set_state(name, McpProcess::Running);
                 }
 
-                Ok(peer)
+                Ok(offered)
             }
             Ok(Err(error)) => {
                 let reason = format!("{error:#}");
@@ -290,33 +318,6 @@ impl Direct {
                 self.failed(name, target, reason.clone());
                 Err(anyhow!(reason))
             }
-        }
-    }
-
-    /// Notes that `name` stopped by itself, and why.
-    async fn stopped(&self, name: &str) -> String {
-        let slot = self.slot(name);
-        let mut slot = slot.lock().await;
-        let reason = slot
-            .live
-            .as_ref()
-            .map(stopped_reason)
-            .unwrap_or_else(|| "It stopped.".to_owned());
-        drop_live(&mut slot).await;
-        // A first stop starts again at once; the backoff counts from the next.
-        slot.reason = Some(reason.clone());
-        self.set_state(
-            name,
-            McpProcess::Failed {
-                reason: reason.clone(),
-            },
-        );
-        reason
-    }
-
-    async fn touch(&self, name: &str) {
-        if let Some(live) = &mut self.slot(name).lock().await.live {
-            live.last_used = Instant::now();
         }
     }
 
@@ -385,42 +386,42 @@ fn stopped_reason(live: &Live) -> String {
 
 async fn drop_live(slot: &mut Slot) {
     if let Some(live) = slot.live.take() {
-        let _ = live.service.cancel().await;
+        live.registry.shutdown_all().await;
     }
 }
 
-fn client() -> ClientConfig {
-    ClientConfig::new(
-        ClientCapabilities::default(),
-        Implementation::new("thingy", env!("CARGO_PKG_VERSION")),
-    )
+fn parse_proxy(value: &str) -> Result<reqwest::Proxy> {
+    let invalid = || anyhow!("Expected an HTTP, HTTPS or SOCKS5h proxy URL");
+    let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
+
+    if !matches!(url.scheme(), "http" | "https" | "socks5h") || url.host().is_none() {
+        return Err(invalid());
+    }
+
+    reqwest::Proxy::all(url).map_err(|_| invalid())
 }
 
-/// Connects to `target`.
-async fn open(target: &Target, mac: MacLink) -> Result<Live> {
+async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
     match target {
-        Target::Http { url, auth } => {
+        Target::Http { url, auth, proxy } => {
             let headers = auth.headers().map_err(|error| anyhow!("{error}"))?;
-            let http = reqwest::Client::builder()
-                .default_headers(headers)
-                .build()
-                .context("could not build the HTTP client")?;
-            let config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
-            let transport = StreamableHttpClientTransport::with_client(http, config);
-            let service = client()
-                .serve(transport)
+            let mut builder = reqwest::Client::builder().default_headers(headers);
+
+            if let Some(key) = proxy {
+                let value = std::env::var(key).map_err(|_| anyhow!("Check {key}"))?;
+                builder = builder.proxy(parse_proxy(&value)?);
+            }
+
+            let http = builder.build().context("could not build the HTTP client")?;
+            let transport = McpTransport::http(url, http)
                 .await
                 .context("MCP connect failed")?;
-            Ok(Live {
-                service,
-                last_used: Instant::now(),
-                stderr: None,
-            })
+            Live::new(name, transport).await
         }
         Target::Stdio(stdio) => match stdio.place {
-            McpPlace::Mac => open_on_mac(stdio, mac).await,
+            McpPlace::Mac => open_on_mac(name, stdio, mac).await,
             McpPlace::Server => match server_dir() {
-                Some(dir) => open_here(stdio, &dir).await,
+                Some(dir) => open_here(name, stdio, &dir).await,
                 None => bail!(
                     "This Thingy server cannot run commands, so it cannot start this server. \
                      Run it on the Mac instead."
@@ -448,7 +449,7 @@ fn server_dir() -> Option<PathBuf> {
 
 /// Starts `stdio` on this machine in `cwd`, with only the environment a
 /// server command gets and the server's own variables.
-async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
+async fn open_here(name: &str, stdio: &Stdio, cwd: &Path) -> Result<Live> {
     let home = server_shell::command_env()
         .into_iter()
         .find_map(|(name, value)| (name == "HOME").then_some(value));
@@ -470,17 +471,21 @@ async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
                 .map(|var| (var.name.as_str(), var.value.expose_secret())),
         )
         .kill_on_drop(true);
-    let (process, stderr) = TokioChildProcess::builder(command)
+    let mut child = command
+        .stdin(ProcessStdio::piped())
+        .stdout(ProcessStdio::piped())
         .stderr(ProcessStdio::piped())
         .spawn()
         .map_err(|error| anyhow!("{} could not start: {error}", stdio.command))?;
     let tail = Arc::new(Mutex::new(String::new()));
 
-    if let Some(stderr) = stderr {
+    if let Some(stderr) = child.stderr.take() {
         tokio::spawn(keep_tail(stderr, tail.clone()));
     }
 
-    let service = match client().serve(process).await {
+    let reader = child.stdout.take().context("Missing MCP stdout")?;
+    let writer = child.stdin.take().context("Missing MCP stdin")?;
+    let service = match McpTransport::serve((reader, writer)).await {
         Ok(service) => service,
         Err(error) => {
             // The process is gone by now, or going: give its output a moment.
@@ -496,11 +501,10 @@ async fn open_here(stdio: &Stdio, cwd: &Path) -> Result<Live> {
         }
     };
 
-    Ok(Live {
-        service,
-        last_used: Instant::now(),
-        stderr: Some(tail),
-    })
+    let mut live = Live::new(name, service).await?;
+    live.child = Some(child);
+    live.stderr = Some(tail);
+    Ok(live)
 }
 
 /// `word` with a leading `~` read as `home`, as a shell would.
@@ -540,7 +544,7 @@ pub(crate) const MAC_NOT_LINKED: &str = "This server runs on the user's Mac, and
 
 /// Starts `stdio` on the user's Mac over a stream of its own, which then
 /// carries the server's JSON-RPC as it is.
-async fn open_on_mac(stdio: &Stdio, mac: MacLink) -> Result<Live> {
+async fn open_on_mac(name: &str, stdio: &Stdio, mac: MacLink) -> Result<Live> {
     let Some(connection) = mac else {
         bail!(MAC_NOT_LINKED);
     };
@@ -548,15 +552,15 @@ async fn open_on_mac(stdio: &Stdio, mac: MacLink) -> Result<Live> {
         .open_bi()
         .await
         .map_err(|error| anyhow!("Thingy could not reach the Mac: {error}"))?;
-    start_bridged(send, recv, stdio).await
+    Live::new(name, start_bridged(send, recv, stdio).await?).await
 }
 
 /// Asks the Mac on `send` and `recv` to start `stdio`, then speaks MCP over them.
-pub(crate) async fn start_bridged(
+async fn start_bridged(
     mut send: impl AsyncWrite + Unpin + Send + 'static,
     mut recv: impl AsyncRead + Unpin + Send + 'static,
     stdio: &Stdio,
-) -> Result<Live> {
+) -> Result<McpTransport> {
     let request = Request::McpStdio {
         command: stdio.command.clone(),
         args: stdio.args.clone(),
@@ -581,85 +585,9 @@ pub(crate) async fn start_bridged(
         ),
     }
 
-    let service = client()
-        .serve((recv, send))
+    McpTransport::serve((recv, send))
         .await
-        .map_err(|error| anyhow!("It did not answer as an MCP server on the Mac: {error}"))?;
-    Ok(Live {
-        service,
-        last_used: Instant::now(),
-        stderr: None,
-    })
-}
-
-async fn list(peer: &Peer<RoleClient>) -> Result<Vec<McpToolDef>> {
-    let tools = peer
-        .list_all_tools()
-        .await
-        .context("failed to list tools")?;
-    Ok(tools.iter().map(tool_def).collect())
-}
-
-/// Lists the tools of a connection a test started itself.
-#[cfg(test)]
-pub(crate) async fn list_live(live: &Live) -> Result<Vec<McpToolDef>> {
-    list(live.service.peer()).await
-}
-
-/// The server's tool as flashmind's registry keeps it.
-fn tool_def(tool: &rmcp::model::Tool) -> McpToolDef {
-    let said = tool.annotations.as_ref();
-    McpToolDef {
-        name: tool.name.to_string(),
-        description: tool.description.as_ref().map(|d| d.to_string()),
-        input_schema: serde_json::to_value(&*tool.input_schema).unwrap_or_default(),
-        annotations: McpToolAnnotations {
-            title: tool
-                .title
-                .clone()
-                .or_else(|| said.and_then(|said| said.title.clone())),
-            read_only_hint: said.and_then(|said| said.read_only_hint),
-            destructive_hint: said.and_then(|said| said.destructive_hint),
-            idempotent_hint: said.and_then(|said| said.idempotent_hint),
-            open_world_hint: said.and_then(|said| said.open_world_hint),
-        },
-    }
-}
-
-/// A call's result as flashmind's registry gives it: files keep their bytes
-/// out of the text.
-fn call_result(result: CallToolResult) -> McpToolCallResult {
-    let blob = |uri, mime_type, data| {
-        McpContent::Blob(McpBlob {
-            uri,
-            mime_type,
-            data,
-        })
-    };
-    let content = result
-        .content
-        .into_iter()
-        .map(|content| match content {
-            ContentBlock::Text(text) => McpContent::Text(text.text),
-            ContentBlock::Image(image) => blob(None, Some(image.mime_type), image.data),
-            ContentBlock::Audio(audio) => blob(None, Some(audio.mime_type), audio.data),
-            ContentBlock::Resource(resource) => match resource.resource {
-                ResourceContents::TextResourceContents { text, .. } => McpContent::Text(text),
-                ResourceContents::BlobResourceContents {
-                    uri,
-                    mime_type,
-                    blob: data,
-                    ..
-                } => blob(Some(uri), mime_type, data),
-                other => McpContent::Other(format!("{other:?}")),
-            },
-            other => McpContent::Other(format!("{other:?}")),
-        })
-        .collect();
-    McpToolCallResult {
-        content,
-        is_error: result.is_error.unwrap_or(false),
-    }
+        .map_err(|error| anyhow!("It did not answer as an MCP server on the Mac: {error}"))
 }
 
 #[cfg(test)]

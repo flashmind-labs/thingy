@@ -44,8 +44,10 @@ impl User {
     fn find_missing_icons(&self, rows: &[McpServerRow]) {
         let missing = rows.iter().filter_map(|row| {
             let custom = row.custom.as_ref().filter(|custom| is_http(custom))?;
-            (custom.icon_url.is_none() && icon::due(&custom.url))
-                .then(|| (row.name.clone(), custom.url.clone()))
+            (custom_mcp::proxy_key(&row.name).is_none()
+                && custom.icon_url.is_none()
+                && icon::due(&custom.url))
+            .then(|| (row.name.clone(), custom.url.clone()))
         });
 
         for (name, url) in missing {
@@ -158,7 +160,7 @@ impl User {
 
         let http = is_http(&custom);
         let url = custom.url.clone();
-        let mut connect = if http {
+        let mut connect = if http && custom_mcp::proxy_key(&name).is_none() {
             icon::due(&url);
             let (connect, found) = tokio::join!(
                 self.connect_custom(&name, custom, &redirect_uri),
@@ -375,6 +377,16 @@ impl User {
                 "This sign-in expired or was already used. Connect the server again.",
             ));
         };
+        if custom_mcp::proxy_key(&flow.server).is_some() {
+            return Err(ApiError::bad_request(
+                "OAuth sign-in through an MCP proxy is unsupported.",
+            ));
+        }
+
+        custom_mcp::check_requirement(&flow.server)
+            .await
+            .map_err(ApiError::bad_request)?;
+
         let row = self.custom_row(&flow.server).await?;
         let custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
         recheck(&custom.url)
@@ -476,7 +488,20 @@ impl User {
         mut custom: CustomMcp,
         redirect_uri: &str,
     ) -> Result<McpConnect, ApiError> {
-        if let Some(target) = Target::of(&custom.transport, &custom.url) {
+        custom_mcp::check_requirement(name)
+            .await
+            .map_err(ApiError::bad_request)?;
+
+        if custom_mcp::proxy_key(name).is_some()
+            && (custom.sign_in
+                || matches!(custom.transport, Transport::Http { auth: Auth::SignIn }))
+        {
+            return Err(ApiError::bad_request(
+                "OAuth sign-in through an MCP proxy is unsupported.",
+            ));
+        }
+
+        if let Some(target) = Target::of(name, &custom.transport, &custom.url) {
             return self.connect_direct(name, &custom, &target).await;
         }
 
@@ -569,7 +594,7 @@ impl User {
         })
     }
 
-    /// Connects `name`, which the registry cannot reach, and saves its tools.
+    /// Connects a supervised server and saves its tools.
     async fn connect_direct(
         &self,
         name: &str,
@@ -604,7 +629,11 @@ impl User {
                 }
 
                 let message = match target {
-                    Target::Http { url, auth } if refused(url, auth).await => format!(
+                    Target::Http { proxy: Some(_), .. } => format!(
+                        "Could not connect to {} through its proxy. Check the proxy, URL and credentials.",
+                        custom.label
+                    ),
+                    Target::Http { url, auth, .. } if refused(url, auth).await => format!(
                         "{} refused the sign-in. Check it, or ask for new credentials.",
                         custom.label
                     ),

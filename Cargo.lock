@@ -1727,7 +1727,7 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 [[package]]
 name = "flashmind"
 version = "0.4.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "flashmind-core",
  "flashmind-cron",
@@ -1740,7 +1740,7 @@ dependencies = [
 [[package]]
 name = "flashmind-core"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1763,7 +1763,7 @@ dependencies = [
 [[package]]
 name = "flashmind-cron"
 version = "0.4.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1784,7 +1784,7 @@ dependencies = [
 [[package]]
 name = "flashmind-llm"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1818,7 +1818,7 @@ dependencies = [
 [[package]]
 name = "flashmind-memory"
 version = "0.4.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1842,8 +1842,8 @@ dependencies = [
 
 [[package]]
 name = "flashmind-tools"
-version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+version = "0.5.1"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1883,7 +1883,7 @@ dependencies = [
 [[package]]
 name = "flashmind-types"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#f51e27966ba19f5e8b8717c560e9896af1eb2357"
+source = "git+https://github.com/flashmind-labs/flashmind.git#329c001002e002afc8d51d8891b9077ff5b7ae0a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6384,7 +6384,6 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
- "rmcp",
  "rmp-serde",
  "rust_decimal",
  "rustls",
