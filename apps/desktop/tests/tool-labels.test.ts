@@ -28,3 +28,8 @@ test("device tools show the server's words, and the tools before them still read
     assert.notEqual(toolLabel(name), name, name);
   }
 });
+
+test("MCP calls show the server name and action", () => {
+  assert.equal(stepLabel("MCP_NOTES_LIST_APPS", null), "Notes: list apps");
+  assert.equal(toolLabel("MCP_MY-NOTES_SEARCH_PAGES"), "My-notes: search pages");
+});

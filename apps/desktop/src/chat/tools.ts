@@ -151,6 +151,12 @@ export function stepLabel(name: string, description: string | null): string {
 }
 export function toolLabel(name: string) {
   if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  const server = /^MCP_([^_]+)_(.+)$/.exec(name);
+  if (server) {
+    const action = server[2].toLowerCase().split(/[_.-]+/).join(" ").trim();
+    return cap(server[1].toLowerCase()) + (action ? ": " + action : "");
+  }
+
   const words = name.split(/[_.-]/).filter(w => w.trim()).map(w => w.toLowerCase());
   if (!words.length) return "";
   // Connected app tools are named APP_ACTION.
