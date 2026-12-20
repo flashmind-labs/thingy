@@ -5,6 +5,7 @@ use crate::account::user::UserKey;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, Row, postgres::PgRow};
+use std::time::Duration;
 use uuid::Uuid;
 
 /// The most skills one user keeps.
@@ -27,6 +28,8 @@ pub struct SkillRow {
     pub edited: bool,
     /// Whether an earlier version is kept.
     pub can_undo: bool,
+    /// When it was switched off for going unused; `None` otherwise.
+    pub retired_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +37,8 @@ pub struct NewSkill<'a> {
     pub name: &'a str,
     pub description: &'a str,
     pub body: &'a str,
+    /// The user asked for it, so it is never retired.
+    pub by_user: bool,
 }
 
 /// What to change in a skill; `None` keeps it.
@@ -62,7 +67,7 @@ pub struct Review {
 
 const COLUMNS: &str = "s.id, s.name, s.description, s.body, s.enabled, \
     s.uses, s.last_used, s.updated_at, s.edited, \
-    EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id = s.id)";
+    EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id = s.id), s.retired_at";
 
 const FROM: &str = "skills s";
 
@@ -81,6 +86,7 @@ fn skill_from(row: &PgRow) -> Result<SkillRow> {
         updated_at: row.try_get(7)?,
         edited: row.try_get(8)?,
         can_undo: row.try_get(9)?,
+        retired_at: row.try_get(10)?,
     })
 }
 
@@ -115,6 +121,8 @@ async fn skill_by_id(tx: &mut PgConnection, id: Uuid) -> Result<Option<SkillRow>
 }
 
 /// Applies `patch` to skill `id`, saving the old text when it changes; `edited` marks a user change.
+///
+/// Switching it on or off clears why it was retired, and switching it back on counts as a use.
 async fn patch(
     tx: &mut PgConnection,
     id: Uuid,
@@ -130,6 +138,9 @@ async fn patch(
             name = COALESCE($2, name),
             description = COALESCE($3, description),
             body = COALESCE($4, body),
+            uses = CASE WHEN $5 AND NOT enabled THEN uses + 1 ELSE uses END,
+            last_used = CASE WHEN $5 AND NOT enabled THEN now() ELSE last_used END,
+            retired_at = CASE WHEN $5 IS NULL THEN retired_at END,
             enabled = COALESCE($5, enabled),
             edited = CASE WHEN $6 THEN $7 ELSE edited END,
             updated_at = CASE WHEN $6 THEN now() ELSE updated_at END
@@ -184,14 +195,15 @@ impl Store {
 
         let id = Uuid::new_v4();
         let added = sqlx::query(
-            "INSERT INTO skills (id, user_id, name, description, body)
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+            "INSERT INTO skills (id, user_id, name, description, body, by_user)
+             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
         )
         .bind(id)
         .bind(owner.as_ref())
         .bind(skill.name)
         .bind(skill.description)
         .bind(skill.body)
+        .bind(skill.by_user)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -300,6 +312,20 @@ impl Store {
         };
         let mut conn = self.pool.acquire().await?;
         skill_by_id(&mut conn, id).await
+    }
+
+    /// Switches off every learned skill nobody loaded for `idle`, counting from when it was made
+    /// when it was never used; skills the user asked for or edited stay. Returns how many.
+    pub(crate) async fn retire_unused_skills(&self, idle: Duration) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE skills SET enabled = FALSE, retired_at = now()
+             WHERE enabled AND NOT edited AND NOT by_user
+                AND COALESCE(last_used, created_at) < now() - make_interval(secs => $1)",
+        )
+        .bind(idle.as_secs_f64())
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     /// Counts a turn in `chat` towards its next skill review.

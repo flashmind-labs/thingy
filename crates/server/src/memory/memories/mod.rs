@@ -69,6 +69,9 @@ pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
 pub(crate) const LOG_SWEPT: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 /// How often memories whose days ended are deleted.
 const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
+
+/// A learned skill nobody loaded for this long is switched off.
+pub const SKILL_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Newest memories one curation pass reads.
 pub(crate) const MAX_CURATED: usize = 200;
 const MAX_CURATE_OPS: usize = 40;
@@ -247,7 +250,8 @@ pub struct Remembered {
     pub replaced: bool,
 }
 
-/// Deletes memories of every user whose days ended a while ago, once an hour.
+/// Deletes memories of every user whose days ended a while ago, and switches off skills nobody
+/// loaded for `SKILL_IDLE`, once an hour.
 pub fn start_purge(app: Arc<App>) {
     tokio::spawn(async move {
         let mut interval = interval(PURGE_SWEEP);
@@ -259,6 +263,12 @@ pub fn start_purge(app: Arc<App>) {
                 Ok(0) => {}
                 Ok(purged) => log::info!("purged {purged} ended memories"),
                 Err(error) => log::warn!("unable to purge ended memories: {error}"),
+            }
+
+            match app.store.retire_unused_skills(SKILL_IDLE).await {
+                Ok(0) => {}
+                Ok(retired) => log::info!("switched off {retired} unused skills"),
+                Err(error) => log::warn!("unable to switch off unused skills: {error}"),
             }
         }
     });

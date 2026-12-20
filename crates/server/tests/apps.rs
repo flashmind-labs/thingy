@@ -1172,6 +1172,7 @@ async fn the_user_edits_pauses_undoes_and_deletes_a_skill() {
         name: "Book padel",
         description: "Booking a padel court",
         body: "1. Ask for 19:00.",
+        by_user: false,
     };
     h.app
         .store
@@ -1184,6 +1185,7 @@ async fn the_user_edits_pauses_undoes_and_deletes_a_skill() {
     let id = listed[0].id.clone();
     assert!(listed[0].enabled && !listed[0].edited && !listed[0].can_undo);
     assert_eq!(listed[0].group_id, None);
+    assert_eq!(listed[0].retired_at, None);
 
     let edit = |body: Option<&str>, enabled: Option<bool>| UpdateSkill {
         id: id.clone(),

@@ -148,6 +148,7 @@ impl Tool for InstallSkillTool {
             name: &skill.name,
             description: &skill.description,
             body: &skill.body,
+            by_user: true,
         };
 
         Ok(match self.store.create_skill(&self.owner, new).await? {

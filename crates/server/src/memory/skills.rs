@@ -216,6 +216,7 @@ pub async fn review(
                     name: name.trim(),
                     description: description.trim(),
                     body: body.trim(),
+                    by_user: false,
                 };
                 if store.create_skill(owner, skill).await?.is_some() {
                     reviewed.created.push(name);

@@ -522,6 +522,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "embedding models",
         include_str!("../../migrations/0119_embedding_models.sql"),
     ),
+    (
+        120,
+        "retired skills",
+        include_str!("../../migrations/0120_retired_skills.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -100,6 +100,7 @@ fn skill_view(row: SkillRow) -> Skill {
         updated_at: time(row.updated_at),
         edited: row.edited,
         can_undo: row.can_undo,
+        retired_at: row.retired_at.map(time),
     }
 }
 

@@ -30,6 +30,8 @@ export interface Skill {
   /// Whether the user changed it last, rather than Thingy.
   edited: boolean;
   can_undo: boolean;
+  /// RFC 3339 of when the server switched it off for going unused; null when on or paused by the user.
+  retired_at: string | null;
 }
 
 /// The changes `update_skill` takes; a field left out stays as it is.
@@ -52,6 +54,7 @@ export function skillUsed(iso: string | null) {
   return "Used " + (dayDiff(at, new Date()) <= 0 ? "today" : readDay(at));
 }
 export function skillMeta(k: Skill) {
+  if (k.retired_at) return "Off: unused for 30 days";
   if (!k.enabled) return "Paused";
   const uses = plural(k.uses, "use", "uses");
   return [skillUsed(k.last_used), uses, k.edited && "edited by you"].filter(Boolean).join(" · ");

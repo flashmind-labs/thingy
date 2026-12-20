@@ -107,6 +107,10 @@ ffi_structs! {
         pub edited: bool,
         /// Whether an earlier version is kept for `UndoSkill`.
         pub can_undo: bool,
+        /// RFC 3339 of when the server switched it off for going unused;
+        /// `None` when on, or switched off by the user.
+        #[serde(default)]
+        pub retired_at: Option<String>,
     }
 
     /// A memory that is about something other than the user.

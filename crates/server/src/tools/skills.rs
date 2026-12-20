@@ -121,6 +121,7 @@ impl SkillTool {
             name,
             description,
             body,
+            by_user: true,
         };
 
         match self.store.create_skill(&self.owner, skill).await? {
