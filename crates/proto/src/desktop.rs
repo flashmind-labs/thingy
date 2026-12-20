@@ -288,6 +288,77 @@ pub enum Request {
         #[serde(default)]
         env: StdioEnv,
     },
+    /// Runs `command` like `RunCommand`, with the user's secrets through
+    /// Thingy's proxy on the server. The app listens on its loopback for the
+    /// command's proxy traffic and carries each connection to the server on
+    /// a stream it opens on the link, starting with `MacStream::Tunnel`
+    /// naming `secrets.tunnel`. The command gets each placeholder by name,
+    /// the proxy variables in `PROXY_VARS` pointing at that listener, and the
+    /// proxy's CA in the files `CA_BUNDLE_VARS` and `NODE_CA_VAR` name. Real
+    /// values stay on the server. Answered `Ran`, else `Failed`. Apps
+    /// released before it drop the stream.
+    RunWithSecrets {
+        command: String,
+        #[serde(default)]
+        cwd: Option<PathBuf>,
+        timeout_secs: u64,
+        secrets: SecretsProxy,
+    },
+}
+
+/// The variables that send a command's web traffic to the secrets proxy.
+pub const PROXY_VARS: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+/// The variables that name the bundle of CAs, the proxy's included, a
+/// command trusts.
+pub const CA_BUNDLE_VARS: [&str; 4] = [
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+];
+/// The variable that names the proxy's CA alone, for Node.
+pub const NODE_CA_VAR: &str = "NODE_EXTRA_CA_CERTS";
+
+/// What a command on the Mac needs to use secrets through the server's
+/// proxy, for `Request::RunWithSecrets`. It carries no secret's value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretsProxy {
+    /// Names the command's tunnel to the server, for as long as it runs.
+    pub tunnel: TunnelKey,
+    /// Each secret's name and the placeholder the command gets for it.
+    pub placeholders: std::collections::BTreeMap<String, String>,
+    /// The proxy's CA, PEM encoded: made anew each time the server starts.
+    pub ca_pem: String,
+}
+
+/// A random key that lets the Mac open tunnels to the server's proxy while
+/// one command runs. `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TunnelKey(String);
+
+impl TunnelKey {
+    /// A new random key.
+    pub fn generate() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+}
+
+impl fmt::Debug for TunnelKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TunnelKey(..)")
+    }
+}
+
+/// The first frame of a bidirectional stream the app opens on the desktop
+/// link. A server released before it never accepts the stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MacStream {
+    /// The rest of the stream is one connection of a command's to the
+    /// secrets proxy, unframed, for the command `key` was given to. The
+    /// server ends the stream when `key` is not live.
+    Tunnel { key: TunnelKey },
 }
 
 /// The environment a stdio MCP server gets. Its values may be secrets, so

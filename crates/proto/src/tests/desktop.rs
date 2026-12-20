@@ -432,6 +432,32 @@ async fn a_command_and_how_it_ran_go_both_ways() {
 }
 
 #[tokio::test]
+async fn a_command_with_secrets_and_its_tunnel_go_both_ways() {
+    let (mut a, mut b) = tokio::io::duplex(4096);
+    let key = TunnelKey::generate();
+    let sent = Request::RunWithSecrets {
+        command: "gh api user".into(),
+        cwd: None,
+        timeout_secs: 60,
+        secrets: SecretsProxy {
+            tunnel: key.clone(),
+            placeholders: [("GITHUB_TOKEN".to_owned(), "thingy-secret-x".to_owned())].into(),
+            ca_pem: "-----BEGIN CERTIFICATE-----".into(),
+        },
+    };
+    let opened = MacStream::Tunnel { key: key.clone() };
+
+    write_frame(&mut a, &sent).await.unwrap();
+    write_frame(&mut a, &opened).await.unwrap();
+    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
+    assert_eq!(read_frame::<MacStream>(&mut b).await.unwrap(), Some(opened));
+
+    // Two keys differ, and neither shows in a log.
+    assert_ne!(key, TunnelKey::generate());
+    assert_eq!(format!("{key:?}"), "TunnelKey(..)");
+}
+
+#[tokio::test]
 async fn a_file_read_and_its_bytes_go_both_ways() {
     let (mut a, mut b) = tokio::io::duplex(4096);
     let sent = Request::ReadFile {
