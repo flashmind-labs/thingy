@@ -11,6 +11,9 @@ use crate::{
 use secrecy::{ExposeSecret, SecretString};
 use std::time::SystemTime;
 
+/// The shortest value taken: a shorter one would be hidden wherever its
+/// characters happen to appear in a tool's output.
+const MIN_VALUE: usize = 8;
 /// The longest value taken.
 const MAX_VALUE: usize = 16 * 1024;
 /// The most hosts one secret may go to.
@@ -111,6 +114,12 @@ fn value_of(value: &SecretText) -> Reply<SecretString> {
 
     if value.expose_secret().is_empty() {
         return Err(ApiError::bad_request("Paste the value first."));
+    }
+
+    if value.expose_secret().chars().count() < MIN_VALUE {
+        return Err(ApiError::bad_request(format!(
+            "A secret's value is at least {MIN_VALUE} characters."
+        )));
     }
 
     if value.expose_secret().len() > MAX_VALUE {
