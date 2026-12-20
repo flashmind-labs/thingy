@@ -131,6 +131,11 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev);
   color: var(--fg); font-size: 12.5px; font-weight: 500 }
 .dbtn:hover { border-color: var(--border-hi) }
+/* Presses: down at once (90ms), back on a soft spring (420ms). Colours change in 150ms. */
+:is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy) {
+  transition: transform 420ms var(--ease-spring-soft), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, filter 150ms ease }
+:is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active:not(:disabled) { transform: scale(.97); transition-duration: 90ms; transition-timing-function: var(--ease-out) }
+@media (prefers-reduced-motion: reduce) { :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active { transform: none } }
 .dbody math { font-size: 1.1em }
 .dbody math[display="block"] { font-size: 1.3em; margin: 16px 0; padding: 2px 0; overflow-x: auto }
 .dreplies { display: flex; flex-wrap: wrap; gap: 6px }
@@ -1336,7 +1341,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dprogress-collapse { all: unset; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; color: var(--muted); cursor: pointer }
 .dprogress-collapse svg { transform: rotate(-90deg) }
 .dprogress-collapse:hover { color: var(--fg); background: var(--elev) }
-.dprogress-collapse:active { transform: scale(.98) }
 .dprogress-collapse:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 #agentGo { flex: none; align-self: center; font-size: 12.5px }
 /* Images waiting to go to a coding agent, and those sent, as in the mock. */
@@ -1756,7 +1760,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .chat-find output{font-size:12px;line-height:16px;white-space:nowrap;color:var(--dim, #aaa)}
 .chat-find button{display:grid;place-items:center;flex-shrink:0;width:24px;height:24px;padding:4px;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer}
 .chat-find button:hover{background:var(--hover, #414141)}
-.chat-find button:active{transform:scale(.98)}
 .chat-find button:focus-visible{outline:2px solid var(--accent)}
 .chat-find button:disabled{opacity:.35;cursor:default}
 .chat-find .chat-find-regex{font:14px/16px monospace}
@@ -1787,7 +1790,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 
 .md blockquote + .dquote-copy { background: transparent; border: 0; box-shadow: none; display: flex; margin: 8px 0 16px; padding: 8px; cursor: pointer }
 .md blockquote + .dquote-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px }
-.md blockquote + .dquote-copy:active { transform: scale(.98) }
 
 .md blockquote + .dquote-copy:hover, .md blockquote + .dquote-copy:active { background: transparent; box-shadow: none }
 
@@ -1906,19 +1908,17 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 28px; height: 28px; margin-bottom: 2px }
 .dbar[data-mode="window"][data-view="chat"] .dinput #stopRun { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }
 .dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col-r) 12px var(--col-l); padding: 0; border-top: 0; background: transparent; color: var(--dim) }
-.dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer;
-  transition: transform .3s var(--glide, ease-out), opacity .3s var(--glide, ease-out), filter .3s var(--glide, ease-out) }
+.dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer }
 .dsend svg { width: 16px; height: 16px }
-.dsend:hover { filter: brightness(1.1) } .dsend:active { transform: scale(.98) }
+.dsend:hover { filter: brightness(1.1) }
 .dsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 /* Nothing typed: the button waits, dimmed. */
 .dinput textarea:placeholder-shown ~ .dsend { opacity: .4 }
 /* The mic button: press to dictate, again to stop. Listening it turns coral, wears a ring that
    swells with the voice (--level, 0 to 1) and its mic wobbles. */
 .dmic { --level: 0; flex: none; position: relative; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted);
-  display: grid; place-items: center; cursor: pointer; transition: transform .3s var(--glide, ease-out), background-color .3s var(--glide, ease-out), color .3s var(--glide, ease-out) }
+  display: grid; place-items: center; cursor: pointer }
 .dmic:hover { color: var(--fg); background: var(--elev) }
-.dmic:active { transform: scale(.98) }
 .dmic:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dmic::after { content: ""; position: absolute; inset: -4px; border-radius: calc(var(--radius-sm) + 4px); border: 2px solid var(--hot); opacity: 0; pointer-events: none;
   transform: scale(calc(1 + var(--level) * .35)); transition: transform .1s linear, opacity .2s }
@@ -1949,9 +1949,8 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dwelcome p { margin: 0 0 24px; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
 .dstarters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 520px }
 .dstarters .dbtn { justify-content: flex-start; min-height: 48px; padding: 12px 16px; border-radius: var(--radius); border-color: var(--border); background: var(--surface); font-size: 14px; line-height: 20px; font-weight: 400; text-align: left;
-  white-space: normal; cursor: pointer; transition: transform .3s var(--glide), background-color .3s var(--glide), border-color .3s var(--glide) }
+  white-space: normal; cursor: pointer }
 .dstarters .dbtn:hover { background: var(--elev) }
-.dstarters .dbtn:active { transform: scale(.98) }
 .dstarters .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dbar:has(.dwelcome) .dbody, .dbar:has(.dwelcome) .dinput .davatar { display: none }
 .dbar:not([data-mode="window"]) :is(.dwelcome, .dsend) { display: none }
@@ -1969,8 +1968,8 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
-.dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer; transition: transform .3s var(--glide), filter .3s var(--glide) }
-.dconnect-create:hover { filter: brightness(1.08) } .dconnect-create:active { transform: scale(.98) }
+.dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer }
+.dconnect-create:hover { filter: brightness(1.08) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dconnect-paste { display: flex; gap: 8px; align-items: flex-end; width: 100%; margin-top: 12px; text-align: left }
 .dconnect-paste .dfield { flex: 1; min-width: 0; font-size: 12px; gap: 4px }
@@ -1996,7 +1995,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }
-@media (prefers-reduced-motion: reduce) { .dconnect-in { animation: none } .dconnect-create { transition: none } }
+@media (prefers-reduced-motion: reduce) { .dconnect-in { animation: none } }
 
 /* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
 :root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .dcoderturn) { display: none }

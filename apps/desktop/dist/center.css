@@ -1055,7 +1055,6 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cc-side-toggle { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer }
 .cc-side-toggle svg { width: 16px; height: 16px }
 .cc-side-toggle:hover { background: var(--elev); color: var(--fg) }
-.cc-side-toggle:active { transform: scale(.98) }
 .cc-side-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 /* Collapsed, the sidebar is a 52px rail: the toggle under the traffic lights, then New chat and
    Search, and the pages with Settings at the bottom. Every item is the same 32px square; the
@@ -1140,11 +1139,9 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-side-list { gap: 16px }
 :root[data-detail="simple"] .cc-grp { gap: 2px }
 :root[data-detail="simple"] .cc-grp.cc-nav:not(.views) { display: grid; gap: 8px }
-:root[data-detail="simple"] .cc-si { gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 14px; line-height: 20px; color: var(--muted); cursor: pointer;
-  transition: background-color .3s var(--glide), color .3s var(--glide), transform .3s var(--glide) }
+:root[data-detail="simple"] .cc-si { gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 14px; line-height: 20px; color: var(--muted); cursor: pointer }
 :root[data-detail="simple"] .cc-si svg { width: 16px; height: 16px }
 :root[data-detail="simple"] .cc-si:hover { color: var(--fg) }
-:root[data-detail="simple"] .cc-si:active { transform: scale(.98) }
 :root[data-detail="simple"] .cc-si:focus-visible, :root[data-detail="simple"] .cc-si .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 :root[data-detail="simple"] .cc-si[aria-current="true"], :root[data-detail="simple"] .cc-si:has(> .open[aria-current="true"]) { background: var(--elev); color: var(--fg) }
 :root[data-detail="simple"] .cc-si.cc-chat { padding: 0 }

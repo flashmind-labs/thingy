@@ -174,7 +174,6 @@ button.rp-row:hover, button.rp-row[aria-current="true"] { background: color-mix(
 .conversation-choice { flex: none; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px; border: 2px solid transparent; border-radius: 8px; color: var(--fg); background: transparent; text-align: left; cursor: pointer; }
 .conversation-choice[aria-selected="true"] { border-color: var(--accent); background: var(--deep); }
 .conversation-choice:hover { background: var(--deep); }
-.conversation-choice:active { transform: scale(.98); }
 .conversation-choice.sub { grid-template-columns: 24px minmax(0, 1fr) auto; padding: 4px 8px; }
 .conversation-choice.sub .conversation-mark { width: 24px; height: 24px; border-radius: 6px; }
 .conversation-choice.sub .conversation-label b { font-size: 13px; line-height: 18px; }
