@@ -15,6 +15,7 @@ export interface Skin {
 }
 
 export const SKINS: readonly Skin[] = [
+  { id: "motion", name: "Motion", swatch: "#ff90e8", light: true },
   { id: "flashmind", name: "Flashmind", swatch: "#0d161e" },
   { id: "linear", name: "Linear", swatch: "#151617" },
   { id: "classic", name: "Classic", swatch: "#1a2a23" },
@@ -34,7 +35,7 @@ export const SKINS: readonly Skin[] = [
   { id: "warm", name: "Warm", swatch: "#f3efe8", light: true },
 ];
 
-export const DEFAULT_SKIN = "classic";
+export const DEFAULT_SKIN = "motion";
 const KEY = "thingy.skin";
 
 const DETAIL = "thingy.detail";

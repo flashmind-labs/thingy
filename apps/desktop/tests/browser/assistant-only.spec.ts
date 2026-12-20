@@ -34,3 +34,14 @@ test("with no account the window opens on signing in", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Use Thingy on this computer" })).toBeVisible();
   await expect(side.getByRole("button", { name: "New chat", exact: true })).toHaveCount(0);
 });
+
+test("Motion opens chats and respects reduced motion", async ({ page }) => {
+  await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats });
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "motion");
+  const side = page.locator("#side");
+  await side.getByText("Chats", { exact: true }).first().click();
+  const first = page.locator("#pane-box .dchat").first();
+  await expect(first).toHaveCSS("animation-name", "motion-rise");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(first).toHaveCSS("animation-name", "none");
+});

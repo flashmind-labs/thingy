@@ -1,5 +1,5 @@
 /* Skins: every color, corner, font and label style the windows use.
-   `data-skin` on <html> picks one (src/ui/skin.ts): Classic unless the user
+   `data-skin` on <html> picks one (src/ui/skin.ts): Motion unless the user
    chose another. `:root` holds Linear's tokens, which the others start from. */
 :root {
   --ink: #0f1011; --surface: #151617; --elev: #1c1d1f; --border: #222326;
@@ -154,4 +154,15 @@
   --ok: #4f8f46; --err: #c9473a; --warn: #a66a00; --link: #b8433d; --deep: #fffdf9;
   --radius: 9px;
   color-scheme: light;
+}
+
+:root[data-skin="motion"] {
+  color-scheme: light;
+  --ink: #f5f3ee; --surface: #fffefa; --elev: #ebe7de; --border: #dcd7ce;
+  --fg: #161513; --muted: #605d58; --dim: #706b63; --deep: #fff;
+  --accent: #993575; --on-accent: #fff; --hot: #b63846; --link: #7042a6;
+  --ok: #197448; --err: #b12737; --warn: #905700;
+  --pink: #ff90e8; --yellow: #ffc900; --mint: #c7f9c6; --sky: #bfe0ff;
+  --hover: #1615130c; --shade: #493725; --radius: 16px;
+  --label-case: uppercase; --label-track: .09em; --label-size: 11px;
 }

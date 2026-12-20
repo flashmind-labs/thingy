@@ -1157,3 +1157,42 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 :root[data-detail="simple"] .cc-top { min-height: 40px; padding: 8px 24px; border-bottom: 0 }
 :root[data-detail="simple"] .cc-top h2 { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px; color: var(--fg) }
 :root[data-detail="simple"] .nt-bell { width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm) }
+
+/* Motion */
+:root[data-skin="motion"] .cwin {
+  background: radial-gradient(ellipse at top right, #ff90e81a, transparent 55%),
+    radial-gradient(ellipse at bottom left, #c7f9c638, transparent 55%), var(--ink)
+}
+:root[data-skin="motion"] .cc-top h2 { font-size: 22px; line-height: 28px; font-weight: 800; letter-spacing: -.04em }
+:root[data-skin="motion"] .cc-top h2:not(:empty)::before {
+  content: ""; display: inline-block; vertical-align: middle; margin: -3px 10px 0 0;
+  width: 23px; height: 23px; border-radius: 50%; border: 2px solid var(--fg);
+  background: radial-gradient(ellipse 2px 4px at 35% 48%, var(--fg) 90%, transparent),
+    radial-gradient(ellipse 2px 4px at 65% 48%, var(--fg) 90%, transparent), var(--yellow)
+}
+:root[data-skin="motion"] .cwin .cc-side .cc-si:is([aria-current="true"], :has(> .open[aria-current="true"])) {
+  background: var(--pink); color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg), 0 2px var(--fg)
+}
+:root[data-skin="motion"] .cc-si[aria-current="true"] svg { color: var(--fg) }
+:root[data-skin="motion"] #pane-box .dchat { padding-block: 11px; font-weight: 600 }
+:root[data-skin="motion"] #pane-box .dchat[aria-selected="true"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border) }
+:root[data-skin="motion"] #pane-box .dchat[data-i]::before {
+  content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--fg); background: var(--dot, var(--pink))
+}
+:root[data-skin="motion"] #list > :nth-child(4n+2) { --dot: var(--yellow) }
+:root[data-skin="motion"] #list > :nth-child(4n+3) { --dot: var(--mint) }
+:root[data-skin="motion"] #list > :nth-child(4n) { --dot: var(--sky) }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-skin="motion"] .cwin { animation: motion-paper 4s ease-out }
+  :root[data-skin="motion"] .cc-top h2:not(:empty)::before { animation: motion-nod 1.8s ease-in-out 2 }
+  :root[data-skin="motion"] #pane-box :is(.dhead, .dchat[data-i], .dapps) { animation: motion-rise .32s var(--ease) backwards }
+  :root[data-skin="motion"] #pane-box .dchat[data-i] { animation-delay: var(--delay, 0ms) }
+  :root[data-skin="motion"] #list > :nth-child(2) { --delay: 35ms }
+  :root[data-skin="motion"] #list > :nth-child(3) { --delay: 70ms }
+  :root[data-skin="motion"] #list > :nth-child(n+4) { --delay: 105ms }
+  :root[data-skin="motion"] .cc-si, :root[data-skin="motion"] .dchat { transition: background-color .18s, translate .18s }
+  :root[data-skin="motion"] #pane-box .dchat:hover { translate: 3px 0 }
+}
+@keyframes motion-nod { 50% { transform: translateY(-2px) rotate(12deg) } }
+@keyframes motion-rise { from { opacity: 0; transform: translateY(8px) } }
+@keyframes motion-paper { from { background-color: #f8ecf4 } 55% { background-color: #f7f0dc } to { background-color: var(--ink) } }
