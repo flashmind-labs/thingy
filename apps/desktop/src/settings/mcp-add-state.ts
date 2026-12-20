@@ -1,3 +1,4 @@
+import { parse } from "tldts";
 import type { McpAuthInfo, McpProcess, McpServer } from "./apps.ts";
 
 /// Labels at the start of a host that name a service, not the site.
@@ -321,4 +322,16 @@ export function processLine(process: McpProcess): ProcessLine {
     case "failed": return { kind: "error", text: process.reason };
     case "unknown": return { kind: "note", text: "Unknown" };
   }
+}
+
+/// Try the main site's favicon only for direct HTTPS connections on its mcp subdomain.
+export function serverIcon(server: Pick<McpServer, "url" | "icon_url" | "transport">): string | null {
+  if (server.icon_url) return server.icon_url;
+  if (server.transport?.kind !== "http" || server.transport.proxy || !URL.canParse(server.url)) return null;
+
+  const url = new URL(server.url);
+  if (url.protocol !== "https:" || url.port || !url.hostname.startsWith("mcp.")) return null;
+
+  const { domain, subdomain, isIcann } = parse(url.hostname, { allowPrivateDomains: true });
+  return isIcann && domain && subdomain === "mcp" ? `https://${domain}/favicon.ico` : null;
 }

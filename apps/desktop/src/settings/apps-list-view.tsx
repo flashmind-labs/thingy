@@ -7,7 +7,7 @@ import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import type { AddFields, App, AppAccount, ConnectError, McpRefresh, McpServer } from "./apps.ts";
-import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow } from "./mcp-add-state.ts";
+import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
 /// A change to a form's draft, made to the draft as it is when the change lands, since inputs
@@ -34,7 +34,7 @@ function Logo({ app }: { app: App }) {
 }
 /// The icon of a server's site, or a plug when it has none or it does not load.
 export function ServerIcon({ server }: { server: McpServer }) {
-  const [failed, setFailed] = useState<string | null>(null), url = server.icon_url ?? null;
+  const [failed, setFailed] = useState<string | null>(null), url = serverIcon(server);
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name="plug" size={16} /></span>;
 }
 function Chevron() { return <span className="dmuted"><Icon name="chev" /></span>; }

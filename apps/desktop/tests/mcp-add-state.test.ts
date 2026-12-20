@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addRow, authDraftOf, authSummary, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
+import { addRow, authDraftOf, authSummary, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverIcon, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
 import type { McpServer } from "../src/settings/apps.ts";
 
 test("a server's name comes from the first label of its host", () => {
@@ -121,4 +121,17 @@ test("a proxy is used from the first connection and rejects OAuth", () => {
   const draft = { ...emptyDraft(), name: "Notes", url: "https://example.com/mcp", proxy: "socks5h://proxy.example.com" };
   assert.deepEqual(checkDraft(draft), { kind: "ok", value: { name: draft.name, transport: { kind: "proxied_http", url: draft.url, proxy: draft.proxy, auth: { kind: "none" } } } });
   assert.equal(checkDraft({ ...draft, auth: { ...draft.auth, choice: "oauth" } }).kind, "invalid");
+});
+
+test("missing MCP icons fall back to the main site's favicon", () => {
+  const transport: McpServer["transport"] = { kind: "http", auth: { kind: "none" } };
+  const server = { url: "https://mcp.stripe.com/", icon_url: null, transport };
+  assert.equal(serverIcon(server), "https://stripe.com/favicon.ico");
+  assert.equal(serverIcon({ ...server, icon_url: "other.svg" }), "other.svg");
+  assert.equal(serverIcon({ ...server, url: "https://mcp.example.co.uk/path?key=example" }), "https://example.co.uk/favicon.ico");
+  assert.equal(serverIcon({ ...server, transport: { ...transport, proxy: "https://proxy.example.com" } }), null);
+
+  for (const url of ["", "https://mcp.co.uk", "https://mcp.internal", "https://mcp.team.example.com", "https://api.example.com"]) {
+    assert.equal(serverIcon({ ...server, url }), null);
+  }
 });
