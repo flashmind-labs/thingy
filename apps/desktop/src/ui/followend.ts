@@ -121,6 +121,18 @@ function reveal(box: ChatBody) {
   current.frame = requestAnimationFrame(step);
 }
 
+/// What to hold for `element`: the nearest box round it that no transform moves. A pressed
+/// button shrinks as it is clicked and springs back after, which is not the log moving.
+/// A `display: contents` wrapper has no box of its own, so the hold passes over it.
+function steady(element: Element, box: ChatBody): Element {
+  let held = element;
+  for (let el: Element | null = element; el && el !== box; el = el.parentElement) {
+    if (getComputedStyle(el).transform !== "none") held = el.parentElement ?? el;
+  }
+  while (held !== box && held.parentElement && getComputedStyle(held).display === "contents") held = held.parentElement;
+  return held;
+}
+
 /// Holds what a click, or a key the log handles, lands on in `box`. Scroll
 /// anchoring does not cover it: a log at its end is pinned there on every
 /// resize, and WebKit moves the scroll while React swaps rows.
@@ -160,12 +172,12 @@ function holdClicks(box: ChatBody, hooks: EndHooks): () => void {
     if (box.stuck !== false && on.closest("[data-reveal]")) { reveal(box); return; }
 
     // A button that goes once clicked, marked `data-hold-before`, holds what is just above it.
-    const held = on.closest("[data-hold-before]")?.previousElementSibling ?? on;
+    const held = steady(on.closest("[data-hold-before]")?.previousElementSibling ?? on, box);
     start(held, held.getBoundingClientRect().top);
   };
   // A key only holds when a handler took it, like the arrows that page a
   // card's items; the others scroll the log or type.
-  const keyDown = (event: KeyboardEvent) => { const on = target(event); keyed = on && { element: on, top: on.getBoundingClientRect().top }; };
+  const keyDown = (event: KeyboardEvent) => { const on = target(event); const held = on && steady(on, box); keyed = held && { element: held, top: held.getBoundingClientRect().top }; };
   const keyHandled = (event: KeyboardEvent) => { if (keyed && event.defaultPrevented) start(keyed.element, keyed.top); keyed = null; };
 
   box.addEventListener("click", click, true);
