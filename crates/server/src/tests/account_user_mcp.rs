@@ -472,6 +472,18 @@ async fn guarded_server(
             let Some(id) = body.get("id").cloned() else {
                 return StatusCode::ACCEPTED.into_response();
             };
+            // Stripe rejects initialize when the advertised version removed it.
+            if body["method"] == "initialize" && body["params"]["protocolVersion"] == "2026-07-28" {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": {"code": -32600, "message": "Invalid initialize version"}
+                    })),
+                )
+                    .into_response();
+            }
+
             let result = match body["method"].as_str() {
                 Some("initialize") => json!({
                     "protocolVersion": body["params"]["protocolVersion"],
