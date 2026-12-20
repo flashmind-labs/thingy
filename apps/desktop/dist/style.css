@@ -737,6 +737,8 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchart .legend i { width: 10px; height: 3px; border-radius: 2px; display: block }
 .dchart .legend button[aria-pressed="false"] i { opacity: .3 }
 .dapps { padding-top: 4px }
+.dapps:has(> .dtool-list) { grid-auto-rows: max-content }
+.dtool-list { max-height: clamp(132px, 42vh, 420px); overflow-y: auto; scrollbar-width: thin }
 .dapps .dsec { border: 0; padding-left: 10px }
 .dalogo { width: 28px; height: 28px; border-radius: var(--radius-sm); flex: none; object-fit: contain; background: var(--elev); display: grid; place-items: center; font-weight: 600; font-size: 13px; color: var(--muted) }
 .dappr, .dlevel, .daction { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: var(--radius-sm); min-height: 42px }

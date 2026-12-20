@@ -135,3 +135,23 @@ test("a stdio server shows its command, variables, place and why it failed", asy
   await expect(connection.getByRole("alert")).toHaveText("npx: command not found");
   await expect(settings.getByRole("button", { name: "Change sign-in" })).toHaveCount(0);
 });
+
+test("long tool lists scroll without moving server details", async ({ page }) => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...tools.tools[0], name: `action_${i}` }));
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_apps: [], list_mcp_servers: [{ ...server, tools: many.map(tool => tool.name) }],
+    list_mcp_tools: { tools: many },
+  });
+  await page.locator("#side").getByRole("button", { name: "Apps", exact: true }).click();
+  await page.locator("#bar").getByRole("button", { name: /Notes/ }).click();
+
+  const list = page.getByRole("region", { name: "Tools" });
+  await expect(list).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove server" })).toBeInViewport();
+  await list.focus();
+  await page.keyboard.press("End");
+  await expect(list.getByRole("switch").last()).toBeInViewport();
+  await expect(list.getByRole("switch").first()).not.toBeInViewport();
+  await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeInViewport();
+});
