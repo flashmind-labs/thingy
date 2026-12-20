@@ -15,7 +15,7 @@ test("the server's interface blocks prompt matches the component library", () =>
 });
 
 test("the interface blocks prompt stays small", () => {
-  assert.ok(Buffer.byteLength(interfaceBlocks()) < 5500, `${Buffer.byteLength(interfaceBlocks())} bytes`);
+  assert.ok(Buffer.byteLength(interfaceBlocks()) < 4500, `${Buffer.byteLength(interfaceBlocks())} bytes`);
 });
 
 test("the prompt's example and the functions and actions it names parse without errors", () => {
