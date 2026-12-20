@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkAgent, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, layout, liveLine, think, toolSteps, write } from "./turn-steps-state.ts";
+import { endThinking, layout, liveLine, stepKind, think, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
@@ -11,8 +11,7 @@ import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage }
 import { DESCRIBED, doneLabel, stepDetail } from "./tools.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
-import { linkified, plural } from "../ui/format.ts";
-import type { ToolKind } from "./turn-format.ts";
+import { linkified } from "../ui/format.ts";
 import { refreshStatus } from "../bar/views.ts";
 import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
@@ -79,14 +78,6 @@ async function drawPrompt(turn: Turn, text: string) {
   if (typeof html === "string" && html && askText(turn) === text) setView(turn, { prompt: html });
 }
 
-/// The log's kind of call for a Thingy tool, for its row's icon.
-function stepKind(name: string): ToolKind {
-  if (/^(web_search|browser|open_browser)$/.test(name)) return "web";
-  if (/^(exec|node|desktop)$/.test(name)) return "command";
-  if (name === "attach") return "read";
-  return name.startsWith("mcp") || (name && name === name.toUpperCase()) ? "mcp" : "other";
-}
-
 /// A tool's stable, typed row; React updates its status in place. An
 /// agent's row of `turn` holds its own calls' rows.
 function stepRow(step: Step, index: number, turn: Turn): WorkStep {
@@ -121,18 +112,22 @@ function stepsRow(steps: readonly Step[], index: number, turn: Turn): WorkStepGr
 /// Turns drawn so far, so each turn's thoughts have their own keys.
 let turnCount = 0;
 
-/// Draws what the turn did, step by step in order, as a coding agent's turn
-/// shows it: the heading with how long it worked, then its thoughts, tool
-/// calls and texts where they happened. A finished turn folds its calls
-/// into the heading until it is opened (`layout` says what shows).
+/// Draws what the turn did, in order, as a coding agent's turn shows it:
+/// the heading with how long it worked, then its texts, each run of
+/// thoughts and calls between them folded under one line until the reader
+/// opens it (`layout` says what shows).
 export function drawWork(turn: Turn) {
   const data = turnState(turn), view = viewOf(turn);
   const key = view.work?.key ?? String(++turnCount);
-  const running = !data.done, opened = !data.folded, steps = data.steps, tools = toolSteps(steps);
+  const running = !data.done, steps = data.steps;
   const firstText = steps.findIndex(step => step.kind === "text");
-  const blocks = layout(steps, running, opened).map((block): WorkBlock => block.kind === "text"
+  const laid = layout(steps, running, !data.folded, data.toggled);
+  const drawn = new Set(laid.flatMap(block => block.kind === "work" ? block.rows.map(row => row.index) : []));
+  // A thought written while folded away never showed open, so it does not fold once it ends.
+  for (const [index, step] of steps.entries()) if (step.kind === "thinking" && !drawn.has(index)) step.thought.ended = true;
+  const blocks = laid.map((block): WorkBlock => block.kind === "text"
     ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
-    : { kind: "work", key: block.key, rows: block.rows.map((row): WorkRow => {
+    : { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map((row): WorkRow => {
       switch (row.kind) {
         case "tool": return { kind: "tool", step: stepRow(row.step, row.index, turn) };
         case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, turn) };
@@ -141,7 +136,6 @@ export function drawWork(turn: Turn) {
     }) });
 
   const ms = data.begun == null ? null : (data.ended ?? Date.now()) - data.begun;
-  const stats = tools.length ? plural(tools.length, "tool call", "tool calls") : "";
   const thoughtAt = (index: number) => {
     const step = data.steps[index];
     return step?.kind === "thinking" ? step.thought : null;
@@ -149,7 +143,7 @@ export function drawWork(turn: Turn) {
   const work: WorkView = {
     key,
     // A turn that ended having done nothing, such as one a second prompt sent into the run cut at once, has nothing to head, as when read back.
-    heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats, turn: tools.length && !running ? key : null, opened }) : null,
+    heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats: "", turn: null, opened: false }) : null,
     blocks,
     live: running ? liveLine(steps, data.holdups, data.begun) : null,
     toggleThought: (index, open) => {
@@ -159,7 +153,10 @@ export function drawWork(turn: Turn) {
       thought.open = open;
       drawWork(turn);
     },
-    toggleSteps: () => { data.folded = !data.folded; drawWork(turn); },
+    toggleSteps: box => {
+      if (!data.toggled.delete(box)) data.toggled.add(box);
+      drawWork(turn);
+    },
     touched: thoughtKey => {
       const index = Number(thoughtKey.split(":").at(-1));
       const thought = Number.isInteger(index) ? thoughtAt(index) : null;

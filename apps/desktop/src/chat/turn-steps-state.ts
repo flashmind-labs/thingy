@@ -2,6 +2,8 @@
 // after it, tool calls, more thinking and more text. What the turn shows of
 // them depends on whether it runs and whether its steps are open.
 import type { AgentRun, Step, TurnThought } from "../ui/turn.ts";
+import { thoughtLabel, type ToolKind } from "./turn-format.ts";
+import { plural } from "../ui/format.ts";
 
 /// One step of a turn. A text step from a live run carries its `segment`,
 /// the number the run gave that piece of text; one read back has none.
@@ -21,7 +23,8 @@ export type SavedStep<T> =
 /// tools working, the chat's older messages being summarized, or the server
 /// out of reach while the app keeps trying it.
 export type LiveKind = "thinking" | "working" | "compacting" | "unreachable";
-export interface LiveLine { kind: LiveKind; start: number | null }
+/// `doing` is what the thought being written says now, for `thinking`.
+export interface LiveLine { kind: LiveKind; start: number | null; doing: string | null }
 
 /// What holds a running turn up besides the model, each since when: the
 /// server summarizing the chat, and the server out of reach.
@@ -52,12 +55,12 @@ export function heldUp(holdups: Holdups, event: HoldupEvent, now: number): Holdu
 /// the text it writes last says it is alive. A server out of reach shows
 /// over everything, then summarizing, each with its own clock.
 export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: number | null): LiveLine | null {
-  if (holdups.unreachable !== null) return { kind: "unreachable", start: holdups.unreachable };
-  if (holdups.compacting !== null) return { kind: "compacting", start: holdups.compacting };
+  if (holdups.unreachable !== null) return { kind: "unreachable", start: holdups.unreachable, doing: null };
+  if (holdups.compacting !== null) return { kind: "compacting", start: holdups.compacting, doing: null };
   const last = steps.at(-1);
   if (last?.kind === "text") return null;
   const thinking = (last?.kind === "thinking" && last.thought.ms === null) || !toolSteps(steps).some(step => step.state === "run");
-  return { kind: thinking ? "thinking" : "working", start: begun };
+  return { kind: thinking ? "thinking" : "working", start: begun, doing: thinking ? thinkingNow(steps) : null };
 }
 
 /// The model thought `delta`: it goes on the thought it is writing, or
@@ -220,38 +223,126 @@ function addTool(rows: WorkRowAt[], index: number, step: Step) {
   else rows[rows.length - 1] = { kind: "tools", index: last.index, steps: [last.step, step] };
 }
 
+/// A box's fold: the line that sums up the steps it hides, and whether the
+/// reader opened it.
+export interface Fold { summary: string; opened: boolean }
+
 /// What a turn shows, in order: boxes of work rows between its texts. A text
 /// is named by its count among the texts and a box by the text before it,
-/// or `start`, so opening the steps keeps them. The first block is always the `start` box, which holds the heading.
+/// or `start`, so opening a box keeps it open. The first block is always
+/// the `start` box, which holds the turn's heading. A box with steps to
+/// hide has a `fold`.
 export type TurnBlock =
-  | { kind: "work"; key: string; rows: WorkRowAt[] }
+  | { kind: "work"; key: string; fold: Fold | null; rows: WorkRowAt[] }
   | { kind: "text"; key: string; index: number; html: string };
 
-/// The blocks of a turn. Running or open, it shows every step, so each call
-/// stays where it ran between the thoughts. Done and folded, it shows its
-/// texts, and its thoughts when it called no tool.
-export function layout(steps: readonly TurnStep[], running: boolean, opened: boolean): TurnBlock[] {
-  const tools = steps.some(step => step.kind === "tool");
-  const blocks: TurnBlock[] = [{ kind: "work", key: "start", rows: [] }];
+/// The blocks of a turn. Each run of thoughts and calls between two texts
+/// is a box that folds under one line, as a coding agent's log does. Boxes
+/// start folded, or open in a turn that is `open`, as one cut short is;
+/// `toggled` holds the keys of the boxes the reader opened or folded since.
+/// An open box shows every step. Folded, it keeps in view
+/// the calls of agents, the turn's latest call while the turn runs or when
+/// it failed, and its thoughts when it has no call to hide. The thought
+/// being written never shows folded: the live line says it.
+export function layout(steps: readonly TurnStep[], running: boolean, open: boolean, toggled: ReadonlySet<string> = new Set()): TurnBlock[] {
+  const latest = steps.findLastIndex(step => step.kind === "tool");
+  const blocks: TurnBlock[] = [];
   // Texts are named by their count, so a thought the server's copy lacks
   // does not draw a text again.
-  let texts = 0;
+  let texts = 0, box: { key: string; at: number[] } = { key: "start", at: [] };
+  const boxes: { key: string; at: number[] }[] = [box];
 
   steps.forEach((step, index) => {
-    const box = blocks.at(-1);
-
-    if (step.kind === "text") {
-      blocks.push({ kind: "text", key: `text:${texts++}`, index, html: step.html });
-      return;
-    }
-
-    const shown = opened || running || (step.kind === "thinking" && !tools);
-    if (!shown) return;
-    const work = box?.kind === "work" ? box : { kind: "work" as const, key: `after:${box?.key ?? "start"}`, rows: [] };
-    if (work !== box) blocks.push(work);
-    if (step.kind === "thinking") work.rows.push({ kind: "thinking", index, thought: step.thought });
-    else addTool(work.rows, index, step.step);
+    if (step.kind !== "text") { box.at.push(index); return; }
+    blocks.push({ kind: "text", key: `text:${texts}`, index, html: step.html });
+    box = { key: `after:text:${texts++}`, at: [] };
+    boxes.push(box);
   });
 
-  return blocks;
+  const work = boxes.map((each): TurnBlock => {
+    const kept = (index: number) => {
+      const step = steps[index];
+      if (step.kind !== "tool") return false;
+      return step.step.agent !== null || (index === latest && (running || step.step.state === "bad"));
+    };
+    const hides = each.at.some(index => steps[index].kind === "tool" && !kept(index));
+    const live = (index: number) => {
+      const step = steps[index];
+      return running && step.kind === "thinking" && step.thought.ms === null && index === steps.length - 1;
+    };
+    const opened = open !== toggled.has(each.key);
+    const shown = opened ? each.at : each.at.filter(index => kept(index) || (!hides && steps[index].kind === "thinking" && !live(index)));
+    const rows: WorkRowAt[] = [];
+
+    for (const index of shown) {
+      const step = steps[index];
+      if (step.kind === "thinking") rows.push({ kind: "thinking", index, thought: step.thought });
+      else if (step.kind === "tool") addTool(rows, index, step.step);
+    }
+
+    const fold = hides ? { summary: progressSummary(each.at.map(index => steps[index])), opened } : null;
+    return { kind: "work", key: each.key, fold, rows };
+  });
+
+  // Each box goes before the text that ends it; one with nothing to show is
+  // left out, but for the first, which holds the heading.
+  const shows = (block: TurnBlock) => block.kind === "work" && (block.key === "start" || block.fold !== null || block.rows.length > 0);
+  return work.flatMap((block, at) => [...shows(block) ? [block] : [], ...at < blocks.length ? [blocks[at]] : []]);
+}
+
+/// The log's kind of call for a Thingy tool, for its row's icon and the
+/// line that sums up a box.
+export function stepKind(name: string): ToolKind {
+  if (/^(web_search|browser|open_browser)$/.test(name)) return "web";
+  if (/^(exec|node|desktop)$/.test(name)) return "command";
+  if (name === "attach") return "read";
+  return name.startsWith("mcp") || (name && name === name.toUpperCase()) ? "mcp" : "other";
+}
+
+/// A box's steps as one line: how long it thought, then its calls, naming
+/// at most two kinds and counting the rest, each with how many failed:
+/// "Thought for 21s · Ran 8 commands, used 2 other tools (1 failed)".
+/// Thoughts whose length is not known count as none.
+export function progressSummary(steps: readonly TurnStep[]): string {
+  const thoughts = steps.flatMap(step => step.kind === "thinking" ? [step.thought] : []);
+  const ms = thoughts.reduce((total, thought) => total + (thought.ms ?? 0), 0);
+  const thought = thoughts.length ? thoughtLabel(ms > 0 ? ms : null) : "";
+  const calls = toolSteps(steps);
+  return [thought, calls.length ? callsSummary(calls) : ""].filter(Boolean).join(" · ");
+}
+
+/// What each kind of call reads as, in the order a summary names them.
+const KIND_WORDS: readonly { kind: ToolKind; words: (n: number, after: boolean) => string }[] = [
+  { kind: "command", words: n => `ran ${plural(n, "command", "commands")}` },
+  { kind: "web", words: n => `made ${plural(n, "web request", "web requests")}` },
+  { kind: "read", words: n => `read ${plural(n, "file", "files")}` },
+  { kind: "mcp", words: n => `used ${plural(n, "app tool", "app tools")}` },
+  { kind: "other", words: (n, after) => after ? `used ${plural(n, "other tool", "other tools")}` : `used ${plural(n, "tool", "tools")}` },
+];
+
+function callsSummary(calls: readonly Step[]): string {
+  const withFailed = (text: string, list: readonly Step[]) => {
+    const failed = list.filter(call => call.state === "bad").length;
+    return failed ? `${text} (${failed} failed)` : text;
+  };
+  const of = (kind: ToolKind) => calls.filter(call => stepKind(call.name) === kind);
+  const named = KIND_WORDS.filter(each => of(each.kind).length).slice(0, 2);
+  const rest = calls.filter(call => !named.some(each => each.kind === stepKind(call.name)));
+  const parts = named.map((each, at) => withFailed(each.words(of(each.kind).length, at > 0), of(each.kind)));
+  if (rest.length) parts.push(withFailed(`performed ${plural(rest.length, "other action", "other actions")}`, rest));
+  const line = parts.join(", ");
+  return line[0].toUpperCase() + line.slice(1);
+}
+
+/// What the thought being written says now, on one line: its newest
+/// heading (a Markdown heading or a line all in bold), or else its first
+/// line, without the marks. `null` when the turn's newest step is not a
+/// thought still going.
+export function thinkingNow(steps: readonly TurnStep[]): string | null {
+  const last = steps.at(-1);
+  if (last?.kind !== "thinking" || last.thought.ms !== null) return null;
+  const lines = last.thought.text.split("\n").map(line => line.trim()).filter(Boolean);
+  const heading = lines.findLast(line => /^#+\s/.test(line) || /^\*\*[^*]+\*\*$/.test(line));
+  const line = (heading ?? lines[0] ?? "").replace(/^#+\s*/, "").replaceAll("**", "").trim();
+  return line || null;
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, mergeSteps, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, mergeSteps, noHoldups, progressSummary, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, thinkingNow, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null, args: null, output: null });
 
@@ -18,8 +18,8 @@ function streamed(): TurnStep[] {
   return steps;
 }
 
-/// What the blocks show, one word per row.
-const shown = (blocks: TurnBlock[]) => blocks.map(block => block.kind === "text" ? `text ${block.html}` : `${block.key}: ${block.rows.map(row => {
+/// What the blocks show, one word per row, with a box's fold line in brackets.
+const shown = (blocks: TurnBlock[]) => blocks.map(block => block.kind === "text" ? `text ${block.html}` : `${block.key}${block.fold ? ` [${block.fold.summary}${block.fold.opened ? ", open" : ""}]` : ""}: ${block.rows.map(row => {
   switch (row.kind) {
     case "thinking": return `thinking ${row.thought.text}`;
     case "tool": return `tool ${row.step.id}`;
@@ -38,16 +38,41 @@ test("open steps show in order between the texts", () => {
   assert.deepEqual(shown(layout(streamed(), false, true)), [
     "start: thinking First look.",
     "text <p>Progress so far.</p>",
-    "after:text:0: tool a, thinking Check again.",
+    "after:text:0 [Thought for 1s · Used 1 tool, open]: tool a, thinking Check again.",
     "text <p>Second pass done.</p>",
   ]);
 });
 
-test("a folded finished turn shows its texts apart", () => {
-  assert.deepEqual(shown(layout(streamed(), false, false)), ["start: ", "text <p>Progress so far.</p>", "text <p>Second pass done.</p>"]);
+test("a folded finished turn shows its texts, each run of steps under its line", () => {
+  assert.deepEqual(shown(layout(streamed(), false, false)), [
+    // A box with no call to hide shows its thought as it is.
+    "start: thinking First look.",
+    "text <p>Progress so far.</p>",
+    "after:text:0 [Thought for 1s · Used 1 tool]: ",
+    "text <p>Second pass done.</p>",
+  ]);
 });
 
-test("a running turn keeps every call where it ran between its thoughts", () => {
+test("a finished turn keeps its failed last call in view, and counts the failures before it", () => {
+  const steps: TurnStep[] = [];
+  think(steps, "One.", 0);
+  startTool(steps, tool("a"), 1000);
+  endTool(steps, "a", false, "");
+  write(steps, 0, "<p>Trying again.</p>", 2000);
+  think(steps, "Two.", 3000);
+  startTool(steps, tool("b"), 5000);
+  endTool(steps, "b", false, "");
+  write(steps, 1, "<p>It failed.</p>", 6000);
+  assert.deepEqual(shown(layout(steps, false, false)), [
+    "start [Thought for 1s · Used 1 tool (1 failed)]: ",
+    "text <p>Trying again.</p>",
+    // Nothing else to hide: its thought shows as it is.
+    "after:text:0: thinking Two., tool b",
+    "text <p>It failed.</p>",
+  ]);
+});
+
+test("a running turn folds its steps, keeping the call running now", () => {
   const steps: TurnStep[] = [];
   think(steps, "One.", 0);
   startTool(steps, tool("a"), 1000);
@@ -57,20 +82,26 @@ test("a running turn keeps every call where it ran between its thoughts", () => 
   endTool(steps, "b", false, "");
   think(steps, "Three.", 4000);
   startTool(steps, tool("c"), 5000);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c"]);
+  const every = "thinking One., tool a, thinking Two., tool b, thinking Three., tool c";
+  assert.deepEqual(shown(layout(steps, true, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c"]);
   assert.deepEqual(toolSteps(steps).map(step => step.state), ["ok", "bad", "run"]);
+  // Opened by the reader, it shows every step where it ran, and stays open.
+  assert.deepEqual(shown(layout(steps, true, false, new Set(["start"]))), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`]);
 
   write(steps, 0, "<p>Done.</p>", 6000);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c", "text <p>Done.</p>"]);
-  assert.deepEqual(shown(layout(steps, false, false)), ["start: ", "text <p>Done.</p>"]);
-  assert.deepEqual(shown(layout(steps, false, true)), ["start: thinking One., tool a, thinking Two., tool b, thinking Three., tool c", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, false, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: ", "text <p>Done.</p>"]);
+  // A turn cut short starts with every step open, under the line that folds them.
+  assert.deepEqual(shown(layout(steps, false, true)), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`, "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, false, true, new Set(["start"]))), ["start [Thought for 3s · Used 3 tools (1 failed)]: ", "text <p>Done.</p>"]);
 });
 
 test("a running turn shows the calls before and after its texts", () => {
   const steps = streamed().slice(0, 3);
   startTool(steps, tool("b"), 2500);
   startTool(steps, { ...tool("c"), name: "read_mail", label: "Read mail" }, 2600);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0: tools a b, tool c"]);
+  assert.deepEqual(shown(layout(steps, true, true)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0 [Used 3 tools, open]: tools a b, tool c"]);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: thinking First look.", "text <p>Progress so far.</p>", "after:text:0 [Used 3 tools]: tool c"]);
 });
 
 test("a finished turn without tools keeps its thoughts", () => {
@@ -125,10 +156,10 @@ test("repeated calls of one tool share a row that counts them", () => {
   think(steps, "Again.", 3000);
   startTool(steps, move("later"), 4000);
 
-  const box = layout(steps, true, false)[0];
+  const box = layout(steps, true, true)[0];
   if (box.kind !== "work") throw new Error("the turn starts with its work");
   const rows = box.rows;
-  assert.deepEqual(shown([{ kind: "work", key: "start", rows }]), [
+  assert.deepEqual(shown([{ kind: "work", key: "start", fold: null, rows }]), [
     `start: thinking Clean up., tools ${Array.from({ length: 22 }, (_, n) => `m${n}`).join(" ")}, tool batch, thinking Again., tool later`,
   ]);
   // The row sits where the first call ran and keeps each call to open.
@@ -144,7 +175,7 @@ test("calls that read differently keep their own rows", () => {
   const steps: TurnStep[] = [];
   startTool(steps, { id: "a", name: "attach", label: "Reading lease.pdf", state: "run", agent: null, args: null, output: null }, 0);
   startTool(steps, { id: "b", name: "attach", label: "Reading notes.txt", state: "run", agent: null, args: null, output: null }, 1);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: tool a, tool b"]);
+  assert.deepEqual(shown(layout(steps, true, true)), ["start [Read 2 files, open]: tool a, tool b"]);
 });
 
 test("an agent's calls go inside its step, which keeps its own row and ends with its report", () => {
@@ -202,21 +233,21 @@ test("a running turn's line says what holds it up, each from its own start", () 
   startTool(steps, tool("b"), 5000);
   let holdups = noHoldups();
 
-  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0 });
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0, doing: null });
 
   holdups = heldUp(holdups, { kind: "compacting" }, 6000);
-  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000 });
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000, doing: null });
 
   // Out of reach shows over summarizing; trying again keeps its start.
   holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 7000);
   holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 9000);
-  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "unreachable", start: 7000 });
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "unreachable", start: 7000, doing: null });
 
   holdups = heldUp(holdups, { kind: "connection", reach: "back" }, 10000);
-  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000 });
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000, doing: null });
 
   holdups = heldUp(holdups, { kind: "compacted" }, 11000);
-  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0 });
+  assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0, doing: null });
 });
 
 test("anything the model or a tool does ends every holdup", () => {
@@ -231,9 +262,39 @@ test("text written last hides the line, unless the turn is held up", () => {
   write(steps, 0, "<p>Here it is</p>", 0);
 
   assert.equal(liveLine(steps, noHoldups(), 0), null);
-  assert.deepEqual(liveLine(steps, heldUp(noHoldups(), { kind: "connection", reach: "lost" }, 5), 0), { kind: "unreachable", start: 5 });
+  assert.deepEqual(liveLine(steps, heldUp(noHoldups(), { kind: "connection", reach: "lost" }, 5), 0), { kind: "unreachable", start: 5, doing: null });
 });
 
 test("a turn that has done nothing yet thinks", () => {
-  assert.deepEqual(liveLine([], noHoldups(), 42), { kind: "thinking", start: 42 });
+  assert.deepEqual(liveLine([], noHoldups(), 42), { kind: "thinking", start: 42, doing: null });
+});
+
+test("the line says what the thought being written says now", () => {
+  const steps: TurnStep[] = [];
+  think(steps, "Plain start\nmore", 0);
+  assert.equal(thinkingNow(steps), "Plain start");
+  steps.length = 0;
+  think(steps, "**Reading the inbox**\n\nThere are", 0);
+  assert.deepEqual(liveLine(steps, noHoldups(), 0), { kind: "thinking", start: 0, doing: "Reading the inbox" });
+
+  // A new heading is what it thinks now.
+  think(steps, " three.\n\n## Sorting receipts\nSome are old.", 10);
+  assert.equal(thinkingNow(steps), "Sorting receipts");
+
+  // Once a call starts, the thought ended: nothing to say.
+  startTool(steps, tool("a"), 20);
+  assert.equal(thinkingNow(steps), null);
+  assert.deepEqual(liveLine(steps, noHoldups(), 0), { kind: "working", start: 0, doing: null });
+});
+
+test("a box's line names at most two kinds of call and counts the rest", () => {
+  const call = (name: string, state: "ok" | "bad" = "ok"): TurnStep => ({ kind: "tool", step: { ...tool(name), name, state } });
+  const thought = (ms: number | null): TurnStep => ({ kind: "thinking", thought: { text: "", start: 0, ms, touched: false, open: false, ended: true } });
+  assert.equal(progressSummary([thought(21000), ...Array.from({ length: 8 }, () => call("exec")), call("memory"), call("memory", "bad")]),
+    "Thought for 21s · Ran 8 commands, used 2 other tools (1 failed)");
+  assert.equal(progressSummary([call("web_search"), call("attach"), call("GMAIL_FETCH"), call("memory", "bad")]),
+    "Made 1 web request, read 1 file, performed 2 other actions (1 failed)");
+  // A saved thought's length is not known.
+  assert.equal(progressSummary([thought(null), call("memory")]), "Thought · Used 1 tool");
+  assert.equal(progressSummary([thought(400)]), "Thought for 1s");
 });

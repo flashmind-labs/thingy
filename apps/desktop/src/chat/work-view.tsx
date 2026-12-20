@@ -92,16 +92,16 @@ function Prompt({ html }: { html: string }) {
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
-/// between its texts. The heading heads the first box, the live line ends
-/// the last, or follows the text written last when something holds the
-/// turn up after it.
+/// between its texts, each under the line that folds it. The heading heads
+/// the first box, the live line ends the last, or follows the text written
+/// last when something holds the turn up after it.
 function WorkFlow({ value }: { value: WorkView }) {
   const trailing = value.live !== null && value.blocks.at(-1)?.kind === "text";
   const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
   return <>{value.blocks.map((block, index) => block.kind === "text"
     ? <Reply key={block.key} html={block.html} face={block.face} />
-    : <WorkBox key={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} live={index === lastWork ? value.live : null} />)}
-    {trailing && <WorkBox key="live" work={value} rows={NO_ROWS} heading={null} live={value.live} />}</>;
+    : <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />)}
+    {trailing && <WorkBox key="live" box="live" work={value} rows={NO_ROWS} heading={null} fold={null} live={value.live} />}</>;
 }
 const NO_ROWS: readonly WorkRow[] = [];
 
@@ -163,19 +163,21 @@ function answerFromBlock(text: string) {
   if (draft) setAsk(draft);
 }
 
-interface WorkBoxValue { rows: readonly WorkRow[]; heading: TurnHeading | null; live: WorkLive | null }
+interface WorkBoxValue { rows: readonly WorkRow[]; heading: TurnHeading | null; fold: TurnHeading | null; live: WorkLive | null }
 
-/// A box of the turn's thoughts and tool calls, held while the user selects in it.
-function WorkBox({ work, ...value }: WorkBoxValue & { work: WorkView }) {
+/// A box of the turn's thoughts and tool calls, under the line that folds
+/// it, held while the user selects in it.
+function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView; box: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const shown = useHeld(value, box, (a, b) => a.rows === b.rows && a.heading === b.heading && a.live === b.live);
+  const shown = useHeld(value, box, (a, b) => a.rows === b.rows && a.heading === b.heading && a.fold === b.fold && a.live === b.live);
   useLayoutEffect(() => {
     if (box.current) attachLive(box.current, work.touched);
     tickClocks();
   }, [shown]);
-  if (!shown.heading && !shown.rows.length && !shown.live) return null;
+  if (!shown.heading && !shown.fold && !shown.rows.length && !shown.live) return null;
   return <div className="tools dcoderlog" data-key={work.key} ref={box}>
-    {shown.heading && <AgentTurnHeading value={shown.heading} onToggle={work.toggleSteps} />}
+    {shown.heading && <AgentTurnHeading value={shown.heading} />}
+    {shown.fold && <AgentTurnHeading value={shown.fold} onToggle={() => work.toggleSteps(name)} />}
     {shown.rows.map(row => {
       switch (row.kind) {
         case "thinking": return <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />;
@@ -490,6 +492,6 @@ const LIVE_LEADS: Record<WorkLive["kind"], string> = {
   unreachable: "Can't reach Thingy's server, retrying",
 };
 function LiveLine({ value }: { value: WorkLive }) {
-  const lead = LIVE_LEADS[value.kind];
+  const lead = value.doing ?? LIVE_LEADS[value.kind];
   return <div className="dthink dlive live"><span className="lb" title={lead}>{lead}</span>{value.start !== null && <Since className="since" start={value.start} />}</div>;
 }

@@ -143,10 +143,10 @@ test("a stopped reply keeps what it showed: its steps, open, and its text", asyn
   stop();
   runFrames();
   const element = turnElement(turn)!;
-  assert.match(element.querySelector(".dcoderturn")?.textContent ?? "", /1 tool call/);
+  assert.match(element.querySelector(".dcoderturn button")?.textContent ?? "", /Made 1 web request/);
   assert.match(element.textContent ?? "", /So far it looks/);
   assert.match(element.querySelector(".dstopped")?.textContent ?? "", /Stopped/);
-  // The steps stay as they showed while it ran, and fold like a finished turn's.
+  // Its steps start open, and fold like a finished turn's.
   assert.ok(element.querySelector(".tool.step"), "the steps still show");
   assert.match(element.textContent ?? "", /Looking it up/);
   (element.querySelector(".dcoderturn button") as HTMLButtonElement).click();
@@ -302,7 +302,7 @@ test("two prompts sent into a reply at once leave no empty turn with a heading",
 
   assert.equal(!!turnElement(first!)?.querySelector(".dcoderturn"), false, "no heading over nothing done");
   assert.doesNotMatch(said(first!), /Worked/);
-  assert.match(turnElement(second!)?.querySelector(".dcoderturn")?.textContent ?? "", /1 tool call/);
+  assert.match(turnElement(second!)?.querySelector(".dcoderturn button")?.textContent ?? "", /Used 1 tool/);
   delete answers.steer_run;
 });
 
