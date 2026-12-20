@@ -413,9 +413,10 @@ const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
 /// live while it runs, and its report once it ended.
 const AgentStepRow = memo(function AgentStepRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
   const [open, setOpen] = useState(false);
+  const [arrived] = useState(step.state === "run");
   const calls = agent.steps.length;
   const status = step.state === "run" ? `${calls ? `${calls} ${calls === 1 ? "step" : "steps"}, ` : ""}running` : step.state === "stop" ? "stopped" : step.state === "bad" ? "failed" : calls ? `${calls} ${calls === 1 ? "step" : "steps"}` : "";
-  return <div className={`dtrun dagent${open ? " open" : ""}`}>
+  return <div className={`dtrun dagent${open ? " open" : ""}${arrived ? " dstep-in" : ""}`}>
     <button aria-expanded={open} aria-label={`${step.label}${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span title={step.label}>{step.label}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
     {agent.stop && <button className="dstop" aria-label={`Stop ${step.label}`} onClick={event => { event.stopPropagation(); agent.stop?.(); }}>Stop</button>}
     <div className="bd"><div><div className="in">{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="dsum">{agent.summary}</div>}</div></div></div>
@@ -425,10 +426,12 @@ const AgentStepRow = memo(function AgentStepRow({ step, agent }: { step: WorkSte
 /// what it was called with and what it returned, drawn only while open.
 const CallRow = memo(function CallRow({ step }: { step: WorkStep }) {
   const [open, setOpen] = useState(false);
+  // A call that shows up running arrived while watched, so it rises in.
+  const [arrived] = useState(step.state === "run");
   const panel = useId();
   const toggle = () => { if (!window.getSelection()?.toString()) setOpen(shown => !shown); };
   return <>
-    <div className={`dcoderen tool row step${open ? " full" : ""}`} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
+    <div className={`dcoderen tool row step${open ? " full" : ""}${arrived ? " dstep-in" : ""}`} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
     {open && step.details && <StepDetailsView id={panel} details={step.details} running={step.state === "run"} />}
   </>;
 });

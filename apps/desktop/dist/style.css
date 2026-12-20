@@ -121,10 +121,19 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
 /* A hidden window keeps no spinner turning (ui/active.ts sets data-hidden). */
 :root[data-hidden] :is(.dspin, .drun) { animation-play-state: paused }
 /* A Mermaid block not yet drawn announces itself to chat/diagrams.ts as it shows. */
-/* Found even with Reduce motion on, which removes every other animation. */
+/* Found even with Reduce motion on, which stops most other animation. */
 pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !important }
 @keyframes diagram-found { from { opacity: .99 } }
 .dok { color: var(--accent); display: grid } .dbad { color: var(--err); display: grid }
+/* A step seen running: it rises in, and when it finishes its spinner fades as the check draws itself. */
+.dstep-in { animation: dstep-in 240ms var(--ease-out) both }
+@keyframes dstep-in { from { opacity: 0; transform: translateY(6px) } }
+.dok.drawn > * { grid-area: 1 / 1; place-self: center }
+/* The ring is the spinner it took over from, not one that shows work still running. */
+.dok.drawn .dring { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite, dring-out 220ms var(--ease-out) forwards }
+@keyframes dring-out { to { opacity: 0 } }
+.dok.drawn path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: dcheck-draw 220ms var(--ease-out) 60ms forwards }
+@keyframes dcheck-draw { to { stroke-dashoffset: 0 } }
 .caret { display: inline-block; width: 2px; height: 16px; margin-left: 1px; background: var(--accent); vertical-align: -3px }
 
 .dbtn[hidden] { display: none }
@@ -280,7 +289,16 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .code { font-family: var(--mono); font-size: 15px; letter-spacing: .12em; color: var(--fg); user-select: text }
 .wait { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border) }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+/* Reduce motion stops animation by its name only, so a spinner keeps its phase delay. Spinners show work
+   in progress and do not travel, so they keep turning; what rises or pops in fades in briefly instead. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-name: none !important; transition: none !important }
+  :is(.dspin, .drun) { animation-name: spin !important }
+  .dok.drawn .dring { opacity: 0 }
+  .dok.drawn path { stroke-dashoffset: 0 }
+  :is(.dstep-in, .dok.drawn svg, .dwelcome :is(.davatar, h1, p, .dstarters), .dconnect-in, .dmicerr) { animation: dfade 150ms ease both !important }
+  @keyframes dfade { from { opacity: 0 } }
+}
 
 /* File cards and chat actions, as in the desktop mock. */
 .dhead { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border) }
@@ -1961,7 +1979,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dwelcome .davatar { animation: dpop .5s var(--glide) both }
 .dwelcome :is(h1, p, .dstarters) { animation: drise .5s var(--glide) both }
 .dwelcome p { animation-delay: 60ms } .dwelcome .dstarters { animation-delay: 120ms }
-@media (prefers-reduced-motion: reduce) { .dwelcome :is(.davatar, h1, p, .dstarters) { animation: none } }
 
 /* The connect screen: over the whole window until the app has its assistant. */
 .dconnect { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: 32px 24px; background: var(--ink); color: var(--fg) }
@@ -1996,7 +2013,6 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }
-@media (prefers-reduced-motion: reduce) { .dconnect-in { animation: none } }
 
 /* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
 :root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .dcoderturn) { display: none }

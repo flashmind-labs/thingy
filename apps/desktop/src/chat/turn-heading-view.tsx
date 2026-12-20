@@ -1,6 +1,6 @@
 // Parts a turn's rows share in a Thingy chat and a coding agent's log: the
 // heading, a step's mark and a running clock.
-import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clock, duration, heading, type TurnState } from "./turn-format.ts";
 import { Icon } from "../ui/icons.tsx";
 import { onShownChange, paneShown } from "../ui/active.ts";
@@ -33,7 +33,11 @@ export const AgentTurnHeading = memo(function AgentTurnHeading({ value, onToggle
 /// How a step stands: done, failed, running or did not finish.
 export type StepMark = "done" | "failed" | "running" | "stopped" | "none";
 
+/// A step seen running hands its spinner over to a check that draws itself;
+/// one already done when it showed, as in a reopened chat, shows a plain check.
 export function StepMarkView({ mark }: { mark: StepMark }) {
+  const [seenRunning] = useState(mark === "running");
+  if (mark === "done" && seenRunning) return <span className="dok drawn" title="Done"><span className="dring" /><Icon name="check" /></span>;
   if (mark === "done") return <span className="dok" title="Done"><Icon name="check" /></span>;
   if (mark === "failed") return <span className="dbad" title="Failed"><Icon name="x" /></span>;
   if (mark === "running") return <span className="dspin" title="Running" />;
