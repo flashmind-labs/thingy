@@ -516,7 +516,9 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dhosts-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px }
 .dhosts-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--elev); color: var(--muted); font-weight: 500; font-size: 12px }
 .dhosts-tbl th, .dhosts-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap }
-.dhosts-tbl tbody th { font-weight: 500 }
+.dhosts-tbl tbody th { font-weight: 500; white-space: normal; overflow-wrap: anywhere; min-width: 120px }
+.dhosts-tbl td:has(.dhosts-why) { white-space: normal }
+.dhosts-tbl td:last-child, .dhosts-tbl th:last-child { width: 1%; padding-right: 0 }
 .dhosts-tbl tr.out > :not(:last-child) { color: var(--muted) }
 .dhosts-sec th { padding-top: 14px; border-bottom: 0; color: var(--muted); font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; font-weight: 500 }
 .dhosts-rank { display: inline-flex; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); font-size: 12px }
