@@ -1207,7 +1207,8 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         panic!("expected the batch's card");
     };
     assert_eq!(query_id, "bin");
-    assert_eq!(approval.action, "batch modify messages");
+    // The title says what the batch does and to how many, so the labels and count are not repeated.
+    assert_eq!(approval.action, "Move 40 emails to Trash");
     let shown: Vec<_> = approval
         .fields
         .iter()
@@ -1217,8 +1218,6 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         shown,
         [
             ("Warning", "Deletes or moves to the bin"),
-            ("Add labels", "TRASH"),
-            ("Messages", "40"),
             ("Subject", "Renew example.com"),
             ("From", "billing@example.com"),
             ("Subject", "New listings"),
@@ -1226,12 +1225,9 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
             ("And", "38 more"),
         ]
     );
-    // Each email is its own item; the counts and labels are the card's.
+    // Each email is its own item.
     let items: Vec<_> = approval.fields.iter().map(|f| f.item).collect();
-    assert_eq!(
-        items,
-        [None, None, None, Some(1), Some(1), Some(2), Some(2), None]
-    );
+    assert_eq!(items, [None, Some(1), Some(1), Some(2), Some(2), None]);
     // No bare ID reaches the card.
     assert!(shown.iter().all(|(_, value)| !value.contains("m17")));
     // Fastmail's delete counts the same way.
@@ -1738,13 +1734,14 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
             ("Warning", "Deletes or moves to the bin", None),
             ("Subject", "Your receipt", Some(1)),
             ("From", "shop@example.com", Some(1)),
-            ("Destination", "archive", Some(1)),
+            // The moves go different places, so each says where in plain words.
+            ("Action", "Archive this email", Some(1)),
             ("Subject", "Weekly digest", Some(2)),
             ("From", "news@example.com", Some(2)),
-            ("Destination", "deleteditems", Some(2)),
+            ("Action", "Move this email to Deleted Items", Some(2)),
             // An email no result named shows the ID the call gives.
             ("Message", "m3", Some(3)),
-            ("Destination", "archive", Some(3)),
+            ("Action", "Archive this email", Some(3)),
         ]
     );
 
@@ -1757,6 +1754,26 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
     };
     assert_eq!(query_id, "b");
     assert_eq!(approval.fields.iter().filter_map(|f| f.item).max(), Some(2));
+    // Moves that all go one place are one plain title, and the items do not repeat it.
+    let mut same = Conversation::new();
+    same.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            move_call("a", "m1", "archive"),
+            move_call("c", "m3", "archive"),
+        ],
+        None,
+    ));
+    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&same, false) else {
+        panic!("expected one card for the moves");
+    };
+    assert_eq!(approval.action, "Archive 2 emails");
+    assert!(
+        approval
+            .fields
+            .iter()
+            .all(|f| f.label != "Action" && f.label != "Destination")
+    );
 }
 
 #[tokio::test]
@@ -2196,4 +2213,43 @@ fn a_failed_read_says_what_the_provider_answered() {
     let bare: flashmind::tools::composio::ExecuteResponse =
         serde_json::from_value(json!({"successful": false, "data": {}})).unwrap();
     assert_eq!(failure_reason(&bare), "no reason given");
+}
+
+#[test]
+fn a_label_card_names_the_users_label_from_the_chat() {
+    let call = |id: &str| {
+        ConversationEntry::assistant_with_tool_calls(
+            "",
+            vec![ToolCall {
+                id: id.into(),
+                name: "gmail_batch_modify_messages".into(),
+                arguments: json!({
+                    "userId": "me",
+                    "messageIds": ["m1", "m2"],
+                    "addLabelIds": ["Label_123"],
+                }),
+            }],
+            None,
+        )
+    };
+    let card = |conversation: &Conversation| match waiting_approval(conversation, false) {
+        Some(HistoryEntry::Approval { approval, .. }) => approval,
+        _ => panic!("expected the label's card"),
+    };
+
+    // With no name for the label, the card keeps the tool's title and its raw labels.
+    let mut conversation = Conversation::new();
+    conversation.add(call("unnamed"));
+    let approval = card(&conversation);
+    assert_eq!(approval.action, "batch modify messages");
+    assert!(approval.fields.iter().any(|f| f.label == "Add labels"));
+
+    let mut conversation = Conversation::new();
+    let labels =
+        json!({"data": {"labels": [{"id": "Label_123", "name": "Taxes", "type": "user"}]}});
+    conversation.add(ConversationEntry::tool("labels", labels.to_string()));
+    conversation.add(call("named"));
+    let approval = card(&conversation);
+    assert_eq!(approval.action, "Label 2 emails 'Taxes'");
+    assert!(approval.fields.is_empty());
 }

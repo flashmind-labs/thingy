@@ -1,6 +1,10 @@
 //! What an approval card shows: the call's fields and the records its IDs name.
 
-use super::{MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolApp, ToolSlug, capitalize, is_listed};
+use super::{
+    MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolApp, ToolSlug, capitalize,
+    effects::{FolderNames, group_effect, mail_effect, unsaid},
+    is_listed,
+};
 use crate::{
     account::user::User,
     protocol::{ApprovalField, EmailRef, MailApp},
@@ -212,17 +216,20 @@ pub(super) fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalFie
 }
 
 /// The card of several calls of one tool that one answer covers: a warning when one of them
-/// has one, then each call as an item, named by `named`, its records, where those were found.
+/// has one, then each call as an item, named by `named`, its records, where those were found,
+/// and the arguments the card's title does not say.
 pub(super) fn group_fields(
     app: &ToolApp,
     group: &[&ToolCall],
     named: Vec<Vec<ApprovalField>>,
+    names: &FolderNames,
 ) -> Vec<ApprovalField> {
     let mut shown: Vec<ApprovalField> = group
         .iter()
         .find_map(|call| warning(app, &ToolSlug::new(&call.name), &call.arguments))
         .into_iter()
         .collect();
+    let said = group_effect(group, names).is_some();
 
     for ((call, mut about), item) in group.iter().zip(named).zip(1..) {
         // With no record found to tell it by, an item shows the start of the ID it names.
@@ -230,7 +237,17 @@ pub(super) fn group_fields(
             about = id_fields(&call.arguments);
         }
 
-        about.extend(fields(&call.arguments));
+        // When the calls do different things to mail, each says its own.
+        if !said && let Some(effect) = mail_effect(&call.name, &call.arguments, names) {
+            about.push(ApprovalField {
+                label: "Action".to_owned(),
+                value: effect.title(),
+                item: None,
+                email: None,
+            });
+        }
+
+        about.extend(fields(&unsaid(&call.name, &call.arguments, names)));
         shown.extend(in_item(about, item));
     }
 

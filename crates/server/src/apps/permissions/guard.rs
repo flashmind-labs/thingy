@@ -1,10 +1,12 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, action_name,
-    append_fields, approval_for, call_fields, describe_call, group_fields, group_records, lookup,
-    lookup_in, named_count, reads_by_hint, records,
-    records::{chat_results, group_items},
+    Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, append_fields,
+    approval_for, call_fields, call_title, describe_call,
+    effects::{FolderNames, LIST_LABELS, mail_effect, needs_labels},
+    group_fields, group_records, group_title, lookup, lookup_in, named_count, reads_by_hint,
+    records,
+    records::{chat_results, find_call, group_items, read_record},
     row, went_through,
 };
 use crate::{
@@ -327,14 +329,22 @@ pub(crate) fn waiting_approval(
     let call = open.first()?.clone();
     let (app, _) = lookup_in(&call.name, is_project)?;
     let group = approval_group(&open, &call.id);
+    let names = FolderNames::from_results(&chat_results(conversation));
+    let action = if group.len() > 1 {
+        group_title(&app, &group, &names)
+    } else {
+        call_title(&app, &call.name, &call.arguments, &names)
+    };
     let fields = match app {
         ToolApp::Mac => {
             let goal = crate::app::desktop::goal("", conversation);
             crate::tools::mac::approval_fields(&goal, &call.name, &call.arguments)
         }
-        _ if group.len() > 1 => group_fields(&app, &group, group_records(&group, conversation)),
+        _ if group.len() > 1 => {
+            group_fields(&app, &group, group_records(&group, conversation), &names)
+        }
         _ => {
-            let mut fields = call_fields(&app, &call.name, &call.arguments);
+            let mut fields = call_fields(&app, &call.name, &call.arguments, &names);
             append_fields(&mut fields, records(&call, conversation));
             fields
         }
@@ -342,7 +352,7 @@ pub(crate) fn waiting_approval(
     Some(HistoryEntry::Approval {
         approval: Approval {
             app: app.name(),
-            action: action_name(&app, ToolSlug::new(&call.name).as_ref()),
+            action,
             fields,
         },
         query_id: call.id,
@@ -351,6 +361,8 @@ pub(crate) fn waiting_approval(
 
 /// Fills in the card of the parked call `call_id`: what its records are or, when the reply
 /// made several calls of its tool, each of them as an item, so one answer covers them all.
+/// A call that labels or moves mail gets its plain title, naming the user's own labels and
+/// folders from the chat or, for Gmail, a read of its labels.
 pub(crate) async fn describe_parked(
     user: &User,
     approval: &mut Approval,
@@ -358,20 +370,56 @@ pub(crate) async fn describe_parked(
     conversation: &Conversation,
 ) {
     let open = open_calls(conversation);
-    let group = approval_group(&open, call_id);
+    let mut group = approval_group(&open, call_id);
+
+    if group.is_empty() {
+        group = find_call(call_id, conversation).into_iter().collect();
+    }
+
+    let known = chat_results(conversation);
+    let names = folder_names(user, &group, &known).await;
 
     if group.len() > 1
         && let Some((app, _)) = lookup(&group[0].name)
     {
-        let named = group_items(user, &group, &chat_results(conversation)).await;
-        approval.fields = group_fields(&app, &group, named);
+        let named = group_items(user, &group, &known).await;
+        approval.action = group_title(&app, &group, &names);
+        approval.fields = group_fields(&app, &group, named, &names);
         return;
+    }
+
+    if let [call] = group.as_slice()
+        && mail_effect(&call.name, &call.arguments, &names).is_some()
+        && let Some((app, _)) = lookup(&call.name)
+    {
+        approval.action = call_title(&app, &call.name, &call.arguments, &names);
+        approval.fields = call_fields(&app, &call.name, &call.arguments, &names);
     }
 
     append_fields(
         &mut approval.fields,
         describe_call(user, call_id, conversation).await,
     );
+}
+
+/// The names of labels and folders `known` results give, and Gmail's labels when a call of
+/// `group` names one of the user's that they do not.
+async fn folder_names(user: &User, group: &[&ToolCall], known: &[Value]) -> FolderNames {
+    let mut names = FolderNames::from_results(known);
+
+    if !group
+        .iter()
+        .any(|call| needs_labels(&call.name, &call.arguments, &names))
+    {
+        return names;
+    }
+
+    match read_record(user, LIST_LABELS, None, Default::default()).await {
+        Ok(found) => names.extend(&[found]),
+        Err(error) => log::debug!("approval: unable to read {LIST_LABELS}: {error:#}"),
+    }
+
+    names
 }
 
 /// [`allow_always`] in a chat that may be a project's.

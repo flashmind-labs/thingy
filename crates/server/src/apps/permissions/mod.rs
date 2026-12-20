@@ -2,10 +2,12 @@
 //! A tool Thingy does not know is taken to write, unless a server the user added says its tool only reads.
 
 mod actions;
+mod effects;
 mod guard;
 mod records;
 pub(crate) mod safety;
 pub(crate) use actions::{actions_since, describe_action, went_through};
+use effects::{FolderNames, group_effect, mail_effect, unsaid};
 pub(crate) use guard::{
     ApprovalPayload, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,
     app_call_acts, approval_group, close_open_calls, describe_parked, guard, guard_asking,
@@ -31,6 +33,7 @@ use crate::{
     store::{AppPermissionRow, ChatAllow},
     tools::mac::{self, MacTool},
 };
+use flashmind::types::ToolCall;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -291,15 +294,36 @@ pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp
 
 /// The card that asks to allow `tool` with `args`.
 pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval {
+    let names = FolderNames::default();
     Approval {
         app: app.name(),
-        action: action_name(app, ToolSlug::new(tool).as_ref()),
-        fields: call_fields(app, tool, args),
+        action: call_title(app, tool, args, &names),
+        fields: call_fields(app, tool, args, &names),
     }
 }
 
-/// What a card shows of a call: a warning when it sends, deletes or is unknown, then its arguments.
-fn call_fields(app: &ToolApp, tool: &str, args: &Value) -> Vec<ApprovalField> {
+/// A card's title for one call: what it does to mail when it labels or moves some, such as
+/// "Archive 2 emails", else the tool's name.
+fn call_title(app: &ToolApp, tool: &str, args: &Value, names: &FolderNames) -> String {
+    mail_effect(tool, args, names).map_or_else(
+        || action_name(app, ToolSlug::new(tool).as_ref()),
+        |effect| effect.title(),
+    )
+}
+
+/// [`call_title`] for the several calls of one tool that one card lists.
+fn group_title(app: &ToolApp, group: &[&ToolCall], names: &FolderNames) -> String {
+    match group_effect(group, names) {
+        Some(effect) => effect.title(),
+        None => group.first().map_or_else(String::new, |call| {
+            action_name(app, ToolSlug::new(&call.name).as_ref())
+        }),
+    }
+}
+
+/// What a card shows of a call: a warning when it sends, deletes or is unknown, then the
+/// arguments its title does not say.
+fn call_fields(app: &ToolApp, tool: &str, args: &Value, names: &FolderNames) -> Vec<ApprovalField> {
     if let ToolApp::Mac = app {
         return mac::approval_fields("", tool, args);
     }
@@ -307,7 +331,7 @@ fn call_fields(app: &ToolApp, tool: &str, args: &Value) -> Vec<ApprovalField> {
     let mut shown: Vec<ApprovalField> = warning(app, &ToolSlug::new(tool), args)
         .into_iter()
         .collect();
-    shown.extend(fields(args));
+    shown.extend(fields(&unsaid(tool, args, names)));
     shown
 }
 
