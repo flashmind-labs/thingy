@@ -21,6 +21,8 @@ pub struct WorkQuestion {
     pub app: String,
     pub action: String,
     pub fields: Vec<Field>,
+    /// Every argument the call sends, as JSON with secrets masked; empty when unknown.
+    pub arguments: String,
 }
 
 impl WorkQuestion {
@@ -37,6 +39,7 @@ impl WorkQuestion {
                 .cloned()
                 .map(Field::from)
                 .collect(),
+            arguments: pending.approval.arguments.clone(),
         }
     }
 

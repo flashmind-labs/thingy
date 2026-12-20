@@ -7,7 +7,7 @@ use super::{
     group_fields, group_records, group_title, lookup, lookup_in, named_count, reads_by_hint,
     records,
     records::{chat_results, find_call, group_items, read_record},
-    row, went_through,
+    row, shown_arguments, shown_calls, went_through,
 };
 use crate::{
     account::user::User,
@@ -359,11 +359,16 @@ pub(crate) fn waiting_approval(
             fields
         }
     };
+    let arguments = match group.is_empty() {
+        true => shown_arguments(&call.arguments),
+        false => shown_calls(group.iter().map(|call| &call.arguments)),
+    };
     Some(HistoryEntry::Approval {
         approval: Approval {
             app: app.name(),
             action,
             fields,
+            arguments,
         },
         query_id: call.id,
     })
@@ -384,6 +389,10 @@ pub(crate) async fn describe_parked(
 
     if group.is_empty() {
         group = find_call(call_id, conversation).into_iter().collect();
+    }
+
+    if !group.is_empty() {
+        approval.arguments = shown_calls(group.iter().map(|call| &call.arguments));
     }
 
     let known = chat_results(conversation);

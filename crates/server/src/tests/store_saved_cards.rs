@@ -61,6 +61,7 @@ async fn a_card_saved_before_emails_opens_them_after_a_start() {
                     app: "Outlook".to_owned(),
                     action: "batch move messages".to_owned(),
                     fields: old,
+                    arguments: String::new(),
                 },
             },
         },

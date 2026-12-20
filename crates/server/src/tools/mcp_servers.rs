@@ -177,6 +177,7 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
         app: APP_NAME.to_owned(),
         action: ADD_ACTION.to_owned(),
         fields,
+        arguments: String::new(),
     }
 }
 
@@ -500,6 +501,7 @@ impl Tool for RemoveMcpServerTool {
                     field("Name", server.name.clone()),
                     field("Connects to", permissions::shown_text(&server.url)),
                 ],
+                arguments: String::new(),
             };
             return Ok(ToolResult::interrupt(
                 id,

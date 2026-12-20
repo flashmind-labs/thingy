@@ -49,7 +49,7 @@ export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; r
 export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; running: boolean; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
 export type Source = WebSource & { site: string };
 export interface ReplyActions { copy: boolean; agent: string | null }
-export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; once: boolean; answer: (decision: Decision) => void }
+export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; arguments: string; once: boolean; answer: (decision: Decision) => void }
 /// A command asking for a secret: its card while it asks, then what became
 /// of it. The secret itself is never part of the view.
 export interface SecretView { ask: SecretAsk; phase: SecretPhase; answer: (answer: SecretAnswer) => void }

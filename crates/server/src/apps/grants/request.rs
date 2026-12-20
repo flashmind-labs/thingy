@@ -327,6 +327,7 @@ pub(super) async fn card(
         app,
         action: format!("{action} for a routine"),
         fields,
+        arguments: String::new(),
     }
 }
 

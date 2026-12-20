@@ -153,6 +153,7 @@ impl Step {
                 query_id: query_id.clone(),
                 approval: Approval {
                     fields: Vec::new(),
+                    arguments: String::new(),
                     ..approval.clone()
                 },
             },
@@ -343,7 +344,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts";
+    c.description, t.thoughts, a.arguments";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -409,6 +410,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
                 app: row.try_get(17)?,
                 action: row.try_get(18)?,
                 fields: Vec::new(),
+                arguments: row.try_get::<Option<String>, _>(21)?.unwrap_or_default(),
             },
         },
         Role::Member => StoredBody::Member {
@@ -561,6 +563,16 @@ async fn insert_step(
                 .bind(pg_text(&approval.action))
                 .execute(&mut *tx)
                 .await?;
+
+                // The transcript backfill saves cards before the column exists, and with none.
+                if !approval.arguments.is_empty() {
+                    sqlx::query("UPDATE approvals SET arguments = $2 WHERE message_id = $1")
+                        .bind(id)
+                        .bind(pg_text(&approval.arguments))
+                        .execute(&mut *tx)
+                        .await?;
+                }
+
                 let labels: Vec<Cow<'_, str>> = approval
                     .fields
                     .iter()

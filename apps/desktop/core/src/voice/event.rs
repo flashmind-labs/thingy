@@ -158,6 +158,7 @@ impl TryFrom<&Notice> for Waiting {
                     .cloned()
                     .map(Field::from)
                     .collect(),
+                arguments: pending.approval.arguments.clone(),
             },
             work: pending.run_id.is_empty(),
         })

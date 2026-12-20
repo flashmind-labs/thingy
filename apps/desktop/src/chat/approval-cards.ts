@@ -26,6 +26,9 @@ export interface Asking {
   app: string;
   action: string;
   fields: ApprovalField[];
+  /// Every argument the call sends, as JSON with secrets masked; empty when
+  /// the server sent none.
+  arguments: string;
 }
 
 /// The user's answer to an approval card.
@@ -44,10 +47,10 @@ const ONCE = /^install |^remove an MCP server$/;
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();
 
-export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields }: Asking) {
+export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields, arguments: args }: Asking) {
   if (answeredTurns.has(query_id)) return;
   const grant = forRoutine(action), once = onlyOnce(action);
-  setView(turn, { approval: { app, action, fields, once, answer: decision => void answer(decision) }, answered: null });
+  setView(turn, { approval: { app, action, fields, arguments: args ?? "", once, answer: decision => void answer(decision) }, answered: null });
   const e = entry(id);
   e.approval = { queryId: query_id, turn, grant, once };
   e.body ??= turn.body;

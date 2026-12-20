@@ -144,6 +144,7 @@ impl Call {
             app: app.to_owned(),
             action: action.to_owned(),
             fields,
+            arguments: String::new(),
         }
     }
 }

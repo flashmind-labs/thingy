@@ -145,6 +145,7 @@ pub enum BarEvent {
         app: String,
         action: String,
         fields: Vec<Field>,
+        arguments: String,
     },
     /// The assistant asks for a secret for command session `session`, which
     /// runs `command` in `cwd` (empty when not given) on `host`.
@@ -794,6 +795,7 @@ impl Thingy {
                             app: approval.app,
                             action: approval.action,
                             fields: approval.fields.into_iter().map(Field::from).collect(),
+                            arguments: approval.arguments,
                         };
                         hear.approval(&asking);
                         BarEvent::Approval {
@@ -801,6 +803,7 @@ impl Thingy {
                             app: asking.app,
                             action: asking.action,
                             fields: asking.fields,
+                            arguments: asking.arguments,
                         }
                     }
                     DeviceQuery::Choice { ask } => BarEvent::Choice {

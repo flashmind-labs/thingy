@@ -15,6 +15,7 @@ fn the_orb_reads_an_approval_and_its_answer() {
                 item: None,
                 email: None,
             }],
+            arguments: r#"{"to":"alex@example.com"}"#.into(),
         },
         work: false,
     };
@@ -29,6 +30,7 @@ fn the_orb_reads_an_approval_and_its_answer() {
                 "app": "Fastmail",
                 "action": "Send email",
                 "fields": [{ "label": "To", "value": "Alex", "item": null, "email": null }],
+                "arguments": r#"{"to":"alex@example.com"}"#,
             },
             "work": false,
         })

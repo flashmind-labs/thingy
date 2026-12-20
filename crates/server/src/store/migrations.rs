@@ -562,6 +562,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "routine label source",
         include_str!("../../migrations/0127_routine_label_source.sql"),
     ),
+    (
+        128,
+        "approval arguments",
+        include_str!("../../migrations/0128_approval_arguments.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

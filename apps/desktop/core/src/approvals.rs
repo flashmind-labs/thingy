@@ -39,6 +39,8 @@ pub struct Asking {
     pub app: String,
     pub action: String,
     pub fields: Vec<Field>,
+    /// Every argument the call sends, as JSON with secrets masked; empty when unknown.
+    pub arguments: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

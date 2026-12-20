@@ -147,6 +147,7 @@ async fn approval_steps_keep_which_item_each_field_describes() {
                     app: "Fastmail".to_owned(),
                     action: "update email".to_owned(),
                     fields: fields.clone(),
+                    arguments: r#"{"ids":["m1","m2"],"token":"••••••"}"#.to_owned(),
                 },
             },
         },
@@ -170,17 +171,20 @@ async fn approval_steps_keep_which_item_each_field_describes() {
         .await
         .unwrap();
 
-    let stored: Vec<Vec<ApprovalField>> = store
+    let stored: Vec<(Vec<ApprovalField>, String)> = store
         .chat_messages(chat)
         .await
         .unwrap()
         .into_iter()
         .filter_map(|message| match message.body {
-            StoredBody::Approval { approval, .. } => Some(approval.fields),
+            StoredBody::Approval { approval, .. } => Some((approval.fields, approval.arguments)),
             _ => None,
         })
         .collect();
-    assert_eq!(stored, [fields]);
+    assert_eq!(
+        stored,
+        [(fields, r#"{"ids":["m1","m2"],"token":"••••••"}"#.to_owned())]
+    );
 }
 
 #[tokio::test]
@@ -335,6 +339,7 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
                         item: None,
                         email: None,
                     }],
+                    arguments: "{\"command\":\"cat\0\"}".to_owned(),
                 },
             },
         },

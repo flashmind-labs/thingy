@@ -334,6 +334,7 @@ pub(crate) fn card(secrets: &[&OpenedSecret], command: &str) -> Approval {
         app: CARD_APP.to_owned(),
         action: format!("use {}", uses(secrets)),
         fields: vec![field("Runs", command.to_owned())],
+        arguments: String::new(),
     }
 }
 

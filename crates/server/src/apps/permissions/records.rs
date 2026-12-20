@@ -1158,6 +1158,82 @@ pub(crate) fn shown_text(text: &str) -> String {
     }
 }
 
+/// What a card shows in place of a secret argument.
+pub(crate) const MASKED: &str = "••••••";
+
+/// Every argument of a call as a card's "All parameters" show them, as JSON: values under
+/// keys that name a secret masked, web links that carry a query or sign-in as [`shown_url`].
+/// Empty when the call has no arguments.
+pub(crate) fn shown_arguments(args: &Value) -> String {
+    match args {
+        Value::Null => String::new(),
+        Value::Object(map) if map.is_empty() => String::new(),
+        args => masked(args).to_string(),
+    }
+}
+
+/// [`shown_arguments`] for the several calls one card asks about, as a list in call order.
+pub(crate) fn shown_calls<'a>(calls: impl IntoIterator<Item = &'a Value>) -> String {
+    let calls: Vec<Value> = calls.into_iter().map(masked).collect();
+
+    match calls.as_slice() {
+        [] => String::new(),
+        [only] => shown_arguments(only),
+        _ => Value::Array(calls).to_string(),
+    }
+}
+
+/// `value` with secrets masked, as [`shown_arguments`] says.
+fn masked(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match secret_key(key) && !value.is_null() {
+                        true => Value::String(MASKED.to_owned()),
+                        false => masked(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(masked).collect()),
+        Value::String(text) => match shown_text(text) {
+            shown if shown == text.trim() => Value::String(text.clone()),
+            shown => Value::String(shown),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Whether an argument named `key` holds a secret, such as `api_key`, `Authorization` or
+/// `refreshToken`.
+fn secret_key(key: &str) -> bool {
+    const PARTS: &[&str] = &[
+        "token",
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "authorization",
+        "apikey",
+        "accesskey",
+        "privatekey",
+        "bearer",
+        "cookie",
+        "signature",
+        "credential",
+    ];
+    const WHOLE: &[&str] = &["auth", "key", "pin", "otp", "sig", "passcode"];
+
+    let key: String = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    PARTS.iter().any(|part| key.contains(part)) || WHOLE.contains(&key.as_str())
+}
+
 /// A Fastmail `{"name", "email"}` recipient as "Jo <jo@example.com>".
 pub(super) fn address(item: &Value) -> Option<String> {
     let email = item

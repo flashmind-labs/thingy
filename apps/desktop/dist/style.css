@@ -206,6 +206,17 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dcard .acts .dbtn.warn { margin-left: auto; background: transparent; border-color: transparent; color: var(--err); font-weight: 600 }
 .dcard .acts .dbtn.warn:hover { background: var(--hover) }
 /* The items an approval acts on, such as the emails it moves: a compact row each, three at a time. */
+.dcard .dparams { margin: 12px 12px 0; font-size: 12px; line-height: 18px }
+.dcard .dparams > summary { cursor: pointer; color: var(--muted); width: max-content }
+.dcard .dparams > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.dcard .dparams ul { list-style: none; margin: 0; padding: 0 0 0 14px }
+.dcard .dparams > ul { margin-top: 6px; padding: 8px 10px; border-radius: var(--radius); background: var(--ink); max-height: 320px; overflow: auto }
+.dcard .dparams li { min-width: 0 }
+.dcard .dparams li > details > summary { cursor: pointer }
+.dcard .dparams .k { color: var(--muted) }
+.dcard .dparams .v { white-space: pre-wrap; overflow-wrap: anywhere }
+.dcard .dparams .lit, .dcard .dparams .n { font-family: var(--mono) }
+.dcard .dparams .masked { color: var(--muted); font-style: italic }
 .dcard .ditems { display: grid; gap: 2px; margin: 12px 12px 0; padding: 4px; border-radius: var(--radius); background: var(--ink) }
 .dcard .ditems:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .dcard .ditems ol { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0 }

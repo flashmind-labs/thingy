@@ -14,6 +14,7 @@ fn sample(session: &str, run: Option<&str>, group: bool) -> Notice {
                 app: "Fastmail".into(),
                 action: "send email".into(),
                 fields: Vec::new(),
+                arguments: String::new(),
             },
         }),
         changed: false,

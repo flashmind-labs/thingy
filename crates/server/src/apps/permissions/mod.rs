@@ -18,7 +18,7 @@ use records::{
 };
 pub(crate) use records::{
     append_fields, describe_call, field_label, is_id, named_count, read_back, read_record,
-    refresh_saved, shorten, shown_text, shown_url,
+    refresh_saved, shorten, shown_arguments, shown_calls, shown_text, shown_url,
 };
 
 use crate::{
@@ -304,6 +304,7 @@ pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval 
         app: app.name(),
         action: call_title(app, tool, args, &names),
         fields: call_fields(app, tool, args, &names),
+        arguments: shown_arguments(args),
     }
 }
 

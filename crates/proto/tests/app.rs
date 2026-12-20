@@ -218,6 +218,7 @@ mod chat {
                 app: "Gmail".into(),
                 action: "Send email".into(),
                 fields: Vec::new(),
+                arguments: String::new(),
             },
         };
         let resolved = Notice::resolved("chat".into(), question.clone());

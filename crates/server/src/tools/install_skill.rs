@@ -137,6 +137,7 @@ impl Tool for InstallSkillTool {
                 app: APP_NAME.to_owned(),
                 action: ACTION.to_owned(),
                 fields: skill.fields(given),
+                arguments: String::new(),
             };
             return Ok(ToolResult::interrupt(
                 id,

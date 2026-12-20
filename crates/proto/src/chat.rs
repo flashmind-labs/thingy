@@ -279,6 +279,12 @@ ffi_structs! {
         pub action: String,
         /// The call's arguments, labelled for reading.
         pub fields: Vec<ApprovalField>,
+        /// Every argument the call sends, as JSON, with secret values and
+        /// signed link queries masked: an object for one call, a list of
+        /// them for a card over several. Empty from servers before it and
+        /// for a card with nothing to show.
+        #[serde(default)]
+        pub arguments: String,
     }
 
     pub struct ApprovalField {

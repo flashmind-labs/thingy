@@ -9,6 +9,7 @@ fn waiting(session: &str, query_id: &str, work: bool) -> Waiting {
             app: "Slack".into(),
             action: "Send message".into(),
             fields: Vec::new(),
+            arguments: String::new(),
         },
         work,
     }

@@ -20,6 +20,8 @@ export interface WorkQuestion {
   app: string;
   action: string;
   fields: ApprovalField[];
+  /// Every argument the call sends, as JSON with secrets masked; empty when unknown.
+  arguments: string;
 }
 
 /// A question as the chat keeps it: how this bar answered it, or that it

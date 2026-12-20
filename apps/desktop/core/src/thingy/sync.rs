@@ -450,6 +450,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                     app: approval.app.clone(),
                     action: approval.action.clone(),
                     fields: approval.fields.iter().cloned().map(Field::from).collect(),
+                    arguments: approval.arguments.clone(),
                 });
             }
             MessageBody::Member { .. } | MessageBody::Thingy { .. } => {}

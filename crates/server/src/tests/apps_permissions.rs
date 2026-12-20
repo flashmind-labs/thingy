@@ -2309,3 +2309,103 @@ fn cards_show_links_without_their_query() {
     let values: Vec<&str> = shown.iter().map(|field| field.value.as_str()).collect();
     assert_eq!(values, ["example.com/…/b", "https://example.com/a/b"]);
 }
+
+#[test]
+fn a_card_carries_every_argument_with_secrets_masked() {
+    let args = json!({
+        "to": [{"name": "Jo", "email": "jo@example.com"}],
+        "subject": "  Plans  ",
+        "options": {"api_key": "sk-live-1", "retries": 3, "draft": false, "reply_to": null},
+        "Authorization": "Bearer abc",
+        "refreshToken": {"value": "r1"},
+        "link": "https://files.example/a/b.pdf?X-Amz-Signature=s",
+        "plain": "https://files.example/a/b.pdf",
+    });
+    let (app, _) = lookup("gmail_send_email").unwrap();
+    let card = approval_for(&app, "gmail_send_email", &args);
+    let shown: Value = serde_json::from_str(&card.arguments).unwrap();
+    assert_eq!(
+        shown,
+        json!({
+            "to": [{"name": "Jo", "email": "jo@example.com"}],
+            "subject": "  Plans  ",
+            "options": {"api_key": MASKED, "retries": 3, "draft": false, "reply_to": null},
+            "Authorization": MASKED,
+            "refreshToken": MASKED,
+            "link": "files.example/…/b.pdf",
+            "plain": "https://files.example/a/b.pdf",
+        })
+    );
+    assert!(!card.arguments.contains("sk-live-1"));
+    assert!(!card.arguments.contains("abc"));
+    // The plain card above it is as before.
+    assert_eq!(
+        card.fields,
+        call_fields(&app, "gmail_send_email", &args, &Default::default())
+    );
+    // A call with no arguments carries none.
+    assert_eq!(shown_arguments(&json!({})), "");
+}
+
+#[test]
+fn a_card_over_several_calls_lists_each_calls_arguments_in_order() {
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("Send both"));
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            ToolCall {
+                id: "one".into(),
+                name: "gmail_send_email".into(),
+                arguments: json!({"recipient_email": "a@example.com", "password": "pw"}),
+            },
+            ToolCall {
+                id: "two".into(),
+                name: "gmail_send_email".into(),
+                arguments: json!({"recipient_email": "b@example.com"}),
+            },
+        ],
+        None,
+    ));
+    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&conversation, false)
+    else {
+        panic!("expected the calls' card");
+    };
+    let shown: Value = serde_json::from_str(&approval.arguments).unwrap();
+    assert_eq!(
+        shown,
+        json!([
+            {"recipient_email": "a@example.com", "password": MASKED},
+            {"recipient_email": "b@example.com"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_parked_call_of_any_tool_carries_its_arguments() {
+    let db = crate::store::TestDb::new().await.unwrap();
+    let user = crate::account::user::User::for_test(db.store().await.unwrap(), "alice");
+    let mut conversation = Conversation::new();
+    conversation.add(ConversationEntry::user("Install it"));
+    conversation.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "run".into(),
+            name: "run_command".into(),
+            arguments: json!({"command": "brew install jq", "env": {"GITHUB_TOKEN": "ghp_1"}}),
+        }],
+        None,
+    ));
+    let mut approval = Approval {
+        app: "Mac".into(),
+        action: "run a command".into(),
+        fields: Vec::new(),
+        arguments: String::new(),
+    };
+    describe_parked(&user, &mut approval, "run", &conversation).await;
+    let shown: Value = serde_json::from_str(&approval.arguments).unwrap();
+    assert_eq!(
+        shown,
+        json!({"command": "brew install jq", "env": {"GITHUB_TOKEN": MASKED}})
+    );
+}

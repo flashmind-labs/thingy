@@ -170,6 +170,7 @@ pub(super) fn card(source: Source<'_>, path: &Path, overwrite: bool) -> Approval
         app: APP_NAME.to_owned(),
         action: ACTION.to_owned(),
         fields,
+        arguments: String::new(),
     }
 }
 

@@ -97,6 +97,8 @@ pub enum Turn {
         app: String,
         action: String,
         fields: Vec<Field>,
+        /// Every argument the call sends, as JSON with secrets masked; empty when unknown.
+        arguments: String,
     },
 }
 
@@ -727,6 +729,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             app: approval.app,
             action: approval.action,
             fields: approval.fields.into_iter().map(Field::from).collect(),
+            arguments: approval.arguments,
         },
     }
 }

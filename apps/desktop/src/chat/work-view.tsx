@@ -1,6 +1,7 @@
 import { AppLogo } from "./applogo-view.tsx";
 import { BackgroundView } from "./background-view.tsx";
 import { ApprovalFields } from "./approval-items-view.tsx";
+import { AllParameters } from "./approval-params-view.tsx";
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
@@ -340,6 +341,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
 const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
     <ApprovalFields fields={value.fields} />
+    <AllParameters json={value.arguments} />
     <div className="acts"><button className="dbtn pri" data-d="allow" onClick={() => value.answer("allow")}>Allow<kbd>⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button>{!value.once && <><button className="dbtn" data-d="session" title="Allow this action without asking until this chat ends" onClick={() => value.answer("session")}>Allow in this chat<kbd>⇧⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button><button className="dbtn" data-d="always" title="Let this tool run without asking from now on. Change it under Apps in Settings." onClick={() => value.answer("always")}>Always allow this tool<kbd>⌥⌘<span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.ret }} /></kbd></button></>}<button className="dbtn warn" data-d="deny" onClick={() => value.answer("deny")}>Deny<kbd>⌘D</kbd></button></div></>;
 });
 /// A running command asking for a secret. The field is left to the browser,
