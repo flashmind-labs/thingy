@@ -11,9 +11,11 @@ use super::{
         cross_place, delete_place, list_places, set_timezone, update_location, update_place,
     },
     memories::{
-        clear_memories, delete_memory, delete_skill, get_embedding_settings, list_memories,
+        build_memory_relations, clear_memories, delete_memory, delete_skill,
+        get_embedding_settings, list_memories, list_memory_audit, list_memory_graph,
         list_memory_history, list_memory_reads, list_memory_scopes, list_skills,
-        retry_embedding_move, set_embedding_model, undo_skill, update_memory, update_skill,
+        merge_memory_entities, retry_embedding_move, review_memory, set_embedding_model,
+        undo_skill, update_memory, update_memory_relation, update_skill,
     },
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
@@ -158,6 +160,12 @@ pub fn router() -> Router {
         .call(speak_notice)
         .call(list_memory_scopes)
         .call(list_memory_history)
+        .call(list_memory_graph)
+        .call(update_memory_relation)
+        .call(merge_memory_entities)
+        .call(list_memory_audit)
+        .call(review_memory)
+        .call(build_memory_relations)
         .call(read_email)
         .duplex(transcribe::transcribe)
         .duplex(transcribe::dictate)

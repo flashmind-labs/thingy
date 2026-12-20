@@ -3,9 +3,11 @@
 
 use crate::{error::Result, thingy::Service};
 use thingy_proto::{
-    ClearMemories, DeleteMemory, ListMemoryHistory, ListMemoryReads, MemoryRead, MemoryVersion,
-    UpdateMemory,
+    BuildMemoryRelations, ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph,
+    ListMemoryHistory, ListMemoryReads, MemoryAudit, MemoryLink, MemoryRead, MemoryVersion,
+    MergeMemoryEntities, ReviewMemory, UpdateMemory, UpdateMemoryRelation,
 };
+use uuid::Uuid;
 
 use thingy_desktop_core::settings::memories::{MemoryScopeView, MemoryView};
 
@@ -48,4 +50,48 @@ pub async fn delete_memory(thingy: Service<'_>, id: String) -> Result<()> {
 #[tauri::command]
 pub async fn clear_memories(thingy: Service<'_>) -> Result<u64> {
     thingy.call(ClearMemories {}).await
+}
+
+#[tauri::command]
+pub async fn list_memory_graph(thingy: Service<'_>) -> Result<Vec<MemoryLink>> {
+    thingy.call(ListMemoryGraph {}).await
+}
+
+#[tauri::command]
+pub async fn update_memory_relation(
+    thingy: Service<'_>,
+    id: String,
+    previous: String,
+    predicate: String,
+) -> Result<()> {
+    thingy
+        .call(UpdateMemoryRelation {
+            id,
+            previous,
+            predicate,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn merge_memory_entities(thingy: Service<'_>, source: Uuid, target: Uuid) -> Result<()> {
+    thingy.call(MergeMemoryEntities { source, target }).await
+}
+
+#[tauri::command]
+pub async fn list_memory_audit(thingy: Service<'_>) -> Result<MemoryAudit> {
+    thingy.call(ListMemoryAudit {}).await
+}
+
+#[tauri::command]
+pub async fn review_memory(
+    thingy: Service<'_>,
+    review: ReviewMemory,
+) -> Result<Option<MemoryLink>> {
+    thingy.call(review).await
+}
+
+#[tauri::command]
+pub async fn build_memory_relations(thingy: Service<'_>, ids: Vec<String>) -> Result<Vec<String>> {
+    thingy.call(BuildMemoryRelations { ids }).await
 }

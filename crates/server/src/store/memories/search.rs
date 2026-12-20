@@ -60,20 +60,9 @@ impl Store {
         cut: Cut,
         limit: usize,
     ) -> Result<Vec<Scored>> {
-        self.embedding_for(user, async {
-            let space = self.memory_space(user).await?;
-            Ok(space
-                .store
-                .similar(query)
-                .filter(USER, user.as_ref())
-                .threshold(space.model.score(cut))
-                .limit(limit)
-                .await?
-                .into_iter()
-                .filter_map(|result| scored(result, space.model))
-                .collect())
-        })
-        .await
+        let vector = self.recall_vector(user, query).await?;
+        self.ranked_memories(user, &vector, super::Candidates::Direct(cut), limit)
+            .await
     }
 
     /// The user's memories sharing a rare word with `text`, best first, at most `limit`: a

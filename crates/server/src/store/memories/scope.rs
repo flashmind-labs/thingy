@@ -38,7 +38,7 @@ impl Scope {
     }
 
     /// The value kept in the `scope` metadata key, `None` for the user.
-    pub(super) fn stored(&self) -> Option<String> {
+    pub(crate) fn stored(&self) -> Option<String> {
         match self {
             Self::User => None,
             Self::Machine(node) => Some(format!("machine:{node}")),

@@ -52,3 +52,152 @@ test("memories sort newest first under day headers, arrows follow that order, an
   await expect(list.locator('[data-i="1"]')).toHaveAttribute("aria-selected", "true");
   expect(await page.evaluate(() => localStorage.getItem("thingy.memorySort"))).toBe("newest");
 });
+
+test("graph explores facts, sources, labels and duplicate entities", async ({ page }) => {
+  const name = (id: string, name: string, kind: string) => ({ id, name, kind, aliases: [] });
+  const ana = name("a", "Ana Rivera", "person"), other = name("b", "Ana R.", "person");
+  const links = [
+    { id: "1", subject: ana, predicate: "works at", object: name("c", "Northwind", "organization"), scope: "" },
+    { id: "2", subject: ana, predicate: "lives in", object: name("d", "Lisbon", "place"), scope: "" },
+    { id: "3", subject: ana, predicate: "food allergy", object: null, scope: "" },
+    { id: "4", subject: other, predicate: "sister", object: null, scope: "" },
+    { id: "5", subject: ana, predicate: "leads", object: name("p", "Orchard", "project"), scope: "" },
+  ];
+  const facts = ["Ana works at Northwind.", "Ana lives in Lisbon.", "Ana is allergic to peanuts.", "Ana R. is my sister.", "Ana leads the Orchard project."];
+  await openDesktop(page, {
+    list_memory_graph: links, list_memory_scopes: [], list_memory_reads: [],
+    list_memories: facts.map((content, i) => ({ id: String(i + 1), content, category: "people", source: "learned", updated: "2026-01-03", valid_from: null, valid_until: null, quote: i === 1 ? "She moved to Lisbon." : null, chat: "chat" })),
+    list_memory_history: [{ id: "old", memory_id: "2", content: "Ana lived in Porto.", forgotten: false }],
+  });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Graph", exact: true }).click();
+  const details = page.getByRole("complementary", { name: "Memory details" });
+  await expect(details.getByRole("heading")).toHaveText("Ana Rivera");
+  await expect(page.locator(".mg-canvas canvas").first()).toBeVisible();
+  await expect(details.getByText("She moved to Lisbon.")).toBeVisible();
+  await details.getByText("History", { exact: false }).first().click();
+  await expect(details.getByText("Ana lived in Porto.")).toBeVisible();
+  await page.getByRole("button", { name: "Full graph" }).click();
+  await page.getByLabel("Search graph").fill("Lisbon");
+  await page.locator(".mg-results").getByRole("button", { name: /Lisbon/ }).click();
+  await expect(details.getByRole("heading")).toHaveText("Lisbon");
+  await details.getByText("Edit label").click();
+  await page.getByLabel("Relationship label").fill("based in");
+  await page.getByLabel("Relationship label").press("Enter");
+  await expect(details.getByText("based in")).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "update_memory_relation")?.args)).toEqual({id:"2",previous:"lives in",predicate:"based in"});
+  await details.getByRole("button", { name: "Ana Rivera" }).click();
+  await details.getByText("Merge duplicate").click();
+  await details.getByRole("combobox").selectOption("b");
+  expect(await page.evaluate(() => window.__navigation.calls().some(c => c.command === "merge_memory_entities"))).toBe(false);
+  await page.evaluate(value => window.__navigation.respond("list_memory_graph", value),links.map(l => l.id === "4" ? {...l,subject:ana} : l));
+  await details.getByText("Confirm merge").click();
+  await expect(details.getByText("Ana R. is my sister.")).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "merge_memory_entities")?.args)).toEqual({source:"b",target:"a"});
+  await page.keyboard.press("Escape");
+  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
+});
+
+test("graph handles older servers, empty indexes and refresh without losing the list", async ({ page }) => {
+  await openDesktop(page, {list_memories: [{id:"m",content:"New memory",category:"people",source:"user",updated:"2026-01-03"}],
+    list_memory_reads:[],list_memory_scopes:[]});
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByPlaceholder("Search memories").fill("New");
+  await page.getByRole("button", {name:"Graph",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("still use List");
+  await page.evaluate(() => window.__navigation.respond("list_memory_graph",[]));
+  await page.getByText("Refresh",{exact:true}).click();
+  await expect(page.getByText(/Connections appear/)).toBeVisible();
+  await page.getByRole("button",{name:"List",exact:true}).click();
+  await expect(page.getByPlaceholder("Search memories")).toHaveValue("New");
+  await expect(page.getByRole("listbox").getByRole("option")).toContainText("New memory");
+});
+
+const auditFacts = ["Ana joined Northwind last spring.", "Ana lives in Lisbon.", "The retreat is in Porto.", "I prefer a quiet room."];
+const auditMemories = auditFacts.map((content, i) => ({
+  content, id: String(i + 1), source: "learned", category: "General", updated: "2026-01-03",
+  quote: i === 0 ? "She joined the company in May." : null, chat: "chat",
+}));
+const person = { id: "a", name: "Ana", kind: "person", aliases: [] };
+const auditLinks = [
+  { id: "2", subject: person, predicate: "lives in", object: { id: "l", kind: "place", name: "Lisbon", aliases: [] }, scope: "" },
+  { id: "3", subject: null, predicate: "retreat", object: { id: "p", kind: "place", name: "Porto", aliases: [] }, scope: "project:example" },
+];
+const auditSetup = {
+  list_memories: auditMemories, list_memory_scopes: [{ id: "3", scope: { kind: "project", name: "example" } }],
+  list_memory_reads: [], list_memory_history: [], list_memory_audit: { links: auditLinks, reviewed: ["4"] },
+};
+
+test("audit builds and removes a relationship without changing the source fact", async ({ page }) => {
+  const link = { id: "1", subject: person, predicate: "works at", object: { id: "n", kind: "organization", name: "Northwind", aliases: [] }, scope: "" };
+  await openDesktop(page, { ...auditSetup, review_memory: link });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Audit" }).click();
+  const panel = page.getByRole("complementary", { name: "Review memory" });
+  await expect(panel.getByText("She joined the company in May.")).toBeVisible();
+  await page.getByRole("button", { name: "Unlinked", exact: true }).click();
+  const from = panel.getByLabel("From", { exact: true });
+  await expect(from.locator("option")).toHaveCount(4);
+  await from.selectOption("a");
+  await panel.getByLabel("Relationship label").fill("works at");
+  const to = panel.getByLabel("To", { exact: true });
+  await to.selectOption("a");
+  await expect(panel.getByText("Choose two different entities.")).toBeVisible();
+  await to.selectOption("new");
+  await panel.getByLabel("To type").selectOption("organization");
+  await panel.getByLabel("To name").fill("Northwind");
+  await panel.getByRole("button", { name: "Save relationship" }).click();
+  await expect(page.getByText("Relationship saved")).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "review_memory")?.args)).toEqual({
+    review: { id: "1", content: auditFacts[0], previous: null, relation: { subject: { id: "a", name: "Ana", kind: "person" },
+      predicate: "works at", object: { id: null, name: "Northwind", kind: "organization" } } },
+  });
+  await page.getByRole("button", { name: "Reviewed", exact: true }).first().click();
+  await expect(panel.getByLabel("Relationship label")).toHaveValue("works at");
+  await page.evaluate(() => window.__navigation.respond("review_memory", null));
+  await panel.getByText("Remove link").click();
+  await panel.getByText("Confirm removal").click();
+  await expect(page.getByText("Reviewed without a link")).toBeVisible();
+  await expect(panel.getByText(auditFacts[0])).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "review_memory").at(-1)?.args))
+    .toEqual({ review: { id: "1", content: auditFacts[0], previous: link, relation: null } });
+});
+
+test("building relationships skips reviews, separates scopes and retries unfinished facts", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, build_memory_relations: ["1"] });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Audit" }).click();
+  const calls = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "build_memory_relations").map(c => c.args));
+  await page.getByText("Build relationships").click();
+  await expect(page.getByText(/3 unreviewed memories/)).toBeVisible();
+  expect(await calls()).toEqual([]);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("No memories");
+  expect(await calls()).toEqual([{ ids: ["1", "2"] }, { ids: ["2"] }]);
+  await page.evaluate(() => window.__navigation.respond("build_memory_relations", ["2", "3"]));
+  await page.getByText("Retry remaining").click();
+  await expect(page.getByText(/Processed 3 memories/)).toBeVisible();
+  expect(await calls()).toEqual([{ ids: ["1", "2"] }, { ids: ["2"] }, { ids: ["2"] }, { ids: ["3"] }]);
+});
+
+test("audit finds aliases in a large collection and accepts a suggested link", async ({ page }) => {
+  const links = Array.from({ length: 72 }, (_, i) => ({
+    id: String(i + 10), scope: "", subject: null, predicate: "knows",
+    object: { id: String(i), name: "Person " + i, kind: "person", aliases: ["Alias " + i] },
+  }));
+  const memories = links.map(link => ({ ...auditMemories[0], id: link.id, content: "Met " + link.object.name }));
+  await openDesktop(page, { ...auditSetup, list_memories: memories, list_memory_audit: { links, reviewed: [] }, review_memory: links[0] });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Audit" }).click();
+  await page.getByRole("button", { name: "Unreviewed" }).click();
+  await page.getByLabel("To entity search").fill("Alias 71");
+  const to = page.getByLabel("To", { exact: true });
+  await expect(to.locator("option")).toHaveCount(4);
+  await expect(to.locator("option").last()).toContainText("Person 71");
+  await page.getByRole("button", { name: "Mark reviewed" }).click();
+  await expect(page.getByText("Relationship saved")).toBeVisible();
+  await expect(page.getByRole("complementary").getByText("Met Person 1", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "review_memory")?.args)).toMatchObject({
+    review: { id: "10", previous: links[0], relation: { subject: null, predicate: "knows", object: { id: "0" } } },
+  });
+});

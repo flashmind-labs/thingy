@@ -6262,6 +6262,7 @@ dependencies = [
  "log",
  "mime",
  "mime_guess",
+ "pgvector",
  "qrcode",
  "regex",
  "reqwest",

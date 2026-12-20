@@ -42,6 +42,7 @@ serde_yaml = "0.9"
 thiserror = "2"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
+pgvector = { version = "0.4", features = ["sqlx"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
 sqlx-core = { version = "0.8.6", features = ["migrate"] }
 # chrono, json, migrate and uuid go on the driver: as sqlx features they drag its

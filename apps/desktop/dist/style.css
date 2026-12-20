@@ -2031,3 +2031,81 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dset-unblock:disabled { opacity: .5; cursor: default }
 .dset-blocked form { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px }
 .dset-blocked input { flex: 1; min-width: 0; min-height: 26px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; outline: 0; caret-color: var(--accent) }
+
+/* Memory graph */
+.mg-tabs { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); background: var(--ink); border-radius: var(--radius); flex: none }
+.mg-tabs button, .mg-results button, .mg-neighbor, .mg-edit { background: none; border: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
+.mg-tabs button { font-size: 12px; font-weight: 500; line-height: 22px; padding: 0 10px; border-radius: var(--radius-sm) }
+.mg-tabs button:hover, .mg-tabs button[aria-pressed=true], .mg-results button:hover, .mg-results button:focus-visible { background: var(--elev); color: var(--fg) }
+.mg-tabs button[aria-pressed=true] { box-shadow: var(--shadow-card) }
+.mg-search { position: relative; z-index: 4 }
+.mg-results { position: absolute; top: 100%; left: 12px; right: 12px; max-height: min(45vh,340px); overflow: auto; padding: 6px; border: 1px solid var(--border-hi); background: var(--surface); box-shadow: var(--shadow-pop); border-radius: var(--radius) }
+.mg-results button { display: flex; padding: 6px 9px; gap: 9px; width: 100%; align-items: center; border-radius: var(--radius-sm); font-size: 13px; color: var(--fg) }
+.mg-results button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.mg-results small { margin-left: auto; white-space: nowrap; color: var(--muted) }
+.mg-toolbar, .mg-actions, .mg-legend, .mg-kind, .mg-neighbor, .mg-legend span { display: flex; align-items: center; gap: 8px }
+.mg-toolbar { flex: none; padding: 0 14px 10px; gap: 14px; flex-wrap: wrap }
+.mg-toolbar > button { margin-left: auto }
+.mg-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px,34%,330px); border-top: 1px solid var(--border) }
+.mg-workspace { display: flex; flex-direction: column; min-height: 0; background-color: var(--surface) }
+.mg-map { flex: 1; min-height: 0; position: relative; overflow: hidden; background-image: radial-gradient(color-mix(in srgb,var(--muted) 18%,transparent) 1px, transparent 1px); background-size: 20px 20px }
+.mg-canvas { position: absolute; inset: 0; cursor: grab }
+.mg-canvas:active { cursor: grabbing }
+.mg-zoom { position: absolute; bottom: 12px; left: 12px; box-shadow: var(--shadow-card) }
+.mg-legend { flex: none; padding: 10px 14px; border-top: 1px solid var(--border); gap: 8px 16px; flex-wrap: wrap; font-size: 11px; color: var(--muted); text-transform: capitalize }
+.mg-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; display: inline-block }
+.mg-inspector { overflow: auto; padding: 0 16px; border-left: 1px solid var(--border); background: var(--elev); font-size: 13px; overflow-wrap: anywhere }
+.mg-inspector header { padding: 18px 0 14px }
+.mg-kind { text-transform: capitalize; color: var(--muted); font-size: 12px }
+.mg-inspector h2 { font-size: 21px; line-height: 1.3; font-weight: 600; margin: 7px 0 }
+.mg-actions { justify-content: space-between; font-size: 12px; color: var(--muted); flex-wrap: wrap }
+.mg-actions strong { font-weight: 500; color: var(--link) }
+.mg-inspector .dmem { padding: 14px 0; gap: 6px; border-radius: 0; border-top: 1px solid var(--border-hi); grid-template-columns: minmax(0,1fr) }
+.mg-inspector .c, .mg-inspector q { user-select: text }
+.mg-edit, .mg-neighbor { padding: 0 }
+.mg-neighbor { color: var(--fg); font-weight: 600; justify-self: start }
+.mg-edit:hover, .mg-neighbor:hover { text-decoration: underline; color: var(--fg) }
+.mg-form { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 12px 0; font-size: 12px }
+.mg-form p { margin: 0; line-height: 1.5 }
+.mg-form input, .mg-form select { width: 100%; margin-top: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-hi); background: var(--surface); font: inherit; color: var(--fg); padding: 7px }
+.dbar:has(.mg-body) { container: memory / inline-size }
+@container memory (max-width: 630px) {
+  .mg-body { grid-template-columns: 1fr; grid-template-rows: 54% 46% }
+  .mg-inspector { border-left: none; border-top: 1px solid var(--border) }
+  .mg-toolbar { gap: 5px }
+  .mg-canvas { bottom: 32px }
+  .mg-zoom { bottom: 5px; left: 50%; transform: translateX(-50%) }
+  .mg-legend, .mg-toolbar > span { display: none }
+}
+
+/* Memory audit */
+.ma-toolbar { gap: 8px }
+.ma-toolbar > button:last-child { margin-left: 0 }
+.ma-body { grid-template-columns: minmax(230px,42%) minmax(0,1fr) }
+.ma-list { overflow: auto; padding: 8px; background: var(--surface) }
+.ma-list .mg-actions { padding: 5px 10px 10px }
+.ma-list button[aria-pressed] { display: grid; width: 100%; gap: 5px; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 10px; text-align: left; color: var(--fg); font: inherit; font-size: 13px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere }
+.ma-list button[aria-pressed] span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.ma-list button[aria-pressed] small { color: var(--muted); font-size: 12px }
+.ma-list button[aria-pressed]:hover { background: var(--elev) }
+.ma-list button[aria-pressed=true] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent) }
+.ma-list button[aria-pressed=true] small { color: var(--link) }
+.ma-detail .dmem { border-top: 0; border-bottom: 1px solid var(--border); gap: 9px }
+.ma-detail .dmem .c { font-size: 16px; line-height: 1.4 }
+.ma-form { gap: 12px; padding: 18px 0 }
+.ma-form strong { font-size: 14px }
+.ma-form label { color: var(--muted) }
+.ma-form input, .ma-form select { min-width: 0; font-size: 13px; text-overflow: ellipsis }
+.ma-new { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) 40% }
+.ma-progress { display: flex; padding: 10px 16px; align-items: center; gap: 8px; font-size: 12px; line-height: 1.5; border-top: 1px solid var(--border); flex-wrap: wrap }
+.ma-progress span { flex: 1 1 220px }
+@container memory (max-width: 640px) {
+  .ma-body { grid-template-columns: 1fr; grid-template-rows: 30% 70% }
+  .ma-toolbar .mg-tabs { width: 100% }
+  .ma-toolbar .mg-tabs button { flex: 1; text-align: center; padding: 0 3px }
+}
+@container memory (max-width: 430px) {
+  .ma-search { flex-wrap: wrap-reverse; gap: 8px; padding: 8px 14px; font-size: 15px }
+  .ma-search input { flex-basis: 100% }
+  .ma-search .mg-tabs { margin-left: auto }
+}

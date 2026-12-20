@@ -38,7 +38,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     fmt,
     sync::{Arc, Mutex, PoisonError, Weak},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{OnceCell, broadcast},
@@ -218,6 +218,22 @@ impl User {
                     Ok(0) => {}
                     Ok(filed) => log::info!("filed {filed} memories; user={user}"),
                     Err(error) => log::warn!("unable to file memories: {error}; user={user}"),
+                }
+            }
+        });
+
+        let (graph_app, user) = (app.clone(), self.clone());
+        tokio::spawn(async move {
+            let mut ticks = interval(Duration::from_secs(300));
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+            while user.tick(&mut ticks).await {
+                if background_paused() {
+                    continue;
+                }
+
+                if let Err(error) = user.index_observations(&graph_app).await {
+                    log::warn!("unable to index memory relationships: {error}; user={user}");
                 }
             }
         });

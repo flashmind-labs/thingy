@@ -237,3 +237,58 @@ pub(super) async fn retry_embedding_move(
     cx.user.retry_embedding_move().await?;
     Ok(cx.user.embedding_settings().await?)
 }
+
+pub(super) async fn list_memory_graph(cx: Cx, _: ListMemoryGraph) -> Reply<Vec<MemoryLink>> {
+    Ok(cx.user.memory_graph().await?)
+}
+
+pub(super) async fn update_memory_relation(cx: Cx, req: UpdateMemoryRelation) -> Reply<()> {
+    let label = req.predicate.trim();
+
+    if label.is_empty()
+        || label.chars().count() > crate::memory::memories::graph::MAX_TOPIC
+        || label.contains(char::is_control)
+    {
+        return Err(ApiError::bad_request(
+            "Use a single line of up to 120 characters.",
+        ));
+    }
+
+    if !cx
+        .user
+        .relabel_memory(&req.id, &req.previous, label)
+        .await?
+    {
+        return Err(ApiError::Conflict {
+            message: "This memory changed. Refresh the graph and try again.".into(),
+        });
+    }
+
+    Ok(())
+}
+
+pub(super) async fn merge_memory_entities(cx: Cx, req: MergeMemoryEntities) -> Reply<()> {
+    if !cx.user.merge_entities(req.source, req.target).await? {
+        return Err(ApiError::Conflict{message:"These entities cannot be merged. Refresh and choose two separate entries of the same type and scope.".into()});
+    }
+
+    Ok(())
+}
+
+pub(super) async fn list_memory_audit(cx: Cx, _: ListMemoryAudit) -> Reply<MemoryAudit> {
+    Ok(cx.user.memory_audit().await?)
+}
+
+pub(super) async fn review_memory(cx: Cx, req: ReviewMemory) -> Reply<Option<MemoryLink>> {
+    cx.user.review_memory(&req).await
+}
+
+pub(super) async fn build_memory_relations(
+    cx: Cx,
+    req: BuildMemoryRelations,
+) -> Reply<Vec<String>> {
+    if !(1..=16).contains(&req.ids.len()) {
+        return Err(ApiError::bad_request("Choose 1 to 16 memories per batch."));
+    }
+    Ok(cx.user.build_relations(&cx.app, &req.ids).await?)
+}

@@ -1513,6 +1513,18 @@ requests! {
     /// that share a model share its routing. Servers from before it do not
     /// answer it, and the app edits only the chat model's routing.
     460 ListRoutedModels {} => Call<RoutedModels>
+    /// Change the label on a single fact if its previous label still matches.
+    466 UpdateMemoryRelation { id: String, previous: String, predicate: String } => Call<()>
+    /// Resolve two names of the same kind in one scope to the target identity.
+    467 MergeMemoryEntities { source: Uuid, target: Uuid } => Call<()>
+    /// The caller's annotated memories. Older servers only support the list.
+    468 ListMemoryGraph {} => Call<Vec<MemoryLink>>
+    /// Links and human reviews, including decisions to leave a fact unlinked.
+    469 ListMemoryAudit {} => Call<MemoryAudit>
+    /// Accept, replace or remove a link on the exact fact and link reviewed.
+    470 ReviewMemory { id: String, content: String, previous: Option<MemoryLink>, relation: Option<MemoryRelation> } => Call<Option<MemoryLink>>
+    /// Rebuild one scope at a time, keeping manual decisions.
+    471 BuildMemoryRelations { ids: Vec<String> } => Call<Vec<String>>
 }
 
 #[cfg(test)]

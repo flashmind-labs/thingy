@@ -971,3 +971,446 @@ async fn tidying_asks_again_when_the_answer_is_only_thinking() {
     // The tidy batch, its retry, then the profile pass.
     assert_eq!(thinks.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
+
+use serde_json::{Value, json};
+
+struct IndexAgent(Vec<(&'static str, Value)>);
+
+#[async_trait]
+impl LlmProvider for IndexAgent {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        assert_eq!(request.tools.len(), 3);
+        assert!(request.tools.iter().all(|tool| matches!(
+            tool.name.as_str(),
+            "set_observation" | "set_relation" | "skip_memory"
+        )));
+        let turn = request
+            .messages
+            .iter()
+            .filter(|m| m.role == flashmind::types::Role::Tool)
+            .count();
+        let Some((name, args)) = self.0.get(turn).cloned() else {
+            return Answer("Finished.".into()).complete(request);
+        };
+
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::ToolCallStart { index:0, id:Uuid::new_v4().to_string(),name:name.into() });
+            yield Ok(StreamEvent::ToolCallDelta {index:0, arguments:args.to_string()});
+            yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+        })
+    }
+}
+
+async fn index(user: &User, calls: Vec<(&'static str, Value)>) -> Result<usize> {
+    user.index_observations(index_app(user, calls).await.as_ref())
+        .await
+}
+
+async fn index_app(
+    user: &User,
+    calls: Vec<(&'static str, Value)>,
+) -> std::sync::Arc<crate::app::App> {
+    use crate::{
+        agent::models::ModelChoices,
+        app::{App, ServerTools},
+    };
+    let provider = std::sync::Arc::new(IndexAgent(calls));
+    let choices = ModelChoices::resolve(provider.as_ref(), llm().model, Vec::new()).await;
+    App::new(
+        user.store.clone(),
+        provider,
+        llm(),
+        ServerTools::default(),
+        choices,
+    )
+}
+
+fn sibling(id: &str) -> (&'static str, Value) {
+    (
+        "set_observation",
+        json!({"id":id,"subject":{"id":-1,"kind":"person","name":"Ana"},"predicate":"sibling"}),
+    )
+}
+
+fn employer(id: &str, person: i32) -> (&'static str, Value) {
+    (
+        "set_relation",
+        json!({"id":id,"subject":{"id":person,"kind":"person","name":"Ana"},"predicate":"employer","object":{"id":-1,"kind":"organization","name":"Acme"}}),
+    )
+}
+
+#[tokio::test]
+async fn observations_enrich_recall_and_follow_two_links_until_a_fact_changes() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    assert!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(index(&user, vec![]).await.unwrap(), 0);
+    let invalid = (
+        "set_observation",
+        json!({"id":sister,"predicate":"x".repeat(121)}),
+    );
+    assert_eq!(
+        index(&user, vec![invalid, sibling(&sister)]).await.unwrap(),
+        1
+    );
+    assert_eq!(index(&user, vec![]).await.unwrap(), 0);
+
+    let job = user.add_memory(fact("Ana works at Acme")).await.unwrap();
+    assert_eq!(index(&user, vec![employer(&job, 1)]).await.unwrap(), 1);
+    let hours = user.add_memory(fact("Acme closes weekends")).await.unwrap();
+    let schedule = (
+        "set_observation",
+        json!({"id":hours,"subject":{"id":2,"kind":"organization","name":"Acme"},"predicate":"schedule"}),
+    );
+    assert_eq!(index(&user, vec![schedule]).await.unwrap(), 1);
+    let found = user.prompt_memories(&recall("sibling")).await.unwrap();
+    assert_eq!(
+        found.iter().map(|hit| &hit.row.id).collect::<Vec<_>>(),
+        [&sister, &job, &hours]
+    );
+    assert_eq!(found[0].row.content, "Ana sister");
+
+    user.set_embedding_model(Some(crate::store::WORDS_32.id))
+        .await
+        .unwrap();
+    while user.move_memories(10).await.unwrap() != Moved::Done {}
+    assert_eq!(index(&user, vec![]).await.unwrap(), 3);
+    assert_eq!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+
+    user.edit_memory(&job, "Retired").await.unwrap();
+    assert_eq!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(user.forget(&sister).await.unwrap());
+    assert!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn observations_reject_unknown_references_and_keep_namesakes_separate() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let other = User::for_test(store, "bob");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    assert_eq!(index(&user, vec![sibling(&sister)]).await.unwrap(), 1);
+    let theirs = other.add_memory(fact("Ana works at Acme")).await.unwrap();
+    assert_eq!(index(&other, vec![employer(&theirs, 1)]).await.unwrap(), 0);
+    assert!(
+        other
+            .prompt_memories(&recall("employer"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let job = user
+        .add_memory(Fact {
+            scope: Some(Scope::project("demo").unwrap()),
+            ..fact("Ana works at Acme")
+        })
+        .await
+        .unwrap();
+    index(&user, vec![employer(&job, 1)]).await.unwrap();
+    assert!(
+        user.prompt_memories(&recall("employer"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index(&user, vec![("skip_memory", json!({"id":job}))])
+            .await
+            .unwrap(),
+        1
+    );
+    let different = user.add_memory(fact("Ana works at Acme")).await.unwrap();
+    assert_eq!(
+        index(&user, vec![employer(&different, -2)]).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn observations_do_not_follow_expired_or_echoed_links() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    index(&user, vec![sibling(&sister)]).await.unwrap();
+    let chat = Uuid::new_v4();
+    let job = user
+        .add_memory(learned("Ana works at Acme", chat, MemoryKind::Fact))
+        .await
+        .unwrap();
+    index(&user, vec![employer(&job, 1)]).await.unwrap();
+    let here = Recall {
+        chat,
+        ..recall("sibling")
+    };
+    assert_eq!(user.prompt_memories(&here).await.unwrap().len(), 1);
+    assert_eq!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let yesterday = user.today().await.pred_opt().unwrap();
+    user.update_memory(
+        &job,
+        Fact {
+            valid: Some(Validity {
+                from: None,
+                until: Some(yesterday),
+            }),
+            ..fact("Ana works at Acme")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(index(&user, vec![employer(&job, 1)]).await.unwrap(), 1);
+    assert_eq!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn graph_edits_respect_ownership_scope_and_original_facts() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let other = User::for_test(store, "bob");
+    let id = user.add_memory(fact("Ana sister")).await.unwrap();
+    index(&user, vec![sibling(&id)]).await.unwrap();
+    let one = user
+        .memory_graph()
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+        .subject
+        .unwrap()
+        .id;
+    let job = user.add_memory(fact("Ana works at Acme")).await.unwrap();
+    index(&user, vec![employer(&job, -2)]).await.unwrap();
+    let graph = user.memory_graph().await.unwrap();
+    let work = graph.iter().find(|r| r.id == job).unwrap();
+    let two = work.subject.as_ref().unwrap().id;
+    let company = work.object.as_ref().unwrap().id;
+    assert_ne!(one, two);
+    assert!(other.memory_graph().await.unwrap().is_empty());
+    assert!(!other.merge_entities(one, two).await.unwrap());
+    assert!(!user.merge_entities(one, company).await.unwrap());
+    assert!(
+        !other
+            .relabel_memory(&job, "employer", "workplace")
+            .await
+            .unwrap()
+    );
+    assert!(
+        user.relabel_memory(&job, "employer", "workplace")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !user
+            .relabel_memory(&job, "employer", "another")
+            .await
+            .unwrap()
+    );
+    let scoped = user
+        .add_memory(Fact {
+            scope: Some(Scope::project("demo").unwrap()),
+            ..fact("Ana sister")
+        })
+        .await
+        .unwrap();
+    index(&user, vec![sibling(&scoped)]).await.unwrap();
+    let graph = user.memory_graph().await.unwrap();
+    let third = graph
+        .iter()
+        .find(|r| r.id == scoped)
+        .unwrap()
+        .subject
+        .as_ref()
+        .unwrap()
+        .id;
+    assert!(!user.merge_entities(one, third).await.unwrap());
+    assert!(user.merge_entities(two, one).await.unwrap());
+    let graph = user.memory_graph().await.unwrap();
+    let edited = graph.iter().find(|r| r.id == job).unwrap();
+    assert_eq!(edited.predicate, "workplace");
+    assert_eq!(edited.subject.as_ref().unwrap().id, one);
+    assert_eq!(edited.object.as_ref().unwrap().id, company);
+    assert_eq!(
+        user.memories_by_ids(std::slice::from_ref(&job))
+            .await
+            .unwrap()[0]
+            .content,
+        "Ana works at Acme"
+    );
+    assert!(
+        user.prompt_memories(&recall("sibling"))
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.row.id == job)
+    );
+}
+
+#[tokio::test]
+async fn memory_audit_links_local_entities_and_protects_manual_reviews() {
+    use crate::protocol::{MemoryEndpoint, MemoryRelation, ReviewMemory};
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let other = User::for_test(store, "bob");
+    let source = user.add_memory(fact("Ana sister")).await.unwrap();
+    let content = "Ana joined Acme";
+    let job = user.add_memory(fact(content)).await.unwrap();
+    let app = index_app(&user, vec![sibling(&source)]).await;
+    assert!(
+        user.build_relations(&app, &vec![source.clone(); 17])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        user.build_relations(&app, &[job.clone(), source.clone()])
+            .await
+            .unwrap(),
+        vec![source.clone()]
+    );
+    let entity = user
+        .memory_graph()
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+        .subject
+        .unwrap();
+    let mut review = ReviewMemory {
+        id: job.clone(),
+        content: content.into(),
+        previous: None,
+        relation: Some(MemoryRelation {
+            subject: Some(MemoryEndpoint {
+                id: Some(entity.id),
+                name: entity.name,
+                kind: entity.kind,
+            }),
+            predicate: "employer".into(),
+            object: Some(MemoryEndpoint {
+                id: None,
+                name: "Acme".into(),
+                kind: "organization".into(),
+            }),
+        }),
+    };
+    assert!(other.review_memory(&review).await.is_err());
+    let foreign = other.add_memory(fact(content)).await.unwrap();
+    assert!(
+        other
+            .review_memory(&ReviewMemory {
+                id: foreign,
+                ..review.clone()
+            })
+            .await
+            .is_err()
+    );
+    let scoped = user
+        .add_memory(Fact {
+            scope: Some(Scope::project("demo").unwrap()),
+            ..fact(content)
+        })
+        .await
+        .unwrap();
+    assert!(
+        user.build_relations(&app, &[job.clone(), scoped.clone()])
+            .await
+            .is_err()
+    );
+    assert!(
+        user.review_memory(&ReviewMemory {
+            id: scoped,
+            ..review.clone()
+        })
+        .await
+        .is_err()
+    );
+    assert!(
+        user.review_memory(&ReviewMemory {
+            content: "Old".into(),
+            ..review.clone()
+        })
+        .await
+        .is_err()
+    );
+    let link = user.review_memory(&review).await.unwrap().unwrap();
+    assert_eq!(link.subject.as_ref().unwrap().id, entity.id);
+    assert_ne!(link.object.as_ref().unwrap().id, entity.id);
+    assert!(user.review_memory(&review).await.is_err());
+    assert_eq!(
+        user.memory_audit().await.unwrap().reviewed,
+        vec![job.clone()]
+    );
+    let app = index_app(&user, vec![sibling(&job)]).await;
+    assert!(
+        user.build_relations(&app, std::slice::from_ref(&job))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(user.memory_graph().await.unwrap().contains(&link));
+    review.previous = Some(link);
+    review.relation = None;
+    assert!(user.review_memory(&review).await.unwrap().is_none());
+    assert!(
+        user.build_relations(&app, std::slice::from_ref(&job))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let audit = user.memory_audit().await.unwrap();
+    assert_eq!(audit.links.len(), 1);
+    assert_eq!(audit.reviewed, vec![job.clone()]);
+    assert!(user.edit_memory(&job, "Ana left Acme").await.unwrap());
+    assert!(user.memory_audit().await.unwrap().reviewed.is_empty());
+}

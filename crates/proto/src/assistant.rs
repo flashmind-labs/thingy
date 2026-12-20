@@ -4,6 +4,41 @@
 use uuid::Uuid;
 
 ffi_structs! {
+    /// One mention. The id is stable across names for the same entity.
+    pub struct MemoryEntity {
+        pub id: Uuid,
+        pub name: String,
+        pub kind: String,
+        pub aliases: Vec<String>,
+    }
+
+    /// The annotation for a memory in ListMemories.
+    pub struct MemoryLink {
+        pub id: String,
+        pub scope: String,
+        pub subject: Option<MemoryEntity>,
+        pub predicate: String,
+        pub object: Option<MemoryEntity>,
+    }
+
+    pub struct MemoryAudit {
+        pub links: Vec<MemoryLink>,
+        pub reviewed: Vec<String>,
+    }
+
+    /// The server assigns an id for a new name.
+    pub struct MemoryEndpoint {
+        pub id: Option<Uuid>,
+        pub name: String,
+        pub kind: String,
+    }
+
+    pub struct MemoryRelation {
+        pub subject: Option<MemoryEndpoint>,
+        pub predicate: String,
+        pub object: Option<MemoryEndpoint>,
+    }
+
     pub struct Memory {
         pub id: String,
         pub content: String,

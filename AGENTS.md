@@ -27,6 +27,19 @@ Every feature the user asks for gets a GitHub issue in `flashmind-labs/beep`
 (`gh issue create`) before work starts. Link it from the commit or close it
 when the feature ships.
 
+## Agent outputs and tools
+
+- Never ask an agent to return JSON, XML, Markdown tables or any other text
+  format that code will parse. Treat the final reply as prose for a person.
+- When code needs a decision, data or an action, give that agent a dedicated
+  tool for each operation. Expose only the tools and records its task needs.
+- Define a strict schema for each tool. Require essential fields, use enums
+  for fixed choices, bound numbers, text and lists, and reject unknown fields.
+  Never hide a payload in a string for the server to parse later.
+- Validate arguments, ownership and limits in the handler before writing.
+  Return a specific tool error so the agent can correct that call. Only a
+  successful tool call counts as a result.
+
 ## Code structure and readability
 
 - Use established libraries for standard parsing and shared behavior instead

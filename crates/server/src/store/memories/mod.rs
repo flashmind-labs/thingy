@@ -6,7 +6,10 @@ pub(crate) use meta::time_text;
 use meta::{Meta, expiry, meta_map, now_text, owned_by, row_from};
 pub use scope::Scope;
 
+mod graph;
 mod search;
+pub(super) use graph::init_graph;
+pub(crate) use graph::{Candidates, ObservationWrite};
 mod spaces;
 pub(crate) use spaces::{Moved, Spaces};
 

@@ -433,3 +433,64 @@ async fn a_near_copy_is_known_and_a_stay_replaces_where_the_user_is() {
     );
     assert!(rows.iter().any(|row| row.id == home));
 }
+
+#[tokio::test]
+async fn keeper_refines_a_fact_and_can_replace_its_annotation() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let tools = keeper_tools(&user);
+    let inspect = named(&tools, "inspect_memory");
+    let refine = named(&tools, "refine_memory");
+    let relate = named(&tools, "set_relation");
+    let observe = named(&tools, "set_observation");
+    let stored = call(
+        named(&tools, REMEMBER),
+        json!({"text":"Ana is a designer.", "at":"2026-12-15 18", "kind":"person"}),
+    )
+    .await;
+    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"].clone();
+    let key = json!({"id":id});
+
+    let others = keeper_tools(&User::for_test(store, "bob"));
+    assert!(
+        !call(named(&others, "inspect_memory"), key.clone())
+            .await
+            .is_success()
+    );
+    let edit = json!({"id":id,"text":"Ana is a designer at Acme."});
+    assert!(!call(refine, edit.clone()).await.is_success());
+    assert!(call(inspect, key.clone()).await.is_success());
+    assert!(
+        !call(refine, json!({"id":id,"text":"x".repeat(1001)}))
+            .await
+            .is_success()
+    );
+    assert!(call(refine, edit).await.is_success());
+    let row = user.memory_rows().await.unwrap().remove(0);
+    assert_eq!(row.kind, MemoryKind::Person);
+    assert_eq!(row.content, "Ana is a designer at Acme.");
+    assert_eq!(
+        user.memory_history(&row.id).await.unwrap()[0].row.content,
+        "Ana is a designer."
+    );
+
+    assert!(call(inspect, key.clone()).await.is_success());
+    let mut relation = json!({"id":id, "subject":{"name":"Ana","kind":"person","id":-1},"predicate":"employer","object":{"name":"Missing","kind":"organization","id":-2}});
+    assert!(!call(relate, relation.clone()).await.is_success());
+    relation["object"]["name"] = json!("Acme");
+    assert!(!call(observe, relation.clone()).await.is_success());
+    assert!(call(relate, relation).await.is_success());
+    let references = call(inspect, key.clone()).await;
+    assert!(references.output().contains("employer"));
+    assert!(call(observe,json!({"id":id,"subject":{"name":"Ana","kind":"person","id":1},"predicate":"occupation"})).await.is_success());
+    let updated = call(inspect, key).await;
+    assert!(updated.output().contains("occupation"));
+    assert!(!updated.output().contains("employer"));
+    user.edit_memory(&row.id, "Ana retired.").await.unwrap();
+    assert!(
+        !call(observe, json!({"id":id,"predicate":"occupation"}))
+            .await
+            .is_success()
+    );
+}

@@ -1,5 +1,5 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, Fragment, useLayoutEffect, useRef, useState } from "react";
 import { mark } from "../chat/chats.ts";
 import { FORGOTTEN, MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
 import { MEMORY_SORTS, memorySection, parseMemorySort, type MemorySort } from "./memory-sort-state.ts";
@@ -7,19 +7,36 @@ import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-hi
 import { ICON, Icon } from "../ui/icons.tsx";
 import { DELETED_CHAT, memoryOrigin } from "./memory-origin-state.ts";
 
+const MemoryAudit = lazy(() => import("./memory-audit.tsx"));
+const MemoryGraph = lazy(() => import("./memory-graph.tsx"));
+
 interface Filter { key: string; label: string; about?: string; ids?: Set<string>; read?: boolean }
-export function MemoriesShell({ filters, picked, count, hints, search, filter, act, pick, menu, openChat, memories, selected, mode, scopes, history, query, today, loaded, total, error, sort, resort }: {
+export function MemoriesShell({ all, filters, picked, count, hints, search, filter, act, pick, menu, openChat, memories, selected, mode, scopes, history, query, today, loaded, total, error, sort, resort }: {
   filters: Filter[]; picked: string; count: string; hints: HintViewModel;
   search(value: string): void; filter(key: string): void; act(action: MemAction): void; pick(index: number): void; menu(event: globalThis.MouseEvent, index: number): void;
   openChat(memory: Memory): void;
-  memories: Memory[]; selected: number; mode: "list" | "edit" | "clear"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
+  all: Memory[]; memories: Memory[]; selected: number; mode: "list" | "edit" | "clear" | "graph" | "audit"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
   sort: MemorySort; resort(sort: MemorySort): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { input.current?.focus(); }, []);
+  useLayoutEffect(() => { input.current?.focus(); }, [mode === "graph" || mode === "audit"]);
   const firstRead = filters.findIndex(item => item.read);
   const choose = (key: string) => { filter(key); input.current?.focus(); };
-  return <><div className="dinput"><input ref={input} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <select id="msort" className="dchip" aria-label="Sort memories" value={sort} onChange={event => { resort(parseMemorySort(event.currentTarget.value)); input.current?.focus(); }}>{MEMORY_SORTS.map(s => <option key={s.sort} value={s.sort}>{s.label}</option>)}</select>}<kbd>⌘M</kbd></div>
+  const tabs = <div className="mg-tabs" role="group" aria-label="Memory view">
+    <button aria-pressed={mode === "list"} onClick={() => act("list")}>List</button>
+    <button aria-pressed={mode === "graph"} onClick={() => act("graph")}>Graph</button>
+    <button aria-pressed={mode === "audit"} onClick={() => act("audit")}>Audit</button>
+  </div>;
+
+  if (mode === "audit") return <Suspense fallback={<div className="dpad">Loading audit…</div>}>
+    <MemoryAudit memories={all} initialQuery={query} {...{ tabs, history, openChat, scopes, today, error }} />
+  </Suspense>;
+
+  if (mode === "graph") return <Suspense fallback={<div className="dpad">Loading graph…</div>}>
+    <MemoryGraph memories={all} {...{ tabs, history, openChat, scopes, today }} />
+  </Suspense>;
+
+  return <><div className="dinput"><input ref={input} defaultValue={query} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <select id="msort" className="dchip" aria-label="Sort memories" value={sort} onChange={event => { resort(parseMemorySort(event.currentTarget.value)); input.current?.focus(); }}>{MEMORY_SORTS.map(s => <option key={s.sort} value={s.sort}>{s.label}</option>)}</select>}{mode === "list" && tabs}<kbd>⌘M</kbd></div>
     <div id="mchips" className="dtop">{filters.length > 0 && <><div className="dchips dchipbar">{filters.map((item, i) => <span key={item.key} style={{ display: "contents" }}>{i === firstRead && <span className="dsep" />}<button className="dchip" aria-pressed={item.key === picked} data-mf={item.key} onClick={() => choose(item.key)}>{item.label}{item.ids && <> <span className="dmut">{item.ids.size}</span></>}</button></span>)}</div>{filters.find(item => item.key === picked)?.about && <div className="dmuted dpadx">{filters.find(item => item.key === picked)?.about}</div>}</>}</div>
     <div className="dlist top" id="mlist" role="listbox" aria-label="Memories">
       {error && <div className="derr dpad">{error}</div>}
@@ -42,7 +59,7 @@ function ForgottenRows({ history }: { history: MemoryHistory }) {
 }
 
 /// A memory's earlier versions, folded under "History".
-function Versions({ versions }: { versions: MemoryVersion[] }) {
+export function Versions({ versions }: { versions: MemoryVersion[] }) {
   if (!versions.length) return null;
   return <details className="dhist" onClick={event => event.stopPropagation()}>
     <summary className="dmuted">History <span className="dmut">{versions.length}</span></summary>
@@ -88,7 +105,7 @@ function MemoryRows({ memories, selected, mode, scopes, history, query, today, p
 }
 
 /// Where a memory came from; one learned in a chat opens it at that moment.
-function MemorySource({ memory, openChat }: { memory: Memory; openChat(memory: Memory): void }) {
+export function MemorySource({ memory, openChat }: { memory: Memory; openChat(memory: Memory): void }) {
   const label = MEM_SOURCE[memory.source] ?? "";
   const origin = memoryOrigin(memory);
 

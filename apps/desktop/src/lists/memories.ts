@@ -108,7 +108,7 @@ interface MemFilter {
   read?: boolean;
 }
 
-type MemMode = "list" | "edit" | "clear";
+type MemMode = "list" | "edit" | "clear" | "graph" | "audit";
 export type MemAction = MemMode | "save" | "forget" | "clear-yes";
 
 export const MEM_SOURCE: Record<string, string> = { user: "You told Thingy", learned: "Learned in a chat", email: "From your email", slack: "From Slack" };
@@ -152,7 +152,8 @@ export function scopeSubject(sc: MemoryScope) {
   if (sc.kind === "machine") return sc.name ? `the machine ${sc.name}` : "a machine";
   return sc.kind === "project" ? `the project ${sc.name}` : `your ${cap(sc.app)} account`;
 }
-export const scopeKey = (sc: MemoryScope) => `scope:${sc.kind}:${sc.kind === "machine" ? sc.id : sc.kind === "project" ? sc.name : sc.app}`;
+export const graphScope = (sc: MemoryScope) => `${sc.kind}:${sc.kind === "machine" ? sc.id : sc.kind === "project" ? sc.name : sc.app}`;
+export const scopeKey = (sc: MemoryScope) => `scope:${graphScope(sc)}`;
 export const scopeTag = (sc: MemoryScope) => `<span class="dscope">${SCOPE_ICON[sc.kind] ?? ""}${esc(scopeLabel(sc))}</span>`;
 /// The chips over the list: everything, the user, each subject by name, then
 /// the latest reads that added or confirmed memories.
@@ -242,7 +243,7 @@ export function drawMemories() {
     ? hintModel([[ICON.ret, "save"], [`⇧${ICON.ret}`, "new line"], ["esc", "cancel"]])
     : hintModel([["↑↓", "move"], [ICON.ret, "edit"], ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"]] : []), ["esc", "back"]]);
   flushSync(() => page.show({ view: "memories", props: {
-    filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes, history: M.history,
+    all: M.all, filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes, history: M.history,
     query: M.query, today: dateValue(new Date()), loaded: M.loaded, total: M.all.length, error: M.error, sort: M.sort,
     resort: (sort: MemorySort) => { M.sort = sort; keepSort(sort); M.sel = 0; M.mode = "list"; drawMemories(); },
     search: (value: string) => { M.query = value.trim(); M.sel = 0; M.mode = "list"; drawMemories(); },
@@ -294,7 +295,7 @@ function pickMemory(index: number) {
 export async function memAction(a: MemAction) {
   const m = M.list[M.sel];
 
-  if (a === "list" || a === "clear" || a === "edit") {
+  if (a === "list" || a === "graph" || a === "audit" || a === "clear" || a === "edit") {
     if (a === "edit" && !m) return;
     M.mode = a;
     return drawMemories();
@@ -337,6 +338,7 @@ export async function memAction(a: MemAction) {
 }
 
 export function memKeys(e: KeyboardEvent, cmd: boolean) {
+  if (M.mode === "graph" || M.mode === "audit") return;
   if (M.mode === "edit") {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); memAction("save"); }
     return;

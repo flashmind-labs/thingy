@@ -78,8 +78,8 @@ pub use findings::{FindingRow, NewFinding, SeenIn, Sighting};
 pub(crate) use grants::{GrantRow, NewGrant};
 pub use location::Location;
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
+pub(crate) use memories::{Candidates, Moved, ObservationWrite, time_text};
 pub use memories::{Fact, Scope, Scored, Superseded, WORDS, WORDS_32, WordEmbedder};
-pub(crate) use memories::{Moved, time_text};
 pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
 pub use nodes::{NewNode, NodeRow};
@@ -150,6 +150,7 @@ impl Store {
         migrate(&pool).await?;
         let memories = memories::Spaces::connect(&pool, embedders).await?;
         memories.adopt_legacy(&pool).await?;
+        memories::init_graph(&pool).await?;
         memories::backfill_times(&pool).await?;
         Ok(Self {
             blobs: Arc::new(PgBlobs::new(pool.clone())),

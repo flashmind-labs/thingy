@@ -13,7 +13,8 @@ use crate::{
     memory::starters::{Generator, background_paused},
     protocol::{EmbeddingSettings, MemorySource},
     store::{
-        Fact, MAX_MEMORY_ROWS, MemoryRow, Moved, Origin, Scope, Scored, Superseded, time_text,
+        Candidates, Fact, MAX_MEMORY_ROWS, MemoryRow, Moved, Origin, Scope, Scored, Superseded,
+        time_text,
     },
 };
 use anyhow::{Result, ensure};
@@ -23,6 +24,7 @@ use std::{collections::HashMap, time::Instant};
 use uuid::Uuid;
 
 mod logs;
+mod observations;
 pub(crate) use logs::{Merge, Merged};
 
 /// What automatic recall looks for, in which chat.
@@ -88,9 +90,19 @@ impl User {
         let floor = model.score(Cut::Recall);
         let with_context = recall.with_context.trim();
         let today = self.today().await;
-        let alone = self
-            .store
-            .similar_memories(&self.key, message, Cut::Recall, CANDIDATES);
+        let alone = async {
+            let query = self.store.recall_vector(&self.key, message).await?;
+            let hits = self
+                .store
+                .ranked_memories(
+                    &self.key,
+                    &query,
+                    Candidates::Direct(Cut::Recall),
+                    CANDIDATES,
+                )
+                .await?;
+            Ok::<_, anyhow::Error>((query, hits))
+        };
         let in_context = async {
             match with_context != message && !with_context.is_empty() {
                 true => {
@@ -114,7 +126,7 @@ impl User {
                 None => Ok(Vec::new()),
             }
         };
-        let (alone, in_context, words, between) =
+        let ((query, alone), in_context, words, between) =
             tokio::try_join!(alone, in_context, words, between)?;
 
         // Each memory by meaning keeps the better of its two scores.
@@ -209,6 +221,41 @@ impl User {
         // The rest of then only when the message asks about the past, newest first.
         if asks_about_past(message) {
             ranked.extend(then_only.into_iter().take(SPAN_ONLY));
+        }
+
+        // Follow at most two links from the strongest direct matches. Only facts
+        // we can actually show may lead on to another fact.
+        let mut seeds: Vec<_> = fused.into_iter().take(2).collect();
+        let mut seen: Vec<_> = ranked.iter().map(|hit| hit.row.id.clone()).collect();
+
+        for _ in 0..2 {
+            if seeds.is_empty() {
+                break;
+            }
+
+            let neighbors = self
+                .store
+                .ranked_memories(
+                    &self.key,
+                    &query,
+                    Candidates::Related {
+                        seeds: &seeds,
+                        seen: &seen,
+                    },
+                    CANDIDATES,
+                )
+                .await?;
+            seeds.clear();
+
+            for hit in neighbors
+                .into_iter()
+                .filter(|hit| recalled(&hit.row))
+                .take(2)
+            {
+                seeds.push(hit.row.id.clone());
+                seen.push(hit.row.id.clone());
+                ranked.push(hit);
+            }
         }
 
         Ok(ranked)
