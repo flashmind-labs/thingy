@@ -12,6 +12,8 @@ import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
 import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
+import { SecretsView } from "./secrets-view.tsx";
+import type { Secret } from "./secrets-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -131,7 +133,9 @@ export const SET: {
   compaction: CompactionSettings | null;
   /// The model the user's memories are embedded with; null until the server answered, or when it has no such setting.
   embedding: EmbeddingSettings | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null };
+  /// The secrets the assistant's commands may use, without values; null until the server answered, or when it does not keep them.
+  secrets: Secret[] | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null, secrets: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -205,6 +209,17 @@ function loadServerParts(alive: () => boolean) {
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   readEmbedding(alive);
+  secretsRead.run(invoke<Secret[] | null>("list_secrets")).then(list => {
+    if (list === STALE) return false;
+    SET.secrets = list;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
+      // The page comes or goes with the answer.
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
   invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
@@ -390,7 +405,9 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
   if (SET.models) out.push(["models", sec("models", "Models")]);
-  out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")], server);
+  out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
+  if (SET.secrets) out.push(["secrets", sec("secrets", "Secrets")]);
+  out.push(server);
   return out;
 }
 
@@ -438,7 +455,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps";
+type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -499,6 +516,7 @@ function localView(kind: LocalView): ReactNode {
       retryEmbedding: () => void changeEmbedding("retry_embedding_move", {}),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
+    case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
 
   }
 }
@@ -595,6 +613,15 @@ async function changeEmbedding(command: "set_embedding_model" | "retry_embedding
     redrawSettings();
     pollEmbedding(() => SET.token === token && setShown());
   }
+}
+
+// A saved change makes a list of secrets read before or during it stale.
+const secretsRead = latest();
+function editSecrets(edit: (list: Secret[]) => Secret[]) {
+  if (!SET.secrets) return;
+  secretsRead.cancel();
+  SET.secrets = edit(SET.secrets);
+  redrawSettings();
 }
 
 // A pick makes a list of models read before or during it stale.

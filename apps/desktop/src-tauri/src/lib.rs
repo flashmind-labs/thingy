@@ -295,6 +295,10 @@ pub fn run() {
             settings::models::embedding_settings,
             settings::models::set_embedding_model,
             settings::models::retry_embedding_move,
+            settings::secrets::list_secrets,
+            settings::secrets::add_secret,
+            settings::secrets::update_secret,
+            settings::secrets::delete_secret,
         ]))
         .build(context)
         .expect("the app failed to start")

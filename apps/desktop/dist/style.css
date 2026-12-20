@@ -351,6 +351,12 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtoggle span.dtag { flex: none; display: inline-block; line-height: 15px }
 .dgroup { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px }
 .dmodels-intro { display: block; margin-bottom: 4px }
+.dsecrets { display: grid; gap: 8px }
+.dcard.dsecret { user-select: text }
+.dcard.dsecret .dsecret-note { padding: 8px 12px 0; font-size: 12.5px }
+.dcard.dsecret .acts .dmuted { align-self: center; font-size: 12.5px }
+.dform.dsecret-add { padding: 0; gap: 10px }
+.dcard.dsecret .head .tt { display: grid; gap: 2px }
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
 .dslot + .dslot { border-top: 1px solid var(--border) }
 .dslot-head { display: flex; gap: 16px; align-items: center }

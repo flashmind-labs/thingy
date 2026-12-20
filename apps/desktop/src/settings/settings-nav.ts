@@ -10,6 +10,7 @@ const SETTINGS_PAGES = [
   ["appearance", "Appearance"],
   ["models", "Models"],
   ["apps", "Apps"],
+  ["secrets", "Secrets"],
 
   ["devices", "Thingy server"],
 ] as const;
