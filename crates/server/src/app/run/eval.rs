@@ -7,15 +7,17 @@
 use super::{
     super::{App, learning::drop_follow_ups, memory_context},
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, TOOL_IDLE_TIMEOUT, failure_message, prompt,
+    steer::{self, Pass},
     turn::{recall_for, saved_memories, with_languages},
 };
 use crate::{
     account::user::User,
-    agent::{compaction, gates},
+    agent::{compaction, gates, live::LiveRun},
     app::{Draws, Message, admin::EvalModels},
     apps::{
         bound, markdown,
         permissions::{self, Approved, Rules, ServerHints, ToolSlug},
+        shelf::{self, Group, LoadTools, Shelf},
     },
     protocol::{AppIntegration, DeviceKind, Run},
     tools::{self, ask_user::AskUserTool, mcp_servers},
@@ -175,6 +177,7 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
         "get_route",
         "read_file",
         "list_mcp_servers",
+        shelf::NAME,
         "task_progress",
         "show_products",
         "show_chart",
@@ -264,6 +267,8 @@ impl Tool for Dry {
 struct Apps {
     /// The apps the turn context names.
     connected: Vec<AppIntegration>,
+    /// Added servers whose tools may load on demand.
+    groups: Vec<Group>,
     tools: Vec<Arc<dyn Tool>>,
     rules: Rules,
     judge: Arc<Judge>,
@@ -299,6 +304,7 @@ impl App {
 
         let apps = Apps {
             connected: connected.unwrap_or_default(),
+            groups: mcp.groups,
             tools: composio.tools.into_iter().chain(mcp.tools).collect(),
             rules,
             judge: Arc::new(Judge {
@@ -393,7 +399,9 @@ impl App {
         out: &mut ModelRun,
     ) -> Result<()> {
         let blocked = Arc::new(Mutex::new(Refused::new()));
-        let registry = self.eval_tools(user, chat, apps, blocked.clone()).await;
+        let (registry, shelf) = self
+            .eval_tools(user, chat, &conversation, apps, blocked.clone())
+            .await;
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
             mac: None,
@@ -409,6 +417,10 @@ impl App {
         let context = self
             .build_context(user, &conversation, &message, &apps.connected, false)
             .await;
+        let context = match (context, shelf.context()) {
+            (Some(context), Some(shelved)) => Some(format!("{context}\n{shelved}")),
+            (context, shelved) => context.or(shelved),
+        };
         let mut recalled = saved_memories(user, &mut conversation).await;
         recall_for(user, &conversation, &request.prompt, chat, &mut recalled).await;
 
@@ -449,12 +461,16 @@ impl App {
             // Flashmind removes memory entries after each agent pass.
             memory_context::restore(&mut conversation, &recalled, false);
             let cancel = CancellationToken::new();
+            // Nobody watches or steers the run; it only carries the cancel.
+            let live = LiveRun::new(cancel.clone());
             let ended = {
-                let stream = agent.start(
+                let stream = steer::run(
+                    &mut agent,
                     &mut conversation,
                     cancel.clone(),
                     mem::take(&mut input),
-                    None,
+                    &live,
+                    &shelf,
                 );
                 tokio::pin!(stream);
                 follow(stream, &cancel, deadline, request.max_calls, &blocked, out).await
@@ -513,9 +529,10 @@ impl App {
         self: &Arc<Self>,
         user: &Arc<User>,
         chat: Uuid,
+        conversation: &Conversation,
         apps: &Apps,
         blocked: Arc<Mutex<Refused>>,
-    ) -> ToolRegistry {
+    ) -> (ToolRegistry, Arc<Shelf>) {
         let run = Run {
             id: format!("eval-{}", Uuid::new_v4()),
             session_id: chat.to_string(),
@@ -614,14 +631,26 @@ impl App {
         }
 
         dry_run(&mut registry, apps.judge.clone(), blocked);
-        registry
+        // Apps with many tools wait to be loaded, as in a turn; loaded ones are dry too.
+        let groups = Group::catalog_apps()
+            .chain(apps.groups.iter().cloned())
+            .collect();
+        let shelf = Arc::new(Shelf::take(&mut registry, groups, conversation));
+
+        if !shelf.is_empty() {
+            registry.register(Arc::new(LoadTools {
+                shelf: shelf.clone(),
+            }));
+        }
+
+        (registry, shelf)
     }
 }
 
 /// Follows one agent pass into `out`, stopping it after `max_calls` tool calls in all,
 /// at `deadline`, or when nothing comes for an idle limit.
 async fn follow(
-    mut stream: impl futures::Stream<Item = AgentEvent> + Unpin,
+    mut stream: impl futures::Stream<Item = Pass> + Unpin,
     cancel: &CancellationToken,
     deadline: tokio::time::Instant,
     max_calls: usize,
@@ -639,7 +668,8 @@ async fn follow(
         };
         let until = deadline.min(tokio::time::Instant::now() + idle);
         let event = match timeout_at(until, stream.next()).await {
-            Ok(Some(event)) => event,
+            Ok(Some(Pass::Agent(event))) => event,
+            Ok(Some(Pass::Steered(_) | Pass::Compacting)) => continue,
             Ok(None) => return End::Failed("the run stopped without a reply".to_owned()),
             Err(_) => {
                 cancel.cancel();

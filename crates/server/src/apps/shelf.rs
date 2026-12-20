@@ -30,6 +30,7 @@ pub(crate) const ON_DEMAND_ABOVE: usize = 8;
 const SUMMARY_TOOLS: usize = 6;
 
 /// An app or added server whose tools may load on demand.
+#[derive(Clone)]
 pub(crate) struct Group {
     /// What the model names it by, such as `outlook` or `mcp_telegram`.
     id: String,
@@ -40,6 +41,7 @@ pub(crate) struct Group {
 }
 
 /// Which tools belong to a group.
+#[derive(Clone)]
 enum Members {
     /// An added server's tools, named `MCP_<SERVER>_<TOOL>`.
     Prefix(String),
