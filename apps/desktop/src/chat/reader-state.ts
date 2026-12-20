@@ -32,7 +32,7 @@ export type FileSave =
 
 /// Why `file` cannot be saved before asking the server, or null when it may be.
 export function saveRefusal(file: EmailAttachment): string | null {
-  if (file.id === null) return "This server cannot download files from emails yet.";
+  if (file.id === null) return "Thingy cannot download this file from its mailbox.";
   if (file.size !== null && file.size > MAX_ATTACHMENT_BYTES) return `This file is larger than ${MAX_ATTACHMENT_BYTES >> 20} MB, more than Thingy downloads from an email.`;
   return null;
 }

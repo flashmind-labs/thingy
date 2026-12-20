@@ -59,7 +59,7 @@ test("dates read in the user's time and failures say what to expect", () => {
 test("a file is refused before asking when the server cannot send it", () => {
   const file = { name: "a.pdf", mime: "application/pdf", size: 1024, id: "A1" };
   assert.equal(saveRefusal(file), null);
-  assert.match(saveRefusal({ ...file, id: null }) ?? "", /cannot download/);
+  assert.match(saveRefusal({ ...file, id: null }) ?? "", /cannot download this file/);
   assert.match(saveRefusal({ ...file, size: 7 * 1024 * 1024 }) ?? "", /larger than 6 MB/);
   assert.equal(saveRefusal({ ...file, size: null }), null);
 });

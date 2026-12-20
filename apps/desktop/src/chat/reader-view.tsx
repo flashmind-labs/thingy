@@ -60,11 +60,8 @@ function ReadEmail({ email, source, images }: { email: EmailView; source: EmailR
 function Attachments({ email, files }: { email: EmailRef; files: EmailAttachment[] }) {
   const [saves, setSaves] = useState<ReadonlyMap<number, FileSave>>(new Map());
   const [last, setLast] = useState<number | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
 
   const mark = (index: number, save: FileSave) => {
-    if (!mounted.current) return;
     setSaves(current => new Map(current).set(index, save));
     setLast(index);
   };
