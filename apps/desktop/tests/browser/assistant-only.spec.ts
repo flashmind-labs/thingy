@@ -37,10 +37,11 @@ test("with no account the window opens on signing in", async ({ page }) => {
 
 test("Motion opens chats and respects reduced motion", async ({ page }) => {
   await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats });
-  await expect(page.locator("html")).toHaveAttribute("data-skin", "motion");
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "motion-dark");
   const side = page.locator("#side");
   await side.getByText("Chats", { exact: true }).first().click();
   const first = page.locator("#pane-box .dchat").first();
+  await expect(side.locator(".cc-mark .davatar")).toBeVisible();
   await expect(first).toHaveCSS("animation-name", "motion-rise");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(first).toHaveCSS("animation-name", "none");
