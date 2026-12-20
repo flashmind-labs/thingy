@@ -107,9 +107,11 @@ const NO_ROWS: readonly WorkRow[] = [];
 
 /// A text the turn wrote, as sanitized markup. It is set only when it
 /// changes, so pictures filled in it stay, and waits while the user selects
-/// in it. Thingy's face sits beside the turn's first text.
+/// in it. Thingy's face sits beside the turn's first text. The text sits
+/// in a block, not a `display: contents` box: WebKit finds no paragraph end
+/// through one, so a triple click ran on into the next blocks.
 const Reply = memo(function Reply({ html, face }: { html: string; face: boolean }) {
-  const box = useRef<HTMLSpanElement>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (box.current) showHtml(box.current, html);
@@ -119,7 +121,7 @@ const Reply = memo(function Reply({ html, face }: { html: string; face: boolean 
     return () => { if (element) dropOpenUi(element); };
   }, []);
 
-  return <div className="dcoderen agent md">{face && <ReplyFace />}<span style={{ display: "contents" }} ref={box} /></div>;
+  return <div className="dcoderen agent md">{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
 });
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
