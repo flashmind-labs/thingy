@@ -13,7 +13,8 @@ import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
 import { QUIET_TOOLS, SPAWN_AGENT, stepLabel } from "./tools.ts";
 import { answerHtml } from "./turnrows.ts";
-import { Channel, invoke } from "../ui/tauri.ts";
+import { paneShown } from "../ui/active.ts";
+import { Channel, emit, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
@@ -270,6 +271,10 @@ export function follow(id: string | null, first: Turn) {
       case "error": failed(turn, ev.message); break;
       case "finished":
         turnState(turn).status = ev.status;
+        if (id && ev.status === "completed" && !(S.view === "chat" && S.session === id && paneShown() && document.hasFocus())) {
+          const title = S.cache.find(row => row.id === id)?.title || "Chat";
+          void emit("chat-completed", { id, title }).catch(e => console.warn("notifying chat completion:", e));
+        }
         if (ev.status === "cancelled") stoppedRow(turn);
         if (ev.status === "interrupted") stoppedRow(turn, "Cut off by a server restart");
         dropSecretCard(turn);

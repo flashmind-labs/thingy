@@ -18,6 +18,7 @@ interface TauriGlobal {
     Channel: new <T = unknown>() => TauriChannel<T>;
   };
   event: {
+    emit<T>(event: string, payload: T): Promise<void>;
     listen<T = unknown>(event: string, handler: (event: TauriEvent<T>) => void): Promise<() => void>;
   };
   webviewWindow: {
@@ -124,5 +125,5 @@ export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>,
 
 window.addEventListener("error", e => logError(e.error instanceof Error ? e.error.stack ?? String(e.error) : e.message));
 window.addEventListener("unhandledrejection", e => logError(`unhandled rejection: ${e.reason instanceof Error ? e.reason.stack ?? e.reason : e.reason}`));
-export const { listen } = window.__TAURI__.event;
+export const { listen, emit } = window.__TAURI__.event;
 

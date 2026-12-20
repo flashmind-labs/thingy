@@ -79,3 +79,30 @@ test("with Reduce motion a step's spinner keeps turning and its check fades in",
   expect(await mark.locator(".dring").evaluate(el => getComputedStyle(el).opacity)).toBe("0");
   expect(errors).toEqual([]);
 });
+
+test("a reply finished in another chat opens from the bell", async ({ page }) => {
+  const send = await liveTurn(page);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "other-chat" } }));
+  await expect(page.locator("#ask")).toBeVisible();
+  await send({ kind: "finished", status: "completed" });
+  await expect(page.locator(".nt-n")).toHaveText("1");
+  await page.locator(".nt-bell").click();
+  await page.locator(".nt-row", { hasText: "Reply ready" }).click();
+  await expect(page.locator(".nt-pop")).toHaveCount(0);
+  await expect(page.locator(".nt-n")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "open_session").at(-1)?.args.id)).toBe("live-chat");
+});
+
+test("a reply finished in the foreground leaves the bell empty", async ({ page }) => {
+  const send = await liveTurn(page);
+  await send({ kind: "finished", status: "completed" });
+  await page.locator(".nt-bell").click();
+  await expect(page.locator(".nt-empty")).toBeVisible();
+});
+
+test("the selected chat notifies when its window loses focus", async ({ page }) => {
+  const send = await liveTurn(page);
+  await page.evaluate(() => Object.defineProperty(document, "hasFocus", { value: () => false }));
+  await send({ kind: "finished", status: "completed" });
+  await expect(page.locator(".nt-n")).toHaveText("1");
+});

@@ -22,7 +22,7 @@ interface NavigationHarness {
 type NativeHandler = (event: { payload: unknown }) => void;
 interface NativeBoundary {
   core: { invoke(command: string, args?: Record<string, unknown>): Promise<unknown>; Channel: new <T>() => { id: number; onmessage(message: T): void } };
-  event: { listen(name: string, handler: NativeHandler): Promise<() => void> };
+  event: { emit(name: string, payload: unknown): Promise<void>; listen(name: string, handler: NativeHandler): Promise<() => void> };
   webviewWindow: { getCurrentWebviewWindow(): { listen(name: string, handler: NativeHandler): Promise<() => void> } };
 }
 
@@ -96,7 +96,7 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
       },
       Channel: class<T> { id = 0; onmessage(_message: T): void {} },
     },
-    event: { async listen(name, handler) {
+    event: { async emit(name, payload) { window.__navigation.emit(name, payload); }, async listen(name, handler) {
       let registered = handlers.get(name);
       if (!registered) { registered = new Set(); handlers.set(name, registered); }
       registered.add(handler);

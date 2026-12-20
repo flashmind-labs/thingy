@@ -17,6 +17,7 @@ export type Alerts = Alert[] | null;
 
 /// One row of the pane.
 export interface Item {
+  kind: "chat" | "alert";
   id: string;
   title: string;
   text: string;
@@ -25,11 +26,13 @@ export interface Item {
   read: boolean;
 }
 
-export const fromAlert = (a: Alert): Item => ({ id: a.session_id, title: a.title, text: a.text, source: a.source, at: a.at, read: a.read });
+export const fromAlert = (a: Alert): Item => ({ kind: "alert", id: a.session_id, title: a.title, text: a.text, source: a.source, at: a.at, read: a.read });
 
 /// The alerts as rows, newest first; none before the server answers.
-export function rows(alerts: Alerts): Item[] {
-  return (alerts ?? []).map(fromAlert).sort((a, b) => b.at - a.at);
+export function rows(alerts: Alerts, current: Item[] = []): Item[] {
+  const fresh = (alerts ?? []).map(fromAlert);
+  const chats = current.filter(i => i.kind === "chat" && !find(fresh, i.id));
+  return [...fresh, ...chats].sort((a, b) => b.at - a.at);
 }
 
 /// The most the badge counts to.
@@ -76,4 +79,17 @@ export function find(items: Item[], id: string | null): Item | null {
 /// The sub line of a row: where it came from and when.
 export function subLine(i: Item, ago: string): string {
   return `${i.source} · ${ago}`;
+}
+
+export type Completion = Pick<Item, "id" | "title">;
+
+export function completed(items: Item[], chat: Completion, foreground: string | null): Item[] {
+  if (chat.id === foreground || find(items, chat.id)?.kind === "alert") return items;
+
+  const item: Item = { ...chat, kind: "chat", source: "Reply ready", text: "", at: Date.now(), read: false };
+  return [item, ...without(items, [chat.id])];
+}
+
+export function alertIds(items: Item[], ids: string[]): string[] {
+  return ids.filter(id => find(items, id)?.kind === "alert");
 }

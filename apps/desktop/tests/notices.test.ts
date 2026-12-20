@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { type Alert, badge, bellLabel, find, markRead, rows, subLine, unreadCount, unreadIds, without } from "../src/center/notices-state.ts";
+import { type Alert, completed, alertIds, badge, bellLabel, find, markRead, rows, subLine, unreadCount, unreadIds, without } from "../src/center/notices-state.ts";
 
 const alert = (id: string, over: Partial<Alert> = {}): Alert => ({ session_id: id, title: `Title ${id}`, source: "Apps", text: `Text ${id}`, read: false, at: 1_760_000_000_000, ...over });
 
@@ -44,4 +44,18 @@ test("an opened alert is found while the list has it", () => {
 
 test("a row says where it came from and when", () => {
   assert.equal(subLine(rows([alert("a", { source: "Places" })])[0], "4 min"), "Places · 4 min");
+});
+
+test("only background replies enter the bell and only alerts go to the server", () => {
+  const chat = { id: "c", title: "Trip" };
+  const alerts = rows([alert("a")]);
+  assert.equal(completed(alerts, chat, "c"), alerts);
+  const list = completed(alerts, chat, "other");
+  assert.equal(badge(list), "2");
+  assert.deepEqual(alertIds(list, unreadIds(list)), ["a"]);
+  const refreshed = rows(null, markRead(list, ["c"]));
+  assert.equal(badge(refreshed), "");
+  const again = completed(refreshed, chat, null);
+  assert.deepEqual(unreadIds(again), ["c"]);
+  assert.equal(again.length, 1);
 });

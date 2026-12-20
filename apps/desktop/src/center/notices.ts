@@ -9,7 +9,9 @@ import { NoticesView } from "./notices-view.tsx";
 import { pane } from "../bar/pane.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { commandKey, WINDOWS } from "../ui/platform.ts";
-import { type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
+import { type Completion, completed, alertIds, type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
+import { paneShown } from "../ui/active.ts";
+import { paneOn } from "./sidebar.ts";
 import { go } from "./views.ts";
 import { pushLayer } from "../ui/escape.ts";
 
@@ -34,12 +36,12 @@ export function mountNotices() {
   let leave: (() => void) | null = null;
 
   const setAlerts = (next: Alerts) => {
-    const list = rows(next);
+    const list = rows(next, items);
     // An opened alert that did not change keeps its view, and the reply typed in it.
     const same = open && opened && JSON.stringify(find(items, opened)) === JSON.stringify(find(list, opened));
     items = list;
     if (same) return draw();
-    if (wanted && find(items, wanted)) opened = wanted;
+    if (wanted && find(items, wanted)?.kind === "alert") opened = wanted;
     wanted = null;
     // An opened alert that is gone, dismissed or a chat now, shows the list.
     if (opened && !find(items, opened)) opened = null;
@@ -100,15 +102,17 @@ export function mountNotices() {
     if (!fresh.length) return;
     items = markRead(items, fresh);
     draw();
-    invoke("alerts_read", { ids: fresh }).catch(e => console.warn("reading alerts:", e));
+    const ids = alertIds(items, fresh);
+    if (ids.length) invoke("alerts_read", { ids }).catch(e => console.warn("reading alerts:", e));
   };
 
   const dismiss = (list: string[]) => {
     if (!list.length) return;
+    const ids = alertIds(items, list);
     items = without(items, list);
     if (opened && list.includes(opened)) opened = null;
     draw();
-    invoke("alerts_dismiss", { ids: list }).catch(e => {
+    if (ids.length) invoke("alerts_dismiss", { ids }).catch(e => {
       console.warn("dismissing alerts:", e);
       void loadAlerts();
     });
@@ -117,6 +121,12 @@ export function mountNotices() {
   /// A row's click: the alert opens in the pane.
   const openItem = (i: Item) => {
     read([i.id]);
+    if (i.kind === "chat") {
+      toggle(false);
+      go({ chat: { session: i.id } });
+      return;
+    }
+
     opened = i.id;
     draw();
   };
@@ -134,7 +144,7 @@ export function mountNotices() {
   show = session => {
     const already = open;
     open = true;
-    opened = session && find(items, session) ? session : null;
+    opened = session && find(items, session)?.kind === "alert" ? session : null;
     wanted = opened ? null : session;
     draw();
     if (opened) read([opened]);
@@ -155,6 +165,18 @@ export function mountNotices() {
         !(e.target instanceof Element && e.target.closest("[contenteditable]:not([contenteditable=false])"))) {
       e.preventDefault();
       toggle(!open, true);
+    }
+  });
+  listen<Completion>("chat-completed", e => {
+    const current = paneOn();
+    const foreground = current.view === "chat" && paneShown() && document.hasFocus() ? current.session : null;
+    items = completed(items, e.payload, foreground);
+    draw();
+  });
+  listen<boolean>("signed-out", e => {
+    if (e.payload) {
+      items = [];
+      toggle(false);
     }
   });
   listen<Alerts>("alerts", e => setAlerts(e.payload));
