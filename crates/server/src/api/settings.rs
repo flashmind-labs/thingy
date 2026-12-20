@@ -319,6 +319,13 @@ pub(super) async fn set_mcp_auth(
         .await
 }
 
+pub(super) async fn rename_mcp_server(
+    cx: Cx,
+    RenameMcpServer { id, name }: RenameMcpServer,
+) -> Reply<McpServer> {
+    cx.user.rename_custom_mcp(&id, &name).await
+}
+
 pub(super) async fn connect_mcp_server(
     cx: Cx,
     ConnectMcpServer { id, redirect_uri }: ConnectMcpServer,

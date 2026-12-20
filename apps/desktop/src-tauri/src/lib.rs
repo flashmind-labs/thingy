@@ -248,6 +248,7 @@ pub fn run() {
             settings::apps::list_mcp_tools,
             settings::apps::remove_app_account,
             settings::apps::remove_mcp_server,
+            settings::apps::rename_mcp_server,
             settings::apps::set_app_permissions,
             settings::apps::set_mcp_auth,
             settings::apps::set_mcp_tool,

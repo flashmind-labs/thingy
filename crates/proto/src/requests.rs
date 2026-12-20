@@ -1530,6 +1530,12 @@ requests! {
     /// `Unauthorized` for anyone but the owner; servers from before it do
     /// not answer it, and the app shows no thinking picks.
     472 SetJobThinking { kind: ModelUse, thinking: Option<ReasoningLevel> } => Call<OwnerModels>
+    /// Renames the added server `id` to `name`, as the app shows it. Its
+    /// id and tool names stay, so permissions and chats keep working.
+    /// `BadRequest` for an empty or long name or one another added server
+    /// has, `NotFound` for a server the caller did not add. Servers from
+    /// before it do not answer it, and the app offers no rename.
+    473 RenameMcpServer { id: String, name: String } => Call<McpServer>
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addRow, authDraftOf, authSummary, checkAuth, checkDraft, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
+import { addRow, authDraftOf, authSummary, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
 import type { McpServer } from "../src/settings/apps.ts";
 
 test("a server's name comes from the first label of its host", () => {
@@ -105,4 +105,14 @@ test("a listed server says how it connects without secrets", () => {
   assert.equal(authDraftOf({ kind: "unknown" }).choice, "none");
   assert.deepEqual(processLine({ kind: "stopped" }), { kind: "note", text: "Starts when needed" });
   assert.deepEqual(processLine({ kind: "failed", reason: "npx: not found" }), { kind: "error", text: "npx: not found" });
+});
+
+test("a rename sends the trimmed name, or says what to fix", () => {
+  assert.deepEqual(checkServerName("  Work notes ", "Notes"), { kind: "ok", value: "Work notes" });
+  assert.equal(checkServerName(" Notes ", "Notes"), null);
+  assert.deepEqual(checkServerName("   ", "Notes"), { kind: "invalid", field: "name", message: "Type a name" });
+  assert.deepEqual(checkServerName("x".repeat(61), "Notes"), { kind: "invalid", field: "name", message: "Keep it to 60 characters" });
+  assert.deepEqual(checkServerName("é".repeat(60), "Notes"), { kind: "ok", value: "é".repeat(60) });
+  assert.deepEqual(checkServerName("!!!", "Notes"), { kind: "invalid", field: "name", message: "Use at least one letter or digit" });
+  assert.deepEqual(checkServerName("Ünïcode 2", "Notes"), { kind: "ok", value: "Ünïcode 2" });
 });

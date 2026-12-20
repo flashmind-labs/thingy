@@ -133,6 +133,25 @@ impl Store {
         Ok(())
     }
 
+    /// Renames an added server as the app shows it; false when the user added no server `name`.
+    /// Its row name, which its tool names come from, stays.
+    pub(crate) async fn set_mcp_label(
+        &self,
+        user: &UserKey,
+        name: &str,
+        label: &str,
+    ) -> Result<bool> {
+        let renamed = sqlx::query(
+            "UPDATE mcp_servers SET label = $3 WHERE user_id=$1 AND name=$2 AND url IS NOT NULL",
+        )
+        .bind(user.as_ref())
+        .bind(name)
+        .bind(label)
+        .execute(&self.pool)
+        .await?;
+        Ok(renamed.rows_affected() > 0)
+    }
+
     /// Records that an added server asked to sign in.
     pub(crate) async fn set_mcp_sign_in(&self, user: &UserKey, name: &str) -> Result<()> {
         sqlx::query(

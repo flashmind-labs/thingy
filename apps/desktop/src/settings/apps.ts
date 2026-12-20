@@ -6,7 +6,7 @@ import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
-import { authDraftOf, checkAuth, checkDraft, emptyDraft, nameAfterCommand, nameAfterUrl, type AddDraft, type AuthDraft, type FormField } from "./mcp-add-state.ts";
+import { authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, type AddDraft, type AuthDraft, type FormField } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -140,6 +140,9 @@ interface AppsState {
   /// The open server's Change sign-in fields while they are open, and why the change failed.
   authEdit: AuthDraft | null;
   authError: { field: FormField | "form"; message: string } | null;
+  /// The open server's Rename field while it is open, and why the rename failed.
+  nameEdit: string | null;
+  nameError: string | null;
   /// Fastmail's accounts by app slug, the agent's default first; missing when
   /// the server is too old to list them.
   accounts: Record<string, AppAccount[]>;
@@ -152,7 +155,7 @@ interface AppsState {
 /// permissions are open.
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
   servers: null, adding: false, draft: emptyDraft(), addError: null, waiting: null, busy: null, refresh: new Map(),
-  server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null,
+  server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
   accounts: {}, removing: null, accountsError: "" };
 
 /// Stops waiting for a browser sign-in.
@@ -506,7 +509,7 @@ export async function renderMcpServer(server: McpServer | undefined) {
   disposePerms();
   disposeApps();
   showView("mcp", server.id);
-  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, authEdit: null, authError: null, error: "" });
+  Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null, error: "" });
   mcpBusy = false;
   mcpRoot = mountView("mcp");
   const owner = mcpRoot;
@@ -553,6 +556,11 @@ export function drawMcpTools() {
     changeAuth: (edit: Edit<AuthDraft>, redraw: boolean) => { if (!A.authEdit) return; A.authEdit = edit(A.authEdit); if (A.authError) { A.authError = null; drawMcpTools(); } else if (redraw) drawMcpTools(); },
     cancelAuth: () => { A.authEdit = null; A.authError = null; drawMcpTools(); },
     saveAuth: () => void saveAuth(server),
+    nameEdit: A.nameEdit, nameError: A.nameError,
+    startRename: () => { A.nameEdit = server.name; A.nameError = null; drawMcpTools(); },
+    changeName: (name: string) => { if (A.nameEdit === null) return; A.nameEdit = name; if (A.nameError) { A.nameError = null; drawMcpTools(); } },
+    cancelRename: () => { A.nameEdit = null; A.nameError = null; drawMcpTools(); },
+    saveName: () => void saveName(server),
     confirmRemove: () => { A.unadd = true; drawMcpTools(); },
     cancelRemove: () => { A.unadd = false; drawMcpTools(); },
     remove: () => void removeServer(server),
@@ -579,6 +587,28 @@ async function saveAuth(server: McpServer) {
     }
   } catch (error) {
     if (here()) A.authError = { field: "form", message: String(error) };
+  }
+
+  if (here()) { mcpBusy = false; drawMcpTools(); }
+}
+/// Sends the Rename field; the server keeps its id, tools and permissions.
+async function saveName(server: McpServer) {
+  const typed = A.nameEdit;
+  if (typed === null || mcpBusy) return;
+  const checked = checkServerName(typed, server.name);
+  if (checked === null) { A.nameEdit = null; A.nameError = null; drawMcpTools(); return; }
+  if (checked.kind === "invalid") { A.nameError = checked.message; drawMcpTools(); return; }
+
+  const owner = mcpRoot, here = () => mcpRoot === owner && viewIs("mcp") && A.server?.id === server.id;
+  mcpBusy = true; A.nameError = null; drawMcpTools();
+
+  try {
+    const renamed = await invoke<McpServer>("rename_mcp_server", { id: server.id, name: checked.value });
+    A.servers = A.servers?.map(item => item.id === server.id ? { ...item, name: renamed.name } : item) ?? null;
+    // Renamed in place: the tool loads still under way match the open server by identity.
+    if (here() && A.server) { A.server.name = renamed.name; A.nameEdit = null; }
+  } catch (error) {
+    if (here()) A.nameError = String(error);
   }
 
   if (here()) { mcpBusy = false; drawMcpTools(); }

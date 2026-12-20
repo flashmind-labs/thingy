@@ -557,6 +557,209 @@ async fn a_server_added_with_a_token_sends_it_on_every_call() {
     assert!(seen.load(Ordering::SeqCst) > before);
 }
 
+/// An added server with no sign-in, as the store keeps it.
+fn notes_server(label: &str, auth: crate::apps::custom_mcp::Auth) -> CustomMcp {
+    CustomMcp {
+        url: "https://notes.example.com/mcp".to_owned(),
+        label: label.to_owned(),
+        sign_in: false,
+        tools_off: Vec::new(),
+        transport: crate::apps::custom_mcp::Transport::Http { auth },
+        icon_url: None,
+    }
+}
+
+#[tokio::test]
+async fn the_store_renames_only_an_added_server_of_its_user() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = User::for_test(store.clone(), "alice");
+    let bob = User::for_test(store, "bob");
+    let notes = notes_server("Notes", crate::apps::custom_mcp::Auth::None);
+    assert!(
+        alice
+            .store
+            .add_custom_mcp(&alice.key, "mcp_notes", &notes)
+            .await
+            .unwrap()
+    );
+    alice.save_mcp_config("fastmail", json!({})).await.unwrap();
+    alice
+        .store
+        .set_mcp_address(&alice.key, "fastmail", Some("me@example.com"))
+        .await
+        .unwrap();
+
+    assert!(
+        alice
+            .store
+            .set_mcp_label(&alice.key, "mcp_notes", "Work notes")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !bob.store
+            .set_mcp_label(&bob.key, "mcp_notes", "Mine")
+            .await
+            .unwrap()
+    );
+    // A catalog server keeps its address in the same column; a rename leaves it alone.
+    assert!(
+        !alice
+            .store
+            .set_mcp_label(&alice.key, "fastmail", "Mine")
+            .await
+            .unwrap()
+    );
+
+    let rows = alice.mcp_servers().await.unwrap();
+    let notes = rows.iter().find(|row| row.name == "mcp_notes").unwrap();
+    assert_eq!(notes.custom.as_ref().unwrap().label, "Work notes");
+    let fastmail = rows.iter().find(|row| row.name == "fastmail").unwrap();
+    assert_eq!(fastmail.address.as_deref(), Some("me@example.com"));
+}
+
+#[tokio::test]
+async fn renaming_an_added_server_keeps_its_id_and_tool_names() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    for (name, label) in [("mcp_notes", "Notes"), ("mcp_todo", "Todo")] {
+        let custom = notes_server(label, crate::apps::custom_mcp::Auth::None);
+        user.store
+            .add_custom_mcp(&user.key, name, &custom)
+            .await
+            .unwrap();
+    }
+    user.save_mcp_config(
+        "mcp_notes",
+        json!({"name": "mcp_notes", "cached_tools": [{"name": "find", "input_schema": {"type": "object"}}]}),
+    )
+    .await
+    .unwrap();
+
+    let renamed = user
+        .rename_custom_mcp("mcp_notes", "  Work notes ")
+        .await
+        .unwrap();
+    assert_eq!(renamed.id, "mcp_notes");
+    assert_eq!(renamed.name, "Work notes");
+    assert_eq!(renamed.tools, ["find"]);
+    let listed = user.list_custom_mcp().await.unwrap();
+    assert_eq!(listed[0].name, "Work notes");
+    let tools = user.mcp_tools().await.tools;
+    let find = tools
+        .iter()
+        .find(|tool| tool.name() == "MCP_NOTES_FIND")
+        .unwrap();
+    assert!(
+        find.description().contains("Work notes"),
+        "{}",
+        find.description()
+    );
+
+    // Any script's letters make a name; the id does not follow it.
+    let renamed = user.rename_custom_mcp("mcp_notes", "日記").await.unwrap();
+    assert_eq!(
+        (renamed.id.as_str(), renamed.name.as_str()),
+        ("mcp_notes", "日記")
+    );
+    // Its own name, in another case, is not taken.
+    user.rename_custom_mcp("mcp_notes", "work NOTES")
+        .await
+        .unwrap();
+
+    for (name, wanted) in [
+        ("", "1 to 60 characters"),
+        ("   ", "1 to 60 characters"),
+        (&"x".repeat(61), "1 to 60 characters"),
+        ("!!!", "letter or digit"),
+        ("todo", "already have a server called todo"),
+    ] {
+        let failed = user.rename_custom_mcp("mcp_notes", name).await;
+        let Err(ApiError::BadRequest { message }) = failed else {
+            panic!("{name:?}: {failed:?}");
+        };
+        assert!(message.contains(wanted), "{name:?}: {message}");
+    }
+    assert_eq!(
+        user.custom_row("mcp_notes")
+            .await
+            .unwrap()
+            .custom
+            .unwrap()
+            .label,
+        "work NOTES"
+    );
+
+    for id in ["mcp_nope", "fastmail", "notes"] {
+        let failed = user.rename_custom_mcp(id, "Other").await;
+        assert!(
+            matches!(failed, Err(ApiError::NotFound {})),
+            "{id}: {failed:?}"
+        );
+    }
+    let bob = User::for_test(store, "bob");
+    let failed = bob.rename_custom_mcp("mcp_notes", "Mine").await;
+    assert!(matches!(failed, Err(ApiError::NotFound {})), "{failed:?}");
+}
+
+#[tokio::test]
+async fn a_new_bearer_token_replaces_the_old_one_and_reconnects() {
+    use crate::protocol::{McpAuthInfo, McpTransportInfo, SecretText};
+    use std::sync::atomic::Ordering;
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let (url, seen) = guarded_server("127.0.0.10", "authorization", "Bearer new-token").await;
+    let old = notes_server(
+        "Stub",
+        crate::apps::custom_mcp::Auth::Bearer(SecretString::from("old-token")),
+    );
+    let old = CustomMcp { url, ..old };
+    user.store
+        .add_custom_mcp(&user.key, "mcp_stub", &old)
+        .await
+        .unwrap();
+
+    let changed = user
+        .set_custom_mcp_auth(
+            "mcp_stub",
+            McpAuth::Bearer {
+                token: SecretText::new("new-token"),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(changed.server.connected);
+    assert_eq!(
+        changed.server.transport,
+        Some(McpTransportInfo::Http {
+            auth: McpAuthInfo::Bearer
+        })
+    );
+    let row = user.custom_row("mcp_stub").await.unwrap();
+    let kept = row.custom.unwrap().transport.to_stored().to_string();
+    assert!(!kept.contains("old-token"), "{kept}");
+    assert!(!row.config.to_string().contains("new-token"));
+
+    let before = seen.load(Ordering::SeqCst);
+    let tools = user.mcp_tools().await.tools;
+    let echo = tools
+        .iter()
+        .find(|tool| tool.name() == "MCP_STUB_ECHO")
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let result = echo
+        .execute(ToolContext::new("call", json!({}), None, &cancel))
+        .await
+        .unwrap();
+    assert!(result.is_success(), "{result:?}");
+    assert!(seen.load(Ordering::SeqCst) > before);
+}
+
 /// A streamable HTTP MCP server, open to all, that lists the tools `tools` holds now and answers
 /// a call to any other tool with `Unknown tool`, as servers built with the Python SDK do. Each
 /// test binds its own loopback `ip`, since the call limits are per host.

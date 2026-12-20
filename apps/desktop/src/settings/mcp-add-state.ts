@@ -269,6 +269,20 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
   return { kind: "ok", value: { name, transport: { kind: "stdio", command, args, env: env.value, place: draft.place } } };
 }
 
+/// The longest name the server takes for an added server, in characters.
+export const MAX_SERVER_NAME = 60;
+
+/// The new name for an added server, trimmed, or why it cannot be saved. `null` when it is
+/// the name it has, so there is nothing to send.
+export function checkServerName(typed: string, current: string): Checked<string> | null {
+  const name = typed.trim();
+  if (name === current) return null;
+  if (!name) return invalid("name", "Type a name");
+  if ([...name].length > MAX_SERVER_NAME) return invalid("name", `Keep it to ${MAX_SERVER_NAME} characters`);
+  if (!/[\p{L}\p{N}]/u.test(name)) return invalid("name", "Use at least one letter or digit");
+  return { kind: "ok", value: name };
+}
+
 // ---------- How an added server connects ----------
 
 /// The line under a server's name in the list: its host, or the command a stdio server runs.

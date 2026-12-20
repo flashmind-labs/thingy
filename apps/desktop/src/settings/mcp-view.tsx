@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Spinner } from "../ui/kit.tsx";
 import { AuthFields, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
-import { authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
+import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
@@ -14,12 +14,16 @@ interface Props {
   /// Whether its browser sign-in is open; the Change sign-in fields while open, and why the change failed.
   waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
   startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
+  /// The Rename field while open, and why the rename failed.
+  nameEdit: string | null; nameError: string | null;
+  startRename(): void; changeName(name: string): void; cancelRename(): void; saveName(): void;
 }
 type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
   return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
+    <Name p={p} />
     <Connection p={p} />
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span>{count} of {tools.tools.length} on</span></div>
@@ -27,6 +31,20 @@ export function McpView(p: Props) {
       <div className="dmuted dpad dblock">Tools the server marks as read only run without asking; the rest ask first unless you allow them.</div></>}
     <div className="dpad dline">{p.confirming ? <><span className="dmuted">Thingy stops using this server</span><button className="dbtn quiet" disabled={p.busy} onClick={p.cancelRemove}>Cancel</button><button className="dbtn warn" disabled={p.busy} onClick={p.remove}>Remove</button></> : <button className="dbtn warn" disabled={p.busy} onClick={p.confirmRemove}>Remove server</button>}</div>
   </div></>;
+}
+
+/// The name Thingy shows for the server, which the user can change. Its tools keep their names.
+function Name({ p }: { p: Props }) {
+  const edit = p.nameEdit;
+  return <><div className="dsec">Name</div>
+    {edit === null
+      ? <div className="dform dconn"><Fact title="Shown as">{p.server.name}</Fact>
+        <div className="dline"><button type="button" className="dbtn small" disabled={p.busy} onClick={p.startRename}>Rename</button></div></div>
+      : <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveName(); }}>
+        <label className={`dfield${p.nameError ? " err" : ""}`}><span>{p.nameError || "Name"}</span><input id="mrename" maxLength={MAX_SERVER_NAME} autoComplete="off" spellCheck={false} autoFocus defaultValue={edit} disabled={p.busy}
+          onChange={e => p.changeName(e.currentTarget.value)} onKeyDown={e => { if (e.key === "Escape") p.cancelRename(); }} /></label>
+        <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Saving…</span> : <><button type="submit" className="dbtn pri">Save</button><button type="button" className="dbtn quiet" onClick={p.cancelRename}>Cancel</button></>}</div>
+      </form>}</>;
 }
 
 /// How Thingy reaches the server, with no secret: an HTTP server's sign-in, which it can

@@ -12,7 +12,7 @@ use thingy_desktop_core::{
 use thingy_proto::{
     AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpAuth,
     McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
-    SecretText, SetMcpTool,
+    RenameMcpServer, SecretText, SetMcpTool,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -115,6 +115,17 @@ pub async fn set_mcp_auth(
 ) -> Result<McpServer> {
     sign_in
         .set_mcp_auth(id, tidy_auth(auth), signed_in(app))
+        .await
+}
+
+/// Renames server `id`; its tools and permissions stay as they are.
+#[tauri::command]
+pub async fn rename_mcp_server(thingy: Service<'_>, id: String, name: String) -> Result<McpServer> {
+    thingy
+        .call(RenameMcpServer {
+            id,
+            name: name.trim().to_owned(),
+        })
         .await
 }
 

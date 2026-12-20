@@ -256,6 +256,64 @@ impl User {
         connect
     }
 
+    /// Renames the added server `id`. Its id and tool names stay, so its permissions, chats and
+    /// connection carry on as they were.
+    pub async fn rename_custom_mcp(&self, id: &str, label: &str) -> Result<McpServer, ApiError> {
+        let label = label.trim();
+
+        if label.is_empty() || label.chars().count() > MAX_LABEL {
+            return Err(ApiError::bad_request(format!(
+                "Give the server a name of 1 to {MAX_LABEL} characters."
+            )));
+        }
+
+        if !label.chars().any(char::is_alphanumeric) {
+            return Err(ApiError::bad_request(
+                "The name needs at least one letter or digit.",
+            ));
+        }
+
+        let rows = self
+            .mcp_servers()
+            .await
+            .map_err(internal("list MCP servers"))?;
+        let taken = rows.iter().any(|other| {
+            other.name != id
+                && other
+                    .custom
+                    .as_ref()
+                    .is_some_and(|custom| custom.label.trim().eq_ignore_ascii_case(label))
+        });
+        let Some(mut row) = rows
+            .into_iter()
+            .find(|row| is_custom(id) && row.name == id && row.custom.is_some())
+        else {
+            return Err(ApiError::NotFound {});
+        };
+
+        if taken {
+            return Err(ApiError::bad_request(format!(
+                "You already have a server called {label}."
+            )));
+        }
+
+        let renamed = self
+            .store
+            .set_mcp_label(&self.key, id, label)
+            .await
+            .map_err(internal("rename MCP server"))?;
+
+        if !renamed {
+            return Err(ApiError::NotFound {});
+        }
+
+        if let Some(custom) = row.custom.as_mut() {
+            custom.label = label.to_owned();
+        }
+
+        server_info(&row, &self.direct_mcp).ok_or(ApiError::NotFound {})
+    }
+
     /// Closes the connection to an added server, wherever it is.
     async fn close_custom(&self, id: &str) {
         if let Some(registry) = self.custom_mcp.get() {
