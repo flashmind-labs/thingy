@@ -908,18 +908,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dbar[data-mode="window"] > .dthumbs { order: 1; padding: 0 calc(var(--col) + 1px) 8px }
 .dbar[data-mode="window"] > .dinput.dgrow { order: 1; margin: 0 var(--col) 14px; padding: 8px 10px 8px 14px; border: 1px solid var(--border); border-radius: var(--radius);
   background: color-mix(in srgb, var(--elev) 92%, transparent); font-size: 14px; line-height: 22px }
-/* While a reply runs, a light circles the window's prompt: a 1px ring masked to its border, the gradient
-   behind it turning. It fades in over 600ms. The bar's prompt has no border, so no ring. */
-.drim { display: none }
-.dbar[data-mode="window"] > .dinput.dgrow > .drim { display: block; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; overflow: hidden;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  opacity: 0; transition: opacity 600ms var(--ease-out) }
-.dbar[data-mode="window"] > .dinput.dgrow[data-busy] > .drim { opacity: .75 }
-.drim::before { content: ""; position: absolute; left: 50%; top: 50%; width: 150%; aspect-ratio: 1; transform: translate(-50%, -50%);
-  background: conic-gradient(transparent 0deg, color-mix(in srgb, var(--accent) 30%, transparent) 40deg, var(--accent) 80deg, transparent 120deg, transparent 360deg) }
-.dinput.dgrow[data-busy] > .drim::before { animation: drim 3.6s linear infinite }
-@keyframes drim { to { transform: translate(-50%, -50%) rotate(1turn) } }
 .dbar[data-mode="window"] > .dhints { order: 2; justify-content: center; gap: 4px 14px; margin: -6px var(--col) 10px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
 .dbar[data-mode="window"] > .dhints .dmodel { margin-left: 0 }
 .dbar[data-mode="window"] > .dlatest { bottom: 110px }
@@ -1947,6 +1935,20 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
   border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card);
   transition: border-color .3s var(--glide), box-shadow .3s var(--glide) }
 .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
+/* While a reply runs, a light circles the window's prompt: a 1px ring masked to its border, the gradient
+   behind it turning. It fades in over 600ms. The bar's prompt has no border, so no ring there. */
+.drim { display: none }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow > .drim { display: block; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; overflow: hidden;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0; transition: opacity 600ms var(--ease-out) }
+.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow[data-busy] > .drim { opacity: .75 }
+.drim::before { content: ""; position: absolute; left: 50%; top: 50%; width: 150%; aspect-ratio: 1; transform: translate(-50%, -50%);
+  background: conic-gradient(transparent 0deg, color-mix(in srgb, var(--accent) 30%, transparent) 40deg, var(--accent) 80deg, transparent 120deg, transparent 360deg) }
+.dinput.dgrow[data-busy] > .drim::before { animation: drim 3.6s linear infinite }
+@keyframes drim { to { transform: translate(-50%, -50%) rotate(1turn) } }
+/* Reduce motion keeps the rim still and dimmer. */
+@media (prefers-reduced-motion: reduce) { .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow[data-busy] > .drim { opacity: .35 } }
 .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
 .dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 28px; height: 28px; margin-bottom: 2px }
 .dbar[data-mode="window"][data-view="chat"] .dinput #stopRun { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }

@@ -31,7 +31,7 @@ test("a running reply lights the composer and breathes a caret at its last text"
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
   await expect(composer).toHaveAttribute("data-busy", "");
-  await expect(composer.locator(".drim")).toHaveCount(1);
+  await expect(composer.locator(".drim")).toBeVisible();
 
   await chatEvent(page, { kind: "text", segment: 0, html: "<p>First words</p>" });
   const reply = page.locator(".dcoderen.agent");
