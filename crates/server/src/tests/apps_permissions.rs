@@ -2117,3 +2117,83 @@ fn a_saved_card_whose_call_is_gone_keeps_its_items_closed() {
     assert!(!refresh_saved(&mut fields, "gone", &Conversation::new()));
     assert_eq!(fields[0].email, None);
 }
+
+/// An Outlook search answer as Composio returns it: each hit's message under `resource`.
+fn outlook_search(hits: &[(&str, &str, &str)]) -> Value {
+    let hits: Vec<Value> = hits
+        .iter()
+        .map(|(hit, subject, sender)| {
+            json!({
+                "hitId": hit,
+                "rank": 1,
+                "summary": "...the start of the body...",
+                "resource": {
+                    "@odata.type": "#microsoft.graph.message",
+                    "subject": subject,
+                    "from": {"emailAddress": {"name": "Jo", "address": sender}},
+                    "bodyPreview": "the start of the body",
+                },
+            })
+        })
+        .collect();
+    json!({"data": {"value": [{"hitsContainers": [{"hits": hits, "total": hits.len()}]}]}})
+}
+
+#[tokio::test]
+async fn an_outlook_batch_finds_its_emails_in_the_chats_search_results() {
+    let call = ToolCall {
+        id: "move".into(),
+        name: "OUTLOOK_BATCH_MOVE_MESSAGES".into(),
+        arguments: json!({"message_ids": ["AQMk1", "AQMk2"], "destination_id": "archive"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"OUTLOOK_BATCH_MOVE_MESSAGES"))
+        .unwrap();
+    let known = vec![outlook_search(&[
+        ("AQMk1", "Invoice 12", "billing@example.com"),
+        ("AQMk2", "Team lunch", "jo@example.com"),
+    ])];
+    let shown = named_items(&call, lookup, &known, |_| async {
+        anyhow::bail!("nothing is read when the chat has it")
+    })
+    .await;
+
+    // Each by its subject and sender, not the body snippet a hit's `summary` holds.
+    let first: Vec<(&str, &str)> = shown
+        .iter()
+        .filter(|f| f.item == Some(1))
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            ("Subject", "Invoice 12"),
+            ("From", "Jo <billing@example.com>")
+        ]
+    );
+    assert_eq!(
+        item_lines(&shown),
+        [(1, "Invoice 12".to_owned()), (2, "Team lunch".to_owned())]
+    );
+}
+
+#[test]
+fn a_failed_read_says_what_the_provider_answered() {
+    let response: flashmind::tools::composio::ExecuteResponse = serde_json::from_value(json!({
+        "successful": false,
+        "error": "Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated.",
+        "data": {"status_code": 400, "message": "Invalid message ID format"},
+        "log_id": "log_abc",
+    }))
+    .unwrap();
+    assert_eq!(
+        failure_reason(&response),
+        "status 400: Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated. \
+         (log log_abc)"
+    );
+
+    let bare: flashmind::tools::composio::ExecuteResponse =
+        serde_json::from_value(json!({"successful": false, "data": {}})).unwrap();
+    assert_eq!(failure_reason(&bare), "no reason given");
+}

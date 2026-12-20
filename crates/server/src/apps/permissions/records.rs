@@ -8,6 +8,7 @@ use crate::{
 use anyhow::Result;
 use flashmind::{
     core::{Conversation, EntryKind},
+    tools::composio::ExecuteResponse,
     types::ToolCall,
 };
 use futures::{StreamExt, stream};
@@ -755,10 +756,33 @@ pub(crate) async fn read_record(
     let response = client.execute_tool(read, Value::Object(args)).await?;
 
     if response.successful == Some(false) {
-        anyhow::bail!("{read} failed");
+        anyhow::bail!("{read} failed: {}", failure_reason(&response));
     }
 
     Ok(response.data)
+}
+
+/// Why a Composio call said it failed: the provider's status and message, and the log to look
+/// it up by. Errors name the record by its ID, not its content.
+pub(super) fn failure_reason(response: &ExecuteResponse) -> String {
+    const MAX_REASON_CHARS: usize = 300;
+    let status = response.data.get("status_code").and_then(Value::as_u64);
+    let message = response
+        .error
+        .as_deref()
+        .or_else(|| response.data.get("message").and_then(Value::as_str))
+        .unwrap_or("no reason given");
+    let mut reason = shorten(message.trim(), MAX_REASON_CHARS);
+
+    if let Some(status) = status {
+        reason = format!("status {status}: {reason}");
+    }
+
+    if let Some(log) = &response.log_id {
+        reason.push_str(&format!(" (log {log})"));
+    }
+
+    reason
 }
 
 /// The IDs `args` names, such as a message ID or a list of them.
@@ -900,7 +924,12 @@ pub(super) fn find_record<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
     match value {
         Value::Object(map) => {
             if map.values().any(|v| v.as_str() == Some(id)) {
-                return Some(value);
+                // A Microsoft Search hit keeps the message under `resource`, beside its `hitId`.
+                return Some(
+                    map.get("resource")
+                        .filter(|r| r.is_object())
+                        .unwrap_or(value),
+                );
             }
 
             map.values().find_map(|v| find_record(v, id))
