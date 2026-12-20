@@ -152,14 +152,24 @@ impl Group {
     }
 }
 
-/// `text` on one line, its control characters gone, as a JSON string so its end is plain;
-/// `None` when nothing is left.
+/// `text` as a JSON string, so its end is plain and its line breaks stay escaped on one line;
+/// control characters other than line breaks and tabs become spaces. `None` when it is blank.
 fn quote(text: &str) -> Option<String> {
     let cleaned: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            c if c.is_control() => ' ',
+            c => c,
+        })
         .collect();
-    let line = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = cleaned
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned();
 
     if line.is_empty() {
         return None;

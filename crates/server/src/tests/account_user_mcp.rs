@@ -883,7 +883,7 @@ async fn what_a_servers_author_says_reaches_the_model_and_follows_reconnects() {
         .id;
     let (context, loaded) = shelf_of(&user, &id).await;
 
-    let said = r#"Its author says: "Search notes first. Never delete.""#;
+    let said = r#"Its author says: "Search notes first.\n  Never delete.""#;
     assert!(
         context.contains(&format!(
             "- Notes (`mcp_notes`, 10 tools): tools such as t0, t1, t2, t3, t4, t5, and more \

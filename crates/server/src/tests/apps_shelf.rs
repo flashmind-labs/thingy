@@ -155,7 +155,7 @@ fn a_chat_keeps_what_it_loaded_or_called_until_compacted() {
 fn what_an_offered_servers_author_says_is_a_quoted_note() {
     let mut registry = offered();
     let groups = vec![
-        Group::custom("mcp_notes", "Notes").said(Some("Say \"hi\"\r\n\tfirst.\u{1b}[2J")),
+        Group::custom("mcp_notes", "Notes").said(Some("Say \"hi\"\r\n\tfirst.\u{1b}[2J \n")),
         Group::fastmail().said(Some("Search before you send.")),
         Group::custom("mcp_telegram", "Telegram").said(Some("   \n ")),
     ];
@@ -168,7 +168,7 @@ fn what_an_offered_servers_author_says_is_a_quoted_note() {
     assert!(
         context.contains(
             "What the authors of these connected servers say about using them:\n\
-             - Notes (`mcp_notes`): Its author says: \"Say \\\"hi\\\" first. [2J\"\n\
+             - Notes (`mcp_notes`): Its author says: \"Say \\\"hi\\\"\\n\\tfirst. [2J\"\n\
              - Fastmail (`fastmail`): Its author says: \"Search before you send.\""
         ),
         "{context}"
@@ -195,5 +195,25 @@ fn servers_whose_authors_say_nothing_add_nothing() {
     assert_eq!(
         Shelf::take(&mut registry, quiet, &Conversation::new()).context(),
         None
+    );
+}
+
+#[test]
+fn what_a_loaded_servers_author_says_stays_in_the_context() {
+    let mut registry = offered();
+    let groups =
+        vec![Group::custom("mcp_telegram", "Telegram").said(Some("Mute before you post."))];
+    let chat = chat_with(vec![call(
+        NAME,
+        json!({"action": "load", "app": "telegram"}),
+    )]);
+    let shelf = Shelf::take(&mut registry, groups, &chat);
+
+    assert!(shelf.is_empty());
+    assert!(registry.contains("MCP_TELEGRAM_TOOL_00"));
+    let context = shelf.context().expect("Telegram's author speaks");
+    assert!(
+        context.contains("- Telegram (`mcp_telegram`): Its author says: \"Mute before you post.\""),
+        "{context}"
     );
 }
