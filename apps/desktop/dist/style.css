@@ -2205,3 +2205,22 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 :root[data-skin|="motion"] .dswitch[aria-checked="true"] { background: var(--mint) }
 :root[data-skin|="motion"] .dchat mark { background: var(--yellow); color: var(--on-pastel) }
 :root[data-skin|="motion"] .dswitch[aria-checked="true"]::after { background: var(--on-pastel) }
+.mi-report strong[data-status=saved] { color: var(--muted) }
+.mi-report:has([data-status=saved]) progress::-webkit-progress-value { background: var(--muted) }
+
+/* Keep drafts and local server settings accessible during an outage. */
+body:has(> .server-reconnect) { --reconnect-height: 46px; padding-top: var(--reconnect-height) }
+body:has(> .server-reconnect) > :is(.cwin, .dbar) { height: 100% }
+body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--reconnect-height) }
+.server-reconnect { position: fixed; inset: 0 0 auto; z-index: 10000; height: var(--reconnect-height); display: flex; align-items: center; justify-content: center; gap: 18px; padding: 0 14px; background: var(--surface); color: var(--fg); border-bottom: 1px solid var(--border); font-size: 13px }
+.server-reconnect::after { content: ""; position: fixed; inset: var(--reconnect-height) 0 0; pointer-events: none; background: color-mix(in srgb, var(--ink) 38%, transparent); -webkit-backdrop-filter: grayscale(1); backdrop-filter: grayscale(1) }
+.server-reconnect [role=alert] { display: flex; align-items: center; gap: 8px; pointer-events: none }
+.server-reconnect strong { color: var(--warn) }
+.server-reconnect .dspin { border-color: var(--warn); border-right-color: transparent; width: 14px; height: 14px }
+.server-reconnect .dbtn { flex: none; font-size: 12px; padding: 6px 12px }
+@media (max-width: 600px) {
+  .cbody .server-reconnect { padding-left: 80px }
+  .server-reconnect { gap: 10px; font-size: 12px }
+  .server-reconnect .server-name { display: none }
+}
+@media (prefers-reduced-motion: reduce) { .server-reconnect .dspin { animation: none } }

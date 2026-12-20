@@ -319,5 +319,6 @@ async fn going_back_to_a_server_with_no_saved_address_asks_for_one() {
     assert!(thingy.use_remote().expect("it switches"));
     // The development build's own server stands in only at launch.
     assert_eq!(thingy.address(), None);
+    assert_eq!(*thingy.link.borrow(), LinkState::Unlinked);
     assert_eq!(thingy.server_mode(), ServerMode::Remote);
 }

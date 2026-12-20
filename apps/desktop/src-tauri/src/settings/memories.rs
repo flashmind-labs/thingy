@@ -1,7 +1,19 @@
 //! Memories, as the window's Memories view lists, edits and clears them,
 //! with what each is about and the reads that added them.
 
-use crate::{error::Result, thingy::Service};
+use crate::{
+    center::view_cache::{View, ViewCache, cache_view},
+    error::{DesktopError, Result},
+    thingy::{Service, Thingy},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+    time::Duration,
+};
+use tauri::State;
+use thingy_desktop_core::error::known;
 use thingy_proto::{
     ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph, ListMemoryHistory,
     ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement, MemoryLink,
@@ -84,25 +96,130 @@ pub async fn list_memory_audit(thingy: Service<'_>) -> Result<MemoryAudit> {
     thingy.call(ListMemoryAudit {}).await
 }
 
+/// Scope the snapshot to this device and server without storing the server URL.
+fn progress_scope(thingy: &Thingy) -> Option<u64> {
+    if !thingy.linked() {
+        return None;
+    }
+
+    let mut hash = DefaultHasher::new();
+    thingy.id().hash(&mut hash);
+    thingy.address()?.address.hash(&mut hash);
+    Some(hash.finish())
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedProgress {
+    scope: u64,
+    runs: Vec<MemoryImprovement>,
+}
+
+impl SavedProgress {
+    fn load(views: &ViewCache, scope: u64) -> Vec<MemoryImprovement> {
+        views
+            .get(View::MemoryProgress)
+            .and_then(|value| serde_json::from_value::<Self>(value).ok())
+            .filter(|saved| saved.scope == scope)
+            .map(|saved| saved.runs)
+            .unwrap_or_default()
+    }
+
+    fn save(views: &Arc<ViewCache>, scope: u64, mut runs: Vec<MemoryImprovement>) {
+        for run in &mut runs {
+            run.activity.clear();
+        }
+
+        cache_view(views, View::MemoryProgress, &Self { scope, runs });
+    }
+}
+
 #[tauri::command]
-pub async fn list_memory_improvements(thingy: Service<'_>) -> Result<Vec<MemoryImprovement>> {
-    thingy.call(ListMemoryImprovements {}).await
+pub fn cached_memory_improvements(
+    thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
+) -> Vec<MemoryImprovement> {
+    progress_scope(&thingy)
+        .map(|scope| SavedProgress::load(&views, scope))
+        .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusFailure {
+    Unavailable,
+    Disconnected,
+}
+
+#[tauri::command]
+pub async fn list_memory_improvements(
+    thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
+) -> std::result::Result<Option<Vec<MemoryImprovement>>, StatusFailure> {
+    let scope = progress_scope(&thingy);
+    let reports = known(
+        thingy
+            .call_within(ListMemoryImprovements {}, Duration::from_secs(5))
+            .await,
+    )
+    .map_err(|error| match error {
+        DesktopError::Api(_) | DesktopError::Unlinked | DesktopError::Revoked => {
+            StatusFailure::Unavailable
+        }
+        _ => StatusFailure::Disconnected,
+    })?;
+
+    if let (Some(scope), Some(runs)) = (scope, &reports)
+        && progress_scope(&thingy) == Some(scope)
+    {
+        SavedProgress::save(&views, scope, runs.clone());
+    }
+
+    Ok(reports)
+}
+
+fn remember_change(
+    views: &Arc<ViewCache>,
+    thingy: &Thingy,
+    scope: Option<u64>,
+    run: &MemoryImprovement,
+) {
+    if let Some(scope) = scope
+        && progress_scope(thingy) == Some(scope)
+    {
+        let mut runs = SavedProgress::load(views, scope);
+        runs.retain(|saved| saved.id != run.id);
+        runs.insert(0, run.clone());
+        runs.truncate(12);
+        SavedProgress::save(views, scope, runs);
+    }
 }
 
 #[tauri::command]
 pub async fn start_memory_improvement(
     thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
     ids: Vec<String>,
     sources: bool,
 ) -> Result<MemoryImprovement> {
-    thingy.call(StartMemoryImprovement { ids, sources }).await
+    let scope = progress_scope(&thingy);
+    let run = thingy.call(StartMemoryImprovement { ids, sources }).await?;
+    remember_change(&views, &thingy, scope, &run);
+    Ok(run)
 }
 
 #[tauri::command]
 pub async fn pause_memory_improvement(
     thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
     id: Uuid,
     paused: bool,
 ) -> Result<MemoryImprovement> {
-    thingy.call(PauseMemoryImprovement { id, paused }).await
+    let scope = progress_scope(&thingy);
+    let run = thingy.call(PauseMemoryImprovement { id, paused }).await?;
+    remember_change(&views, &thingy, scope, &run);
+    Ok(run)
 }
+
+#[cfg(test)]
+#[path = "../tests/settings_memories.rs"]
+mod tests;

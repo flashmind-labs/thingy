@@ -218,3 +218,85 @@ test("live progress fits a narrow window and updates without reopening Improve",
   await expect(page.getByText("Saved relationship")).toBeVisible();
   await expect(page.getByRole("button", { name: "Pause after batch" })).toHaveCount(0);
 });
+
+test("Improve restores saved counts offline and automatically reconnects to the same run", async ({ page }) => {
+  await page.setViewportSize({ width: 990, height: 540 });
+  const saved = { ...run, activity: [], total: 40, relations: 8, observations: 6, skipped: 2 };
+  await openDesktop(page, { ...auditSetup, cached_memory_improvements: [saved],
+    list_memory_improvements: [{ ...saved, relations: 12 }] });
+  await page.evaluate(() => {
+    window.__navigation.emit("server-reconnecting", true);
+    window.__navigation.rejectOnce("list_memories");
+    window.__navigation.open("memories");
+  });
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Reconnecting");
+  await expect(page.getByText("16 of 40 processed")).toBeVisible();
+  await expect(page.getByText("Running", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/works in the background/)).toHaveCount(0);
+  await expect(page.getByText("View activity")).toHaveCount(0);
+  const pause = page.getByRole("button", { name: "Pause after batch" });
+  await expect(pause).toBeDisabled();
+  await expect(page.getByText("Saved progress", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    window.__navigation.emit("server-reconnecting", false);
+    window.__navigation.emit("reconnected", null);
+  });
+  await expect(page.getByText("20 of 40 processed")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(pause).toBeEnabled();
+  expect(await page.evaluate(() => window.__navigation.calls().some(c => c.command === "start_memory_improvement"))).toBe(false);
+});
+
+test("Improve keeps progress after a lost connection and allows an immediate retry", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [run] });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.__navigation.rejectOnce("list_memory_improvements"));
+  await expect(page.getByRole("alert")).toContainText("Live progress unavailable");
+  await expect(page.locator(".server-reconnect")).toHaveCount(0);
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+  await expect(page.getByText("Searching Gmail", { exact: true }).first()).not.toBeVisible();
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), { ...run, status: "completed", observations: 2 });
+  await page.getByRole("button", { name: "Retry now" }).click();
+  await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("slow memory details cannot block progress or report the agent disconnected", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [run] });
+  await page.evaluate(() => {
+    window.__navigation.holdNext("list_memory_audit");
+    window.__navigation.open("memories");
+  });
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), { ...run, observations: 1 });
+  await expect(page.getByText("2 of 3 processed")).toBeVisible();
+  await page.evaluate(() => {
+    window.__navigation.rejectOnce("list_memory_audit");
+    window.__navigation.release("list_memory_audit");
+  });
+  await expect(page.getByRole("alert")).toContainText("Could not load memory details");
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+});
+
+test("Improve times out a silent server, then accepts a fresh response without waiting for the old one", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [run] });
+  await page.evaluate(() => {
+    window.__navigation.holdNext("list_memory_improvements");
+    window.__navigation.open("memories");
+  });
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByText("Checking agent connection…")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Live progress unavailable", { timeout: 9500 });
+  await page.evaluate(() => window.__navigation.emit("reconnected", null));
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.__navigation.respond("list_memory_improvements", []);
+    window.__navigation.release("list_memory_improvements");
+  });
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+});

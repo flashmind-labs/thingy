@@ -360,13 +360,16 @@ impl Thingy {
         f(&mut saved);
         self.file.save(&saved);
 
-        if self.server().is_some() {
-            self.link.send_if_modified(|link| {
-                let was = *link;
-                *link = saved.effective_link();
-                was != *link
-            });
-        }
+        let current = if self.server().is_some() {
+            saved.effective_link()
+        } else {
+            LinkState::Unlinked
+        };
+        self.link.send_if_modified(|link| {
+            let was = *link;
+            *link = current;
+            was != *link
+        });
     }
 
     /// Waits until this app is linked to the server. Never returns with no
@@ -660,6 +663,25 @@ impl Thingy {
             AppEvent::Heartbeat {} | AppEvent::Resume { .. } => false,
         });
         *follow = Some(Follow::start(client.clone(), on_event));
+    }
+
+    pub fn events_open(&self) -> bool {
+        self.follow
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(Follow::is_open)
+    }
+
+    /// Skip the stream's backoff once a request has reached the server again.
+    pub fn retry_events(&self) {
+        let follow = self.follow.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(stream) = follow.as_ref()
+            && !stream.is_open()
+        {
+            stream.reconnect();
+        }
     }
 
     /// Ends the events stream; the next call opens it again.

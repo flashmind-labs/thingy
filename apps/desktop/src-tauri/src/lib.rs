@@ -152,6 +152,7 @@ pub fn run() {
             bar::window::resize_bar,
             bar::zoom::set_zoom_level,
             bar::zoom::zoom_level,
+            thingy::connection::server_connection,
             thingy::assistant::assistant,
             thingy::assistant::connect_assistant,
             thingy::local::local_server,
@@ -261,6 +262,7 @@ pub fn run() {
             settings::memories::list_memories,
             settings::memories::list_memory_graph,
             settings::memories::list_memory_audit,
+            settings::memories::cached_memory_improvements,
             settings::memories::list_memory_improvements,
             settings::memories::start_memory_improvement,
             settings::memories::pause_memory_improvement,
@@ -456,6 +458,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         version: env!("CARGO_PKG_VERSION"),
     });
     app.manage(thingy.clone());
+    app.manage(thingy::connection::Connection::default());
     bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
     let sign_in = thingy_desktop_core::settings::apps::SignIn::new(thingy.clone(), events.clone());
@@ -495,6 +498,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         voice.clone(),
         notices,
     ));
+    tauri::async_runtime::spawn(thingy::connection::watch(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(thingy_desktop_core::thingy::follow(thingy.clone()));
     tauri::async_runtime::spawn(thingy_desktop_core::palette::follow(
         palette,

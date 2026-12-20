@@ -12,6 +12,7 @@ import { memoryOrigin } from "./memory-origin-state.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
+import { latest, STALE } from "../ui/active.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
 import { MEMORY_SORT_KEY, MONTHS, dayMonth, parseMemorySort, readDay, sortMemories, type MemorySort } from "./memory-sort-state.ts";
@@ -205,16 +206,19 @@ export function renderMemories() {
   loadMemories();
 }
 
+const memoryLoad = latest();
 export async function loadMemories() {
   try {
     // Subjects and reads only add the chips; a server without them still lists memories.
-    const [all, scopes, reads, history] = await Promise.all([
+    const result = await memoryLoad.run(Promise.all([
       invoke<(Omit<Memory, "kind" | "at" | "chat" | "chat_deleted"> & { kind?: string | null; at?: string | null; chat?: string | null; chat_deleted?: boolean })[]>("list_memories"),
       invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
       invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
       // A server before history does not answer it.
       invoke<unknown[]>("list_memory_history").catch(() => []),
-    ]);
+    ]));
+    if (result === STALE) return;
+    const [all, scopes, reads, history] = result;
     M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null), chat: m.chat ?? null, chat_deleted: m.chat_deleted ?? false }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;

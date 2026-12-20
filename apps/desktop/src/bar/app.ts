@@ -6,12 +6,14 @@ import "../chat/diagrams.ts";
 // The bar: the popover the Option double tap opens.
 import "../ui/window-defaults.ts";
 import "../ui/zoom.ts";
+import { mountServerConnection } from "../ui/server-connection.tsx";
 import { followSkin } from "../ui/skin.ts";
 import { guardClicks } from "../ui/clickguard.ts";
 
 import { perfView } from "../ui/perf.ts";
 followSkin();
 guardClicks();
+mountServerConnection();
 
 perfView("bar");
 

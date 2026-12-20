@@ -3,6 +3,7 @@
 //! run tells the bar and live mode.
 
 pub(crate) mod assistant;
+pub(crate) mod connection;
 pub(crate) mod devices;
 pub(crate) mod identity;
 pub(crate) mod local;

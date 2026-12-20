@@ -21,6 +21,7 @@ import { currentLocation, go, goHistory, goHome } from "./views.ts";
 import { reloadGroup, paneOn, reloadChats, sidebarChats } from "./sidebar.ts";
 import { readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
+import { mountServerConnection } from "../ui/server-connection.tsx";
 import { followSkin } from "../ui/skin.ts";
 import { openReport } from "../report/report.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
@@ -30,6 +31,7 @@ import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
 followSkin();
 guardClicks();
+mountServerConnection();
 mountNotices();
 mountCredits();
 mountContext();

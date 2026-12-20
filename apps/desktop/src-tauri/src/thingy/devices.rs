@@ -2,13 +2,14 @@
 //! joining another by its code and showing a code a phone joins with.
 
 use crate::{
+    center::view_cache::{View, ViewCache, cache_view},
     error::{DesktopError, Result},
     thingy::state::LinkState,
     thingy::{Service, Thingy, qr_svg},
 };
 use serde::Serialize;
-use std::time::SystemTime;
-use tauri::AppHandle;
+use std::{sync::Arc, time::SystemTime};
+use tauri::{AppHandle, State};
 use thingy_proto::{
     DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
     LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
@@ -156,12 +157,18 @@ pub async fn remove_device(thingy: Service<'_>, id: String) -> Result<()> {
 /// here first when it has none. Returns the name of the device that showed
 /// the code.
 #[tauri::command]
-pub async fn join_account(app: AppHandle, thingy: Service<'_>, code: String) -> Result<String> {
+pub async fn join_account(
+    app: AppHandle,
+    thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
+    code: String,
+) -> Result<String> {
     let code = join_code(&code)
         .ok_or_else(|| DesktopError::BadRequest("that is not a join code".into()))?;
     start_here(&app, &thingy).await?;
     let JoinPreview { name, .. } = thingy.call(PeekInvite { code: code.clone() }).await?;
     thingy.call(JoinAccount { code }).await?;
+    cache_view(&views, View::MemoryProgress, &());
     // The server closes this connection; the next call signs in again, now
     // into the account joined, and the copy of the chats starts over.
     crate::tray::became_linked(&app);

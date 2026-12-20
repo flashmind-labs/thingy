@@ -28,6 +28,8 @@ const WRITE_AFTER: Duration = Duration::from_secs(2);
 pub enum View {
     /// The lists Cmd+K searches, which this side reads and ranks from.
     Palette,
+    /// Saved counts for the memory agent, without the activity log.
+    MemoryProgress,
 }
 
 #[derive(Serialize, Deserialize)]
