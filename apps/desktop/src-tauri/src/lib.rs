@@ -261,6 +261,7 @@ pub fn run() {
             settings::memories::clear_memories,
             settings::memories::delete_memory,
             settings::memories::list_memories,
+            settings::memories::suggest_prompts,
             settings::memories::list_memory_graph,
             settings::memories::list_memory_audit,
             settings::memories::cached_memory_improvements,

@@ -220,6 +220,13 @@ pub async fn pause_memory_improvement(
     Ok(run)
 }
 
+#[tauri::command]
+pub async fn suggest_prompts(thingy: Service<'_>) -> Result<thingy_proto::PromptSuggestions> {
+    thingy
+        .call(thingy_proto::SuggestPrompts { refresh: false })
+        .await
+}
+
 #[cfg(test)]
 #[path = "../tests/settings_memories.rs"]
 mod tests;
