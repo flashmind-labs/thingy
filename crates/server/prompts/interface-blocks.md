@@ -37,6 +37,7 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `TextArea(name: string, label: string, value?: $binding<string>, placeholder?: string, rows?: number)`
 - `Select(name: string, label: string, options: string[], value?: $binding<string>)`
 - `Toggle(name: string, label: string, description?: string, on?: $binding<boolean>)`
+- `Choice(name: string, label: string, options: string[], suggested?: string, value?: $binding<string>)`: One item to decide on, the suggested option picked first; names are unique
 
 State: `$name = "all"` on its own line declares a variable; a `$binding` argument reads
 and writes it, and any argument can be an expression on it: `+` (joins text too), `-`,
@@ -63,4 +64,16 @@ m2 = Row("Example Air", "Check-in opens at 14:00", "today")
 acts = Actions([a1, a2])
 a1 = Button("Reply to Ana", @ToAssistant("Draft a reply to Ana saying yes"), "primary")
 a2 = Button("Archive both", @ToAssistant("Archive both emails"))
+```
+
+When the user should decide item by item, prefer a `Choice` per item in a `Form`, with your
+suggestion as `suggested`. The form then sends a line per `Tab`, such as
+`- Work: archive Promos (9), keep Receipts (5)`; act on exactly that.
+
+```openui
+root = Stack([form])
+form = Form("inbox", [Tabs([Tab("Work", [c1, c2]), Tab("Home", [c3])])], "Do it")
+c1 = Choice("w1", "Promos (9)", ["keep", "archive", "trash"], "archive")
+c2 = Choice("w2", "Receipts (5)", ["keep", "archive", "trash"], "keep")
+c3 = Choice("h1", "Spam (4)", ["keep", "archive", "trash"], "trash")
 ```

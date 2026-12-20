@@ -1914,6 +1914,17 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 1px }
 .oui-toggle-label { font-size: 13.5px; font-weight: 500; line-height: 1.3; color: var(--fg) }
 .oui-toggle-desc { font-size: 12px; line-height: 1.35; color: var(--muted) }
+.oui-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.oui-choice-label { min-width: 0; font-size: 13.5px; font-weight: 500; line-height: 1.3; color: var(--fg) }
+.oui-chips { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 999px; background: var(--oui-soft) }
+.oui-chip { position: relative; min-height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
+.oui-chip.suggested::after { content: ""; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent) }
+.oui-chip[aria-checked="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
+.oui-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.oui-chip:disabled { cursor: default }
+.oui-chip:disabled:not([aria-checked="true"]) { opacity: .5 }
+.oui-sent { display: flex; flex-direction: column; gap: 4px }
+.oui-sent-text { font-size: 12.5px; line-height: 1.45; color: var(--muted); white-space: pre-wrap }
 .oui-source .oui-problem { display: block; margin-top: 6px; white-space: pre-wrap; color: var(--warn) }
 .oui-tabs { display: flex; flex-direction: column; gap: 10px }
 .oui-tablist { display: flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 999px; background: var(--oui-soft) }

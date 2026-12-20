@@ -3,7 +3,7 @@
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
 // `npm run openui-prompt` writes them where the server includes them.
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 
@@ -58,11 +58,18 @@ const Divider = defineComponent({
   component: () => <hr className="oui-divider" />,
 });
 
+/// The label of the tab around a component, which groups a form's choices in what it sends.
+const TabLabelContext = createContext<string | null>(null);
+
 const Tab = defineComponent({
   name: "Tab",
   description: "",
   props: z.object({ label: z.string(), children: z.array(z.any()) }),
-  component: ({ props, renderNode }) => <div className="oui-stack dir-column gap-m">{renderNode(props.children)}</div>,
+  component: ({ props, renderNode }) => (
+    <TabLabelContext.Provider value={props.label}>
+      <div className="oui-stack dir-column gap-m">{renderNode(props.children)}</div>
+    </TabLabelContext.Provider>
+  ),
 });
 
 const Tabs = defineComponent({
@@ -80,7 +87,8 @@ const Tabs = defineComponent({
             <button type="button" key={index} role="tab" className="oui-tab" aria-selected={index === open} onClick={() => setPicked(index)}>{tab.props.label}</button>
           ))}
         </div>
-        <div role="tabpanel">{renderNode(props.tabs[open])}</div>
+        {/* Every tab stays mounted, so what was picked in one is kept, and sent, while another is open. */}
+        {props.tabs.map((tab, index) => <div role="tabpanel" key={index} hidden={index !== open}>{renderNode(tab)}</div>)}
       </div>
     );
   },
@@ -281,19 +289,31 @@ const Actions = defineComponent({
 // ---------- Forms ----------
 
 type FieldValue = string | boolean;
+
+/// A field as the form around it sends it: a named value, or a choice made on one item,
+/// grouped by the tab it sits in.
+type FieldEntry =
+  | { kind: "value"; name: string; value: FieldValue }
+  | { kind: "choice"; group: string | null; label: string; picked: string };
+
 /// The fields of the form around a field, by name, each with a reader of what it holds now.
-const FormFieldsContext = createContext<Map<string, () => FieldValue> | null>(null);
+const FormFieldsContext = createContext<Map<string, () => FieldEntry> | null>(null);
+/// True once the form around a field has sent its answer.
+const FormSentContext = createContext(false);
 
 const asText = (value: unknown): string | null => typeof value === "string" ? value : typeof value === "number" ? String(value) : null;
 const asFlag = (value: unknown): boolean | null => typeof value === "boolean" ? value : null;
 
+/// Whether a field takes input: not while the reply streams, nor after its form was sent.
+const useLocked = (): boolean => useIsStreaming() || useContext(FormSentContext);
+
 /// A field's value and its setter. The value lives in the `$variable` the
 /// block binds it to, or else in the runtime's form state, so it survives the
-/// reply streaming on. A form around the field reads it when it sends.
-function useField<T extends FieldValue>(name: string, binding: unknown, narrow: (value: unknown) => T | null, fallback: T): [T, (next: T) => void] {
+/// reply streaming on. A form around the field reads `entry` when it sends.
+function useField<T extends FieldValue>(name: string, binding: unknown, narrow: (value: unknown) => T | null, fallback: T, entry: (value: T) => FieldEntry): [T, (next: T) => void] {
   const field = useStateField(name, binding), fields = useContext(FormFieldsContext);
-  const value = narrow(field.value) ?? fallback, latest = useRef<FieldValue>(value);
-  latest.current = value;
+  const value = narrow(field.value) ?? fallback, latest = useRef<FieldEntry>(entry(value));
+  latest.current = entry(value);
 
   useEffect(() => {
     if (!fields) return;
@@ -304,33 +324,68 @@ function useField<T extends FieldValue>(name: string, binding: unknown, narrow: 
   return [value, field.setValue];
 }
 
+const valueEntry = (name: string) => (value: FieldValue): FieldEntry => ({ kind: "value", name, value });
+
+/// The message a form sends: a `- name: value` line per field, and a line per tab
+/// listing its choices in plain words, such as `- Gmail: archive Promos (9), keep Receipts (5)`.
+export function formMessage(form: string, entries: readonly FieldEntry[]): string {
+  // A tab's line sits where its first choice is; later choices join it.
+  const lines: (string | string[])[] = [], groups = new Map<string | null, string[]>();
+
+  for (const entry of entries) {
+    if (entry.kind === "value") {
+      lines.push(`- ${entry.name}: ${typeof entry.value === "boolean" ? (entry.value ? "yes" : "no") : entry.value}`);
+      continue;
+    }
+
+    let group = groups.get(entry.group);
+    if (!group) {
+      group = [entry.group === null ? "- " : `- ${entry.group}: `];
+      groups.set(entry.group, group);
+      lines.push(group);
+    }
+    group.push(`${entry.picked} ${entry.label}`);
+  }
+
+  const text = lines.map(line => typeof line === "string" ? line : `${line[0]}${line.slice(1).join(", ")}`);
+  return text.length ? `Form ${form}:\n${text.join("\n")}` : `Submitted form ${form}.`;
+}
+
 const Form = defineComponent({
   name: "Form",
   description: "Its button sends the fields to you",
   props: z.object({ name: z.string(), fields: z.array(z.any()), submitLabel: z.string().optional() }),
   component: ({ props, renderNode }) => {
     const trigger = useTriggerAction(), streaming = useIsStreaming();
-    const [fields] = useState(() => new Map<string, () => FieldValue>());
+    const [fields] = useState(() => new Map<string, () => FieldEntry>());
+    const [sent, setSent] = useState<string | null>(null);
 
     const submit = (event: FormEvent) => {
       event.preventDefault();
-      if (streaming) return;
-      const lines = [...fields].map(([field, read]) => {
-        const value = read();
-        return `- ${field}: ${typeof value === "boolean" ? (value ? "yes" : "no") : value}`;
-      });
-      void trigger(lines.length ? `Form ${props.name}:\n${lines.join("\n")}` : `Submitted form ${props.name}.`, props.name);
+      if (streaming || sent !== null) return;
+      const message = formMessage(props.name, [...fields.values()].map(read => read()));
+      setSent(message);
+      void trigger(message, props.name);
     };
 
     return (
       <FormNameContext.Provider value={props.name}>
         <FormFieldsContext.Provider value={fields}>
-          <form className="oui-form" onSubmit={submit}>
-            {renderNode(props.fields)}
-            <div className="oui-actions">
-              <button type="submit" className="dbtn pri oui-btn" disabled={streaming} title={streaming ? WAIT_HINT : undefined}>{props.submitLabel ?? "Send"}</button>
-            </div>
-          </form>
+          <FormSentContext.Provider value={sent !== null}>
+            <form className="oui-form" data-sent={sent !== null ? "true" : undefined} onSubmit={submit}>
+              {renderNode(props.fields)}
+              {sent === null ? (
+                <div className="oui-actions">
+                  <button type="submit" className="dbtn pri oui-btn" disabled={streaming} title={streaming ? WAIT_HINT : undefined}>{props.submitLabel ?? "Send"}</button>
+                </div>
+              ) : (
+                <div className="oui-sent" role="status">
+                  <span className="oui-field-label">Sent</span>
+                  <span className="oui-sent-text">{sent}</span>
+                </div>
+              )}
+            </form>
+          </FormSentContext.Provider>
         </FormFieldsContext.Provider>
       </FormNameContext.Provider>
     );
@@ -351,7 +406,7 @@ const Input = defineComponent({
   description: "",
   props: z.object({ name: z.string(), label: z.string(), value: reactive(z.string().optional()), placeholder: z.string().optional(), required: z.boolean().optional() }),
   component: ({ props }) => {
-    const [value, setValue] = useField(props.name, props.value, asText, ""), streaming = useIsStreaming();
+    const [value, setValue] = useField(props.name, props.value, asText, "", valueEntry(props.name)), streaming = useLocked();
     return (
       <FieldLabel label={props.label}>
         <input className="oui-input" type="text" name={props.name} value={value} placeholder={props.placeholder} required={props.required} disabled={streaming} autoComplete="off" spellCheck={false} onChange={event => setValue(event.currentTarget.value)} />
@@ -365,7 +420,7 @@ const TextArea = defineComponent({
   description: "",
   props: z.object({ name: z.string(), label: z.string(), value: reactive(z.string().optional()), placeholder: z.string().optional(), rows: z.number().optional() }),
   component: ({ props }) => {
-    const [value, setValue] = useField(props.name, props.value, asText, ""), streaming = useIsStreaming();
+    const [value, setValue] = useField(props.name, props.value, asText, "", valueEntry(props.name)), streaming = useLocked();
     const rows = props.rows && props.rows >= 2 && props.rows <= 10 ? Math.round(props.rows) : 3;
     return (
       <FieldLabel label={props.label}>
@@ -380,8 +435,8 @@ const Select = defineComponent({
   description: "",
   props: z.object({ name: z.string(), label: z.string(), options: z.array(z.string()), value: reactive(z.string().optional()) }),
   component: ({ props }) => {
-    const [held, setValue] = useField(props.name, props.value, value => { const text = asText(value); return text !== null && props.options.includes(text) ? text : null; }, props.options[0] ?? "");
-    const streaming = useIsStreaming();
+    const [held, setValue] = useField(props.name, props.value, value => { const text = asText(value); return text !== null && props.options.includes(text) ? text : null; }, props.options[0] ?? "", valueEntry(props.name));
+    const streaming = useLocked();
     return (
       <FieldLabel label={props.label}>
         <select className="oui-input oui-select" name={props.name} value={held} disabled={streaming} onChange={event => setValue(event.currentTarget.value)}>
@@ -397,7 +452,7 @@ const Toggle = defineComponent({
   description: "",
   props: z.object({ name: z.string(), label: z.string(), description: z.string().optional(), on: reactive(z.boolean().optional()) }),
   component: ({ props }) => {
-    const [on, setOn] = useField(props.name, props.on, asFlag, false), streaming = useIsStreaming();
+    const [on, setOn] = useField(props.name, props.on, asFlag, false, valueEntry(props.name)), streaming = useLocked();
     return (
       <div className="oui-toggle-row">
         <div className="oui-toggle-text">
@@ -410,10 +465,62 @@ const Toggle = defineComponent({
   },
 });
 
+const Choice = defineComponent({
+  name: "Choice",
+  description: "One item to decide on, the suggested option picked first; names are unique",
+  props: z.object({ name: z.string(), label: z.string(), options: z.array(z.string()), suggested: z.string().optional(), value: reactive(z.string().optional()) }),
+  component: ({ props }) => {
+    const group = useContext(TabLabelContext), locked = useLocked();
+    const suggested = props.suggested !== undefined && props.options.includes(props.suggested) ? props.suggested : null;
+    const narrow = (value: unknown) => { const text = asText(value); return text !== null && props.options.includes(text) ? text : null; };
+    const [picked, pick] = useField(props.name, props.value, narrow, suggested ?? props.options[0] ?? "", value => ({ kind: "choice", group, label: props.label, picked: value }));
+    const chips = useRef<(HTMLButtonElement | null)[]>([]);
+
+    // Arrow keys move the pick along the options, as in any radio group.
+    const step = (event: KeyboardEvent, index: number) => {
+      const last = props.options.length - 1;
+      const to = event.key === "ArrowRight" || event.key === "ArrowDown" ? (index >= last ? 0 : index + 1)
+        : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index <= 0 ? last : index - 1)
+        : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+      const option = to === null ? undefined : props.options[to];
+      if (to === null || option === undefined) return;
+      event.preventDefault();
+      pick(option);
+      chips.current[to]?.focus();
+    };
+
+    return (
+      <div className="oui-choice">
+        <span className="oui-choice-label">{props.label}</span>
+        <div className="oui-chips" role="radiogroup" aria-label={props.label}>
+          {props.options.map((option, index) => (
+            <button
+              type="button"
+              key={option}
+              ref={chip => { chips.current[index] = chip; }}
+              role="radio"
+              className={`oui-chip${option === suggested ? " suggested" : ""}`}
+              aria-checked={option === picked}
+              aria-label={option === suggested ? `${option} (suggested)` : option}
+              title={option === suggested ? "Suggested" : undefined}
+              tabIndex={option === picked ? 0 : -1}
+              disabled={locked}
+              onClick={() => pick(option)}
+              onKeyDown={event => step(event, index)}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  },
+});
+
 // ---------- The library and its prompt ----------
 
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle],
+  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

@@ -23,6 +23,15 @@ export const EXAMPLE = [
   'a2 = Button("Archive both", @ToAssistant("Archive both emails"))',
 ].join("\n");
 
+/// The prompt's example of deciding item by item, parsed in a test too.
+export const CHOICE_EXAMPLE = [
+  "root = Stack([form])",
+  'form = Form("inbox", [Tabs([Tab("Work", [c1, c2]), Tab("Home", [c3])])], "Do it")',
+  'c1 = Choice("w1", "Promos (9)", ["keep", "archive", "trash"], "archive")',
+  'c2 = Choice("w2", "Receipts (5)", ["keep", "archive", "trash"], "keep")',
+  'c3 = Choice("h1", "Spam (4)", ["keep", "archive", "trash"], "trash")',
+].join("\n");
+
 export function interfaceBlocks(): string {
   const components = Object.values(thingyLibrary.toSpec().components)
     .map(({ signature, description }) => description ? `- \`${signature}\`: ${description}` : `- \`${signature}\``)
@@ -60,6 +69,14 @@ do.
 
 \`\`\`openui
 ${EXAMPLE}
+\`\`\`
+
+When the user should decide item by item, prefer a \`Choice\` per item in a \`Form\`, with your
+suggestion as \`suggested\`. The form then sends a line per \`Tab\`, such as
+\`- Work: archive Promos (9), keep Receipts (5)\`; act on exactly that.
+
+\`\`\`openui
+${CHOICE_EXAMPLE}
 \`\`\`
 `;
 }

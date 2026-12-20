@@ -183,7 +183,7 @@ test("an openui block keeps state: a bound field changes what other components s
   await expect(ready).toContainText("Tab one");
   await ready.getByRole("tab", { name: "Second" }).click();
   await expect(ready).toContainText("Tab two");
-  await expect(ready).not.toContainText("Tab one");
+  await expect(ready.getByText("Tab one")).toBeHidden();
 });
 
 test("an openui button or link opens a web page in the browser, and several steps run in order", async ({ page }) => {
@@ -229,4 +229,47 @@ test("an openui block that asks for live data draws without it", async ({ page }
   await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("Tickets");
   await expect(page.locator(".oui-list")).toBeEmpty();
   expect(errors).toEqual([]);
+});
+
+test("openui choices take a pick per item, keep picks across tabs, and send them in plain words before the form locks", async ({ page }) => {
+  await openReply(page, [
+    "root = Stack([form])",
+    'form = Form("inbox", [Tabs([Tab("Fastmail", [f1, f2, f3]), Tab("Gmail", [g1])])], "Do it")',
+    'f1 = Choice("f1", "Newsletters and promos (9)", ["keep", "archive", "trash"], "archive")',
+    'f2 = Choice("f2", "Receipts (5)", ["keep", "archive", "trash"], "keep")',
+    'f3 = Choice("f3", "Spam (4)", ["keep", "archive", "trash"], "trash")',
+    'g1 = Choice("g1", "Promos (3)", ["keep", "archive", "trash"], "archive")',
+  ].join("\n"));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  const receipts = ready.getByRole("radiogroup", { name: "Receipts (5)" });
+  const spam = ready.getByRole("radiogroup", { name: "Spam (4)" });
+
+  // The suggestion starts picked and says so.
+  await expect(receipts.getByRole("radio", { name: "keep (suggested)" })).toHaveAttribute("aria-checked", "true");
+
+  // A click picks, and the arrow keys move the pick.
+  await receipts.getByRole("radio", { name: "trash" }).click();
+  await expect(receipts.getByRole("radio", { name: "trash" })).toHaveAttribute("aria-checked", "true");
+  await spam.getByRole("radio", { name: "trash" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(spam.getByRole("radio", { name: "archive" })).toHaveAttribute("aria-checked", "true");
+  await expect(spam.getByRole("radio", { name: "archive" })).toBeFocused();
+
+  // A pick in another tab, and the first tab's picks are still there on the way back.
+  await ready.getByRole("tab", { name: "Gmail" }).click();
+  await ready.getByRole("radiogroup", { name: "Promos (3)" }).getByRole("radio", { name: "keep" }).click();
+  await ready.getByRole("tab", { name: "Fastmail" }).click();
+  await expect(receipts.getByRole("radio", { name: "trash" })).toHaveAttribute("aria-checked", "true");
+
+  const sent = "Form inbox:\n- Fastmail: archive Newsletters and promos (9), trash Receipts (5), archive Spam (4)\n- Gmail: keep Promos (3)";
+  await ready.getByRole("button", { name: "Do it" }).click();
+  await expect.poll(() => prompts(page)).toEqual([sent]);
+
+  // Sent, the form shows what it sent and takes no more picks.
+  await expect(ready.getByRole("status")).toContainText("Fastmail: archive Newsletters and promos (9)");
+  await expect(ready.getByRole("button", { name: "Do it" })).toHaveCount(0);
+  await expect(receipts.getByRole("radio", { name: "keep (suggested)" })).toBeDisabled();
+  await ready.getByRole("tab", { name: "Gmail" }).click();
+  await expect(ready.getByRole("radiogroup", { name: "Promos (3)" }).getByRole("radio", { name: "keep" })).toHaveAttribute("aria-checked", "true");
 });
