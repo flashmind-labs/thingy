@@ -125,7 +125,8 @@ test("a stdio server shows its command, variables, place and why it failed", asy
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await settings.getByRole("button", { name: /Notes/ }).click();
-  const connection = settings.locator(".dconn");
+  // The Name block above it is a .dconn too; the connection is the one that says where it runs.
+  const connection = settings.locator(".dconn").filter({ hasText: "Runs on" });
   await expect(connection).toContainText("npx -y pkg");
   await expect(connection).toContainText("API_KEY, TEAM");
   await expect(connection).toContainText("Thingy server");

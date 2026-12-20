@@ -87,7 +87,7 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
   await page.locator("#ask").fill("Plan");
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  const stream = (html: string) => page.evaluate(value => Reflect.get(window, "sendChatEvent")({ kind: "text", html: value }), html);
+  const stream = (html: string) => page.evaluate(value => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: value }), html);
 
   // A half-written line draws what is whole and leaves the text around it alone.
   await stream(`<p>Sure.</p>${code('root = Stack([head, form])\nhead = Heading("Pick a se', true)}`);

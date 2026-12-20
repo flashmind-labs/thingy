@@ -12,7 +12,7 @@ test("the bar's Live button starts live mode", async ({ page }) => {
   await openBar(page, true);
   const button = page.locator("#liveToggle");
   await expect(button).toBeVisible();
-  await expect(button).toHaveText("⌥ ⌥Live");
+  await expect(button).toHaveText("Live");
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await button.click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "toggle_live").length)).toBe(1);

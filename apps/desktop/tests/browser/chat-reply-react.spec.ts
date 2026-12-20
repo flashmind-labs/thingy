@@ -18,7 +18,7 @@ test("streamed replies retain selection and host identity until selection clears
   await page.locator('#ask').fill('Explain');
   await page.locator('#ask').press('Enter');
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, 'sendChatEvent'))).toBe('function');
-  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', html: '<p>First reply</p>' }));
+  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', segment: 0, html: '<p>First reply</p>' }));
   const reply = page.locator('.dcoderen.agent');
   await expect(reply).toContainText('First reply');
   await reply.evaluate(el => {
@@ -29,7 +29,7 @@ test("streamed replies retain selection and host identity until selection clears
     selection?.removeAllRanges();
     selection?.addRange(range);
   });
-  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', html: '<p>Updated reply</p>' }));
+  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', segment: 0, html: '<p>Updated reply</p>' }));
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(reply).toContainText('First reply');
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('First reply');
@@ -101,7 +101,7 @@ test("transcript updates keep the React-owned user prompt through later events",
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Original question");
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await expect(prompt).toContainText("Transcribed question");
-  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "text", html: "<p>Reply</p>" }));
+  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "text", segment: 0, html: "<p>Reply</p>" }));
   await expect(page.locator(".dcoderen.agent")).toContainText("Reply");
   await expect(prompt).toContainText("Transcribed question");
 });

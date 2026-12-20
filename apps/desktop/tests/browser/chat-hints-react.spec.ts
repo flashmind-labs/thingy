@@ -16,6 +16,12 @@ test("chat hint updates retain the input and running Stop control", async ({ pag
   await input.press("Enter");
   await expect(hints).toContainText("edit queued");
   expect(await stop.evaluate(el => el === Reflect.get(window, "chatStop"))).toBe(true);
+  // Stopping sends the queued prompt as the next reply, which runs with its own Stop.
+  await stop.click();
+  await expect(page.locator("#queue")).toHaveCount(0);
+  await expect(page.locator(".dcoderen.user").last()).toContainText("Queued text");
+  await expect(stop).toBeVisible();
+  await expect(input).toBeFocused();
   await stop.click();
   await expect(stop).toHaveCount(0);
   await expect(input).toBeFocused();
