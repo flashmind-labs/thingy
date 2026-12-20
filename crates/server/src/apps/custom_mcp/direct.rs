@@ -113,6 +113,14 @@ pub(crate) struct Direct {
     states: Mutex<HashMap<String, McpProcess>>,
 }
 
+/// What a server offered when it connected: its tools, and what its author says about using it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Offered {
+    pub(crate) tools: Vec<McpToolDef>,
+    /// The `instructions` of its `initialize` result, as it sent them.
+    pub(crate) instructions: Option<String>,
+}
+
 impl Direct {
     /// Connects `name` again from scratch and lists its tools.
     pub(crate) async fn connect(
@@ -120,14 +128,22 @@ impl Direct {
         name: &str,
         target: &Target,
         mac: MacLink,
-    ) -> Result<Vec<McpToolDef>> {
+    ) -> Result<Offered> {
         let slot = self.slot(name);
         let mut slot = slot.lock().await;
         drop_live(&mut slot).await;
         slot.failures = 0;
         slot.failed_at = None;
         let peer = self.start(name, &mut slot, target, mac).await?;
-        list(&peer).await
+        let instructions = peer
+            .peer_info()
+            .and_then(|info| info.instructions.clone())
+            .filter(|text| !text.trim().is_empty());
+
+        Ok(Offered {
+            tools: list(&peer).await?,
+            instructions,
+        })
     }
 
     /// Calls `tool` on `name`, starting it when it is not running, and once

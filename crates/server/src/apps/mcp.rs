@@ -345,6 +345,7 @@ impl McpConfigProvider for StoreProvider {
             };
             if let Ok(stored) = serde_json::from_value::<McpServerConfig>(row.config) {
                 config.cached_tools = stored.cached_tools;
+                config.instructions = stored.instructions;
             }
             config.credentials = Some(credentials);
             if let Some(url) = &self.url {

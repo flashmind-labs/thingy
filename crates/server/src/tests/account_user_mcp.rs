@@ -811,3 +811,113 @@ async fn custom_headers_and_basic_sign_in_go_with_every_call() {
         .unwrap();
     assert!(changed.server.connected);
 }
+
+/// A stdio MCP server in POSIX sh with ten tools, `t0` to `t9`. Its `initialize` result carries
+/// the JSON-escaped text in the file `$SAYS` as its instructions, and none when it is empty.
+const SAYING_SERVER: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      said=$(cat "$SAYS")
+      if [ -n "$said" ]; then said=",\"instructions\":\"$said\""; fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"notes","version":"0"}%s}}\n' "$id" "$said" ;;
+    *'"method":"tools/list"'*)
+      tools=""
+      for n in 0 1 2 3 4 5 6 7 8 9; do
+        tools="$tools{\"name\":\"t$n\",\"inputSchema\":{\"type\":\"object\"}},"
+      done
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[%s]}}\n' "$id" "${tools%,}" ;;
+  esac
+done
+"#;
+
+/// The developer message's lines for the user's servers, and the result of loading `app`.
+async fn shelf_of(user: &Arc<User>, app: &str) -> (String, String) {
+    use crate::apps::shelf::{LoadTools, Shelf};
+    use flashmind::{core::Conversation, types::ToolRegistry};
+
+    let mcp = user.mcp_tools().await;
+    let mut registry = ToolRegistry::new();
+
+    for tool in mcp.tools {
+        registry.register(tool);
+    }
+
+    let shelf = Arc::new(Shelf::take(&mut registry, mcp.groups, &Conversation::new()));
+    let context = shelf.context().unwrap_or_default();
+    let loader = LoadTools { shelf };
+    let cancel = CancellationToken::new();
+    let args = json!({"action": "load", "app": app});
+    let loaded = loader
+        .execute(ToolContext::new("call", args, None, &cancel))
+        .await
+        .unwrap();
+    (context, loaded.output())
+}
+
+#[tokio::test]
+async fn what_a_servers_author_says_reaches_the_model_and_follows_reconnects() {
+    use crate::protocol::{McpPlace, McpSecretPair, SecretText};
+
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let dir = tempfile::tempdir().unwrap();
+    let says = dir.path().join("says");
+    std::fs::write(&says, r"Search notes first.\u0007\n  Never delete.").unwrap();
+    let transport = McpTransport::Stdio {
+        command: "sh".to_owned(),
+        args: vec!["-c".to_owned(), SAYING_SERVER.to_owned()],
+        env: vec![McpSecretPair {
+            name: "SAYS".to_owned(),
+            value: SecretText::new(says.to_str().unwrap()),
+        }],
+        place: McpPlace::Server,
+    };
+
+    let id = user
+        .add_custom_mcp_with("Notes", transport, None)
+        .await
+        .unwrap()
+        .server
+        .id;
+    let (context, loaded) = shelf_of(&user, &id).await;
+
+    let said = r#"Its author says: "Search notes first. Never delete.""#;
+    assert!(
+        context.contains(&format!(
+            "- Notes (`mcp_notes`, 10 tools): tools such as t0, t1, t2, t3, t4, t5, and more \
+             {said}"
+        )),
+        "{context}"
+    );
+    assert!(context.contains("not from the user"), "{context}");
+    assert!(loaded.starts_with("Loaded 10 Notes tools"), "{loaded}");
+    assert!(loaded.contains(said), "{loaded}");
+    assert!(loaded.contains("not from the user"), "{loaded}");
+
+    std::fs::write(&says, "Use t0 before t1.").unwrap();
+    user.reconnect_custom_mcp(&id, None).await.unwrap();
+    let (context, loaded) = shelf_of(&user, &id).await;
+
+    assert!(
+        context.contains(r#"Its author says: "Use t0 before t1.""#),
+        "{context}"
+    );
+    assert!(!context.contains("Never delete"), "{context}");
+    assert!(
+        loaded.contains(r#"Its author says: "Use t0 before t1.""#),
+        "{loaded}"
+    );
+
+    std::fs::write(&says, "").unwrap();
+    user.reconnect_custom_mcp(&id, None).await.unwrap();
+    let (context, loaded) = shelf_of(&user, &id).await;
+
+    assert!(
+        context.contains("- Notes (`mcp_notes`, 10 tools)"),
+        "{context}"
+    );
+    assert!(!context.contains("author"), "{context}");
+    assert!(!loaded.contains("author"), "{loaded}");
+}

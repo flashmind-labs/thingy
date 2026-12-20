@@ -9,7 +9,7 @@ use crate::{
     apps::{
         custom_mcp::{
             CustomProvider, Direct, Ways, config_of, custom_tools, enabled_names, info, is_custom,
-            ready,
+            offered, ready,
         },
         mcp::{
             FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail, lost_login, preset,
@@ -42,7 +42,8 @@ pub struct ServerTools {
     pub tools: Vec<Arc<dyn Tool>>,
     /// What the added servers say of their own tools.
     pub(crate) said: ServerHints,
-    /// The added servers, whose tools may load on demand.
+    /// Fastmail and the added servers: an added server's tools may load on demand, and each
+    /// carries what its author says about using it.
     pub(crate) groups: Vec<Group>,
 }
 
@@ -178,6 +179,12 @@ impl User {
             // Tools are rebuilt from `current_mcp_tools` every run; the queued ops are not needed.
             registry.drain_pending_ops();
             tools = app_tools(&self.mcp, &registry, &accounts);
+            // Every account is the same server, so the first one's instructions stand for all.
+            let said = rows
+                .iter()
+                .find(|row| accounts.first().is_some_and(|first| first.name == row.name))
+                .and_then(|row| offered(row).instructions);
+            groups.push(Group::fastmail().said(said.as_deref()));
         }
 
         if rows.iter().any(ready) {
@@ -191,11 +198,10 @@ impl User {
             let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &rows);
             tools.extend(custom);
             said = hints;
-            groups = rows
-                .iter()
-                .filter(|row| ready(row))
-                .filter_map(|row| Some(Group::custom(&row.name, &row.custom.as_ref()?.label)))
-                .collect();
+            groups.extend(rows.iter().filter(|row| ready(row)).filter_map(|row| {
+                let group = Group::custom(&row.name, &row.custom.as_ref()?.label);
+                Some(group.said(offered(row).instructions.as_deref()))
+            }));
         }
 
         ServerTools {

@@ -5,9 +5,9 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            self, Auth, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Outcome, Target, Transport,
-            check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http,
-            recheck, refused, register, server_name, server_tools, tool_list,
+            self, Auth, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Offered, Outcome, Target,
+            Transport, check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom,
+            is_http, recheck, refused, register, server_name, server_tools, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -20,7 +20,7 @@ use crate::{
     store::{CustomMcp, McpServerRow},
 };
 use anyhow::Result;
-use flashmind::tools::mcp::{McpServerConfig, McpToolDef};
+use flashmind::tools::mcp::McpServerConfig;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::Instant;
@@ -266,11 +266,13 @@ impl User {
         self.direct_mcp.close(id).await;
     }
 
-    /// Saves the tools an added server listed, as the registry does for its servers.
-    pub(crate) async fn save_custom_tools(&self, name: &str, defs: &[McpToolDef]) {
+    /// Saves the tools and instructions an added server offered, as the registry does for its
+    /// servers.
+    pub(crate) async fn save_custom_tools(&self, name: &str, offered: &Offered) {
         let kept = McpServerConfig {
             name: name.to_owned(),
-            cached_tools: defs.to_vec(),
+            cached_tools: offered.tools.clone(),
+            instructions: offered.instructions.clone(),
             ..Default::default()
         };
         let saved = match serde_json::to_value(&kept) {
@@ -534,8 +536,8 @@ impl User {
         let mac = self.desktops.of_user(self.id()).map(|mac| mac.connection);
         let connected = self.direct_mcp.connect(name, target, mac).await;
 
-        let tools = match connected {
-            Ok(tools) => tools,
+        let offered = match connected {
+            Ok(offered) => offered,
             Err(error) => {
                 log::info!("mcp: connect failed; server={name} error={error:#}");
 
@@ -562,8 +564,8 @@ impl User {
             permit.finish(Outcome::Ok);
         }
 
-        self.save_custom_tools(name, &tools).await;
-        let enabled = enabled_names(name, &tools, &custom.tools_off);
+        self.save_custom_tools(name, &offered).await;
+        let enabled = enabled_names(name, &offered.tools, &custom.tools_off);
         Ok(McpConnect {
             server: info(
                 name,

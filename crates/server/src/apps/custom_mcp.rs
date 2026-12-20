@@ -6,7 +6,7 @@ pub(crate) mod icon;
 pub(crate) mod transport;
 mod url;
 
-pub(crate) use direct::{Direct, Target};
+pub(crate) use direct::{Direct, Offered, Target};
 pub(crate) use transport::{Auth, Transport};
 pub(crate) use url::{UrlError, check_url, host_of};
 
@@ -380,17 +380,26 @@ pub(crate) fn is_http(custom: &CustomMcp) -> bool {
     matches!(custom.transport, Transport::Http { .. })
 }
 
-/// The tools an added server listed at its last connect.
-pub(crate) fn cached_tools(row: &McpServerRow) -> Vec<McpToolDef> {
+/// What an added server offered at its last connect.
+pub(crate) fn offered(row: &McpServerRow) -> Offered {
     serde_json::from_value::<McpServerConfig>(row.config.clone())
-        .map(|stored| stored.cached_tools)
+        .map(|stored| Offered {
+            tools: stored.cached_tools,
+            instructions: stored.instructions,
+        })
         .unwrap_or_default()
 }
 
-/// The registry config for an added server: URL and token from the row, tools from its last
-/// connect. `CustomProvider::save_config` keeps only the tools, so the token is never saved here.
+/// The registry config for an added server: URL and token from the row, tools and instructions
+/// from its last connect. `CustomProvider::save_config` keeps only those, so the token is never
+/// saved here.
 pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConfig {
     use secrecy::ExposeSecret;
+
+    let Offered {
+        tools,
+        instructions,
+    } = offered(row);
 
     McpServerConfig {
         name: row.name.clone(),
@@ -399,7 +408,8 @@ pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConf
             .transport
             .bearer()
             .map(|token| token.expose_secret().to_owned()),
-        cached_tools: cached_tools(row),
+        cached_tools: tools,
+        instructions,
         ..Default::default()
     }
 }
@@ -469,7 +479,7 @@ impl McpConfigProvider for CustomProvider {
         Ok(Vec::new())
     }
 
-    /// Keeps only the cached tools; the URL lives in its own column.
+    /// Keeps only the cached tools and instructions; the URL lives in its own column.
     async fn save_config(&self, config: &McpServerConfig) -> Result<()> {
         if !is_custom(&config.name) {
             anyhow::bail!("not an added MCP server");
@@ -478,6 +488,7 @@ impl McpConfigProvider for CustomProvider {
         let kept = McpServerConfig {
             name: config.name.clone(),
             cached_tools: config.cached_tools.clone(),
+            instructions: config.instructions.clone(),
             ..Default::default()
         };
         self.user()?
@@ -771,11 +782,11 @@ impl CustomTool {
                     .map(|mac| mac.connection);
                 let reread = self.reach.direct.connect(server, target, mac).await;
 
-                if let (Ok(defs), Some(owner)) = (&reread, self.owner.upgrade()) {
-                    owner.save_custom_tools(server, defs).await;
+                if let (Ok(offered), Some(owner)) = (&reread, self.owner.upgrade()) {
+                    owner.save_custom_tools(server, offered).await;
                 }
 
-                reread
+                reread.map(|offered| offered.tools)
             }
             None => {
                 let reread = self.reach.registry.reconnect(server).await;

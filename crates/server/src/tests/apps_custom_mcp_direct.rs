@@ -47,7 +47,11 @@ async fn a_server_run_process_starts_lists_calls_and_stops_when_idle() {
     let target = Target::Stdio(fake(McpPlace::Server));
     assert_eq!(direct.process("mcp_fake"), McpProcess::Stopped);
 
-    let tools = direct.connect("mcp_fake", &target, None).await.unwrap();
+    let tools = direct
+        .connect("mcp_fake", &target, None)
+        .await
+        .unwrap()
+        .tools;
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
     assert_eq!(names, ["echo", "crash"]);
     assert_eq!(tools[0].annotations.read_only_hint, Some(true));

@@ -150,3 +150,50 @@ fn a_chat_keeps_what_it_loaded_or_called_until_compacted() {
     Shelf::take(&mut registry, groups(), &compacted);
     assert!(!registry.contains("MCP_TELEGRAM_TOOL_49"));
 }
+
+#[test]
+fn what_an_offered_servers_author_says_is_a_quoted_note() {
+    let mut registry = offered();
+    let groups = vec![
+        Group::custom("mcp_notes", "Notes").said(Some("Say \"hi\"\r\n\tfirst.\u{1b}[2J")),
+        Group::fastmail().said(Some("Search before you send.")),
+        Group::custom("mcp_telegram", "Telegram").said(Some("   \n ")),
+    ];
+    let shelf = Shelf::take(&mut registry, groups, &Conversation::new());
+    let context = shelf
+        .context()
+        .expect("Telegram waits and two servers speak");
+
+    assert!(registry.contains("MCP_NOTES_TOOL_0"));
+    assert!(
+        context.contains(
+            "What the authors of these connected servers say about using them:\n\
+             - Notes (`mcp_notes`): Its author says: \"Say \\\"hi\\\" first. [2J\"\n\
+             - Fastmail (`fastmail`): Its author says: \"Search before you send.\""
+        ),
+        "{context}"
+    );
+    assert!(context.ends_with(AUTHOR_NOTE), "{context}");
+    let telegram = context
+        .lines()
+        .find(|line| line.starts_with("- Telegram"))
+        .expect("Telegram waits");
+    assert!(!telegram.contains(AUTHOR_SAYS), "{telegram}");
+}
+
+#[test]
+fn servers_whose_authors_say_nothing_add_nothing() {
+    let mut registry = offered();
+    let shelf = Shelf::take(&mut registry, groups(), &Conversation::new());
+    let context = shelf.context().expect("two groups wait");
+
+    assert!(!context.contains(AUTHOR_SAYS), "{context}");
+    assert!(!context.contains(AUTHOR_NOTE), "{context}");
+
+    let mut registry = offered();
+    let quiet = vec![Group::fastmail(), Group::custom("mcp_notes", "Notes")];
+    assert_eq!(
+        Shelf::take(&mut registry, quiet, &Conversation::new()).context(),
+        None
+    );
+}
