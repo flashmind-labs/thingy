@@ -505,6 +505,7 @@ impl App {
             let mut plain: Vec<Arc<dyn Tool>> = vec![
                 tools::recall_tool(user),
                 tools::time_tool(),
+                tools::js_tool(),
                 Arc::new(tools::SendImageTool),
                 Arc::new(tools::ReadFileTool::new(
                     user.clone(),

@@ -6,6 +6,7 @@ const EVERYTHING: &[&str] = &[
     "memory",
     "skill",
     "get_time",
+    "js",
     "chat_search",
     "chat_read",
     "show",

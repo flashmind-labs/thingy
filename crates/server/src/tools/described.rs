@@ -3,9 +3,11 @@
 //! context already gives.
 
 use async_trait::async_trait;
+use flashmind::types::ToolRegistry;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::Value;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 
 /// `inner`, described to the model as `description`.
 pub(crate) fn described(inner: Arc<dyn Tool>, description: &'static str) -> Arc<dyn Tool> {
@@ -73,3 +75,25 @@ pub(crate) fn time_tool() -> Arc<dyn Tool> {
          user's local time and time zone; use this only when you need the exact time now.",
     )
 }
+
+/// `js`, flashmind's Boa sandbox, with no tools to call: Boa itself reaches no
+/// files, network, processes or timers, so a script only computes. Given the
+/// turn's tools it would run acting ones without the user's approval.
+pub(crate) fn js_tool() -> Arc<dyn Tool> {
+    let none = Arc::new(RwLock::new(ToolRegistry::new()));
+
+    described(
+        Arc::new(flashmind::tools::JsTool::with_allowed_tools(none, [])),
+        "Run a JavaScript async function body in a sandbox (top-level await and return \
+         work) for calculations and data transforms: maths, dates, parsing, sorting, \
+         filtering or reshaping data you already have.\n\
+         - `text(...values)`, `console.log(...)` or a top-level `return value` send output \
+         back to you.\n\
+         - `store(key, value)` / `load(key)` keep JSON values across `js` calls in this turn.\n\
+         - No files, network, processes, timers, imports or other tools.",
+    )
+}
+
+#[cfg(test)]
+#[path = "../tests/tools_described.rs"]
+mod tests;

@@ -391,6 +391,7 @@ mod mac_access {
 
         assert!(has(&offered, SCREEN), "{:?}", offered.tools);
         assert!(has(&offered, COMMANDS), "{:?}", offered.tools);
+        assert!(has(&offered, &["js"]), "{:?}", offered.tools);
         assert!(!offered.system.contains("does not let you"));
     }
 

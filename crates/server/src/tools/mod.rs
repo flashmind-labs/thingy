@@ -39,7 +39,7 @@ pub(crate) mod stocks;
 pub(crate) mod suggest;
 
 pub(crate) use connect::ConnectAppTool;
-pub(crate) use described::{described, time_tool};
+pub(crate) use described::{described, js_tool, time_tool};
 pub(crate) use devices::{Devices, MacAccess, ServerAccess};
 pub(crate) use file::SendFileTool;
 pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
@@ -87,6 +87,7 @@ pub fn registry(
         owner: user.skill_owner(),
     }));
     registry.register(time_tool());
+    registry.register(js_tool());
 
     if let Ok(chat) = run.session_id.parse() {
         registry.register(Arc::new(chat::ChatSearchTool {

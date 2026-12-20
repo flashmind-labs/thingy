@@ -6,6 +6,8 @@
   when a snippet is not enough.
 - `run_command`: anything a command line does, such as finding, converting or changing files,
   running a script, installing a tool or checking what is running.
+- `js`: calculations and data transforms that need no files or network, on data you
+  already have.
 - `mac_look`: an app or page that only the user's Mac screen reaches.
 - `show`: emails or kept files the user wants to see or open.
 - `send_file`: a file or picture the user wants, rather than emailing it to them.
