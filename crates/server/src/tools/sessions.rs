@@ -7,9 +7,10 @@
 //! A session belongs to the chat that started it and ends when left alone
 //! for a while, when it is stopped, or when a turn of the chat is cancelled.
 //! Every tool result of a chat hides the secrets typed into its server
-//! sessions ([`scrub`]); the Mac hides those typed into its own.
+//! sessions and the values of the user's saved secrets ([`scrub`]); the Mac
+//! hides those typed into its own.
 
-use super::{connect::keep_alive, server_shell, shell::Call};
+use super::{command_secrets::Vault, connect::keep_alive, server_shell, shell::Call};
 use crate::{
     app::{
         App,
@@ -543,14 +544,19 @@ fn session_arg(args: &Value) -> Result<CommandSession, String> {
 
 /// Hides the secrets typed into `owner`'s server sessions from what every
 /// tool of `registry` returns.
-pub(crate) fn scrub(registry: &mut ToolRegistry, app: &Arc<App>, owner: &ChatKey) {
+pub(crate) fn scrub(
+    registry: &mut ToolRegistry,
+    app: &Arc<App>,
+    owner: &ChatKey,
+    vault: &Arc<Vault>,
+) {
     let tools: Vec<Arc<dyn Tool>> = registry
         .list()
         .into_iter()
         .filter_map(|name| registry.get(name).cloned())
         .collect();
 
-    for tool in scrub_tools(tools, app, owner) {
+    for tool in scrub_tools(tools, app, owner, vault) {
         registry.register(tool);
     }
 }
@@ -560,6 +566,7 @@ pub(crate) fn scrub_tools(
     tools: Vec<Arc<dyn Tool>>,
     app: &Arc<App>,
     owner: &ChatKey,
+    vault: &Arc<Vault>,
 ) -> Vec<Arc<dyn Tool>> {
     tools
         .into_iter()
@@ -568,6 +575,7 @@ pub(crate) fn scrub_tools(
                 tool,
                 app: app.clone(),
                 owner: owner.clone(),
+                vault: vault.clone(),
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -577,6 +585,8 @@ struct Scrubbed {
     tool: Arc<dyn Tool>,
     app: Arc<App>,
     owner: ChatKey,
+    /// The user's saved secrets, hidden as `[SECRET:NAME]`.
+    vault: Arc<Vault>,
 }
 
 #[async_trait]
@@ -593,12 +603,26 @@ impl Tool for Scrubbed {
         self.tool.parameters()
     }
 
-    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let mut result = self.tool.execute(ctx).await?;
-        let secrets = self.app.terminals().secrets(&self.owner);
+    async fn execute(&self, mut ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let marks = self.vault.marks();
 
-        if !secrets.is_empty() {
-            hide(&mut result, &Scrubber::new(&secrets));
+        // A saved secret's value never goes out in what a tool sends or keeps either.
+        if !marks.is_empty() {
+            let saved = Scrubber::named(marks.iter().map(|(mark, value)| (mark.as_str(), *value)));
+            hide_in_args(&mut ctx.args, &saved);
+        }
+
+        let mut result = self.tool.execute(ctx).await?;
+        let typed = self.app.terminals().secrets(&self.owner);
+
+        if !typed.is_empty() || !marks.is_empty() {
+            let scrub = Scrubber::named(
+                marks
+                    .iter()
+                    .map(|(mark, value)| (mark.as_str(), *value))
+                    .chain(typed.iter().map(|secret| (thingy_terminal::MARK, secret))),
+            );
+            hide(&mut result, &scrub);
         }
 
         Ok(result)
@@ -630,6 +654,22 @@ impl Tool for Scrubbed {
 
     fn humanize(&self, args: &Value) -> String {
         self.tool.humanize(args)
+    }
+}
+
+/// Hides the secrets `scrub` knows from every string in `args`.
+fn hide_in_args(args: &mut Value, scrub: &Scrubber) {
+    match args {
+        Value::String(text) => {
+            if let std::borrow::Cow::Owned(hidden) = scrub.scrub(text) {
+                *text = hidden;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| hide_in_args(item, scrub)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| hide_in_args(field, scrub)),
+        _ => {}
     }
 }
 

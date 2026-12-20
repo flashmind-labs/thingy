@@ -35,7 +35,9 @@ const RESERVED: &[&str] = &[
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum NameError {
-    #[error("A secret's name is capital letters, digits and _, starting with a letter or _, such as GITHUB_TOKEN.")]
+    #[error(
+        "A secret's name is capital letters, digits and _, starting with a letter or _, such as GITHUB_TOKEN."
+    )]
     Name,
     #[error("{0} is set by Thingy for every command; pick another name.")]
     Reserved(String),

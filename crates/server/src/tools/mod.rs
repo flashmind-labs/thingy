@@ -7,6 +7,7 @@ pub(crate) mod blocked;
 mod cards;
 mod charts;
 pub(crate) mod chat;
+pub(crate) mod command_secrets;
 mod connect;
 mod contacts;
 pub(crate) mod described;

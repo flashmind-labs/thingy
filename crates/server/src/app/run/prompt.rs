@@ -12,6 +12,8 @@ pub(crate) struct Offer<'a> {
     pub(crate) mac: Option<Access>,
     /// Whether the server runs commands in this turn.
     pub(crate) server: bool,
+    /// Whether `run_command` takes the user's saved secrets.
+    pub(crate) secrets: bool,
 }
 
 impl Offer<'_> {
@@ -80,6 +82,10 @@ const PARTS: &[Part] = &[
     Part {
         when: |offer| offer.has("ask_secret"),
         text: include_str!("../../../prompts/assistant/secrets.md"),
+    },
+    Part {
+        when: |offer| offer.secrets && offer.has("run_command"),
+        text: include_str!("../../../prompts/assistant/saved-secrets.md"),
     },
     Part {
         when: |offer| offer.has("command_session") && !offer.has("ask_secret"),

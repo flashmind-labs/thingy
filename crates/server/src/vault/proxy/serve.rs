@@ -61,7 +61,10 @@ pub(super) async fn accept(listener: TcpListener, inner: Arc<Inner>) {
 }
 
 /// A request to the proxy itself: a `CONNECT`, or a plain HTTP request.
-async fn front(request: Request<Incoming>, inner: Arc<Inner>) -> Result<Response<Body>, Infallible> {
+async fn front(
+    request: Request<Incoming>,
+    inner: Arc<Inner>,
+) -> Result<Response<Body>, Infallible> {
     if request.method() == Method::CONNECT {
         return Ok(connect(request, inner));
     }
@@ -75,7 +78,10 @@ async fn front(request: Request<Incoming>, inner: Arc<Inner>) -> Result<Response
     let port = request.uri().port_u16().unwrap_or(80);
 
     if request.uri().scheme_str() != Some("http") {
-        return Ok(text(StatusCode::BAD_REQUEST, "Thingy's proxy takes http:// URLs."));
+        return Ok(text(
+            StatusCode::BAD_REQUEST,
+            "Thingy's proxy takes http:// URLs.",
+        ));
     }
 
     let target = Target {
@@ -96,7 +102,11 @@ fn connect(request: Request<Incoming>, inner: Arc<Inner>) -> Response<Body> {
     let Some(authority) = request.uri().authority().cloned() else {
         return text(StatusCode::BAD_REQUEST, "CONNECT needs host:port.");
     };
-    let host = authority.host().trim_start_matches('[').trim_end_matches(']').to_owned();
+    let host = authority
+        .host()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
     let port = authority.port_u16().unwrap_or(443);
 
     tokio::spawn(async move {
@@ -236,7 +246,10 @@ async fn forward(
             return send_on(passed, &[], inner, upstream, target).await;
         }
         Err(error) => {
-            return text(StatusCode::BAD_REQUEST, &format!("Reading the request failed: {error}"));
+            return text(
+                StatusCode::BAD_REQUEST,
+                &format!("Reading the request failed: {error}"),
+            );
         }
     };
     let mut body = body;
@@ -257,7 +270,11 @@ async fn forward(
         parts.headers.remove(header::ACCEPT_ENCODING);
         log::info!(
             "secrets proxy: sent {} to {}",
-            swapped.iter().map(|e| e.name.as_ref()).collect::<Vec<_>>().join(", "),
+            swapped
+                .iter()
+                .map(|e| e.name.as_ref())
+                .collect::<Vec<_>>()
+                .join(", "),
             target.host
         );
     }
@@ -358,7 +375,9 @@ fn chain(prefix: Bytes, rest: Incoming) -> Body {
 }
 
 fn full(bytes: impl Into<Bytes>) -> Body {
-    Full::new(bytes.into()).map_err(|never| match never {}).boxed()
+    Full::new(bytes.into())
+        .map_err(|never| match never {})
+        .boxed()
 }
 
 fn empty() -> Body {

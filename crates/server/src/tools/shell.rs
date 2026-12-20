@@ -10,6 +10,7 @@
 //! user's rules, so neither Always nor a turn's Mac allow covers them.
 
 use super::{
+    command_secrets::CommandSecrets,
     connect::keep_alive,
     devices::{Devices, Need, Target},
     server_shell::{self, Stopped},
@@ -62,6 +63,8 @@ pub(crate) struct Call {
     pub(crate) timeout_secs: u64,
     /// The device it runs on, as the model named it; `None` is the default.
     pub(crate) device: Option<String>,
+    /// The user's secrets it runs with, by name.
+    pub(crate) secrets: Vec<String>,
 }
 
 impl TryFrom<&Value> for Call {
@@ -87,12 +90,31 @@ impl TryFrom<&Value> for Call {
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, COMMAND_TIMEOUT_MAX_SECS);
         let device = super::args::text(args, "device").map(str::to_owned);
+        let mut secrets: Vec<String> = Vec::new();
+
+        for name in args
+            .get("secrets")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = name
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .ok_or("Give secrets as a list of names, such as [\"GITHUB_TOKEN\"].")?;
+
+            if !secrets.iter().any(|kept| kept == name) {
+                secrets.push(name.to_owned());
+            }
+        }
 
         Ok(Self {
             command,
             cwd,
             timeout_secs,
             device,
+            secrets,
         })
     }
 }
@@ -175,6 +197,8 @@ pub(crate) struct RunCommandTool {
     approved: Option<String>,
     /// Where `interactive` starts a session; `None` for an agent's calls.
     sessions: Option<Place>,
+    /// The user's secrets commands may run with; `None` where they may not.
+    secrets: Option<Arc<CommandSecrets>>,
     description: String,
 }
 
@@ -214,8 +238,22 @@ impl RunCommandTool {
             devices,
             approved,
             sessions,
+            secrets: None,
             description,
         }
+    }
+
+    /// The tool, with `secrets` for commands on the server. Their names and
+    /// hosts go in the description; their values never do.
+    pub(crate) fn with_secrets(mut self, secrets: Arc<CommandSecrets>) -> Self {
+        self.description.push_str(&format!(
+            " On the server only, secrets lists the user's secrets the command uses by name: each \
+             is in its environment as a placeholder that works only through Thingy's proxy, and \
+             only for its hosts. The user's secrets: {}.",
+            secrets.describe()
+        ));
+        self.secrets = Some(secrets);
+        self
     }
 }
 
@@ -230,7 +268,7 @@ impl Tool for RunCommandTool {
     }
 
     fn parameters(&self) -> Value {
-        json!({
+        let mut parameters = json!({
             "type": "object",
             "properties": {
                 "command": {
@@ -258,7 +296,17 @@ impl Tool for RunCommandTool {
             },
             "required": ["command"],
             "additionalProperties": false
-        })
+        });
+
+        if self.secrets.is_some() {
+            parameters["properties"]["secrets"] = json!({
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Names of the user's secrets the command uses, such as GITHUB_TOKEN, from the list in this tool's description. Server only, not with interactive."
+            });
+        }
+
+        parameters
     }
 
     fn timeout_secs(&self) -> Option<u64> {
@@ -296,9 +344,37 @@ impl RunCommandTool {
         let id = ctx.tool_call_id;
 
         if interactive(&ctx.args) {
+            if !call.secrets.is_empty() {
+                return ToolResult::failure(
+                    id,
+                    "Secrets work only in a command that runs to its end: leave out interactive.",
+                );
+            }
+
             return self.start(id, SessionHost::Server, &call).await;
         }
 
+        // Lives as long as the command runs here.
+        let lease = match (&self.secrets, call.secrets.is_empty()) {
+            (_, true) => None,
+            (Some(secrets), false) => {
+                match secrets
+                    .lease(&call.secrets, &call.command, id, self.approved.as_deref())
+                    .await
+                {
+                    Ok(lease) => Some(lease),
+                    Err(result) => return *result,
+                }
+            }
+            (None, false) => {
+                return ToolResult::failure(
+                    id,
+                    "Secrets are not available here. Run the command without them, or ask the \
+                     user to run it in the chat.",
+                );
+            }
+        };
+        let env = lease.as_ref().map(|lease| lease.env()).unwrap_or_default();
         let cancel = ctx.cancel_token().clone();
         let ran = keep_alive(
             ctx,
@@ -307,6 +383,7 @@ impl RunCommandTool {
                 &call.command,
                 call.cwd.as_deref(),
                 call.timeout_secs,
+                env,
                 &cancel,
             ),
         )
@@ -325,6 +402,16 @@ impl RunCommandTool {
     async fn on_mac(&self, ctx: &ToolContext<'_>, desktop: &Connection, call: Call) -> ToolResult {
         let id = ctx.tool_call_id;
         let mac = self.devices.mac_label();
+
+        if !call.secrets.is_empty() {
+            return ToolResult::failure(
+                id,
+                format!(
+                    "Secrets work only in commands on the server, not on {mac}. Run it on the \
+                     server, or ask the user to run it themselves."
+                ),
+            );
+        }
 
         // Commands run without asking, but never ones that read the user's
         // secrets or change Thingy's settings.

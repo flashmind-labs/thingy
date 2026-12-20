@@ -1,6 +1,7 @@
 //! Hiding secrets the user typed into a command from what the assistant
 //! reads: the secret itself and the usual ways a command could print it
-//! encoded, each replaced by [`MARK`].
+//! encoded, each replaced by [`MARK`], or by a mark of its own such as
+//! `[SECRET:GITHUB_TOKEN]` for a secret with a name.
 
 use base64::{
     Engine,
@@ -18,26 +19,32 @@ pub const MARK: &str = "[secret]";
 /// is hidden whole before a shorter form inside it.
 #[derive(Default)]
 pub struct Scrubber {
-    forms: Vec<SecretString>,
+    /// Each form and what stands in for it.
+    forms: Vec<(SecretString, String)>,
 }
 
 impl Scrubber {
-    /// A scrubber for `secrets`.
+    /// A scrubber for `secrets`, each hidden as [`MARK`].
     pub fn new<'a>(secrets: impl IntoIterator<Item = &'a SecretString>) -> Self {
-        let mut forms: Vec<SecretString> = Vec::new();
+        Self::named(secrets.into_iter().map(|secret| (MARK, secret)))
+    }
 
-        for secret in secrets {
+    /// A scrubber for `secrets`, each hidden as the mark it comes with.
+    pub fn named<'a>(secrets: impl IntoIterator<Item = (&'a str, &'a SecretString)>) -> Self {
+        let mut forms: Vec<(SecretString, String)> = Vec::new();
+
+        for (mark, secret) in secrets {
             for form in forms_of(secret.expose_secret()) {
                 if !forms
                     .iter()
-                    .any(|kept| kept.expose_secret() == form.as_str())
+                    .any(|(kept, _)| kept.expose_secret() == form.as_str())
                 {
-                    forms.push(SecretString::from(form.as_str()));
+                    forms.push((SecretString::from(form.as_str()), mark.to_owned()));
                 }
             }
         }
 
-        forms.sort_by_key(|form| std::cmp::Reverse(form.expose_secret().len()));
+        forms.sort_by_key(|(form, _)| std::cmp::Reverse(form.expose_secret().len()));
         Self { forms }
     }
 
@@ -45,15 +52,15 @@ impl Scrubber {
         self.forms.is_empty()
     }
 
-    /// `text` with every form of the secrets replaced by [`MARK`].
+    /// `text` with every form of the secrets replaced by its mark.
     pub fn scrub<'t>(&self, text: &'t str) -> Cow<'t, str> {
         let mut text = Cow::Borrowed(text);
 
-        for form in &self.forms {
+        for (form, mark) in &self.forms {
             let form = form.expose_secret();
 
             if text.contains(form) {
-                text = Cow::Owned(text.replace(form, MARK));
+                text = Cow::Owned(text.replace(form, mark));
             }
         }
 
@@ -66,7 +73,7 @@ impl Scrubber {
     pub fn unfinished(&self, output: &[u8]) -> usize {
         self.forms
             .iter()
-            .map(|form| {
+            .map(|(form, _)| {
                 let form = form.expose_secret().as_bytes();
                 let longest = form.len().saturating_sub(1).min(output.len());
 

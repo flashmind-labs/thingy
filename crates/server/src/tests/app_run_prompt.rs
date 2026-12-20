@@ -36,6 +36,7 @@ fn render(tools: &[&str], mac: Option<Access>) -> String {
         tool: &|name| tools.contains(&name),
         mac,
         server: tools.contains(&"run_command"),
+        secrets: false,
     })
 }
 
@@ -178,6 +179,7 @@ fn run_command_offered_only_to_say_commands_are_off_is_not_explained() {
             screen: true,
         }),
         server: false,
+        secrets: false,
     });
 
     assert!(prompt.contains("does not let you run commands"));
@@ -242,4 +244,19 @@ fn no_prompt_names_a_stale_tool() {
     }
 
     assert!(read > 10, "only {read} prompts read");
+}
+
+#[test]
+fn saved_secrets_are_explained_only_when_run_command_takes_them() {
+    let offer = |secrets| {
+        system_prompt(&Offer {
+            tool: &|name| name == "run_command",
+            mac: None,
+            server: true,
+            secrets,
+        })
+    };
+
+    assert!(offer(true).contains("Thingy's proxy"));
+    assert!(!offer(false).contains("Thingy's proxy"));
 }

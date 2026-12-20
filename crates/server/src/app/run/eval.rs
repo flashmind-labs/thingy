@@ -478,6 +478,7 @@ impl App {
             tool: &|name| registry.contains(name),
             mac: None,
             server: tools::server_shell::available(),
+            secrets: false,
         });
         conversation.set_system(with_languages(user, prompt).await);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));

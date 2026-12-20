@@ -61,6 +61,7 @@ async fn a_command_runs_with_only_its_own_environment() {
         "echo \"[$THINGY_TEST_DATABASE_URL][$CARGO]\"; echo $NO_COLOR; pwd; echo oops >&2; exit 3",
         Some(&dir),
         10,
+        &[],
         &cancel,
     )
     .await
@@ -85,6 +86,7 @@ async fn running_out_of_time_kills_the_whole_group() {
         &command,
         Some(Path::new("/")),
         1,
+        &[],
         &cancel,
     )
     .await
@@ -112,6 +114,7 @@ async fn a_finished_command_leaves_what_it_detached_running() {
         &command,
         Some(Path::new("/")),
         10,
+        &[],
         &cancel,
     )
     .await
@@ -132,6 +135,7 @@ async fn a_stopped_turn_stops_the_command() {
         "sleep 30",
         Some(Path::new("/")),
         60,
+        &[],
         &cancel,
     )
     .await;

@@ -47,6 +47,7 @@ mod provider_routing;
 mod routes;
 mod runs;
 mod saved_cards;
+mod secrets;
 mod sessions;
 mod skills;
 mod sources;
@@ -86,6 +87,7 @@ pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
 pub use profile::{ProfileNote, ProfileRead, StoredNote};
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
+pub use secrets::{OpenedSecret, SecretChange, SecretRow};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,
 };

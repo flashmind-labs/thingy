@@ -105,6 +105,8 @@ const BOTH: &[&str] = &[
     "INSERT INTO checkout_checks (user_id, endpoint_id, checked_at) VALUES ($1, 'e', now())",
     "INSERT INTO credentials (id, user_id, kind, provider, host_url, to_machines, last4, secret)
      VALUES ('cred-{t}', $1, 'api_key', 'openai', '', false, '0000', decode('00', 'hex'))",
+    "INSERT INTO secrets (id, user_id, name, hosts, secret)
+     VALUES ('secret-{t}', $1, 'GITHUB_TOKEN', ARRAY['api.github.com'], decode('00', 'hex'))",
     "INSERT INTO crons (user_id, id, label, prompt, schedule)
      VALUES ($1, 'cron-{t}', '', '', '0 9 * * *')",
     "INSERT INTO devices (user_id, device_id, fcm_token, endpoint_id)
@@ -213,6 +215,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("checkout_checks", 1),
     ("credentials", 1),
     ("devices", 1),
+    ("secrets", 1),
     ("event_polls", 1),
     ("event_topics", 1),
     ("event_triggers", 1),

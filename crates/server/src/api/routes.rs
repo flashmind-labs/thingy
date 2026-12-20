@@ -17,6 +17,7 @@ use super::{
         merge_memory_entities, retry_embedding_move, review_memory, set_embedding_model,
         undo_skill, update_memory, update_memory_relation, update_skill,
     },
+    secrets,
     sessions::{
         delete_session, delete_sessions, delete_turn, delete_turns_from, existing_sessions,
         get_context_usage, get_file, get_route, get_route_card, get_session, get_session_agents,
@@ -188,5 +189,9 @@ pub fn router() -> Router {
         .call(credentials::list_credentials)
         .call(credentials::save_credential)
         .call(credentials::remove_credential)
+        .call(secrets::list_secrets)
+        .call(secrets::add_secret)
+        .call(secrets::update_secret)
+        .call(secrets::delete_secret)
         .call(list_active_runs)
 }

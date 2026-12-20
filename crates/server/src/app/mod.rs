@@ -26,6 +26,7 @@ mod submit;
 pub(crate) mod terminals;
 #[cfg(test)]
 pub(crate) mod testing;
+mod vault;
 mod voice;
 
 pub use live_talk::TalkError;
@@ -129,6 +130,8 @@ pub struct App {
     pub watchers: crate::memory::watchers::Hub,
     /// Seals and opens users' credentials.
     pub credential_key: CredentialKey,
+    /// The proxy commands with secrets go through, started on first use.
+    vault: tokio::sync::OnceCell<Option<crate::vault::Proxy>>,
     /// The model the memory keeper runs on after each turn.
     memory_model: RoleModel,
     /// The config's other models for work beside the chats, for routing.
@@ -331,6 +334,7 @@ impl App {
             instance: Instance::new(instance),
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
+            vault: tokio::sync::OnceCell::new(),
             memory_model,
             background_models,
             captures: Mutex::default(),

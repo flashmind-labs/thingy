@@ -13,6 +13,7 @@ fn a_call_reads_its_command_folder_and_timeout() {
             cwd: Some("~/work".into()),
             timeout_secs: 30,
             device: None,
+            secrets: Vec::new(),
         })
     );
 

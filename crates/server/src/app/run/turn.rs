@@ -309,6 +309,8 @@ impl App {
         let Some((composio, mcp, apps)) = cancel.run_until_cancelled(loading).await else {
             return self.stopped_early(user, run, message, live).await;
         };
+        // The user's secrets for commands: tool results hide their values, should one come back.
+        let vault = Arc::new(tools::command_secrets::Vault::load(self, user).await);
         let mut rules = user.app_rules().await.unwrap_or_else(|error| {
             log::warn!("permissions: unable to load, asking for everything: {error:#}");
             Rules::default()
@@ -440,12 +442,27 @@ impl App {
             ..(*devices).clone()
         });
 
+        // Commands on the server use the user's secrets in a turn someone watches, for the
+        // card on a secret's first use in the chat.
+        let secrets_offered =
+            !background && server == tools::ServerAccess::Runs && !vault.is_empty();
+
         if !untrusted && (server != tools::ServerAccess::Off || desktop.is_some()) {
-            registry.register(Arc::new(tools::RunCommandTool::new(
-                devices.clone(),
-                allowed_once.clone(),
-                sessions.clone(),
-            )));
+            let mut run_command =
+                tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
+
+            if secrets_offered {
+                let secrets = tools::command_secrets::CommandSecrets::new(
+                    self.clone(),
+                    user.clone(),
+                    chat,
+                    vault.clone(),
+                )
+                .await;
+                run_command = run_command.with_secrets(Arc::new(secrets));
+            }
+
+            registry.register(Arc::new(run_command));
         }
 
         registry.register(Arc::new(tools::ReadFileTool::new(
@@ -536,9 +553,11 @@ impl App {
                 )));
             }
             // An agent reads no secret typed into the chat's sessions either.
-            let plain = tools::sessions::scrub_tools(plain, self, &owner);
-            let agent_app_tools = tools::sessions::scrub_tools(agent_app_tools, self, &owner);
-            let send_file = tools::sessions::scrub_tools(vec![send_file], self, &owner).remove(0);
+            let plain = tools::sessions::scrub_tools(plain, self, &owner, &vault);
+            let agent_app_tools =
+                tools::sessions::scrub_tools(agent_app_tools, self, &owner, &vault);
+            let send_file =
+                tools::sessions::scrub_tools(vec![send_file], self, &owner, &vault).remove(0);
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
@@ -610,7 +629,7 @@ impl App {
             registry.register(agent_turn.tool());
         }
         // No tool result shows a secret typed into the chat's sessions.
-        tools::sessions::scrub(&mut registry, self, &owner);
+        tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers with many tools wait as one line of context each until the
         // model loads them; what the chat loaded before stays loaded.
         let groups = Group::catalog_apps().chain(mcp.groups).collect();
@@ -628,6 +647,7 @@ impl App {
             tool: &|name| registry.contains(name),
             mac: linked_mac.as_ref().map(|mac| mac.access),
             server: server == tools::ServerAccess::Runs,
+            secrets: secrets_offered && !untrusted,
         });
         conversation.set_system(with_languages(user, prompt).await);
 

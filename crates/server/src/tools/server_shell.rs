@@ -106,14 +106,15 @@ pub(crate) enum Stopped {
 }
 
 /// Runs `command` in `cwd` (see [`folder`]) for at most `timeout_secs`, until
-/// `cancel` fires.
+/// `cancel` fires, with `env` added to [`command_env`].
 pub(crate) async fn run(
     command: &str,
     cwd: Option<&Path>,
     timeout_secs: u64,
+    env: &[(String, String)],
     cancel: &CancellationToken,
 ) -> Result<CommandRun, Stopped> {
-    run_with(&SHELL, command, cwd, timeout_secs, cancel).await
+    run_with(&SHELL, command, cwd, timeout_secs, env, cancel).await
 }
 
 /// Runs `command` with `shell`, which takes [`SCRIPT`] and its arguments.
@@ -122,6 +123,7 @@ async fn run_with(
     command: &str,
     cwd: Option<&Path>,
     timeout_secs: u64,
+    env: &[(String, String)],
     cancel: &CancellationToken,
 ) -> Result<CommandRun, Stopped> {
     let Some((program, args)) = shell.split_first() else {
@@ -133,6 +135,7 @@ async fn run_with(
 
     let mut process = shell_command(program, args, command, cwd);
     process
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

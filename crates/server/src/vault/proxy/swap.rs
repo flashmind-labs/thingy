@@ -87,9 +87,10 @@ fn carried(entry: &Entry, parts: &Parts, body: &[u8]) -> bool {
 
     has(parts.uri.to_string().as_bytes())
         || has(body)
-        || parts.headers.values().any(|value| {
-            has(value.as_bytes()) || basic(value).is_some_and(|decoded| has(&decoded))
-        })
+        || parts
+            .headers
+            .values()
+            .any(|value| has(value.as_bytes()) || basic(value).is_some_and(|decoded| has(&decoded)))
 }
 
 /// Swaps the placeholders of `entries` in the request for their values,

@@ -31,6 +31,7 @@ mod live;
 mod location;
 mod memories;
 pub(crate) mod retired;
+mod secrets;
 mod sessions;
 mod settings;
 mod transcribe;

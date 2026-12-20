@@ -70,6 +70,7 @@ fn call(command: &str) -> Call {
         cwd: Some("/tmp".into()),
         timeout_secs: 60,
         device: None,
+        secrets: Vec::new(),
     }
 }
 
@@ -172,7 +173,7 @@ async fn an_interactive_command_reads_a_secret_and_says_its_length() {
     let read: Arc<dyn Tool> = Arc::new(CommandSessionTool {
         place: place.clone(),
     });
-    let read = sessions::scrub_tools(vec![read], &app, &place.owner).remove(0);
+    let read = sessions::scrub_tools(vec![read], &app, &place.owner, &Default::default()).remove(0);
 
     let started = place
         .start(
@@ -213,7 +214,8 @@ async fn an_interactive_command_reads_a_secret_and_says_its_length() {
         None,
         Some(place.clone()),
     ));
-    let command = sessions::scrub_tools(vec![command], &app, &place.owner).remove(0);
+    let command =
+        sessions::scrub_tools(vec![command], &app, &place.owner, &Default::default()).remove(0);
     let encoded = STANDARD.encode(secret);
     let printed = run(
         &command,

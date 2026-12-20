@@ -3,9 +3,16 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, service::service_fn};
 use hyper_util::rt::TokioIo;
-use rcgen::{CertificateParams, CertifiedIssuer, IsCa, BasicConstraints, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+use rustls::pki_types::CertificateDer;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use secrecy::SecretString;
 use std::{convert::Infallible, process::Stdio};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio_rustls::TlsAcceptor;
 
@@ -96,7 +103,10 @@ async fn fixture() -> Fixture {
         dir: dir.path().to_owned(),
         system_bundle: None,
         extra_roots: vec![ca],
-        pins: hosts.iter().map(|host| ((*host).to_owned(), addr)).collect(),
+        pins: hosts
+            .iter()
+            .map(|host| ((*host).to_owned(), addr))
+            .collect(),
     })
     .await
     .unwrap();
@@ -156,12 +166,19 @@ async fn curl_through_the_proxy_sends_the_real_value_to_an_allowed_host() {
 
     let seen = fixture.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1, "the server got one request: {out}");
-    assert!(seen[0].contains(&format!("auth=Bearer {VALUE}")), "{}", seen[0]);
+    assert!(
+        seen[0].contains(&format!("auth=Bearer {VALUE}")),
+        "{}",
+        seen[0]
+    );
     assert!(seen[0].contains(&format!("token={VALUE}")), "{}", seen[0]);
     assert!(seen[0].contains(&format!("body=t={VALUE}")), "{}", seen[0]);
     // The echoed value comes back as the placeholder.
     assert!(!out.contains(VALUE), "the command saw the value: {out}");
-    assert!(out.contains("auth=Bearer thingy-secret-GITHUB_TOKEN-"), "{out}");
+    assert!(
+        out.contains("auth=Bearer thingy-secret-GITHUB_TOKEN-"),
+        "{out}"
+    );
 }
 
 #[tokio::test]
@@ -183,7 +200,11 @@ async fn a_basic_login_carries_the_value() {
         format!("x:{VALUE}"),
     );
     let seen = fixture.seen.lock().unwrap().clone();
-    assert!(seen[0].contains(&format!("auth=Basic {expected}")), "{}", seen[0]);
+    assert!(
+        seen[0].contains(&format!("auth=Basic {expected}")),
+        "{}",
+        seen[0]
+    );
 }
 
 #[tokio::test]
@@ -203,8 +224,14 @@ async fn a_placeholder_is_refused_for_a_host_its_secret_is_not_allowed_for() {
     )
     .await;
 
-    assert!(fixture.seen.lock().unwrap().is_empty(), "it reached the server");
-    assert!(out.contains("GITHUB_TOKEN is not allowed for evil.example.test"), "{out}");
+    assert!(
+        fixture.seen.lock().unwrap().is_empty(),
+        "it reached the server"
+    );
+    assert!(
+        out.contains("GITHUB_TOKEN is not allowed for evil.example.test"),
+        "{out}"
+    );
     assert!(out.ends_with(" 403"), "{out}");
 }
 
@@ -224,7 +251,10 @@ async fn one_secret_does_not_open_another_secrets_host() {
     .await;
 
     assert!(fixture.seen.lock().unwrap().is_empty());
-    assert!(out.contains("OTHER_KEY is not allowed for api.example.test"), "{out}");
+    assert!(
+        out.contains("OTHER_KEY is not allowed for api.example.test"),
+        "{out}"
+    );
 }
 
 #[tokio::test]

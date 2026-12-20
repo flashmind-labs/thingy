@@ -48,3 +48,19 @@ fn the_start_of_a_secret_at_the_end_is_held_back() {
     assert_eq!(scrub.unfinished(b"text"), 0);
     assert_eq!(scrub.unfinished(b"hunter2"), 0);
 }
+
+#[test]
+fn a_named_secret_is_hidden_as_its_own_mark() {
+    let token = SecretString::from("fake-token-42");
+    let typed = SecretString::from("typed-pw-7");
+    let scrub = Scrubber::named([("[SECRET:GITHUB_TOKEN]", &token), (MARK, &typed)]);
+
+    assert_eq!(
+        scrub.scrub("a fake-token-42 b typed-pw-7"),
+        "a [SECRET:GITHUB_TOKEN] b [secret]"
+    );
+    assert_eq!(
+        scrub.scrub(&STANDARD.encode("fake-token-42")),
+        "[SECRET:GITHUB_TOKEN]"
+    );
+}

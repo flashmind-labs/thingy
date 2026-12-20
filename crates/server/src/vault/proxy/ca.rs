@@ -55,8 +55,8 @@ impl Ca {
             return Ok(config.clone());
         }
 
-        let params = CertificateParams::new(vec![host.to_owned()])
-            .context("a certificate for the host")?;
+        let params =
+            CertificateParams::new(vec![host.to_owned()]).context("a certificate for the host")?;
         let key = KeyPair::generate().context("making a host key")?;
         let cert = params
             .signed_by(&key, &self.issuer)

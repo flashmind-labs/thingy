@@ -37,6 +37,24 @@ impl Owner<'_> {
     }
 }
 
+/// Associated data for a user's secret for commands, so it does not open
+/// as another row, user or name, or as a credential.
+pub struct SecretOwner<'a> {
+    pub user: &'a str,
+    pub name: &'a str,
+    /// The secret's row id.
+    pub id: &'a str,
+}
+
+impl SecretOwner<'_> {
+    fn aad(&self) -> Vec<u8> {
+        // Four parts where a credential's have three, so the two never match.
+        ["command secret", self.user, self.name, self.id]
+            .join("\0")
+            .into_bytes()
+    }
+}
+
 pub struct CredentialKey(SecretBox<[u8; 32]>);
 
 impl CredentialKey {
@@ -80,6 +98,16 @@ impl CredentialKey {
     /// What `seal` sealed for `owner`.
     pub fn open(&self, owner: &Owner<'_>, sealed: &[u8]) -> Result<SecretString> {
         self.open_for(&owner.aad(), sealed, &format!("credential {}", owner.id))
+    }
+
+    /// A secret for commands, sealed for `owner`.
+    pub fn seal_secret(&self, owner: &SecretOwner<'_>, plain: &SecretString) -> Result<Vec<u8>> {
+        self.seal_for(&owner.aad(), plain)
+    }
+
+    /// What `seal_secret` sealed for `owner`.
+    pub fn open_secret(&self, owner: &SecretOwner<'_>, sealed: &[u8]) -> Result<SecretString> {
+        self.open_for(&owner.aad(), sealed, &format!("secret {}", owner.name))
     }
 
     fn open_for(&self, aad: &[u8], sealed: &[u8], id: &str) -> Result<SecretString> {

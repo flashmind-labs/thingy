@@ -2154,7 +2154,7 @@ impl<'a> State<'a> {
             return Ran::Failed("this server cannot run commands".to_owned());
         }
 
-        match server_shell::run(&command, None, COMMAND_SECS, &self.cancel).await {
+        match server_shell::run(&command, None, COMMAND_SECS, &[], &self.cancel).await {
             Ok(run) => Ran::Saw(crate::tools::shell::report(&run)),
             Err(Stopped::Cancelled) => Ran::Failed("the command was stopped".to_owned()),
             Err(Stopped::Failed(reason)) => Ran::Failed(reason),
