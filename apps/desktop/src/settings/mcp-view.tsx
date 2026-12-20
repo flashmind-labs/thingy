@@ -36,15 +36,17 @@ export function McpView(p: Props) {
 /// The name Thingy shows for the server, which the user can change. Its tools keep their names.
 function Name({ p }: { p: Props }) {
   const edit = p.nameEdit;
-  return <><div className="dsec">Name</div>
-    {edit === null
-      ? <div className="dform dconn"><Fact title="Shown as">{p.server.name}</Fact>
-        <div className="dline"><button type="button" className="dbtn small" disabled={p.busy} onClick={p.startRename}>Rename</button></div></div>
-      : <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveName(); }}>
-        <label className={`dfield${p.nameError ? " err" : ""}`}><span>{p.nameError || "Name"}</span><input id="mrename" maxLength={MAX_SERVER_NAME} autoComplete="off" spellCheck={false} autoFocus defaultValue={edit} disabled={p.busy}
-          onChange={e => p.changeName(e.currentTarget.value)} onKeyDown={e => { if (e.key === "Escape") p.cancelRename(); }} /></label>
-        <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Saving…</span> : <><button type="submit" className="dbtn pri">Save</button><button type="button" className="dbtn quiet" onClick={p.cancelRename}>Cancel</button></>}</div>
-      </form>}</>;
+  if (edit === null) {
+    return <Setting title="Name" value={p.server.name}>
+      <button type="button" className="dbtn small quiet" disabled={p.busy} onClick={p.startRename}>Rename</button>
+    </Setting>;
+  }
+
+  return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveName(); }}>
+    <label className={`dfield${p.nameError ? " err" : ""}`}><span>{p.nameError || "Name"}</span><input id="mrename" maxLength={MAX_SERVER_NAME} autoComplete="off" spellCheck={false} autoFocus defaultValue={edit} disabled={p.busy}
+      onChange={e => p.changeName(e.currentTarget.value)} onKeyDown={e => { if (e.key === "Escape") p.cancelRename(); }} /></label>
+    <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Saving…</span> : <><button type="submit" className="dbtn pri">Save</button><button type="button" className="dbtn quiet" onClick={p.cancelRename}>Cancel</button></>}</div>
+  </form>;
 }
 
 /// How Thingy reaches the server, with no secret: an HTTP server's sign-in, which it can
@@ -64,15 +66,22 @@ function Connection({ p }: { p: Props }) {
   }
 
   const edit = p.authEdit, failed = p.authError?.field === "form" ? p.authError.message : "";
-  return <><div className="dsec">Connection</div>
-    {edit
-      ? <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
-        <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
-        {failed && <div className="derr" role="alert">{failed}</div>}
-        <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Save and connect</button><button type="button" className="dbtn quiet" onClick={p.cancelAuth}>Cancel</button></>}</div>
-      </form>
-      : <div className="dform dconn"><Fact title="Sign-in">{authSummary(transport.auth)}</Fact>
-        <div className="dline">{p.waiting ? <span className="dmuted"><Spinner /> Waiting for browser…</span> : <button type="button" className="dbtn small" disabled={p.busy} onClick={p.startAuth}>Change sign-in</button>}</div></div>}</>;
+  if (!edit) {
+    return <Setting title="Sign-in" value={authSummary(transport.auth)}>
+      {p.waiting ? <span className="dmuted"><Spinner /> Waiting for browser…</span>
+        : <button type="button" className="dbtn small quiet" disabled={p.busy} onClick={p.startAuth}>Change sign-in</button>}
+    </Setting>;
+  }
+
+  return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
+    <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
+    {failed && <div className="derr" role="alert">{failed}</div>}
+    <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Save and connect</button><button type="button" className="dbtn quiet" onClick={p.cancelAuth}>Cancel</button></>}</div>
+  </form>;
+}
+
+function Setting({ title, value, children }: { title: string; value: string; children: ReactNode }) {
+  return <div className="dserver-setting"><span className="dmuted">{title}</span><span>{value}</span>{children}</div>;
 }
 
 function Fact({ title, children }: { title: string; children: ReactNode }) {

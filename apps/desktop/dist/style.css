@@ -781,6 +781,10 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dpair input { min-width: 0 }
 .dfield small.note { font-size: 12px; color: var(--muted) }
 /* How an added server connects, in its detail view. */
+.dserver-setting { display: grid; grid-template-columns: min(110px, 22%) minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; margin: 0 10px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere }
+.dserver-setting .dbtn { min-height: 28px; font-weight: 500; color: var(--fg); white-space: nowrap }
+.dserver-setting .dbtn:hover { background: var(--hover) }
 .dform.dconn { padding: 6px 10px 10px; gap: 6px }
 .dfact { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 19px }
 .dfact > span:first-child { color: var(--muted) }

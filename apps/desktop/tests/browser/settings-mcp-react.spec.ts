@@ -105,6 +105,9 @@ test("an HTTP server shows its sign-in by name and changes it", async ({ page })
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await settings.getByRole("button", { name: /Notes/ }).click();
   await expect(settings.getByText("Custom headers: X-API-Key")).toBeVisible();
+  const rows = settings.locator(".dserver-setting");
+  await expect(rows.filter({ hasText: server.name }).getByRole("button", { name: "Rename" })).toBeVisible();
+  await expect(rows.filter({ hasText: "X-API-Key" }).getByRole("button", { name: "Change sign-in" })).toBeVisible();
   await settings.getByRole("button", { name: "Change sign-in" }).click();
   await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("headers");
   await expect(settings.getByRole("textbox", { name: "Header 1 name" })).toHaveValue("X-API-Key");
@@ -125,7 +128,6 @@ test("a stdio server shows its command, variables, place and why it failed", asy
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await settings.getByRole("button", { name: /Notes/ }).click();
-  // The Name block above it is a .dconn too; the connection is the one that says where it runs.
   const connection = settings.locator(".dconn").filter({ hasText: "Runs on" });
   await expect(connection).toContainText("npx -y pkg");
   await expect(connection).toContainText("API_KEY, TEAM");
