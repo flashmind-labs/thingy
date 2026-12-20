@@ -24,18 +24,18 @@
   --shade: #000;
   --ease: cubic-bezier(.2, .8, .2, 1);
   /* Motion curves. --ease-out lands fast and settles; --ease-sheet for sheets and layout moves;
-     --ease-spring overshoots a little; --ease-spring-soft is a sampled spring with no visible
-     bounce, its settle included, for letting go of a press. */
+     --ease-spring overshoots a little; --ease-spring-soft is a sampled spring with a small bounce,
+     its settle included, for letting go of a press. */
   --ease-out: cubic-bezier(.16, 1, .3, 1);
   --ease-sheet: cubic-bezier(.32, .72, 0, 1);
   --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
-  --ease-spring-soft: linear(0, .026, .09, .177, .275, .374, .47, .559, .64, .71, .771, .822, .864, .899, .927, .949, .966,
-    .978, .988, .995, 1, 1.003, 1.005, 1.006, 1.006, 1.006, 1.006, 1.005, 1.005, 1.004, 1.004, 1.003, 1.002, 1.002, 1.002, 1.001, 1);
+  --ease-spring-soft: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 19.4%, 1.067, 1.099 24.3%,
+    1.104 25.6%, 1.099 27.2%, 1.068 30.7%, 1.008 38.2%, .988 43.4%, .995 57.3%, 1);
   color-scheme: dark;
 }
 /* Older WebKit has no linear(): a close cubic stands in. */
 @supports not (transition-timing-function: linear(0, 1)) {
-  :root { --ease-spring-soft: cubic-bezier(.25, 1.05, .4, 1) }
+  :root { --ease-spring-soft: cubic-bezier(.34, 1.3, .64, 1) }
 }
 :root[data-skin="flashmind"] {
   --ink: #080e14; --surface: #0d161e; --elev: #16242d; --border: #26323b;

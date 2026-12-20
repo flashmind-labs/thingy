@@ -135,7 +135,7 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy) {
   transition: transform 420ms var(--ease-spring-soft), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, filter 150ms ease }
 :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active:not(:disabled) { transform: scale(.97); transition-duration: 90ms; transition-timing-function: var(--ease-out) }
-@media (prefers-reduced-motion: reduce) { :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active { transform: none } }
+@media (prefers-reduced-motion: reduce) { :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active:not(:disabled) { transform: none } }
 .dbody math { font-size: 1.1em }
 .dbody math[display="block"] { font-size: 1.3em; margin: 16px 0; padding: 2px 0; overflow-x: auto }
 .dreplies { display: flex; flex-wrap: wrap; gap: 6px }
