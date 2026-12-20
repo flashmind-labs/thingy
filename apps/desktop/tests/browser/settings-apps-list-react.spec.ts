@@ -98,6 +98,7 @@ test("the add form starts at the URL and names the server after its host", async
   const name = settings.getByRole("textbox", { name: "Name" }), url = settings.getByRole("textbox", { name: "Server URL" });
   await expect(url).toBeFocused();
   expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname", "mproxy"]);
+  await expect(settings.getByLabel(/Proxy URL/)).toHaveAttribute("type", "text");
 
   await url.fill("http://127.0.0.1:8080/mcp");
   await expect(name).toHaveValue("");

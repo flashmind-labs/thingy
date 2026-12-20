@@ -161,7 +161,7 @@ test("HTTP proxy can be set and removed without resending sign-in", async ({ pag
   const settings = await openServer(page, entry);
   await settings.getByRole("button", { name: "Add proxy" }).click();
   const field = settings.getByLabel(/Proxy URL/);
-  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveAttribute("type", "text");
   const proxy = "https://proxy.example.com";
   await field.fill(proxy);
   await page.evaluate(value => window.__navigation.respond("set_mcp_proxy", value), { ...entry, transport: { ...entry.transport, proxy } });

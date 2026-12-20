@@ -63,7 +63,7 @@ export function RefreshButton({ server, refresh, run }: { server: McpServer; ref
 }
 export function ProxyField({ value, busy, change }: { value: string; busy: boolean; change(value: string): void }) {
   return <label className="dfield"><span>Proxy URL (optional)</span>
-    <input id="mproxy" type="password" autoComplete="new-password" spellCheck={false} maxLength={8192}
+    <input id="mproxy" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={8192}
       placeholder="https://proxy.example.com" defaultValue={value} disabled={busy}
       onChange={event => change(event.currentTarget.value)} />
     <small className="note">HTTP, HTTPS or SOCKS5h. Unavailable with OAuth.</small>
