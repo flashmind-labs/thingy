@@ -182,6 +182,34 @@ async fn curl_through_the_proxy_sends_the_real_value_to_an_allowed_host() {
 }
 
 #[tokio::test]
+async fn python_trusts_the_proxys_certificates() {
+    let fixture = fixture().await;
+    let lease = fixture
+        .proxy
+        .lease(vec![grant("GITHUB_TOKEN", VALUE, &["api.example.test"])]);
+    let port = port(&fixture);
+
+    // Python 3.13 and later check certificates strictly.
+    let out = run(
+        &lease,
+        &format!(
+            "python3 -c \"import os, urllib.request; \
+             r = urllib.request.Request('https://api.example.test:{port}/', \
+             headers={{'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN']}}); \
+             print(urllib.request.urlopen(r).status)\""
+        ),
+    )
+    .await;
+
+    assert_eq!(out.trim(), "200", "{out}");
+    let seen = fixture.seen.lock().unwrap().clone();
+    assert!(
+        seen[0].contains(&format!("auth=Bearer {VALUE}")),
+        "{seen:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_basic_login_carries_the_value() {
     let fixture = fixture().await;
     let lease = fixture

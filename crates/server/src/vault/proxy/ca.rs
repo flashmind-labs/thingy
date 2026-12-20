@@ -55,8 +55,10 @@ impl Ca {
             return Ok(config.clone());
         }
 
-        let params =
+        let mut params =
             CertificateParams::new(vec![host.to_owned()]).context("a certificate for the host")?;
+        // Python 3.13 and later refuse a certificate without it.
+        params.use_authority_key_identifier_extension = true;
         let key = KeyPair::generate().context("making a host key")?;
         let cert = params
             .signed_by(&key, &self.issuer)
