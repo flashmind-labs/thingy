@@ -36,11 +36,28 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// Runs `command` with the login shell, in `cwd` or else the home folder.
 pub async fn run(command: &str, cwd: Option<&Path>, timeout_secs: u64) -> Reply {
-    run_with(&LOGIN_SHELL, command, cwd, timeout_secs).await
+    run_with(&LOGIN_SHELL, command, cwd, timeout_secs, &[]).await
 }
 
-/// Runs `command` with `shell`, which takes `SCRIPT` as its last argument.
-async fn run_with(shell: &[&str], command: &str, cwd: Option<&Path>, timeout_secs: u64) -> Reply {
+/// `run`, with `env` added to the command's environment.
+pub(super) async fn run_env(
+    command: &str,
+    cwd: Option<&Path>,
+    timeout_secs: u64,
+    env: &[(String, String)],
+) -> Reply {
+    run_with(&LOGIN_SHELL, command, cwd, timeout_secs, env).await
+}
+
+/// Runs `command` with `shell`, which takes `SCRIPT` as its last argument,
+/// and `env` besides its own.
+pub(super) async fn run_with(
+    shell: &[&str],
+    command: &str,
+    cwd: Option<&Path>,
+    timeout_secs: u64,
+    env: &[(String, String)],
+) -> Reply {
     let Some((program, args)) = shell.split_first() else {
         return failed("No shell to run the command with.".to_owned());
     };
@@ -61,6 +78,7 @@ async fn run_with(shell: &[&str], command: &str, cwd: Option<&Path>, timeout_sec
         // Profiles skip prompts, themes and colours on a dumb terminal.
         .env("TERM", "dumb")
         .env("NO_COLOR", "1")
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

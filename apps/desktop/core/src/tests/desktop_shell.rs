@@ -13,7 +13,7 @@ fn ran(reply: Reply) -> CommandRun {
 #[tokio::test]
 async fn a_command_gives_its_exit_code_and_both_streams() {
     let dir = tempfile::tempdir().unwrap();
-    let run = ran(run_with(&SH, "pwd; echo oops >&2; exit 3", Some(dir.path()), 10).await);
+    let run = ran(run_with(&SH, "pwd; echo oops >&2; exit 3", Some(dir.path()), 10, &[]).await);
 
     assert_eq!(run.exit_code, Some(3));
     assert!(!run.timed_out);
@@ -27,7 +27,7 @@ async fn a_command_gives_its_exit_code_and_both_streams() {
 #[tokio::test]
 async fn a_command_out_of_time_is_killed_with_what_it_started() {
     let started = Instant::now();
-    let run = ran(run_with(&SH, "echo begun; sleep 30 & sleep 30; wait", None, 1).await);
+    let run = ran(run_with(&SH, "echo begun; sleep 30 & sleep 30; wait", None, 1, &[]).await);
 
     assert!(run.timed_out);
     assert_eq!(run.exit_code, None);
@@ -38,7 +38,7 @@ async fn a_command_out_of_time_is_killed_with_what_it_started() {
 
 #[tokio::test]
 async fn long_output_keeps_its_end() {
-    let run = ran(run_with(&SH, "seq 1 100000", None, 10).await);
+    let run = ran(run_with(&SH, "seq 1 100000", None, 10, &[]).await);
 
     assert!(run.stdout.starts_with("..."));
     assert!(run.stdout.ends_with("\n100000"));
@@ -47,7 +47,7 @@ async fn long_output_keeps_its_end() {
 
 #[tokio::test]
 async fn a_missing_folder_fails_before_running() {
-    let reply = run_with(&SH, "true", Some(Path::new("/no/such/folder")), 10).await;
+    let reply = run_with(&SH, "true", Some(Path::new("/no/such/folder")), 10, &[]).await;
     assert!(matches!(reply, Reply::Failed { .. }));
 }
 
@@ -72,7 +72,7 @@ async fn what_the_profile_prints_before_the_command_is_dropped() {
         "-c",
         r#"echo welcome; echo warning >&2; eval "$0""#,
     ];
-    let run = ran(run_with(&noisy, "echo out; echo err >&2", None, 10).await);
+    let run = ran(run_with(&noisy, "echo out; echo err >&2", None, 10, &[]).await);
 
     assert_eq!(run.stdout, "out");
     assert_eq!(run.stderr, "err");

@@ -27,6 +27,7 @@ mod tables;
 pub mod takeover;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tree;
+mod tunnel;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod watch;
 

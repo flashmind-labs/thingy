@@ -328,11 +328,14 @@ impl Desktop {
     }
 
     /// Serves one stream until the server finishes it, Stop ends it or it
-    /// fails. The overlay is hidden whichever way it ends.
+    /// fails. The overlay is hidden whichever way it ends. `link` is the
+    /// desktop link the stream came on, which a command with secrets opens
+    /// its tunnels on.
     pub async fn serve(
         &self,
         send: impl AsyncWrite + Unpin,
         mut recv: impl AsyncRead + Unpin,
+        link: Option<&Connection>,
     ) -> anyhow::Result<Ending> {
         let first = match read_frame::<Request>(&mut recv).await? {
             Some(first) => first,
@@ -343,11 +346,38 @@ impl Desktop {
         // runs a program, so it needs the commands group.
         let access = *self.access.borrow();
 
-        if matches!(first, Request::McpStdio { .. })
-            && let Some(refused) = refused(&first, access)
+        if matches!(
+            first,
+            Request::McpStdio { .. } | Request::RunWithSecrets { .. }
+        ) && let Some(refused) = refused(&first, access)
         {
             let mut send = send;
             write_frame(&mut send, &refused).await?;
+            return Ok(Ending::Finished);
+        }
+
+        // A command with secrets needs the link for its tunnels, and is
+        // the stream's one request.
+        if let Request::RunWithSecrets {
+            command,
+            cwd,
+            timeout_secs,
+            secrets,
+        } = &first
+        {
+            let reply = match link {
+                Some(link) => {
+                    let open = super::tunnel::opener(link.clone(), secrets.tunnel.clone());
+                    super::tunnel::run(command, cwd.as_deref(), *timeout_secs, secrets, open).await
+                }
+                None => Reply::Failed {
+                    reason: "Secrets need the desktop link, which this request did not come on."
+                        .into(),
+                    missing: None,
+                },
+            };
+            let mut send = send;
+            write_frame(&mut send, &reply).await?;
             return Ok(Ending::Finished);
         }
 
@@ -635,6 +665,7 @@ fn refused(request: &Request, access: Access) -> Option<Reply> {
     let reason = match request {
         Request::ConnectApp { .. } | Request::End {} => return None,
         Request::RunCommand { .. }
+        | Request::RunWithSecrets { .. }
         | Request::StartSession { .. }
         | Request::ReadSession { .. }
         | Request::WriteSession { .. }
@@ -727,8 +758,9 @@ pub async fn serve(connection: &Connection, desktop: Arc<Desktop>) -> String {
                     Err(e) => return e.to_string(),
                 };
                 let desktop = desktop.clone();
+                let link = connection.clone();
                 sessions.spawn(async move {
-                    match desktop.serve(&mut send, recv).await {
+                    match desktop.serve(&mut send, recv, Some(&link)).await {
                         Ok(Ending::Finished | Ending::Stopped) => {
                             if let Err(e) = send.finish() {
                                 log::debug!("finishing a desktop session: {e}");
