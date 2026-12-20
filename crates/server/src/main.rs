@@ -64,7 +64,6 @@ async fn main() -> Result<()> {
         .context("provider_key is required for OpenRouter")?;
     let embedders = memories::embeddings::Embedders::from_config(&config)?;
     let store = Store::open(&config.database_url()?, embedders).await?;
-    store.recover().await?;
     // Loaded before the provider, which names its cache sessions after it.
     let secret_key = config::load_secret_key(config.secret_key.as_deref())?;
     let metered = Arc::new(
@@ -150,6 +149,9 @@ async fn main() -> Result<()> {
         },
         models,
     );
+    // Turns the last server left running are saved, as cut off, before
+    // anything starts a run.
+    app.recover().await?;
     // Subscribed before users start, so notices from their first crons are
     // logged instead of dropped.
     let notices = app.notifications.subscribe();

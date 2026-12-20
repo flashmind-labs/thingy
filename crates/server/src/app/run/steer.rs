@@ -6,6 +6,7 @@
 
 use crate::{agent::live::LiveRun, apps::shelf::Shelf};
 use anyhow::anyhow;
+use chrono::{DateTime, Utc};
 use flashmind::{
     core::{
         Agent, AgentRun, CancellationToken, Checkpoint, Conversation, ConversationEntry, EntryKind,
@@ -24,6 +25,30 @@ pub(super) enum Pass {
     /// The agent summarizes older messages now, before it goes on; nothing
     /// streams until it is done.
     Compacting,
+    /// The conversation as it stands at a pause, to save before the run goes
+    /// on: after a model response is recorded, before its tools run, and
+    /// after a tool round.
+    Checkpoint(Snapshot),
+}
+
+/// What a turn has added to the conversation at a pause.
+pub(super) struct Snapshot {
+    /// The run compacted the conversation, so `entries` are all of it
+    /// rather than the entries since the turn began.
+    pub(super) whole: bool,
+    pub(super) entries: Vec<ConversationEntry>,
+}
+
+impl Snapshot {
+    fn of(conversation: &Conversation, since: DateTime<Utc>, whole: bool) -> Self {
+        let entries = conversation
+            .entries()
+            .iter()
+            .filter(|entry| whole || entry.timestamp >= since)
+            .cloned()
+            .collect();
+        Self { whole, entries }
+    }
 }
 
 /// How flashmind's error recovery says it summarizes the conversation.
@@ -100,7 +125,8 @@ pub(super) fn recovery_compacts(event: &AgentEvent) -> bool {
 
 /// Runs the agent on `conversation` from `input`, like `Agent::start`, and
 /// adds each message sent into `live` as a user message at the next pause.
-/// Tools loaded from `shelf` join the agent's before its next request.
+/// Tools loaded from `shelf` join the agent's before its next request. At
+/// each checkpoint it streams the entries from `since` on.
 pub(super) fn run<'a>(
     agent: &'a mut Agent,
     conversation: &'a mut Conversation,
@@ -108,6 +134,7 @@ pub(super) fn run<'a>(
     input: AgentInput,
     live: &'a LiveRun,
     shelf: &'a Shelf,
+    since: DateTime<Utc>,
 ) -> impl Stream<Item = Pass> + 'a {
     let cancel = cancel.child_token();
 
@@ -115,12 +142,16 @@ pub(super) fn run<'a>(
         let _stop = cancel.clone().drop_guard();
         let mut run = AgentRun::new(conversation, input, None);
         let mut watch = CompactionWatch::default();
+        let mut compacted = false;
+        // The prompt is saved before the first model call.
+        yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
 
         loop {
             let boundary = {
                 let mut step = run.advance(agent, conversation, &cancel);
                 while let Some(event) = step.next().await {
                     watch.event(&event);
+                    compacted |= matches!(event, AgentEvent::Compacted(_));
                     let compacts = recovery_compacts(&event);
                     yield Pass::Agent(event);
 
@@ -140,6 +171,7 @@ pub(super) fn run<'a>(
 
                     if let Some(taken) = take(live, conversation) {
                         yield Pass::Steered(taken);
+                        yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
                     }
                 }
                 // The model would end here: a message sent meanwhile keeps the turn going.
@@ -150,6 +182,8 @@ pub(super) fn run<'a>(
                     }
                 }
                 Ok(RunBoundary::Checkpoint(checkpoint)) => {
+                    yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
+
                     if watch.due(checkpoint, agent, conversation) {
                         yield Pass::Compacting;
                     }

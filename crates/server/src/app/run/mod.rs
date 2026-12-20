@@ -5,6 +5,7 @@ mod linked;
 pub(crate) use eval::History;
 mod plan;
 mod prompt;
+mod recover;
 mod steer;
 mod turn;
 

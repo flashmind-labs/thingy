@@ -904,3 +904,241 @@ async fn a_thinking_level_fixed_for_the_chat_is_the_turns() {
         ]
     );
 }
+
+/// Where `Crashes` leaves its turn hanging, as a server that died there would.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HangsAt {
+    /// The first model call never answers.
+    FirstCall,
+    /// The model runs one `js` call, then the next model call never answers.
+    AfterTool,
+    /// The first model call fails.
+    FailsFirst,
+}
+
+/// A model that stops answering where `hangs` says; `asked` counts its main calls.
+struct Crashes {
+    hangs: HangsAt,
+    asked: Arc<Semaphore>,
+    calls: Mutex<usize>,
+}
+
+impl Crashes {
+    fn new(hangs: HangsAt) -> Arc<Self> {
+        Arc::new(Self {
+            hangs,
+            asked: Arc::new(Semaphore::new(0)),
+            calls: Mutex::new(0),
+        })
+    }
+}
+
+#[async_trait]
+impl LlmProvider for Crashes {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+        let call = main.then(|| {
+            let mut calls = self.calls.lock().expect("the calls are available");
+            *calls += 1;
+            *calls
+        });
+        let (hangs, asked) = (self.hangs, self.asked.clone());
+        Box::pin(async_stream::stream! {
+            let Some(call) = call else {
+                yield Ok(StreamEvent::ContentDelta("{}".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                return;
+            };
+            asked.add_permits(1);
+
+            match (hangs, call) {
+                (HangsAt::FailsFirst, _) => {
+                    yield Err(anyhow::anyhow!("LLM provider stream error (503): unavailable"));
+                }
+                (HangsAt::AfterTool, 1) => {
+                    yield Ok(StreamEvent::ToolCallStart {
+                        index: 0,
+                        id: "call-js".into(),
+                        name: "js".into(),
+                    });
+                    yield Ok(StreamEvent::ToolCallDelta {
+                        index: 0,
+                        arguments: json!({"code": "return 6 * 7;"}).to_string(),
+                    });
+                    yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                }
+                _ => std::future::pending::<()>().await,
+            }
+        })
+    }
+}
+
+/// Starts a turn on a server that then dies at `hangs`, and recovers on the
+/// next server over the same database. Returns that server's user and chat.
+async fn crash_at(
+    db: &TestDb,
+    hangs: HangsAt,
+    calls: u32,
+) -> (Arc<App>, Arc<crate::account::user::User>, Uuid, String) {
+    let alice = Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    };
+    let provider = Crashes::new(hangs);
+    let before = app_on(db.store().await.expect("a store"), provider.clone()).await;
+    let chat = Uuid::new_v4();
+    let crate::store::CreateRun::Created(run) = before
+        .submit(&before.user_for(&alice), message(chat))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    timeout(Duration::from_secs(30), provider.asked.acquire_many(calls))
+        .await
+        .expect("the model is asked")
+        .expect("the permits")
+        .forget();
+    // The old server's task stays hung: nothing it does reaches the
+    // database again, as when the process died.
+    std::mem::forget(before);
+
+    let after = app_on(
+        db.store().await.expect("a store"),
+        Arc::new(Thinks::default()),
+    )
+    .await;
+    after.recover().await.expect("recovered");
+    after.recover().await.expect("recovered twice");
+    let user = after.user_for(&alice);
+    (after, user, chat, run.id)
+}
+
+/// The user's prompt, the steps and the note of the turn `chat` holds.
+async fn shown(user: &crate::account::user::User, chat: Uuid) -> Vec<StoredBody> {
+    user.session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's")
+        .into_iter()
+        .map(|message| message.body)
+        .collect()
+}
+
+fn says(body: &StoredBody, what: &str) -> bool {
+    match body {
+        StoredBody::User { content, .. } | StoredBody::Assistant { content } => {
+            content.contains(what)
+        }
+        StoredBody::Tool { name, output, .. } => name == what || output.contains(what),
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn a_turn_the_server_died_in_keeps_its_prompt_and_finished_steps() {
+    let db = TestDb::new().await.expect("a test database");
+    let (_app, user, chat, run) = crash_at(&db, HangsAt::AfterTool, 2).await;
+
+    let ended = user.run(&run).await.expect("run read").expect("the run");
+    assert_eq!(ended.status, "interrupted");
+    let shown = shown(&user, chat).await;
+    let [asked, tool, note] = shown.as_slice() else {
+        panic!("the prompt, its call and a note: {shown:?}");
+    };
+    assert!(
+        matches!(asked, StoredBody::User { content, .. } if content == "Halloween events today in Tokyo"),
+        "{asked:?}"
+    );
+    assert!(says(tool, "js") && says(tool, "42"), "{tool:?}");
+    assert!(says(note, "Cut off by a server restart"), "{note:?}");
+    assert!(
+        user.sessions()
+            .await
+            .expect("sessions read")
+            .iter()
+            .any(|session| session.id == chat.to_string()),
+        "the chat stays listed"
+    );
+
+    let context = user
+        .context(chat)
+        .await
+        .expect("context read")
+        .expect("the chat has a context")
+        .conversation;
+    assert!(
+        context
+            .entries()
+            .iter()
+            .any(|entry| entry.content().contains("42")),
+        "the model sees the call's result next turn"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_the_server_died_in_before_the_model_answered_keeps_its_prompt() {
+    let db = TestDb::new().await.expect("a test database");
+    let (_app, user, chat, run) = crash_at(&db, HangsAt::FirstCall, 1).await;
+
+    let ended = user.run(&run).await.expect("run read").expect("the run");
+    assert_eq!(ended.status, "interrupted");
+    let shown = shown(&user, chat).await;
+    let [asked, note] = shown.as_slice() else {
+        panic!("the prompt and a note: {shown:?}");
+    };
+    assert!(says(asked, "Halloween events today in Tokyo"), "{asked:?}");
+    assert!(says(note, "Cut off by a server restart"), "{note:?}");
+
+    // Retry drops the turn by its time: the model's copy goes with it.
+    let at = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("the chat is alice's")[0]
+        .timestamp();
+    let deleted = user
+        .delete_turn(chat, at, crate::store::TurnsToDelete::One)
+        .await
+        .expect("turn deleted");
+    assert_eq!(deleted, crate::store::DeletedTurn::Deleted);
+    let context = user
+        .context(chat)
+        .await
+        .expect("context read")
+        .expect("the chat has a context")
+        .conversation;
+    assert!(
+        !context.entries().iter().any(|entry| entry.is_user()),
+        "no copy of the prompt stays: {:?}",
+        context.entries()
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_whose_first_model_call_fails_is_kept() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Crashes::new(HangsAt::FailsFirst);
+    let app = app_on(store, provider).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    run_to_end(&app, &user, message(chat)).await;
+
+    let shown = shown(&user, chat).await;
+    assert!(
+        shown
+            .first()
+            .is_some_and(|asked| says(asked, "Halloween events today in Tokyo")),
+        "the prompt is kept: {shown:?}"
+    );
+}

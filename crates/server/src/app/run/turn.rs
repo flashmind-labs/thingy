@@ -13,7 +13,7 @@ use super::{
         memory_context,
     },
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS,
-    TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line, linked, prompt,
+    TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover,
     register_web_tools,
     steer::{self, Pass},
 };
@@ -842,6 +842,11 @@ impl App {
             // phone and out of the transcript; this is when that pass began.
             let mut quiet_since = None;
 
+            // A routine's turn joins its chat only once it ends.
+            let mut checkpoints = chat_context
+                .is_none()
+                .then(|| recover::Checkpoints::new(turn_started, model.to_string()));
+
             loop {
                 // Flashmind removes memory entries after each agent pass.
                 memory_context::restore(&mut conversation, &recalled, false);
@@ -857,6 +862,7 @@ impl App {
                         mem::take(&mut input),
                         live,
                         &shelf,
+                        turn_started,
                     );
                     tokio::pin!(stream);
 
@@ -897,6 +903,12 @@ impl App {
                                 thought.clear();
                                 after_tool = true;
                                 steered.extend(taken);
+                                continue;
+                            }
+                            Some(Pass::Checkpoint(snapshot)) => {
+                                if let Some(checkpoints) = &mut checkpoints {
+                                    checkpoints.save(user, run, snapshot).await;
+                                }
                                 continue;
                             }
                             Some(Pass::Compacting) => {

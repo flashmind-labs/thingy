@@ -116,12 +116,13 @@ async fn a_prompt_shows_while_its_run_goes_and_gives_way_to_the_turn() {
         let store = store.clone();
         let alice = alice.clone();
         async move {
-            let CreateRun::Created(run) =
-                store.create_run(&alice, chat, request, "hi").await.unwrap()
+            let CreateRun::Created(run) = store
+                .create_prompt_run(&alice, chat, request, "hi")
+                .await
+                .unwrap()
             else {
                 panic!("the run was not created");
             };
-            store.save_prompt(&alice, &run, "hi").await.unwrap();
             run
         }
     };
@@ -208,12 +209,13 @@ async fn a_first_run_that_saved_nothing_leaves_no_titled_chat_behind() {
         let store = store.clone();
         let alice = alice.clone();
         async move {
-            let CreateRun::Created(run) =
-                store.create_run(&alice, chat, request, "hi").await.unwrap()
+            let CreateRun::Created(run) = store
+                .create_prompt_run(&alice, chat, request, "hi")
+                .await
+                .unwrap()
             else {
                 panic!("the run was not created");
             };
-            store.save_prompt(&alice, &run, "hi").await.unwrap();
             // Named from its first message while the run went on.
             let session = SessionRef {
                 user: alice.as_ref().to_owned(),

@@ -294,16 +294,12 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
     let alice = UserKey::for_test("alice");
     let chat = test_chat("s1");
     let CreateRun::Created(run) = store
-        .create_run(&alice, chat, "req-1", "cat the\0file")
+        .create_prompt_run(&alice, chat, "req-1", "cat the\0file")
         .await
         .unwrap()
     else {
         panic!("the run was not created");
     };
-    store
-        .save_prompt(&alice, &run, "cat the\0file")
-        .await
-        .unwrap();
     let steps = [
         Step {
             sent_at: Utc::now(),

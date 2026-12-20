@@ -499,6 +499,7 @@ async fn passes(agent: &mut Agent, conversation: &mut Conversation) -> Vec<Strin
         input,
         &live,
         &shelf,
+        chrono::Utc::now(),
     );
     tokio::pin!(stream);
     let mut seen = Vec::new();
@@ -512,7 +513,7 @@ async fn passes(agent: &mut Agent, conversation: &mut Conversation) -> Vec<Strin
             Pass::Agent(AgentEvent::Compacted(_)) => "compacted".to_owned(),
             Pass::Agent(AgentEvent::Done(_)) => "done".to_owned(),
             Pass::Agent(AgentEvent::TextDelta(text)) => text,
-            Pass::Agent(_) | Pass::Steered(_) => continue,
+            Pass::Agent(_) | Pass::Steered(_) | Pass::Checkpoint(_) => continue,
         });
     }
 

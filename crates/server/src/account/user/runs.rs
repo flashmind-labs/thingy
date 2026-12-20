@@ -18,11 +18,29 @@ impl User {
             .await
     }
 
-    /// Shows the prompt of `run`, just started, on every device while it runs.
-    pub async fn save_prompt(&self, run: &Run, prompt: &str) -> Result<()> {
-        self.store.save_prompt(&self.key, run, prompt).await?;
-        self.changed(&run.session_id);
-        Ok(())
+    /// Starts a run for prompt `message` as `create_run` does, showing the
+    /// prompt on every device at once.
+    pub async fn create_prompt_run(
+        &self,
+        session: Uuid,
+        request: &str,
+        message: &str,
+    ) -> Result<CreateRun> {
+        let created = self
+            .store
+            .create_prompt_run(&self.key, session, request, message)
+            .await?;
+
+        if let CreateRun::Created(run) = &created {
+            self.changed(&run.session_id);
+        }
+
+        Ok(created)
+    }
+
+    /// Saves what running `run` has added to its chat so far.
+    pub(crate) async fn save_checkpoint(&self, run: &Run, checkpoint: &str) -> Result<()> {
+        self.store.save_checkpoint(&self.key, run, checkpoint).await
     }
 
     /// Marks `run`, cut off by a restart with its turn saved, to be picked up on the next start.

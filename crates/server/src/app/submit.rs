@@ -37,9 +37,13 @@ impl App {
             return Ok(CreateRun::Restarting);
         }
 
-        let result = user
-            .create_run(message.session_id, &message.request(), &message.message)
-            .await?;
+        let result = if message.is_prompt() {
+            user.create_prompt_run(message.session_id, &message.request(), &message.message)
+                .await?
+        } else {
+            user.create_run(message.session_id, &message.request(), &message.message)
+                .await?
+        };
         if let CreateRun::Created(run) = &result {
             let live = Arc::new(LiveRun::new(CancellationToken::new()));
             live.push(RunEvent::RunStarted {
@@ -88,13 +92,6 @@ impl App {
             }
 
             tokio::spawn(async move {
-                // Saved before the run can finish, which replaces it.
-                if message.is_prompt()
-                    && let Err(error) = user.save_prompt(&run, &message.message).await
-                {
-                    log::warn!("unable to save the prompt: {error:#}; run_id={}", run.id);
-                }
-
                 // Its model calls count for the chat too, for its usage.
                 let charge = match Uuid::parse_str(&run.session_id) {
                     Ok(chat) => Some(Charge::turn(chat, &run.id)),

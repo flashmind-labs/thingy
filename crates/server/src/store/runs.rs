@@ -14,7 +14,8 @@ use super::{
 use crate::{account::user::UserKey, protocol::Run};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use flashmind::core::Conversation;
+use flashmind::core::{Conversation, ConversationEntry};
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
@@ -70,6 +71,30 @@ pub enum RunStatus {
     Failed,
     /// Ended on a tool call that waits for the user's OK.
     Waiting,
+}
+
+/// What a running turn has added to its chat so far, saved at each step.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunCheckpoint {
+    /// When the turn began: its steps are the entries from then on.
+    pub started: DateTime<Utc>,
+    /// The model the turn runs on.
+    pub model: String,
+    /// The turn compacted the chat, so `entries` are the whole context
+    /// rather than what the turn added to it.
+    pub whole: bool,
+    pub entries: Vec<ConversationEntry>,
+}
+
+/// A run the last server left running: it died before saving the turn.
+#[derive(Debug, Clone)]
+pub struct Stranded {
+    pub run: Run,
+    pub user: String,
+    /// The prompt as shown in the chat, and when it was sent.
+    pub prompt: Option<(String, DateTime<Utc>)>,
+    /// The turn's last checkpoint, if it reached one.
+    pub checkpoint: Option<RunCheckpoint>,
 }
 
 /// A run a server restart cut off, to be picked up again.
@@ -155,40 +180,47 @@ impl Store {
         Ok(taken.into_iter().map(|(_, cut)| cut).collect())
     }
 
-    /// Saves the prompt of just-started `run` so every device shows it until the turn replaces it.
-    pub(crate) async fn save_prompt(&self, user: &UserKey, run: &Run, prompt: &str) -> Result<()> {
-        let chat = Uuid::parse_str(&run.session_id)?;
-        let mut tx = self.pool.begin().await?;
-        let id: i64 = sqlx::query_scalar(
-            "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
-             INSERT INTO messages (id, chat_id, role, turn_id, author_id, content, sent_at)
-             SELECT id, $1, 'user', id, $2, $3, now() FROM next RETURNING id",
+    /// The runs the last server left running, oldest first.
+    pub(crate) async fn stranded(&self) -> Result<Vec<Stranded>> {
+        let rows = sqlx::query(
+            "SELECT r.id, r.chat_id, r.status, r.user_id, r.checkpoint, m.content, m.sent_at
+             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
+             WHERE r.status = 'running' ORDER BY r.seq",
         )
-        .bind(chat)
-        .bind(user.as_ref())
-        .bind(pg_text(prompt))
-        .fetch_one(&mut *tx)
+        .fetch_all(&self.pool)
         .await?;
-        let running = sqlx::query(
-            "UPDATE runs SET prompt_id = $1 WHERE id = $2 AND user_id = $3 AND status = 'running'",
+        rows.iter()
+            .map(|row| {
+                let checkpoint: Option<String> = row.try_get(4)?;
+                let content: Option<String> = row.try_get(5)?;
+                let sent_at: Option<DateTime<Utc>> = row.try_get(6)?;
+                Ok(Stranded {
+                    run: run(row)?,
+                    user: row.try_get(3)?,
+                    prompt: content.zip(sent_at),
+                    checkpoint: checkpoint
+                        .map(|raw| serde_json::from_str(&raw))
+                        .transpose()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Saves what running `run` has added to its chat so far, over the last checkpoint.
+    pub(crate) async fn save_checkpoint(
+        &self,
+        user: &UserKey,
+        run: &Run,
+        checkpoint: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE runs SET checkpoint = $1 WHERE id = $2 AND user_id = $3 AND status = 'running'",
         )
-        .bind(id)
+        .bind(pg_text(checkpoint))
         .bind(&run.id)
         .bind(user.as_ref())
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        // Finished already: its turn is saved, or nothing is.
-        if running == 0 {
-            tx.rollback().await?;
-            return Ok(());
-        }
-
-        touch(&mut tx, chat).await?;
-        let bumped =
-            log_messages(&mut tx, chat, &[id], UpdateOp::Message, Readers::Members).await?;
-        tx.commit().await?;
-        self.announce(&bumped);
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -224,6 +256,29 @@ impl Store {
         chat: Uuid,
         request: &str,
         message: &str,
+    ) -> Result<CreateRun> {
+        self.start_run(user, chat, request, message, false).await
+    }
+
+    /// Starts a run for prompt `message` as `create_run` does, and shows the
+    /// prompt in the chat in the same transaction, before any model call.
+    pub(crate) async fn create_prompt_run(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+    ) -> Result<CreateRun> {
+        self.start_run(user, chat, request, message, true).await
+    }
+
+    async fn start_run(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+        shown: bool,
     ) -> Result<CreateRun> {
         let user = user.as_ref();
 
@@ -283,11 +338,15 @@ impl Store {
         .rows_affected();
         // A new session shows up in the user's list right away, titled by
         // this first message.
-        let bumped = if inserted == 1 && session == SessionChat::New {
+        let mut bumped = if inserted == 1 && session == SessionChat::New {
             log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
         } else {
             Vec::new()
         };
+        // Every device shows the prompt until the turn replaces it.
+        if inserted == 1 && shown {
+            bumped.extend(show_prompt(&mut tx, user, &run, message).await?);
+        }
         // A reply in an alert makes it a normal chat.
         if inserted == 1 && session == SessionChat::Owned {
             clear_alert(&mut tx, chat).await?;
@@ -433,7 +492,7 @@ impl Store {
             });
         }
 
-        sqlx::query("UPDATE runs SET status=$1 WHERE id=$2 AND user_id=$3")
+        sqlx::query("UPDATE runs SET status=$1, checkpoint=NULL WHERE id=$2 AND user_id=$3")
             .bind(status.as_ref())
             .bind(&run.id)
             .bind(user.as_ref())
@@ -461,6 +520,33 @@ impl Store {
 
         Ok(saved)
     }
+}
+
+/// Adds prompt `message` of just-created `run` to its chat and logs it.
+async fn show_prompt(
+    tx: &mut PgConnection,
+    user: &str,
+    run: &Run,
+    message: &str,
+) -> Result<Vec<Bumped>> {
+    let chat = Uuid::parse_str(&run.session_id)?;
+    let id: i64 = sqlx::query_scalar(
+        "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
+         INSERT INTO messages (id, chat_id, role, turn_id, author_id, content, sent_at)
+         SELECT id, $1, 'user', id, $2, $3, now() FROM next RETURNING id",
+    )
+    .bind(chat)
+    .bind(user)
+    .bind(pg_text(message))
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE runs SET prompt_id = $1 WHERE id = $2")
+        .bind(id)
+        .bind(&run.id)
+        .execute(&mut *tx)
+        .await?;
+    touch(tx, chat).await?;
+    log_messages(tx, chat, &[id], UpdateOp::Message, Readers::Members).await
 }
 
 /// Deletes the prompt message `prompt` of `chat` and logs it gone.
