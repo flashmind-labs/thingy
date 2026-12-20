@@ -38,6 +38,11 @@ fn id(entry: &ConversationEntry) -> Option<&str> {
     }
 }
 
+/// Whether `entry` is a recalled memory, saved or active.
+pub(crate) fn is_memory(entry: &ConversationEntry) -> bool {
+    id(entry).is_some()
+}
+
 fn tagged(entry: &ConversationEntry, expected: &str) -> bool {
     matches!(&entry.kind, EntryKind::Developer { tag: Some(tag), .. } if tag == expected)
 }

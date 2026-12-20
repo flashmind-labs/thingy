@@ -14,10 +14,10 @@ use crate::{
     agent::{compaction, gates},
     app::{Draws, Message, admin::EvalModels},
     apps::{
-        bound, kept, markdown,
+        bound, markdown,
         permissions::{self, Approved, Rules, ServerHints, ToolSlug},
     },
-    protocol::{DeviceKind, Run},
+    protocol::{AppIntegration, DeviceKind, Run},
     tools::{self, ask_user::AskUserTool, mcp_servers},
 };
 use anyhow::{Context, Result, bail};
@@ -33,13 +33,13 @@ use futures::{StreamExt, future::join_all};
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt::Write as _,
     mem,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
 
 /// What the desktop app draws under a reply; the eval runs as a desktop turn.
@@ -50,6 +50,9 @@ const DRAWS: Draws = Draws {
     secrets: false,
     choices: true,
 };
+
+/// How long past [`MAX_RUN`] a run may take to wrap up before it is dropped.
+const BACKSTOP: Duration = Duration::from_secs(60);
 
 /// The longest a call's arguments run in the report's list of calls.
 const SHORT_ARGS: usize = 160;
@@ -118,11 +121,14 @@ pub(crate) struct Totals {
     pub(crate) cost: Option<Decimal>,
 }
 
+/// The calls [`Dry`] refused, by call id, with the arguments they had.
+pub(crate) type Refused = HashMap<String, Value>;
+
 /// Lets a tool's call run only when it reads; one that acts is answered as denied and kept.
 pub(crate) struct Dry {
     tool: Arc<dyn Tool>,
     judge: Arc<Judge>,
-    blocked: Arc<Mutex<HashSet<String>>>,
+    blocked: Arc<Mutex<Refused>>,
 }
 
 /// Says whether a call acts, from what the permissions code knows of app tools and what
@@ -189,7 +195,7 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
 pub(crate) fn dry_run(
     registry: &mut ToolRegistry,
     judge: Arc<Judge>,
-    blocked: Arc<Mutex<HashSet<String>>>,
+    blocked: Arc<Mutex<Refused>>,
 ) {
     let all: Vec<Arc<dyn Tool>> = registry
         .list()
@@ -222,7 +228,7 @@ impl Tool for Dry {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         if self.judge.acts(self.tool.name(), &ctx.args) {
-            crate::lock(&self.blocked).insert(ctx.tool_call_id.to_owned());
+            crate::lock(&self.blocked).insert(ctx.tool_call_id.to_owned(), ctx.args.clone());
             return Ok(ToolResult::success(ctx.tool_call_id, permissions::DENIED));
         }
 
@@ -256,6 +262,8 @@ impl Tool for Dry {
 
 /// The user's app tools and rules, loaded once for every model.
 struct Apps {
+    /// The apps the turn context names.
+    connected: Vec<AppIntegration>,
     tools: Vec<Arc<dyn Tool>>,
     rules: Rules,
     judge: Arc<Judge>,
@@ -281,7 +289,8 @@ impl App {
         let mut conversation = self.eval_history(&user, chat, &history).await?;
         drop_follow_ups(&mut conversation);
 
-        let (composio, mcp) = tokio::join!(user.app_tools(), user.mcp_tools());
+        let (composio, mcp, connected) =
+            tokio::join!(user.app_tools(), user.mcp_tools(), user.apps());
         let mut rules = user.app_rules().await.unwrap_or_default();
 
         if let Ok(allows) = user.chat_allows(chat).await {
@@ -289,6 +298,7 @@ impl App {
         }
 
         let apps = Apps {
+            connected: connected.unwrap_or_default(),
             tools: composio.tools.into_iter().chain(mcp.tools).collect(),
             rules,
             judge: Arc::new(Judge {
@@ -300,7 +310,8 @@ impl App {
         let runs = join_all(models.iter().map(|model| {
             let run = self.eval_one(&user, chat, &conversation, &apps, model, request);
             async move {
-                match timeout(MAX_RUN, run).await {
+                // A backstop: a run's own deadline keeps what it did by then.
+                match timeout(MAX_RUN + BACKSTOP, run).await {
                     Ok(run) => run,
                     Err(_) => ModelRun {
                         model: model.to_string(),
@@ -381,7 +392,7 @@ impl App {
         request: &EvalModels,
         out: &mut ModelRun,
     ) -> Result<()> {
-        let blocked = Arc::new(Mutex::new(HashSet::new()));
+        let blocked = Arc::new(Mutex::new(Refused::new()));
         let registry = self.eval_tools(user, chat, apps, blocked.clone()).await;
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
@@ -396,7 +407,7 @@ impl App {
 
         let message = eval_message(chat, &request.prompt);
         let context = self
-            .build_context(user, &conversation, &message, &[], false)
+            .build_context(user, &conversation, &message, &apps.connected, false)
             .await;
         let mut recalled = saved_memories(user, &mut conversation).await;
         recall_for(user, &conversation, &request.prompt, chat, &mut recalled).await;
@@ -429,6 +440,7 @@ impl App {
             context,
             parts: None,
         };
+        let deadline = tokio::time::Instant::now() + MAX_RUN;
         let mut checks_left = 1;
         let mut continues = 0;
         let mut checked_to = 0;
@@ -445,7 +457,7 @@ impl App {
                     None,
                 );
                 tokio::pin!(stream);
-                follow(stream, &cancel, request.max_calls, &blocked, out).await
+                follow(stream, &cancel, deadline, request.max_calls, &blocked, out).await
             };
 
             if ended != End::Replied {
@@ -502,7 +514,7 @@ impl App {
         user: &Arc<User>,
         chat: Uuid,
         apps: &Apps,
-        blocked: Arc<Mutex<HashSet<String>>>,
+        blocked: Arc<Mutex<Refused>>,
     ) -> ToolRegistry {
         let run = Run {
             id: format!("eval-{}", Uuid::new_v4()),
@@ -580,11 +592,8 @@ impl App {
             None,
         )));
 
-        let chat_files = kept::ChatFiles {
-            user: user.clone(),
-            chat,
-        };
-        let app_tools = bound::wrap(kept::wrap(markdown::wrap(apps.tools.clone()), &chat_files));
+        // A turn keeps files from app results in the chat; the eval saves nothing.
+        let app_tools = bound::wrap(markdown::wrap(apps.tools.clone()));
 
         if registry.contains("cron_create") {
             registry.register(Arc::new(crate::apps::grants::RequestGrantTool {
@@ -609,12 +618,14 @@ impl App {
     }
 }
 
-/// Follows one agent pass into `out`, stopping it after `max_calls` tool calls in all.
+/// Follows one agent pass into `out`, stopping it after `max_calls` tool calls in all,
+/// at `deadline`, or when nothing comes for an idle limit.
 async fn follow(
     mut stream: impl futures::Stream<Item = AgentEvent> + Unpin,
     cancel: &CancellationToken,
+    deadline: tokio::time::Instant,
     max_calls: usize,
-    blocked: &Mutex<HashSet<String>>,
+    blocked: &Mutex<Refused>,
     out: &mut ModelRun,
 ) -> End {
     let mut tools_running = 0usize;
@@ -626,7 +637,8 @@ async fn follow(
         } else {
             IDLE_TIMEOUT
         };
-        let event = match timeout(idle, stream.next()).await {
+        let until = deadline.min(tokio::time::Instant::now() + idle);
+        let event = match timeout_at(until, stream.next()).await {
             Ok(Some(event)) => event,
             Ok(None) => return End::Failed("the run stopped without a reply".to_owned()),
             Err(_) => {
@@ -665,13 +677,16 @@ async fn follow(
             }
             AgentEvent::ToolResult { id, success, .. } => {
                 tools_running = tools_running.saturating_sub(1);
-                let was_blocked = crate::lock(blocked).contains(&id);
+                let refused = crate::lock(blocked).get(&id).cloned();
 
                 if let Some(call) = out.calls.iter_mut().rev().find(|call| call.id == id) {
-                    call.outcome = match was_blocked {
-                        true => Outcome::Blocked,
-                        false => Outcome::Ran { success },
-                    };
+                    match refused {
+                        Some(args) => {
+                            call.outcome = Outcome::Blocked;
+                            call.args = args;
+                        }
+                        None => call.outcome = Outcome::Ran { success },
+                    }
                 }
             }
             AgentEvent::Usage(usage) => {
@@ -707,7 +722,7 @@ async fn follow(
 }
 
 /// Cuts `conversation` before its first user message holding `text`, with the turn
-/// context saved just before it.
+/// context and memories saved just before it.
 pub(crate) fn cut_before(conversation: &mut Conversation, text: &str) -> Result<()> {
     let entries = conversation.entries();
     let Some(at) = entries
@@ -716,10 +731,11 @@ pub(crate) fn cut_before(conversation: &mut Conversation, text: &str) -> Result<
     else {
         bail!("no user message in the chat's history holds that text");
     };
-    let at = match at.checked_sub(1).map(|before| &entries[before]) {
-        Some(before) if before.is_system_message() => at - 1,
-        _ => at,
-    };
+    // The turn's context and the memories recalled for it sit just before it.
+    let at = entries[..at]
+        .iter()
+        .rposition(|entry| !(entry.is_system_message() || memory_context::is_memory(entry)))
+        .map_or(0, |before| before + 1);
     conversation.truncate(at);
     Ok(())
 }

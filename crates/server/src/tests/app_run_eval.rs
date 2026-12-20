@@ -30,7 +30,7 @@ impl Tool for Fake {
 
 struct Dried {
     registry: ToolRegistry,
-    blocked: Arc<Mutex<HashSet<String>>>,
+    blocked: Arc<Mutex<Refused>>,
     ran: Vec<(&'static str, Arc<AtomicUsize>)>,
 }
 
@@ -47,7 +47,7 @@ fn dried(names: &[&'static str]) -> Dried {
         ran.push((*name, count));
     }
 
-    let blocked = Arc::new(Mutex::new(HashSet::new()));
+    let blocked = Arc::new(Mutex::new(Refused::new()));
     dry_run(&mut registry, Arc::new(Judge::default()), blocked.clone());
     Dried {
         registry,
@@ -72,7 +72,7 @@ impl Dried {
     }
 
     fn blocked(&self, id: &str) -> bool {
-        crate::lock(&self.blocked).contains(id)
+        crate::lock(&self.blocked).contains_key(id)
     }
 }
 
@@ -99,6 +99,10 @@ async fn an_acting_call_is_refused_and_kept_while_a_read_runs() {
     assert!(sent.starts_with("Not done: the user denied it."));
     assert_eq!(tools.runs("GMAIL_SEND_EMAIL"), 0);
     assert!(tools.blocked("send"));
+    assert_eq!(
+        crate::lock(&tools.blocked).get("send"),
+        Some(&json!({"recipient_email": "someone@example.com", "body": "hello"}))
+    );
     assert_eq!(read, "done");
     assert_eq!(tools.runs("GMAIL_FETCH_EMAILS"), 1);
     assert!(!tools.blocked("fetch"));
@@ -138,6 +142,13 @@ fn history_is_cut_before_the_message_and_its_context() {
     conversation.add(ConversationEntry::user("first question"));
     conversation.add(ConversationEntry::assistant("first answer"));
     conversation.add(ConversationEntry::system_message("turn context"));
+    let mut memory = ConversationEntry::system_message("a recalled memory");
+    memory.kind = flashmind::core::EntryKind::Developer {
+        content: "a recalled memory".to_owned(),
+        tag: Some("beep_recalled_memory".to_owned()),
+        metadata: Some(json!({"id": "m1"})),
+    };
+    conversation.add(memory);
     conversation.add(ConversationEntry::user("second question, tweaked"));
     conversation.add(ConversationEntry::assistant("second answer"));
 
