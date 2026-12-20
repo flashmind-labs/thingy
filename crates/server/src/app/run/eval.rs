@@ -752,10 +752,10 @@ impl App {
     }
 }
 
-/// When a run stops: at `deadline`, or after `max_calls` tool calls in all.
+/// When a run stops: at `deadline`, or after `max_calls` tool calls in all when set.
 struct Limits {
     deadline: tokio::time::Instant,
-    max_calls: usize,
+    max_calls: Option<usize>,
 }
 
 /// Follows one agent pass into `out` and `events`, stopping it at its `limits` or when
@@ -832,7 +832,7 @@ async fn follow(
                     outcome: Outcome::Open,
                 });
 
-                if out.calls.len() > max_calls {
+                if max_calls.is_some_and(|max| out.calls.len() > max) {
                     cancel.cancel();
                     return End::StepLimit;
                 }
@@ -1009,11 +1009,20 @@ pub(crate) fn report(request: &EvalModels, history: &History, runs: &[ModelRun])
     let _ = writeln!(out, "# Model eval\n");
     let _ = writeln!(out, "- Prompt: {}", request.prompt);
     let _ = writeln!(out, "- Chat: {}, from {start}", request.chat);
-    let _ = writeln!(
-        out,
-        "- At most {} tool calls per run. Calls that act were not done.\n",
-        request.max_calls
-    );
+    match request.max_calls {
+        Some(max) => {
+            let _ = writeln!(
+                out,
+                "- At most {max} tool calls per run. Calls that act were not done.\n"
+            );
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "- No limit on tool calls. Calls that act were not done.\n"
+            );
+        }
+    }
     let _ = writeln!(
         out,
         "| Model | End | Calls | Not done | Tokens in / out | Cost | Time |"

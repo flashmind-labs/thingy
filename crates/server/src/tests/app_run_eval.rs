@@ -173,7 +173,7 @@ fn the_report_shows_what_would_have_been_sent() {
         models: vec!["openrouter:vendor/model".to_owned()],
         fresh: true,
         before_message: None,
-        max_calls: 25,
+        max_calls: Some(25),
         sequential: false,
     };
     let run = ModelRun {

@@ -115,8 +115,9 @@ pub struct EvalModels {
     /// Start from the history before the first user message holding this text.
     #[serde(default)]
     pub before_message: Option<String>,
-    /// Most tool calls in one model's run.
-    pub max_calls: usize,
+    /// Most tool calls in one model's run; `None` for no limit.
+    #[serde(default)]
+    pub max_calls: Option<usize>,
     /// Run one model at a time instead of all at once.
     #[serde(default)]
     pub sequential: bool,

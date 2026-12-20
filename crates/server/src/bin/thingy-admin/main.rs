@@ -44,9 +44,9 @@ struct EvalArgs {
     /// Start from the history before the first user message holding this text.
     #[arg(long)]
     before_message: Option<String>,
-    /// Most tool calls in one model's run.
-    #[arg(long, default_value_t = 25)]
-    max_calls: usize,
+    /// Most tool calls in one model's run; no limit when left out.
+    #[arg(long)]
+    max_calls: Option<usize>,
     /// Run one model at a time instead of all at once.
     #[arg(long)]
     sequential: bool,
