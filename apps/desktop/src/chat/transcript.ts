@@ -46,7 +46,7 @@ export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "tool
 export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; rows: WorkRow[] } | { kind: "text"; key: string; html: string; face: boolean };
 /// What the turn did, in order, with its toggles. `key` names the turn; the
 /// heading heads the first box and the live line ends the last.
-export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
+export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; running: boolean; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
 export type Source = WebSource & { site: string };
 export interface ReplyActions { copy: boolean; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; once: boolean; answer: (decision: Decision) => void }
@@ -78,6 +78,9 @@ export interface TurnView {
   system: string | null;
   /// The prompt, as HTML.
   prompt: string | null;
+  /// Whether the user sent the prompt just now, so its bubble pops up once.
+  /// A turn read back from history is never fresh.
+  fresh: boolean;
   /// Whether the user sent the prompt into the reply before it, while it ran.
   steered: boolean;
   pictures: readonly PicRef[] | null;
@@ -153,7 +156,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, at: null, system: null, prompt: null, steered: false, pictures: null, files: null, work: null,
+    turn, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

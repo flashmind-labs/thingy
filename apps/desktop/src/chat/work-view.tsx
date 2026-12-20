@@ -26,7 +26,7 @@ import { send } from "./runs.ts";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { placeTurnElement, type ApprovalView, type ChoiceView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -42,7 +42,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
   const { turn } = view;
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem">{view.system}</div>}
-    {view.prompt !== null && <Prompt html={view.prompt} />}
+    {view.prompt !== null && <Prompt html={view.prompt} fresh={view.fresh} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
@@ -86,20 +86,26 @@ function selecting(node: HTMLElement | null) {
   return !!node && !!selection && !selection.isCollapsed && selection.containsNode(node, true);
 }
 
-function Prompt({ html }: { html: string }) {
+/// What the user said. A prompt sent just now pops up out of the composer
+/// once; the class goes when that ends, so the bubble does not pop again
+/// when its chat is shown again.
+function Prompt({ html, fresh, onShown }: { html: string; fresh: boolean; onShown(): void }) {
   const box = useRef<HTMLDivElement>(null), shown = useHeld(html, box);
-  return <div className="dcoderen user md" ref={box}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} /></div>;
+  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} /></div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
 /// between its texts, each under the line that folds it. The heading heads
 /// the first box, the live line ends the last, or follows the text written
-/// last when something holds the turn up after it.
+/// last when something holds the turn up after it. While the turn writes
+/// its last text, a caret breathes at that text's end.
 function WorkFlow({ value }: { value: WorkView }) {
-  const trailing = value.live !== null && value.blocks.at(-1)?.kind === "text";
+  const endsInText = value.blocks.at(-1)?.kind === "text";
+  const trailing = value.live !== null && endsInText;
+  const writing = value.running && value.live === null && endsInText;
   const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
   return <>{value.blocks.map((block, index) => block.kind === "text"
-    ? <Reply key={block.key} html={block.html} face={block.face} />
+    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} />
     : <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />)}
     {trailing && <WorkBox key="live" box="live" work={value} rows={NO_ROWS} heading={null} fold={null} live={value.live} />}</>;
 }
@@ -110,7 +116,7 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// in it. Thingy's face sits beside the turn's first text. The text sits
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
 /// through one, so a triple click ran on into the next blocks.
-const Reply = memo(function Reply({ html, face }: { html: string; face: boolean }) {
+const Reply = memo(function Reply({ html, face, writing }: { html: string; face: boolean; writing: boolean }) {
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -121,7 +127,7 @@ const Reply = memo(function Reply({ html, face }: { html: string; face: boolean 
     return () => { if (element) dropOpenUi(element); };
   }, []);
 
-  return <div className="dcoderen agent md">{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
+  return <div className={`dcoderen agent md${writing ? " writing" : ""}`}>{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
 });
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
