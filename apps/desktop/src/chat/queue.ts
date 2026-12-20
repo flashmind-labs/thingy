@@ -1,8 +1,10 @@
 // Prompts typed while the open chat's reply runs: each goes into the reply at
-// once, which reads it after the tool calls running now. One typed while an
-// approval waits, or before the run says its id, waits in the queue and goes
-// into the run as soon as it starts; one the server does not take waits for
-// the next run, and the queue goes out as one message once the reply ends.
+// once, which reads it after the tool calls running now. One typed before the
+// run says its id waits in the queue and goes into the run as soon as it
+// starts; one the server does not take waits for the next run, and the queue
+// goes out as one message once the reply ends. A prompt typed while an
+// approval card waits is not queued: it denies the card and goes out. One
+// queued before the card showed waits for its answer.
 import { chatAsk } from "./chat-shell.tsx";
 import { here, live, queued, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";

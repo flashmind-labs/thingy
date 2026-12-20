@@ -6,7 +6,6 @@ use crate::{
     agent::live::Subscription,
     api::router::{Cx, Sink},
     app::{Answer, Draws, Message},
-    apps::permissions,
     protocol::*,
     store::CreateRun,
 };
@@ -224,7 +223,9 @@ pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) ->
         return Ok(Steered::Taken {});
     }
 
-    Ok(live.steer(message).await.unwrap_or(Steered::Ended {}))
+    // A message sent while an agent's card waits denies it and goes into the turn.
+    let taken = cx.app.steer_denying(cx.user.id(), &run_id, &live, message);
+    Ok(taken.await.unwrap_or(Steered::Ended {}))
 }
 
 /// Takes back a message sent into a running run before the run takes it.
@@ -429,20 +430,17 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         spoken: false,
         screen: None,
     };
-    let conversation = cx.user.context(session_id).await?;
-    let open = conversation.map(|context| permissions::open_calls(&context.conversation));
-    let waiting = open
-        .and_then(|open| open.into_iter().next())
-        .is_some_and(|call| call.id == query_id);
-    let created = if waiting {
-        cx.app.submit(&cx.user, message).await?
-    } else {
-        cx.user
-            .existing_run(session_id, &message.request(), &message.message)
+    let request = message.request();
+    let text = message.message.clone();
+    let created = match cx.app.submit_answer(&cx.user, message, &query_id).await? {
+        Some(created) => created,
+        None => cx
+            .user
+            .existing_run(session_id, &request, &text)
             .await?
             .ok_or_else(|| ApiError::Conflict {
                 message: "nothing is waiting for this answer".into(),
-            })?
+            })?,
     };
 
     match created {

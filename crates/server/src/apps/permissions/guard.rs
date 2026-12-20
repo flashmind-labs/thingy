@@ -41,15 +41,24 @@ pub(super) struct Shared {
 /// agent a turn spawned: its calls are not in the chat, so they cannot stop the turn to ask.
 #[async_trait]
 pub(crate) trait Asker: Send + Sync {
-    /// Whether the user allowed `call_id`, a call of `tool` that `approval` shows; `false`
-    /// when they denied it or `cancel` fired first.
+    /// How the user answered `call_id`, a call of `tool` that `approval` shows; `Denied`
+    /// when `cancel` fired first.
     async fn ask(
         &self,
         call_id: &str,
         tool: &str,
         approval: Approval,
         cancel: &CancellationToken,
-    ) -> bool;
+    ) -> Asked;
+}
+
+/// How the user answered a call an [`Asker`] asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Allowed,
+    Denied,
+    /// They sent a new message instead, which denies it.
+    Skipped,
 }
 
 /// The app of `tool` and whether it acts; Composio tags only add asking, unless `over_hints`.
@@ -252,8 +261,8 @@ pub(crate) const DENIED: &str =
     "Not done: the user denied it. Say so briefly and do not try again unless they ask.";
 
 /// The result recorded for a call left unanswered when the user wrote again.
-pub(crate) const SKIPPED: &str = "Not done: the user sent a new message instead of answering. \
-     Do not retry unless they ask.";
+pub(crate) const SKIPPED: &str = "Not done: the user did not allow this and sent a new message \
+     instead. Do not retry unless they ask.";
 
 /// The result for a call left unanswered when a routine's turn took its card away.
 pub(crate) const SUPERSEDED: &str = "Not done: a routine ran in this chat before the user \
@@ -515,13 +524,14 @@ impl Tool for Guarded {
                 if let Some(asker) = &self.shared.asker {
                     let cancel = ctx.cancel_token().clone();
                     let call = ctx.tool_call_id;
-                    let allowed = asker.ask(call, self.slug.as_ref(), approval, &cancel).await;
+                    let output = match asker.ask(call, self.slug.as_ref(), approval, &cancel).await
+                    {
+                        Asked::Allowed => return self.tool.execute(ctx).await,
+                        Asked::Denied => DENIED,
+                        Asked::Skipped => SKIPPED,
+                    };
 
-                    if allowed {
-                        return self.tool.execute(ctx).await;
-                    }
-
-                    return Ok(ToolResult::success(call, DENIED));
+                    return Ok(ToolResult::success(call, output));
                 }
 
                 Ok(ToolResult::interrupt(

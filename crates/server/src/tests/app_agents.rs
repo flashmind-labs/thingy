@@ -411,3 +411,113 @@ async fn an_agents_acting_call_asks_the_user_in_the_turn() {
     assert_eq!(result.output(), format!("result: {}", permissions::DENIED));
     assert_eq!(setup.sent.load(Ordering::SeqCst), 1);
 }
+
+/// The query id of the card agent `agent` shows, once it shows.
+async fn card_of(live: &LiveRun, agent: &str) -> String {
+    timeout(WAIT, async {
+        loop {
+            if let Some(card) = cards(live)
+                .into_iter()
+                .find(|card| agent_of_step(card) == Some(agent))
+            {
+                return card;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the agent's call asks")
+}
+
+#[tokio::test]
+async fn a_message_sent_while_agents_ask_denies_every_card_and_goes_into_the_turn() {
+    let setup = setup(1).await;
+    setup.live.open_steering();
+    let user = setup.turn.user.id().to_owned();
+    let cancel = CancellationToken::new();
+    let first = spawn("a1", "send");
+    let second = spawn("a2", "send");
+    let running = futures::future::join(
+        setup.registry.execute(&first, None, &cancel),
+        setup.registry.execute(&second, None, &cancel),
+    );
+    tokio::pin!(running);
+
+    // One card shows at a time; the other agent waits behind it.
+    let shown = tokio::select! {
+        shown = card(&setup.live) => shown,
+        _ = &mut running => panic!("the agents ended without asking"),
+    };
+    let mut taken = setup
+        .app
+        .steer_denying(&user, "run-1", &setup.live, "never mind".to_owned());
+    let (one, two) = timeout(WAIT, running)
+        .await
+        .expect("both calls end without an answer on a card");
+
+    let skipped = format!("result: {}", permissions::SKIPPED);
+    assert_eq!(one.output(), skipped);
+    assert_eq!(two.output(), skipped);
+    assert_eq!(setup.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        cards(&setup.live),
+        std::slice::from_ref(&shown),
+        "no second card showed"
+    );
+    // A card answered too late finds nothing waiting.
+    assert!(
+        setup
+            .app
+            .answer_agent_call(&user, &shown, ApprovalDecision::Allow {}, false)
+            .is_none()
+    );
+    // The message waits for the turn's next step.
+    assert!(futures::poll!(&mut taken).is_pending());
+    let steers = setup.live.take_steers();
+    assert_eq!(steers.len(), 1);
+    assert_eq!(steers[0].message, "never mind");
+}
+
+#[tokio::test]
+async fn an_answer_and_a_message_at_once_settle_an_agents_call_once() {
+    let setup = setup(1).await;
+    setup.live.open_steering();
+    let user = setup.turn.user.id().to_owned();
+    let cancel = CancellationToken::new();
+    let call = spawn("a1", "send");
+    let running = setup.registry.execute(&call, None, &cancel);
+    tokio::pin!(running);
+
+    let query = tokio::select! {
+        query = card_of(&setup.live, "a1") => query,
+        _ = &mut running => panic!("the agent ended without asking"),
+    };
+    let start = Arc::new(std::sync::Barrier::new(2));
+    let (app, live) = (setup.app.clone(), setup.live.clone());
+    let allowing = {
+        let (app, user, start) = (app.clone(), user.clone(), start.clone());
+        std::thread::spawn(move || {
+            start.wait();
+            app.answer_agent_call(&user, &query, ApprovalDecision::Allow {}, false)
+                .is_some()
+        })
+    };
+    let steering = {
+        let user = user.clone();
+        std::thread::spawn(move || {
+            start.wait();
+            drop(app.steer_denying(&user, "run-1", &live, "never mind".to_owned()));
+        })
+    };
+    let allowed = allowing.join().expect("the answer goes");
+    steering.join().expect("the message goes");
+    let result = timeout(WAIT, running).await.expect("the call ends");
+
+    if allowed {
+        assert_eq!(result.output(), "result: sent");
+        assert_eq!(setup.sent.load(Ordering::SeqCst), 1);
+    } else {
+        assert_eq!(result.output(), format!("result: {}", permissions::SKIPPED));
+        assert_eq!(setup.sent.load(Ordering::SeqCst), 0);
+    }
+}

@@ -7,6 +7,7 @@ use crate::{
     agent::live::LiveRun,
     agent::metering::{Charge, charged_to},
     agent::titles,
+    apps::permissions,
     protocol::{DeviceKind, Run, RunEvent},
     store::{CreateRun, RunStatus, SessionRef},
 };
@@ -25,6 +26,30 @@ impl App {
         // Serialize registration with cancellation so a newly created run can always be stopped.
         let runs = self.runs.lock().await;
         self.submit_locked(runs, user, message).await
+    }
+
+    /// Resumes chat `message.session_id` with `message`, the answer to its card `query_id`,
+    /// while that card's call still waits; `None` when it does not. The check holds the runs
+    /// lock, so a message sent at the same time either answers the call first, and this finds
+    /// it closed, or meets the run this starts and is refused as busy.
+    pub async fn submit_answer(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        message: Message,
+        query_id: &str,
+    ) -> Result<Option<CreateRun>> {
+        let runs = self.runs.lock().await;
+        let context = user.context(message.session_id).await?;
+        let waiting = context
+            .map(|context| permissions::open_calls(&context.conversation))
+            .and_then(|open| open.into_iter().next())
+            .is_some_and(|call| call.id == query_id);
+
+        if !waiting {
+            return Ok(None);
+        }
+
+        self.submit_locked(runs, user, message).await.map(Some)
     }
 
     pub(super) async fn submit_locked(

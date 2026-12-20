@@ -8,6 +8,7 @@ import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
 import type { EmailRef } from "./reader-state.ts";
+import { DENIED_BY_MESSAGE } from "./queue-state.ts";
 
 /// One line of an approval card. `item` is which of the action's items it
 /// describes, from 1, or `null` for the card as a whole; `email` the email
@@ -72,6 +73,18 @@ export function settle(id: string | null, e: LiveEntry, pending: PendingApproval
   e.run = { id: null, turn };
   if (id === S.session) refreshHints();
   return turn;
+}
+
+/// Takes chat `id`'s waiting card away as denied by the prompt the user sent
+/// instead. No answer goes out: the server denies the card's calls, and any
+/// other card waiting with them, as it takes the prompt.
+export function deniedByMessage(id: string | null) {
+  const e = live.get(id), pending = e?.approval;
+  if (!e || !pending) return;
+  e.approval = null;
+  answeredTurns.mark(pending.queryId, id);
+  approvalNotice(pending.turn, DENIED_BY_MESSAGE);
+  if (id === S.session) refreshHints();
 }
 
 /// Whether `queryId` is a call of an agent a running turn spawned: its answer

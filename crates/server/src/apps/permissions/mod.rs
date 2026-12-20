@@ -9,7 +9,7 @@ pub(crate) mod safety;
 pub(crate) use actions::{actions_since, describe_action, went_through};
 use effects::{FolderNames, group_effect, mail_effect, unsaid};
 pub(crate) use guard::{
-    ApprovalPayload, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,
+    ApprovalPayload, Asked, Asker, DENIED, SKIPPED, SUPERSEDED, allow_always_in, allow_in_chat,
     app_call_acts, approval_group, close_open_calls, describe_parked, guard, guard_asking,
     open_calls, read_tool_app, read_tools_only, waiting_approval,
 };

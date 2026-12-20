@@ -17,10 +17,10 @@ use crate::{
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
     apps::bound,
-    apps::permissions::{self, Asker, Rules, ServerHints, ToolSlug},
+    apps::permissions::{self, Asked, Asker, Rules, ServerHints, ToolSlug},
     config::RoleModel,
     lock,
-    protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, agent_step_id},
+    protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Steered, agent_step_id},
     tools::{self, files},
 };
 use async_trait::async_trait;
@@ -81,9 +81,14 @@ struct Waiting {
 
 /// How the user answered an agent's call.
 #[derive(Debug, Clone, Copy)]
-struct Answered {
-    decision: ApprovalDecision,
-    for_session: bool,
+enum Answered {
+    /// On the card.
+    Decided {
+        decision: ApprovalDecision,
+        for_session: bool,
+    },
+    /// They sent a message into the turn instead, which denies it.
+    Steered,
 }
 
 impl App {
@@ -103,13 +108,43 @@ impl App {
                 _ => None,
             }
         }?;
-        let answered = Answered {
+        let answered = Answered::Decided {
             decision,
             for_session,
         };
         // The agent may have stopped meanwhile; the run is the answer either way.
         let _ = waiting.answer.send(answered);
         Some(waiting.run)
+    }
+
+    /// Sends `message` into run `run_id` of `user`, which `live` follows, and denies every
+    /// agent call of the run that waits for the user, in one step: an answer on a card that
+    /// comes at the same time finds its call either answered or still waiting, never both.
+    /// While the message waits for the turn to take it, the run's agents ask no more.
+    pub(crate) fn steer_denying(
+        &self,
+        user: &str,
+        run_id: &str,
+        live: &LiveRun,
+        message: String,
+    ) -> oneshot::Receiver<Steered> {
+        let (taken, denied) = {
+            let mut asks = lock(&self.agents.asks);
+            let taken = live.steer(message);
+            let ids: Vec<String> = asks
+                .iter()
+                .filter(|(_, waiting)| waiting.user == user && waiting.run.id == run_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let denied: Vec<Waiting> = ids.iter().filter_map(|id| asks.remove(id)).collect();
+            (taken, denied)
+        };
+
+        for waiting in denied {
+            let _ = waiting.answer.send(Answered::Steered);
+        }
+
+        taken
     }
 
     /// Stops the agent of call `agent` in run `run`; `false` when none runs.
@@ -668,6 +703,57 @@ impl AgentAsker {
     fn allowed(&self, tool: &str) -> bool {
         lock(&self.turn.allowed).contains(tool)
     }
+
+    /// Shows the card for `call_id` and waits for the answer, unless a message the user sent into
+    /// the turn waits for it, which denies the call without asking.
+    async fn wait(
+        &self,
+        call_id: &str,
+        approval: Approval,
+        cancel: &CancellationToken,
+    ) -> Option<Answered> {
+        let turn = &self.turn;
+        let query_id = agent_step_id(&self.agent, call_id);
+        let (answer, answered) = oneshot::channel();
+
+        // Checked under the lock `steer_denying` sends under, so a message sent now either
+        // finds this card to deny or is seen here.
+        {
+            let mut asks = lock(&turn.app.agents.asks);
+
+            if turn.live.has_steers() {
+                return Some(Answered::Steered);
+            }
+
+            asks.insert(
+                query_id.clone(),
+                Waiting {
+                    user: turn.user.id().to_owned(),
+                    run: turn.run.clone(),
+                    answer,
+                },
+            );
+        }
+
+        let _waiting = Removed {
+            map: &turn.app.agents.asks,
+            key: query_id.clone(),
+        };
+        turn.app.park(
+            &turn.user,
+            &turn.run,
+            &turn.live,
+            Parked {
+                call_id: query_id,
+                approval,
+            },
+        );
+
+        tokio::select! {
+            answered = answered => answered.ok(),
+            _ = cancel.cancelled() => None,
+        }
+    }
 }
 
 #[async_trait]
@@ -678,60 +764,34 @@ impl Asker for AgentAsker {
         tool: &str,
         approval: Approval,
         cancel: &CancellationToken,
-    ) -> bool {
+    ) -> Asked {
         let turn = &self.turn;
 
         if self.allowed(tool) {
-            return true;
+            return Asked::Allowed;
         }
 
         let _asking = tokio::select! {
             asking = turn.asking.lock() => asking,
-            _ = cancel.cancelled() => return false,
+            _ = cancel.cancelled() => return Asked::Denied,
         };
         // Allowed for the rest of the chat while it waited for another card.
         if self.allowed(tool) {
-            return true;
+            return Asked::Allowed;
         }
 
-        let query_id = agent_step_id(&self.agent, call_id);
-        let (answer, answered) = oneshot::channel();
-        lock(&turn.app.agents.asks).insert(
-            query_id.clone(),
-            Waiting {
-                user: turn.user.id().to_owned(),
-                run: turn.run.clone(),
-                answer,
-            },
-        );
-        let _waiting = Removed {
-            map: &turn.app.agents.asks,
-            key: query_id.clone(),
-        };
-        turn.app.park(
-            &turn.user,
-            &turn.run,
-            &turn.live,
-            Parked {
-                call_id: query_id.clone(),
-                approval,
-            },
-        );
-        let answered = tokio::select! {
-            answered = answered => answered.ok(),
-            _ = cancel.cancelled() => None,
-        };
-        let Some(Answered {
-            decision,
-            for_session,
-        }) = answered
-        else {
-            return false;
+        let (decision, for_session) = match self.wait(call_id, approval, cancel).await {
+            Some(Answered::Decided {
+                decision,
+                for_session,
+            }) => (decision, for_session),
+            Some(Answered::Steered) => return Asked::Skipped,
+            None => return Asked::Denied,
         };
         let user = &turn.user;
 
         match decision {
-            ApprovalDecision::Deny {} => false,
+            ApprovalDecision::Deny {} => Asked::Denied,
             ApprovalDecision::Always {} => {
                 if let Err(error) = permissions::allow_always_in(user, tool, false).await {
                     log::warn!(
@@ -741,7 +801,7 @@ impl Asker for AgentAsker {
                 }
 
                 lock(&turn.allowed).insert(tool.to_owned());
-                true
+                Asked::Allowed
             }
             ApprovalDecision::Allow {} if for_session => {
                 if let Err(error) = permissions::allow_in_chat(user, turn.chat, tool, false).await {
@@ -752,9 +812,9 @@ impl Asker for AgentAsker {
                 }
 
                 lock(&turn.allowed).insert(tool.to_owned());
-                true
+                Asked::Allowed
             }
-            ApprovalDecision::Allow {} => true,
+            ApprovalDecision::Allow {} => Asked::Allowed,
         }
     }
 }

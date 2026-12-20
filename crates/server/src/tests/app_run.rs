@@ -1142,3 +1142,234 @@ async fn a_prompt_whose_first_model_call_fails_is_kept() {
         "the prompt is kept: {shown:?}"
     );
 }
+
+/// Adds an MCP server when asked to, which asks the user first; to anything else it says
+/// "Okay.". It keeps what each of its requests sent.
+struct AddsServer {
+    seen: Mutex<Vec<Vec<(Role, String)>>>,
+}
+
+#[async_trait]
+impl LlmProvider for AddsServer {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request
+            .tools
+            .iter()
+            .any(|tool| tool.name == "add_mcp_server");
+        let asked = request
+            .messages
+            .last()
+            .is_some_and(|message| message.role == Role::User && message.content == "add it");
+
+        if main {
+            let sent = request
+                .messages
+                .iter()
+                .map(|message| (message.role, message.content.clone()))
+                .collect();
+            self.seen.lock().expect("the model is available").push(sent);
+        }
+
+        Box::pin(async_stream::stream! {
+            if main && asked {
+                yield Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: "call-add".into(),
+                    name: "add_mcp_server".into(),
+                });
+                yield Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: json!({"name": "notes", "url": "http://127.0.0.1:1/mcp"}).to_string(),
+                });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+            } else {
+                yield Ok(StreamEvent::ContentDelta(if main { "Okay." } else { "{}" }.into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            }
+        })
+    }
+}
+
+/// An app whose model is `AddsServer`, with alice's chat stopped on the card that asks to add
+/// a server.
+async fn waiting_on_a_card(
+    db: &TestDb,
+) -> (
+    Arc<App>,
+    Arc<crate::account::user::User>,
+    Uuid,
+    Arc<AddsServer>,
+) {
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(AddsServer {
+        seen: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let asked = Message {
+        message: "add it".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, asked).await.expect("submitted")).await;
+
+    let open = open_calls(&user, chat).await;
+    assert_eq!(open, ["call-add"], "the chat waits on the card");
+    (app, user, chat, provider)
+}
+
+/// Waits for `created`'s run to be saved and gone.
+async fn finished(app: &App, created: crate::store::CreateRun) {
+    let crate::store::CreateRun::Created(run) = created else {
+        panic!("the run was not created");
+    };
+    let Some(live) = app.live(&run.id).await else {
+        return;
+    };
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+}
+
+async fn open_calls(user: &crate::account::user::User, chat: Uuid) -> Vec<String> {
+    let context = user
+        .context(chat)
+        .await
+        .expect("context read")
+        .expect("the chat has a context");
+    crate::apps::permissions::open_calls(&context.conversation)
+        .into_iter()
+        .map(|call| call.id)
+        .collect()
+}
+
+/// The results the chat's context holds for call `id`.
+async fn results_of(user: &crate::account::user::User, chat: Uuid, id: &str) -> Vec<String> {
+    let context = user
+        .context(chat)
+        .await
+        .expect("context read")
+        .expect("the chat has a context");
+    context
+        .conversation
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            flashmind::core::EntryKind::Tool { call_id, .. } if call_id == id => {
+                Some(entry.content().to_owned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer(chat: Uuid) -> Message {
+    Message {
+        message: "allow".into(),
+        answer: Some(crate::app::Answer {
+            call_id: "call-add".into(),
+            decision: crate::protocol::ApprovalDecision::Allow {},
+            for_session: false,
+        }),
+        ..message(chat)
+    }
+}
+
+#[tokio::test]
+async fn a_message_sent_while_a_card_waits_denies_its_call_and_goes_on() {
+    let db = TestDb::new().await.expect("a test database");
+    let (app, user, chat, model) = waiting_on_a_card(&db).await;
+
+    let instead = Message {
+        message: "never mind, what time is it?".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, instead).await.expect("submitted")).await;
+
+    assert!(open_calls(&user, chat).await.is_empty());
+    assert_eq!(
+        results_of(&user, chat, "call-add").await,
+        [crate::apps::permissions::SKIPPED]
+    );
+    // The model read the denial, then the new message, and replied.
+    let seen = model.seen.lock().expect("the model is available").clone();
+    let last = seen.last().expect("the model was asked again");
+    let denied = last
+        .iter()
+        .position(|(role, text)| *role == Role::Tool && text == crate::apps::permissions::SKIPPED)
+        .expect("the model read the denial");
+    let asked = last
+        .iter()
+        .rposition(|(role, _)| *role == Role::User)
+        .expect("the model read a message");
+    assert!(denied < asked, "the denial comes before the new message");
+    assert_eq!(last[asked].1, "never mind, what time is it?");
+    // The card is gone from the chat.
+    assert!(
+        !shown(&user, chat)
+            .await
+            .iter()
+            .any(|body| matches!(body, StoredBody::Approval { .. }))
+    );
+    // An answer that comes later finds nothing waiting.
+    assert!(
+        app.submit_answer(&user, answer(chat), "call-add")
+            .await
+            .expect("checked")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_answer_and_a_message_at_once_close_the_call_once() {
+    let db = TestDb::new().await.expect("a test database");
+    let (app, user, chat, _model) = waiting_on_a_card(&db).await;
+    let instead = Message {
+        message: "never mind".into(),
+        ..message(chat)
+    };
+
+    let (answered, sent) = tokio::join!(
+        app.submit_answer(&user, answer(chat), "call-add"),
+        app.submit(&user, instead),
+    );
+    let answered = answered.expect("checked");
+    let sent = sent.expect("submitted");
+
+    let won = match (answered, sent) {
+        (Some(created @ crate::store::CreateRun::Created(_)), lost) => {
+            assert!(
+                matches!(lost, crate::store::CreateRun::Conflict),
+                "the message meets the answer's run"
+            );
+            created
+        }
+        (None | Some(crate::store::CreateRun::Conflict), created) => created,
+        _ => panic!("the answer and the message both went through, or neither"),
+    };
+    finished(&app, won).await;
+
+    assert_eq!(
+        results_of(&user, chat, "call-add").await.len(),
+        1,
+        "the call has one result"
+    );
+    assert!(open_calls(&user, chat).await.is_empty());
+}

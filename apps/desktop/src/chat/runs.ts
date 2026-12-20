@@ -19,14 +19,14 @@ import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
 import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
-import { approvalCard, dropAgentCard, type Asking } from "./approval-cards.ts";
+import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
 import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
 import { liveCard } from "./shown-state.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
-import { route } from "./queue-state.ts";
+import { deniesCard, route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 import { thinkingToSend } from "./thinking.ts";
 
@@ -336,14 +336,18 @@ export async function send(message: string) {
   // Sent as it is: words still coming would put it back in the prompt.
   cancelDictation();
   const busy = here();
-  if (n && (busy?.run || busy?.approval)) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
+  if (n && busy?.run) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
   // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
   if (busy?.run && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
   // Words sent while the reply waits on a question answer it.
   if (busy?.run && !n && answerWithText(message)) return setAsk("");
   const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval: !!busy?.approval, attached: n > 0, steerable: canSteer() };
 
-  switch (route(typed)) {
+  const to = route(typed);
+  // Sent instead of answering the card, it denies it; the server denies its calls as it takes it.
+  if (deniesCard(typed, to)) deniedByMessage(S.session);
+
+  switch (to) {
     case "steer": return steer(message.trim());
     case "queue": return enqueue(message.trim());
     case "send": break;

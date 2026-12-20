@@ -23,7 +23,8 @@ export interface Reply {
   running: boolean;
   /// The running reply's id is known, so a prompt can go into it.
   runId: boolean;
-  /// An approval waits, with no reply running.
+  /// An approval card waits: the chat's, with no reply running, or that of
+  /// an agent of the running reply.
   approval: boolean;
   /// The server takes prompts sent into a reply.
   steerable: boolean;
@@ -34,11 +35,22 @@ export interface Busy extends Reply {
   attached: boolean;
 }
 
+/// A prompt typed while an approval card waits goes out at once too: with no
+/// reply running it is the chat's next message, and in a running reply (an
+/// agent's card) it goes into the reply. Either way it denies the card.
 export function route(busy: Busy): Route {
-  if (!busy.running && !busy.approval) return "send";
-  if (busy.running && busy.runId && busy.steerable && !busy.attached) return "steer";
+  if (!busy.running) return "send";
+  if (busy.runId && busy.steerable && !busy.attached) return "steer";
   return "queue";
 }
+
+/// What a waiting approval card says once a prompt the user sent instead
+/// denied it.
+export const DENIED_BY_MESSAGE = "Denied: you sent a new message";
+
+/// Whether a prompt that goes `to` denies the approval card waiting: one sent
+/// now does, one left in the queue does not.
+export const deniesCard = (busy: Busy, to: Route) => busy.approval && to !== "queue";
 
 /// What happens to a chat's queued prompts as its reply changes: they go into
 /// a reply that runs (again) with a known id, out as the next message once
