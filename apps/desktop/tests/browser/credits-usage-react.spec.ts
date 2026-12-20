@@ -45,6 +45,26 @@ test("the credits popover shows the account's, the chat's and the last reply's u
   expect(errors).toEqual([]);
 });
 
+test("long model ids and host lists in the last 24 hours stay inside the popover", async ({ page }) => {
+  const long = "deepseek/deepseek-v4.1-flash-1214-preview-extended";
+  const served_last_day = [{ model: long, hosts: [{ provider: "Amazon Bedrock", calls: 64_210 }, { provider: "Google Vertex", calls: 1_200 }], calls: 65_410, last: "Amazon Bedrock" }];
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await openDesktop(page, { credits, usage_details: { ...usage_details, served_last_day } });
+    await page.locator(".cr-pill").click();
+    const pop = page.getByRole("dialog", { name: "OpenRouter credits" });
+    const row = pop.getByRole("region", { name: "Last 24 hours" }).getByRole("row");
+    await expect(row.getByRole("rowheader")).toHaveAttribute("title", long);
+    // No row, in any section, runs past the popover or the window.
+    const fit = await pop.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const rows = [...el.querySelectorAll("tr")].map(tr => tr.getBoundingClientRect());
+      return { pop: el.scrollWidth <= el.clientWidth, rows: rows.every(r => r.right <= box.right + 0.5), window: box.right <= window.innerWidth };
+    });
+    expect(fit).toEqual({ pop: true, rows: true, window: true });
+  }
+});
+
 test("a server too old for usage shows only the balance and the shortcut", async ({ page }) => {
   await openDesktop(page, { credits, usage_details: null });
   await page.locator(".cr-pill").click();

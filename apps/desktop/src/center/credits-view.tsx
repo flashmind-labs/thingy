@@ -27,12 +27,12 @@ export function CreditsView({ shown, open, at, sections, toggle, openCredits }: 
       <h5><span>OpenRouter credits</span><span>{asOf(at, Date.now())}</span></h5>
       <div className="cr-row"><span>Balance</span><span>{shown.remaining} remaining</span></div>
       {spent && <div className="cr-row"><small /><small>{spent}</small></div>}
-      {sections.map(section => <section key={section.title} className="cr-sec" aria-label={section.title}>
+      {sections.map(section => <section key={section.title} className={section.title === "Last 24 hours" ? "cr-sec cr-stack" : "cr-sec"} aria-label={section.title}>
         <h6>{section.title}</h6>
         <table>
           <tbody>
             {section.rows.map(row => <tr key={row.label}>
-              <th scope="row">{row.label}</th>
+              <th scope="row" title={row.label}>{row.label}</th>
               <td>{row.aside && <small>{row.aside}</small>}</td>
               <td>{row.value}</td>
             </tr>)}
