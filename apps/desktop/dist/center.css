@@ -808,11 +808,11 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cr-sec td:last-child { white-space: normal; overflow-wrap: break-word }
 .cr-sec td small { color: var(--muted); font-size: 11.5px }
 .cr-stack table, .cr-stack tbody { display: block }
-.cr-stack tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 3px 0 }
-.cr-stack th { grid-column: 1 / -1; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.cr-stack td { padding: 0; min-width: 0 }
-.cr-stack td:first-of-type { text-align: left }
-.cr-stack td:last-of-type { color: var(--muted); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere }
+.cr-stack tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; padding: 2px 0 }
+.cr-stack th { padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.cr-stack td { padding: 0 }
+.cr-stack td:empty { display: none }
+.cr-stack td:last-of-type { color: var(--muted); font-size: 11.5px; white-space: nowrap }
 .cr-open { display: block; width: 100%; margin-top: 10px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer }
 .cr-open:hover, .cr-open:focus-visible { background: var(--elev) }
 .nt { position: relative; flex: none; margin-left: 10px }

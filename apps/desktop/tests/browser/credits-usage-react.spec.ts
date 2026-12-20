@@ -32,7 +32,7 @@ test("the credits popover shows the account's, the chat's and the last reply's u
   await expect(last.getByRole("row").last()).toHaveText("Served byParasail");
   // Live, background and memory search calls count in the last 24 hours, by model.
   const day = pop.getByRole("region", { name: "Last 24 hours" });
-  await expect(day.getByRole("row")).toHaveText(["vendor/chat-model34 callsParasail 30, DeepInfra 4", "google/gemini-embedding-212 callsGoogle 12"]);
+  await expect(day.getByRole("row")).toHaveText(["vendor/chat-model34 calls", "google/gemini-embedding-212 calls"]);
   if (shot) await page.screenshot({ path: shot });
 
   // The shortcut has the keys when the popover opens: Enter opens the page.
@@ -45,7 +45,7 @@ test("the credits popover shows the account's, the chat's and the last reply's u
   expect(errors).toEqual([]);
 });
 
-test("long model ids and host lists in the last 24 hours stay inside the popover", async ({ page }) => {
+test("long model ids in the last 24 hours stay on one line inside the popover", async ({ page }) => {
   const long = "deepseek/deepseek-v4.1-flash-1214-preview-extended";
   const served_last_day = [{ model: long, hosts: [{ provider: "Amazon Bedrock", calls: 64_210 }, { provider: "Google Vertex", calls: 1_200 }], calls: 65_410, last: "Amazon Bedrock" }];
   for (const width of [1280, 360]) {
@@ -55,6 +55,10 @@ test("long model ids and host lists in the last 24 hours stay inside the popover
     const pop = page.getByRole("dialog", { name: "OpenRouter credits" });
     const row = pop.getByRole("region", { name: "Last 24 hours" }).getByRole("row");
     await expect(row.getByRole("rowheader")).toHaveAttribute("title", long);
+    await expect(row).toHaveText(`${long}65410 calls`);
+    // The id and its calls share one line.
+    const tops = await row.evaluate(tr => [...tr.children].filter(c => c.getBoundingClientRect().height > 0).map(c => c.getBoundingClientRect().top));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(4);
     // No row, in any section, runs past the popover or the window.
     const fit = await pop.evaluate(el => {
       const box = el.getBoundingClientRect();

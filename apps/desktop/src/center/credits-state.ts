@@ -152,13 +152,9 @@ export function usageSections(details: UsageDetails | null): UsageSection[] {
   return sections;
 }
 
-/// One row per model with its hosts, the busiest models first, the rest folded into one row.
+/// One row per model with its calls, the busiest models first, the rest folded into one row.
 function servedRows(served: readonly ModelServed[]): UsageRow[] {
-  const rows = served.slice(0, SERVED_SHOWN).map((model): UsageRow => ({
-    label: model.model,
-    value: model.hosts.map(host => `${host.provider} ${host.calls}`).join(", "),
-    aside: calls(model.calls),
-  }));
+  const rows = served.slice(0, SERVED_SHOWN).map((model): UsageRow => ({ label: model.model, value: calls(model.calls), aside: null }));
   const rest = served.slice(SERVED_SHOWN);
   if (rest.length) rows.push({ label: `${rest.length} more ${rest.length === 1 ? "model" : "models"}`, value: calls(rest.reduce((n, model) => n + model.calls, 0)), aside: null });
   return rows;

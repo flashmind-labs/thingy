@@ -92,12 +92,12 @@ test("an old server or a chat with no turns shows only what is known", () => {
   assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: [] }), []);
 });
 
-test("the last 24 hours list each model with its hosts, live and background calls included", () => {
+test("the last 24 hours list each model with its calls, live and background calls included", () => {
   const none = { today: null, week: null, month: null, total: null };
   const model = (id: string, calls: number) => ({ model: id, hosts: [{ provider: "Alpha", calls: calls - 1 }, { provider: "Beta", calls: 1 }], calls, last: "Alpha" });
   const served = [model("ds/flash", 40), model("google/gemini-embedding-2", 9), model("a/1", 5), model("a/2", 4), model("a/3", 3), model("a/4", 2), model("a/5", 2)];
   const sections = usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: served });
   assert.deepEqual(sections.map(s => s.title), ["Last 24 hours"]);
-  assert.deepEqual(sections[0]?.rows[0], { label: "ds/flash", value: "Alpha 39, Beta 1", aside: "40 calls" });
+  assert.deepEqual(sections[0]?.rows[0], { label: "ds/flash", value: "40 calls", aside: null });
   assert.deepEqual(sections[0]?.rows.at(-1), { label: "2 more models", value: "4 calls", aside: null });
 });
