@@ -77,22 +77,6 @@ impl App {
             self.model_for(TurnKind::Helpers),
             false,
         ));
-        uses.push((
-            ModelPurpose::Background,
-            "Screen picker".to_owned(),
-            self.voice.config().pick_model.clone(),
-            false,
-        ));
-
-        if let Some(vision) = &self.vision_model {
-            uses.push((
-                ModelPurpose::Background,
-                "Image descriptions".to_owned(),
-                vision.clone(),
-                false,
-            ));
-        }
-
         let catalog = self.catalog.models(self, false).await;
         let name_of = |id: &str| {
             catalog
