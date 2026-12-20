@@ -164,7 +164,7 @@ test("approval cards remain stable during refresh and clean up on answer", async
   expect(await card.evaluate(el => el === Reflect.get(window, "oldApproval"))).toBe(true);
   const current = page.locator(".dcard");
   await current.evaluate(el => Reflect.set(window, "answeredApproval", el));
-  await current.getByRole("button", { name: /^Allow for this session/ }).click();
+  await current.getByRole("button", { name: /^Allow in this chat/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "answer_approval").map(call => [call.args.queryId, call.args.decision]))).toEqual([["query-1", "session"]]);
   await expect.poll(() => page.evaluate(() => { const old = Reflect.get(window, "answeredApproval"); return old instanceof HTMLElement && !old.isConnected; })).toBe(true);
 });

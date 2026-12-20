@@ -1208,8 +1208,13 @@ async fn send_file_sends_a_file_the_mac_reads() {
     });
     let workspace = tempfile::tempdir().unwrap();
     let devices = devices_with(connection, workspace.path());
-    let send =
-        crate::tools::SendFileTool::new(user.clone(), uuid::Uuid::new_v4(), devices.clone(), None);
+    let send = crate::tools::SendFileTool::new(
+        user.clone(),
+        uuid::Uuid::new_v4(),
+        devices.clone(),
+        None,
+        false,
+    );
     let read = crate::tools::ReadFileTool::new(user.clone(), uuid::Uuid::new_v4(), devices);
 
     let sent = call_tool(
@@ -1293,6 +1298,7 @@ async fn send_file_to_the_mac_asks_then_sends_the_bytes_of_each_source() {
             chat,
             devices.clone(),
             approved.map(str::to_owned),
+            false,
         )
     };
 
@@ -1360,6 +1366,79 @@ async fn send_file_to_the_mac_asks_then_sends_the_bytes_of_each_source() {
     assert_eq!(sessions.concat(), expected);
 }
 
+/// "Allow in this chat" on one save lets the chat's next save run without a card, while
+/// another chat still asks; "Always allow" frees saves in every chat.
+#[tokio::test]
+async fn a_mac_save_allowed_in_a_chat_stops_asking_there_only() {
+    use crate::{apps::permissions, protocol::desktop::SavedFile};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let (chat, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let key = crate::account::user::UserKey::for_test("alice");
+    for (n, id) in [chat, other].into_iter().enumerate() {
+        crate::store::test_turn(&store, &key, id, "Save the court papers", n as i64 + 1)
+            .await
+            .unwrap();
+    }
+    let (router, mut connections) = server().await;
+    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+    let connection = within("the link", connections.recv())
+        .await
+        .expect("a link");
+    let fake = fake_mac(mac_connection.clone(), |request| match request {
+        Request::SaveFile { path, data, .. } => Reply::Saved(SavedFile {
+            path: path.clone(),
+            size: data.0.len() as u64,
+        }),
+        _ => Reply::Failed {
+            reason: "unexpected".into(),
+            missing: None,
+        },
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let devices = devices_with(connection, workspace.path());
+    let saves_free = |chat: uuid::Uuid| {
+        let user = user.clone();
+        async move {
+            let mut rules = user.app_rules().await.unwrap();
+            rules.allow_in_chat(user.chat_allows(chat).await.unwrap());
+            permissions::mac_saves_free(&rules)
+        }
+    };
+    let save = |chat: uuid::Uuid, free: bool, n: u32| {
+        let tool = crate::tools::SendFileTool::new(user.clone(), chat, devices.clone(), None, free);
+        let args = json!({
+            "source": { "data_base64": "UERG" },
+            "to": { "device": "mac", "path": format!("~/Documents/Legal/{n}.pdf") }
+        });
+        async move { call_tool(&tool, "save", args).await }
+    };
+
+    let first = save(chat, saves_free(chat).await, 1).await;
+    assert!(first.is_interrupt(), "{}", first.output());
+
+    permissions::allow_in_chat(&user, chat, crate::tools::file::NAME, false)
+        .await
+        .unwrap();
+
+    let next = save(chat, saves_free(chat).await, 2).await;
+    assert!(next.is_success(), "{}", next.output());
+    let elsewhere = save(other, saves_free(other).await, 3).await;
+    assert!(elsewhere.is_interrupt(), "{}", elsewhere.output());
+
+    permissions::allow_always_in(&user, crate::tools::file::NAME, false)
+        .await
+        .unwrap();
+
+    let always = save(other, saves_free(other).await, 4).await;
+    assert!(always.is_success(), "{}", always.output());
+
+    mac_connection.close(0u32.into(), b"done");
+    let _ = fake.await;
+}
+
 #[tokio::test]
 async fn send_file_copies_a_file_from_the_mac_onto_the_server() {
     let db = TestDb::new().await.unwrap();
@@ -1387,6 +1466,7 @@ async fn send_file_copies_a_file_from_the_mac_onto_the_server() {
         uuid::Uuid::new_v4(),
         devices_with(connection, workspace.path()),
         None,
+        false,
     );
     let args = json!({
         "source": { "path": "~/Downloads/card.pdf", "device": "mac" },

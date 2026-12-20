@@ -162,7 +162,7 @@ test("live approval shows its answer after the card is removed", async ({ page }
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "approvalEvent"))).toBe("function");
   await page.evaluate(() => Reflect.get(window, "approvalEvent")({ kind: "approval", query_id: "query-1", app: "Example", action: "Update", fields: [] }));
-  await page.locator(".dcard").getByRole("button", { name: /^Allow for this session/ }).click();
+  await page.locator(".dcard").getByRole("button", { name: /^Allow in this chat/ }).click();
   await expect(page.locator(".turn .dmuted")).toContainText("Allowed for the rest of this chat");
   await expect(page.locator(".dcard")).toHaveCount(0);
 });

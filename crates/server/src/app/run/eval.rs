@@ -713,6 +713,7 @@ impl App {
             chat,
             devices,
             None,
+            false,
         )));
 
         // A turn keeps files from app results in the chat; the eval saves nothing.

@@ -74,7 +74,7 @@ fn sender(user: &Arc<User>, chat: Uuid) -> SendFileTool {
         mac_name: None,
         mac: MacAccess::NotConnected,
     };
-    SendFileTool::new(user.clone(), chat, Arc::new(devices), None)
+    SendFileTool::new(user.clone(), chat, Arc::new(devices), None, false)
 }
 
 fn kept_id(output: &str) -> Option<String> {

@@ -9,7 +9,7 @@
 use super::fetch;
 use crate::{
     account::user::UserKey,
-    apps::permissions::{ApprovalPayload, shorten},
+    apps::permissions::{ApprovalPayload, shorten, shown_text},
     memory::skills,
     protocol::{Approval, ApprovalField},
     store::{NewSkill, Store},
@@ -190,7 +190,7 @@ impl Parsed {
             email: None,
         };
         vec![
-            field("From", url.to_owned()),
+            field("From", shown_text(url)),
             field("Name", self.name.clone()),
             field("When it applies", self.description.clone()),
             field("Steps", shorten(&self.body, CARD_STEPS)),

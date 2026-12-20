@@ -19,6 +19,7 @@ use futures::{StreamExt, stream};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use strum::Display;
+use url::Url;
 
 /// What an acting call can cost beyond a change the user can undo, said first on its card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
@@ -997,7 +998,7 @@ pub(super) fn fields(args: &Value) -> Vec<ApprovalField> {
                 Value::Array(items) if is_id(key) && items.len() > 1 => items.len().to_string(),
                 _ if is_id(key) => return None,
                 Value::Null => return None,
-                Value::String(text) => text.trim().to_owned(),
+                Value::String(text) => shown_text(text),
                 Value::Array(items) if items.iter().all(|item| address(item).is_some()) => items
                     .iter()
                     .filter_map(address)
@@ -1082,7 +1083,7 @@ fn item_fields(object: &Value) -> Vec<ApprovalField> {
         }
 
         let text = match value {
-            Value::String(text) => text.trim().to_owned(),
+            Value::String(text) => shown_text(text),
             Value::Number(number) => number.to_string(),
             Value::Bool(flag) => flag.to_string(),
             _ => address(value)?,
@@ -1108,6 +1109,52 @@ pub(crate) fn shorten(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text.to_owned(),
+    }
+}
+
+/// A web address as a card shows it: host and path, shortened, without the query, fragment
+/// or sign-in, which can carry signatures and tokens. "temp.….r2.cloudflarestorage.com/…/a.pdf"
+/// for a presigned link. Text that is not an http or https address is only shortened.
+pub(crate) fn shown_url(text: &str) -> String {
+    let parsed = Url::parse(text.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    let Some(url) = parsed else {
+        return shorten(text.trim(), MAX_VALUE_CHARS);
+    };
+    let host = url.host_str().unwrap_or_default();
+    let labels: Vec<&str> = host.split('.').collect();
+    let host = match labels.as_slice() {
+        [first, middle @ .., a, b, c] if !middle.is_empty() => format!("{first}.….{a}.{b}.{c}"),
+        _ => host.to_owned(),
+    };
+    let segments: Vec<&str> = url
+        .path_segments()
+        .map(|segments| segments.filter(|segment| !segment.is_empty()).collect())
+        .unwrap_or_default();
+    let path = match segments.as_slice() {
+        [] => String::new(),
+        [only] => format!("/{only}"),
+        [.., last] => format!("/…/{last}"),
+    };
+    shorten(&format!("{host}{path}"), MAX_VALUE_CHARS)
+}
+
+/// A string argument as a card shows it: a web address that carries a query or sign-in as
+/// [`shown_url`], anything else as it is.
+pub(crate) fn shown_text(text: &str) -> String {
+    let text = text.trim();
+    let secret = Url::parse(text).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && (url.query().is_some()
+                || url.fragment().is_some()
+                || url.password().is_some()
+                || !url.username().is_empty())
+    });
+
+    match secret {
+        true => shown_url(text),
+        false => text.to_owned(),
     }
 }
 

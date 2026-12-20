@@ -6,9 +6,9 @@
 //! any other file in the shape `send_file` always used, so the apps draw a
 //! picture inline and anything else as a file card. Saved on the server, it
 //! stays inside the workspace and runs without asking, like commands there.
-//! Saved on the Mac, it shows the user a card every time and runs only once
-//! they allow it: like Homebrew it is outside the user's rules, so neither
-//! Always nor a turn's Mac allow covers it.
+//! Saved on the Mac, it shows the user a card and runs only once they allow
+//! it, unless they allowed saves on the Mac in this chat or always
+//! ([`crate::apps::permissions::mac_saves_free`]).
 
 use super::{
     args::text,
@@ -22,7 +22,7 @@ use super::{
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
-    apps::permissions::ApprovalPayload,
+    apps::permissions::{ApprovalPayload, shown_url},
     protocol::{
         Approval, ApprovalField, FileRef,
         desktop::{FileBytes, MAX_SAVE_FILE, Reply, Request, SavedFile},
@@ -146,7 +146,7 @@ pub(super) fn card(source: Source<'_>, path: &Path, overwrite: bool) -> Approval
     };
     let from = match source {
         Source::Kept(_) => "A file in this chat".to_owned(),
-        Source::Here(Here::Url(url)) => url.to_owned(),
+        Source::Here(Here::Url(url)) => shown_url(url),
         Source::Here(Here::Path(path)) | Source::Device { path, .. } => {
             format!("The server's {}", path.display())
         }
@@ -179,6 +179,8 @@ pub(crate) struct SendFileTool {
     devices: Arc<Devices>,
     /// The call the user just allowed, which saves on the Mac.
     approved: Option<String>,
+    /// Saves on the Mac run without asking: the user allowed them in this chat or always.
+    saves_free: bool,
     description: String,
 }
 
@@ -188,6 +190,7 @@ impl SendFileTool {
         session_id: Uuid,
         devices: Arc<Devices>,
         approved: Option<String>,
+        saves_free: bool,
     ) -> Self {
         let description = format!(
             "Send the user any file or picture you can get, in this chat, or save one on a \
@@ -213,7 +216,8 @@ impl SendFileTool {
                  without asking.",
                 "On the Mac ~ is the home folder, files go up to 15 MiB, and a save's `to.path` \
                  is the full path of the new file, such as ~/Documents/a.pdf (missing folders \
-                 are made); each save shows the user a card and runs once they allow it.",
+                 are made); a save shows the user a card and runs once they allow it, unless they \
+                 allowed saves on the Mac.",
             )
         );
 
@@ -222,6 +226,7 @@ impl SendFileTool {
             session_id,
             devices,
             approved,
+            saves_free,
             description,
         }
     }
@@ -441,7 +446,7 @@ impl SendFileTool {
             );
         }
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.saves_free && self.approved.as_deref() != Some(id) {
             return ToolResult::interrupt(
                 id,
                 Arc::new(ApprovalPayload {
@@ -464,10 +469,7 @@ impl SendFileTool {
         match keep_alive(ctx, &progress, ask_once(desktop, &request, MAC_WAIT)).await {
             Ok(Reply::Saved(SavedFile { path, size })) => ToolResult::success(
                 id,
-                format!(
-                    "The user allowed it: saved {} on {mac} ({size} bytes).",
-                    path.display()
-                ),
+                format!("Saved {} on {mac} ({size} bytes).", path.display()),
             ),
             Ok(Reply::Failed { reason, .. }) => {
                 ToolResult::failure(id, format!("Not saved: {reason}"))

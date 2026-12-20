@@ -8,7 +8,7 @@ use crate::{
     account::user::User,
     apps::{
         custom_mcp::{Transport, tool_name},
-        permissions::ApprovalPayload,
+        permissions::{self, ApprovalPayload},
     },
     protocol::{
         ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpPlace, McpProcess,
@@ -157,7 +157,7 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
 
     match transport.info() {
         McpTransportInfo::Http { auth } => {
-            fields.push(field("URL", given.to_owned()));
+            fields.push(field("URL", permissions::shown_text(given)));
             fields.push(field("Sign-in", auth_label(&auth)));
         }
         McpTransportInfo::Stdio {
@@ -498,7 +498,7 @@ impl Tool for RemoveMcpServerTool {
                 action: REMOVE_ACTION.to_owned(),
                 fields: vec![
                     field("Name", server.name.clone()),
-                    field("Connects to", server.url.clone()),
+                    field("Connects to", permissions::shown_text(&server.url)),
                 ],
             };
             return Ok(ToolResult::interrupt(

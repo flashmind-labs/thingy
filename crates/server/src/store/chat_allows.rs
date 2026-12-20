@@ -1,4 +1,4 @@
-//! Actions allowed for the rest of one chat via "Allow for this session".
+//! Actions allowed for the rest of one chat via "Allow in this chat".
 
 use super::Store;
 use crate::account::user::UserKey;

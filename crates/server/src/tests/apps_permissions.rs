@@ -2253,3 +2253,59 @@ fn a_label_card_names_the_users_label_from_the_chat() {
     assert_eq!(approval.action, "Label 2 emails 'Taxes'");
     assert!(approval.fields.is_empty());
 }
+
+#[test]
+fn an_answer_about_a_mac_save_is_kept_as_the_macs_save_action() {
+    let (app, slug) = guard::rule_of(crate::tools::file::NAME, false).unwrap();
+    assert_eq!((app.as_ref(), slug.as_ref()), (MAC_APP, MAC_SAVE_RULE));
+    let (app, slug) = guard::rule_of("mac_click", false).unwrap();
+    assert_eq!((app.as_ref(), slug.as_ref()), (MAC_APP, MAC_RULE));
+
+    // The Mac's level alone never frees saves; their own allow or the one for all does.
+    assert!(!mac_saves_free(&Rules::default()));
+    assert!(!mac_saves_free(&mac_asks(&["MAC_CLICK"])));
+    assert!(mac_saves_free(&mac_asks(&[MAC_SAVE_RULE])));
+    assert!(mac_saves_free(&mac_asks(&[MAC_RULE])));
+
+    let mut in_chat = Rules::default();
+    in_chat.allow_in_chat(vec![ChatAllow {
+        app: MAC_APP.into(),
+        tool: MAC_SAVE_RULE.into(),
+    }]);
+    assert!(mac_saves_free(&in_chat));
+    // Saving files frees no screen action.
+    assert!(mac_free(&mac_asks(&[MAC_SAVE_RULE])).unwrap().is_empty());
+
+    let off = Rules::from(vec![tools_row(
+        MAC_APP,
+        PermissionLevel::ReadOnly {},
+        vec![MAC_SAVE_RULE.into()],
+        &mac_actions(),
+    )]);
+    assert!(!mac_saves_free(&off));
+
+    // Settings lists saves, so an Always can be taken back there.
+    let listed = mac_tools(&mac_asks(&[MAC_SAVE_RULE]));
+    assert!(kinds(&listed).contains(&(MAC_SAVE_RULE, ToolKind::Mac {}, true)));
+}
+
+#[test]
+fn cards_show_links_without_their_query() {
+    assert_eq!(
+        shown_url("https://temp.abc.r2.cloudflarestorage.com/b/2026/x.pdf?X-Amz-Signature=s"),
+        "temp.….r2.cloudflarestorage.com/…/x.pdf"
+    );
+    assert_eq!(
+        shown_url("https://files.example/a.pdf#t"),
+        "files.example/a.pdf"
+    );
+    assert_eq!(shown_url("https://files.example"), "files.example");
+    assert_eq!(shown_url("not a link"), "not a link");
+
+    let shown = fields(&json!({
+        "link": "https://user:pw@example.com/a/b?token=secret",
+        "plain": "https://example.com/a/b",
+    }));
+    let values: Vec<&str> = shown.iter().map(|field| field.value.as_str()).collect();
+    assert_eq!(values, ["example.com/…/b", "https://example.com/a/b"]);
+}

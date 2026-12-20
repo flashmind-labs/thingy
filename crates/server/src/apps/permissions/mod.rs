@@ -18,7 +18,7 @@ use records::{
 };
 pub(crate) use records::{
     append_fields, describe_call, field_label, is_id, named_count, read_back, read_record,
-    refresh_saved, shorten,
+    refresh_saved, shorten, shown_text, shown_url,
 };
 
 use crate::{
@@ -161,6 +161,11 @@ pub(crate) enum ToolApp {
 pub(crate) const MAC_APP: &str = "mac";
 /// The one action the rules keep for the Mac: an allow covers all its actions.
 pub(crate) const MAC_RULE: &str = "MAC";
+/// The rules' action for saving a file on the Mac (`send_file` with `to`), which asks even
+/// while the Mac's level allows; this or [`MAC_RULE`] lets it run without asking.
+pub(crate) const MAC_SAVE_RULE: &str = "MAC_SAVE_FILE";
+/// What Settings calls [`MAC_SAVE_RULE`].
+const MAC_SAVE_LABEL: &str = "Save files";
 
 impl AsRef<str> for ToolApp {
     fn as_ref(&self) -> &str {
@@ -603,11 +608,25 @@ pub(crate) fn mac_tools(rules: &Rules) -> AppTools {
                 kind,
             }
         })
+        .chain([AppTool {
+            allowed: mac_saves_free(rules),
+            name: MAC_SAVE_RULE.to_owned(),
+            tool: MAC_SAVE_RULE.to_owned(),
+            label: MAC_SAVE_LABEL.to_owned(),
+            kind: ToolKind::Mac {},
+        }])
         .collect();
     AppTools {
         level: rules.level(MAC_APP),
         tools,
     }
+}
+
+/// Whether a save on the Mac runs without asking: the user allowed saves, in this chat or
+/// always, or every Mac action. The Mac's level alone never lets one through.
+pub(crate) fn mac_saves_free(rules: &Rules) -> bool {
+    !rules.read_only(MAC_APP)
+        && (rules.allows(MAC_APP, MAC_SAVE_RULE) || rules.allows(MAC_APP, MAC_RULE))
 }
 
 /// Whether the Mac tool `tool` runs without asking: under allow, or picked, or allowed as a whole.
@@ -655,13 +674,13 @@ pub(crate) fn tools_row(
     }
 }
 
-/// The Mac tools a row may allow: each that acts, and the one action covering them all.
+/// The Mac tools a row may allow: each that acts, saves, and the one action covering them all.
 pub(crate) fn mac_actions() -> Vec<String> {
     MacTool::ALL
         .into_iter()
         .filter(|tool| tool.asks())
         .map(mac_slug)
-        .chain([MAC_RULE.to_owned()])
+        .chain([MAC_SAVE_RULE.to_owned(), MAC_RULE.to_owned()])
         .collect()
 }
 

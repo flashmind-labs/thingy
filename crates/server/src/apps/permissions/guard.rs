@@ -1,8 +1,8 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Approved, MAC_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug, append_fields,
-    approval_for, call_fields, call_title, describe_call,
+    Approved, MAC_RULE, MAC_SAVE_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug,
+    append_fields, approval_for, call_fields, call_title, describe_call,
     effects::{FolderNames, LIST_LABELS, mail_effect, needs_labels},
     group_fields, group_records, group_title, lookup, lookup_in, named_count, reads_by_hint,
     records,
@@ -14,6 +14,7 @@ use crate::{
     apps::{Acts, grants::RoutineGrants},
     protocol::{Approval, HistoryEntry, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
+    tools::file,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -433,12 +434,12 @@ async fn folder_names(user: &User, group: &[&ToolCall], known: &[Value]) -> Fold
 
 /// [`allow_always`] in a chat that may be a project's.
 pub(crate) async fn allow_always_in(user: &User, tool: &str, is_project: bool) -> Result<()> {
-    let Some((app, _)) = lookup_in(tool, is_project) else {
+    let Some((app, slug)) = rule_of(tool, is_project) else {
         return Ok(());
     };
     let rules = user.app_rules().await?;
     let mut rule = rules.0.get(app.as_ref()).cloned().unwrap_or_default();
-    rule.allowed.insert(rule_slug(&app, tool).0);
+    rule.allowed.insert(slug.0);
     let row = match app {
         ToolApp::Catalog(app) => row(app, rule.level, rule.allowed.into_iter().collect()),
         other => {
@@ -454,29 +455,36 @@ pub(crate) async fn allow_always_in(user: &User, tool: &str, is_project: bool) -
     user.save_app_permissions(&row).await
 }
 
-/// Stops asking for `tool` in `chat` only ("Allow for this session").
+/// Stops asking for `tool` in `chat` only ("Allow in this chat").
 pub(crate) async fn allow_in_chat(
     user: &User,
     chat: Uuid,
     tool: &str,
     is_project: bool,
 ) -> Result<()> {
-    let Some((app, _)) = lookup_in(tool, is_project) else {
+    let Some((app, slug)) = rule_of(tool, is_project) else {
         return Ok(());
     };
     let allow = ChatAllow {
         app: app.as_ref().to_owned(),
-        tool: rule_slug(&app, tool).0,
+        tool: slug.0,
     };
     user.allow_in_chat(chat, &allow).await
 }
 
-/// The action the rules keep for `tool`: itself, or for the Mac the one action covering all.
-fn rule_slug(app: &ToolApp, tool: &str) -> ToolSlug {
-    match app {
+/// The app and action the rules keep for an answer about `tool`: the tool itself, for the
+/// Mac's screen the one action covering all, and for a save on the Mac its own action.
+pub(super) fn rule_of(tool: &str, is_project: bool) -> Option<(ToolApp, ToolSlug)> {
+    if tool == file::NAME {
+        return Some((ToolApp::Mac, ToolSlug::new(MAC_SAVE_RULE)));
+    }
+
+    let (app, _) = lookup_in(tool, is_project)?;
+    let slug = match app {
         ToolApp::Mac => ToolSlug::new(MAC_RULE),
         _ => ToolSlug::new(tool),
-    }
+    };
+    Some((app, slug))
 }
 
 #[async_trait]

@@ -118,14 +118,28 @@ fn the_card_says_what_is_saved_where_and_what_it_replaces() {
     assert_eq!(
         shown(&card)[2..],
         [
-            ("From", "https://files.example/a.pdf"),
+            ("From", "files.example/a.pdf"),
             ("Replaces", "The file there, if there is one"),
         ]
     );
+
+    // A presigned link shows neither its signature nor its full host.
+    let url = "https://temp.0123456789abcdef.r2.cloudflarestorage.com/bucket/2026/zk5l3vc9otm3.pdf\
+               ?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=KEY%2F20261220\
+               &X-Amz-Signature=abc123";
+    let card = self::card(
+        Source::Here(Here::Url(url)),
+        Path::new("~/Documents/Legal/2969-26.pdf"),
+        false,
+    );
+    assert_eq!(
+        shown(&card)[2],
+        ("From", "temp.….r2.cloudflarestorage.com/…/zk5l3vc9otm3.pdf")
+    );
 }
 
-/// Always or a turn's Mac allow must never cover a save on the Mac: these
-/// tools are outside the rules, so an answer saves nothing for them.
+/// A save on the Mac is not an app tool the guard wraps; answers about it are kept under the
+/// Mac's own save action instead (see the permissions tests).
 #[test]
 fn sends_and_saves_are_not_under_the_rules() {
     for tool in [NAME, "mac_save_file", "server_save_file"] {
@@ -182,6 +196,7 @@ impl Fixture {
             self.chat,
             Arc::new(devices),
             Some("call".to_owned()),
+            false,
         )
     }
 }

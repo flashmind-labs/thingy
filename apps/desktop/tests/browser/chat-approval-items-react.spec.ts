@@ -48,7 +48,7 @@ test("an approval on eight emails shows them three at a time with a pager", asyn
   await previous.click();
   await expect(pager).toContainText("4-6 of 8");
   // The buttons answer as before.
-  await expect(card.getByRole("button", { name: /^Allow for this session/ })).toBeVisible();
+  await expect(card.getByRole("button", { name: /^Allow in this chat/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

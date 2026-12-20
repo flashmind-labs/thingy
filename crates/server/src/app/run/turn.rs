@@ -262,7 +262,7 @@ impl App {
                 run.id
             );
         }
-        // Allow for this session saves the same action for this chat only.
+        // Allow in this chat saves the same action for this chat only.
         let for_chat = answer
             .filter(|answer| answer.for_session && answer.decision == (ApprovalDecision::Allow {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
@@ -485,18 +485,21 @@ impl App {
             chat,
             devices.clone(),
         )));
-        // Saving a file on the Mac asks every time, outside the rules.
+        // Saving a file on the Mac asks, until the user allows saves in this chat or always.
+        let saves_free = permissions::mac_saves_free(&rules);
         registry.register(Arc::new(tools::SendFileTool::new(
             user.clone(),
             chat,
             devices.clone(),
             allowed_once.clone(),
+            saves_free,
         )));
         let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
             user.clone(),
             chat,
             agent_devices.clone(),
             None,
+            saves_free,
         ));
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
