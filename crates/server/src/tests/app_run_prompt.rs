@@ -80,6 +80,7 @@ fn everything_on_explains_every_part() {
     // Asking in the chat before acting is for the Mac's screen alone, said once.
     assert_eq!(prompt.matches("ask the user in the chat").count(), 1);
     assert!(prompt.contains("pressed Stop"));
+    assert!(prompt.contains("never send or act on a guess"));
 }
 
 #[test]
