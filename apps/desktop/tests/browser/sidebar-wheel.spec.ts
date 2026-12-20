@@ -82,3 +82,18 @@ test("small pixel scrolls, as from a trackpad, scroll freely", async ({ page }) 
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 6);
   expect(await settled(page)).toBeGreaterThan(0);
 });
+
+test("Chats shows five rows and ticks independently", async ({ page }) => {
+  await openDesktop(page, { status: linked, list_sessions: chats.map(chat => ({ ...chat, pinned: false })) });
+  const panel = page.locator("#side .cc-chat-scroll");
+  const rows = panel.locator(".cc-chat");
+  await expect(rows).toHaveCount(chats.length);
+  await expect(rows.nth(4)).toBeInViewport({ ratio: 1 });
+  await expect(rows.nth(5)).not.toBeInViewport();
+  await panel.hover();
+  await page.mouse.wheel(0, 100);
+  await expect(rows.first()).not.toBeInViewport();
+  await expect(rows.nth(5)).toBeInViewport({ ratio: 1 });
+  await expect(rows.nth(6)).not.toBeInViewport();
+  expect(await scrollTop(page)).toBe(0);
+});

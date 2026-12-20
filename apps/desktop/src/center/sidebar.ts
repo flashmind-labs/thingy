@@ -49,7 +49,7 @@ export async function reloadGroup(name: string) {
 /// The ids of the chats the sidebar lists, top to bottom: Pinned, then Chats.
 export function sidebarChats(): string[] {
   if (!state.subscribed) return [];
-  const pinned = chatList.filter(c => c.pinned), rest = chatList.filter(c => !c.pinned).slice(0, SIDE_CHATS);
+  const pinned = chatList.filter(c => c.pinned), rest = chatList.filter(c => !c.pinned);
   return [...pinned, ...rest].map(c => c.id);
 }
 
@@ -88,7 +88,6 @@ function footer(): SideFooter {
 
 /// Pinned chats, then the newest of the rest, the open one
 /// highlighted.
-const SIDE_CHATS = 5;
 export let chatList: ChatItem[] = [];
 let chatFetch: Promise<ChatItem[]> | null = null;
 /// The chats the server last said have a run going on, from any device.
@@ -202,7 +201,7 @@ registerSidebarGroup<ChatItem>("chats", {
   empty: () => (chatList.length ? "" : "No chats yet"),
   action: { label: "New chat", run: () => { go({ chat: { session: null } }); } },
   // Pinned chats show under Pinned; the newest of the rest stay here.
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned).slice(0, SIDE_CHATS) : null,
+  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned) : null,
   render: chatReact,
   key: c => c.id,
 });

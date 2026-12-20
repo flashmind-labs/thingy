@@ -28,13 +28,40 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
   const none = group.empty?.() ?? "";
   const action = group.action;
   if (!items.length && !none) return null;
+  const rows = <>
+    <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map(item => <Fragment key={group.key(item)}>{group.render(item)}</Fragment>)}</div>
+    {count < items.length && <div ref={end} style={{ height: height ? `${(items.length - count) * height}px` : undefined }} />}
+  </>;
+
   return <div className={`cc-grp ${name}${name === "views" ? " cc-nav" : ""}`}>
     <h3>{group.onTitle ? <button type="button" className="cc-gt" onClick={group.onTitle}>{group.title}</button> : group.title}{action && <button type="button" aria-label={action.label} onClick={event => { event.stopPropagation(); action.run(); }} dangerouslySetInnerHTML={{ __html: IC.plus }} />}</h3>
     {!items.length && none && <span className="cc-si none">{none}</span>}
-    <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map(item => <Fragment key={group.key(item)}>{group.render(item)}</Fragment>)}</div>
-    {count < items.length && <div ref={end} style={{ height: height ? `${(items.length - count) * height}px` : undefined }} />}
+    {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
   </div>;
 }
+function ChatScroll({ children }: { children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useTickScroll(list);
+
+  useEffect(() => {
+    const el = list.current;
+    const fifth = el?.querySelector(".cc-chat:nth-child(5)");
+    if (!el || !fifth) return;
+
+    const resize = () => {
+      const height = fifth.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
+      if (height > 0) el.style.maxHeight = `${height}px`;
+    };
+
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(fifth);
+    return () => observer.disconnect();
+  }, [children]);
+
+  return <div className="cc-chat-scroll" ref={list}>{children}</div>;
+}
+
 const TOGGLE_KEYS = WINDOWS ? "Ctrl+\\" : "⌘\\";
 
 export function SidebarShell({ host, links, groups, footer, signIn }: { host: HTMLElement; links: SideLink[]; groups: ReactNode; footer: SideFooter; signIn(): void }) {
@@ -78,8 +105,11 @@ function useTickScroll(list: { current: HTMLElement | null }) {
       // The collapsed rail does not scroll.
       if (maxTop <= 0 || getComputedStyle(el).overflowY === "visible") return;
 
+      const chats = el.classList.contains("cc-chat-scroll");
+      if (chats) e.stopPropagation();
+
       const top = el.getBoundingClientRect().top - el.scrollTop;
-      const rows = [...el.querySelectorAll(".cc-si")].map(row => row.getBoundingClientRect().top - top);
+      const rows = [...el.querySelectorAll(chats ? ".cc-si" : ".cc-si:not(.chats .cc-si)")].map(row => row.getBoundingClientRect().top - top);
       const out = onWheel(state, { deltaY: e.deltaY, deltaX: e.deltaX, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, at: e.timeStamp }, { scrollTop: el.scrollTop, maxTop, rows });
       state = out.state;
       if (out.scrollTo === null) return;
