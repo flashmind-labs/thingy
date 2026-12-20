@@ -283,6 +283,7 @@ pub fn run() {
             settings::models::provider_routing,
             settings::models::set_provider_routing,
             settings::models::model_endpoints,
+            settings::models::routed_models,
             settings::models::embedding_settings,
             settings::models::set_embedding_model,
             settings::models::retry_embedding_move,

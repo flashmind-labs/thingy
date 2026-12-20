@@ -24,12 +24,12 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const chat = sheet.locator("#model-chat");
-  await expect(chat).toHaveAccessibleName("Chat model: Server default (DeepSeek: V4.1 Flash)");
+  await expect(chat).toHaveAccessibleName("Chat: Server default (DeepSeek: V4.1 Flash)");
   await expect(sheet.locator("#model-voice")).toHaveText(/Xiaomi: MiMo V2.6 Flash/);
   if (shots) await sheet.screenshot({ path: `${shots}/models-page.png` });
 
   await chat.click();
-  const search = sheet.getByRole("combobox", { name: "Search models for Chat model" });
+  const search = sheet.getByRole("combobox", { name: "Search models for Chat" });
   await expect(search).toBeFocused();
   await expect(sheet.getByRole("option")).toHaveCount(8);
   await expect(sheet.getByRole("option", { selected: true })).toHaveText(/Server default/);
@@ -145,35 +145,33 @@ const small = { id: "openai/text-embedding-3-small", label: "OpenAI text-embeddi
 const embedding = (moving: { to: string; done: number; total: number; error: string | null } | null, current = gemini.id, picked: string | null = null) =>
   ({ models: [gemini, small], default: gemini.id, picked, current, moving });
 
-test("switching the embedding model greys the list out, shows the move and opens it again when done", async ({ page }) => {
+test("switching the memory search model greys its picker out, shows the move and opens it again when done", async ({ page }) => {
   await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
     embedding_settings: embedding(null), set_embedding_model: embedding({ to: small.id, done: 0, total: 3800, error: null }, gemini.id, small.id) });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
-  const list = sheet.getByRole("radiogroup", { name: "Embedding model" });
-  const geminiRow = list.getByRole("radio", { name: /Gemini Embedding 2/ });
-  const smallRow = list.getByRole("radio", { name: /text-embedding-3-small/ });
-  await expect(geminiRow).toHaveAttribute("aria-checked", "true");
-  await expect(geminiRow).toContainText("$0.20 per 1M tokens · 3,072 dimensions");
-  await expect(smallRow).toBeEnabled();
+  const tile = sheet.getByRole("group", { name: "Memory search", exact: true });
+  const picker = tile.getByRole("combobox", { name: "Memory search model" });
+  await expect(picker).toHaveValue(gemini.id);
+  await expect(tile).toContainText("$0.20 per 1M tokens · 3,072 dimensions");
+  await expect(picker).toBeEnabled();
   if (shots) await sheet.screenshot({ path: `${shots}/models-embedding.png` });
 
   await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding({ to: small.id, done: 1240, total: 3800, error: null }, gemini.id, small.id));
-  await smallRow.click();
+  await picker.selectOption(small.id);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_embedding_model").map(call => call.args))).toEqual([{ model: small.id }]);
   const status = sheet.locator("#embeddingMove");
   await expect(status).toHaveText("Moving 0 of 3,800 memories to OpenAI text-embedding-3-small…");
-  await expect(smallRow).toHaveAttribute("aria-checked", "true");
-  await expect(smallRow).toBeDisabled();
-  await expect(geminiRow).toBeDisabled();
+  await expect(picker).toHaveValue(small.id);
+  await expect(picker).toBeDisabled();
   await expect(status).toHaveText("Moving 1,240 of 3,800 memories to OpenAI text-embedding-3-small…");
   if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-moving.png` });
 
   await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding(null, small.id, small.id));
   await expect(status).toHaveCount(0);
-  await expect(geminiRow).toBeEnabled();
-  await expect(smallRow).toHaveAttribute("aria-checked", "true");
+  await expect(picker).toBeEnabled();
+  await expect(picker).toHaveValue(small.id);
 });
 
 test("a stopped move says why and offers Retry or switching back", async ({ page }) => {
@@ -184,7 +182,7 @@ test("a stopped move says why and offers Retry or switching back", async ({ page
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
   await expect(sheet.locator("#embeddingMove")).toHaveText("Moving 16 of 40 memories to OpenAI text-embedding-3-small stopped. 404: no endpoint for this model");
-  await expect(sheet.getByRole("radio", { name: /Gemini Embedding 2/ })).toBeEnabled();
+  await expect(sheet.getByRole("combobox", { name: "Memory search model" })).toBeEnabled();
   if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-failed.png` });
 
   const calls = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "retry_embedding_move" || call.command === "set_embedding_model").map(call => [call.command, call.args]));
@@ -193,5 +191,5 @@ test("a stopped move says why and offers Retry or switching back", async ({ page
   await sheet.getByRole("button", { name: "Switch back to Gemini Embedding 2" }).click();
   await expect.poll(calls).toEqual([["retry_embedding_move", {}], ["set_embedding_model", { model: null }]]);
   await expect(sheet.locator("#embeddingMove")).toHaveCount(0);
-  await expect(sheet.getByRole("radio", { name: /Gemini Embedding 2/ })).toHaveAttribute("aria-checked", "true");
+  await expect(sheet.getByRole("combobox", { name: "Memory search model" })).toHaveValue(gemini.id);
 });

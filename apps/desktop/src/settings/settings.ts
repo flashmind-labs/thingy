@@ -7,7 +7,7 @@ import { ServerView } from "./server-view.tsx";
 import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import type { ListedModel, ModelTest, ModelUse, OwnerModelChoices, OwnerModels } from "./models-state.ts";
+import { settingOf, type ListedModel, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
@@ -615,7 +615,7 @@ async function pickModel(use: ModelUse, model: string | null) {
 
 /// Tries the model `use` runs on with a one-token request on the server.
 async function testModel(use: ModelUse) {
-  const model = SET.models?.[use].model;
+  const model = SET.models ? settingOf(SET.models, use).model : null;
   if (!model || modelTesting?.state === "running") return;
   modelTesting = { use, state: "running" };
   redrawSettings();

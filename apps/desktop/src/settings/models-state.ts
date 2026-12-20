@@ -2,8 +2,9 @@
 // runs on, and the options of its searchable picker: the server's own,
 // OpenRouter's models that call tools, and an id typed in.
 
-/// The turns a model runs (ModelUse).
-export type ModelUse = "chat" | "voice";
+/// The work a model runs (ModelUse): typed chats, spoken turns, or work
+/// beside the chats such as the memory keeper.
+export type ModelUse = "chat" | "voice" | "background";
 
 /// The model one kind of turn runs on (ModelSetting).
 export interface ModelSetting {
@@ -19,14 +20,29 @@ export interface OwnerModels {
   can_change: boolean;
   chat: ModelSetting;
   voice: ModelSetting;
+  /// Null from a server too old to pick it, which Settings then leaves out.
+  background: ModelSetting | null;
   /// OpenRouter ids worth trying, fastest first.
   suggested: string[];
 }
 
 export const MODEL_USES: readonly { use: ModelUse; title: string; about: string }[] = [
-  { use: "chat", title: "Chat model", about: "Typed messages, routines and events" },
-  { use: "voice", title: "Live and voice model", about: "Live mode and voice drive, where speed matters most" },
+  { use: "chat", title: "Chat", about: "Typed messages, routines and events" },
+  { use: "voice", title: "Live voice", about: "Live mode and voice drive, where speed matters most" },
+  { use: "background", title: "Background", about: "Memory keeper, event triage and chat reviews" },
 ];
+
+/// The uses the server lets Settings pick: a server too old for the background pick
+/// leaves it out.
+export function pickableUses(models: OwnerModels): typeof MODEL_USES {
+  return MODEL_USES.filter(({ use }) => use !== "background" || models.background !== null);
+}
+
+/// What `use` runs on. Background is only asked for once `pickableUses` lists it; a
+/// server without it falls back to the chat's.
+export function settingOf(models: OwnerModels, use: ModelUse): ModelSetting {
+  return use === "background" ? models.background ?? models.chat : models[use];
+}
 
 /// A model id typed in: a `vendor/model` OpenRouter id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
@@ -118,7 +134,7 @@ export function pickerOptions(models: OwnerModels, use: ModelUse, listed: readon
   const found = searchModels(all, query);
   const shown = found.slice(0, SHOWN);
   const options: PickerOption[] = shown.map(model => ({ kind: "listed", model }));
-  const setting = models[use];
+  const setting = settingOf(models, use);
   const words = query.trim().toLowerCase();
 
   if (!words || `server default ${setting.default}`.includes(words)) options.unshift({ kind: "default", model: setting.default });
@@ -136,13 +152,13 @@ function bareModel(id: string): ListedModel {
 
 /// The model `use` runs on, as listed when it is.
 export function currentModel(models: OwnerModels, use: ModelUse, listed: readonly ListedModel[] | null): ListedModel {
-  const id = models[use].model;
+  const id = settingOf(models, use).model;
   return listed?.find(model => model.id === id) ?? { ...bareModel(id), suggested: false };
 }
 
 /// Whether `option` is what `use` runs on now.
 export function isCurrent(models: OwnerModels, use: ModelUse, option: PickerOption): boolean {
-  const setting = models[use];
+  const setting = settingOf(models, use);
   switch (option.kind) {
     case "default": return !setting.picked;
     case "listed": return setting.picked && setting.model === option.model.id;

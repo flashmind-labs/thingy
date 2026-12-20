@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
-import { ProvidersSection } from "./providers-view.tsx";
+import { HostsPerModel } from "./providers-view.tsx";
+import { lastHost, type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
+import { invoke } from "../ui/tauri.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, MODEL_USES, optionKey, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
+import { currentModel, formatContext, groupHeading, isCurrent, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
 export interface ModelNote {
@@ -50,54 +52,84 @@ interface ModelsViewProps {
   retryEmbedding(): void;
 }
 
-/// The models the assistant runs on: a searchable dropdown per kind of turn, with the
-/// running model's price, context and a test. Only the owner may change them.
+/// Settings > Models: what each job uses, as tiles with a picker and the host
+/// that served it last, then the hosts each model may run on. Only the owner may
+/// change the models; each user sets their own routing.
 export function ModelsView(p: ModelsViewProps) {
+  const routed = useRouted(p.models, p.embedding);
+
   return <>
-    <div className="dmuted dmodels-intro">The OpenRouter models the assistant thinks with. Every request keeps to providers that retain no data.</div>
+    <div className="dmuted dmodels-intro">Which model does each job, and which hosts may run it.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models.</div>}
-    {MODEL_USES.map(({ use, title, about }) => {
-      const testing = p.testing?.use === use ? p.testing : null;
-      return <div key={use} className="dslot">
-        <div className="dslot-head">
-          <div className="dslot-title"><b>{title}</b><small>{about}</small></div>
-          <div className="dslot-actions">
-            {p.models.can_change && <button type="button" className="dbtn" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
-            <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
-          </div>
-        </div>
-        <Current models={p.models} use={use} choices={p.choices} />
-        {p.busy?.use === use && <div className="dmuted" role="status">Checking {p.busy.text}…</div>}
-        {p.error?.use === use && <div className="derr" role="alert">{p.error.text}</div>}
-        {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok" : "derr"} role="status">{testLine(testing.test)}</div>}
-      </div>;
-    })}
-    <ProvidersSection key={p.models.chat.model} />
+    <h3 className="dsec-title">What each job uses</h3>
+    <div className="djobs">
+      {pickableUses(p.models).map(({ use, title, about }) => {
+        const testing = p.testing?.use === use ? p.testing : null;
+        const model = settingOf(p.models, use).model;
+        return <div key={use} className="djob" role="group" aria-label={title}>
+          <div className="djob-k">{title}</div>
+          <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
+          <div className="djob-h">{use === "background" ? about : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
+          {p.models.can_change && <button type="button" className="dbtn quiet small" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
+          {p.busy?.use === use && <div className="dmuted" role="status">Checking {p.busy.text}…</div>}
+          {p.error?.use === use && <div className="derr" role="alert">{p.error.text}</div>}
+          {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok" : "derr"} role="status">{testLine(testing.test)}</div>}
+        </div>;
+      })}
+      {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
+    </div>
+    {routed && <HostsPerModel routed={routed} />}
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
-    {p.embedding && <MemoryEmbeddings settings={p.embedding} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
   </>;
 }
 
-/// The model the user's memories are embedded with. A pick moves every memory to the new
-/// model on the server; the list is greyed out until the move ends, and recall reads the
-/// old model until then. A move that stopped says why, with Retry and a way back.
-function MemoryEmbeddings(p: { settings: EmbeddingSettings; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
+/// The jobs and their models, read again when a pick changes one. A server too old
+/// to list them but with provider routing gets the chat model alone; one too old for
+/// that gets null, and no hosts show.
+function useRouted(models: OwnerModels, embedding: EmbeddingSettings | null): RoutedModels | null {
+  const [routed, setRouted] = useState<RoutedModels | null>(null);
+  const key = [models.chat.model, models.voice.model, models.background?.model ?? "", embedding?.current ?? ""].join("|");
+
+  useEffect(() => {
+    let alive = true;
+    const chatOnly = async (): Promise<RoutedModels | null> => {
+      const chat = await invoke<ProviderRoutingSettings | null>("provider_routing", {});
+      return chat && { uses: [{ purpose: "chat", label: "Chat", model: chat.model, name: chat.model, tools: true }], served: [] };
+    };
+    invoke<RoutedModels | null>("routed_models").then(r => r ?? chatOnly()).then(
+      r => { if (alive) setRouted(r); },
+      (e: unknown) => console.warn("reading the models each job uses:", e));
+    return () => { alive = false; };
+  }, [key]);
+
+  return routed;
+}
+
+/// "Last reply served by Cohere", or that nothing served the model lately.
+function servedBy(routed: RoutedModels | null, model: string, what: string) {
+  const host = lastHost(routed, model);
+  return host ? <>{what} served by <b>{host}</b></> : "No calls in the last 24 hours";
+}
+
+/// Memory search: the model that finds memories by meaning. A pick moves every memory
+/// to the new model on the server; the picker is greyed out until the move ends, and
+/// recall reads the old model until then. A move that stopped says why, with Retry and a way back.
+function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | null; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
   const s = p.settings;
   const view = moveView(s);
   const locked = p.busy || pickerLocked(s);
   const lit = litModel(s);
+  const host = lastHost(p.routed, s.current);
+  const chosen = s.models.find(model => model.id === lit);
 
-  return <div className="dslot" role="group" aria-label="Memory embeddings" aria-busy={view.kind === "moving"}>
-    <div className="dtoggle"><span><b>Memory embeddings</b><small>The model that finds memories by meaning. Switching moves every memory to the new model; recall keeps using the old one until the move is done.</small></span></div>
-    <div className="dembeds dgap" role="radiogroup" aria-label="Embedding model" aria-disabled={locked}>
-      {s.models.map(model => {
-        const on = lit === model.id;
-        return <button key={model.id} type="button" className="dembed" role="radio" aria-checked={on} id={`embedding-${model.id.replace(/[^a-z0-9]+/gi, "-")}`} disabled={locked}
-          onClick={() => { if (!on) p.pick(pickFor(s, model.id)); }}>
-          <b>{model.label}{model.id === s.default && <span className="dtag">server default</span>}</b><small>{modelFacts(model)}</small>
-        </button>;
-      })}
-    </div>
+  return <div className="djob" role="group" aria-label="Memory search" aria-busy={view.kind === "moving"}>
+    <div className="djob-k">Memory search</div>
+    <select className="djob-pick" id="embedding-model" aria-label="Memory search model" value={lit} disabled={locked}
+      onChange={e => { const id = e.currentTarget.value; if (id !== lit) p.pick(pickFor(s, id)); }}>
+      {s.models.map(model => <option key={model.id} value={model.id}>{model.label}{model.id === s.default ? " (server default)" : ""}</option>)}
+    </select>
+    <div className="djob-h">{host ? <>Served by <b>{host}</b></> : "No calls in the last 24 hours"}</div>
+    {chosen && <div className="dmuted djob-facts">{modelFacts(chosen)}</div>}
     {view.kind === "moving" && <div className="dmuted" role="status" id="embeddingMove">{view.line}…</div>}
     {view.kind === "failed" && <>
       <div className="derr" role="alert" id="embeddingMove">{view.line} {view.error}</div>
@@ -172,22 +204,6 @@ function CompactChoice(p: { label: string; field: string; choices: readonly numb
   </>;
 }
 
-/// The running model: its maker's badge, name, id, prices per million, context and speed.
-function Current(p: { models: OwnerModels; use: ModelUse; choices: ListedModel[] | null }) {
-  const model = currentModel(p.models, p.use, p.choices);
-  const facts = [
-    model.input_price !== null || model.output_price !== null ? `${formatPrice(model.input_price)} in · ${formatPrice(model.output_price)} out per 1M` : "",
-    model.context_length !== null ? `${formatContext(model.context_length)} context` : "",
-    model.first_token_ms ? `first words in ~${seconds(model.first_token_ms)}` : "",
-  ].filter(Boolean);
-
-  return <div className="dslot-now">
-    <Badge id={model.id} />
-    <span><b>{model.name}{!p.models[p.use].picked && <span className="dtag">server default</span>}</b>
-      <small><code>{model.id}</code>{facts.length > 0 && ` · ${facts.join(" · ")}`}</small></span>
-  </div>;
-}
-
 /// The maker's logo, or a plain model mark for a maker without one.
 function Badge(p: { id: string }) {
   const logo = makerLogo(p.id);
@@ -197,7 +213,7 @@ function Badge(p: { id: string }) {
 
 /// The model picker: the shared searchable dropdown over the models one kind of turn may run on.
 function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; choices: ListedModel[] | null; locked: boolean; pick(model: string | null): void }) {
-  const setting = p.models[p.use];
+  const setting = settingOf(p.models, p.use);
   const current = currentModel(p.models, p.use, p.choices);
   const label = setting.picked ? current.name : `Server default (${current.name})`;
 

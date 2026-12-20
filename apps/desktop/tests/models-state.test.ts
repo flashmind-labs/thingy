@@ -6,6 +6,7 @@ const models = (picked: string | null): OwnerModels => ({
   can_change: true,
   chat: { model: picked ?? "deepseek/flash", default: "deepseek/flash", picked: picked !== null },
   voice: { model: "deepseek/flash", default: "deepseek/flash", picked: false },
+  background: null,
   suggested: ["deepseek/flash", "google/fast"],
 });
 

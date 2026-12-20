@@ -7,9 +7,10 @@ use crate::{
 };
 use thingy_proto::{
     ApiError, CompactionSettings, Credits, EmbeddingSettings, GetCompactionSettings,
-    GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ModelEndpoint, ModelTest,
-    ModelUse, OwnerModelChoices, OwnerModels, ProviderRouting, ProviderRoutingSettings,
-    RetryEmbeddingMove, SetCompactionSettings, SetEmbeddingModel, SetProviderRouting, UsageDetails,
+    GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ListRoutedModels, ModelEndpoint,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderRouting, ProviderRoutingSettings,
+    RetryEmbeddingMove, RoutedModels, SetCompactionSettings, SetEmbeddingModel, SetProviderRouting,
+    UsageDetails,
 };
 use uuid::Uuid;
 
@@ -85,25 +86,43 @@ pub async fn set_compaction_settings(
     }
 }
 
-/// How the user's calls to the chat model pick OpenRouter's providers;
-/// `None` from a server too old to say.
+/// Every model the server calls for the user, by job, with the hosts of
+/// the last 24 hours; `None` from a server too old to say.
 #[tauri::command]
-pub async fn provider_routing(thingy: Service<'_>) -> Result<Option<ProviderRoutingSettings>> {
-    match thingy.call(GetProviderRouting {}).await {
-        Ok(settings) => Ok(Some(settings)),
+pub async fn routed_models(thingy: Service<'_>) -> Result<Option<RoutedModels>> {
+    match thingy.call(ListRoutedModels {}).await {
+        Ok(models) => Ok(Some(models)),
         Err(e) if unknown_op(&e) => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-/// Saves the user's provider routing, or with none goes back to the
+/// How the user's calls to `model` (the chat model with none) pick
+/// OpenRouter's providers; `None` from a server too old to say.
+#[tauri::command]
+pub async fn provider_routing(
+    thingy: Service<'_>,
+    model: Option<String>,
+) -> Result<Option<ProviderRoutingSettings>> {
+    match thingy.call(GetProviderRouting { model }).await {
+        Ok(settings) => Ok(Some(settings)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Saves the user's routing of `model`, or with none goes back to the
 /// server's; the server answers with what it saved, or says why it refused.
 #[tauri::command]
 pub async fn set_provider_routing(
     thingy: Service<'_>,
+    model: Option<String>,
     routing: Option<ProviderRouting>,
 ) -> Result<ProviderRoutingSettings> {
-    match thingy.call(SetProviderRouting { routing }).await {
+    match thingy.call(SetProviderRouting { routing, model }).await {
         Err(DesktopError::Api(ApiError::BadRequest { message })) => {
             Err(DesktopError::BadRequest(message))
         }
@@ -111,10 +130,13 @@ pub async fn set_provider_routing(
     }
 }
 
-/// The OpenRouter endpoints that serve the chat model.
+/// The OpenRouter endpoints that serve `model` (the chat model with none).
 #[tauri::command]
-pub async fn model_endpoints(thingy: Service<'_>) -> Result<Vec<ModelEndpoint>> {
-    match thingy.call(ListModelEndpoints {}).await {
+pub async fn model_endpoints(
+    thingy: Service<'_>,
+    model: Option<String>,
+) -> Result<Vec<ModelEndpoint>> {
+    match thingy.call(ListModelEndpoints { model }).await {
         Err(DesktopError::Api(ApiError::BadRequest { message })) => {
             Err(DesktopError::BadRequest(message))
         }

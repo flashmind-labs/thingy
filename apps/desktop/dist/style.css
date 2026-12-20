@@ -356,11 +356,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dslot-title b { font-weight: 500; font-size: 13.5px }
 .dslot-title small { font-size: 12.5px; color: var(--muted) }
 .dslot-actions { flex: none; display: flex; gap: 8px; align-items: center }
-.dslot-now { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border) }
-.dslot-now > span:last-child { min-width: 0; display: grid; line-height: 18px }
-.dslot-now b { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center }
-.dslot-now small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.dslot-now code { font-family: var(--mono); font-size: 11.5px }
 .dslot-ok { color: var(--accent) }
 .dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
 .dvendor svg { width: 18px; height: 18px; display: block }
@@ -474,26 +469,54 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchip-input:focus { border-color: var(--accent) }
 .dchip-input[aria-invalid="true"] { border-color: var(--err) }
 .dchip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent); border-color: var(--accent) }
-.dprov-f { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; align-items: start }
-.dprov-f > span:first-child { display: grid; line-height: 19px }
-.dprov-f b { font-weight: 500; font-size: 13.5px }
-.dprov-f small { font-size: 12.5px; color: var(--muted) }
-.dprov-order { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px }
-.dprov-order li { display: flex; gap: 6px; align-items: center; font-size: 12.5px }
-.dprov-order li span { flex: 1 }
-.dprov-tbl { width: 100%; border-collapse: collapse; font-size: 12px }
-.dprov-tbl th, .dprov-tbl td { text-align: left; padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: middle }
-.dprov-tbl thead th { color: var(--muted); font-weight: 500; border-top: 0 }
-.dprov-tbl tbody th { font-weight: 500 }
-.dprov-tbl tr[data-passing="false"] > :not(:last-child) { color: var(--muted) }
-.dprov-tbl .dchip { min-height: 22px; padding: 0 8px; font-size: 11.5px }
-.dprov-acts { display: flex; gap: 8px; align-items: center }
+.dsec-title { margin: 20px 0 8px; font-size: 11.5px; line-height: 16px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600 }
+.djobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px }
+.djob { display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
+.djob-k { font-size: 12px; line-height: 16px; color: var(--muted) }
+.djob-h { font-size: 12px; line-height: 16px; color: var(--muted) }
+.djob-h b { color: var(--ok); font-weight: 500 }
+.djob .dcombo { width: 100%; min-width: 0 }
+.djob .dcombo-field { width: 100% }
+.djob > .dbtn { justify-self: start }
+.djob-pick { width: 100%; min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; padding: 0 8px }
+.djob-facts { font-size: 12px }
+.dhosts { display: grid; gap: 12px }
+.dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }
+.dcard-head { display: flex; width: 100%; gap: 12px; align-items: center; padding: 14px 16px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer }
+.dcard-head > span:first-child { display: grid; gap: 4px }
+.dcard-name { font-size: 15px; line-height: 22px; font-weight: 600 }
+.dcard-tags { display: flex; flex-wrap: wrap; gap: 4px }
+.dcard-tags .dtag.quiet { opacity: .7 }
+.dcard-sum { margin-left: auto; display: grid; text-align: right; font-size: 12px; line-height: 16px; color: var(--muted) }
+.dcard-sum b { color: var(--fg); font-weight: 500 }
+.dcard-body { display: grid; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--border) }
+.dcard-note { margin: 0; font-size: 12px }
+.dfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 14px }
+.dfilter { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted) }
+.dfilter select, .dfilter-find { min-height: 26px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; font-size: 12px; padding: 0 8px }
+.dfilter-find { margin-left: auto; width: 180px }
+.dfilters .dchip { min-height: 22px; padding: 0 8px; font-size: 11.5px }
+.dhosts-scroll { max-height: min(60vh, 560px); overflow: auto; scrollbar-width: thin; border-top: 1px solid var(--border) }
+.dhosts-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px }
+.dhosts-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--elev); color: var(--muted); font-weight: 500; font-size: 12px }
+.dhosts-tbl th, .dhosts-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap }
+.dhosts-tbl tbody th { font-weight: 500 }
+.dhosts-tbl tr.out > :not(:last-child) { color: var(--muted) }
+.dhosts-sec th { padding-top: 14px; border-bottom: 0; color: var(--muted); font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; font-weight: 500 }
+.dhosts-rank { display: inline-flex; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); font-size: 12px }
+.dhosts-drag { margin-right: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); cursor: grab; font: inherit }
+.dhosts-drag:focus-visible { outline: 2px solid var(--accent); border-radius: 4px }
+.dhosts-ok { font-size: 12px; color: var(--ok) }
+.dhosts-why { font-size: 12px; color: var(--warn) }
+.dhosts-more { margin-top: 4px }
+.dseg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden }
+.dseg button { padding: 2px 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; line-height: 16px; cursor: pointer }
+.dseg button + button { border-left: 1px solid var(--border) }
+.dseg button[aria-pressed="true"] { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--fg) }
+.dseg button.skip[aria-pressed="true"] { background: color-mix(in srgb, var(--err) 24%, transparent); color: var(--fg) }
+.dcard-foot { display: flex; align-items: center; gap: 8px }
+.dcard-served { margin: 0; font-size: 12px }
 .dchip.day { min-width: 34px; padding: 0 8px }
-.dembeds { display: grid; gap: 6px }
-.dembed { display: grid; text-align: left; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); line-height: 18px }
-.dembed b { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center }
-.dembed small { font-size: 12px; color: var(--muted) }
-.dembed[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent); border-color: var(--accent) }
 .dembed:disabled { opacity: .5 }
 .dchip:disabled { opacity: .5 }
 #setModel { flex: none; max-width: 46%; min-height: 28px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12.5px }

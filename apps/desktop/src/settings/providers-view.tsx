@@ -1,106 +1,183 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type DragEvent, type KeyboardEvent } from "react";
 import { invoke } from "../ui/tauri.ts";
-import { formatPrice } from "./models-state.ts";
 import {
-  QUANTIZATIONS, SORTS, moved, passingLine, providerRows, roleOf, routingChanged, routingProblem, toggleQuantization, withRole,
-  type ModelEndpoint, type ProviderRole, type ProviderRouting, type ProviderRoutingSettings, type Sort,
+  QUANTIZATIONS, hostGroups, matching, modelCards, perMillion, reasonLine, reordered, retention, roleOf, routingProblem, servedLine, sharedNote, summary, toggleQuantization, withRole,
+  type HostRole, type HostRow, type ModelCard, type ModelEndpoint, type ProviderRouting, type ProviderRoutingSettings, type RoutedModels, type Sort,
 } from "./providers-state.ts";
+
+/// How many passing hosts outside the preferred ones, and how many filtered out, show before "Show more".
+const PASSING_SHOWN = 5;
+const OUT_SHOWN = 3;
+
+/// Hosts per model: one card per model the jobs above run on, tagged with those
+/// jobs. The first card starts open. Hidden on a server too old for provider routing.
+export function HostsPerModel({ routed }: { routed: RoutedModels }) {
+  const cards = modelCards(routed);
+  if (!cards.length) return null;
+
+  return <section className="dhosts" aria-label="Hosts per model">
+    <h3 className="dsec-title">Hosts per model</h3>
+    {cards.map((card, i) => <HostCard key={card.model} card={card} startOpen={i === 0} served={routed.served.find(s => s.model === card.model) ?? null} />)}
+  </section>;
+}
 
 /// The endpoints as read: loading, read, or why OpenRouter could not be read.
 type Endpoints = { kind: "loading" } | { kind: "read"; list: ModelEndpoint[] } | { kind: "failed"; error: string };
 
-/// Providers: how calls to the chat model pick among OpenRouter's providers,
-/// with Beep's routing options, the providers that serve the model and which
-/// of them pass. Edits stay a draft until Save. Hidden on a server too old to say.
-export function ProvidersSection() {
+/// One model's card: a header with its jobs and a summary, and a body with the
+/// filters and its hosts in three groups. Every change saves at once.
+function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels["served"][number] | null }) {
+  const { card } = p;
+  const [open, setOpen] = useState(p.startOpen);
   const [settings, setSettings] = useState<ProviderRoutingSettings | null>(null);
-  const [draft, setDraft] = useState<ProviderRouting | null>(null);
+  const [routing, setRouting] = useState<ProviderRouting | null>(null);
   const [endpoints, setEndpoints] = useState<Endpoints>({ kind: "loading" });
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [morePassing, setMorePassing] = useState(false);
+  const [moreOut, setMoreOut] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    invoke<ProviderRoutingSettings | null>("provider_routing").then(s => { if (alive) setSettings(s); }, (e: unknown) => console.warn("reading provider routing:", e));
-    invoke<ModelEndpoint[]>("model_endpoints").then(
+    invoke<ProviderRoutingSettings | null>("provider_routing", { model: card.model }).then(
+      s => { if (alive && s) { setSettings(s); setRouting(s.routing); } },
+      (e: unknown) => { if (alive) setError(String(e)); });
+    invoke<ModelEndpoint[]>("model_endpoints", { model: card.model }).then(
       list => { if (alive) setEndpoints({ kind: "read", list }); },
       (e: unknown) => { if (alive) setEndpoints({ kind: "failed", error: String(e) }); });
     return () => { alive = false; };
-  }, []);
+  }, [card.model]);
 
-  if (!settings) return null;
-  const routing = draft ?? settings.routing;
-  const set = (change: Partial<ProviderRouting>) => { setDraft({ ...routing, ...change }); setError(null); };
-  const problem = routingProblem(routing);
-  const changed = routingChanged(settings.routing, routing);
+  if (!settings || !routing) return error ? <div className="derr" role="alert">{error}</div> : null;
 
   const save = async (next: ProviderRouting | null) => {
-    setSaving(true); setError(null);
+    const problem = next ? routingProblem(next) : "";
+    if (problem) { setError(problem); return; }
+    const before = routing;
+    if (next) setRouting(next);
+    setError(null);
     try {
-      setSettings(await invoke<ProviderRoutingSettings>("set_provider_routing", { routing: next }));
-      setDraft(null);
-    } catch (e) { setError(String(e)); } finally { setSaving(false); }
+      const saved = await invoke<ProviderRoutingSettings>("set_provider_routing", { model: card.model, routing: next });
+      setSettings(saved);
+      // An edit made while this one saved stays; only going back to the server's routing takes its answer.
+      if (!next) setRouting(saved.routing);
+    } catch (e) { setRouting(before); setError(String(e)); }
   };
+  const list = endpoints.kind === "read" ? endpoints.list : [];
+  const groups = hostGroups(list, routing, card.tools);
+  const head = summary(groups, routing);
+  const note = sharedNote(card);
+  const bodyId = `hosts-${card.model.replace(/[^a-z0-9]+/gi, "-")}`;
 
-  const sorts: [string, Sort | null][] = [["Default", null], ...SORTS.map((s): [string, Sort] => [s[0]?.toUpperCase() + s.slice(1), s])];
-
-  return <div className="dslot dprov" role="group" aria-label="Providers">
-    <div className="dslot-title"><b>Providers{!settings.saved && <span className="dtag">server routing</span>}</b>
-      <small>How calls to <code>{settings.model}</code> pick among OpenRouter's providers. Yours only.</small></div>
-    <Field label="Zero data retention" help="Only endpoints that keep no prompts."><Chips label="Zero data retention" values={[["Account setting", null], ["Require", true], ["Off", false]]} selected={v => routing.zdr === v} pick={v => set({ zdr: v })} /></Field>
-    <Field label="Allowed quantizations" help={routing.quantizations.length ? "Weight precisions providers may serve." : "None picked: any precision."}><Chips label="Allowed quantizations" values={QUANTIZATIONS.map(q => [q, q])} selected={v => routing.quantizations.includes(v)} pick={v => set({ quantizations: toggleQuantization(routing, v) })} /></Field>
-    <Field label="Sort providers by" help="Default: OpenRouter balances price and uptime."><Chips label="Sort providers by" values={sorts} selected={v => routing.sort === v} pick={v => set({ sort: v })} /></Field>
-    <Field label="Allow fallbacks" help="Try other providers when the first ones fail."><Chips label="Allow fallbacks" values={[["On (OpenRouter default)", null], ["Off", false]]} selected={v => (routing.allow_fallbacks === true ? null : routing.allow_fallbacks) === v} pick={v => set({ allow_fallbacks: v })} /></Field>
-    <Field label="Preferred order" help={routing.order.length ? "Tried first, top to bottom." : "None: OpenRouter's ranking. Prefer a provider below."}>
-      <ol className="dprov-order" aria-label="Preferred order">{routing.order.map((provider, i) => <li key={provider}>
-        <span>{provider}</span>
-        <button type="button" className="dbtn quiet small" aria-label={`Move ${provider} up`} disabled={i === 0} onClick={() => set(moved(routing, provider, -1))}>Up</button>
-        <button type="button" className="dbtn quiet small" aria-label={`Move ${provider} down`} disabled={i === routing.order.length - 1} onClick={() => set(moved(routing, provider, 1))}>Down</button>
-        <button type="button" className="dbtn quiet small" aria-label={`Stop preferring ${provider}`} onClick={() => set(withRole(routing, provider, "any"))}>Remove</button>
-      </li>)}</ol>
-    </Field>
-    <Endpoints endpoints={endpoints} routing={routing} set={set} />
-    <div className="dprov-acts">
-      <button type="button" className="dbtn pri" id="providersSave" disabled={saving || !changed || problem !== ""} onClick={() => void save(routing)}>{saving ? "Saving…" : "Save"}</button>
-      <button type="button" className="dbtn quiet" hidden={!changed} onClick={() => { setDraft(null); setError(null); }}>Discard</button>
-      {settings.saved && !changed && <button type="button" className="dbtn quiet" disabled={saving} onClick={() => void save(null)}>Use server routing</button>}
-      <span className="derr" role="alert">{problem || error}</span>
-    </div>
+  return <div className="dcard" role="group" aria-label={card.name} data-open={open}>
+    <button type="button" className="dcard-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+      <span><b className="dcard-name">{card.name}</b>
+        <span className="dcard-tags">{card.tags.map(tag => <span key={tag} className="dtag">{tag}</span>)}{!settings.saved && <span className="dtag quiet">server routing</span>}</span></span>
+      <span className="dcard-sum"><b>{endpoints.kind === "read" ? head.count : "Reading hosts…"}</b><small>{head.detail}</small></span>
+    </button>
+    {open && <div className="dcard-body" id={bodyId}>
+      {note && <p className="dmuted dcard-note">{note}</p>}
+      <Filters routing={routing} query={query} setQuery={setQuery} change={next => void save(next)} />
+      {endpoints.kind === "loading" && <div className="dmuted" role="status">Reading OpenRouter's hosts…</div>}
+      {endpoints.kind === "failed" && <div className="derr" role="alert">{endpoints.error}</div>}
+      {endpoints.kind === "read" && <div className="dhosts-scroll">
+        <table className="dhosts-tbl" aria-label={`Hosts for ${card.name}`}>
+          <thead><tr><th>Host</th><th>Precision</th><th>{list.some(e => e.output_price !== null) ? "Per 1M in / out" : "Per 1M in"}</th><th>Uptime</th><th>Retention</th>{card.tools && <th>Tools</th>}<th>Status</th><th>Use</th></tr></thead>
+          <tbody>
+            <Section title="Preferred, in order" rows={matching(groups.preferred, query)} card={card} routing={routing} change={next => void save(next)}
+              drag={{ dragging, start: setDragging, drop: (provider, to) => { setDragging(null); void save(reordered(routing, provider, to)); } }} />
+            <Section title={routing.allow_fallbacks === false ? "Also pass your filters (not used: fallbacks are off)" : "Also pass your filters (used only if fallbacks are on)"}
+              rows={matching(groups.passing, query)} card={card} routing={routing} change={next => void save(next)} limit={morePassing ? null : PASSING_SHOWN} more={() => setMorePassing(true)} moreText={n => `Show ${n} more that pass`} />
+            <Section title="Filtered out" rows={matching(groups.out, query)} card={card} routing={routing} change={next => void save(next)} limit={moreOut ? null : OUT_SHOWN} more={() => setMoreOut(true)} moreText={n => `Show ${n} more filtered out`} />
+          </tbody>
+        </table>
+      </div>}
+      <div className="dcard-foot">
+        <p className="dmuted dcard-served" id={`${bodyId}-served`}>{servedLine(p.served)}</p>
+        {settings.saved && <button type="button" className="dbtn quiet small" onClick={() => void save(null)}>Use server routing</button>}
+      </div>
+      {error && <div className="derr" role="alert">{error}</div>}
+    </div>}
   </div>;
 }
 
-/// The providers serving the chat model, each with what it costs, whether it passes, and its role.
-function Endpoints(p: { endpoints: Endpoints; routing: ProviderRouting; set(change: Partial<ProviderRouting>): void }) {
-  if (p.endpoints.kind === "loading") return <div className="dmuted" role="status">Reading OpenRouter's providers…</div>;
-  if (p.endpoints.kind === "failed") return <div className="derr" role="alert">{p.endpoints.error}</div>;
-  const rows = providerRows(p.endpoints.list, p.routing);
-  const roles: [string, ProviderRole][] = [["Any", "any"], ["Prefer", "preferred"], ["Only", "only"], ["Ignore", "ignored"]];
+/// Precision chips, zero data retention and fallbacks switches, the sort and a host search.
+function Filters(p: { routing: ProviderRouting; query: string; setQuery(query: string): void; change(next: ProviderRouting): void }) {
+  const r = p.routing;
+  const sorts: [string, Sort | null][] = [["Your order", null], ["Price", "price"], ["Speed", "throughput"], ["Latency", "latency"]];
+
+  return <div className="dfilters">
+    <div className="dfilter"><span>Precision</span><span className="dchips" role="group" aria-label="Precision">
+      {QUANTIZATIONS.map(q => <button type="button" key={q} className="dchip" aria-pressed={r.quantizations.includes(q)} onClick={() => p.change({ ...r, quantizations: toggleQuantization(r, q) })}>{q}</button>)}
+    </span></div>
+    <div className="dfilter"><span>Zero data retention</span>
+      <button type="button" className="dswitch" role="switch" aria-label="Zero data retention" aria-checked={r.zdr === true} onClick={() => p.change({ ...r, zdr: r.zdr !== true })} /></div>
+    <div className="dfilter"><span>Fallbacks</span>
+      <button type="button" className="dswitch" role="switch" aria-label="Fallbacks" aria-checked={r.allow_fallbacks !== false} onClick={() => p.change({ ...r, allow_fallbacks: r.allow_fallbacks === false ? null : false })} /></div>
+    <label className="dfilter"><span>Sort</span>
+      <select aria-label="Sort" value={r.sort ?? ""} onChange={e => p.change({ ...r, sort: sorts.find(([, s]) => (s ?? "") === e.currentTarget.value)?.[1] ?? null })}>
+        {sorts.map(([text, s]) => <option key={text} value={s ?? ""}>{text}</option>)}
+      </select></label>
+    <input type="search" className="dfilter-find" aria-label="Find a host" placeholder="Find a host" value={p.query} onChange={e => p.setQuery(e.currentTarget.value)} />
+  </div>;
+}
+
+/// Dragging preferred rows: which host is held, and where it was dropped.
+interface Drag {
+  dragging: string | null;
+  start(provider: string | null): void;
+  drop(provider: string, to: number): void;
+}
+
+/// One group of rows under its heading row, cut at `limit` with a "Show more" row.
+function Section(p: { title: string; rows: HostRow[]; card: ModelCard; routing: ProviderRouting; change(next: ProviderRouting): void; drag?: Drag; limit?: number | null; more?: () => void; moreText?: (n: number) => string }) {
+  if (!p.rows.length) return null;
+  const columns = p.card.tools ? 8 : 7;
+  const shown = p.limit == null ? p.rows : p.rows.slice(0, p.limit);
+  const hidden = p.rows.length - shown.length;
 
   return <>
-    <div className="dmuted" role="status" id="providersPassing">{passingLine(rows)}</div>
-    <table className="dprov-tbl" aria-label="OpenRouter providers">
-      <thead><tr><th>Provider</th><th>Precision</th><th>Per 1M in / out</th><th>Uptime</th><th>ZDR</th><th>Passes</th><th>Use</th></tr></thead>
-      <tbody>{rows.map(row => {
-        const role = roleOf(p.routing, row.provider);
-        return <tr key={row.provider} aria-label={row.provider} data-passing={row.passing > 0}>
-          <th scope="row">{row.provider}</th>
-          <td>{row.quantizations.join(", ")}</td>
-          <td>{formatPrice(row.input_price)} / {formatPrice(row.output_price)}</td>
-          <td>{row.uptime === null ? "?" : `${row.uptime.toFixed(1)}%`}</td>
-          <td>{row.zdr === null ? "?" : row.zdr ? "Yes" : "No"}</td>
-          <td>{row.blocked ?? (row.passing === row.total ? "Yes" : `${row.passing} of ${row.total}`)}</td>
-          <td><Chips label={`Use ${row.provider}`} values={roles} selected={v => role === v} pick={v => p.set(withRole(p.routing, row.provider, v))} /></td>
-        </tr>;
-      })}</tbody>
-    </table>
+    <tr className="dhosts-sec"><th colSpan={columns} scope="colgroup">{p.title}</th></tr>
+    {shown.map(row => <Row key={row.endpoint.tag + row.endpoint.provider} row={row} card={p.card} routing={p.routing} change={p.change} drag={p.drag ?? null} />)}
+    {hidden > 0 && p.more && p.moreText && <tr><td colSpan={columns}><button type="button" className="dbtn quiet small dhosts-more" onClick={p.more}>{p.moreText(hidden)}</button></td></tr>}
   </>;
 }
 
-function Field({ label, help, children }: { label: string; help: string; children: ReactNode }) {
-  return <div className="dprov-f"><span><b>{label}</b><small>{help}</small></span>{children}</div>;
-}
+/// One host: what it costs and serves, whether it passes and its role buttons.
+/// A preferred row has a handle to drag it, or to move it with the arrow keys.
+function Row(p: { row: HostRow; card: ModelCard; routing: ProviderRouting; change(next: ProviderRouting): void; drag: Drag | null }) {
+  const { endpoint: e, reasons } = p.row;
+  const role = roleOf(p.routing, e.provider);
+  const at = p.routing.order.indexOf(e.provider);
+  const roles: [string, HostRole][] = [["Any", "any"], ["Prefer", "preferred"], ["Only", "only"], ["Skip", "ignored"]];
+  const drag = p.drag;
+  const dragProps = drag ? {
+    onDragOver: (event: DragEvent) => { if (drag.dragging) event.preventDefault(); },
+    onDrop: (event: DragEvent) => { event.preventDefault(); if (drag.dragging && drag.dragging !== e.provider) drag.drop(drag.dragging, at); else drag.start(null); },
+  } : {};
+  const keys = (event: KeyboardEvent) => {
+    const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!by) return;
+    event.preventDefault();
+    p.change(reordered(p.routing, e.provider, at + by));
+  };
 
-function Chips<T>({ label, values, selected, pick }: { label: string; values: readonly (readonly [string, T])[]; selected(value: T): boolean; pick(value: T): void }) {
-  return <span className="dchips" role="group" aria-label={label}>{values.map(([text, value]) =>
-    <button type="button" className="dchip" key={text} aria-pressed={selected(value)} onClick={() => pick(value)}>{text}</button>)}</span>;
+  return <tr aria-label={p.row.label} data-passing={!reasons.length} className={reasons.length ? "out" : undefined} {...dragProps}>
+    <th scope="row">
+      {drag && <button type="button" className="dhosts-drag" draggable aria-label={`Reorder ${e.provider}`} title="Drag, or use the arrow keys"
+        onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", e.provider); drag.start(e.provider); }}
+        onDragEnd={() => drag.start(null)} onKeyDown={keys}>⋮⋮</button>}
+      {drag && <span className="dhosts-rank">{at + 1}</span>}
+      {p.row.label}
+    </th>
+    <td>{e.quantization}</td>
+    <td>{perMillion(e.input_price)}{e.output_price !== null && ` / ${perMillion(e.output_price)}`}</td>
+    <td>{e.uptime === null ? "?" : `${e.uptime.toFixed(1)}%`}</td>
+    <td>{retention(e)}</td>
+    {p.card.tools && <td>{e.tools ? "Yes" : "No"}</td>}
+    <td>{reasons.length ? <span className="dhosts-why">{reasonLine(reasons)}</span> : <span className="dhosts-ok">Passes</span>}</td>
+    <td><span className="dseg" role="group" aria-label={`Use ${p.row.label}`}>{roles.map(([text, value]) =>
+      <button type="button" key={value} className={value === "ignored" ? "skip" : undefined} aria-pressed={role === value} onClick={() => { if (role !== value) p.change(withRole(p.routing, e.provider, value)); }}>{text}</button>)}</span></td>
+  </tr>;
 }

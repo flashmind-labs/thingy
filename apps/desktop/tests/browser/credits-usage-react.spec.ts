@@ -9,6 +9,11 @@ const usage_details = {
   background: { ...totals, calls: 1, input_tokens: 4000, output_tokens: 300, reasoning_tokens: null, cost: 0.004 },
   last_reply: { ...totals, calls: 2, input_tokens: 12_300, cached_tokens: 9_800, output_tokens: 410, reasoning_tokens: null, cost: 0.011 },
   served_by: ["Parasail"],
+  background_served_by: ["DeepInfra"],
+  served_last_day: [
+    { model: "vendor/chat-model", hosts: [{ provider: "Parasail", calls: 30 }, { provider: "DeepInfra", calls: 4 }], calls: 34, last: "Parasail" },
+    { model: "google/gemini-embedding-2", hosts: [{ provider: "Google", calls: 12 }], calls: 12, last: "Google" },
+  ],
 };
 const shot = process.env.USAGE_SCREEN;
 
@@ -21,10 +26,13 @@ test("the credits popover shows the account's, the chat's and the last reply's u
   const account = pop.getByRole("region", { name: "Account" });
   await expect(account.getByRole("row")).toHaveText(["Today$0.42", "This week$3.10", "This month$12.25", "Total spent$86.60"]);
   const chat = pop.getByRole("region", { name: "This chat" });
-  await expect(chat.getByRole("row")).toHaveText(["Cost4 calls$0.042", "Input38k cached45.2k", "Output640 reasoning1.8k", "Background1 call, 4.3k tokens$0.004"]);
+  await expect(chat.getByRole("row")).toHaveText(["Cost4 calls$0.042", "Input38k cached45.2k", "Output640 reasoning1.8k", "Background1 call, 4.3k tokens$0.004", "Background served byDeepInfra"]);
   const last = pop.getByRole("region", { name: "Last reply" });
   await expect(last.getByRole("row").first()).toHaveText("Cost2 calls$0.011");
   await expect(last.getByRole("row").last()).toHaveText("Served byParasail");
+  // Live, background and memory search calls count in the last 24 hours, by model.
+  const day = pop.getByRole("region", { name: "Last 24 hours" });
+  await expect(day.getByRole("row")).toHaveText(["vendor/chat-model34 callsParasail 30, DeepInfra 4", "google/gemini-embedding-212 callsGoogle 12"]);
   if (shot) await page.screenshot({ path: shot });
 
   // The shortcut has the keys when the popover opens: Enter opens the page.

@@ -67,6 +67,8 @@ test("the popover groups the account, the chat with its background work, and the
     background: { ...totals, calls: 1, input_tokens: 4000, output_tokens: 300, reasoning_tokens: null, cost: 0.004 },
     last_reply: { ...totals, calls: 1, reasoning_tokens: null, cached_tokens: 0 },
     served_by: ["Alpha", "Beta"],
+    background_served_by: ["Gamma"],
+    served_last_day: [],
   };
   const sections = usageSections(details);
   assert.deepEqual(sections.map(s => s.title), ["Account", "This chat", "Last reply"]);
@@ -76,6 +78,7 @@ test("the popover groups the account, the chat with its background work, and the
     { label: "Input", value: "45.2k", aside: "38k cached" },
     { label: "Output", value: "1.8k", aside: "640 reasoning" },
     { label: "Background", value: "$0.004", aside: "1 call, 4.3k tokens" },
+    { label: "Background served by", value: "Gamma", aside: null },
   ]);
   // Unknown reasoning and nothing cached leave the asides out.
   assert.deepEqual(sections[2]?.rows.map(r => r.aside), ["1 call", null, null, null]);
@@ -86,5 +89,15 @@ test("the popover groups the account, the chat with its background work, and the
 test("an old server or a chat with no turns shows only what is known", () => {
   assert.deepEqual(usageSections(null), []);
   const none = { today: null, week: null, month: null, total: null };
-  assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [] }), []);
+  assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: [] }), []);
+});
+
+test("the last 24 hours list each model with its hosts, live and background calls included", () => {
+  const none = { today: null, week: null, month: null, total: null };
+  const model = (id: string, calls: number) => ({ model: id, hosts: [{ provider: "Alpha", calls: calls - 1 }, { provider: "Beta", calls: 1 }], calls, last: "Alpha" });
+  const served = [model("ds/flash", 40), model("google/gemini-embedding-2", 9), model("a/1", 5), model("a/2", 4), model("a/3", 3), model("a/4", 2), model("a/5", 2)];
+  const sections = usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: served });
+  assert.deepEqual(sections.map(s => s.title), ["Last 24 hours"]);
+  assert.deepEqual(sections[0]?.rows[0], { label: "ds/flash", value: "Alpha 39, Beta 1", aside: "40 calls" });
+  assert.deepEqual(sections[0]?.rows.at(-1), { label: "2 more models", value: "4 calls", aside: null });
 });

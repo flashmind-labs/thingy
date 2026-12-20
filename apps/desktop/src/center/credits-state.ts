@@ -73,7 +73,24 @@ export interface UsageDetails {
   last_reply: UsageTotals | null;
   /// The providers OpenRouter sent the last reply's calls to; empty when none was recorded.
   served_by: string[];
+  /// The providers that served the chat's background work; empty when none was recorded.
+  background_served_by: string[];
+  /// The user's calls over the last 24 hours by model, live, background and memory
+  /// search included.
+  served_last_day: ModelServed[];
 }
+
+/// Who served one model's calls (ModelServed).
+export interface ModelServed {
+  model: string;
+  /// Most calls first.
+  hosts: { provider: string; calls: number }[];
+  calls: number;
+  last: string | null;
+}
+
+/// How many models the last 24 hours list before folding the rest into one line.
+const SERVED_SHOWN = 5;
 
 /// USD the server's OpenRouter key spent, each null when OpenRouter does not say.
 export interface AccountSpend {
@@ -103,7 +120,7 @@ export interface UsageRow {
 
 /// A titled group of rows: Account, This chat or Last reply.
 export interface UsageSection {
-  title: "Account" | "This chat" | "Last reply";
+  title: "Account" | "This chat" | "Last reply" | "Last 24 hours";
   rows: UsageRow[];
 }
 
@@ -118,6 +135,8 @@ export function usageSections(details: UsageDetails | null): UsageSection[] {
     const rows = totalsRows(details.chat);
     const upkeep = details.background;
     if (upkeep) rows.push({ label: "Background", value: cost(upkeep.cost), aside: `${calls(upkeep.calls)}, ${tokens(upkeep.input_tokens + upkeep.output_tokens)} tokens` });
+    const upkeepHosts = details.background_served_by;
+    if (upkeep && upkeepHosts.length) rows.push({ label: "Background served by", value: upkeepHosts.join(", "), aside: null });
     sections.push({ title: "This chat", rows });
   }
 
@@ -127,7 +146,22 @@ export function usageSections(details: UsageDetails | null): UsageSection[] {
     if (served.length) rows.push({ label: "Served by", value: served.join(", "), aside: null });
     sections.push({ title: "Last reply", rows });
   }
+
+  const served = servedRows(details.served_last_day);
+  if (served.length) sections.push({ title: "Last 24 hours", rows: served });
   return sections;
+}
+
+/// One row per model with its hosts, the busiest models first, the rest folded into one row.
+function servedRows(served: readonly ModelServed[]): UsageRow[] {
+  const rows = served.slice(0, SERVED_SHOWN).map((model): UsageRow => ({
+    label: model.model,
+    value: model.hosts.map(host => `${host.provider} ${host.calls}`).join(", "),
+    aside: calls(model.calls),
+  }));
+  const rest = served.slice(SERVED_SHOWN);
+  if (rest.length) rows.push({ label: `${rest.length} more ${rest.length === 1 ? "model" : "models"}`, value: calls(rest.reduce((n, model) => n + model.calls, 0)), aside: null });
+  return rows;
 }
 
 function accountRows(spend: AccountSpend): UsageRow[] {
