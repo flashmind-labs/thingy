@@ -263,6 +263,8 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 .dor::before, .dor::after { content: ""; flex: 1; border-top: 1px solid var(--border) }
 .dbtn.quiet { border-color: transparent; background: none; color: var(--muted) }
 .dbtn.quiet:hover { color: var(--fg); border-color: var(--border) }
+.dbtn.pin-btn { padding: 0 8px }
+.dbtn.pin-btn.on { color: var(--accent) }
 .dbtn.quiet.warn { color: var(--err) }
 .dtag { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elev); color: var(--muted) }
 .dwin p { margin: 0; color: var(--muted); font-size: 13px; line-height: 19px; max-width: 40ch }

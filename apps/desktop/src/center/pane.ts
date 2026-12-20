@@ -1,6 +1,7 @@
 // The bar's page as the window's pane: its header, and handoffs from the bar
 // and the tray.
 import { createElement } from "react";
+import { Icon } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { type PaneTarget, pane } from "../bar/pane.ts";
 import { bar, type PaneNow, type View } from "../bar/core.ts";
@@ -44,7 +45,8 @@ export function paneTitle(): ViewHead {
 }
 
 function pinButton(c: ChatItem) {
-  return createElement("button", { type: "button", className: "dbtn", key: "pin", onClick: () => { void setPinned(c, !c.pinned); } }, c.pinned ? "Unpin" : "Pin");
+  const label = c.pinned ? "Unpin" : "Pin to top";
+  return createElement("button", { type: "button", className: c.pinned ? "dbtn quiet pin-btn on" : "dbtn quiet pin-btn", key: "pin", title: label, "aria-label": label, "aria-pressed": c.pinned, onClick: () => { void setPinned(c, !c.pinned); } }, createElement(Icon, { name: "pin", size: 14 }));
 }
 
 // ---------- Handoffs ----------
