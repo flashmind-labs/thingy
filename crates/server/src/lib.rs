@@ -13,6 +13,7 @@ pub mod reports;
 pub mod routines;
 pub mod store;
 pub mod tools;
+pub mod vault;
 pub mod voice;
 
 pub use thingy_proto as protocol;
