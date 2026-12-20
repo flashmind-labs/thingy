@@ -4,8 +4,8 @@ import { openDesktop } from "./harness.ts";
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 const at = Date.UTC(2026, 11, 3, 12);
-const secret = (name: string, hosts: string[], unreadable = false) => ({ name, hosts, created_at: at, updated_at: at, unreadable });
-const base = { status: linked, settings, list_devices: { devices: [], server: "answered" }, list_secrets: [secret("EXAMPLE_TOKEN", ["api.example.com", "*.example.com"]), secret("OLD_TOKEN", ["old.example.com"], true)] };
+const secret = (name: string, hosts: string[], unreadable = false, always: string[] = []) => ({ name, hosts, created_at: at, updated_at: at, unreadable, always });
+const base = { status: linked, settings, list_devices: { devices: [], server: "answered" }, list_secrets: [secret("EXAMPLE_TOKEN", ["api.example.com", "*.example.com"], false, ["api.example.com"]), secret("OLD_TOKEN", ["old.example.com"], true)] };
 
 async function openSecrets(page: Page) {
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
@@ -83,4 +83,19 @@ test("editing sends only the changed hosts, and delete asks first", async ({ pag
   await card.getByRole("button", { name: "Delete" }).click();
   await expect(sheet.getByRole("group", { name: "EXAMPLE_TOKEN" })).toHaveCount(0);
   expect(await calls(page, "delete_secret")).toEqual([{ name: "EXAMPLE_TOKEN" }]);
+});
+
+test("a secret lists the hosts it is always allowed on, and Remove takes one back", async ({ page }) => {
+  await openDesktop(page, { ...base, forget_secret_allow: null });
+  const sheet = await openSecrets(page);
+  const card = sheet.getByRole("group", { name: "EXAMPLE_TOKEN" });
+  const always = card.getByRole("list", { name: "EXAMPLE_TOKEN always allowed" });
+  await expect(always).toContainText("Always allowed");
+  await expect(always.getByRole("listitem")).toHaveText([/api\.example\.com/]);
+  await expect(sheet.getByRole("list", { name: "OLD_TOKEN always allowed" })).toHaveCount(0);
+  if (process.env.SECRETS_SCREENS) await sheet.screenshot({ path: `${process.env.SECRETS_SCREENS}/secrets-always.png` });
+
+  await always.getByRole("button", { name: "Stop always allowing EXAMPLE_TOKEN for api.example.com" }).click();
+  await expect(always).toHaveCount(0);
+  expect(await calls(page, "forget_secret_allow")).toEqual([{ name: "EXAMPLE_TOKEN", host: "api.example.com" }]);
 });

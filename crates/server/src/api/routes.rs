@@ -193,5 +193,7 @@ pub fn router() -> Router {
         .call(secrets::add_secret)
         .call(secrets::update_secret)
         .call(secrets::delete_secret)
+        .call(secrets::list_secret_allows)
+        .call(secrets::forget_secret_allow)
         .call(list_active_runs)
 }

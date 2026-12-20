@@ -254,6 +254,17 @@ ffi_structs! {
         pub unreadable: bool,
     }
 
+    /// A host the user allowed a secret for with Always on its card:
+    /// commands in any chat, routine or agent use the secret there without
+    /// asking.
+    pub struct SecretAllow {
+        /// The secret's name, such as `GITHUB_TOKEN`.
+        pub name: String,
+        /// One of the secret's hosts, as written there.
+        pub host: String,
+        pub created_at: SystemTime,
+    }
+
     /// Every model the server calls for the caller, by use case, and who
     /// served each over the last 24 hours.
     pub struct RoutedModels {

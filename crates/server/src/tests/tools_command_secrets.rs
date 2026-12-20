@@ -1,6 +1,7 @@
 //! `run_command` with the user's saved secrets through a real app: the card
-//! on a secret's first use in a chat, the placeholder in the command's
-//! environment, and no value in anything the model reads.
+//! on a secret's first use, how long its yes lasts (once, the chat, or for
+//! good), the placeholder in the command's environment, and no value in
+//! anything the model reads.
 
 use super::*;
 use crate::{
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 /// A fake value; never a real one.
 const VALUE: &str = "fake-token-5f3a9c";
 const CHAT: Uuid = Uuid::from_u128(11);
+const OTHER_CHAT: Uuid = Uuid::from_u128(12);
 
 struct NoModel;
 
@@ -73,9 +75,11 @@ struct Setup {
 async fn setup() -> Setup {
     let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
     let app = &linked.app;
-    test_turn(&app.store, &UserKey::for_test("alice"), CHAT, "hi", 1)
-        .await
-        .unwrap();
+    for chat in [CHAT, OTHER_CHAT] {
+        test_turn(&app.store, &UserKey::for_test("alice"), chat, "hi", 1)
+            .await
+            .unwrap();
+    }
     let user = User::for_test(app.store.clone(), "alice");
     user.add_secret(
         &app.credential_key,
@@ -106,8 +110,55 @@ async fn setup() -> Setup {
     }
 }
 
+/// How a turn's `run_command` is set up: its chat, the call the user just
+/// allowed and how long that yes lasts, and whether it may show a card.
+#[derive(Clone, Copy)]
+struct Turn {
+    chat: Uuid,
+    approved: Option<&'static str>,
+    answer: AllowFor,
+    asks: bool,
+}
+
+impl Turn {
+    /// A turn of `chat` someone watches, with no card answered.
+    fn watched(chat: Uuid) -> Self {
+        Self {
+            chat,
+            approved: None,
+            answer: AllowFor::Once,
+            asks: true,
+        }
+    }
+
+    /// The turn resumed by `answer` on the card of `call-1`.
+    fn answered(chat: Uuid, answer: AllowFor) -> Self {
+        Self {
+            approved: Some("call-1"),
+            answer,
+            ..Self::watched(chat)
+        }
+    }
+
+    /// A routine's run or an agent, which shows no card.
+    fn unwatched(chat: Uuid) -> Self {
+        Self {
+            asks: false,
+            ..Self::watched(chat)
+        }
+    }
+}
+
 /// `run_command` on the server for this turn, scrubbed as a turn's tools are.
-async fn tool(setup: &Setup, approved: Option<&str>) -> Arc<dyn Tool> {
+async fn tool(setup: &Setup, approved: Option<&'static str>) -> Arc<dyn Tool> {
+    let turn = match approved {
+        Some(_) => Turn::answered(CHAT, AllowFor::Chat),
+        None => Turn::watched(CHAT),
+    };
+    tool_for(setup, turn).await
+}
+
+async fn tool_for(setup: &Setup, turn: Turn) -> Arc<dyn Tool> {
     let app = &setup.linked.app;
     let devices = Devices {
         server: ServerAccess::Runs,
@@ -115,17 +166,51 @@ async fn tool(setup: &Setup, approved: Option<&str>) -> Arc<dyn Tool> {
         mac_name: None,
         mac: MacAccess::NotConnected,
     };
-    let secrets =
-        CommandSecrets::new(app.clone(), setup.user.clone(), CHAT, setup.vault.clone()).await;
+    let secrets = CommandSecrets::new(
+        app.clone(),
+        setup.user.clone(),
+        turn.chat,
+        setup.vault.clone(),
+        turn.answer,
+    )
+    .await;
     let tool: Arc<dyn Tool> = Arc::new(
-        RunCommandTool::new(Arc::new(devices), approved.map(str::to_owned), None)
-            .with_secrets(Arc::new(secrets)),
+        RunCommandTool::new(Arc::new(devices), turn.approved.map(str::to_owned), None)
+            .with_secrets(Arc::new(secrets), turn.asks),
     );
     let owner = crate::app::terminals::ChatKey {
         user: "alice".to_owned(),
-        chat: CHAT,
+        chat: turn.chat,
     };
     sessions::scrub_tools(vec![tool], app, &owner, &setup.vault).remove(0)
+}
+
+/// Gives GITHUB_TOKEN `hosts` and loads the turn's secrets again.
+async fn rehost(setup: &mut Setup, hosts: &[&str]) {
+    let app = setup.linked.app.clone();
+    let hosts: Vec<_> = hosts.iter().map(|host| host.parse().unwrap()).collect();
+    setup
+        .user
+        .update_secret(
+            &app.credential_key,
+            "GITHUB_TOKEN",
+            crate::store::SecretChange {
+                hosts: Some(&hosts),
+                value: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    setup.vault = Arc::new(Vault::load(&app, &setup.user).await);
+}
+
+fn asks(result: &ToolResult) -> bool {
+    matches!(result, ToolResult::Interrupt { .. })
+}
+
+fn ran(result: &ToolResult) -> bool {
+    matches!(result, ToolResult::Success { .. })
 }
 
 async fn run(tool: &Arc<dyn Tool>, args: Value) -> ToolResult {
@@ -186,6 +271,80 @@ async fn the_first_use_in_a_chat_asks_then_the_chat_uses_it_freely() {
     // A later turn of the chat uses it without asking.
     let again = run(&tool(&setup, None).await, call()).await;
     assert!(matches!(again, ToolResult::Success { .. }), "{again:?}");
+
+    // Another chat asks again: This chat kept it for that chat only.
+    let elsewhere = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
+    assert!(asks(&elsewhere), "{elsewhere:?}");
+}
+
+#[tokio::test]
+async fn allow_runs_that_command_only() {
+    let setup = setup().await;
+
+    let allowed = run(
+        &tool_for(&setup, Turn::answered(CHAT, AllowFor::Once)).await,
+        call(),
+    )
+    .await;
+    assert!(ran(&allowed), "{allowed:?}");
+
+    let next = run(&tool_for(&setup, Turn::watched(CHAT)).await, call()).await;
+    assert!(asks(&next), "{next:?}");
+    assert!(setup.user.secret_allows().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn always_lets_every_chat_routine_and_agent_use_it_until_taken_back() {
+    let mut setup = setup().await;
+
+    // Without an Always, a routine or an agent is refused, never asked.
+    let refused = run(&tool_for(&setup, Turn::unwatched(CHAT)).await, call()).await;
+    assert!(matches!(refused, ToolResult::Failure { .. }), "{refused:?}");
+    assert!(
+        refused.output().contains("GITHUB_TOKEN for api.github.com"),
+        "{refused:?}"
+    );
+
+    // The user answers the card with Always.
+    let allowed = run(
+        &tool_for(&setup, Turn::answered(CHAT, AllowFor::Always)).await,
+        call(),
+    )
+    .await;
+    assert!(ran(&allowed), "{allowed:?}");
+    let saved = setup.user.secret_allows().await.unwrap();
+    assert_eq!(
+        saved
+            .iter()
+            .map(|allow| (allow.name.as_str(), allow.host.as_str()))
+            .collect::<Vec<_>>(),
+        [("GITHUB_TOKEN", "api.github.com")]
+    );
+
+    // A second chat, a routine and an agent use it without asking.
+    let other = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
+    assert!(ran(&other), "{other:?}");
+    let routine = run(&tool_for(&setup, Turn::unwatched(OTHER_CHAT)).await, call()).await;
+    assert!(ran(&routine), "{routine:?}");
+
+    // A host added to the secret since asks again for the new host.
+    rehost(&mut setup, &["api.github.com", "uploads.github.com"]).await;
+    let asked = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
+    assert!(asks(&asked), "{asked:?}");
+
+    // Back to its first host it runs; taken back in Settings, it asks again.
+    rehost(&mut setup, &["api.github.com"]).await;
+    let back = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
+    assert!(ran(&back), "{back:?}");
+    assert!(
+        setup
+            .user
+            .forget_secret_allow("GITHUB_TOKEN", "api.github.com")
+            .await
+            .unwrap()
+    );
+    let forgotten = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
+    assert!(asks(&forgotten), "{forgotten:?}");
 }
 
 #[tokio::test]

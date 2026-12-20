@@ -357,6 +357,9 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dcard.dsecret .acts .dmuted { align-self: center; font-size: 12.5px }
 .dform.dsecret-add { padding: 0; gap: 10px }
 .dcard.dsecret .head .tt { display: grid; gap: 2px }
+.dcard.dsecret .dsecret-always { display: grid; gap: 4px; padding: 8px 12px 0; font-size: 12.5px }
+.dcard.dsecret .dsecret-always .dline { justify-content: space-between; gap: 8px }
+.dcard.dsecret .dsecret-always .dmono { overflow-wrap: anywhere }
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
 .dslot + .dslot { border-top: 1px solid var(--border) }
 .dslot-head { display: flex; gap: 16px; align-items: center }

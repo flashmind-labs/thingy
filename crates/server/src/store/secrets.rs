@@ -35,6 +35,16 @@ pub struct OpenedSecret {
     pub value: SecretString,
 }
 
+/// A host the user allowed a secret for with Always.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretAllow {
+    /// The secret's name.
+    pub name: String,
+    /// One of its hosts, as written there.
+    pub host: String,
+    pub created_at: DateTime<Utc>,
+}
+
 /// A change to a secret: `None` keeps that part.
 pub struct SecretChange<'a> {
     pub hosts: Option<&'a [HostPattern]>,
@@ -112,6 +122,12 @@ impl Store {
                 .bind(texts(hosts))
                 .execute(&mut *tx)
                 .await?;
+            // An allow goes with a host the secret no longer lists.
+            sqlx::query("DELETE FROM secret_allows WHERE secret_id=$1 AND NOT host = ANY($2)")
+                .bind(&id)
+                .bind(texts(hosts))
+                .execute(&mut *tx)
+                .await?;
         }
 
         if let Some(value) = change.value {
@@ -138,6 +154,81 @@ impl Store {
             .bind(name)
             .execute(&self.pool)
             .await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
+    /// Allows secret `name` on `hosts` for good, in every chat, routine
+    /// and agent. Hosts it does not list are left out; `false` when the user
+    /// has no secret `name`.
+    pub(crate) async fn allow_secret(
+        &self,
+        user: &UserKey,
+        name: &str,
+        hosts: &[HostPattern],
+    ) -> Result<bool> {
+        let id: Option<String> =
+            sqlx::query_scalar("SELECT id FROM secrets WHERE user_id=$1 AND name=$2")
+                .bind(user.as_ref())
+                .bind(name)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(id) = id else {
+            return Ok(false);
+        };
+
+        sqlx::query(
+            "INSERT INTO secret_allows (secret_id, host)
+             SELECT s.id, h.host FROM secrets s, unnest($2::text[]) AS h(host)
+             WHERE s.id=$1 AND h.host = ANY(s.hosts)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&id)
+        .bind(texts(hosts))
+        .execute(&self.pool)
+        .await?;
+
+        Ok(true)
+    }
+
+    /// The hosts the user allowed each secret for with Always, by name and host.
+    pub(crate) async fn secret_allows(&self, user: &UserKey) -> Result<Vec<SecretAllow>> {
+        let rows = sqlx::query(
+            "SELECT s.name, a.host, a.created_at FROM secret_allows a
+             JOIN secrets s ON s.id = a.secret_id
+             WHERE s.user_id=$1 ORDER BY s.name, a.host",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(SecretAllow {
+                    name: row.try_get("name")?,
+                    host: row.try_get("host")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Takes back the Always of secret `name` on `host`, so its next use
+    /// asks again; `false` when there was none.
+    pub(crate) async fn forget_secret_allow(
+        &self,
+        user: &UserKey,
+        name: &str,
+        host: &str,
+    ) -> Result<bool> {
+        let deleted = sqlx::query(
+            "DELETE FROM secret_allows a USING secrets s
+             WHERE a.secret_id = s.id AND s.user_id=$1 AND s.name=$2 AND a.host=$3",
+        )
+        .bind(user.as_ref())
+        .bind(name)
+        .bind(host)
+        .execute(&self.pool)
+        .await?;
         Ok(deleted.rows_affected() > 0)
     }
 

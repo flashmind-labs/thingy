@@ -66,6 +66,25 @@ impl User {
         self.store.delete_secret(&self.key, name).await
     }
 
+    /// Allows secret `name` on `hosts` for good; `false` when there is none.
+    pub async fn allow_secret(
+        &self,
+        name: &str,
+        hosts: &[crate::vault::HostPattern],
+    ) -> Result<bool> {
+        self.store.allow_secret(&self.key, name, hosts).await
+    }
+
+    /// The hosts the user allowed each secret for with Always.
+    pub async fn secret_allows(&self) -> Result<Vec<crate::store::SecretAllow>> {
+        self.store.secret_allows(&self.key).await
+    }
+
+    /// Takes back the Always of secret `name` on `host`; `false` when there was none.
+    pub async fn forget_secret_allow(&self, name: &str, host: &str) -> Result<bool> {
+        self.store.forget_secret_allow(&self.key, name, host).await
+    }
+
     /// The user's secrets that open, with their values.
     pub async fn open_secrets(
         &self,

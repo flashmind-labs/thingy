@@ -1,7 +1,10 @@
 //! The user's secrets in a turn (see `crate::vault`): `run_command` on the
 //! server takes `secrets` by name and runs with their placeholders and the
-//! secrets proxy. The first use of a secret in a chat shows the user a card;
-//! once allowed, the chat uses it without asking again.
+//! secrets proxy. The first use of a secret shows the user a card: Allow
+//! runs that command only, This chat keeps it allowed in the chat, and
+//! Always keeps it allowed on its hosts for good, in every chat, routine and
+//! agent. Routines and agents show no card, so they use only what the user
+//! allowed before.
 //!
 //! Every tool result of a turn hides the secrets' values, should one ever
 //! come back, as `[SECRET:NAME]` ([`Vault::marks`]).
@@ -10,13 +13,16 @@ use crate::{
     account::user::User,
     app::App,
     apps::permissions::ApprovalPayload,
-    protocol::{Approval, ApprovalField},
+    protocol::{Approval, ApprovalDecision, ApprovalField},
     store::{ChatAllow, OpenedSecret},
     vault::{Lease, proxy::Grant},
 };
 use flashmind::types::tool::ToolResult;
 use secrecy::SecretString;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 /// The app a chat's allowed secrets are kept under in `chat_allows`.
@@ -79,36 +85,105 @@ fn hosts(secret: &OpenedSecret) -> String {
         .join(", ")
 }
 
+/// How long the user's yes on a secret's card lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AllowFor {
+    /// Allow: the command asked about only.
+    Once,
+    /// This chat: the rest of the chat.
+    Chat,
+    /// Always: for good, on the secret's hosts.
+    Always,
+}
+
+impl AllowFor {
+    /// What a yes with `decision` keeps; `for_session` is the This chat button.
+    pub(crate) fn of(decision: ApprovalDecision, for_session: bool) -> Self {
+        match decision {
+            ApprovalDecision::Always {} => Self::Always,
+            _ if for_session => Self::Chat,
+            _ => Self::Once,
+        }
+    }
+}
+
+/// What the user allowed before the turn, and allows during it.
+#[derive(Default)]
+struct Allowed {
+    /// Names allowed in this chat.
+    chat: HashSet<String>,
+    /// The hosts each name is allowed on for good.
+    always: HashMap<String, HashSet<String>>,
+}
+
+impl Allowed {
+    /// Allowed in the chat, or for good on each of its hosts.
+    fn covers(&self, secret: &OpenedSecret) -> bool {
+        let name = secret.name.as_ref();
+
+        self.chat.contains(name)
+            || self.always.get(name).is_some_and(|hosts| {
+                secret
+                    .hosts
+                    .iter()
+                    .all(|host| hosts.contains(&host.to_string()))
+            })
+    }
+}
+
 /// What `run_command` needs to run with secrets in a chat.
 pub(crate) struct CommandSecrets {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
     pub(crate) chat: Uuid,
     pub(crate) vault: Arc<Vault>,
-    /// The names the user allowed in this chat.
-    allowed: std::sync::Mutex<HashSet<String>>,
+    /// How long the yes on the card this turn resumes from lasts.
+    answer: AllowFor,
+    allowed: std::sync::Mutex<Allowed>,
 }
 
 impl CommandSecrets {
-    /// The turn's secrets, with those the user allowed in `chat` before.
-    pub(crate) async fn new(app: Arc<App>, user: Arc<User>, chat: Uuid, vault: Arc<Vault>) -> Self {
-        let allowed = match user.chat_allows(chat).await {
-            Ok(allows) => allows
-                .into_iter()
-                .filter(|allow| allow.app == ALLOW_APP)
-                .map(|allow| allow.tool)
-                .collect(),
-            Err(error) => {
-                log::warn!("secrets: unable to load the chat's allows: {error:#}");
-                HashSet::new()
+    /// The turn's secrets, with those the user allowed in `chat` or for
+    /// good before. `answer` is the card's yes the turn resumes from, if any.
+    pub(crate) async fn new(
+        app: Arc<App>,
+        user: Arc<User>,
+        chat: Uuid,
+        vault: Arc<Vault>,
+        answer: AllowFor,
+    ) -> Self {
+        let mut allowed = Allowed::default();
+
+        match user.chat_allows(chat).await {
+            Ok(allows) => {
+                allowed.chat = allows
+                    .into_iter()
+                    .filter(|allow| allow.app == ALLOW_APP)
+                    .map(|allow| allow.tool)
+                    .collect();
             }
-        };
+            Err(error) => log::warn!("secrets: unable to load the chat's allows: {error:#}"),
+        }
+
+        match user.secret_allows().await {
+            Ok(allows) => {
+                for allow in allows {
+                    allowed
+                        .always
+                        .entry(allow.name)
+                        .or_default()
+                        .insert(allow.host);
+                }
+            }
+            Err(error) => log::warn!("secrets: unable to load the saved allows: {error:#}"),
+        }
 
         Self {
             app,
             user,
             chat,
             vault,
+            answer,
             allowed: std::sync::Mutex::new(allowed),
         }
     }
@@ -118,14 +193,16 @@ impl CommandSecrets {
     }
 
     /// A lease of `names` for call `id` running `command`, or the result to
-    /// give instead: a card when one is not allowed in the chat yet and the
-    /// call is not the one the user just allowed, or why it cannot run.
+    /// give instead: a card when one is not allowed yet and the call is not
+    /// the one the user just allowed, or why it cannot run. Without `asks`,
+    /// as in a routine or an agent, a secret not allowed before is refused.
     pub(crate) async fn lease(
         &self,
         names: &[String],
         command: &str,
         id: &str,
         approved: Option<&str>,
+        asks: bool,
     ) -> Result<Lease, Box<ToolResult>> {
         let mut picked = Vec::new();
 
@@ -150,11 +227,23 @@ impl CommandSecrets {
             picked
                 .iter()
                 .copied()
-                .filter(|secret| !allowed.contains(secret.name.as_ref()))
+                .filter(|secret| !allowed.covers(secret))
                 .collect()
         };
 
         if !asking.is_empty() {
+            if !asks {
+                return Err(Box::new(ToolResult::failure(
+                    id,
+                    format!(
+                        "Not allowed here: {}. Only a secret the user allowed with Always works \
+                         without the user watching. Run the command in the chat's own turn, \
+                         where the user is asked, or tell the user.",
+                        uses(&asking)
+                    ),
+                )));
+            }
+
             if approved != Some(id) {
                 return Err(Box::new(ToolResult::interrupt(
                     id,
@@ -187,21 +276,49 @@ impl CommandSecrets {
         ))
     }
 
-    /// Keeps `secrets` allowed for the rest of the chat.
+    /// Keeps `secrets` allowed as the card's answer says: not at all for
+    /// Allow, for the chat, or for good on their hosts.
     async fn allow(&self, secrets: &[&OpenedSecret]) {
         for secret in secrets {
-            let allow = ChatAllow {
-                app: ALLOW_APP.to_owned(),
-                tool: secret.name.to_string(),
-            };
+            let name = secret.name.to_string();
 
-            if let Err(error) = self.user.allow_in_chat(self.chat, &allow).await {
-                log::warn!("secrets: unable to keep an allow for the chat: {error:#}");
+            match self.answer {
+                AllowFor::Once => {}
+                AllowFor::Chat => {
+                    let allow = ChatAllow {
+                        app: ALLOW_APP.to_owned(),
+                        tool: name.clone(),
+                    };
+
+                    if let Err(error) = self.user.allow_in_chat(self.chat, &allow).await {
+                        log::warn!("secrets: unable to keep an allow for the chat: {error:#}");
+                    }
+
+                    crate::lock(&self.allowed).chat.insert(name);
+                }
+                AllowFor::Always => {
+                    if let Err(error) = self.user.allow_secret(&name, &secret.hosts).await {
+                        log::warn!("secrets: unable to keep an allow for good: {error:#}");
+                    }
+
+                    crate::lock(&self.allowed)
+                        .always
+                        .entry(name)
+                        .or_default()
+                        .extend(secret.hosts.iter().map(ToString::to_string));
+                }
             }
-
-            crate::lock(&self.allowed).insert(secret.name.to_string());
         }
     }
+}
+
+/// "GITHUB_TOKEN for api.github.com; NPM_TOKEN for registry.npmjs.org".
+fn uses(secrets: &[&OpenedSecret]) -> String {
+    secrets
+        .iter()
+        .map(|secret| format!("{} for {}", secret.name, hosts(secret)))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The card asking to use `secrets` for `command`: "use GITHUB_TOKEN for
@@ -213,15 +330,9 @@ pub(crate) fn card(secrets: &[&OpenedSecret], command: &str) -> Approval {
         item: None,
         email: None,
     };
-    let action = secrets
-        .iter()
-        .map(|secret| format!("{} for {}", secret.name, hosts(secret)))
-        .collect::<Vec<_>>()
-        .join("; ");
-
     Approval {
         app: CARD_APP.to_owned(),
-        action: format!("use {action}"),
+        action: format!("use {}", uses(secrets)),
         fields: vec![field("Runs", command.to_owned())],
     }
 }

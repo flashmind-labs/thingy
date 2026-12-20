@@ -299,6 +299,7 @@ pub fn run() {
             settings::secrets::add_secret,
             settings::secrets::update_secret,
             settings::secrets::delete_secret,
+            settings::secrets::forget_secret_allow,
         ]))
         .build(context)
         .expect("the app failed to start")

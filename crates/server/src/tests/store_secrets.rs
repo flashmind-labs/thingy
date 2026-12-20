@@ -85,3 +85,107 @@ async fn a_secret_is_sealed_listed_without_its_value_and_changed() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn always_allows_are_kept_per_secret_and_host_and_go_with_them() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let bob = UserKey::for_test("bob");
+    let key = CredentialKey::random();
+    let name: SecretName = "GITHUB_TOKEN".parse().unwrap();
+    let value = SecretString::from("fake-value-1");
+    let both = hosts(&["api.github.com", "*.github.com"]);
+    let listed = |allows: Vec<SecretAllow>| {
+        allows
+            .into_iter()
+            .map(|allow| (allow.name, allow.host))
+            .collect::<Vec<_>>()
+    };
+
+    store
+        .add_secret(&alice, &key, &name, &value, &both)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .add_secret(&bob, &key, &name, &value, &both)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Hosts the secret does not list are left out; a missing secret says so.
+    let asked = hosts(&["api.github.com", "evil.example.com"]);
+    assert!(
+        store
+            .allow_secret(&alice, "GITHUB_TOKEN", &asked)
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .allow_secret(&alice, "GITHUB_TOKEN", &asked)
+            .await
+            .unwrap()
+    );
+    assert!(!store.allow_secret(&alice, "NOPE", &asked).await.unwrap());
+    assert_eq!(
+        listed(store.secret_allows(&alice).await.unwrap()),
+        [("GITHUB_TOKEN".to_owned(), "api.github.com".to_owned())]
+    );
+    assert!(store.secret_allows(&bob).await.unwrap().is_empty());
+
+    // Bob cannot take back Alice's.
+    assert!(
+        !store
+            .forget_secret_allow(&bob, "GITHUB_TOKEN", "api.github.com")
+            .await
+            .unwrap()
+    );
+
+    // A host the secret no longer lists takes its allow with it.
+    store
+        .allow_secret(&alice, "GITHUB_TOKEN", &both)
+        .await
+        .unwrap();
+    let narrow = hosts(&["*.github.com"]);
+    let change = SecretChange {
+        hosts: Some(&narrow),
+        value: None,
+    };
+    store
+        .update_secret(&alice, &key, "GITHUB_TOKEN", change)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        listed(store.secret_allows(&alice).await.unwrap()),
+        [("GITHUB_TOKEN".to_owned(), "*.github.com".to_owned())]
+    );
+
+    // Taken back once; a second time there is none.
+    assert!(
+        store
+            .forget_secret_allow(&alice, "GITHUB_TOKEN", "*.github.com")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .forget_secret_allow(&alice, "GITHUB_TOKEN", "*.github.com")
+            .await
+            .unwrap()
+    );
+
+    // Deleting a secret deletes its allows.
+    store
+        .allow_secret(&bob, "GITHUB_TOKEN", &both)
+        .await
+        .unwrap();
+    assert!(store.delete_secret(&bob, "GITHUB_TOKEN").await.unwrap());
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM secret_allows")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

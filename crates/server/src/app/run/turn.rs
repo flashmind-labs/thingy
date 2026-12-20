@@ -442,24 +442,37 @@ impl App {
             ..(*devices).clone()
         });
 
-        // Commands on the server use the user's secrets in a turn someone watches, for the
-        // card on a secret's first use in the chat.
+        // Commands on the server use the user's secrets. A turn someone watches shows a card
+        // on a secret's first use; a routine's run and the turn's agents use only those the
+        // user allowed before.
         let secrets_offered =
-            !background && server == tools::ServerAccess::Runs && !vault.is_empty();
-
-        if !untrusted && (server != tools::ServerAccess::Off || desktop.is_some()) {
-            let mut run_command =
-                tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
-
-            if secrets_offered {
+            !untrusted && server == tools::ServerAccess::Runs && !vault.is_empty();
+        let command_secrets = match secrets_offered {
+            true => {
+                let answered = answer
+                    .map(|answer| {
+                        tools::command_secrets::AllowFor::of(answer.decision, answer.for_session)
+                    })
+                    .unwrap_or(tools::command_secrets::AllowFor::Once);
                 let secrets = tools::command_secrets::CommandSecrets::new(
                     self.clone(),
                     user.clone(),
                     chat,
                     vault.clone(),
+                    answered,
                 )
                 .await;
-                run_command = run_command.with_secrets(Arc::new(secrets));
+                Some(Arc::new(secrets))
+            }
+            false => None,
+        };
+
+        if !untrusted && (server != tools::ServerAccess::Off || desktop.is_some()) {
+            let mut run_command =
+                tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
+
+            if let Some(secrets) = &command_secrets {
+                run_command = run_command.with_secrets(secrets.clone(), !background);
             }
 
             registry.register(Arc::new(run_command));
@@ -546,11 +559,13 @@ impl App {
             }
 
             if server == tools::ServerAccess::Runs {
-                plain.push(Arc::new(tools::RunCommandTool::new(
-                    agent_devices.clone(),
-                    None,
-                    None,
-                )));
+                let mut run_command = tools::RunCommandTool::new(agent_devices.clone(), None, None);
+
+                if let Some(secrets) = &command_secrets {
+                    run_command = run_command.with_secrets(secrets.clone(), false);
+                }
+
+                plain.push(Arc::new(run_command));
             }
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner, &vault);

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkAdd, checkEdit, hostsText, nameProblem, parseHosts, refusal, withSaved, without, type Secret } from "../src/settings/secrets-state.ts";
+import { checkAdd, checkEdit, hostsText, nameProblem, parseHosts, refusal, withSaved, without, withoutAlways, type Secret } from "../src/settings/secrets-state.ts";
 
-const secret = (name: string, hosts: string[] = ["api.example.com"]): Secret => ({ name, hosts, created_at: 1, updated_at: 2, unreadable: false });
+const secret = (name: string, hosts: string[] = ["api.example.com"], always: string[] = []): Secret => ({ name, hosts, created_at: 1, updated_at: 2, unreadable: false, always });
 
 test("hosts split on commas and new lines, trimmed, lowercased and each once", () => {
   assert.deepEqual(parseHosts(" api.example.com, *.Example.com\n\napi.example.com ,"), ["api.example.com", "*.example.com"]);
@@ -42,4 +42,13 @@ test("a saved secret takes its place by name, a deleted one leaves", () => {
   assert.deepEqual(changed.map(s => [s.name, s.hosts]), [["B_TOKEN", ["x.example.com"]], ["D_TOKEN", ["api.example.com"]]]);
   assert.deepEqual(without(list, "B_TOKEN").map(s => s.name), ["D_TOKEN"]);
   assert.deepEqual(refusal("bad request: a name Thingy sets"), { field: "form", message: "a name Thingy sets" });
+});
+
+test("an edit keeps the Always hosts it still lists, and Remove takes back one", () => {
+  const list = [secret("B_TOKEN", ["api.example.com", "*.example.com"], ["api.example.com", "*.example.com"]), secret("D_TOKEN", ["api.example.com"], ["api.example.com"])];
+  const narrowed = withSaved(list, secret("B_TOKEN", ["*.example.com"]));
+  assert.deepEqual(narrowed.map(s => [s.name, s.always]), [["B_TOKEN", ["*.example.com"]], ["D_TOKEN", ["api.example.com"]]]);
+  const added = withSaved([], secret("C_TOKEN"));
+  assert.deepEqual(added[0]?.always, []);
+  assert.deepEqual(withoutAlways(list, "B_TOKEN", "api.example.com").map(s => s.always), [["*.example.com"], ["api.example.com"]]);
 });

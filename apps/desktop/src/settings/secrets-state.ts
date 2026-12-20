@@ -12,6 +12,9 @@ export interface Secret {
   updated_at: number;
   /// The server can no longer open it; the user has to enter it again.
   unreadable: boolean;
+  /// Its hosts the user allowed it on with Always: commands in any chat,
+  /// routine or agent use it there without asking.
+  always: string[];
 }
 
 /// The add form as typed.
@@ -119,9 +122,17 @@ export function checkEdit(secret: Secret, draft: EditDraft): Checked<UpdateReque
   return { kind: "send", request: { name: secret.name, hosts, value } };
 }
 
-/// The list with `saved` in it, replacing the one by its name, sorted by name.
+/// The list with `saved` in it, replacing the one by its name, sorted by
+/// name. It keeps the Always hosts it still lists, as the server does.
 export function withSaved(list: readonly Secret[], saved: Secret): Secret[] {
-  return [...list.filter(secret => secret.name !== saved.name), saved].sort((a, b) => a.name.localeCompare(b.name));
+  const before = list.find(secret => secret.name === saved.name);
+  const always = (before?.always ?? []).filter(host => saved.hosts.includes(host));
+  return [...list.filter(secret => secret.name !== saved.name), { ...saved, always }].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/// The list with secret `name` no longer always allowed on `host`.
+export function withoutAlways(list: readonly Secret[], name: string, host: string): Secret[] {
+  return list.map(secret => secret.name === name ? { ...secret, always: secret.always.filter(h => h !== host) } : secret);
 }
 
 /// The list without secret `name`.

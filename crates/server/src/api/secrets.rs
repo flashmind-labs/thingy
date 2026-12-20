@@ -4,8 +4,11 @@
 use super::Reply;
 use crate::{
     api::router::Cx,
-    protocol::{AddSecret, ApiError, DeleteSecret, ListSecrets, Secret, SecretText, UpdateSecret},
-    store::{SecretChange, SecretRow},
+    protocol::{
+        AddSecret, ApiError, DeleteSecret, ForgetSecretAllow, ListSecretAllows, ListSecrets,
+        Secret, SecretAllow, SecretText, UpdateSecret,
+    },
+    store::{self, SecretChange, SecretRow},
     vault::{HostPattern, SecretName},
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -79,6 +82,30 @@ pub(super) async fn delete_secret(cx: Cx, DeleteSecret { name }: DeleteSecret) -
     }
 }
 
+pub(super) async fn list_secret_allows(cx: Cx, _: ListSecretAllows) -> Reply<Vec<SecretAllow>> {
+    Ok(cx
+        .user
+        .secret_allows()
+        .await?
+        .into_iter()
+        .map(allow)
+        .collect())
+}
+
+pub(super) async fn forget_secret_allow(
+    cx: Cx,
+    ForgetSecretAllow { name, host }: ForgetSecretAllow,
+) -> Reply<()> {
+    match cx
+        .user
+        .forget_secret_allow(name.trim(), host.trim())
+        .await?
+    {
+        true => Ok(()),
+        false => Err(ApiError::NotFound {}),
+    }
+}
+
 /// The hosts as patterns, each checked, without repeats.
 fn hosts_of(hosts: &[String]) -> Reply<Vec<HostPattern>> {
     let mut patterns: Vec<HostPattern> = Vec::new();
@@ -138,3 +165,15 @@ fn secret(row: SecretRow) -> Secret {
         unreadable: row.unreadable,
     }
 }
+
+fn allow(allow: store::SecretAllow) -> SecretAllow {
+    SecretAllow {
+        name: allow.name,
+        host: allow.host,
+        created_at: SystemTime::from(allow.created_at),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/api_secrets.rs"]
+mod tests;

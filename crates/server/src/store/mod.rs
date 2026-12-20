@@ -87,7 +87,7 @@ pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
 pub use profile::{ProfileNote, ProfileRead, StoredNote};
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
-pub use secrets::{OpenedSecret, SecretChange, SecretRow};
+pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{
     DeletedTurn, FoundSession, Listing, QuietSession, SessionRef, StoredContext, TurnsToDelete,
 };

@@ -1551,6 +1551,14 @@ requests! {
     476 UpdateSecret { name: String, #[serde(default)] hosts: Option<Vec<String>>, #[serde(default)] value: Option<SecretText> } => Call<Secret>
     /// Deletes a secret. `NotFound` for a name the caller has no secret by.
     477 DeleteSecret { name: String } => Call<()>
+    /// The hosts the caller allowed each secret for with Always, by name
+    /// and host. Deleting a secret, or a host from it, takes its allows
+    /// with it. Servers from before it do not answer it, and the app lists
+    /// no allows.
+    478 ListSecretAllows {} => Call<Vec<SecretAllow>>
+    /// Takes back the Always of secret `name` on `host`: its next use there
+    /// asks again. `NotFound` when there was none.
+    479 ForgetSecretAllow { name: String, host: String } => Call<()>
 }
 
 #[cfg(test)]

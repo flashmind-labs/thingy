@@ -199,6 +199,9 @@ pub(crate) struct RunCommandTool {
     sessions: Option<Place>,
     /// The user's secrets commands may run with; `None` where they may not.
     secrets: Option<Arc<CommandSecrets>>,
+    /// Whether a secret not allowed yet shows the user a card; without,
+    /// as in a routine or an agent, it is refused.
+    asks_for_secrets: bool,
     description: String,
 }
 
@@ -239,13 +242,15 @@ impl RunCommandTool {
             approved,
             sessions,
             secrets: None,
+            asks_for_secrets: false,
             description,
         }
     }
 
-    /// The tool, with `secrets` for commands on the server. Their names and
+    /// The tool, with `secrets` for commands on the server; `asks` when a
+    /// secret not allowed yet may show the user a card. Their names and
     /// hosts go in the description; their values never do.
-    pub(crate) fn with_secrets(mut self, secrets: Arc<CommandSecrets>) -> Self {
+    pub(crate) fn with_secrets(mut self, secrets: Arc<CommandSecrets>, asks: bool) -> Self {
         self.description.push_str(&format!(
             " On the server only, secrets lists the user's secrets the command uses by name: each \
              is in its environment as a placeholder that works only through Thingy's proxy, and \
@@ -253,6 +258,7 @@ impl RunCommandTool {
             secrets.describe()
         ));
         self.secrets = Some(secrets);
+        self.asks_for_secrets = asks;
         self
     }
 }
@@ -359,7 +365,13 @@ impl RunCommandTool {
             (_, true) => None,
             (Some(secrets), false) => {
                 match secrets
-                    .lease(&call.secrets, &call.command, id, self.approved.as_deref())
+                    .lease(
+                        &call.secrets,
+                        &call.command,
+                        id,
+                        self.approved.as_deref(),
+                        self.asks_for_secrets,
+                    )
                     .await
                 {
                     Ok(lease) => Some(lease),

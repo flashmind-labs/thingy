@@ -1,5 +1,6 @@
-//! Secrets for the assistant's commands: listing them by name, adding one,
-//! changing its hosts or value, and deleting it. A value passes through
+//! Secrets for the assistant's commands: listing them by name with the
+//! hosts the user allowed them on for good, adding one, changing its hosts
+//! or value, deleting it, and taking back an Always. A value passes through
 //! once, on its way to the server; nothing here keeps or logs it.
 
 use crate::{
@@ -9,7 +10,8 @@ use crate::{
 use serde::Serialize;
 use thingy_desktop_core::thingy::epoch_ms;
 use thingy_proto::{
-    AddSecret, ApiError, DeleteSecret, ListSecrets, Secret, SecretText, UpdateSecret,
+    AddSecret, ApiError, DeleteSecret, ForgetSecretAllow, ListSecretAllows, ListSecrets, Secret,
+    SecretAllow, SecretText, UpdateSecret,
 };
 
 /// A secret as Settings lists it, without a value. Times are in
@@ -22,6 +24,9 @@ pub struct SecretView {
     pub updated_at: u64,
     /// The server can no longer open it; the user has to enter it again.
     pub unreadable: bool,
+    /// Its hosts the user allowed it on with Always, where commands in any
+    /// chat, routine or agent use it without asking.
+    pub always: Vec<String>,
 }
 
 impl From<Secret> for SecretView {
@@ -32,18 +37,54 @@ impl From<Secret> for SecretView {
             created_at: epoch_ms(secret.created_at),
             updated_at: epoch_ms(secret.updated_at),
             unreadable: secret.unreadable,
+            always: Vec::new(),
         }
     }
 }
 
-/// The user's secrets by name; `None` from a server too old to keep them.
+/// The user's secrets by name, each with its Always hosts; `None` from a
+/// server too old to keep them. A server that keeps secrets but no allows
+/// lists none.
 #[tauri::command]
 pub async fn list_secrets(thingy: Service<'_>) -> Result<Option<Vec<SecretView>>> {
-    match thingy.call(ListSecrets {}).await {
-        Ok(secrets) => Ok(Some(secrets.into_iter().map(SecretView::from).collect())),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
+    let secrets = match thingy.call(ListSecrets {}).await {
+        Ok(secrets) => secrets,
+        Err(e) if unknown_op(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let allows = match thingy.call(ListSecretAllows {}).await {
+        Ok(allows) => allows,
+        Err(e) if unknown_op(&e) => Vec::new(),
+        Err(e) => return Err(e),
+    };
+
+    Ok(Some(with_allows(secrets, allows)))
+}
+
+/// Takes back the Always of secret `name` on `host`, so its next use there
+/// asks again. One already gone counts as taken back.
+#[tauri::command]
+pub async fn forget_secret_allow(thingy: Service<'_>, name: String, host: String) -> Result<()> {
+    match thingy.call(ForgetSecretAllow { name, host }).await {
+        Err(DesktopError::Api(ApiError::NotFound {})) => Ok(()),
+        answer => plain(answer),
     }
+}
+
+/// Each secret with the hosts `allows` lists for it.
+fn with_allows(secrets: Vec<Secret>, allows: Vec<SecretAllow>) -> Vec<SecretView> {
+    secrets
+        .into_iter()
+        .map(|secret| {
+            let mut view = SecretView::from(secret);
+            view.always = allows
+                .iter()
+                .filter(|allow| allow.name == view.name)
+                .map(|allow| allow.host.clone())
+                .collect();
+            view
+        })
+        .collect()
 }
 
 /// Saves secret `name` for commands that reach `hosts`. A refused name or

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Spinner } from "../ui/kit.tsx";
 import {
-  HOSTS_HINT, NAME_HINT, checkAdd, checkEdit, hostsText, refusal, withSaved, without,
+  HOSTS_HINT, NAME_HINT, checkAdd, checkEdit, hostsText, refusal, withSaved, without, withoutAlways,
   type AddDraft, type EditDraft, type Secret, type SecretError, type SecretField,
 } from "./secrets-state.ts";
 
@@ -103,6 +103,7 @@ function SecretCard({ secret, update }: { secret: Secret; update: ListEdit }) {
   return <div className="dcard dsecret" role="group" aria-label={secret.name}>
     <div className="head"><span className="tt"><b className="dmono">{secret.name}</b><small>Updated {updatedOn(secret.updated_at)}</small></span></div>
     <div className="kv"><span>Hosts</span><span className="dmono">{hostsText(secret.hosts)}</span></div>
+    {secret.always.length > 0 && <AlwaysList secret={secret} update={update} />}
     {secret.unreadable && <div className="derr dsecret-note" role="status">Thingy can no longer read this value. Enter it again.</div>}
     {mode.kind === "edit" && <EditForm secret={secret} draft={mode.draft} busy={busy} error={error}
       change={draft => setMode({ kind: "edit", draft })} save={() => void save(mode.draft)} cancel={close} />}
@@ -118,6 +119,33 @@ function SecretCard({ secret, update }: { secret: Secret; update: ListEdit }) {
         <button type="button" className="dbtn warn small" onClick={() => void remove()}>Delete</button>
       </>}
     </div>}
+  </div>;
+}
+
+/// The hosts a secret is always allowed on, each with Remove: once removed,
+/// its next use there asks again.
+function AlwaysList({ secret, update }: { secret: Secret; update: ListEdit }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<SecretError | null>(null);
+
+  const forget = async (host: string) => {
+    setBusy(host);
+    setError(null);
+    try {
+      await invoke("forget_secret_allow", { name: secret.name, host });
+      update(list => withoutAlways(list, secret.name, host));
+    } catch (e) { setError(refusal(e)); }
+    finally { setBusy(null); }
+  };
+
+  return <div className="dsecret-always" role="list" aria-label={`${secret.name} always allowed`}>
+    <span className="dmuted">Always allowed, in every chat and routine</span>
+    {secret.always.map(host => <div key={host} className="dline" role="listitem">
+      <span className="dmono">{host}</span>
+      {busy === host ? <span className="dmuted"><Spinner /> Removing…</span>
+        : <button type="button" className="dbtn quiet small" aria-label={`Stop always allowing ${secret.name} for ${host}`} disabled={busy !== null} onClick={() => void forget(host)}>Remove</button>}
+    </div>)}
+    {error && <div className="derr" role="alert">{error.message}</div>}
   </div>;
 }
 
