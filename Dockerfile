@@ -26,13 +26,16 @@ FROM node:lts-trixie-slim AS node
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM oven/bun:1.5.0-slim AS bun
 
-FROM debian:trixie-slim
+FROM ubuntu:26.04
 # The tools server_run_command offers: a shell with the usual tools, Node,
 # uv and Bun (for npx, uvx and bunx MCP servers) and agent-browser with
-# Debian's Chromium. tini reaps what commands leave behind.
-RUN apt-get update \
+# Chrome for Testing. tini reaps what commands leave behind.
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates tini bash curl git python3 jq procps chromium fonts-liberation \
+        ca-certificates tini bash curl git python3 jq procps fonts-liberation passwd libatomic1 unzip \
+        libasound2t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libgtk-3-0t64 \
+        libnss3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data
 COPY --from=node /usr/local/bin/node /usr/local/bin/
@@ -44,6 +47,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && npm install -g agent-browser@0.45.1 \
     && npm cache clean --force \
+    && agent-browser install \
+    && ln -s "$(find /root/.agent-browser/browsers -type f -name chrome -print -quit)" /usr/bin/chromium \
+    && chromium --version \
+    && rm -rf /var/lib/apt/lists/* \
     && agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/

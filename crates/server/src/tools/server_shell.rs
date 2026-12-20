@@ -35,7 +35,7 @@ const UV_HOME: &str = "/data/workspace/.uv";
 const BUN_HOME: &str = "/data/workspace/.bun";
 /// The home folder commands see.
 const HOME: &str = "/root";
-/// The browser `agent-browser` drives: Debian's Chromium.
+/// The browser `agent-browser` drives: Chrome for Testing.
 const BROWSER: &str = "/usr/bin/chromium";
 /// The shell: a login bash, so `/etc/profile.d` puts the npm prefix on PATH.
 const SHELL: [&str; 2] = ["/bin/bash", "-lc"];
