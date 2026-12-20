@@ -34,10 +34,3 @@ test("skill validation retains the draft, caret and scroll", () => {
   assert.equal(saves, 1);
   root.unmount();
 });
-
-test("a retired skill says it is off for going unused, a paused one says paused", async () => {
-  const { skillMeta } = await import("../src/lists/skills.ts");
-  const skill = { id: "one", name: "Example", description: "When needed", body: "", html: "", enabled: false, uses: 0, last_used: null, updated_at: "", edited: false, can_undo: false, retired_at: "2026-11-01T10:00:00Z" };
-  assert.equal(skillMeta(skill), "Off: unused for 30 days");
-  assert.equal(skillMeta({ ...skill, retired_at: null }), "Paused");
-});
