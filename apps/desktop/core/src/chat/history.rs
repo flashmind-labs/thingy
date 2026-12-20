@@ -85,6 +85,9 @@ pub enum Turn {
         /// restart, failed or interrupted by a message sent into it. Its
         /// steps then show as they did, not folded.
         cut_short: bool,
+        /// Why it stopped, when the user stopped it or a restart cut it off:
+        /// a row under it says so, with Retry, instead of its text.
+        stopped: Option<Stopped>,
     },
     Scheduled {
         label: String,
@@ -97,21 +100,61 @@ pub enum Turn {
     },
 }
 
-/// The notes the server ends a turn with when the user stopped it or a
-/// restart cut it off.
-const CUT_SHORT_NOTES: [&str; 2] = ["_Stopped_", "_Cut off by a server restart_"];
+/// Why a turn stopped before its reply did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stopped {
+    /// The user stopped it.
+    Stopped,
+    /// A server restart, or the server dying, cut it off.
+    CutOff,
+}
+
+impl Stopped {
+    const ALL: [Self; 2] = [Self::Stopped, Self::CutOff];
+
+    /// The note the server ends such a turn's text with.
+    fn note(self) -> &'static str {
+        match self {
+            Self::Stopped => "_Stopped_",
+            Self::CutOff => "_Cut off by a server restart_",
+        }
+    }
+
+    /// Why the turn whose last text is `text` stopped, if its note says.
+    fn of(text: &str) -> Option<Self> {
+        let text = text.trim_end();
+        Self::ALL.into_iter().find(|why| text.ends_with(why.note()))
+    }
+}
 
 /// Whether a turn with `steps` ended before its reply did: it ends on a
 /// step other than text, or on the note of a stopped or cut off turn.
 pub fn cut_short(steps: &[ReplyStep]) -> bool {
     match steps.last() {
-        Some(ReplyStep::Text { text, .. }) => {
-            let text = text.trim_end();
-            CUT_SHORT_NOTES.iter().any(|note| text.ends_with(note))
-        }
+        Some(ReplyStep::Text { text, .. }) => Stopped::of(text).is_some(),
         Some(_) => true,
         None => false,
     }
+}
+
+/// Takes the note a stopped or cut off turn ends with off `steps`, and says
+/// why it stopped; a text that held only the note goes.
+pub fn take_stopped(steps: &mut Vec<ReplyStep>) -> Option<Stopped> {
+    let Some(ReplyStep::Text { text, html }) = steps.last_mut() else {
+        return None;
+    };
+    let why = Stopped::of(text)?;
+    let kept = text.trim_end().trim_end_matches(why.note()).trim_end();
+
+    if kept.trim().is_empty() {
+        steps.pop();
+    } else {
+        *text = kept.to_owned();
+        *html = markdown::to_html(text);
+    }
+
+    Some(why)
 }
 
 /// One step of a turn: a piece of thinking, text it wrote, or a tool call.
@@ -664,8 +707,12 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
                 }))
                 .chain(text)
                 .collect();
+            let cut_short = cut_short(&steps);
+            let mut steps = steps;
+            let stopped = take_stopped(&mut steps);
             Turn::Assistant {
-                cut_short: cut_short(&steps),
+                cut_short,
+                stopped,
                 steps,
                 replies: suggest
                     .iter()

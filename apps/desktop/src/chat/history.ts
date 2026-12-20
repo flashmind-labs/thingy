@@ -14,7 +14,7 @@ import { answerHtml } from "./turnrows.ts";
 import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
-import { replyActs } from "./rerun.ts";
+import { replyActs, stoppedRow } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
@@ -71,11 +71,18 @@ export function agentState(agent: SpawnedAgent): Step["state"] {
   }
 }
 
+/// Why a saved turn stopped before its reply did (`Stopped`).
+export type StoppedWhy = "stopped" | "cut_off";
+
+/// What the row under a stopped turn says, as it did live.
+const stoppedSaid: Record<StoppedWhy, string> = { stopped: "Stopped", cut_off: "Cut off by a server restart" };
+
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
   | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string }
   /// `cut_short`: it ended before its reply did, so its steps show unfolded.
-  | { role: "assistant"; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean }
+  /// `stopped`: the user stopped it or a restart cut it off.
+  | { role: "assistant"; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
 
@@ -317,6 +324,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
 
       drawWork(turn);
       replyActs(turn);
+      if (t.stopped) stoppedRow(turn, stoppedSaid[t.stopped]);
     } else if (t.role === "approval") {
       turn ??= drawTurn("");
       approvalCard(id, turn, t);

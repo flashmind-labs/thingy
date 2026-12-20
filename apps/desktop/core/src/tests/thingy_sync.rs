@@ -424,3 +424,38 @@ fn a_turn_cut_short_says_so_and_a_finished_one_does_not() {
         .collect();
     assert_eq!(cut, [true, true, false]);
 }
+
+#[test]
+fn a_turn_a_restart_cut_off_says_why_under_it_instead_of_in_its_text() {
+    let messages = [
+        user(1, "Look"),
+        in_turn(1, tool(2, "mac_run_command", "ok")),
+        in_turn(1, reply(3, "_Cut off by a server restart_")),
+        user(4, "Move it"),
+        in_turn(4, reply(5, "Half done.\n\n_Stopped_")),
+        user(6, "Thanks"),
+        in_turn(6, reply(7, "Done.")),
+    ];
+    let turns = turns(&messages);
+    let assistant: Vec<&Turn> = turns
+        .iter()
+        .filter(|turn| matches!(turn, Turn::Assistant { .. }))
+        .collect();
+    let stopped: Vec<Option<history::Stopped>> = assistant
+        .iter()
+        .map(|turn| match turn {
+            Turn::Assistant { stopped, .. } => *stopped,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stopped,
+        [
+            Some(history::Stopped::CutOff),
+            Some(history::Stopped::Stopped),
+            None
+        ]
+    );
+    assert_eq!(steps_of(assistant[0]), ["tool mac_run_command"]);
+    assert_eq!(steps_of(assistant[1]), ["text <p>Half done.</p>"]);
+}

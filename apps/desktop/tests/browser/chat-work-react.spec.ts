@@ -515,3 +515,15 @@ test("a step opens to what it was called with and what it returned", async ({ pa
   await expect(details).toHaveCount(0);
   expect(pageErrors(page)).toEqual([]);
 });
+
+test("a saved turn a restart cut off says so under it, with Retry", async ({ page }) => {
+  const step = { kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "[]", arguments: null };
+  const history = [{ role: "user", text: "Find tea", html: "<p>Find tea</p>", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step], replies: [], model: "", cut_short: true, stopped: "cut_off" }];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const stopped = page.locator("#body .dstopped");
+  await expect(stopped).toContainText("Cut off by a server restart");
+  await expect(stopped.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(pageErrors(page)).toEqual([]);
+});

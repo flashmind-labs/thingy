@@ -24,6 +24,7 @@ fn with_labels_prefers_the_live_description() {
         replies: Vec::new(),
         model: String::new(),
         cut_short: false,
+        stopped: None,
     }];
     let labels = HashMap::from([("c1".to_owned(), "Remembering your flight".to_owned())]);
     let Turn::Assistant { steps, .. } = &with_labels(turns, labels)[0] else {
@@ -184,6 +185,7 @@ fn with_arguments_fills_the_calls_the_server_kept() {
         replies: Vec::new(),
         model: String::new(),
         cut_short: false,
+        stopped: None,
     }];
     let arguments = HashMap::from([("c1".to_owned(), r#"{"query":"tea"}"#.to_owned())]);
     let Turn::Assistant { steps, .. } = &with_arguments(turns, arguments)[0] else {

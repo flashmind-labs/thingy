@@ -512,11 +512,14 @@ impl OpenTurn {
         // What came after every message, or before one gone since.
         let rest = mem::take(&mut self.thoughts);
         self.think(rest);
-        let turn = mem::take(self);
+        let mut turn = mem::take(self);
+        let cut_short = turn.steered || history::cut_short(&turn.steps);
+        let stopped = history::take_stopped(&mut turn.steps);
 
-        if !turn.steps.is_empty() || !turn.replies.is_empty() {
+        if !turn.steps.is_empty() || !turn.replies.is_empty() || stopped.is_some() {
             out.push(Turn::Assistant {
-                cut_short: turn.steered || history::cut_short(&turn.steps),
+                cut_short,
+                stopped,
                 steps: turn.steps,
                 replies: turn.replies,
                 model: turn.model,

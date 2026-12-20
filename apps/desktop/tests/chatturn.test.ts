@@ -24,6 +24,7 @@ const answered: HistoryTurn = {
   replies: ["And the weekend?", "What about Paris?"],
   model: "",
   cut_short: false,
+  stopped: null,
 };
 
 test("a reply stays the same element from its stream through the chat's redraws", async t => {
