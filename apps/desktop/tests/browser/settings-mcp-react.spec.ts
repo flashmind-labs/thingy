@@ -149,6 +149,17 @@ test("long tool lists scroll without moving server details", async ({ page }) =>
   const list = page.getByRole("region", { name: "Tools" });
   await expect(list).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove server" })).toBeInViewport();
+  const row = list.locator(".daction").first();
+  const height = await row.evaluate(el => el.clientHeight);
+  expect(await list.evaluate(el => el.clientHeight) % height).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await row.hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(height);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
+
   await list.focus();
   await page.keyboard.press("End");
   await expect(list.getByRole("switch").last()).toBeInViewport();

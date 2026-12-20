@@ -1,14 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  IDLE,
-  formatSidebarAge,
-  onWheel,
-  scrollEdges,
-  stepRow,
-  wheelKind,
-  type Wheel,
-} from "../src/center/sidebar-scroll-state.ts";
+import { formatSidebarAge, scrollEdges } from "../src/center/sidebar-scroll-state.ts";
+import { IDLE, onWheel, stepRow, wheelKind, type Wheel } from "../src/ui/tick-scroll.ts";
 
 const wheel = (deltaY: number, at: number, more: Partial<Wheel> = {}): Wheel => ({ deltaY, deltaX: 0, deltaMode: 0, ctrlKey: false, at, ...more });
 // Rows of different heights: two links, a header gap, then chats.

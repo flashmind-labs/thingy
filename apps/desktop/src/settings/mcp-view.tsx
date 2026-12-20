@@ -3,7 +3,7 @@ import { Spinner } from "../ui/kit.tsx";
 import { AuthFields, ProxyField, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
 import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
-import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
+import { ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
 
 interface Props {
@@ -29,9 +29,9 @@ export function McpView(p: Props) {
     {p.server.transport?.kind === "http" && <ProxySettings key={p.server.id} p={p} />}
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span>{count} of {tools.tools.length} on</span></div>
-      <div className="dtool-list" role="region" aria-label="Tools" tabIndex={0}>
+      <ToolList>
         {p.perms ? <Grouped tools={tools} perms={p.perms} p={p} /> : tools.tools.map(tool => <Row key={tool.name} tool={tool} p={p} />)}
-      </div>
+      </ToolList>
       <div className="dmuted dpad dblock">Tools the server marks as read only run without asking; the rest ask first unless you allow them.</div></>}
     <div className="dpad dline">{p.confirming ? <><span className="dmuted">Thingy stops using this server</span><button className="dbtn quiet" disabled={p.busy} onClick={p.cancelRemove}>Cancel</button><button className="dbtn warn" disabled={p.busy} onClick={p.remove}>Remove</button></> : <button className="dbtn warn" disabled={p.busy} onClick={p.confirmRemove}>Remove server</button>}</div>
   </div></>;

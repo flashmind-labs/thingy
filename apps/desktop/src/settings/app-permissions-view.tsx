@@ -1,7 +1,8 @@
+import { useTickScroll } from "../ui/tick-scroll.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { appLogo } from "../chat/approvals.ts";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { App, AppAccount, Level } from "./apps.ts";
 import { groupTools, stateOf, type AppTool, type AppTools, type ToolState } from "./tool-permissions-state.ts";
 
@@ -31,6 +32,13 @@ export function ToolRow({ tools, tool, label, p, extra }: { tools: AppTools; too
     {extra}</div>;
 }
 
+export function ToolList({ children }: { children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useTickScroll(list, ".dsec, .daction", true);
+
+  return <div ref={list} className="dtool-list" role="region" aria-label="Tools" tabIndex={0}>{children}</div>;
+}
+
 /// An app's tools in groups by what they do.
 function ToolGroups({ tools, p }: { tools: AppTools; p: ToolActions }) {
   return <>{groupTools(tools).map(group => <div key={group.kind}><div className="dsec">{group.title}</div>{group.tools.map(tool => <ToolRow key={tool.tool} tools={tools} tool={tool} label={tool.label} p={p} extra={null} />)}</div>)}</>;
@@ -49,7 +57,7 @@ export function AppPermissionsView(p: Props) {
       {p.connecting ? <div className="dpad dline"><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={p.cancelSignIn}>Cancel</button></div> : <div className="dpad"><button className="dbtn" onClick={p.addAccount}>Add another account</button></div>}
       <div className="dmuted dpad dblock">Thingy uses the first account unless you name another, like "check my work inbox". To add a different account, sign out of {app.name} in the browser first.</div></>}
     {tools && <><div className="dsec">When Thingy acts {mac ? "on this Mac" : `in ${app.name}`}</div>{(mac ? macLevels : levels).map(([level, title, detail]) => <button className="dlevel" role="radio" aria-checked={tools.level === level} disabled={p.saving} key={level} onClick={() => p.setLevel(level)}><span className="dradio" /><span className="tt"><b>{title}</b><small>{detail}</small></span></button>)}
-      <div className="dtool-list" role="region" aria-label="Tools" tabIndex={0}><ToolGroups tools={tools} p={p} /></div>
+      <ToolList><ToolGroups tools={tools} p={p} /></ToolList>
       <div className="dmuted dpad dblock">{mac ? "Before Thingy sends, pays, deletes or enters a password on this Mac, it asks you in the chat." : "Tools that only read run without asking. Choose Allow to let one run without asking, or Always allow this tool on its card in the chat."}</div></>}
     {!mac && <div className="dpad"><button className="dbtn warn" id="disconnect" disabled={p.saving} onClick={p.disconnect}>Disconnect {app.name}{(accounts?.length ?? 0) > 1 ? " (all accounts)" : ""}</button></div>}
   </div></>;
