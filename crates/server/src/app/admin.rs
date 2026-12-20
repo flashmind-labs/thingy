@@ -7,12 +7,17 @@
 //! one summary each.
 //! `reembed-memories [USER_ID]` moves memories to the embedding model each user wants,
 //! or embeds them again in the model they are in.
+//! `eval-models JSON` runs one prompt on several models in a chat without acting and
+//! replies with the Markdown report (see `run::eval`); `JSON` is an [`EvalModels`].
 
-use super::App;
+use super::{App, run::History};
 use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
 
-const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | reembed-memories [USER_ID]";
+const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | reembed-memories [USER_ID] | eval-models JSON";
+/// The admin command that runs an [`EvalModels`].
+pub const EVAL_MODELS: &str = "eval-models";
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::ErrorKind,
@@ -67,6 +72,7 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
     BufReader::new(read).read_line(&mut line).await?;
     let words: Vec<&str> = line.split_whitespace().collect();
     let reply = match words.as_slice() {
+        [EVAL_MODELS, ..] => eval_models(app, line.trim_start()[EVAL_MODELS.len()..].trim()).await,
         ["rescan"] => rescan(app, None).await,
         ["rescan", user] => rescan(app, Some(user)).await,
         ["split-memories", user] => split_memories(app, user).await,
@@ -85,6 +91,40 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// What `thingy-admin eval-models` asks for: one prompt in a user's chat, on each model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalModels {
+    pub user: String,
+    pub chat: String,
+    pub prompt: String,
+    /// Models as the config names them, such as `openrouter:vendor/model`.
+    pub models: Vec<String>,
+    /// Start with no history.
+    #[serde(default)]
+    pub fresh: bool,
+    /// Start from the history before the first user message holding this text.
+    #[serde(default)]
+    pub before_message: Option<String>,
+    /// Most tool calls in one model's run.
+    pub max_calls: usize,
+}
+
+impl EvalModels {
+    pub(crate) fn history(&self) -> History {
+        match (&self.before_message, self.fresh) {
+            (_, true) => History::Fresh,
+            (Some(text), false) => History::Before(text.clone()),
+            (None, false) => History::Chat,
+        }
+    }
+}
+
+async fn eval_models(app: &Arc<App>, json: &str) -> Result<Vec<String>> {
+    let request: EvalModels = serde_json::from_str(json).context("reading the eval request")?;
+    let report = app.eval_models(&request).await?;
+    Ok(report.lines().map(str::to_owned).collect())
 }
 
 async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {

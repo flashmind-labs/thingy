@@ -131,6 +131,26 @@ test-db:
 test: test-db
     THINGY_TEST_DATABASE_URL={{test_db_url}} cargo test -p thingy-server
 
+# Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
+# Add --fresh or --before-message TEXT, and --max-calls N (25 by default).
+# Compare models on one prompt in a chat, acting on nothing: just eval-models .dev/evals/x.md --user ID --chat ID --prompt "..." --models a,b
+[positional-arguments]
+eval-models out *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$1"; shift
+    case "$out" in
+        *..*) echo "the report path must not leave .dev/" >&2; exit 1 ;;
+        .dev/*) ;;
+        *) echo "reports hold private chat data: write them under .dev/" >&2; exit 1 ;;
+    esac
+    container="${THINGY_SERVER_CONTAINER:-$(docker ps --format '{{{{.Names}}' | grep -E '^thingy-.*-server-1$' | head -n 1 || true)}"
+    if [[ -z "$container" ]]; then echo "no server container found; set THINGY_SERVER_CONTAINER" >&2; exit 1; fi
+    mkdir -p "$(dirname "$out")"
+    docker exec "$container" thingy-admin eval-models --out - "$@" > "$out.part"
+    mv "$out.part" "$out"
+    echo "report: $out"
+
 # Print app tools' arguments: `just tool-schema GMAIL_MOVE_TO_TRASH
 # FASTMAIL_DELETE_EMAIL`, or `just tool-schema --list outlook` for a toolkit.
 tool-schema *args:

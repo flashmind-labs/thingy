@@ -207,25 +207,7 @@ impl App {
             }
         }
 
-        if let Some(search) = &self.tools.search {
-            registry.register(search.clone());
-        }
-
-        if let Some(key) = &self.tools.firecrawl_key {
-            register_web_tools(&mut registry, key.expose_secret(), desktop_linked);
-        }
-
-        if let Some(decision) = &self.tools.decision {
-            registry.register(decision.clone());
-        }
-
-        if let Some(transitous) = &self.tools.transitous {
-            registry.register(Arc::new(tools::GetRouteTool {
-                user: user.clone(),
-                transitous: transitous.clone(),
-                chat,
-            }));
-        }
+        self.register_server_tools(&mut registry, user, chat, desktop_linked);
         // A turn woken by account events reads text anyone can send, so it
         // only reads: below, no app tool that acts.
         let untrusted = message
@@ -236,13 +218,6 @@ impl App {
         if untrusted {
             cron::remove_changing_tools(&mut registry);
         }
-
-        registry.register(Arc::new(events::tools::EventTopicsTool {
-            user: user.clone(),
-        }));
-        registry.register(Arc::new(events::tools::RecentEventsTool {
-            user: user.clone(),
-        }));
 
         if message
             .woken
@@ -638,14 +613,7 @@ impl App {
             mac: linked_mac.as_ref().map(|mac| mac.access),
             server: server == tools::ServerAccess::Runs,
         });
-        conversation.set_system(match user.spoken_languages().await {
-            Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
-            Ok(None) => prompt,
-            Err(error) => {
-                log::warn!("unable to read the user's languages: {error}; user={user}");
-                prompt
-            }
-        });
+        conversation.set_system(with_languages(user, prompt).await);
 
         let kind = if is_cron {
             "routine"
@@ -810,23 +778,7 @@ impl App {
 
         parts.extend(linked_page);
 
-        let zone = user.zone().await;
-        let mut recalled = if memory_context::has_saved(&conversation) {
-            let ids = memory_context::saved_ids(&conversation);
-
-            match timeout(MEMORY_RECALL_TIMEOUT, user.memories_by_ids(&ids)).await {
-                Ok(Ok(rows)) => {
-                    memory_context::activate(&mut conversation, &rows, user.today().await, zone)
-                }
-                _ => {
-                    log::warn!("unable to check recalled memories; user={user}");
-                    memory_context::discard_saved(&mut conversation);
-                    Vec::new()
-                }
-            }
-        } else {
-            Vec::new()
-        };
+        let mut recalled = saved_memories(user, &mut conversation).await;
         let query = if message.is_prompt() {
             Some(message.message.as_str())
         } else if resuming && !background {
@@ -841,34 +793,7 @@ impl App {
         };
 
         if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
-            // The last turn gives a short follow-up like "and her address?" its subject.
-            let with_context = memory_context::recall_query(query, &conversation);
-            let recall = Recall {
-                message: query,
-                with_context: &with_context,
-                span: memories::mentioned_span(query, Utc::now(), zone),
-                chat,
-                compacted: memory_context::compacted_at(&conversation),
-            };
-            let started = std::time::Instant::now();
-
-            match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&recall)).await {
-                Ok(Ok(found)) => {
-                    let fresh = memory_context::select(found, &recalled, zone);
-                    log::debug!(
-                        "automatic memory recall took {}ms, {} added; user={user}",
-                        started.elapsed().as_millis(),
-                        fresh.len()
-                    );
-                    recalled.extend(fresh);
-                }
-                Ok(Err(_)) => {
-                    log::warn!("automatic memory recall failed; user={user}");
-                }
-                Err(_) => {
-                    log::warn!("automatic memory recall timed out; user={user}");
-                }
-            }
+            recall_for(user, &conversation, query, chat, &mut recalled).await;
         }
 
         // Flashmind saves `context` as a developer message before the user message. It
@@ -1297,7 +1222,7 @@ impl App {
                 session_id: run.session_id.clone(),
                 started: turn_from,
                 ended: Utc::now(),
-                zone,
+                zone: user.zone().await,
                 earlier: earlier_turns(&conversation, turn_from),
                 latest: Turn {
                     message: asked_with(
@@ -1854,3 +1779,117 @@ fn asked_with(message: &str, steered: &[String]) -> String {
 #[cfg(test)]
 #[path = "../../tests/app_run_turn.rs"]
 mod tests;
+
+impl App {
+    /// The tools a turn gets from the server's own keys and the user's events:
+    /// search, web pages, decisions, routes and the events the user's accounts sent.
+    pub(super) fn register_server_tools(
+        &self,
+        registry: &mut ToolRegistry,
+        user: &Arc<User>,
+        chat: Uuid,
+        desktop_linked: bool,
+    ) {
+        if let Some(search) = &self.tools.search {
+            registry.register(search.clone());
+        }
+
+        if let Some(key) = &self.tools.firecrawl_key {
+            register_web_tools(registry, key.expose_secret(), desktop_linked);
+        }
+
+        if let Some(decision) = &self.tools.decision {
+            registry.register(decision.clone());
+        }
+
+        if let Some(transitous) = &self.tools.transitous {
+            registry.register(Arc::new(tools::GetRouteTool {
+                user: user.clone(),
+                transitous: transitous.clone(),
+                chat,
+            }));
+        }
+
+        registry.register(Arc::new(events::tools::EventTopicsTool {
+            user: user.clone(),
+        }));
+        registry.register(Arc::new(events::tools::RecentEventsTool {
+            user: user.clone(),
+        }));
+    }
+}
+
+/// The system prompt with the languages the user speaks, when known.
+pub(super) async fn with_languages(user: &User, prompt: String) -> String {
+    match user.spoken_languages().await {
+        Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
+        Ok(None) => prompt,
+        Err(error) => {
+            log::warn!("unable to read the user's languages: {error}; user={user}");
+            prompt
+        }
+    }
+}
+
+/// Adds to `recalled` the memories that `query`, the user's message, brings up.
+pub(super) async fn recall_for(
+    user: &User,
+    conversation: &Conversation,
+    query: &str,
+    chat: Uuid,
+    recalled: &mut Vec<ConversationEntry>,
+) {
+    let zone = user.zone().await;
+    // The last turn gives a short follow-up like "and her address?" its subject.
+    let with_context = memory_context::recall_query(query, conversation);
+    let recall = Recall {
+        message: query,
+        with_context: &with_context,
+        span: memories::mentioned_span(query, Utc::now(), zone),
+        chat,
+        compacted: memory_context::compacted_at(conversation),
+    };
+    let started = std::time::Instant::now();
+
+    match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&recall)).await {
+        Ok(Ok(found)) => {
+            let fresh = memory_context::select(found, recalled, zone);
+            log::debug!(
+                "automatic memory recall took {}ms, {} added; user={user}",
+                started.elapsed().as_millis(),
+                fresh.len()
+            );
+            recalled.extend(fresh);
+        }
+        Ok(Err(_)) => {
+            log::warn!("automatic memory recall failed; user={user}");
+        }
+        Err(_) => {
+            log::warn!("automatic memory recall timed out; user={user}");
+        }
+    }
+}
+
+/// The memories earlier turns of the chat recalled, checked against what the user keeps now.
+pub(super) async fn saved_memories(
+    user: &User,
+    conversation: &mut Conversation,
+) -> Vec<ConversationEntry> {
+    if !memory_context::has_saved(conversation) {
+        return Vec::new();
+    }
+
+    let ids = memory_context::saved_ids(conversation);
+
+    match timeout(MEMORY_RECALL_TIMEOUT, user.memories_by_ids(&ids)).await {
+        Ok(Ok(rows)) => {
+            let zone = user.zone().await;
+            memory_context::activate(conversation, &rows, user.today().await, zone)
+        }
+        _ => {
+            log::warn!("unable to check recalled memories; user={user}");
+            memory_context::discard_saved(conversation);
+            Vec::new()
+        }
+    }
+}

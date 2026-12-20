@@ -1,6 +1,8 @@
 //! Runs one turn of the agent and saves it.
 
+mod eval;
 mod linked;
+pub(crate) use eval::History;
 mod plan;
 mod prompt;
 mod steer;

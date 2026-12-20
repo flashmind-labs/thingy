@@ -84,6 +84,23 @@ pub(crate) fn read_tools_only(
         .collect()
 }
 
+/// Whether a call of app tool `tool` with `args` acts, whatever the user's rules allow;
+/// `None` when `tool` is not an app tool.
+pub(crate) fn app_call_acts(
+    tool: &str,
+    args: &Value,
+    hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
+) -> Option<bool> {
+    let (app, acts) = classify(tool, hinted)?;
+
+    if reads_by_hint(&app, &ToolSlug::new(tool), said) {
+        return Some(false);
+    }
+
+    Some(acts.on(args))
+}
+
 /// Puts the app tools under the user's rules; in a routine's run, `grants` may let an asking call through.
 /// An added server's tool that `said` calls read only is left as it is, like any read.
 pub(crate) fn guard(
