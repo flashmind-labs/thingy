@@ -6,7 +6,7 @@ pub(crate) mod ask_user;
 pub(crate) mod blocked;
 mod cards;
 mod charts;
-mod chat;
+pub(crate) mod chat;
 mod connect;
 mod contacts;
 pub(crate) mod described;
@@ -93,10 +93,12 @@ pub fn registry(
         registry.register(Arc::new(chat::ChatSearchTool {
             user: user.clone(),
             chat,
+            before: None,
         }));
         registry.register(Arc::new(chat::ChatReadTool {
             user: user.clone(),
             chat,
+            before: None,
         }));
         registry.register(Arc::new(show::ShowTool {
             user: user.clone(),

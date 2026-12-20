@@ -132,7 +132,8 @@ test: test-db
     THINGY_TEST_DATABASE_URL={{test_db_url}} cargo test -p thingy-server
 
 # Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
-# Add --fresh or --before-message TEXT, and --max-calls N (25 by default).
+# Add --fresh or --before-message TEXT, --max-calls N (25 by default) and --sequential.
+# Shows the runs live on a terminal; the report goes to the file.
 # Compare models on one prompt in a chat, acting on nothing: just eval-models .dev/evals/x.md --user ID --chat ID --prompt "..." --models a,b
 [positional-arguments]
 eval-models out *args:
@@ -147,7 +148,12 @@ eval-models out *args:
     container="${THINGY_SERVER_CONTAINER:-$(docker ps --format '{{{{.Names}}' | grep -E '^thingy-.*-server-1$' | head -n 1 || true)}"
     if [[ -z "$container" ]]; then echo "no server container found; set THINGY_SERVER_CONTAINER" >&2; exit 1; fi
     mkdir -p "$(dirname "$out")"
-    docker exec "$container" thingy-admin eval-models --out - "$@" > "$out.part"
+    tty=(); if [[ -t 1 ]]; then tty=(-t); fi
+    # The report waits in the container while the view uses the terminal, then comes out.
+    inside="$(docker exec "$container" mktemp)"
+    trap 'docker exec "$container" rm -f "$inside" >/dev/null 2>&1 || true' EXIT
+    docker exec "${tty[@]}" "$container" thingy-admin eval-models --out "$inside" "$@"
+    docker exec "$container" cat "$inside" > "$out.part"
     mv "$out.part" "$out"
     echo "report: $out"
 

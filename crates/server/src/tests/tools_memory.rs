@@ -110,3 +110,51 @@ async fn recall_names_the_chat_a_memory_came_from() {
     assert_eq!(recalled[0]["chat"], json!(chat));
     assert!(recalled[0].get("email").is_none());
 }
+
+#[tokio::test]
+async fn a_bound_hides_memories_changed_from_it_on() {
+    let db = TestDb::new().await.expect("test database");
+    let user = User::for_test(db.store().await.expect("store"), "alice");
+    let mut now = ToolRegistry::new();
+    register(&mut now, &user, "chat");
+    let memory = now.get(NAME).expect("memory registered").clone();
+    let stored = call(
+        memory.as_ref(),
+        json!({"action": "store", "content": "Alice moved to Porto."}),
+    )
+    .await;
+    assert!(stored.is_success(), "{}", stored.output());
+
+    let mut earlier = ToolRegistry::new();
+    register_before(
+        &mut earlier,
+        &user,
+        "chat",
+        Some(Utc::now() - Duration::hours(1)),
+    );
+    let earlier = earlier.get(NAME).expect("memory registered").clone();
+
+    for args in [
+        json!({"action": "recall", "query": ""}),
+        json!({"action": "recall", "query": "Porto"}),
+        json!({"action": "recall", "query": "", "from": "2000-01-01"}),
+    ] {
+        let recalled = call(earlier.as_ref(), args).await;
+        assert!(
+            !recalled.output().contains("Porto"),
+            "{}",
+            recalled.output()
+        );
+    }
+
+    let mut later = ToolRegistry::new();
+    register_before(
+        &mut later,
+        &user,
+        "chat",
+        Some(Utc::now() + Duration::hours(1)),
+    );
+    let later = later.get(NAME).expect("memory registered").clone();
+    let recalled = call(later.as_ref(), json!({"action": "recall", "query": ""})).await;
+    assert!(recalled.output().contains("Porto"), "{}", recalled.output());
+}

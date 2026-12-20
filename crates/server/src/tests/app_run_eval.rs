@@ -174,6 +174,7 @@ fn the_report_shows_what_would_have_been_sent() {
         fresh: true,
         before_message: None,
         max_calls: 25,
+        sequential: false,
     };
     let run = ModelRun {
         model: "openrouter:vendor/model".to_owned(),
@@ -201,4 +202,68 @@ fn the_report_shows_what_would_have_been_sent() {
     assert!(report.contains("### Would have sent"));
     assert!(report.contains("\"body\": \"the full text\""));
     assert!(report.contains("(NOT DONE)"));
+}
+
+fn said(text: &str, minute: u32) -> StoredMessage {
+    use chrono::TimeZone;
+
+    StoredMessage {
+        id: i64::from(minute),
+        chat_id: Uuid::nil(),
+        turn_id: None,
+        sent_at: Utc.with_ymd_and_hms(2026, 12, 1, 9, minute, 0).unwrap(),
+        author_id: None,
+        body: match text.strip_prefix("assistant: ") {
+            Some(content) => StoredBody::Assistant {
+                content: content.to_owned(),
+            },
+            None => StoredBody::User {
+                content: text.to_owned(),
+                turn: Default::default(),
+            },
+        },
+        images: Vec::new(),
+    }
+}
+
+#[test]
+fn the_cut_is_when_the_first_user_message_holding_the_text_was_sent() {
+    let messages = [
+        said("assistant: the plan is ready", 1),
+        said("What is the plan?", 2),
+        said("Tell me the plan again", 3),
+    ];
+
+    assert_eq!(
+        cut_time(&messages, "the plan"),
+        Some(messages[1].sent_at),
+        "the assistant's message does not count"
+    );
+    assert_eq!(cut_time(&messages, "again"), Some(messages[2].sent_at));
+    assert_eq!(cut_time(&messages, "missing"), None);
+
+    let kept = chat::sent_before(messages.to_vec(), cut_time(&messages, "plan?"));
+    assert_eq!(kept, messages[..1].to_vec());
+    assert_eq!(
+        chat::sent_before(messages.to_vec(), None),
+        messages.to_vec()
+    );
+}
+
+#[test]
+fn only_memories_changed_before_the_cut_are_kept() {
+    use crate::store::kept_before;
+    use chrono::TimeZone;
+
+    let cut = Utc.with_ymd_and_hms(2026, 12, 1, 9, 2, 0).unwrap();
+    let before = Some(Utc.with_ymd_and_hms(2026, 12, 1, 9, 1, 59).unwrap());
+    let at_cut = Some(cut);
+
+    assert!(kept_before(before, Some(cut)));
+    assert!(!kept_before(at_cut, Some(cut)));
+    assert!(
+        !kept_before(None, Some(cut)),
+        "a memory of unknown time is hidden"
+    );
+    assert!(kept_before(None, None) && kept_before(at_cut, None));
 }

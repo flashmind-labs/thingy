@@ -151,6 +151,8 @@ pub struct Hit {
     /// When it happened or was said, to the hour.
     pub at: DateTime<Utc>,
     pub kind: MemoryKind,
+    /// When it last changed, when known.
+    pub changed: Option<DateTime<Utc>>,
 }
 
 impl Hit {
@@ -362,6 +364,7 @@ pub(crate) fn hit(row: MemoryRow) -> Hit {
     Hit {
         chat,
         email,
+        changed: row.changed_at(),
         date: row.updated().to_owned(),
         id: row.id,
         content: row.content,

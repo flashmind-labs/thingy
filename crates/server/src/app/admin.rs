@@ -7,8 +7,9 @@
 //! one summary each.
 //! `reembed-memories [USER_ID]` moves memories to the embedding model each user wants,
 //! or embeds them again in the model they are in.
-//! `eval-models JSON` runs one prompt on several models in a chat without acting and
-//! replies with the Markdown report (see `run::eval`); `JSON` is an [`EvalModels`].
+//! `eval-models JSON` runs one prompt on several models in a chat without acting; `JSON` is
+//! an [`EvalModels`]. It replies with one [`EvalEvent`] per line as the runs go, as JSON,
+//! ending with the Markdown report (see `run::eval`).
 
 use super::{App, run::History};
 use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
@@ -17,7 +18,9 @@ const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-mem
 /// The admin command that runs an [`EvalModels`].
 pub const EVAL_MODELS: &str = "eval-models";
 use anyhow::{Context, Result};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs,
     io::ErrorKind,
@@ -27,7 +30,8 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    net::{UnixListener, UnixStream, unix::OwnedWriteHalf},
+    sync::mpsc,
 };
 
 /// Listens on `path`, readable and writable by the server's user only.
@@ -71,8 +75,12 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
     let mut line = String::new();
     BufReader::new(read).read_line(&mut line).await?;
     let words: Vec<&str> = line.split_whitespace().collect();
+
+    if let [EVAL_MODELS, ..] = words.as_slice() {
+        return eval_models(app, line.trim_start()[EVAL_MODELS.len()..].trim(), write).await;
+    }
+
     let reply = match words.as_slice() {
-        [EVAL_MODELS, ..] => eval_models(app, line.trim_start()[EVAL_MODELS.len()..].trim()).await,
         ["rescan"] => rescan(app, None).await,
         ["rescan", user] => rescan(app, Some(user)).await,
         ["split-memories", user] => split_memories(app, user).await,
@@ -109,6 +117,80 @@ pub struct EvalModels {
     pub before_message: Option<String>,
     /// Most tool calls in one model's run.
     pub max_calls: usize,
+    /// Run one model at a time instead of all at once.
+    #[serde(default)]
+    pub sequential: bool,
+}
+
+/// What an eval run sends back as it goes, one JSON line each.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum EvalEvent {
+    /// The runs are about to start.
+    Started {
+        prompt: String,
+        chat: String,
+        /// Where the history starts, in words.
+        history: String,
+        models: Vec<String>,
+    },
+    Thinking {
+        model: String,
+        delta: String,
+    },
+    Reply {
+        model: String,
+        delta: String,
+    },
+    Call {
+        model: String,
+        id: String,
+        name: String,
+        args: Value,
+    },
+    /// How a call ended; a call that was not done carries what it would have sent.
+    Result {
+        model: String,
+        id: String,
+        outcome: CallOutcome,
+        args: Value,
+    },
+    Done {
+        model: String,
+        totals: RunTotals,
+    },
+    /// Every run is done: the Markdown report.
+    Report {
+        markdown: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// How a model's run ended and what it used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunTotals {
+    /// How the run ended, such as `replied` or `timed out`.
+    pub end: String,
+    pub error: Option<String>,
+    pub requests: u32,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub cached: u64,
+    /// USD, when the provider said.
+    pub cost: Option<Decimal>,
+    pub seconds: f64,
+}
+
+/// How a tool call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallOutcome {
+    Ran,
+    Failed,
+    /// It acts, so it was not done.
+    Blocked,
 }
 
 impl EvalModels {
@@ -121,10 +203,40 @@ impl EvalModels {
     }
 }
 
-async fn eval_models(app: &Arc<App>, json: &str) -> Result<Vec<String>> {
-    let request: EvalModels = serde_json::from_str(json).context("reading the eval request")?;
-    let report = app.eval_models(&request).await?;
-    Ok(report.lines().map(str::to_owned).collect())
+/// Runs the eval and writes its events as JSON lines while it goes, the report last.
+async fn eval_models(app: &Arc<App>, json: &str, mut write: OwnedWriteHalf) -> Result<()> {
+    let (events, mut received) = mpsc::unbounded_channel();
+    let run = {
+        let app = app.clone();
+        let json = json.to_owned();
+        tokio::spawn(async move {
+            let request: EvalModels =
+                serde_json::from_str(&json).context("reading the eval request")?;
+            app.eval_models(&request, &events).await
+        })
+    };
+
+    while let Some(event) = received.recv().await {
+        write_event(&mut write, &event).await?;
+    }
+
+    let last = match run.await {
+        Ok(Ok(markdown)) => EvalEvent::Report { markdown },
+        Ok(Err(error)) => EvalEvent::Error {
+            message: format!("{error:#}"),
+        },
+        Err(error) => EvalEvent::Error {
+            message: format!("the eval stopped: {error}"),
+        },
+    };
+    write_event(&mut write, &last).await
+}
+
+async fn write_event(write: &mut OwnedWriteHalf, event: &EvalEvent) -> Result<()> {
+    let mut line = serde_json::to_vec(event)?;
+    line.push(b'\n');
+    write.write_all(&line).await?;
+    Ok(())
 }
 
 async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {

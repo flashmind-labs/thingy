@@ -13,17 +13,22 @@ use super::{
 use crate::{
     account::user::User,
     agent::{compaction, gates, live::LiveRun},
-    app::{Draws, Message, admin::EvalModels},
+    app::{
+        Draws, Message,
+        admin::{CallOutcome, EvalEvent, EvalModels, RunTotals},
+    },
     apps::{
         bound, markdown,
         permissions::{self, Approved, Rules, ServerHints, ToolSlug},
         shelf::{self, Group, LoadTools, Shelf},
     },
     protocol::{AppIntegration, DeviceKind, Run},
-    tools::{self, ask_user::AskUserTool, mcp_servers},
+    store::{StoredBody, StoredMessage},
+    tools::{self, ask_user::AskUserTool, chat, mcp_servers},
 };
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, CancellationToken, Conversation, ConversationEntry},
     types::{
@@ -41,7 +46,10 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::time::{timeout, timeout_at};
+use tokio::{
+    sync::mpsc::UnboundedSender,
+    time::{timeout, timeout_at},
+};
 use uuid::Uuid;
 
 /// What the desktop app draws under a reply; the eval runs as a desktop turn.
@@ -68,6 +76,17 @@ pub(crate) enum History {
     Fresh,
     /// The chat's history before its first user message holding this text.
     Before(String),
+}
+
+/// Where the runs' events go as they happen.
+pub(crate) type Events = UnboundedSender<EvalEvent>;
+
+/// What of the user's data the runs see: the chat the chat tools take as this one, and the
+/// time before which messages and memories were there, for a history cut short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) chat: Uuid,
+    pub(crate) before: Option<DateTime<Utc>>,
 }
 
 /// One model's run.
@@ -275,8 +294,13 @@ struct Apps {
 }
 
 impl App {
-    /// Runs `request` on each of its models at once and returns the report.
-    pub(crate) async fn eval_models(self: &Arc<Self>, request: &EvalModels) -> Result<String> {
+    /// Runs `request` on each of its models, at once or one after another, sending what
+    /// they do to `events`, and returns the report.
+    pub(crate) async fn eval_models(
+        self: &Arc<Self>,
+        request: &EvalModels,
+        events: &Events,
+    ) -> Result<String> {
         let Some(user) = self
             .users()
             .into_iter()
@@ -291,7 +315,7 @@ impl App {
             .map(|model| model.parse().with_context(|| format!("model {model}")))
             .collect::<Result<_>>()?;
         let history = request.history();
-        let mut conversation = self.eval_history(&user, chat, &history).await?;
+        let (mut conversation, seen) = self.eval_history(&user, chat, &history).await?;
         drop_follow_ups(&mut conversation);
 
         let (composio, mcp, connected) =
@@ -312,23 +336,41 @@ impl App {
                 said: mcp.said,
             }),
         };
+        let _ = events.send(EvalEvent::Started {
+            prompt: request.prompt.clone(),
+            chat: request.chat.clone(),
+            history: history_label(&history),
+            models: models.iter().map(Model::to_string).collect(),
+        });
         let started = Instant::now();
-        let runs = join_all(models.iter().map(|model| {
-            let run = self.eval_one(&user, chat, &conversation, &apps, model, request);
-            async move {
-                // A backstop: a run's own deadline keeps what it did by then.
-                match timeout(MAX_RUN + BACKSTOP, run).await {
-                    Ok(run) => run,
-                    Err(_) => ModelRun {
-                        model: model.to_string(),
-                        end: End::TimedOut,
-                        elapsed: MAX_RUN,
-                        ..ModelRun::default()
-                    },
+        let (user, conversation, apps) = (&user, &conversation, &apps);
+        let one = |model: Model| async move {
+            let run = self.eval_one(user, conversation, apps, &model, request, seen, events);
+            // A backstop: a run's own deadline keeps what it did by then.
+            let run = match timeout(MAX_RUN + BACKSTOP, run).await {
+                Ok(run) => run,
+                Err(_) => ModelRun {
+                    model: model.to_string(),
+                    end: End::TimedOut,
+                    elapsed: MAX_RUN,
+                    ..ModelRun::default()
+                },
+            };
+            let _ = events.send(done(&run));
+            run
+        };
+        let runs = match request.sequential {
+            true => {
+                let mut runs = Vec::new();
+
+                for model in models {
+                    runs.push(one(model).await);
                 }
+
+                runs
             }
-        }))
-        .await;
+            false => join_all(models.into_iter().map(one)).await,
+        };
         log::info!(
             "eval: {} models in {} s; user={user}",
             runs.len(),
@@ -338,37 +380,56 @@ impl App {
         Ok(report(request, &history, &runs))
     }
 
-    /// The chat's history the runs start from, never saved back.
+    /// The chat's history the runs start from, never saved back, and what they may see.
+    /// A fresh start reads no chat as this one; a cut one sees nothing from the cut on.
     async fn eval_history(
         &self,
         user: &User,
         chat: Uuid,
         history: &History,
-    ) -> Result<Conversation> {
+    ) -> Result<(Conversation, Seen)> {
         let mut conversation = user
             .context(chat)
             .await?
             .map_or_else(Conversation::new, |context| context.conversation);
 
         match history {
-            History::Chat => Ok(conversation),
-            History::Fresh => Ok(Conversation::new()),
+            History::Chat => Ok((conversation, Seen { chat, before: None })),
+            History::Fresh => Ok((
+                Conversation::new(),
+                Seen {
+                    chat: Uuid::new_v4(),
+                    before: None,
+                },
+            )),
             History::Before(text) => {
                 cut_before(&mut conversation, text)?;
-                Ok(conversation)
+                let messages = user.session_messages(chat).await?.unwrap_or_default();
+                let Some(before) = cut_time(&messages, text) else {
+                    bail!("no saved user message in the chat holds that text");
+                };
+                Ok((
+                    conversation,
+                    Seen {
+                        chat,
+                        before: Some(before),
+                    },
+                ))
             }
         }
     }
 
     /// One model's run on its own copy of the history.
+    #[allow(clippy::too_many_arguments)]
     async fn eval_one(
         self: &Arc<Self>,
         user: &Arc<User>,
-        chat: Uuid,
         history: &Conversation,
         apps: &Apps,
         model: &Model,
         request: &EvalModels,
+        seen: Seen,
+        events: &Events,
     ) -> ModelRun {
         let started = Instant::now();
         let mut run = ModelRun {
@@ -377,7 +438,16 @@ impl App {
         };
 
         if let Err(error) = self
-            .eval_turn(user, chat, history.clone(), apps, model, request, &mut run)
+            .eval_turn(
+                user,
+                history.clone(),
+                apps,
+                model,
+                request,
+                seen,
+                events,
+                &mut run,
+            )
             .await
         {
             run.end = End::Failed(format!("{error:#}"));
@@ -391,16 +461,18 @@ impl App {
     async fn eval_turn(
         self: &Arc<Self>,
         user: &Arc<User>,
-        chat: Uuid,
         mut conversation: Conversation,
         apps: &Apps,
         model: &Model,
         request: &EvalModels,
+        seen: Seen,
+        events: &Events,
         out: &mut ModelRun,
     ) -> Result<()> {
+        let chat: Uuid = request.chat.parse().context("chat is not a UUID")?;
         let blocked = Arc::new(Mutex::new(Refused::new()));
         let (registry, shelf) = self
-            .eval_tools(user, chat, &conversation, apps, blocked.clone())
+            .eval_tools(user, chat, seen, &conversation, apps, blocked.clone())
             .await;
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
@@ -417,12 +489,28 @@ impl App {
         let context = self
             .build_context(user, &conversation, &message, &apps.connected, false)
             .await;
+        // The profile now may hold what was learned after the cut; the history keeps the
+        // one it had then.
+        let context = match (context, seen.before, user.memory_profile().await) {
+            (Some(context), Some(_), Ok(Some(profile))) => {
+                Some(context.replace(&profile, "")).filter(|left| !left.trim().is_empty())
+            }
+            (context, ..) => context,
+        };
         let context = match (context, shelf.context()) {
             (Some(context), Some(shelved)) => Some(format!("{context}\n{shelved}")),
             (context, shelved) => context.or(shelved),
         };
-        let mut recalled = saved_memories(user, &mut conversation).await;
-        recall_for(user, &conversation, &request.prompt, chat, &mut recalled).await;
+        let mut recalled = saved_memories(user, &mut conversation, seen.before).await;
+        recall_for(
+            user,
+            &conversation,
+            &request.prompt,
+            chat,
+            seen.before,
+            &mut recalled,
+        )
+        .await;
 
         let mut llm = self
             .llm
@@ -473,7 +561,11 @@ impl App {
                     &shelf,
                 );
                 tokio::pin!(stream);
-                follow(stream, &cancel, deadline, request.max_calls, &blocked, out).await
+                let limits = Limits {
+                    deadline,
+                    max_calls: request.max_calls,
+                };
+                follow(stream, &cancel, limits, &blocked, events, out).await
             };
 
             if ended != End::Replied {
@@ -524,11 +616,12 @@ impl App {
     }
 
     /// The tools a desktop turn in `chat` gets, without the Mac, command sessions or
-    /// agents, each wrapped in [`Dry`].
+    /// agents, each wrapped in [`Dry`]. Chats and memories read as `seen` allows.
     async fn eval_tools(
         self: &Arc<Self>,
         user: &Arc<User>,
         chat: Uuid,
+        seen: Seen,
         conversation: &Conversation,
         apps: &Apps,
         blocked: Arc<Mutex<Refused>>,
@@ -547,6 +640,17 @@ impl App {
             DeviceKind::Desktop {},
             DRAWS,
         );
+        tools::memory::register_before(&mut registry, user, &run.session_id, seen.before);
+        registry.register(Arc::new(chat::ChatSearchTool {
+            user: user.clone(),
+            chat: seen.chat,
+            before: seen.before,
+        }));
+        registry.register(Arc::new(chat::ChatReadTool {
+            user: user.clone(),
+            chat: seen.chat,
+            before: seen.before,
+        }));
         self.register_server_tools(&mut registry, user, chat, false);
         registry.register(Arc::new(tools::SendImageTool));
         registry.register(Arc::new(tools::ConnectAppTool {
@@ -647,16 +751,26 @@ impl App {
     }
 }
 
-/// Follows one agent pass into `out`, stopping it after `max_calls` tool calls in all,
-/// at `deadline`, or when nothing comes for an idle limit.
+/// When a run stops: at `deadline`, or after `max_calls` tool calls in all.
+struct Limits {
+    deadline: tokio::time::Instant,
+    max_calls: usize,
+}
+
+/// Follows one agent pass into `out` and `events`, stopping it at its `limits` or when
+/// nothing comes for an idle limit.
 async fn follow(
     mut stream: impl futures::Stream<Item = Pass> + Unpin,
     cancel: &CancellationToken,
-    deadline: tokio::time::Instant,
-    max_calls: usize,
+    limits: Limits,
     blocked: &Mutex<Refused>,
+    events: &Events,
     out: &mut ModelRun,
 ) -> End {
+    let Limits {
+        deadline,
+        max_calls,
+    } = limits;
     let mut tools_running = 0usize;
     let mut after_tool = false;
 
@@ -678,12 +792,23 @@ async fn follow(
         };
 
         match event {
+            AgentEvent::ReasoningDelta(delta) => {
+                let _ = events.send(EvalEvent::Thinking {
+                    model: out.model.clone(),
+                    delta,
+                });
+            }
             AgentEvent::TextDelta(delta) => {
                 // Text after a tool call starts a new paragraph.
-                if mem::take(&mut after_tool) && !out.reply.trim_end().is_empty() {
-                    out.reply.push_str("\n\n");
-                }
+                let delta = match mem::take(&mut after_tool) && !out.reply.trim_end().is_empty() {
+                    true => format!("\n\n{delta}"),
+                    false => delta,
+                };
                 out.reply.push_str(&delta);
+                let _ = events.send(EvalEvent::Reply {
+                    model: out.model.clone(),
+                    delta,
+                });
             }
             AgentEvent::ToolStart {
                 name,
@@ -693,6 +818,12 @@ async fn follow(
             } => {
                 tools_running += 1;
                 after_tool = true;
+                let _ = events.send(EvalEvent::Call {
+                    model: out.model.clone(),
+                    id: id.clone(),
+                    name: name.clone(),
+                    args: arguments.clone(),
+                });
                 out.calls.push(Call {
                     id,
                     name,
@@ -717,6 +848,8 @@ async fn follow(
                         }
                         None => call.outcome = Outcome::Ran { success },
                     }
+
+                    let _ = events.send(result(&out.model, call));
                 }
             }
             AgentEvent::Usage(usage) => {
@@ -735,6 +868,7 @@ async fn follow(
 
                 if let Some(call) = out.calls.iter_mut().find(|call| call.id == tool_call_id) {
                     call.outcome = Outcome::Blocked;
+                    let _ = events.send(result(&out.model, call));
                 }
             }
             AgentEvent::Done(_) => return End::Replied,
@@ -768,6 +902,61 @@ pub(crate) fn cut_before(conversation: &mut Conversation, text: &str) -> Result<
         .map_or(0, |before| before + 1);
     conversation.truncate(at);
     Ok(())
+}
+
+/// When the first saved user message holding `text` was sent: where a cut history ends.
+pub(crate) fn cut_time(messages: &[StoredMessage], text: &str) -> Option<DateTime<Utc>> {
+    messages
+        .iter()
+        .find(|message| match &message.body {
+            StoredBody::User { content, .. } => content.contains(text),
+            _ => false,
+        })
+        .map(|message| message.sent_at)
+}
+
+/// The event for how `call` ended.
+fn result(model: &str, call: &Call) -> EvalEvent {
+    let outcome = match call.outcome {
+        Outcome::Ran { success: true } | Outcome::Open => CallOutcome::Ran,
+        Outcome::Ran { success: false } => CallOutcome::Failed,
+        Outcome::Blocked => CallOutcome::Blocked,
+    };
+    EvalEvent::Result {
+        model: model.to_owned(),
+        id: call.id.clone(),
+        outcome,
+        args: call.args.clone(),
+    }
+}
+
+/// The event for a finished run.
+fn done(run: &ModelRun) -> EvalEvent {
+    EvalEvent::Done {
+        model: run.model.clone(),
+        totals: RunTotals {
+            end: end_label(&run.end).to_owned(),
+            error: match &run.end {
+                End::Failed(error) => Some(error.clone()),
+                _ => None,
+            },
+            requests: run.usage.requests,
+            tokens_in: run.usage.prompt,
+            tokens_out: run.usage.completion,
+            cached: run.usage.cache_read,
+            cost: run.usage.cost,
+            seconds: run.elapsed.as_secs_f64(),
+        },
+    }
+}
+
+/// Where the history starts, in words.
+fn history_label(history: &History) -> String {
+    match history {
+        History::Chat => "the chat's history".to_owned(),
+        History::Fresh => "no history".to_owned(),
+        History::Before(text) => format!("the history before \"{text}\""),
+    }
 }
 
 /// The message the turn context is built for: a typed desktop prompt.
@@ -815,11 +1004,7 @@ fn short(text: &str, max: usize) -> String {
 /// The Markdown report: a table of all runs, then each run's calls and reply.
 pub(crate) fn report(request: &EvalModels, history: &History, runs: &[ModelRun]) -> String {
     let mut out = String::new();
-    let start = match history {
-        History::Chat => "the chat's history".to_owned(),
-        History::Fresh => "no history".to_owned(),
-        History::Before(text) => format!("the history before \"{text}\""),
-    };
+    let start = history_label(history);
     let _ = writeln!(out, "# Model eval\n");
     let _ = writeln!(out, "- Prompt: {}", request.prompt);
     let _ = writeln!(out, "- Chat: {}, from {start}", request.chat);

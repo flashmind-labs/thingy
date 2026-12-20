@@ -42,11 +42,13 @@ use crate::{
     routines::cron,
     routines::events,
     routines::wake,
-    store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody, TurnRecord},
+    store::{
+        FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody, TurnRecord, kept_before,
+    },
     tools::{self, mac::Mac},
 };
 use anyhow::Result;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
     types::{
@@ -779,7 +781,7 @@ impl App {
 
         parts.extend(linked_page);
 
-        let mut recalled = saved_memories(user, &mut conversation).await;
+        let mut recalled = saved_memories(user, &mut conversation, None).await;
         let query = if message.is_prompt() {
             Some(message.message.as_str())
         } else if resuming && !background {
@@ -794,7 +796,7 @@ impl App {
         };
 
         if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
-            recall_for(user, &conversation, query, chat, &mut recalled).await;
+            recall_for(user, &conversation, query, chat, None, &mut recalled).await;
         }
 
         // Flashmind saves `context` as a developer message before the user message. It
@@ -1833,11 +1835,13 @@ pub(super) async fn with_languages(user: &User, prompt: String) -> String {
 }
 
 /// Adds to `recalled` the memories that `query`, the user's message, brings up.
+/// With `before`, only memories last changed before it come up.
 pub(super) async fn recall_for(
     user: &User,
     conversation: &Conversation,
     query: &str,
     chat: Uuid,
+    before: Option<DateTime<Utc>>,
     recalled: &mut Vec<ConversationEntry>,
 ) {
     let zone = user.zone().await;
@@ -1853,7 +1857,8 @@ pub(super) async fn recall_for(
     let started = std::time::Instant::now();
 
     match timeout(MEMORY_RECALL_TIMEOUT, user.prompt_memories(&recall)).await {
-        Ok(Ok(found)) => {
+        Ok(Ok(mut found)) => {
+            found.retain(|scored| kept_before(scored.row.changed_at(), before));
             let fresh = memory_context::select(found, recalled, zone);
             log::debug!(
                 "automatic memory recall took {}ms, {} added; user={user}",
@@ -1871,10 +1876,12 @@ pub(super) async fn recall_for(
     }
 }
 
-/// The memories earlier turns of the chat recalled, checked against what the user keeps now.
+/// The memories earlier turns of the chat recalled, checked against what the user keeps now;
+/// with `before`, those changed from then on count as gone.
 pub(super) async fn saved_memories(
     user: &User,
     conversation: &mut Conversation,
+    before: Option<DateTime<Utc>>,
 ) -> Vec<ConversationEntry> {
     if !memory_context::has_saved(conversation) {
         return Vec::new();
@@ -1883,7 +1890,8 @@ pub(super) async fn saved_memories(
     let ids = memory_context::saved_ids(conversation);
 
     match timeout(MEMORY_RECALL_TIMEOUT, user.memories_by_ids(&ids)).await {
-        Ok(Ok(rows)) => {
+        Ok(Ok(mut rows)) => {
+            rows.retain(|row| kept_before(row.changed_at(), before));
             let zone = user.zone().await;
             memory_context::activate(conversation, &rows, user.today().await, zone)
         }

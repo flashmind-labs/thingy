@@ -59,10 +59,12 @@ async fn reads_another_chat_of_the_same_user_only() {
     let read = ChatReadTool {
         user: alice.clone(),
         chat: here,
+        before: None,
     };
     let search = ChatSearchTool {
         user: alice.clone(),
         chat: here,
+        before: None,
     };
 
     // The default stays this chat.
@@ -99,4 +101,64 @@ async fn reads_another_chat_of_the_same_user_only() {
         assert!(!refused.is_success());
     }
     assert!(!call(&read, json!({"chat": "not-an-id"})).await.is_success());
+}
+
+#[tokio::test]
+async fn a_bound_hides_messages_sent_from_it_on_in_every_chat() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store");
+    let alice = User::for_test(store.clone(), "alice");
+    let (here, other) = (test_chat("here"), test_chat("other"));
+    let key = UserKey::for_test("alice");
+
+    for (chat, text, hour) in [
+        (here, "What is the plan?", 18),
+        (here, "The plan is kiwi", 20),
+        (other, "Earlier note", 17),
+        (other, "Later note about kiwi", 21),
+    ] {
+        test_turn(&store, &key, chat, text, millis(hour))
+            .await
+            .unwrap();
+    }
+
+    let before = Utc.timestamp_millis_opt(millis(20)).single();
+    let read = ChatReadTool {
+        user: alice.clone(),
+        chat: here,
+        before,
+    };
+    let search = ChatSearchTool {
+        user: alice.clone(),
+        chat: here,
+        before,
+    };
+
+    let own = call(&read, json!({})).await;
+    assert!(
+        own.output().contains("What is the plan?"),
+        "{}",
+        own.output()
+    );
+    assert!(!own.output().contains("kiwi"), "{}", own.output());
+    let late = call(&read, json!({"at": "2026-12-17 21"})).await;
+    assert!(!late.output().contains("kiwi"), "{}", late.output());
+
+    let found = call(&search, json!({"query": "kiwi"})).await;
+    assert!(
+        !found.output().contains("plan is kiwi"),
+        "{}",
+        found.output()
+    );
+    let elsewhere = call(&search, json!({"query": "note", "chat": other.to_string()})).await;
+    assert!(
+        elsewhere.output().contains("Earlier note"),
+        "{}",
+        elsewhere.output()
+    );
+    assert!(
+        !elsewhere.output().contains("Later"),
+        "{}",
+        elsewhere.output()
+    );
 }

@@ -2,7 +2,7 @@ use crate::{
     account::user::User,
     memory::memories::{Hit, hit, keeper::parse_at},
     protocol::MemorySource,
-    store::{Fact, MEMORY_CATEGORIES, NodeRow, Origin, Scope, Validity},
+    store::{Fact, MEMORY_CATEGORIES, NodeRow, Origin, Scope, Validity, kept_before},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -67,15 +67,28 @@ impl Action {
 struct MemoryTool {
     user: Arc<User>,
     writer: Option<MemoryWriter>,
+    /// Reads see only memories last changed before this time.
+    before: Option<DateTime<Utc>>,
 }
 
 /// Registers `memory` on one user's memories, in the chat `session_id`.
 pub fn register(registry: &mut ToolRegistry, user: &Arc<User>, session_id: &str) {
+    register_before(registry, user, session_id, None);
+}
+
+/// [`register`], with reads that see only memories last changed before `before`.
+pub(crate) fn register_before(
+    registry: &mut ToolRegistry,
+    user: &Arc<User>,
+    session_id: &str,
+    before: Option<DateTime<Utc>>,
+) {
     registry.register(Arc::new(MemoryTool {
         user: user.clone(),
         writer: Some(MemoryWriter {
             session_id: session_id.to_owned(),
         }),
+        before,
     }));
 }
 
@@ -84,6 +97,7 @@ pub(crate) fn recall_tool(user: &Arc<User>) -> Arc<dyn Tool> {
     Arc::new(MemoryTool {
         user: user.clone(),
         writer: None,
+        before: None,
     })
 }
 
@@ -389,7 +403,8 @@ impl MemoryTool {
         let to = bound(&ctx.args, "to", zone, true)?;
 
         if from.is_some() || to.is_some() {
-            let hits = self.recall_between(query, scope, from, to).await?;
+            let mut hits = self.recall_between(query, scope, from, to).await?;
+            hits.retain(|h| kept_before(h.changed, self.before));
             return reply(
                 ctx,
                 hits.iter()
@@ -414,6 +429,8 @@ impl MemoryTool {
                 }
             }
         }
+
+        hits.retain(|h| kept_before(h.changed, self.before));
 
         reply(
             ctx,
@@ -474,6 +491,7 @@ impl MemoryTool {
             ctx,
             history
                 .into_iter()
+                .filter(|old| kept_before(old.row.changed_at(), self.before))
                 .map(|old| {
                     let mut value = hit(old.row).to_json(None, zone);
                     value["replaced"] = json!(old.superseded_at);

@@ -2,7 +2,7 @@
 
 mod memory_rows;
 mod migrations;
-pub(crate) use memory_rows::{MEMORY_CATEGORIES, READ_PREFIX, UNFILED};
+pub(crate) use memory_rows::{MEMORY_CATEGORIES, READ_PREFIX, UNFILED, kept_before};
 pub use memory_rows::{MemoryKind, MemoryRow, Origin, Validity};
 use migrations::{MIGRATIONS, migrate};
 

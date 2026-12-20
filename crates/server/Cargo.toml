@@ -72,6 +72,9 @@ jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
 whatlang = "0.18.0"
 clap = { version = "4.6.10", features = ["derive"] }
+# The live view of `thingy-admin eval-models`.
+crossterm = { version = "0.29", default-features = false }
+textwrap = "0.16"
 
 [dev-dependencies]
 # The network tests make the TLS connections the server's endpoint sets up for.

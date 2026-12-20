@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -30,12 +31,16 @@ const CHAT_ARG: &str =
 pub(crate) struct ChatSearchTool {
     pub user: Arc<User>,
     pub chat: Uuid,
+    /// Sees only messages sent before this time, in every chat.
+    pub before: Option<DateTime<Utc>>,
 }
 
 /// Reads a range of the current chat's messages, or another of the user's.
 pub(crate) struct ChatReadTool {
     pub user: Arc<User>,
     pub chat: Uuid,
+    /// Sees only messages sent before this time, in every chat.
+    pub before: Option<DateTime<Utc>>,
 }
 
 /// A saved message as the model reads it.
@@ -63,6 +68,7 @@ fn line(message: &StoredMessage) -> Option<Line<'_>> {
 async fn messages(
     user: &User,
     current: Uuid,
+    before: Option<DateTime<Utc>>,
     ctx: &ToolContext<'_>,
 ) -> Result<Result<Vec<StoredMessage>, ToolResult>> {
     let named = ctx.args.get("chat").and_then(Value::as_str).map(str::trim);
@@ -77,7 +83,13 @@ async fn messages(
         }
     };
 
-    Ok(match user.session_messages(chat).await? {
+    let messages = user
+        .session_messages(chat)
+        .await?
+        .map(|messages| sent_before(messages, before))
+        .filter(|messages| !messages.is_empty());
+
+    Ok(match messages {
         Some(messages) => Ok(messages),
         None if chat == current => Err(ToolResult::failure(
             ctx.tool_call_id,
@@ -88,6 +100,18 @@ async fn messages(
             "The user has no chat with that id; it may have been deleted.",
         )),
     })
+}
+
+/// The `messages` sent before `before`, or all of them without it.
+pub(crate) fn sent_before(
+    mut messages: Vec<StoredMessage>,
+    before: Option<DateTime<Utc>>,
+) -> Vec<StoredMessage> {
+    if let Some(before) = before {
+        messages.retain(|message| message.sent_at < before);
+    }
+
+    messages
 }
 
 /// About `SNIPPET_CHARS` of `text` around the match at byte `at` of its lowercase `lower`.
@@ -120,7 +144,7 @@ impl Tool for ChatSearchTool {
             return Ok(ToolResult::failure(ctx.tool_call_id, "The query is empty."));
         }
 
-        let messages = match messages(&self.user, self.chat, &ctx).await? {
+        let messages = match messages(&self.user, self.chat, self.before, &ctx).await? {
             Ok(messages) => messages,
             Err(failure) => return Ok(failure),
         };
@@ -176,7 +200,7 @@ impl Tool for ChatReadTool {
             .get("count")
             .and_then(Value::as_u64)
             .map_or(DEFAULT_COUNT, |count| (count as usize).clamp(1, MAX_COUNT));
-        let messages = match messages(&self.user, self.chat, &ctx).await? {
+        let messages = match messages(&self.user, self.chat, self.before, &ctx).await? {
             Ok(messages) => messages,
             Err(failure) => return Ok(failure),
         };

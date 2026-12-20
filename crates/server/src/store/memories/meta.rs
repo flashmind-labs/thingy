@@ -29,6 +29,13 @@ pub(super) fn parse_time(text: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.and_utc())
 }
 
+impl MemoryRow {
+    /// When it last changed, when the record says.
+    pub(crate) fn changed_at(&self) -> Option<DateTime<Utc>> {
+        parse_time(&self.updated_at)
+    }
+}
+
 /// When the store may delete a memory: a while after its days are over, never for records and plans.
 pub(super) fn expiry(valid: &Validity, kind: MemoryKind) -> Option<i64> {
     if !kind.expires() {

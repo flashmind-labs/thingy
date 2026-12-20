@@ -16,6 +16,15 @@ pub(crate) const MEMORY_CATEGORIES: &[&str] = &[
     "routine",
 ];
 
+/// Whether a memory last changed at `changed` was there as it is before `bound`. Without
+/// a bound every memory was; with one, a memory of unknown time was not.
+pub(crate) fn kept_before(changed: Option<DateTime<Utc>>, bound: Option<DateTime<Utc>>) -> bool {
+    match bound {
+        None => true,
+        Some(bound) => changed.is_some_and(|changed| changed < bound),
+    }
+}
+
 /// Category a memory has until Jev files it; the hourly sweep refiles these.
 pub(crate) const UNFILED: &str = "unfiled";
 
