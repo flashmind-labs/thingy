@@ -6,8 +6,8 @@ use crate::{
 };
 use thingy_proto::{
     ApiError, Credits, GetCredits, GetOwnerModels, GetUsageDetails, ListOwnerModelChoices,
-    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, SetOwnerModel, TestOwnerModel,
-    UsageDetails,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ReasoningLevel, SetJobThinking,
+    SetOwnerModel, TestOwnerModel, UsageDetails,
 };
 use uuid::Uuid;
 
@@ -38,6 +38,23 @@ impl Thingy {
     /// to list them.
     pub async fn owner_model_choices(&self) -> Result<Option<OwnerModelChoices>> {
         known(self.call(ListOwnerModelChoices {}).await)
+    }
+
+    /// Picks how long the job `kind` thinks; `None` goes back to its default.
+    pub async fn set_job_thinking(
+        &self,
+        kind: ModelUse,
+        thinking: Option<ReasoningLevel>,
+    ) -> Result<OwnerModels> {
+        match self.call(SetJobThinking { kind, thinking }).await {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can change its models.".to_owned(),
+            )),
+            answer => answer,
+        }
     }
 
     /// Picks `model`, an OpenRouter id, for `kind` of turns; `None` goes back

@@ -23,6 +23,8 @@ pub struct BackgroundModel {
     /// The job whose pick it runs on.
     pub job: ModelUse,
     pub model: Model,
+    /// How long it thinks with no pick.
+    pub thinking: flashmind::types::ReasoningLevel,
     /// Its calls send tool definitions.
     pub tools: bool,
 }

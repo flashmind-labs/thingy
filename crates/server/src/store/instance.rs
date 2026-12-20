@@ -5,7 +5,7 @@ use super::{
     Store,
     user_keys::{insert_account, new_account},
 };
-use crate::{app::TurnKind, store::SignIn};
+use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn};
 use anyhow::Result;
 use iroh::EndpointId;
 use serde_json::Value;
@@ -26,6 +26,21 @@ fn model_key(kind: TurnKind) -> &'static str {
         TurnKind::SkillReviewer => "skill_reviewer_model",
         TurnKind::ImprovementReviewer => "improvement_reviewer_model",
         TurnKind::Helpers => "helpers_model",
+    }
+}
+
+/// The `server_settings` key that holds the owner's thinking level for jobs of `kind`.
+fn thinking_key(kind: TurnKind) -> &'static str {
+    match kind {
+        TurnKind::Chat => "chat_thinking",
+        TurnKind::Voice => "voice_thinking",
+        TurnKind::Background => "background_thinking",
+        TurnKind::SubAgents => "sub_agents_thinking",
+        TurnKind::Routines => "routines_thinking",
+        TurnKind::EventTriage => "event_triage_thinking",
+        TurnKind::SkillReviewer => "skill_reviewer_thinking",
+        TurnKind::ImprovementReviewer => "improvement_reviewer_thinking",
+        TurnKind::Helpers => "helpers_thinking",
     }
 }
 
@@ -82,12 +97,7 @@ impl Store {
 
     /// The model the owner picked for turns of `kind`, as `provider:model`.
     pub(crate) async fn owner_model(&self, kind: TurnKind) -> Result<Option<String>> {
-        let value: Option<Value> =
-            sqlx::query_scalar("SELECT value FROM server_settings WHERE key = $1")
-                .bind(model_key(kind))
-                .fetch_optional(&self.pool)
-                .await?;
-        Ok(value.and_then(|value| value.as_str().map(str::to_owned)))
+        self.owner_setting(model_key(kind)).await
     }
 
     /// Picks `model` for turns of `kind`, by account `by`; `None` forgets the pick.
@@ -97,9 +107,43 @@ impl Store {
         model: Option<&str>,
         by: &str,
     ) -> Result<()> {
-        let Some(model) = model else {
+        self.set_owner_setting(model_key(kind), model, by).await
+    }
+
+    /// The thinking level the owner picked for jobs of `kind`. One the server no
+    /// longer knows is ignored.
+    pub(crate) async fn owner_thinking(&self, kind: TurnKind) -> Result<Option<ReasoningLevel>> {
+        let saved = self.owner_setting(thinking_key(kind)).await?;
+        Ok(saved.and_then(|level| level.parse().ok()))
+    }
+
+    /// Picks how long jobs of `kind` think, by account `by`; `None` forgets the pick.
+    pub(crate) async fn set_owner_thinking(
+        &self,
+        kind: TurnKind,
+        thinking: Option<ReasoningLevel>,
+        by: &str,
+    ) -> Result<()> {
+        let level = thinking.map(|level| level.to_string());
+        self.set_owner_setting(thinking_key(kind), level.as_deref(), by)
+            .await
+    }
+
+    /// The text the owner saved under `key`.
+    async fn owner_setting(&self, key: &str) -> Result<Option<String>> {
+        let value: Option<Value> =
+            sqlx::query_scalar("SELECT value FROM server_settings WHERE key = $1")
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(value.and_then(|value| value.as_str().map(str::to_owned)))
+    }
+
+    /// Saves `value` under `key`, by account `by`; `None` forgets it.
+    async fn set_owner_setting(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
+        let Some(value) = value else {
             sqlx::query("DELETE FROM server_settings WHERE key = $1")
-                .bind(model_key(kind))
+                .bind(key)
                 .execute(&self.pool)
                 .await?;
             return Ok(());
@@ -110,8 +154,8 @@ impl Store {
              ON CONFLICT (key) DO UPDATE
              SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
         )
-        .bind(model_key(kind))
-        .bind(Value::String(model.to_owned()))
+        .bind(key)
+        .bind(Value::String(value.to_owned()))
         .bind(by)
         .execute(&self.pool)
         .await?;

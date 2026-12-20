@@ -16,7 +16,10 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
-use flashmind::{core::EntryKind, types::AgentLlmConfig};
+use flashmind::{
+    core::EntryKind,
+    types::{AgentLlmConfig, ReasoningLevel},
+};
 use futures::FutureExt;
 use std::{
     collections::{HashMap, HashSet},
@@ -492,7 +495,10 @@ async fn attempt(
         user: &user,
         chat: job.chat,
         transcript: &transcript,
-        generator: app.generator_on(user.id(), &llm),
+        generator: Generator {
+            reasoning: app.thinking_pick(model_job).unwrap_or(ReasoningLevel::Low),
+            ..app.generator_on(user.id(), &llm)
+        },
     };
     for_job(model_job.into(), watcher.review(&review)).await?;
     Ok(transcript.last_seq)

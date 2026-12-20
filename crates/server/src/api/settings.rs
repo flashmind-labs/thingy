@@ -94,6 +94,14 @@ pub(super) async fn set_owner_model(
         .await
 }
 
+/// The owner picks how long a job thinks.
+pub(super) async fn set_job_thinking(
+    cx: Cx,
+    SetJobThinking { kind, thinking }: SetJobThinking,
+) -> Reply<OwnerModels> {
+    cx.app.set_job_thinking(&cx.user, kind, thinking).await
+}
+
 /// The languages the caller speaks to Thingy.
 pub(super) async fn get_speaking_languages(
     cx: Cx,

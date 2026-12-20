@@ -9,8 +9,8 @@ use thingy_proto::{
     ApiError, CompactionSettings, Credits, EmbeddingSettings, GetCompactionSettings,
     GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ListRoutedModels, ModelEndpoint,
     ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderRouting, ProviderRoutingSettings,
-    RetryEmbeddingMove, RoutedModels, SetCompactionSettings, SetEmbeddingModel, SetProviderRouting,
-    UsageDetails,
+    ReasoningLevel, RetryEmbeddingMove, RoutedModels, SetCompactionSettings, SetEmbeddingModel,
+    SetProviderRouting, UsageDetails,
 };
 use uuid::Uuid;
 
@@ -52,6 +52,16 @@ pub async fn set_owner_model(
     model: Option<String>,
 ) -> Result<OwnerModels> {
     thingy.set_owner_model(kind, model).await
+}
+
+/// Picks how long the job `kind` thinks; `None` goes back to its default.
+#[tauri::command]
+pub async fn set_job_thinking(
+    thingy: Service<'_>,
+    kind: ModelUse,
+    thinking: Option<ReasoningLevel>,
+) -> Result<OwnerModels> {
+    thingy.set_job_thinking(kind, thinking).await
 }
 
 /// Tries `model` with a one-token request on the server, which says how soon it answered

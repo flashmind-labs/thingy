@@ -282,6 +282,7 @@ pub fn run() {
             settings::models::owner_model_choices,
             settings::models::test_owner_model,
             settings::models::set_owner_model,
+            settings::models::set_job_thinking,
             settings::languages::speaking_languages,
             settings::languages::set_speaking_languages,
             settings::models::compaction_settings,

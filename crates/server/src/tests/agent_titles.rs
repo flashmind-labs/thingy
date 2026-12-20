@@ -1,6 +1,7 @@
 use super::*;
 use crate::account::user::{User, UserKey};
 use crate::store::{TestDb, test_chat, test_turn};
+use flashmind::types::ReasoningLevel;
 use uuid::Uuid;
 
 async fn chat(store: &Store, name: &str) -> SessionRef {

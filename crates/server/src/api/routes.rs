@@ -32,9 +32,9 @@ use super::{
         list_apps, list_mcp_servers, list_mcp_tools, list_model_endpoints,
         list_owner_model_choices, list_routed_models, read_email, remove_app_account,
         remove_mcp_server, set_agents, set_app_permissions, set_auto_model,
-        set_compaction_settings, set_mcp_auth, set_mcp_tool, set_model, set_owner_model,
-        set_provider_routing, set_speaking_languages, set_thinking, start_app_auth,
-        test_owner_model,
+        set_compaction_settings, set_job_thinking, set_mcp_auth, set_mcp_tool, set_model,
+        set_owner_model, set_provider_routing, set_speaking_languages, set_thinking,
+        start_app_auth, test_owner_model,
     },
     *,
 };
@@ -98,6 +98,7 @@ pub fn router() -> Router {
         .call(set_thinking)
         .call(get_owner_models)
         .call(set_owner_model)
+        .call(set_job_thinking)
         .call(list_owner_model_choices)
         .call(test_owner_model)
         .call(get_credits)

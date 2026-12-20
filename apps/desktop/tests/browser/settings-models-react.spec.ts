@@ -3,10 +3,10 @@ import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
-const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked });
+const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked, thinking: null, default_thinking: null });
 const owner = { can_change: true, chat: setting("deepseek/deepseek-v4.1-flash-1214", false), voice: setting("xiaomi/mimo-v2.6-flash", true), suggested: ["deepseek/deepseek-v4.1-flash-1214", "xiaomi/mimo-v2.6-flash"], jobs: [] };
 const model = (id: string, name: string, input: number, output: number, context: number, suggested = false) =>
-  ({ id, name, context_length: context, input_price: input, output_price: output, images: false, audio: false, suggested, first_token_ms: suggested ? 400 : null });
+  ({ id, name, context_length: context, input_price: input, output_price: output, images: false, audio: false, suggested, first_token_ms: suggested ? 400 : null, reasoning: !id.startsWith("xiaomi/") });
 const choices = { models: [
   model("deepseek/deepseek-v4.1-flash-1214", "DeepSeek: V4.1 Flash", 0.14, 0.56, 163_840, true),
   model("xiaomi/mimo-v2.6-flash", "Xiaomi: MiMo V2.6 Flash", 0.1, 0.3, 262_144, true),
@@ -58,7 +58,7 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
 
 test("each job lists what it does and picks its own model, following another's until then", async ({ page }) => {
   const flash = "deepseek/deepseek-v4.1-flash-1214";
-  const job = (name: string, follows: string | null, model = flash, picked = false) => ({ job: name, follows, setting: { model, default: flash, picked } });
+  const job = (name: string, follows: string | null, model = flash, picked = false, thinking: string | null = null) => ({ job: name, follows, setting: { model, default: flash, picked, thinking, default_thinking: "low" } });
   const jobs = [
     job("chat", null), job("sub_agents", "chat"), job("routines", "chat"), job("voice", null, "xiaomi/mimo-v2.6-flash", true),
     job("background", null), job("skill_reviewer", "background"), job("improvement_reviewer", "background"), job("event_triage", "background"), job("helpers", "chat"),
@@ -80,11 +80,35 @@ test("each job lists what it does and picks its own model, following another's u
 
   await agents.click();
   await expect(sheet.getByRole("option", { selected: true })).toHaveText(/Same as Chat/);
+  // The list sits inside the window, wide enough for full names.
+  const panel = await sheet.locator(".dcombo-panel").boundingBox();
+  const view = page.viewportSize();
+  expect(panel && view && panel.x >= 0 && panel.x + panel.width <= view.width && panel.y + panel.height <= view.height).toBe(true);
+  expect(panel?.width ?? 0).toBeGreaterThanOrEqual(400);
+  await expect(sheet.getByRole("option", { name: /Claude Haiku 5.5/ }).locator(".dcombo-name b")).toBeVisible();
   await sheet.getByRole("combobox", { name: "Search models for Sub-agents" }).fill("haiku");
   await sheet.getByRole("option", { name: /Claude Haiku 5.5/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_owner_model").map(call => call.args))).toEqual([{ kind: "sub_agents", model: "anthropic/claude-haiku-5.5" }]);
   await expect(agents).toHaveText(/Anthropic: Claude Haiku 5.5/);
   await expect(sheet.locator("#model-chat")).toHaveText(/DeepSeek: V4.1 Flash/);
+
+  // Thinking: the job's default first, then the levels its model supports.
+  const thinking = sheet.locator("#thinking-helpers");
+  await expect(thinking).toHaveAccessibleName("Thinking: Low (default)");
+  const thought = { ...picked, jobs: picked.jobs.map(entry => entry.job === "helpers" ? job("helpers", "chat", flash, false, "high") : entry) };
+  await page.evaluate(value => window.__navigation.respond("set_job_thinking", value), thought);
+  await thinking.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText([/Same as defaultLow, as Chat thinks/, /Off/, /Low/, /Medium/, /High/]);
+  if (shots) await page.screenshot({ path: `${shots}/models-jobs-thinking.png` });
+  await page.getByRole("menuitemradio", { name: /High/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_job_thinking").map(call => call.args))).toEqual([{ kind: "helpers", thinking: "high" }]);
+  await expect(thinking).toHaveAccessibleName("Thinking: High");
+  await expect(sheet).toBeVisible();
+  // Live voice runs on a model that cannot think: Off is its only level.
+  await sheet.locator("#thinking-voice").click();
+  await expect(page.getByRole("menuitemradio")).toHaveText([/Same as default/, /Off/]);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeVisible();
   if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-picked.png` });
 });
 

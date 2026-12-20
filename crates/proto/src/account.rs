@@ -143,6 +143,14 @@ ffi_structs! {
         pub default: String,
         /// The owner picked `model`.
         pub picked: bool,
+        /// The thinking level the owner picked; `None` runs at
+        /// `default_thinking`, and from a server from before thinking picks.
+        #[serde(default)]
+        pub thinking: Option<ReasoningLevel>,
+        /// The level it thinks at with no pick of its own: the job it
+        /// follows, else the server's. `None` from a server from before it.
+        #[serde(default)]
+        pub default_thinking: Option<ReasoningLevel>,
     }
 
     /// What is left of the server's OpenRouter balance, in USD. Each amount
@@ -357,6 +365,10 @@ ffi_structs! {
         /// How soon a recommended model starts answering, as measured, in milliseconds.
         #[serde(default)]
         pub first_token_ms: Option<u32>,
+        /// Whether it can think before answering; `None` when unknown, such
+        /// as from a server from before it.
+        #[serde(default)]
+        pub reasoning: Option<bool>,
     }
 
     /// The languages the caller speaks to Thingy, which voice transcription

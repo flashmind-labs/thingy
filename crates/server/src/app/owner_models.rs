@@ -70,19 +70,34 @@ fn recommended(id: &str) -> Option<(usize, &'static Recommended)> {
         .find(|(_, recommended)| recommended.id == id)
 }
 
-/// The owner's picks; a job without one runs on the config's model.
+/// The owner's picks of a model and a thinking level for each job; a job without
+/// one runs as the config says.
 #[derive(Debug, Default)]
-pub(super) struct Picked(HashMap<TurnKind, Model>);
+pub(super) struct Picked {
+    models: HashMap<TurnKind, Model>,
+    thinking: HashMap<TurnKind, ReasoningLevel>,
+}
 
 impl Picked {
     pub(super) fn get(&self, kind: TurnKind) -> Option<&Model> {
-        self.0.get(&kind)
+        self.models.get(&kind)
     }
 
     fn set(&mut self, kind: TurnKind, model: Option<Model>) {
         match model {
-            Some(model) => self.0.insert(kind, model),
-            None => self.0.remove(&kind),
+            Some(model) => self.models.insert(kind, model),
+            None => self.models.remove(&kind),
+        };
+    }
+
+    pub(super) fn thinking(&self, kind: TurnKind) -> Option<ReasoningLevel> {
+        self.thinking.get(&kind).copied()
+    }
+
+    fn set_thinking(&mut self, kind: TurnKind, thinking: Option<ReasoningLevel>) {
+        match thinking {
+            Some(thinking) => self.thinking.insert(kind, thinking),
+            None => self.thinking.remove(&kind),
         };
     }
 }
@@ -147,6 +162,7 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
             suggested: recommended(&info.id).is_some(),
             first_token_ms: recommended(&info.id)
                 .map(|(_, recommended)| recommended.first_token_ms),
+            reasoning: Some(info.capabilities.reasoning),
         })
         .collect();
     let rank = |id: &str| recommended(id).map(|(at, _)| at);
@@ -252,6 +268,10 @@ impl App {
     /// Reads the owner's picks, once at start.
     pub async fn load_owner_models(&self) -> Result<()> {
         for kind in TurnKind::ALL {
+            if let Some(thinking) = self.store.owner_thinking(kind).await? {
+                self.picked_mut(|picked| picked.set_thinking(kind, Some(thinking)));
+            }
+
             let Some(id) = self.store.owner_model(kind).await? else {
                 continue;
             };
@@ -272,6 +292,14 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .get(kind)
             .cloned()
+    }
+
+    /// The owner's thinking level for jobs of `kind`, if any.
+    pub(super) fn owner_thinking(&self, kind: TurnKind) -> Option<ReasoningLevel> {
+        self.picked
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .thinking(kind)
     }
 
     fn picked_mut(&self, change: impl FnOnce(&mut Picked)) {
@@ -309,6 +337,8 @@ impl App {
             model: self.model_for(kind).name().to_owned(),
             default: self.model_without_pick(kind).name().to_owned(),
             picked: self.owner_pick(kind).is_some(),
+            thinking: self.owner_thinking(kind),
+            default_thinking: Some(self.thinking_without_pick(kind)),
         };
         Ok(OwnerModels {
             can_change: self.is_owner(user).await?,
@@ -335,6 +365,52 @@ impl App {
         kind.follows()
             .and_then(|parent| self.owner_pick(parent))
             .unwrap_or_else(|| self.config_model(kind))
+    }
+
+    /// How long a job thinks while it has no thinking pick of its own.
+    fn thinking_without_pick(&self, kind: TurnKind) -> ReasoningLevel {
+        kind.follows()
+            .and_then(|parent| self.owner_thinking(parent))
+            .unwrap_or_else(|| self.config_thinking(kind))
+    }
+
+    /// The config's thinking level for jobs of `kind`: the chat's for work in a chat,
+    /// low for the helpers and chat reviews, as their plain completions ask.
+    pub(super) fn config_thinking(&self, kind: TurnKind) -> ReasoningLevel {
+        match kind {
+            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines => self.llm.reasoning,
+            TurnKind::Voice => self.voice.config().turn_thinking,
+            TurnKind::Background => self.memory_model.thinking,
+            TurnKind::Helpers => ReasoningLevel::Low,
+            TurnKind::EventTriage | TurnKind::SkillReviewer | TurnKind::ImprovementReviewer => self
+                .background_models
+                .iter()
+                .find(|config| config.job == Into::<ModelUse>::into(kind))
+                .map_or(self.memory_model.thinking, |config| config.thinking),
+        }
+    }
+
+    /// The owner picks how long jobs of `kind` think; `None` goes back to the level
+    /// of the job it follows, else the config's.
+    pub async fn set_job_thinking(
+        &self,
+        user: &User,
+        kind: ModelUse,
+        thinking: Option<ReasoningLevel>,
+    ) -> Result<OwnerModels, ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(ApiError::Unauthorized {});
+        }
+
+        let kind = TurnKind::try_from(kind)?;
+        self.store
+            .set_owner_thinking(kind, thinking, user.id())
+            .await?;
+        log::info!(
+            "owner picked a thinking level; user={user} kind={kind:?} thinking={thinking:?}"
+        );
+        self.picked_mut(|picked| picked.set_thinking(kind, thinking));
+        Ok(self.owner_models(user).await?)
     }
 
     /// The OpenRouter models the owner may pick; none when the provider lists nothing.

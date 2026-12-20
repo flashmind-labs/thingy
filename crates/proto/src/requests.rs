@@ -1525,6 +1525,11 @@ requests! {
     470 ReviewMemory { id: String, content: String, previous: Option<MemoryLink>, relation: Option<MemoryRelation> } => Call<Option<MemoryLink>>
     /// Rebuild one scope at a time, keeping manual decisions.
     471 BuildMemoryRelations { ids: Vec<String> } => Call<Vec<String>>
+    /// The owner picks how long the job `kind` thinks, or with none goes
+    /// back to the level of the job it follows, else the server's.
+    /// `Unauthorized` for anyone but the owner; servers from before it do
+    /// not answer it, and the app shows no thinking picks.
+    472 SetJobThinking { kind: ModelUse, thinking: Option<ReasoningLevel> } => Call<OwnerModels>
 }
 
 #[cfg(test)]

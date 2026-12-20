@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
-const setting = (model: string) => ({ model, default: model, picked: false });
+const setting = (model: string) => ({ model, default: model, picked: false, thinking: null, default_thinking: null });
 const owner = { can_change: true, chat: setting("vendor/chat-model"), voice: setting("vendor/chat-model"), background: setting("vendor/chat-model"), suggested: [], jobs: [] };
 const server = { zdr: true, quantizations: ["fp8", "fp16", "bf16", "fp32", "unknown"], sort: null, allow_fallbacks: null, order: ["Alpha"], only: [], ignore: [] };
 const routing = (model: string, r = server) => ({ model, routing: r, server: r, saved: false });

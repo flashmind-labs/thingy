@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Icon } from "../ui/icons.tsx";
 
 /// What a pick does to the panel: closes it, or keeps it open for more picks.
@@ -45,6 +45,8 @@ export function Combo<T>(p: ComboProps<T>) {
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const place = usePlacement(open, button, panel);
   const { options, note } = p.search(query);
 
   const close = (refocus: boolean) => {
@@ -104,7 +106,7 @@ export function Combo<T>(p: ComboProps<T>) {
       }}>
       {p.field}<Icon name="caretDown" size={12} />
     </button>
-    {open && <div className={sized("dcombo-panel")} data-keeps-escape="">
+    {open && <div className={sized("dcombo-panel")} ref={panel} style={place} data-keeps-escape="">
       <input type="text" role="combobox" autoFocus aria-label={p.searchLabel} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={options[active] !== undefined ? `${listId}-${active}` : undefined} placeholder={p.placeholder} autoComplete="off" spellCheck={false}
         value={query} onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} onKeyDown={keys} />
@@ -125,4 +127,49 @@ export function Combo<T>(p: ComboProps<T>) {
       </div>
     </div>}
   </div>;
+}
+
+/// The gap kept between a panel and the window's edges.
+const EDGE = 8;
+/// Below this much room under the field, a panel opens above it when there is more there.
+const ROOM_BELOW = 260;
+
+/// Where an open panel sits: fixed to the window under its field (above it when there
+/// is no room below), its right edge on the field's, moved in to stay inside the window,
+/// so no scrolling pane around it clips it. Followed on scroll and resize.
+function usePlacement(open: boolean, field: RefObject<HTMLButtonElement | null>, panel: RefObject<HTMLDivElement | null>): CSSProperties | undefined {
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const follow = () => {
+      const rect = field.current?.getBoundingClientRect();
+      if (!rect) return;
+      // The panel's own width from the stylesheet, at least the field's.
+      const width = Math.max(panel.current?.offsetWidth ?? 0, rect.width);
+      setPlace(placement(rect, width, window.innerWidth, window.innerHeight));
+    };
+    follow();
+    window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow, true);
+    return () => {
+      window.removeEventListener("resize", follow);
+      window.removeEventListener("scroll", follow, true);
+    };
+  }, [open]);
+
+  return open ? place : undefined;
+}
+
+/// Where a panel `wide` pixels across sits for a field at `rect`, in a window `width`
+/// by `height`.
+export function placement(rect: { top: number; bottom: number; right: number; width: number }, wide: number, width: number, height: number): CSSProperties {
+  const panel = Math.min(wide, width - 2 * EDGE);
+  const left = Math.min(Math.max(rect.right - panel, EDGE), width - panel - EDGE);
+  const below = height - rect.bottom - EDGE;
+  const above = rect.top - EDGE;
+  const up = below < ROOM_BELOW && above > below;
+  const room = Math.max((up ? above : below) - 4, 120);
+  const vertical: CSSProperties = up ? { bottom: height - rect.top + 4 } : { top: rect.bottom + 4 };
+  return { ...vertical, left, minWidth: rect.width, maxHeight: room };
 }

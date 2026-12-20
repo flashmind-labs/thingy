@@ -125,12 +125,14 @@ impl App {
             kind => kind,
         };
         let one_off = message.model.is_some() || kind == TurnKind::Voice;
+        // The chat's own level wins over the owner's pick for the job, and either over Auto.
+        let fixed_thinking = message.thinking.or_else(|| self.thinking_pick(kind));
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
             // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
             // A thinking level the user fixed for the chat stands in for Auto's: the model is
             // the one Auto runs on either way, so Jev is not asked.
-            match (one_off, resuming, message.thinking) {
+            match (one_off, resuming, fixed_thinking) {
                 (true, _, _) => None,
                 (false, true, _) => self.resumed_pick(user, chat).await,
                 (false, false, _) if background => None,
@@ -577,6 +579,7 @@ impl App {
                 let agents_model = self
                     .owner_pick(TurnKind::SubAgents)
                     .unwrap_or_else(|| model.clone());
+                let thinking = self.owner_thinking(TurnKind::SubAgents).unwrap_or(thinking);
                 let cheaper = self.models.cheapest();
                 let cheaper = (*cheaper != agents_model).then(|| agents::Choice {
                     model: RoleModel {
@@ -1262,7 +1265,7 @@ impl App {
 
             if !background {
                 let llm = self.llm_for(TurnKind::Helpers);
-                let generator = self.generator_on(user.id(), &llm);
+                let generator = self.generator_at(user.id(), &llm);
                 let follow_up = followups::Input::new(
                     &conversation,
                     turn_from,

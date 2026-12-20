@@ -302,7 +302,7 @@ impl App {
         });
         let model = RoleModel {
             model: self.model_for(TurnKind::Background),
-            thinking: self.memory_model.thinking,
+            thinking: self.thinking_for(TurnKind::Background),
         };
         let name = model.model.to_string();
         let spec: Spec<()> = Spec {

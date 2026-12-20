@@ -7,7 +7,7 @@ import { ServerView } from "./server-view.tsx";
 import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import { settingOf, type ListedModel, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
+import { settingOf, type JobThinking, type ListedModel, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
@@ -490,6 +490,7 @@ function localView(kind: LocalView): ReactNode {
     case "models": return SET.models ? createElement(ModelsView, {
       models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
       pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
+      think: (use: ModelUse, thinking: JobThinking) => void pickThinking(use, thinking),
       test: (use: ModelUse) => void testModel(use),
       compaction: SET.compaction, compactionBusy: compactionSaving, compactionError,
       compact: (settings: CompactionSettings) => void changeCompaction(settings),
@@ -611,6 +612,18 @@ async function pickModel(use: ModelUse, model: string | null) {
     SET.models = await invoke<OwnerModels>("set_owner_model", { kind: use, model });
   } catch (error) { modelsError = { use, text: String(error) }; }
   finally { modelsPicking = false; modelsBusy = null; redrawSettings(); }
+}
+
+/// Picks how long `use` thinks, or goes back to its default.
+async function pickThinking(use: ModelUse, thinking: JobThinking) {
+  if (modelsPicking) return;
+  modelsPicking = true;
+  modelsError = null; modelsRead.cancel();
+  redrawSettings();
+  try {
+    SET.models = await invoke<OwnerModels>("set_job_thinking", { kind: use, thinking: thinking === "default" ? null : thinking });
+  } catch (error) { modelsError = { use, text: String(error) }; }
+  finally { modelsPicking = false; redrawSettings(); }
 }
 
 /// Tries the model `use` runs on with a one-token request on the server.

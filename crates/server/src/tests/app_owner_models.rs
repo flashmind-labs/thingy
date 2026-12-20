@@ -9,7 +9,7 @@ use crate::{
 use async_trait::async_trait;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, ModelCapabilities, ModelInfo,
-    ModelPricing, Provider, ProviderPreferences, StreamEvent,
+    ModelPricing, Provider, ProviderPreferences, ReasoningLevel, StreamEvent,
 };
 use iroh::SecretKey;
 use rust_decimal::Decimal;
@@ -349,6 +349,7 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
                 label: "Event triage",
                 job: ModelUse::EventTriage,
                 model: triage,
+                thinking: ReasoningLevel::Medium,
                 tools: true,
             }],
             ..ServerTools::default()
@@ -452,6 +453,7 @@ async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
                 label: "Event triage",
                 job: ModelUse::EventTriage,
                 model: triage,
+                thinking: ReasoningLevel::Medium,
                 tools: true,
             }],
             ..ServerTools::default()
@@ -537,4 +539,92 @@ async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
         .await
         .expect("dropping the pick");
     assert_eq!(app.model_for(TurnKind::SubAgents).name(), SUGGESTED[1].id);
+}
+
+#[tokio::test]
+async fn each_job_thinks_at_its_own_pick_else_at_the_job_it_follows() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let default: flashmind::types::Model = "openrouter:vendor/default".parse().unwrap();
+    let mut llm = AgentLlmConfig::new(default.clone());
+    llm.reasoning = ReasoningLevel::Low;
+    let app = App::new(
+        store.clone(),
+        Arc::new(Lists::default()),
+        llm,
+        ServerTools {
+            background_models: vec![crate::app::BackgroundModel {
+                label: "Event triage",
+                job: ModelUse::EventTriage,
+                model: default.clone(),
+                thinking: ReasoningLevel::Medium,
+                tools: true,
+            }],
+            ..ServerTools::default()
+        },
+        ModelChoices::only(default),
+    );
+    let owner = user(&app).await;
+    let thinking = |models: &OwnerModels, job: ModelUse| {
+        let listed = models.jobs.iter().find(|listed| listed.job == job).unwrap();
+        (listed.setting.thinking, listed.setting.default_thinking)
+    };
+
+    // With no picks each job thinks as the config says.
+    let before = app.owner_models(&owner).await.unwrap();
+    assert_eq!(
+        thinking(&before, ModelUse::Routines),
+        (None, Some(ReasoningLevel::Low))
+    );
+    assert_eq!(
+        thinking(&before, ModelUse::EventTriage),
+        (None, Some(ReasoningLevel::Medium))
+    );
+    assert_eq!(app.thinking_pick(TurnKind::Routines), None);
+
+    // The chat's pick moves the jobs that follow it, and a job's own pick wins.
+    app.set_job_thinking(&owner, ModelUse::Chat, Some(ReasoningLevel::High))
+        .await
+        .expect("the chat's level");
+    app.set_job_thinking(&owner, ModelUse::Helpers, Some(ReasoningLevel::Off))
+        .await
+        .expect("the helpers' level");
+    assert_eq!(app.thinking_for(TurnKind::Routines), ReasoningLevel::High);
+    assert_eq!(app.thinking_for(TurnKind::SubAgents), ReasoningLevel::High);
+    assert_eq!(
+        app.llm_for(TurnKind::Helpers).reasoning,
+        ReasoningLevel::Off
+    );
+    assert_eq!(
+        app.thinking_for(TurnKind::EventTriage),
+        ReasoningLevel::Medium
+    );
+    let after = app.owner_models(&owner).await.unwrap();
+    assert_eq!(
+        thinking(&after, ModelUse::Helpers),
+        (Some(ReasoningLevel::Off), Some(ReasoningLevel::High))
+    );
+
+    // The picks outlive a restart; going back to none follows again.
+    let again = with_provider(store.clone(), Arc::new(Lists::default()));
+    again.load_owner_models().await.unwrap();
+    assert_eq!(again.thinking_for(TurnKind::Helpers), ReasoningLevel::Off);
+    app.set_job_thinking(&owner, ModelUse::Helpers, None)
+        .await
+        .expect("dropping the level");
+    assert_eq!(app.thinking_for(TurnKind::Helpers), ReasoningLevel::High);
+
+    // Only the owner picks.
+    let SignIn::Account { account, .. } = store
+        .sign_in(&SecretKey::generate().public())
+        .await
+        .expect("an account")
+    else {
+        panic!("a new key is never revoked");
+    };
+    let stranger = app.start_user(&account);
+    assert!(matches!(
+        app.set_job_thinking(&stranger, ModelUse::Chat, None).await,
+        Err(ApiError::Unauthorized {})
+    ));
 }

@@ -422,9 +422,20 @@ impl App {
             .or_else(|| kind.follows().and_then(|parent| self.owner_pick(parent)))
     }
 
-    /// The assistant's model settings on the model jobs of `kind` run on, with its routing.
+    /// The owner's thinking level for `kind`, else for the job it follows; `None`
+    /// thinks as the config says.
+    pub(crate) fn thinking_pick(&self, kind: TurnKind) -> Option<ReasoningLevel> {
+        self.owner_thinking(kind).or_else(|| {
+            kind.follows()
+                .and_then(|parent| self.owner_thinking(parent))
+        })
+    }
+
+    /// The assistant's model settings on the model and thinking level jobs of `kind`
+    /// run on, with its routing.
     pub(crate) fn llm_for(&self, kind: TurnKind) -> AgentLlmConfig {
         let mut llm = self.llm.clone();
+        llm.reasoning = self.thinking_for(kind);
 
         if let Some(model) = self.job_pick(kind) {
             llm.provider_preferences = self.routing_for(&model);
@@ -443,17 +454,12 @@ impl App {
             .cloned()
     }
 
-    /// How long the model reasons on a turn of `kind`: the config's level, or the
-    /// `[voice] turn_thinking` for a voice turn.
+    /// How long the model reasons on a job of `kind`: the owner's pick, else the pick of
+    /// the job it follows, else the config's, such as the `[voice] turn_thinking` for a
+    /// voice turn.
     pub(crate) fn thinking_for(&self, kind: TurnKind) -> ReasoningLevel {
-        match kind {
-            TurnKind::Voice => self.voice.config().turn_thinking,
-            TurnKind::Background => self.memory_model.thinking,
-            kind => match kind.follows() {
-                Some(parent) => self.thinking_for(parent),
-                None => self.llm.reasoning,
-            },
-        }
+        self.thinking_pick(kind)
+            .unwrap_or_else(|| self.config_thinking(kind))
     }
 
     /// The image describer: the configured vision model, or `own` when it sees images.
@@ -598,6 +604,18 @@ impl App {
             llm: &self.llm,
             user,
             reasoning: ReasoningLevel::Low,
+        }
+    }
+
+    /// Plain completions on `llm` for `user`, at its thinking level.
+    pub(crate) fn generator_at<'a>(
+        &'a self,
+        user: &'a str,
+        llm: &'a AgentLlmConfig,
+    ) -> Generator<'a> {
+        Generator {
+            reasoning: llm.reasoning,
+            ..self.generator_on(user, llm)
         }
     }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { HostsPerModel } from "./providers-view.tsx";
@@ -7,7 +7,10 @@ import { invoke } from "../ui/tauri.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
+import { currentModel, defaultLabel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
+
+/// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
+const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
 export interface ModelNote {
@@ -30,6 +33,8 @@ interface ModelsViewProps {
   testing: ModelTesting | null;
   /// Picks `model` for `use`; null goes back to the server's own.
   pick(use: ModelUse, model: string | null): void;
+  /// Picks how long `use` thinks; "default" goes back to the level it has with no pick.
+  think(use: ModelUse, thinking: JobThinking): void;
   /// Tries the model `use` runs on with a one-token request.
   test(use: ModelUse): void;
   /// When the user's chats compact on their own; null when the server has no such setting.
@@ -53,7 +58,8 @@ interface ModelsViewProps {
 }
 
 /// Settings > Models: what each job uses, as a list of rows with what the job does,
-/// the host that served it last and its picker, then the hosts each model may run on.
+/// the host that served it last, its model picker and its thinking picker, then the hosts
+/// each model may run on.
 /// Only the owner may change the models; each user sets their own routing.
 export function ModelsView(p: ModelsViewProps) {
   const routed = useRouted(p.models, p.embedding);
@@ -72,7 +78,11 @@ export function ModelsView(p: ModelsViewProps) {
             <div className="djob-about">{about}</div>
             <div className="djob-h">{servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
           </div>
-          <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
+          <div className="djob-picks">
+            <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
+            {picksThinking(p.models, use) && <Suspense fallback={null}><JobThinkingMenu use={use} models={p.models} choices={p.choices}
+              locked={p.busy !== null || !p.models.can_change} think={thinking => p.think(use, thinking)} /></Suspense>}
+          </div>
           {p.models.can_change && <button type="button" className="dbtn quiet small" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
           {p.busy?.use === use && <div className="dmuted djob-note" role="status">Checking {p.busy.text}…</div>}
           {p.error?.use === use && <div className="derr djob-note" role="alert">{p.error.text}</div>}

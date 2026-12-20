@@ -484,7 +484,9 @@ async fn spec(app: &App, user: &Arc<User>, rows: &[EventRow], model: &RoleModel)
         model: app
             .job_pick(TurnKind::EventTriage)
             .unwrap_or_else(|| model.model.clone()),
-        thinking: model.thinking,
+        thinking: app
+            .thinking_pick(TurnKind::EventTriage)
+            .unwrap_or(model.thinking),
     };
 
     Spec {

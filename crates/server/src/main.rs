@@ -25,7 +25,7 @@ use thingy_server::{
     apps::ComposioSettings,
     config::{self, Config},
     memory::{memories, watchers::WatcherKind},
-    protocol::ModelUse,
+    protocol::{ModelUse, ReasoningLevel},
     push::Pulse,
     push::apns::Apns,
     push::fcm::Firebase,
@@ -385,6 +385,7 @@ fn background_models(config: &Config) -> Vec<BackgroundModel> {
         label: "Event triage",
         job: ModelUse::EventTriage,
         model: config.events.triage_model.model.clone(),
+        thinking: config.events.triage_model.thinking,
         tools: true,
     }];
 
@@ -410,6 +411,8 @@ fn background_models(config: &Config) -> Vec<BackgroundModel> {
                 label,
                 job,
                 model: config.watchers.model(kind).clone(),
+                // A review's plain completions think a little.
+                thinking: ReasoningLevel::Low,
                 tools: true,
             });
         }

@@ -79,7 +79,7 @@ impl App {
                     let (app, text) = (self.clone(), message.message.clone());
                     tokio::spawn(async move {
                         let llm = app.llm_for(TurnKind::Helpers);
-                        let generator = app.generator_on(&session.user, &llm);
+                        let generator = app.generator_at(&session.user, &llm);
 
                         let naming = titles::name_first(&app.store, generator, &session, &text);
 
