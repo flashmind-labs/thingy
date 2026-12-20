@@ -68,7 +68,7 @@ export function ModelsView(p: ModelsViewProps) {
     <div className="dmuted dmodels-intro">Which model does each job, and which hosts may run it.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models.</div>}
     <h3 className="dsec-title">What each job uses</h3>
-    <div className="djobs">
+    <div className="djobs-box"><div className="djobs">
       {pickableUses(p.models).map(({ use, title, about }) => {
         const testing = p.testing?.use === use ? p.testing : null;
         const model = settingOf(p.models, use).model;
@@ -90,7 +90,7 @@ export function ModelsView(p: ModelsViewProps) {
         </div>;
       })}
       {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
-    </div>
+    </div></div>
     {routed && <HostsPerModel routed={routed} />}
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
   </>;

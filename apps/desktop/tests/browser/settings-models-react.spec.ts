@@ -112,6 +112,31 @@ test("each job lists what it does and picks its own model, following another's u
   if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-picked.png` });
 });
 
+test("job rows line up their pickers and Test buttons whatever their labels", async ({ page }) => {
+  const flash = "deepseek/deepseek-v4.1-flash-1214";
+  const job = (name: string, follows: string | null, thinking: string | null, default_thinking: string) => ({ job: name, follows, setting: { model: flash, default: flash, picked: false, thinking, default_thinking } });
+  const jobs = [
+    job("chat", null, null, "medium"), job("sub_agents", "chat", "high", "low"), job("routines", "chat", null, "low"), job("voice", null, "off", "low"),
+    job("background", null, null, "medium"), job("skill_reviewer", "background", "high", "low"), job("improvement_reviewer", "background", null, "low"), job("event_triage", "background", "low", "medium"), job("helpers", "chat", null, "low"),
+  ];
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: { ...owner, background: setting(flash, false), jobs }, owner_model_choices: choices });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await expect(sheet.locator("#thinking-chat")).toHaveAccessibleName("Thinking: Medium (default)");
+  await expect(sheet.locator("#thinking-sub_agents")).toHaveAccessibleName("Thinking: High");
+
+  // Every row's model picker, thinking picker and Test button start at the same x.
+  await expect(sheet.locator(".djobs .dthinkpick")).toHaveCount(9);
+  const lefts = (selector: string) => sheet.locator(selector).evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().left)));
+  for (const selector of [".djobs .dcombo-field", ".djobs .dthinkpick", ".djobs .djob > .dbtn"]) {
+    const xs = await lefts(selector);
+    expect(xs, selector).toHaveLength(9);
+    expect(new Set(xs).size, `${selector} at ${xs.join(", ")}`).toBe(1);
+  }
+  if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-aligned.png` });
+});
+
 test("Test tries the running model and says how soon it answered", async ({ page }) => {
   await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, test_owner_model: { ok: true, first_token_ms: 412, total_ms: 655, error: null } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
