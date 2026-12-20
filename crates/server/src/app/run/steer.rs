@@ -4,7 +4,7 @@
 //! messages go in where the run pauses before a model request: after the
 //! tool calls running now finish, or when the model would end the turn.
 
-use crate::agent::live::LiveRun;
+use crate::{agent::live::LiveRun, apps::shelf::Shelf};
 use anyhow::anyhow;
 use flashmind::{
     core::{
@@ -100,12 +100,14 @@ pub(super) fn recovery_compacts(event: &AgentEvent) -> bool {
 
 /// Runs the agent on `conversation` from `input`, like `Agent::start`, and
 /// adds each message sent into `live` as a user message at the next pause.
+/// Tools loaded from `shelf` join the agent's before its next request.
 pub(super) fn run<'a>(
     agent: &'a mut Agent,
     conversation: &'a mut Conversation,
     cancel: CancellationToken,
     input: AgentInput,
     live: &'a LiveRun,
+    shelf: &'a Shelf,
 ) -> impl Stream<Item = Pass> + 'a {
     let cancel = cancel.child_token();
 
@@ -132,6 +134,10 @@ pub(super) fn run<'a>(
 
             match boundary {
                 Ok(RunBoundary::BeforeModel) => {
+                    for tool in shelf.take_loaded() {
+                        agent.tools_mut().register(tool);
+                    }
+
                     if let Some(taken) = take(live, conversation) {
                         yield Pass::Steered(taken);
                     }

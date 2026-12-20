@@ -34,6 +34,7 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
+    apps::shelf::{Group, LoadTools, Shelf},
     apps::{bound, kept, markdown},
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
@@ -619,6 +620,16 @@ impl App {
         }
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner);
+        // Apps and added servers with many tools wait as one line of context each until the
+        // model loads them; what the chat loaded before stays loaded.
+        let groups = Group::catalog_apps().chain(mcp.groups).collect();
+        let shelf = Arc::new(Shelf::take(&mut registry, groups, &conversation));
+
+        if !shelf.is_empty() {
+            registry.register(Arc::new(LoadTools {
+                shelf: shelf.clone(),
+            }));
+        }
 
         // The prompt says what the turn's tools offer, so it is set once they are all in. It
         // stays the same for the same tools, Mac access and languages, for caching.
@@ -724,6 +735,10 @@ impl App {
         let preparing = async { tokio::join!(building_context, reading_linked) };
         let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
             return self.stopped_early(user, run, message, live).await;
+        };
+        let context = match (context, shelf.context()) {
+            (Some(context), Some(shelved)) => Some(format!("{context}\n{shelved}")),
+            (context, shelved) => context.or(shelved),
         };
 
         timer.context_built(building.elapsed());
@@ -913,6 +928,7 @@ impl App {
                         cancel.clone(),
                         mem::take(&mut input),
                         live,
+                        &shelf,
                     );
                     tokio::pin!(stream);
 

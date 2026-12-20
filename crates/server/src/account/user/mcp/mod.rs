@@ -15,6 +15,7 @@ use crate::{
             FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail, lost_login, preset,
         },
         permissions::ServerHints,
+        shelf::Group,
     },
     protocol::{McpServer, Notice},
     store::McpServerRow,
@@ -41,6 +42,8 @@ pub struct ServerTools {
     pub tools: Vec<Arc<dyn Tool>>,
     /// What the added servers say of their own tools.
     pub(crate) said: ServerHints,
+    /// The added servers, whose tools may load on demand.
+    pub(crate) groups: Vec<Group>,
 }
 
 /// A sign-in to an added server under way.
@@ -163,6 +166,7 @@ impl User {
         let accounts = fastmail_rows(&rows);
         let mut tools = Vec::new();
         let mut said = ServerHints::new();
+        let mut groups = Vec::new();
 
         if !accounts.is_empty() {
             if accounts.len() > 1 {
@@ -187,9 +191,18 @@ impl User {
             let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &rows);
             tools.extend(custom);
             said = hints;
+            groups = rows
+                .iter()
+                .filter(|row| ready(row))
+                .filter_map(|row| Some(Group::custom(&row.name, &row.custom.as_ref()?.label)))
+                .collect();
         }
 
-        ServerTools { tools, said }
+        ServerTools {
+            tools,
+            said,
+            groups,
+        }
     }
 
     /// Calls one tool outside any run; JSON text in the result is parsed.

@@ -4,3 +4,5 @@ When the user asks for an MCP server, or a well-known one would do the job and t
 add it with `add_mcp_server`; the user sees it and allows it first. Give them any sign-in link
 it returns. Its tools arrive with their next message. `list_mcp_servers` and
 `remove_mcp_server` manage the rest.
+A server or app the context lists as loading on demand needs `tools` with `load` and its id
+before you call its tools; they then stay loaded for the chat.

@@ -443,3 +443,306 @@ mod mac_access {
         }
     }
 }
+
+/// A Telegram server with 50 tools loads on demand: the first request carries one line for it,
+/// the model loads it, reads the chat and sums it up, and the next turn starts with it loaded.
+mod telegram_on_demand {
+    use crate::{
+        agent::models::ModelChoices,
+        app::{App, Draws, Message, ServerTools},
+        apps::shelf,
+        protocol::DeviceKind,
+        store::{Account, CreateRun, TestDb},
+    };
+    use async_trait::async_trait;
+    use flashmind::types::{
+        AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
+        Role, StreamEvent,
+    };
+    use serde_json::{Value, json};
+    use std::{
+        sync::{Arc, Mutex, PoisonError},
+        time::Duration,
+    };
+    use tokio::{net::TcpListener, time::timeout};
+    use uuid::Uuid;
+
+    const READ: &str = "MCP_TELEGRAM_GET_MESSAGES";
+    const CHAT: &str = "Mum: dinner at 8. Sam: I'll bring dessert.";
+    const SUMMARY: &str = "Mum set dinner for 8 and Sam brings dessert.";
+
+    /// What one request of the main turn offered and said.
+    #[derive(Clone)]
+    struct Request {
+        tools: Vec<String>,
+        tool_bytes: usize,
+        loader_bytes: usize,
+        text: String,
+    }
+
+    /// Loads Telegram when it is not offered, reads today's chat, then sums it up.
+    #[derive(Default)]
+    struct Model(Arc<Mutex<Vec<Request>>>);
+
+    #[async_trait]
+    impl LlmProvider for Model {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let main = request.tools.iter().any(|tool| tool.name == "memory");
+            let last = request.messages.last().cloned();
+            let call = if !main {
+                None
+            } else {
+                let size = |tool: &flashmind::types::ToolDefinition| {
+                    json!({"name": tool.name, "description": tool.description, "parameters": tool.parameters})
+                        .to_string()
+                        .len()
+                };
+                let seen = Request {
+                    tools: request.tools.iter().map(|tool| tool.name.clone()).collect(),
+                    tool_bytes: request.tools.iter().map(size).sum(),
+                    loader_bytes: request
+                        .tools
+                        .iter()
+                        .filter(|tool| tool.name == shelf::NAME)
+                        .map(size)
+                        .sum(),
+                    text: request
+                        .messages
+                        .iter()
+                        .map(|message| message.content.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                };
+                let offered = seen.tools.iter().any(|name| name == READ);
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(seen);
+                let result = last
+                    .filter(|message| message.role == Role::Tool)
+                    .map(|message| message.content.to_string());
+
+                match result {
+                    Some(result) if result.contains(CHAT) => None,
+                    Some(result) if result.starts_with("Loaded") => {
+                        Some((READ, json!({"chat": "Family", "day": "today"})))
+                    }
+                    _ if offered => Some((READ, json!({"chat": "Family", "day": "today"}))),
+                    _ => Some((
+                        shelf::NAME,
+                        json!({"action": "load", "app": "mcp_telegram"}),
+                    )),
+                }
+            };
+
+            Box::pin(async_stream::stream! {
+                match call {
+                    Some((name, args)) => {
+                        yield Ok(StreamEvent::ToolCallStart {
+                            index: 0,
+                            id: format!("call-{}", Uuid::new_v4()),
+                            name: name.into(),
+                        });
+                        yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: args.to_string() });
+                        yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                    }
+                    None => {
+                        yield Ok(StreamEvent::ContentDelta(if main { SUMMARY } else { "{}" }.into()));
+                        yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                    }
+                }
+            })
+        }
+    }
+
+    /// An open MCP server with 50 tools; `get_messages` only reads and answers today's chat.
+    async fn telegram() -> String {
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+
+        let answer = |Json(body): Json<Value>| async move {
+            let Some(id) = body.get("id").cloned() else {
+                return StatusCode::ACCEPTED.into_response();
+            };
+            let result =
+                match body["method"].as_str() {
+                    Some("initialize") => json!({
+                        "protocolVersion": body["params"]["protocolVersion"],
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "tgcli", "version": "1"},
+                    }),
+                    Some("tools/list") => {
+                        let mut tools = vec![json!({
+                            "name": "get_messages",
+                            "description": "Reads the messages of a chat on a day.",
+                            "inputSchema": {"type": "object", "properties": {
+                                "chat": {"type": "string"}, "day": {"type": "string"}
+                            }},
+                            "annotations": {"readOnlyHint": true},
+                        })];
+                        tools.extend((1..50).map(|n| json!({
+                        "name": format!("tool_{n:02}"),
+                        "description": "Does one more Telegram thing with a chat or a contact.",
+                        "inputSchema": {"type": "object", "properties": {
+                            "chat": {"type": "string", "description": "The chat's name or id."},
+                            "limit": {"type": "integer", "description": "How many at most."}
+                        }},
+                    })));
+                        json!({"tools": tools})
+                    }
+                    Some("tools/call") => json!({"content": [{"type": "text", "text": CHAT}]}),
+                    _ => json!({}),
+                };
+            Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+        };
+        let app = Router::new().route(
+            "/mcp",
+            post(answer).get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        );
+        let listener = TcpListener::bind(("127.0.0.3", 0)).await.expect("a port");
+        let url = format!("http://{}/mcp", listener.local_addr().expect("an address"));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        url
+    }
+
+    fn message(session_id: Uuid, text: &str) -> Message {
+        Message {
+            session_id,
+            request_id: Uuid::new_v4(),
+            message: text.into(),
+            cron_id: None,
+            scheduled: None,
+            always_sent: false,
+            woken: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            voice: None,
+            spoken: false,
+            screen: None,
+            answer: None,
+            model: None,
+            thinking: None,
+            origin: DeviceKind::Desktop {},
+            platform: None,
+            draws: Draws::default(),
+            handed: None,
+            resumed: false,
+        }
+    }
+
+    async fn turn(app: &Arc<App>, user: &Arc<crate::account::user::User>, chat: Uuid, text: &str) {
+        let CreateRun::Created(run) = app
+            .submit(user, message(chat, text))
+            .await
+            .expect("submitted")
+        else {
+            panic!("the run was not created");
+        };
+        let live = app.live(&run.id).await.expect("the run is live");
+        timeout(Duration::from_secs(60), live.done.cancelled())
+            .await
+            .expect("the run finishes");
+    }
+
+    #[tokio::test]
+    async fn summarising_todays_telegram_chat_loads_its_tools_first_and_keeps_them() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let db = TestDb::new().await.expect("a test database");
+        let store = db.store().await.expect("a store");
+        let model = Model::default();
+        let seen = model.0.clone();
+        let provider = Arc::new(model);
+        let name = "openai:test".parse().expect("a model name");
+        let models = ModelChoices::resolve(provider.as_ref(), name, Vec::new()).await;
+        let app = App::new(
+            store,
+            provider.clone(),
+            AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+            ServerTools::default(),
+            models,
+        );
+        let user = app.user_for(&Account {
+            id: "alice".into(),
+            external_id: "alice".into(),
+        });
+        let added = user
+            .add_custom_mcp("Telegram", &telegram().await, None, None)
+            .await
+            .expect("Telegram is added");
+        assert_eq!(added.server.tools.len(), 50);
+        let chat = Uuid::new_v4();
+
+        turn(&app, &user, chat, "Summarise today's Telegram chat").await;
+
+        let requests = std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));
+        assert_eq!(requests.len(), 3, "load, read, reply");
+        let [first, second, third] = &requests[..] else {
+            unreachable!()
+        };
+        assert!(first.tools.iter().any(|name| name == shelf::NAME));
+        assert!(
+            !first
+                .tools
+                .iter()
+                .any(|name| name.starts_with("MCP_TELEGRAM_"))
+        );
+        assert!(
+            first
+                .text
+                .contains("- Telegram (`mcp_telegram`, 50 tools): tools such as"),
+            "{}",
+            first.text
+        );
+        let telegram = |request: &Request| {
+            request
+                .tools
+                .iter()
+                .filter(|name| name.starts_with("MCP_TELEGRAM_"))
+                .count()
+        };
+        assert_eq!(telegram(second), 50);
+        assert!(third.text.contains(CHAT), "the read ran without a card");
+
+        // What every request of a chat with Telegram connected sends in tool definitions,
+        // before this change (every tool, no loader) and now.
+        let before = second.tool_bytes - second.loader_bytes;
+        let now = first.tool_bytes;
+        eprintln!(
+            "tool definitions per request: before {before} B (~{} tok), now {now} B (~{} tok), saved {} B (~{} tok)",
+            before / 4,
+            now / 4,
+            before - now,
+            (before - now) / 4
+        );
+        assert!(now < before);
+
+        let reply = user
+            .session_messages(chat)
+            .await
+            .expect("messages read")
+            .expect("the chat is alice's");
+        assert!(
+            format!("{reply:?}").contains(SUMMARY),
+            "the summary is kept: {reply:?}"
+        );
+
+        // The next turn in the chat starts with Telegram loaded.
+        turn(&app, &user, chat, "And yesterday's?").await;
+        let requests = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert_eq!(telegram(&requests[0]), 50);
+        // Only the first turn's context listed it.
+        assert_eq!(
+            requests[0]
+                .text
+                .matches("- Telegram (`mcp_telegram`")
+                .count(),
+            1
+        );
+        assert_eq!(requests.len(), 2, "read, reply");
+    }
+}

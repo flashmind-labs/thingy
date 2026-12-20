@@ -2,6 +2,7 @@ use super::{CompactionWatch, Pass, recovery_compacts};
 use crate::{
     agent::{live::LiveRun, models::ModelChoices},
     app::{App, Draws, Message, ServerTools, run::steer},
+    apps::shelf::Shelf,
     protocol::{DeviceKind, Steered},
     store::{Account, CreateRun, StoredBody, TestDb},
 };
@@ -490,7 +491,15 @@ async fn passes(agent: &mut Agent, conversation: &mut Conversation) -> Vec<Strin
         context: None,
         parts: None,
     };
-    let stream = steer::run(agent, conversation, CancellationToken::new(), input, &live);
+    let shelf = Shelf::default();
+    let stream = steer::run(
+        agent,
+        conversation,
+        CancellationToken::new(),
+        input,
+        &live,
+        &shelf,
+    );
     tokio::pin!(stream);
     let mut seen = Vec::new();
 
