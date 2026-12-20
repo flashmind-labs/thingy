@@ -11,11 +11,40 @@ export interface EmailRef {
   account: string | null;
 }
 
-/// A file an email carries, by name (`EmailAttachment`).
+/// A file an email carries, by name (`EmailAttachment`). `id` is the
+/// mailbox's own, which a download takes; null from servers before it.
 export interface EmailAttachment {
   name: string;
   mime: string | null;
   size: number | null;
+  id: string | null;
+}
+
+/// The largest file the server sends from an email (`MAX_EMAIL_ATTACHMENT`).
+export const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
+
+/// Where saving one of an email's files to Downloads is.
+export type FileSave =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved"; path: string }
+  | { kind: "failed"; message: string };
+
+/// Why `file` cannot be saved before asking the server, or null when it may be.
+export function saveRefusal(file: EmailAttachment): string | null {
+  if (file.id === null) return "This server cannot download files from emails yet.";
+  if (file.size !== null && file.size > MAX_ATTACHMENT_BYTES) return `This file is larger than ${MAX_ATTACHMENT_BYTES >> 20} MB, more than Thingy downloads from an email.`;
+  return null;
+}
+
+/// What the reader says when saving a file failed: the server's own reason
+/// when it gave one, else a general one.
+export function saveFailure(error: unknown): string {
+  const said = (error instanceof Error ? error.message : String(error ?? "")).trim();
+  if (/unknown op/i.test(said)) return "This server cannot download files from emails yet.";
+  const reason = /^(?:bad request|conflict): (.+)$/i.exec(said)?.[1]?.trim();
+  if (reason && reason !== "not a file Thingy can download") return reason.endsWith(".") ? reason : `${reason}.`;
+  return "Could not save this file. Try again in a minute.";
 }
 
 /// An email's body as Rust cleaned it (`EmailViewBody`): text, or HTML

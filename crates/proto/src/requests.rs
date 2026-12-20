@@ -1559,6 +1559,13 @@ requests! {
     /// Takes back the Always of secret `name` on `host`: its next use there
     /// asks again. `NotFound` when there was none.
     479 ForgetSecretAllow { name: String, host: String } => Call<()>
+    /// The file `attachment`, by its `EmailAttachment::id`, of an email
+    /// `ReadEmail` read, saved as `name`. Reading it never asks first.
+    /// `BadRequest` for a mailbox the server does not know or a file past
+    /// `MAX_EMAIL_ATTACHMENT`; `Conflict` when the mailbox would not give
+    /// it. Servers from before it do not answer it, and the app offers no
+    /// download.
+    480 GetEmailAttachment { email: EmailRef, attachment: String, name: String } => Call<EmailAttachmentData>
 }
 
 #[cfg(test)]

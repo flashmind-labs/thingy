@@ -409,18 +409,30 @@ pub(crate) async fn fastmail_attachment(
     email_id: &str,
     blob_id: &str,
 ) -> Result<McpFile> {
-    let args = json!({ "emailId": email_id, "blobId": blob_id, "format": "original" });
-    let server = user.fastmail_server(account).await?;
-    let result = user
-        .call_mcp_content(&server, "read_attachment", args)
-        .await?;
-    let attachment =
-        attachment_in(result).context("Fastmail only gives the file itself for PDFs and images")?;
+    let attachment = fastmail_file(user, account, email_id, blob_id)
+        .await?
+        .context("Fastmail only gives the file itself for PDFs and images")?;
     if attachment.data.len() as u64 > fetch::MAX_DOWNLOAD {
         bail!("the file is larger than {} MiB", fetch::MAX_DOWNLOAD >> 20);
     }
 
     Ok(attachment)
+}
+
+/// The Fastmail attachment `blob_id` of `email_id`; `None` when Fastmail answers with its
+/// text only, as it does for files other than PDFs and images.
+pub(crate) async fn fastmail_file(
+    user: &User,
+    account: Option<&str>,
+    email_id: &str,
+    blob_id: &str,
+) -> Result<Option<McpFile>> {
+    let args = json!({ "emailId": email_id, "blobId": blob_id, "format": "original" });
+    let server = user.fastmail_server(account).await?;
+    let result = user
+        .call_mcp_content(&server, "read_attachment", args)
+        .await?;
+    Ok(attachment_in(result))
 }
 
 /// A file decoded from an MCP result.
@@ -464,7 +476,7 @@ fn attachment_in(result: McpToolCallResult) -> Option<McpFile> {
 }
 
 /// A name safe to show and to save under on the phone.
-pub(super) fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base.chars().filter(|c| !c.is_control()).take(120).collect();
     let cleaned = cleaned.trim().trim_start_matches('.');

@@ -221,6 +221,49 @@ pub(super) async fn read_email(cx: Cx, ReadEmail { email }: ReadEmail) -> Reply<
     })
 }
 
+/// One file of an email the reader shows, downloaded without asking first.
+pub(super) async fn get_email_attachment(
+    cx: Cx,
+    request: GetEmailAttachment,
+) -> Reply<EmailAttachmentData> {
+    email_attachment(cx.user.as_ref(), request).await
+}
+
+/// `get_email_attachment` from `mailboxes`: a reason the app can show when it fails, never the
+/// mailbox's own answer.
+async fn email_attachment(
+    mailboxes: &impl email::Mailboxes,
+    GetEmailAttachment {
+        email,
+        attachment,
+        name,
+    }: GetEmailAttachment,
+) -> Reply<EmailAttachmentData> {
+    use email::AttachmentError;
+
+    email::email_attachment(mailboxes, &email, &attachment, &name)
+        .await
+        .map_err(|error| match error {
+            AttachmentError::Invalid => ApiError::bad_request("not a file Thingy can download"),
+            AttachmentError::TooLarge => ApiError::bad_request(format!(
+                "This file is larger than {} MB, more than Thingy downloads from an email",
+                MAX_EMAIL_ATTACHMENT >> 20
+            )),
+            AttachmentError::NotFromFastmail => ApiError::Conflict {
+                message: "Fastmail gives Thingy only PDFs and pictures from an email".to_owned(),
+            },
+            AttachmentError::Unread(error) => {
+                log::debug!(
+                    "email: unable to download a {} attachment: {error:#}",
+                    email.app
+                );
+                ApiError::Conflict {
+                    message: "Could not download this file".to_owned(),
+                }
+            }
+        })
+}
+
 pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> Reply<AppTools> {
     if slug == permissions::MAC_APP {
         return Ok(permissions::mac_tools(&cx.user.app_rules().await?));
@@ -389,3 +432,7 @@ pub(super) async fn list_model_endpoints(
 pub(super) async fn list_routed_models(cx: Cx, _: ListRoutedModels) -> Reply<RoutedModels> {
     Ok(cx.app.routed_models(&cx.user).await?)
 }
+
+#[cfg(test)]
+#[path = "../tests/api_settings.rs"]
+mod tests;

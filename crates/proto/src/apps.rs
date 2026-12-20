@@ -346,8 +346,24 @@ ffi_structs! {
         pub name: String,
         pub mime: Option<String>,
         pub size: Option<u64>,
+        /// The mailbox's own ID of the file, which `GetEmailAttachment`
+        /// takes; `None` from servers before it.
+        #[serde(default)]
+        pub id: Option<String>,
+    }
+
+    /// One file of an email, as `GetEmailAttachment` downloads it.
+    pub struct EmailAttachmentData {
+        pub name: String,
+        pub mime: Option<String>,
+        #[serde(with = "serde_bytes")]
+        pub data: Vec<u8>,
     }
 }
+
+/// The largest file `GetEmailAttachment` sends: the whole file goes in one
+/// reply, and a reply frame holds at most 8 MiB.
+pub const MAX_EMAIL_ATTACHMENT: u64 = 6 * 1024 * 1024;
 
 // Every field compares exactly, so an approval card that names an email can too.
 impl Eq for EmailRef {}

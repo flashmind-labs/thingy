@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, shownHtml, type EmailBody, type EmailView } from "../src/chat/reader-state.ts";
+import { EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, saveFailure, saveRefusal, shownHtml, type EmailBody, type EmailView } from "../src/chat/reader-state.ts";
 
 const html: EmailBody = { kind: "html", blocked: "<p>no pictures</p>", shown: '<p><img src="https://example.com/a.png"></p>', remote_images: true };
 const email = (body: EmailBody): EmailView => ({ subject: "Hi", from: "a@example.com", to: "", cc: "", date: null, body, attachments: [] });
@@ -54,4 +54,20 @@ test("dates read in the user's time and failures say what to expect", () => {
   assert.notEqual(readerDate("2026-12-01T09:30:00Z", "en-GB"), "");
   assert.equal(readFailure("bad request: unknown op 441"), "This server cannot open emails yet.");
   assert.match(readFailure("conflict: Could not read this email"), /moved or deleted/);
+});
+
+test("a file is refused before asking when the server cannot send it", () => {
+  const file = { name: "a.pdf", mime: "application/pdf", size: 1024, id: "A1" };
+  assert.equal(saveRefusal(file), null);
+  assert.match(saveRefusal({ ...file, id: null }) ?? "", /cannot download/);
+  assert.match(saveRefusal({ ...file, size: 7 * 1024 * 1024 }) ?? "", /larger than 6 MB/);
+  assert.equal(saveRefusal({ ...file, size: null }), null);
+});
+
+test("a failed save says the server's reason, else a general one", () => {
+  assert.equal(saveFailure("conflict: Could not download this file"), "Could not download this file.");
+  assert.equal(saveFailure("bad request: This file is larger than 6 MB, more than Thingy downloads from an email"), "This file is larger than 6 MB, more than Thingy downloads from an email.");
+  assert.match(saveFailure("unknown op 480"), /cannot download/);
+  assert.equal(saveFailure("bad request: not a file Thingy can download"), "Could not save this file. Try again in a minute.");
+  assert.equal(saveFailure("No space left on device (os error 28)"), "Could not save this file. Try again in a minute.");
 });

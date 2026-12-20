@@ -8,10 +8,12 @@ use crate::{
 };
 use secrecy::SecretString;
 use serde::Serialize;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
-use thingy_desktop_core::chat::email::EmailView;
-use thingy_proto::{ChoiceAnswer, CommandSession, EmailRef, ReadEmail};
+use thingy_desktop_core::chat::{email::EmailView, files};
+use thingy_proto::{
+    ChoiceAnswer, CommandSession, EmailAttachment, EmailRef, GetEmailAttachment, ReadEmail,
+};
 
 /// One email an approval card names, read whole and cleaned for the reader.
 /// Cleaning a long HTML email is slow work, so it runs off the async workers.
@@ -23,6 +25,34 @@ pub async fn read_email(thingy: Service<'_>, email: EmailRef) -> Result<EmailVie
             .await
             .map_err(anyhow::Error::from)?,
     )
+}
+
+/// Downloads one file of an email the reader shows and saves it to
+/// Downloads, under a name not taken there yet; returns where it went.
+#[tauri::command]
+pub async fn save_email_attachment(
+    app: AppHandle,
+    thingy: Service<'_>,
+    email: EmailRef,
+    file: EmailAttachment,
+) -> Result<PathBuf> {
+    let attachment = file
+        .id
+        .ok_or_else(|| DesktopError::BadRequest("This file cannot be downloaded".into()))?;
+    let got = thingy
+        .call(GetEmailAttachment {
+            email,
+            attachment,
+            name: file.name,
+        })
+        .await?;
+    let downloads = app.path().download_dir().map_err(anyhow::Error::from)?;
+    let mime = got.mime.or(file.mime);
+    tauri::async_runtime::spawn_blocking(move || {
+        files::save_download(&downloads, &got.name, mime.as_deref(), &got.data)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
 }
 
 /// An approval card that was answered, for every webview to drop.

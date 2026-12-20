@@ -79,6 +79,7 @@ fn a_gmail_message_with_no_parts_falls_back_to_its_text() {
     // A named part is a file, never the body.
     assert_eq!(email.attachments[0].name, "page.html");
     assert_eq!(email.attachments[0].size, Some(9));
+    assert_eq!(email.attachments[0].id.as_deref(), Some("a"));
 }
 
 #[test]
@@ -101,13 +102,14 @@ fn an_outlook_message_keeps_its_html_and_recipients() {
     );
     let files = outlook_files(&json!({"value": [
         {"name": "logo.png", "contentType": "image/png", "isInline": true},
-        {"name": "report.xlsx", "size": 2048},
+        {"id": "AAMk=", "name": "report.xlsx", "size": 2048},
     ]}));
     assert_eq!(files.len(), 1);
     assert_eq!(
         (files[0].name.as_str(), files[0].size),
         ("report.xlsx", Some(2048))
     );
+    assert_eq!(files[0].id.as_deref(), Some("AAMk="));
 }
 
 #[test]
@@ -132,6 +134,31 @@ fn a_fastmail_email_is_text() {
         email.attachments[0].mime.as_deref(),
         Some("application/pdf")
     );
+    assert_eq!(email.attachments[0].id.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_gmail_file_goes_by_its_attachment_id_or_its_part() {
+    let data = json!({
+        "attachmentList": [{"filename": "invoice.pdf", "mimeType": "application/pdf"}],
+        "payload": {"mimeType": "multipart/mixed", "parts": [
+            {"partId": "0", "mimeType": "text/plain", "body": {"data": b64(b"Hi")}},
+            {"partId": "1", "filename": "invoice.pdf", "body": {"attachmentId": "ANGj", "size": 4}},
+        ]},
+    });
+    // The list left the ID out, so it comes from the part.
+    assert_eq!(
+        gmail_email(&data).attachments[0].id.as_deref(),
+        Some("ANGj")
+    );
+
+    let data = json!({"payload": {"mimeType": "multipart/mixed", "parts": [
+        {"partId": "0", "mimeType": "text/plain", "body": {"data": b64(b"Hi")}},
+        {"partId": "1", "filename": "note.txt", "body": {"data": b64(b"tiny"), "size": 4}},
+    ]}});
+    let email = gmail_email(&data);
+    assert_eq!(email.attachments.len(), 1);
+    assert_eq!(email.attachments[0].id.as_deref(), Some("part:1"));
 }
 
 #[test]

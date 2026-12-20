@@ -114,6 +114,30 @@ pub async fn picture(thingy: &Thingy, cache: &Path, id: &str, mime: &str) -> Res
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// Saves `data`, a file an email carries, to `downloads` as `name` under a
+/// name not taken there yet, and returns where it went. It lands under a
+/// `.part` name first, so a file cut off by a full disk is never opened.
+pub fn save_download(
+    downloads: &Path,
+    name: &str,
+    mime: Option<&str>,
+    data: &[u8],
+) -> Result<PathBuf> {
+    let to = free_name(downloads, &typed_name(name, mime));
+    let mut partial = to.as_os_str().to_owned();
+    partial.push(".part");
+    let partial = PathBuf::from(partial);
+    let written = fs::write(&partial, data).and_then(|()| fs::rename(&partial, &to));
+
+    if let Err(error) = written {
+        // Best effort: a leftover `.part` file is never opened.
+        let _ = fs::remove_file(&partial);
+        return Err(anyhow::Error::from(error).into());
+    }
+
+    Ok(to)
+}
+
 /// Saves a picture the bar holds as a data URL to `downloads`, as `name`
 /// with the extension its type gives, and returns where it went.
 pub fn save_picture(downloads: &Path, name: &str, url: &str) -> Result<PathBuf> {

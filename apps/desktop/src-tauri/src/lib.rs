@@ -176,6 +176,7 @@ pub fn run() {
             center::window::open_center,
             chat::approvals::answer_agent_approval,
             chat::approvals::read_email,
+            chat::approvals::save_email_attachment,
             chat::approvals::answer_approval,
             chat::approvals::answer_secret,
             chat::approvals::answer_choice,

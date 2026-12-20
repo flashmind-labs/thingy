@@ -20,7 +20,10 @@ const fields: ApprovalField[] = [
 const read: EmailView = {
   subject: "December admin update", from: "Slack <no-reply@example.com>", to: "me@example.com", cc: "", date: "2026-12-01T09:30:00Z",
   body: { kind: "html", blocked: "<p>Hello</p>", shown: '<p>Hello<img src="https://example.com/p.gif"></p>', remote_images: true },
-  attachments: [{ name: "agenda.pdf", mime: "application/pdf", size: 2048 }],
+  attachments: [
+    { name: "agenda.pdf", mime: "application/pdf", size: 2048, id: "AAMkA1" },
+    { name: "scan.tiff", mime: "image/tiff", size: 9 * 1024 * 1024, id: "AAMkA2" },
+  ],
 };
 
 test("an email row opens the reader, which shows it in a shadow root", async () => {
@@ -89,6 +92,57 @@ test("a double click opens the email once and closing gives focus back to its ro
 
   await act(async () => { closeReader(); });
   assert.ok(document.activeElement === open, "focus is back on the row");
+  await act(() => root.unmount());
+  host.remove();
+});
+
+test("an attachment chip saves its file to Downloads, then shows it or why it failed", async () => {
+  answers.read_email = read;
+  const host = document.createElement("div");
+  bar.append(host);
+  const root = createRoot(host);
+  await act(() => root.render(createElement(ApprovalFields, { fields })));
+  const open = host.querySelector<HTMLButtonElement>(".ditems li button.dopen");
+  assert.ok(open);
+  await act(async () => { open.click(); });
+
+  const reader = bar.querySelector(".dreader");
+  assert.ok(reader);
+  const chips = [...reader.querySelectorAll<HTMLButtonElement>(".rfiles button.rfile")];
+  assert.equal(chips.length, 2, "each attachment is a button");
+  const [agenda, scan] = chips;
+  assert.ok(agenda && scan);
+
+  let finish: (path: string) => void = () => {};
+  answers.save_email_attachment = new Promise<string>(resolve => { finish = resolve; });
+  await act(async () => { agenda.click(); });
+  assert.deepEqual(calls.findLast(call => call.cmd === "save_email_attachment")?.args, { email: ref, file: read.attachments[0] });
+  assert.ok(agenda.classList.contains("saving"));
+  assert.match(agenda.textContent ?? "", /Saving/);
+
+  await act(async () => { finish("/Users/me/Downloads/agenda.pdf"); });
+  assert.ok(agenda.classList.contains("saved"));
+  const saved = reader.querySelector(".rsaved");
+  assert.match(saved?.textContent ?? "", /Saved to Downloads/);
+  const reveal = [...(saved?.querySelectorAll("button") ?? [])].find(button => button.textContent === "Show in Finder");
+  assert.ok(reveal);
+  await act(async () => { reveal.click(); });
+  assert.deepEqual(calls.findLast(call => call.cmd === "reveal_file")?.args, { path: "/Users/me/Downloads/agenda.pdf" });
+
+  // A file past what the server sends fails at once, without a request.
+  const before = calls.filter(call => call.cmd === "save_email_attachment").length;
+  await act(async () => { scan.click(); });
+  assert.equal(calls.filter(call => call.cmd === "save_email_attachment").length, before);
+  assert.ok(scan.classList.contains("failed"));
+  assert.match(reader.querySelector(".rsaved.bad[role=alert]")?.textContent ?? "", /larger than 6 MB/);
+
+  answers.save_email_attachment = new Error("conflict: Fastmail gives Thingy only PDFs and pictures from an email");
+  await act(async () => { agenda.click(); });
+  assert.ok(agenda.classList.contains("failed"));
+  assert.equal(reader.querySelector(".rsaved.bad")?.textContent, "Fastmail gives Thingy only PDFs and pictures from an email.");
+
+  delete answers.save_email_attachment;
+  await act(async () => { closeReader(); });
   await act(() => root.unmount());
   host.remove();
 });

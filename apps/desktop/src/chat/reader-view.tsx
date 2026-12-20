@@ -6,8 +6,8 @@ import { useDialogRef } from "../ui/parts.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { fileSize } from "./media.ts";
 import {
-  EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, shownHtml,
-  type EmailRef, type EmailView, type ReaderState,
+  EMAIL_STYLE, emailContent, offersImages, openableLink, readerDate, readFailure, saveFailure, saveRefusal, shownHtml,
+  type EmailAttachment, type EmailRef, type EmailView, type FileSave, type ReaderState,
 } from "./reader-state.ts";
 
 /// An email an approval card names, read whole over the chat: its header,
@@ -39,20 +39,58 @@ export function Reader({ email, title, onClose }: { email: EmailRef; title: stri
     </div>
     {state.kind === "loading" && <div className="dmuted dcenter dfill" role="status">Reading the email...</div>}
     {state.kind === "failed" && <div className="dmuted dcenter dfill" role="alert">{state.message}</div>}
-    {state.kind === "ready" && <ReadEmail email={state.email} images={state.images} />}
+    {state.kind === "ready" && <ReadEmail email={state.email} source={email} images={state.images} />}
   </div>;
 }
 
-function ReadEmail({ email, images }: { email: EmailView; images: boolean }) {
+function ReadEmail({ email, source, images }: { email: EmailView; source: EmailRef; images: boolean }) {
   const people: [string, string][] = [["From", email.from], ["To", email.to], ["Cc", email.cc]];
   const html = shownHtml(email.body, images);
   return <div className="rbody">
     <div className="kv">{people.filter(([, value]) => value).map(([label, value]) => <Fragment key={label}><span>{label}</span><span>{value}</span></Fragment>)}</div>
-    {email.attachments.length > 0 && <ul className="rfiles" aria-label="Attachments">{email.attachments.map((file, index) => <li key={index} title={file.mime ?? undefined}><Icon name="save" size={12} />{file.name}{file.size ? <small>{fileSize(file.size)}</small> : null}</li>)}</ul>}
+    {email.attachments.length > 0 && <Attachments email={source} files={email.attachments} />}
     {html === null
       ? <div className="rtext" dangerouslySetInnerHTML={{ __html: linkified(email.body.kind === "text" ? email.body.text : "") }} />
       : <EmailHtml html={html} />}
   </div>;
+}
+
+/// The files an email carries, each a button that saves it to Downloads,
+/// and what the last one did: saved, with Show in Finder, or why it failed.
+function Attachments({ email, files }: { email: EmailRef; files: EmailAttachment[] }) {
+  const [saves, setSaves] = useState<ReadonlyMap<number, FileSave>>(new Map());
+  const [last, setLast] = useState<number | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  const mark = (index: number, save: FileSave) => {
+    if (!mounted.current) return;
+    setSaves(current => new Map(current).set(index, save));
+    setLast(index);
+  };
+  const saveFile = (index: number, file: EmailAttachment) => {
+    if (saves.get(index)?.kind === "saving") return;
+    const refused = saveRefusal(file);
+    if (refused !== null) return mark(index, { kind: "failed", message: refused });
+    mark(index, { kind: "saving" });
+    invoke<string>("save_email_attachment", { email, file })
+      .then(path => mark(index, { kind: "saved", path }))
+      .catch(error => mark(index, { kind: "failed", message: saveFailure(error) }));
+  };
+  const shown = last === null ? null : saves.get(last) ?? null;
+
+  return <>
+    <ul className="rfiles" aria-label="Attachments">{files.map((file, index) => {
+      const save = saves.get(index) ?? { kind: "idle" };
+      return <li key={index}>
+        <button type="button" className={`rfile ${save.kind}`} title={file.mime ?? undefined} aria-label={`Save ${file.name} to Downloads`} aria-busy={save.kind === "saving"} onClick={() => saveFile(index, file)}>
+          <Icon name={save.kind === "saved" ? "check" : "save"} size={12} />{file.name}{save.kind === "saving" ? <small>Saving...</small> : file.size ? <small>{fileSize(file.size)}</small> : null}
+        </button>
+      </li>;
+    })}</ul>
+    {shown?.kind === "saved" && <div className="rsaved" role="status"><span>Saved to Downloads</span><button type="button" className="dbtn" onClick={() => void invoke("reveal_file", { path: shown.path }).catch(() => {})}>Show in Finder</button></div>}
+    {shown?.kind === "failed" && <div className="rsaved bad" role="alert">{shown.message}</div>}
+  </>;
 }
 
 /// An HTML email in a shadow root of the reader, so its CSS and the app's

@@ -1,5 +1,5 @@
-//! One email read whole for the app's reader, from Gmail, Outlook or Fastmail.
-//! Reading never asks first, as other reads do. Email content is never logged.
+//! One email read whole for the app's reader, from Gmail, Outlook or Fastmail, and the files
+//! it carries. Reading never asks first, as other reads do. Email content is never logged.
 
 use crate::{
     account::user::User,
@@ -7,9 +7,16 @@ use crate::{
         feeds::mail::{addresses, recipients, timestamp},
         permissions::read_record,
     },
-    protocol::{Email, EmailAttachment, EmailBody, EmailRef, MailApp},
+    protocol::{
+        Email, EmailAttachment, EmailAttachmentData, EmailBody, EmailRef, MAX_EMAIL_ATTACHMENT,
+        MailApp,
+    },
+    tools::{
+        fetch,
+        files::{McpFile, clean_name, fastmail_file},
+    },
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use base64::{
     Engine,
     alphabet::URL_SAFE,
@@ -33,6 +40,11 @@ const OUTLOOK_FIELDS: &[&str] = &[
 ];
 /// The most attachments listed.
 const MAX_ATTACHMENTS: usize = 50;
+
+/// The start of the ID of a file Gmail sent inside its message, followed by its part ID.
+const GMAIL_PART: &str = "part:";
+/// The longest attachment ID taken; mailboxes' own are far shorter.
+const MAX_ATTACHMENT_ID: usize = 4096;
 
 /// Gmail's base64url, with or without its padding.
 const GMAIL_BASE64: GeneralPurpose = GeneralPurpose::new(
@@ -82,6 +94,166 @@ pub(crate) async fn read_email(user: &User, email: &EmailRef) -> Result<Email> {
     }
 }
 
+/// Why a file of an email could not be downloaded.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum AttachmentError {
+    #[error("not a file Thingy can download")]
+    Invalid,
+    #[error("the file is larger than {} MiB", MAX_EMAIL_ATTACHMENT >> 20)]
+    TooLarge,
+    #[error("Fastmail gives only PDFs and pictures as files")]
+    NotFromFastmail,
+    #[error(transparent)]
+    Unread(#[from] anyhow::Error),
+}
+
+/// Where the files of an email come from: the user's own mailboxes, so a call reaches no
+/// one else's.
+pub(crate) trait Mailboxes {
+    /// What read tool `read` answers with `args`, in Fastmail account `account` for a
+    /// Fastmail tool.
+    async fn read(
+        &self,
+        read: &str,
+        account: Option<&str>,
+        args: Map<String, Value>,
+    ) -> Result<Value>;
+
+    /// The file at the public URL `url`, which a mailbox's read gave.
+    async fn download(&self, url: &str) -> Result<Vec<u8>>;
+
+    /// Fastmail attachment `blob_id` of `email_id`; `None` when Fastmail gives only its text.
+    async fn fastmail_file(
+        &self,
+        account: Option<&str>,
+        email_id: &str,
+        blob_id: &str,
+    ) -> Result<Option<McpFile>>;
+}
+
+impl Mailboxes for User {
+    async fn read(
+        &self,
+        read: &str,
+        account: Option<&str>,
+        args: Map<String, Value>,
+    ) -> Result<Value> {
+        read_record(self, read, account, args).await
+    }
+
+    async fn download(&self, url: &str) -> Result<Vec<u8>> {
+        // Past the most sent, so a larger file reads whole and is refused as too large.
+        Ok(fetch::fetch_at_most(url, fetch::MAX_DOWNLOAD).await?.data)
+    }
+
+    async fn fastmail_file(
+        &self,
+        account: Option<&str>,
+        email_id: &str,
+        blob_id: &str,
+    ) -> Result<Option<McpFile>> {
+        fastmail_file(self, account, email_id, blob_id).await
+    }
+}
+
+/// The file `id` of `email`, as `name`, from its mailbox's own read tools.
+pub(crate) async fn email_attachment(
+    mailboxes: &impl Mailboxes,
+    email: &EmailRef,
+    id: &str,
+    name: &str,
+) -> Result<EmailAttachmentData, AttachmentError> {
+    let id = id.trim();
+
+    if email.app == MailApp::Unknown
+        || email.id.trim().is_empty()
+        || id.is_empty()
+        || id.len() > MAX_ATTACHMENT_ID
+    {
+        return Err(AttachmentError::Invalid);
+    }
+
+    let name = clean_name(name);
+    let account = email.account.as_deref();
+    let (mime, data) = match email.app {
+        MailApp::Gmail => match id.strip_prefix(GMAIL_PART) {
+            Some(part) => (None, gmail_inline(mailboxes, &email.id, part).await?),
+            None => {
+                let args = object(json!({
+                    "message_id": email.id,
+                    "attachment_id": id,
+                    "file_name": name,
+                    "user_id": "me",
+                }));
+                let found = mailboxes.read("GMAIL_GET_ATTACHMENT", None, args).await?;
+                downloaded(mailboxes, &found).await?
+            }
+        },
+        MailApp::Outlook => {
+            let args = object(json!({
+                "message_id": email.id,
+                "attachment_id": id,
+                "file_name": name,
+            }));
+            let found = mailboxes
+                .read("OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT", None, args)
+                .await?;
+            downloaded(mailboxes, &found).await?
+        }
+        MailApp::Fastmail => {
+            let file = mailboxes
+                .fastmail_file(account, &email.id, id)
+                .await?
+                .ok_or(AttachmentError::NotFromFastmail)?;
+            (file.mime, file.data)
+        }
+        MailApp::Unknown => return Err(AttachmentError::Invalid),
+    };
+
+    if data.len() as u64 > MAX_EMAIL_ATTACHMENT {
+        return Err(AttachmentError::TooLarge);
+    }
+
+    Ok(EmailAttachmentData { name, mime, data })
+}
+
+/// The MIME type and bytes of the file a Composio download answered with, whose `s3url`
+/// holds it.
+async fn downloaded(
+    mailboxes: &impl Mailboxes,
+    found: &Value,
+) -> Result<(Option<String>, Vec<u8>)> {
+    let file = [&found["file"], &found["data"]["file"], found]
+        .into_iter()
+        .find(|file| file["s3url"].is_string())
+        .context("the download named no file")?;
+    let url = file["s3url"].as_str().unwrap_or_default();
+    let mime = file["mimetype"].as_str().map(str::to_owned);
+    Ok((mime, mailboxes.download(url).await?))
+}
+
+/// The bytes of part `part` of Gmail message `id`, a file Gmail sent inside the message.
+async fn gmail_inline(mailboxes: &impl Mailboxes, id: &str, part: &str) -> Result<Vec<u8>> {
+    let args = object(json!({"message_id": id, "format": "full"}));
+    let found = mailboxes
+        .read("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", None, args)
+        .await?;
+    let data = gmail_part_data(&found["payload"], part).context("the message has no such part")?;
+    Ok(GMAIL_BASE64.decode(data.trim())?)
+}
+
+/// The base64url body of the part with ID `id` in `part` or the parts in it.
+fn gmail_part_data<'a>(part: &'a Value, id: &str) -> Option<&'a str> {
+    if part["partId"].as_str() == Some(id) {
+        return part["body"]["data"].as_str();
+    }
+
+    part["parts"]
+        .as_array()?
+        .iter()
+        .find_map(|inner| gmail_part_data(inner, id))
+}
+
 /// A Gmail message read in the `full` format: its headers, the HTML part when it has one,
 /// else its text, and its attachments by name.
 pub(crate) fn gmail_email(data: &Value) -> Email {
@@ -116,11 +288,24 @@ pub(crate) fn gmail_email(data: &Value) -> Email {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|file| attachment(&file["filename"], &file["mimeType"], &file["size"]))
+        .filter_map(|file| {
+            let id = file["attachmentId"].as_str().map(str::to_owned);
+            attachment(&file["filename"], &file["mimeType"], &file["size"], id)
+        })
         .collect();
+    let mut parts = Vec::new();
+    gmail_files(payload, &mut parts);
 
     if attachments.is_empty() {
-        gmail_files(payload, &mut attachments);
+        attachments = parts;
+    } else {
+        // The list can leave out a file's ID; its part in the payload has it.
+        for file in attachments.iter_mut().filter(|file| file.id.is_none()) {
+            file.id = parts
+                .iter()
+                .find(|part| part.name == file.name)
+                .and_then(|part| part.id.clone());
+        }
     }
 
     attachments.truncate(MAX_ATTACHMENTS);
@@ -170,9 +355,17 @@ fn gmail_charset(part: &Value) -> Option<String> {
     Some(mime.get_param(mime::CHARSET)?.as_str().to_owned())
 }
 
-/// The parts of a Gmail message that are files, by name.
+/// The parts of a Gmail message that are files, by name. A file Gmail sent inside the message
+/// has no attachment ID, so it goes by its part ID with `GMAIL_PART`.
 fn gmail_files(part: &Value, found: &mut Vec<EmailAttachment>) {
-    if let Some(file) = attachment(&part["filename"], &part["mimeType"], &part["body"]["size"]) {
+    let body = &part["body"];
+    let id = match (body["attachmentId"].as_str(), part["partId"].as_str()) {
+        (Some(id), _) => Some(id.to_owned()),
+        (None, Some(part)) if body["data"].is_string() => Some(format!("{GMAIL_PART}{part}")),
+        _ => None,
+    };
+
+    if let Some(file) = attachment(&part["filename"], &part["mimeType"], &body["size"], id) {
         found.push(file);
     }
 
@@ -234,7 +427,10 @@ pub(crate) fn outlook_files(found: &Value) -> Vec<EmailAttachment> {
         .into_iter()
         .flatten()
         .filter(|file| file["isInline"].as_bool() != Some(true))
-        .filter_map(|file| attachment(&file["name"], &file["contentType"], &file["size"]))
+        .filter_map(|file| {
+            let id = file["id"].as_str().map(str::to_owned);
+            attachment(&file["name"], &file["contentType"], &file["size"], id)
+        })
         .take(MAX_ATTACHMENTS)
         .collect()
 }
@@ -254,19 +450,28 @@ pub(crate) fn fastmail_email(found: &Value) -> Email {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|file| attachment(&file["name"], &file["type"], &file["size"]))
+            .filter_map(|file| {
+                let id = file["blobId"].as_str().map(str::to_owned);
+                attachment(&file["name"], &file["type"], &file["size"], id)
+            })
             .take(MAX_ATTACHMENTS)
             .collect(),
     }
 }
 
 /// A named file; `None` for a part with no name.
-fn attachment(name: &Value, mime: &Value, size: &Value) -> Option<EmailAttachment> {
+fn attachment(
+    name: &Value,
+    mime: &Value,
+    size: &Value,
+    id: Option<String>,
+) -> Option<EmailAttachment> {
     let name = name.as_str()?.trim();
     (!name.is_empty()).then(|| EmailAttachment {
         name: name.to_owned(),
         mime: mime.as_str().map(str::to_owned),
         size: size.as_u64(),
+        id: id.filter(|id| !id.trim().is_empty()),
     })
 }
 
