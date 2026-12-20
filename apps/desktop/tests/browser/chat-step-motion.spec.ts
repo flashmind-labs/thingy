@@ -91,6 +91,8 @@ test("a reply finished in another chat opens from the bell", async ({ page }) =>
   await expect(page.locator(".nt-pop")).toHaveCount(0);
   await expect(page.locator(".nt-n")).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "open_session").at(-1)?.args.id)).toBe("live-chat");
+  await page.locator(".nt-bell").click();
+  await expect(page.locator(".nt-row")).toHaveCount(0);
 });
 
 test("a reply finished in the foreground leaves the bell empty", async ({ page }) => {

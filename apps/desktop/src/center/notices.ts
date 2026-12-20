@@ -10,7 +10,7 @@ import { pane } from "../bar/pane.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { commandKey, WINDOWS } from "../ui/platform.ts";
 import { type Completion, completed, alertIds, type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
-import { paneShown } from "../ui/active.ts";
+import { onShownChange, paneShown } from "../ui/active.ts";
 import { paneOn } from "./sidebar.ts";
 import { go } from "./views.ts";
 import { pushLayer } from "../ui/escape.ts";
@@ -167,6 +167,17 @@ export function mountNotices() {
       toggle(!open, true);
     }
   });
+  const clearVisibleReply = () => {
+    const { view, session } = paneOn();
+    if (view === "chat" && session && paneShown() && document.hasFocus() && find(items, session)?.kind === "chat") {
+      dismiss([session]);
+    }
+  };
+
+  pane.onChange(clearVisibleReply);
+  onShownChange(clearVisibleReply, true);
+  window.addEventListener("focus", clearVisibleReply);
+
   listen<Completion>("chat-completed", e => {
     const current = paneOn();
     const foreground = current.view === "chat" && paneShown() && document.hasFocus() ? current.session : null;
