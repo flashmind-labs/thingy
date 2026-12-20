@@ -130,7 +130,8 @@ pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !
 @keyframes dstep-in { from { opacity: 0; transform: translateY(6px) } }
 .dok.drawn > * { grid-area: 1 / 1; place-self: center }
 /* The ring is the spinner it took over from, not one that shows work still running. */
-.dok.drawn .dring { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite, dring-out 220ms var(--ease-out) forwards }
+.dok.drawn .dring { display: grid; animation: dring-out 220ms var(--ease-out) forwards }
+.dring i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite }
 @keyframes dring-out { to { opacity: 0 } }
 .dok.drawn path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: dcheck-draw 220ms var(--ease-out) 60ms forwards }
 @keyframes dcheck-draw { to { stroke-dashoffset: 0 } }

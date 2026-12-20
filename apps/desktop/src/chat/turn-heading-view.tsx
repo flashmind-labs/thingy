@@ -3,6 +3,7 @@
 import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clock, duration, heading, type TurnState } from "./turn-format.ts";
 import { Icon } from "../ui/icons.tsx";
+import { Spinner, spinPhase } from "../ui/kit.tsx";
 import { onShownChange, paneShown } from "../ui/active.ts";
 
 export interface TurnHeading {
@@ -37,12 +38,19 @@ export type StepMark = "done" | "failed" | "running" | "stopped" | "none";
 /// one already done when it showed, as in a reopened chat, shows a plain check.
 export function StepMarkView({ mark }: { mark: StepMark }) {
   const [seenRunning] = useState(mark === "running");
-  if (mark === "done" && seenRunning) return <span className="dok drawn" title="Done"><span className="dring" /><Icon name="check" /></span>;
+  if (mark === "done" && seenRunning) return <span className="dok drawn" title="Done"><HandedRing /><Icon name="check" /></span>;
   if (mark === "done") return <span className="dok" title="Done"><Icon name="check" /></span>;
   if (mark === "failed") return <span className="dbad" title="Failed"><Icon name="x" /></span>;
-  if (mark === "running") return <span className="dspin" title="Running" />;
+  if (mark === "running") return <Spinner title="Running" />;
   if (mark === "stopped") return <span className="ddot off" title="Did not finish" />;
   return null;
+}
+
+/// The spinner a finished step hands over from, fading out. It keeps the
+/// page clock's point in the turn, as the spinner it took over from did.
+function HandedRing() {
+  const [style] = useState(spinPhase);
+  return <span className="dring"><i style={style} /></span>;
 }
 
 /// How long since `start`, moving on each second while the pane shows.

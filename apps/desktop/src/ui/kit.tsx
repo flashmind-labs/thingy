@@ -15,7 +15,7 @@ export function Spinner({ dot = false, className, label, title }: { dot?: boolea
 const SPIN_MS = 800;
 
 /// How far into the turn every spinner is now, as a delay that starts a new one there.
-const spinPhase = () => ({ animationDelay: `${-Math.round(performance.now() % SPIN_MS)}ms` });
+export const spinPhase = () => ({ animationDelay: `${-Math.round(performance.now() % SPIN_MS)}ms` });
 
 /// A button that copies `text` and reads "Copied" for a moment, then `label` again.
 export function CopyButton({ text, label = "Copy", className = "dbtn", id }: { text: string; label?: ReactNode; className?: string; id?: string }) {
