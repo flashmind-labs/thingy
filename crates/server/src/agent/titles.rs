@@ -4,7 +4,7 @@ use crate::{
     agent::metering::{Charge, charged_to},
     app::App,
     memory::starters::Generator,
-    store::{SessionRef, Store, StoredBody, StoredMessage},
+    store::{RoutineName, SessionRef, Store, StoredBody, StoredMessage, UnnamedRoutine},
 };
 use anyhow::{Result, bail};
 use flashmind::types::{AgentLlmConfig, LlmProvider};
@@ -29,7 +29,18 @@ When the user only greeted or said a few words, give a short neutral title such 
 in their language, and do not invent a topic. \
 Sentence case, no quotes, no trailing punctuation, no emoji, and never words like \"chat\" or \"conversation\".";
 
-/// Checks for sessions to retitle every 30 seconds.
+const ROUTINE_SYSTEM: &str = "You name routines in Thingy, a personal assistant app. A routine is a task \
+Thingy does on a schedule, and its name is shown in the user's list of routines. \
+Reply with only a name of 2 to 5 words that says what the routine does. \
+Write it in the language and script of the task: do not translate or transliterate it. \
+Sentence case, no quotes, no trailing punctuation, no emoji, and leave out the schedule and words like \"routine\" or \"reminder\".";
+/// How much of a routine's task its naming reads.
+const MAX_TASK_CHARS: usize = 2_000;
+/// How long a routine whose naming failed waits for another try.
+pub const ROUTINE_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Checks for sessions to retitle and routines to name every 30 seconds; the first check,
+/// at startup, names the routines that were waiting.
 pub fn start(app: Arc<App>) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SWEEP_EVERY);
@@ -37,6 +48,7 @@ pub fn start(app: Arc<App>) {
         loop {
             interval.tick().await;
             app.retitle_idle_sessions().await;
+            app.name_routines().await;
         }
     });
 }
@@ -127,6 +139,76 @@ async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) 
     )
     .await?;
     store.set_generated_title(session, &title).await
+}
+
+/// A name for a routine that does `task`.
+pub async fn name_routine(generator: &Generator<'_>, task: &str) -> Result<String> {
+    let prompt = format!("Task:\n{}", clip(task, MAX_TASK_CHARS));
+
+    match clean(&generator.text(ROUTINE_SYSTEM, prompt).await?) {
+        Some(name) => Ok(name),
+        None => bail!("model wrote no usable name"),
+    }
+}
+
+/// Names every routine waiting for a name; one that fails keeps the start of its task
+/// until the next try. Returns how many took a name.
+pub async fn name_pending_routines(
+    store: &Store,
+    provider: &dyn LlmProvider,
+    llm: &AgentLlmConfig,
+) -> usize {
+    let routines = match store.routines_to_name(ROUTINE_RETRY_AFTER).await {
+        Ok(routines) => routines,
+        Err(error) => {
+            log::warn!("unable to list routines to name: {error}");
+            return 0;
+        }
+    };
+    let mut named = 0;
+
+    for routine in routines {
+        let generator = Generator {
+            provider,
+            llm,
+            user: &routine.user,
+            reasoning: llm.reasoning,
+        };
+
+        match name_one(store, generator, &routine).await {
+            Ok(true) => named += 1,
+            Ok(false) => {}
+            Err(error) => log::warn!("routine naming failed: {error}; routine={}", routine.id),
+        }
+    }
+
+    named
+}
+
+/// Names `routine`; returns whether it took the name.
+async fn name_one(
+    store: &Store,
+    generator: Generator<'_>,
+    routine: &UnnamedRoutine,
+) -> Result<bool> {
+    let target = || RoutineName {
+        user: &routine.user,
+        id: &routine.id,
+        prompt: &routine.prompt,
+    };
+    let naming = name_routine(&generator, &routine.prompt);
+    let name = match routine.chat {
+        Some(chat) => charged_to(Charge::background(chat), naming).await,
+        None => naming.await,
+    };
+
+    match name {
+        Ok(name) => store.set_generated_routine_label(target(), &name).await,
+        Err(error) => {
+            store.routine_label_failed(target()).await?;
+            Err(error)
+        }
+    }
 }
 
 async fn ask(generator: &Generator<'_>, prompt: String) -> Result<String> {

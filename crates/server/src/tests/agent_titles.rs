@@ -1,5 +1,6 @@
 use super::*;
 use crate::account::user::{User, UserKey};
+use crate::store::RoutineName;
 use crate::store::{TestDb, test_chat, test_turn};
 use flashmind::types::ReasoningLevel;
 use serde_json::json;
@@ -343,4 +344,198 @@ async fn a_typed_title_wins_over_a_routine() {
             .unwrap()
     );
     assert_eq!(title(&store, &named).await, "Garden");
+}
+
+/// A model that names everything `name`, or fails when `name` is `None`.
+struct Names(Option<&'static str>);
+
+#[async_trait::async_trait]
+impl flashmind::types::LlmProvider for Names {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> flashmind::types::Provider {
+        flashmind::types::Provider::OpenAi
+    }
+    fn complete(
+        &self,
+        _request: flashmind::types::CompletionRequest,
+    ) -> flashmind::types::CompletionStream {
+        use flashmind::types::{FinishReason, StreamEvent};
+
+        let name = self.0;
+        Box::pin(async_stream::stream! {
+            match name {
+                Some(name) => {
+                    yield Ok(StreamEvent::ContentDelta(name.to_owned()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                }
+                None => yield Err(anyhow::anyhow!("the model is down")),
+            }
+        })
+    }
+}
+
+/// Runs the routine naming sweep on a model that answers `name`.
+async fn name_routines(store: &Store, name: Option<&'static str>) -> usize {
+    let llm = AgentLlmConfig::new("openai:test".parse().expect("a model name"));
+    name_pending_routines(store, &Names(name), &llm).await
+}
+
+/// The label alice's routine `id` is listed with.
+async fn routine_label(store: &Store, id: Uuid) -> String {
+    store
+        .list_crons(&UserKey::for_test("alice"))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == id.to_string())
+        .map(|c| c.label)
+        .unwrap()
+}
+
+async fn routine_source(store: &Store, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT label_source FROM crons WHERE id = $1")
+        .bind(id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_routine_the_assistant_sets_up_is_named_by_the_model_and_its_chat_follows() {
+    use crate::routines::cron::ThingyCronStore;
+    use flashmind::cron::{CronRegistry, JobSchedule};
+    use std::sync::Arc;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let talk = chat(&store, "talk").await;
+    let registry = CronRegistry::new(Arc::new(ThingyCronStore::in_chat(
+        store.clone(),
+        talk.clone(),
+    )));
+    let metadata = json!({"user_id": "alice", "session_id": talk.id.to_string()});
+    let job = registry
+        .create_with_metadata(
+            JobSchedule::Cron("0 9 * * *".to_owned()),
+            "Water the plants on the balcony and the kitchen window sill".to_owned(),
+            false,
+            metadata,
+        )
+        .await
+        .unwrap();
+    let cut = "Water the plants on the balcony and the";
+    assert_eq!(routine_label(&store, job.id).await, cut);
+
+    assert_eq!(name_routines(&store, Some("**Balcony plants.**")).await, 1);
+    assert_eq!(routine_label(&store, job.id).await, "Balcony plants");
+    assert_eq!(routine_source(&store, job.id).await, "generated");
+    assert_eq!(title(&store, &talk).await, "Balcony plants");
+
+    // Named once: a run or a pause keeps the name and asks no model.
+    let mut paused = registry.get(job.id).await.unwrap().unwrap();
+    paused.enabled = false;
+    registry.update(&paused).await.unwrap();
+    assert_eq!(routine_label(&store, job.id).await, "Balcony plants");
+    assert_eq!(name_routines(&store, None).await, 0);
+
+    // A new task is named again; the old name stays until then.
+    let mut changed = registry.get(job.id).await.unwrap().unwrap();
+    changed.task = "Remind me to call mum".to_owned();
+    registry.update(&changed).await.unwrap();
+    assert_eq!(routine_label(&store, job.id).await, "Balcony plants");
+    assert_eq!(name_routines(&store, Some("Call mum")).await, 1);
+    assert_eq!(routine_label(&store, job.id).await, "Call mum");
+    assert_eq!(title(&store, &talk).await, "Call mum");
+}
+
+#[tokio::test]
+async fn a_failed_naming_falls_back_to_the_task_and_is_tried_again_later() {
+    use crate::routines::cron::ThingyCronStore;
+    use flashmind::cron::{CronRegistry, JobSchedule};
+    use std::sync::Arc;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let registry = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "alice")));
+    let job = registry
+        .create_with_metadata(
+            JobSchedule::Cron("0 9 * * *".to_owned()),
+            "Water the plants".to_owned(),
+            false,
+            json!({"user_id": "alice"}),
+        )
+        .await
+        .unwrap();
+    // Named before, then its task changed: the old name is wrong now.
+    sqlx::query("UPDATE crons SET label = 'Old name' WHERE id = $1")
+        .bind(job.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    assert_eq!(name_routines(&store, None).await, 0);
+    assert_eq!(routine_label(&store, job.id).await, "Water the plants");
+    assert_eq!(routine_source(&store, job.id).await, "pending");
+
+    // Not tried again straight away, but once the wait is over.
+    assert_eq!(name_routines(&store, Some("Plants")).await, 0);
+    sqlx::query("UPDATE crons SET label_tried_at = now() - interval '11 minutes' WHERE id = $1")
+        .bind(job.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(name_routines(&store, Some("Plants")).await, 1);
+    assert_eq!(routine_label(&store, job.id).await, "Plants");
+}
+
+#[tokio::test]
+async fn a_typed_routine_name_is_never_replaced() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let typed = routine(&store, "Plants").await;
+    // The desktop fills in the start of the task when the name is left empty.
+    let filled = routine(&store, "Water the plants").await;
+    assert_eq!(routine_source(&store, typed).await, "typed");
+    assert_eq!(routine_source(&store, filled).await, "pending");
+
+    // Renamed while its naming runs: the rename wins.
+    let target = RoutineName {
+        user: "alice",
+        id: &filled.to_string(),
+        prompt: "Water the plants",
+    };
+    assert!(
+        store
+            .update_cron(&alice, &filled.to_string(), None, Some("Garden"), None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_generated_routine_label(target, "Plant care")
+            .await
+            .unwrap()
+    );
+    assert_eq!(routine_label(&store, filled).await, "Garden");
+    assert_eq!(name_routines(&store, Some("Plant care")).await, 0);
+    assert_eq!(routine_label(&store, typed).await, "Plants");
+}
+
+#[tokio::test]
+async fn routines_named_from_their_task_before_are_named_at_startup() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let old = routine(&store, "Plants").await;
+    // As migration 0127 left a routine 0125 had named from its task.
+    sqlx::query("UPDATE crons SET label = 'Reminder', label_source = 'pending' WHERE id = $1")
+        .bind(old.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    assert_eq!(name_routines(&store, Some("Plant care")).await, 1);
+    assert_eq!(routine_label(&store, old).await, "Plant care");
 }

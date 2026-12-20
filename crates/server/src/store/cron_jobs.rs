@@ -1,7 +1,7 @@
 //! The `crons` table as flashmind cron jobs; `user: None` sees all scheduled jobs except place-started routines.
 //! Reminders left from group chats (`group_id` set) are never read.
 
-use super::{Store, sessions::follow_routine_label};
+use super::{LabelSource, Store, sessions::follow_routine_label};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::cron::{CronJob, JobSchedule};
@@ -57,22 +57,21 @@ fn meta<'a>(job: &'a CronJob, key: &str) -> Option<&'a str> {
 /// How long a name taken from a routine's task is.
 const TASK_LABEL_CHARS: usize = 40;
 
-/// The job's label, else the start of its task's first line, as the apps name a routine made without one.
-fn label(job: &CronJob) -> String {
+/// The start of the first line of `task`, the stand-in name of a routine made without one.
+pub(crate) fn task_label(task: &str) -> String {
+    let line = task.lines().map(str::trim).find(|line| !line.is_empty());
+    let start: String = line.unwrap_or("").chars().take(TASK_LABEL_CHARS).collect();
+    start.trim_end().to_owned()
+}
+
+/// The job's label, else [`task_label`], and where it came from.
+fn label(job: &CronJob) -> (String, LabelSource) {
     match meta(job, "label")
         .map(str::trim)
         .filter(|label| !label.is_empty())
     {
-        Some(label) => label.to_owned(),
-        None => {
-            let line = job
-                .task
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty());
-            let start: String = line.unwrap_or("").chars().take(TASK_LABEL_CHARS).collect();
-            start.trim_end().to_owned()
-        }
+        Some(label) => (label.to_owned(), LabelSource::Typed),
+        None => (task_label(&job.task), LabelSource::Pending),
     }
 }
 
@@ -112,17 +111,27 @@ impl Store {
         let user = meta(job, "user_id").unwrap_or("unknown");
         let id = job.id.to_string();
         let mut tx = self.pool.begin().await?;
+        let (label, source) = label(job);
+        // A typed label is saved as the job carries it. Any other label read back with the
+        // job is not written over the stored one, which a generated name may have replaced
+        // since. A new task needs a new name, unless the user typed it.
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once,
-                 created_at, last_run_at, chat_id, kind)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             ON CONFLICT (user_id, id) DO UPDATE SET label=$3, prompt=$4, schedule=$5,
-                 enabled=$6, run_once=$7, last_run_at=$9,
+                 created_at, last_run_at, chat_id, kind, label_source)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             ON CONFLICT (user_id, id) DO UPDATE SET
+                 label=CASE WHEN crons.label = '' OR (crons.label_source = 'typed' AND $12 = 'typed')
+                     THEN $3 ELSE crons.label END,
+                 label_source=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
+                     THEN 'pending' ELSE crons.label_source END,
+                 label_tried_at=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
+                     THEN NULL ELSE crons.label_tried_at END,
+                 prompt=$4, schedule=$5, enabled=$6, run_once=$7, last_run_at=$9,
                  chat_id=COALESCE($10, crons.chat_id)",
         )
         .bind(user)
         .bind(&id)
-        .bind(label(job))
+        .bind(label)
         .bind(&job.task)
         .bind(schedule)
         .bind(job.enabled)
@@ -131,6 +140,7 @@ impl Store {
         .bind(job.last_run)
         .bind(meta_chat(job, "session_id"))
         .bind(meta(job, "kind").unwrap_or(PROMPT_KIND))
+        .bind(source.as_ref())
         .execute(&mut *tx)
         .await?;
 

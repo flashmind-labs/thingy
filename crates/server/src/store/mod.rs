@@ -70,6 +70,7 @@ pub use credentials::{
     AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
 };
 pub(crate) use cron_jobs::decode_schedule;
+pub(crate) use crons::{LabelSource, RoutineName, UnnamedRoutine};
 pub use devices::{PushDevice, PushService, PushToken};
 pub use digest::AttentionItem;
 pub use events::{EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateRow};

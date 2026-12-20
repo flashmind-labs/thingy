@@ -1,6 +1,6 @@
 //! The user's routines as the phone lists and edits them.
 
-use super::{Store, format_time, sessions::follow_routine_label};
+use super::{Store, cron_jobs::task_label, format_time, sessions::follow_routine_label};
 use crate::{
     account::user::UserKey,
     protocol::Cron,
@@ -9,7 +9,38 @@ use crate::{
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use sqlx::Row;
+use std::time::Duration;
+use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
+
+/// Where a routine's name came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, AsRefStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum LabelSource {
+    /// The user typed it, or the assistant chose it: never replaced.
+    Typed,
+    /// A stand-in cut from the task until a model names the routine.
+    Pending,
+    /// A model named it from its task.
+    Generated,
+}
+
+/// A routine waiting for a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnnamedRoutine {
+    pub user: String,
+    pub id: String,
+    pub prompt: String,
+    /// The chat its runs go to, which its naming is counted for.
+    pub chat: Option<Uuid>,
+}
+
+/// What a generated name is for: the task it was made from must still be the routine's.
+pub(crate) struct RoutineName<'a> {
+    pub user: &'a str,
+    pub id: &'a str,
+    pub prompt: &'a str,
+}
 
 /// Whether `text` is 1 to `max` characters long.
 fn within(text: &str, max: usize) -> bool {
@@ -83,21 +114,32 @@ impl Store {
     ) -> Result<String> {
         // Stored trimmed, so the generated place_id sees a place trigger.
         let schedule = schedule.trim();
-        check_label(label)?;
         check_prompt(prompt)?;
+        // No name, or the start of the task as the apps fill one in, is named by a model later.
+        let label = label.trim();
+        let cut: String = prompt.chars().take(40).collect();
+        let (label, source) = if label.is_empty() {
+            (task_label(prompt), LabelSource::Pending)
+        } else if label == task_label(prompt) || label == cut.trim() {
+            (label.to_owned(), LabelSource::Pending)
+        } else {
+            (label.to_owned(), LabelSource::Typed)
+        };
+        check_label(&label)?;
         check_schedule(schedule)?;
         self.check_place_schedule(user, schedule).await?;
         let id = Uuid::new_v4().to_string();
         sqlx::query(
-            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, label_source)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(user.as_ref())
         .bind(&id)
-        .bind(label)
+        .bind(&label)
         .bind(prompt)
         .bind(schedule)
         .bind(place_once(schedule).unwrap_or(false))
+        .bind(source.as_ref())
         .execute(&self.pool)
         .await?;
         self.notify_crons_changed();
@@ -126,6 +168,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE crons SET enabled=COALESCE($1, enabled), label=COALESCE($2, label),
+                 label_source=CASE WHEN $2 IS NOT NULL THEN 'typed' ELSE label_source END,
                  schedule=COALESCE($3, schedule),
                  run_once=CASE WHEN $6 IS NOT NULL THEN $6
                      WHEN $3 IS NOT NULL AND place_id IS NOT NULL THEN FALSE
@@ -151,6 +194,95 @@ impl Store {
         self.announce(&bumped);
         self.notify_crons_changed();
         Ok(changed > 0)
+    }
+
+    /// Routines waiting for a name that were not tried in the last `wait`, oldest first.
+    pub(crate) async fn routines_to_name(&self, wait: Duration) -> Result<Vec<UnnamedRoutine>> {
+        let rows = sqlx::query(
+            "SELECT user_id, id, prompt, chat_id FROM crons
+             WHERE label_source = 'pending' AND group_id IS NULL AND btrim(prompt) <> ''
+               AND (label_tried_at IS NULL OR label_tried_at < now() - $1 * interval '1 second')
+             ORDER BY created_at LIMIT 20",
+        )
+        .bind(wait.as_secs_f64())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(UnnamedRoutine {
+                    user: r.try_get(0)?,
+                    id: r.try_get(1)?,
+                    prompt: r.try_get(2)?,
+                    chat: r.try_get(3)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Names a routine from its task, unless the user named it or the task changed since.
+    /// Chats named after it follow. Returns whether it took the name.
+    pub(crate) async fn set_generated_routine_label(
+        &self,
+        routine: RoutineName<'_>,
+        label: &str,
+    ) -> Result<bool> {
+        check_label(label)?;
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE crons SET label=$1, label_source='generated', label_tried_at=now()
+             WHERE user_id=$2 AND id=$3 AND prompt=$4 AND label_source <> 'typed'",
+        )
+        .bind(label)
+        .bind(routine.user)
+        .bind(routine.id)
+        .bind(routine.prompt)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let bumped = if changed > 0 {
+            follow_routine_label(&mut tx, routine.user, routine.id).await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        self.announce(&bumped);
+
+        if changed > 0 {
+            self.notify_crons_changed();
+        }
+
+        Ok(changed > 0)
+    }
+
+    /// After a failed naming, names a routine after the start of its task until a later try.
+    pub(crate) async fn routine_label_failed(&self, routine: RoutineName<'_>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE crons SET label=$1, label_tried_at=now()
+             WHERE user_id=$2 AND id=$3 AND prompt=$4 AND label_source = 'pending'",
+        )
+        .bind(task_label(routine.prompt))
+        .bind(routine.user)
+        .bind(routine.id)
+        .bind(routine.prompt)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let bumped = if changed > 0 {
+            follow_routine_label(&mut tx, routine.user, routine.id).await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        self.announce(&bumped);
+
+        if changed > 0 {
+            self.notify_crons_changed();
+        }
+
+        Ok(())
     }
 
     pub(crate) async fn toggle_cron(&self, user: &UserKey, id: &str) -> Result<Option<bool>> {

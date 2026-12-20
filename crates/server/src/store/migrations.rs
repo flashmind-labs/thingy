@@ -557,6 +557,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "memory improvements",
         include_str!("../../migrations/0126_memory_improvements.sql"),
     ),
+    (
+        127,
+        "routine label source",
+        include_str!("../../migrations/0127_routine_label_source.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

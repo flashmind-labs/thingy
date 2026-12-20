@@ -1572,6 +1572,12 @@ requests! {
     482 StartMemoryImprovement { ids: Vec<String>, sources: bool } => Call<MemoryImprovement>
     /// Pause after the current batch or resume unfinished work.
     483 PauseMemoryImprovement { id: Uuid, paused: bool } => Call<MemoryImprovement>
+    /// A new name for routine `id`, made by a model from its task for the
+    /// user to pick; nothing is saved until an `UpdateCron` renames it.
+    /// `NotFound` for a routine the caller does not have, `Conflict` when no
+    /// name could be made. Servers from before it do not answer it, and the
+    /// app offers no suggestion.
+    484 SuggestCronName { id: String } => Call<String>
 }
 
 #[cfg(test)]

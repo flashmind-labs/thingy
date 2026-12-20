@@ -562,6 +562,28 @@ impl App {
         }
     }
 
+    /// Names the routines waiting for a name from their task.
+    pub async fn name_routines(&self) {
+        let llm = self.llm_for(TurnKind::Helpers);
+        let naming = titles::name_pending_routines(&self.store, self.provider.as_ref(), &llm);
+        let named = for_job(TurnKind::Helpers.into(), naming).await;
+
+        if named > 0 {
+            log::info!("named routines from their task; count={named}");
+        }
+    }
+
+    /// A new name for a routine that does `task`, made for `user` to pick; nothing is saved.
+    pub(crate) async fn suggest_routine_name(&self, user: &str, task: &str) -> Result<String> {
+        let llm = self.llm_for(TurnKind::Helpers);
+        let generator = self.generator_on(user, &llm);
+        for_job(
+            TurnKind::Helpers.into(),
+            titles::name_routine(&generator, task),
+        )
+        .await
+    }
+
     /// The Composio account, when the server has a key.
     pub(crate) fn composio(&self) -> Option<&Arc<Composio>> {
         self.shared.composio.as_ref()

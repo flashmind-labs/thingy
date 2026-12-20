@@ -1,7 +1,9 @@
 //! Routines: scheduled prompts, listed, created, changed, run and deleted.
 
 use crate::{error::Result, thingy::Service};
-use thingy_proto::{CreateCron, Cron, DeleteCron, ListCrons, RunCron, ToggleCron, UpdateCron};
+use thingy_proto::{
+    CreateCron, Cron, DeleteCron, ListCrons, RunCron, SuggestCronName, ToggleCron, UpdateCron,
+};
 
 #[tauri::command]
 pub async fn list_crons(thingy: Service<'_>) -> Result<Vec<Cron>> {
@@ -56,4 +58,10 @@ pub async fn delete_cron(thingy: Service<'_>, id: String) -> Result<()> {
 #[tauri::command]
 pub async fn run_cron(thingy: Service<'_>, id: String) -> Result<String> {
     thingy.call(RunCron { id }).await
+}
+
+/// A name the server's model made for routine `id` from its task; nothing is saved.
+#[tauri::command]
+pub async fn suggest_cron_name(thingy: Service<'_>, id: String) -> Result<String> {
+    thingy.call(SuggestCronName { id }).await
 }

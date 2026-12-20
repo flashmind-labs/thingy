@@ -49,8 +49,17 @@ export interface RoutineForm {
   /// "prompt" when the prompt is missing, else what to show.
   error: string;
   busy: boolean;
+  /// Asking the server for a name for the routine being edited.
+  suggest: SuggestState;
+  /// Bumped when the name is filled in for the user, so the field shows it.
+  labelKey: number;
 }
-export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false };
+
+/// A "Suggest a name" request: none, waiting, or why it failed.
+export type SuggestState = { kind: "idle" } | { kind: "busy" } | { kind: "failed"; message: string };
+
+const IDLE: SuggestState = { kind: "idle" };
+export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
 export const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
 export const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -227,7 +236,7 @@ export function routineSchedule() {
 /// Opens the form on `edit`, or empty for a new routine.
 export function renderRoutineNew(edit: Cron | null = null, fields: Partial<RoutineForm> = {}) {
   S.view = "rnew";
-  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", error: "", busy: false, date: dateValue(new Date()) }, fields);
+  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
   drawRoutineNew();
   $$("#nrlabel").focus();
 }
@@ -267,6 +276,7 @@ export function drawRoutineNew() {
     input: (key: "label" | "prompt" | "time" | "date" | "cron", value: string) => { NR[key] = value; if (key === "cron") drawRoutineNew(); },
     repeat: (repeat: Repeat) => { NR.repeat = repeat; drawRoutineNew(); },
     day: (d: number) => { NR.days = NR.days.includes(d) ? NR.days.filter(x => x !== d) : [...NR.days, d]; drawRoutineNew(); },
+    suggest: () => void suggestRoutineName(),
     go: () => void createRoutine(), cancel: () => void renderRoutines(),
   } }));
 }
@@ -295,6 +305,25 @@ export async function createRoutine() {
   if (NR.error) return drawRoutineNew();
   NR.busy = true;
   return submitForm(invoke("create_cron", { label: NR.label.trim() || prompt.slice(0, 40), prompt, schedule }));
+}
+
+/// Asks the server for a name for the routine being edited and puts it in
+/// the Name field. Saving keeps it as the user's name.
+export async function suggestRoutineName() {
+  const edit = NR.edit;
+  if (!edit || NR.suggest.kind === "busy") return;
+  NR.suggest = { kind: "busy" };
+  if (S.view === "rnew") drawRoutineNew();
+  try {
+    const name = await invoke<string>("suggest_cron_name", { id: edit.id });
+    // The form moved on to another routine meanwhile.
+    if (NR.edit !== edit) return;
+    Object.assign(NR, { label: name, labelKey: NR.labelKey + 1, suggest: IDLE });
+  } catch (e) {
+    if (NR.edit !== edit) return;
+    NR.suggest = { kind: "failed", message: String(e) };
+  }
+  if (S.view === "rnew") drawRoutineNew();
 }
 
 /// Whether two schedules are the same, a one-off in the same minute

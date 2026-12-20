@@ -65,3 +65,24 @@ pub(super) async fn run_cron(cx: Cx, RunCron { id }: RunCron) -> Reply<String> {
 
     Ok(run.session_id)
 }
+
+pub(super) async fn suggest_cron_name(
+    cx: Cx,
+    SuggestCronName { id }: SuggestCronName,
+) -> Reply<String> {
+    let uuid = id.parse().map_err(|_| ApiError::NotFound {})?;
+    let job = cx.user.cron_job(uuid).await?.ok_or(ApiError::NotFound {})?;
+    cx.app
+        .suggest_routine_name(cx.user.id(), &job.task)
+        .await
+        .map_err(|error| {
+            log::warn!("routine name suggestion failed: {error:#}; routine={id}");
+            ApiError::Conflict {
+                message: "no name could be made for the routine".into(),
+            }
+        })
+}
+
+#[cfg(test)]
+#[path = "../tests/api_crons.rs"]
+mod tests;

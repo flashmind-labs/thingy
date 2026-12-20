@@ -20,8 +20,8 @@ test("routine list and editor retain their interactive elements across updates",
   const root = createRoot(host);
   const routine: Cron = { id: "one", label: "Morning", prompt: "Summarise", schedule: "0 8 * * *", enabled: true, created_at: "", run_once: false, last_run_at: null, next_run_at: null };
   const list = (rows: Cron[]) => createElement(RoutinesList, { list: rows, selected: 0, mode: "list", loaded: true, error: "", summary: "1 on", grants: 0, hints: { items: [], link: null, avatar: null, live: null }, act() {}, pick() {}, menu() {} });
-  const form: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false };
-  const editor = () => createElement(RoutineEditor, { form, hints: { items: [], link: null, avatar: null, live: null }, input: (key, value) => { form[key] = value; }, repeat() {}, day() {}, go() {}, cancel() {} });
+  const form: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: { kind: "idle" }, labelKey: 0 };
+  const editor = () => createElement(RoutineEditor, { form, hints: { items: [], link: null, avatar: null, live: null }, input: (key, value) => { form[key] = value; }, repeat() {}, day() {}, suggest() {}, go() {}, cancel() {} });
   try {
     await act(() => root.render(list([routine])));
     const row = host.querySelector('[role="option"]'), toggle = host.querySelector<HTMLButtonElement>('[role="switch"]');
@@ -36,6 +36,16 @@ test("routine list and editor retain their interactive elements across updates",
     await act(() => root.render(editor()));
     assert.equal(host.querySelector("#nrlabel"), field); assert.equal(field.value, "Draft"); assert.equal(field.selectionStart, 2); assert.equal(dom.window.document.activeElement, field);
     assert.equal(host.querySelectorAll('[data-day]').length, 7);
+    // A new routine is named by Thingy; only an edited one offers a suggestion.
+    assert.equal(host.querySelector("#nrsuggest"), null);
+    Object.assign(form, { edit: routine, label: "Morning" });
+    await act(() => root.render(editor()));
+    const suggest = host.querySelector<HTMLButtonElement>("#nrsuggest"); assert.ok(suggest);
+    assert.equal(suggest.textContent, "Suggest a name");
+    // A suggestion fills the name field in place of what it showed.
+    Object.assign(form, { label: "Daily summary", labelKey: 1 });
+    await act(() => root.render(editor()));
+    assert.equal(host.querySelector<HTMLInputElement>("#nrlabel")?.value, "Daily summary");
   } finally {
     await act(() => root.unmount()); dom.window.close();
     for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
