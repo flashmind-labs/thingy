@@ -5,9 +5,10 @@ use super::{
     transcript::{BUDGET, Transcript, transcript},
     trigger::{self, Cause, MAX_FAILURES, Timing},
 };
+use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
-    app::App,
+    app::{App, TurnKind},
     lock,
     memory::starters::Generator,
     store::{StoredBody, StoredMessage},
@@ -480,7 +481,12 @@ async fn attempt(
         HashMap::new()
     };
     let transcript = transcript(&messages, &arguments, BUDGET);
-    let llm = background_llm(app, &slot.llm);
+    let model_job = match watcher.kind() {
+        WatcherKind::Memory => TurnKind::Background,
+        WatcherKind::Skills => TurnKind::SkillReviewer,
+        WatcherKind::Improvement => TurnKind::ImprovementReviewer,
+    };
+    let llm = background_llm(app, model_job, &slot.llm);
     let review = Review {
         app,
         user: &user,
@@ -488,15 +494,15 @@ async fn attempt(
         transcript: &transcript,
         generator: app.generator_on(user.id(), &llm),
     };
-    watcher.review(&review).await?;
+    for_job(model_job.into(), watcher.review(&review)).await?;
     Ok(transcript.last_seq)
 }
 
-/// `llm` on the owner's background pick when they made one.
-fn background_llm(app: &App, llm: &AgentLlmConfig) -> AgentLlmConfig {
+/// `llm` on the owner's pick for the watcher's job when they made one.
+fn background_llm(app: &App, job: TurnKind, llm: &AgentLlmConfig) -> AgentLlmConfig {
     let mut llm = llm.clone();
 
-    if let Some(model) = app.background_pick() {
+    if let Some(model) = app.job_pick(job) {
         llm.model = model;
     }
 

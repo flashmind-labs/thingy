@@ -2,7 +2,7 @@
 //! and against the chat it worked for when it ran inside one's work.
 
 use super::forward::forward_llm;
-use crate::store::Store;
+use crate::{protocol::ModelUse, store::Store};
 use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, ModelInfo, ModelPricing, StreamEvent,
     TokenUsage,
@@ -30,7 +30,52 @@ pub fn billed_user() -> Option<String> {
 tokio::task_local! {
     /// The chat a call works for, when it runs inside its turn or its upkeep.
     static CHARGED_TO: Charge;
+    /// The job a call does, kept with it in `model_calls`.
+    static JOB: ModelUse;
 }
+
+/// Runs `work` with its model calls kept as done for `job`. Agents it starts
+/// and calls routed later keep it; other tasks it spawns do not.
+pub async fn for_job<F: Future>(job: ModelUse, work: F) -> F::Output {
+    JOB.scope(job, work).await
+}
+
+/// The job the calls of this task do, when one is set.
+pub fn current_job() -> Option<ModelUse> {
+    JOB.try_with(|job| *job).ok()
+}
+
+/// Calls `call` with `job` set, for a call made after its task's scope ended,
+/// such as from a stream or another task.
+pub fn with_job<T>(job: Option<ModelUse>, call: impl FnOnce() -> T) -> T {
+    match job {
+        Some(job) => JOB.sync_scope(job, call),
+        None => call(),
+    }
+}
+
+/// A provider whose calls are kept as done for one job, for agents that run
+/// in tasks of their own.
+pub struct ForJob {
+    inner: Arc<dyn LlmProvider>,
+    job: ModelUse,
+}
+
+impl ForJob {
+    pub fn new(inner: Arc<dyn LlmProvider>, job: ModelUse) -> Self {
+        Self { inner, job }
+    }
+}
+
+forward_llm!(ForJob {
+    async fn list_models(&self) -> Option<Vec<ModelInfo>> {
+        self.inner.list_models().await
+    }
+
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        JOB.sync_scope(self.job, || self.inner.complete(request))
+    }
+});
 
 /// The chat work is for, and which of its work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +133,8 @@ pub struct CallUsage {
     pub cost: f64,
     /// The chat it worked for, if any.
     pub charge: Option<Charge>,
+    /// The job it did, when its task set one.
+    pub job: Option<ModelUse>,
 }
 
 /// A provider that saves the usage each completion reports.
@@ -137,6 +184,7 @@ forward_llm!(Metered {
         };
         let model = request.model.to_string();
         let charge = CHARGED_TO.try_with(Charge::clone).ok();
+        let job = current_job();
         let pricing = self.prices.get(request.model.name()).cloned();
         let store = self.store.clone();
         let mut usage: Option<TokenUsage> = None;
@@ -160,6 +208,7 @@ forward_llm!(Metered {
                         tokens,
                         cost,
                         charge: charge.clone(),
+                        job,
                     };
                     log_call(&user, &call);
                     let store = store.clone();

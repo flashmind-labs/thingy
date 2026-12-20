@@ -69,8 +69,8 @@ impl Store {
         };
         sqlx::query(
             "INSERT INTO model_calls (user_id, chat_id, run_id, model, response_model, provider,
-                 prompt_tokens, completion_tokens, cost)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 prompt_tokens, completion_tokens, cost, job)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(user)
         .bind(chat)
@@ -81,6 +81,7 @@ impl Store {
         .bind(i64::from(usage.prompt_tokens))
         .bind(i64::from(usage.completion_tokens))
         .bind(call.cost)
+        .bind(call.job.map(Into::<&'static str>::into))
         .execute(&self.pool)
         .await?;
         Ok(())

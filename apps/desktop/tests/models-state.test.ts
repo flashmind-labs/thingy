@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { currentModel, formatContext, formatPrice, groupHeading, isCurrent, testLine, makerLogo, modelDetails, optionModel, pickerOptions, pricePair, searchModels, typedModel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
+import { currentModel, defaultLabel, formatContext, formatPrice, groupHeading, isCurrent, testLine, makerLogo, modelDetails, optionModel, pickerOptions, pricePair, searchModels, typedModel, pickableUses, settingOf, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
 
 const models = (picked: string | null): OwnerModels => ({
   can_change: true,
@@ -8,6 +8,7 @@ const models = (picked: string | null): OwnerModels => ({
   voice: { model: "deepseek/flash", default: "deepseek/flash", picked: false },
   background: null,
   suggested: ["deepseek/flash", "google/fast"],
+  jobs: [],
 });
 
 test("a typed id is an OpenRouter vendor/model id", () => {
@@ -83,4 +84,36 @@ test("a model shows its maker's logo by vendor, none for an unknown one, and a t
   assert.equal(makerLogo("constructor/model"), null);
   assert.equal(testLine({ ok: true, first_token_ms: 412, total_ms: 650, error: null }), "Works: answered in 0.65 s, first words after 0.41 s.");
   assert.equal(testLine({ ok: false, first_token_ms: null, total_ms: 90, error: "x does not work here." }), "x does not work here.");
+});
+
+const withJobs = (): OwnerModels => {
+  const own = (model: string, picked: boolean) => ({ model, default: "deepseek/flash", picked });
+  return {
+    ...models(null),
+    background: own("deepseek/flash", false),
+    jobs: [
+      { job: "helpers", follows: "chat", setting: own("deepseek/flash", false) },
+      { job: "chat", follows: null, setting: own("deepseek/flash", false) },
+      { job: "sub_agents", follows: "chat", setting: own("openai/gpt-6.3-astra", true) },
+      { job: "event_triage", follows: "background", setting: own("deepseek/flash", false) },
+    ],
+  };
+};
+
+test("a server with per-job picks lists its jobs in Settings' order, each with its own setting", () => {
+  const listed = withJobs();
+  assert.deepEqual(pickableUses(listed).map(job => job.title), ["Chat", "Sub-agents", "Event triage", "Small helpers"]);
+  assert.equal(settingOf(listed, "sub_agents").model, "openai/gpt-6.3-astra");
+  assert.deepEqual(pickableUses({ ...models(null), background: models(null).chat }).map(job => job.use), ["chat", "voice", "background"]);
+  assert.equal(pickableUses(models(null)).length, 2);
+});
+
+test("a job that follows another offers to run as that one does", () => {
+  const listed = withJobs();
+  assert.equal(defaultLabel(listed, "helpers"), "Same as Chat");
+  assert.equal(defaultLabel(listed, "event_triage"), "Same as Memory keeper");
+  assert.equal(defaultLabel(listed, "chat"), "Server default");
+  const { options } = pickerOptions(listed, "helpers", catalog, "same as");
+  assert.deepEqual(options.map(optionModel), [null]);
+  assert.equal(isCurrent(listed, "sub_agents", options[0]), false);
 });

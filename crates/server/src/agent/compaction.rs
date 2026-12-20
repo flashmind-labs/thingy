@@ -50,11 +50,13 @@ pub fn start(app: Arc<App>) {
     });
 }
 
-/// Writes the summaries on each chat's last model; `default` covers sessions without one.
+/// Writes the summaries on each chat's last model, or on `summary` when the owner
+/// picked one; `default` covers sessions without one.
 pub struct Summarizer<'a> {
     pub provider: &'a dyn LlmProvider,
     pub models: &'a ModelChoices,
     pub default: &'a Model,
+    pub summary: Option<Model>,
 }
 
 impl Summarizer<'_> {
@@ -185,7 +187,8 @@ pub async fn compact_idle(store: &Store, summarizer: Summarizer<'_>) {
             continue;
         }
 
-        compact_session(store, summarizer.provider, model, &quiet.session, limit).await;
+        let summary = summarizer.summary.as_ref().unwrap_or(model);
+        compact_session(store, summarizer.provider, summary, &quiet.session, limit).await;
     }
 }
 

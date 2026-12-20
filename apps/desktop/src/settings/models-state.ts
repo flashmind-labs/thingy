@@ -2,9 +2,11 @@
 // runs on, and the options of its searchable picker: the server's own,
 // OpenRouter's models that call tools, and an id typed in.
 
-/// The work a model runs (ModelUse): typed chats, spoken turns, or work
-/// beside the chats such as the memory keeper.
-export type ModelUse = "chat" | "voice" | "background";
+/// The job a model does (ModelUse): typed chats, spoken turns, or work beside
+/// the chats. "background" is the memory keeper.
+export type ModelUse =
+  | "chat" | "sub_agents" | "routines" | "voice" | "background"
+  | "skill_reviewer" | "improvement_reviewer" | "event_triage" | "helpers";
 
 /// The model one kind of turn runs on (ModelSetting).
 export interface ModelSetting {
@@ -13,6 +15,14 @@ export interface ModelSetting {
   /// The server's own pick, used when the owner picked none.
   default: string;
   picked: boolean;
+}
+
+/// The model one job runs on, and the job it follows with no pick (JobModel).
+export interface JobModel {
+  job: ModelUse;
+  /// Null for a job that runs on the server's own model with no pick.
+  follows: ModelUse | null;
+  setting: ModelSetting;
 }
 
 /// The assistant's models, and whether this account owns it (OwnerModels).
@@ -24,24 +34,70 @@ export interface OwnerModels {
   background: ModelSetting | null;
   /// OpenRouter ids worth trying, fastest first.
   suggested: string[];
+  /// Every job with its own pick; empty from a server from before them.
+  jobs: JobModel[];
 }
 
-export const MODEL_USES: readonly { use: ModelUse; title: string; about: string }[] = [
+/// One job as Settings lists it.
+export interface ModelJob {
+  use: ModelUse;
+  title: string;
+  about: string;
+}
+
+export const MODEL_USES: readonly ModelJob[] = [
+  { use: "chat", title: "Chat", about: "Answers your typed messages" },
+  { use: "sub_agents", title: "Sub-agents", about: "Agents a chat starts to work on parts of a task" },
+  { use: "routines", title: "Routines", about: "Scheduled and event-triggered turns" },
+  { use: "voice", title: "Live voice", about: "Live mode and voice drive, where speed matters most" },
+  { use: "background", title: "Memory keeper", about: "Saves and updates memories after each chat" },
+  { use: "skill_reviewer", title: "Skill reviewer", about: "Reads finished chats to write and update skills" },
+  { use: "improvement_reviewer", title: "Improvement reviewer", about: "Reads finished chats for what Thingy could do better" },
+  { use: "event_triage", title: "Event triage", about: "Sorts new events from connected apps" },
+  { use: "helpers", title: "Small helpers", about: "Chat titles, starter suggestions, follow-up replies and summaries" },
+];
+
+/// What older servers let Settings pick: the chat, live voice and, once it has it,
+/// the background pick, which did all the work beside the chats.
+const OLDER_USES: readonly ModelJob[] = [
   { use: "chat", title: "Chat", about: "Typed messages, routines and events" },
   { use: "voice", title: "Live voice", about: "Live mode and voice drive, where speed matters most" },
   { use: "background", title: "Background", about: "Memory keeper, event triage and chat reviews" },
 ];
 
-/// The uses the server lets Settings pick: a server too old for the background pick
-/// leaves it out.
-export function pickableUses(models: OwnerModels): typeof MODEL_USES {
-  return MODEL_USES.filter(({ use }) => use !== "background" || models.background !== null);
+/// The jobs the server lets Settings pick, in Settings' order.
+export function pickableUses(models: OwnerModels): readonly ModelJob[] {
+  if (models.jobs.length) return MODEL_USES.filter(({ use }) => models.jobs.some(job => job.job === use));
+  return OLDER_USES.filter(({ use }) => use !== "background" || models.background !== null);
 }
 
-/// What `use` runs on. Background is only asked for once `pickableUses` lists it; a
-/// server without it falls back to the chat's.
+/// The job `use` as Settings names it.
+export function jobTitle(use: ModelUse): string {
+  return MODEL_USES.find(job => job.use === use)?.title ?? use;
+}
+
+/// What `use` runs on. A job the server does not list falls back to the chat's.
 export function settingOf(models: OwnerModels, use: ModelUse): ModelSetting {
-  return use === "background" ? models.background ?? models.chat : models[use];
+  const job = models.jobs.find(job => job.job === use);
+  if (job) return job.setting;
+  switch (use) {
+    case "voice": return models.voice;
+    case "background": return models.background ?? models.chat;
+    default: return models.chat;
+  }
+}
+
+/// What the picker calls running with no pick: "Same as Chat" for a job that
+/// follows the chat's, else "Server default".
+export function defaultLabel(models: OwnerModels, use: ModelUse): string {
+  const follows = models.jobs.find(job => job.job === use)?.follows ?? null;
+  return follows ? `Same as ${jobTitle(follows)}` : "Server default";
+}
+
+/// Every model the jobs run on, to read the hosts again when one changes.
+export function jobModelsKey(models: OwnerModels): string {
+  const all = [models.chat.model, models.voice.model, models.background?.model ?? "", ...models.jobs.map(job => `${job.job}=${job.setting.model}`)];
+  return all.join("|");
 }
 
 /// A model id typed in: a `vendor/model` OpenRouter id, or why it is not one.
@@ -115,7 +171,7 @@ export const SHOWN = 80;
 
 /// An option of a model picker: the server's own model, a listed one, or an id typed in.
 export type PickerOption =
-  | { kind: "default"; model: string }
+  | { kind: "default"; model: string; label: string }
   | { kind: "listed"; model: ListedModel }
   | { kind: "typed"; id: string };
 
@@ -137,7 +193,8 @@ export function pickerOptions(models: OwnerModels, use: ModelUse, listed: readon
   const setting = settingOf(models, use);
   const words = query.trim().toLowerCase();
 
-  if (!words || `server default ${setting.default}`.includes(words)) options.unshift({ kind: "default", model: setting.default });
+  const label = defaultLabel(models, use);
+  if (!words || `${label} ${setting.default}`.toLowerCase().includes(words)) options.unshift({ kind: "default", model: setting.default, label });
 
   const typed = typedModel(query);
   if (typed.ok && !all.some(model => model.id === typed.id)) options.push({ kind: "typed", id: typed.id });

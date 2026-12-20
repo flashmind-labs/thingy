@@ -1,6 +1,7 @@
 //! What the server adds to a turn after the model: Jev's scores and server-made calls.
 
 use super::{App, TurnKind};
+use crate::agent::metering::for_job;
 use crate::{
     AsyncMutex,
     account::user::User,
@@ -319,7 +320,11 @@ impl App {
             // It reads one chat and writes only the user's own memories.
             gate: None,
         };
-        let ended = self.subagents.run_or_reply(user.id(), spec).await;
+        let ended = for_job(
+            TurnKind::Background.into(),
+            self.subagents.run_or_reply(user.id(), spec),
+        )
+        .await;
         let tally = tally.await.unwrap_or_default();
         let outcome = match &ended {
             Ok(Ended::Replied(_) | Ended::Decided(())) => "done".to_owned(),

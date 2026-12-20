@@ -32,6 +32,7 @@ pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
 pub use voice::LiveTranscription;
 
+use crate::agent::metering::for_job;
 use crate::{
     AsyncMutex,
     account::credentials::CredentialKey,
@@ -180,16 +181,53 @@ struct RunTools {
     transitous: Option<Arc<Transitous>>,
 }
 
-/// What a turn is, for the model it runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A job a model does, each with its own pick: the turns, and the work beside them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TurnKind {
-    /// A typed message, a routine or an event.
+    /// A typed message.
     Chat,
     /// Said aloud: live mode or voice drive, or a turn resuming one.
     Voice,
-    /// Work beside the chats: the memory keeper, event triage and chat
-    /// reviews.
+    /// The memory keeper, and the work beside the chats with no pick of its own.
     Background,
+    /// Agents a turn starts with `spawn_agent`.
+    SubAgents,
+    /// A routine's or an event's turn.
+    Routines,
+    /// Sorting new events from connected apps.
+    EventTriage,
+    /// The chat review that writes skills.
+    SkillReviewer,
+    /// The chat review that notes improvements.
+    ImprovementReviewer,
+    /// Chat titles, starter suggestions, follow-up checks and compaction summaries.
+    Helpers,
+}
+
+impl TurnKind {
+    /// Every job, in the order Settings lists them.
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Chat,
+        Self::SubAgents,
+        Self::Routines,
+        Self::Voice,
+        Self::Background,
+        Self::SkillReviewer,
+        Self::ImprovementReviewer,
+        Self::EventTriage,
+        Self::Helpers,
+    ];
+
+    /// The job whose pick it runs on while it has none of its own.
+    pub(crate) fn follows(self) -> Option<Self> {
+        match self {
+            Self::SubAgents | Self::Routines | Self::Helpers => Some(Self::Chat),
+            Self::EventTriage | Self::SkillReviewer | Self::ImprovementReviewer => {
+                Some(Self::Background)
+            }
+            Self::Chat | Self::Voice | Self::Background => None,
+        }
+    }
 }
 
 /// Who a connection signed in as.
@@ -368,18 +406,32 @@ impl App {
         user
     }
 
-    /// The model a turn of `kind` runs on: the owner's pick, else the config's, the
-    /// server's default for a chat and the `[voice] turn_model` for a voice turn, so
-    /// spoken replies come fast. A pick an older app stored or sent is ignored.
+    /// The model a job of `kind` runs on: the owner's pick, else the pick of the job it
+    /// follows, else the config's: the server's default for a chat and the
+    /// `[voice] turn_model` for a voice turn, so spoken replies come fast. A pick an older
+    /// app stored or sent is ignored.
     pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
-        self.owner_pick(kind)
+        self.job_pick(kind)
             .unwrap_or_else(|| self.config_model(kind))
     }
 
-    /// The owner's pick for work beside the chats, which replaces the
-    /// config's models for the memory keeper, event triage and chat reviews.
-    pub(crate) fn background_pick(&self) -> Option<Model> {
-        self.owner_pick(TurnKind::Background)
+    /// The owner's pick for `kind`, else for the job it follows; `None` runs it on the
+    /// config's model. Every job's model is resolved here.
+    pub(crate) fn job_pick(&self, kind: TurnKind) -> Option<Model> {
+        self.owner_pick(kind)
+            .or_else(|| kind.follows().and_then(|parent| self.owner_pick(parent)))
+    }
+
+    /// The assistant's model settings on the model jobs of `kind` run on, with its routing.
+    pub(crate) fn llm_for(&self, kind: TurnKind) -> AgentLlmConfig {
+        let mut llm = self.llm.clone();
+
+        if let Some(model) = self.job_pick(kind) {
+            llm.provider_preferences = self.routing_for(&model);
+            llm.model = model;
+        }
+
+        llm
     }
 
     /// The provider routing a turn on `model` sends: its own from the config, else the
@@ -395,9 +447,12 @@ impl App {
     /// `[voice] turn_thinking` for a voice turn.
     pub(crate) fn thinking_for(&self, kind: TurnKind) -> ReasoningLevel {
         match kind {
-            TurnKind::Chat => self.llm.reasoning,
             TurnKind::Voice => self.voice.config().turn_thinking,
             TurnKind::Background => self.memory_model.thinking,
+            kind => match kind.follows() {
+                Some(parent) => self.thinking_for(parent),
+                None => self.llm.reasoning,
+            },
         }
     }
 
@@ -416,7 +471,11 @@ impl App {
 
     /// Summarizes sessions that are long and have gone quiet.
     pub async fn compact_idle_sessions(&self) {
-        compaction::compact_idle(&self.store, self.summarizer()).await;
+        for_job(
+            TurnKind::Helpers.into(),
+            compaction::compact_idle(&self.store, self.summarizer()),
+        )
+        .await;
     }
 
     /// How full the context of `user`'s chat `session` is; `None` when they
@@ -468,14 +527,23 @@ impl App {
                 return;
             }
 
-            compaction::compact_session(&app.store, app.provider.as_ref(), &model, &session, limit)
-                .await;
+            let summary = app.owner_pick(TurnKind::Helpers).unwrap_or(model);
+            let compacting = compaction::compact_session(
+                &app.store,
+                app.provider.as_ref(),
+                &summary,
+                &session,
+                limit,
+            );
+            for_job(TurnKind::Helpers.into(), compacting).await;
         });
     }
 
     /// Retitles sessions that changed and have gone quiet.
     pub async fn retitle_idle_sessions(&self) {
-        let retitled = titles::retitle_idle(&self.store, self.provider.as_ref(), &self.llm).await;
+        let llm = self.llm_for(TurnKind::Helpers);
+        let retitling = titles::retitle_idle(&self.store, self.provider.as_ref(), &llm);
+        let retitled = for_job(TurnKind::Helpers.into(), retitling).await;
 
         for session in retitled {
             let _ = self
@@ -500,6 +568,7 @@ impl App {
             provider: self.provider.as_ref(),
             models: &self.models,
             default: &self.llm.model,
+            summary: self.owner_pick(TurnKind::Helpers),
         }
     }
 

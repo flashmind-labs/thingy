@@ -174,3 +174,50 @@ async fn a_charged_call_also_counts_for_its_chat() {
     assert_eq!(usage.background.map(|b| b.calls), Some(1));
     assert_eq!(usage.last_turn.map(|t| t.calls), Some(2));
 }
+
+#[tokio::test]
+async fn each_call_keeps_the_job_it_did() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = crate::account::user::UserKey::for_test("alice");
+    let chat = crate::store::test_chat("jobs");
+    store.create_run(&alice, chat, "req-1", "hi").await.unwrap();
+    let metered: Arc<dyn LlmProvider> =
+        Arc::new(Metered::new(Arc::new(UsageStub), store.clone()).await);
+
+    for_job(ModelUse::Helpers, async {
+        metered.complete(request(Some("alice"))).count().await
+    })
+    .await;
+    // An agent in a task of its own keeps the job through its provider.
+    let agent = ForJob::new(metered.clone(), ModelUse::SubAgents);
+    tokio::spawn(async move { agent.complete(request(Some("alice"))).count().await })
+        .await
+        .unwrap();
+    metered.complete(request(Some("alice"))).count().await;
+
+    let mut jobs = Vec::new();
+
+    for _ in 0..100 {
+        jobs = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT job FROM model_calls WHERE user_id = 'alice' ORDER BY job NULLS LAST",
+        )
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+        if jobs.len() == 3 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert_eq!(
+        jobs,
+        [
+            Some("helpers".to_owned()),
+            Some("sub_agents".to_owned()),
+            None
+        ]
+    );
+}

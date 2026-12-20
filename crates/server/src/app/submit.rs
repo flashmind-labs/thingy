@@ -1,6 +1,7 @@
 //! Submitting a message to a user's chat, live runs and shutdown.
 
-use super::{App, Draws, Message, STOPPING_WAIT, UserNotice};
+use super::{App, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice};
+use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
     agent::live::LiveRun,
@@ -77,9 +78,12 @@ impl App {
                 Ok(true) if message.woken.is_none() => {
                     let (app, text) = (self.clone(), message.message.clone());
                     tokio::spawn(async move {
-                        let generator = app.generator(&session.user);
+                        let llm = app.llm_for(TurnKind::Helpers);
+                        let generator = app.generator_on(&session.user, &llm);
 
-                        if titles::name_first(&app.store, generator, &session, &text).await {
+                        let naming = titles::name_first(&app.store, generator, &session, &text);
+
+                        if for_job(TurnKind::Helpers.into(), naming).await {
                             // Nobody listening just means no phone is online.
                             let _ = app
                                 .notifications

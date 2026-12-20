@@ -532,6 +532,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "run checkpoints",
         include_str!("../../migrations/0121_run_checkpoints.sql"),
     ),
+    (
+        122,
+        "model call jobs",
+        include_str!("../../migrations/0122_model_call_jobs.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -25,6 +25,7 @@ use thingy_server::{
     apps::ComposioSettings,
     config::{self, Config},
     memory::{memories, watchers::WatcherKind},
+    protocol::ModelUse,
     push::Pulse,
     push::apns::Apns,
     push::fcm::Firebase,
@@ -382,18 +383,32 @@ fn start_logging(config: &Config) -> Result<()> {
 fn background_models(config: &Config) -> Vec<BackgroundModel> {
     let mut models = vec![BackgroundModel {
         label: "Event triage",
+        job: ModelUse::EventTriage,
         model: config.events.triage_model.model.clone(),
         tools: true,
     }];
 
-    for (kind, label) in [
-        (WatcherKind::Memory, "Chat review: memories"),
-        (WatcherKind::Skills, "Chat review: skills"),
-        (WatcherKind::Improvement, "Chat review: improvements"),
+    for (kind, label, job) in [
+        (
+            WatcherKind::Memory,
+            "Chat review: memories",
+            ModelUse::Background,
+        ),
+        (
+            WatcherKind::Skills,
+            "Chat review: skills",
+            ModelUse::SkillReviewer,
+        ),
+        (
+            WatcherKind::Improvement,
+            "Chat review: improvements",
+            ModelUse::ImprovementReviewer,
+        ),
     ] {
         if config.watchers.watcher(kind).enabled {
             models.push(BackgroundModel {
                 label,
+                job,
                 model: config.watchers.model(kind).clone(),
                 tools: true,
             });

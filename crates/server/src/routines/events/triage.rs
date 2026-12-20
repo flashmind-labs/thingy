@@ -6,10 +6,11 @@ use super::{
     EventApp,
     pipeline::{self, Settings},
 };
+use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
     agent::subagents::{Decision, Failure, Kind, Spec},
-    app::App,
+    app::{App, TurnKind},
     apps::markdown,
     apps::permissions,
     config::RoleModel,
@@ -248,7 +249,11 @@ pub(crate) fn urgent_looking(rows: &[EventRow]) -> Vec<EventRow> {
 /// Triages `rows`, already moved to triaging, and acts on the decision as a sub-agent task.
 pub(crate) async fn run(app: Arc<App>, user: Arc<User>, rows: Vec<EventRow>, settings: Settings) {
     let spec = spec(&app, &user, &rows, &settings.triage).await;
-    let decided = app.subagents.run(user.id(), spec).await;
+    let decided = for_job(
+        TurnKind::EventTriage.into(),
+        app.subagents.run(user.id(), spec),
+    )
+    .await;
 
     if let Err(error) = settle(&app, &user, &rows, decided, &settings).await {
         log::warn!("events: unable to settle a triage: {error:#}; user={user}");
@@ -476,7 +481,9 @@ pub async fn waiting_updates(user: &User) -> Result<Vec<UpdateRow>> {
 /// The triage run for `rows`: their apps' read tools, read-only `memory`, and user context.
 async fn spec(app: &App, user: &Arc<User>, rows: &[EventRow], model: &RoleModel) -> Spec<Triage> {
     let model = &RoleModel {
-        model: app.background_pick().unwrap_or_else(|| model.model.clone()),
+        model: app
+            .job_pick(TurnKind::EventTriage)
+            .unwrap_or_else(|| model.model.clone()),
         thinking: model.thinking,
     };
 

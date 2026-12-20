@@ -167,6 +167,7 @@ impl RoutedEmbedding {
                 ..TokenUsage::default()
             },
             charge: None,
+            job: None,
         };
         log::info!(
             "embedding call served; provider={} model={} user={user}",

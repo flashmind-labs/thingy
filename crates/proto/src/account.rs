@@ -64,17 +64,42 @@ ffi_structs! {
     }
 }
 
-/// The turns a model runs: typed chats or spoken ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// The jobs a model does: typed chats, spoken turns and the work beside them.
+/// Servers from before a job answer `BadRequest` when it is picked.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum ModelUse {
-    /// Typed messages, routines and events.
+    /// Typed messages, and routines and events with no pick of their own.
     Chat,
     /// Live mode and voice drive.
     Voice,
-    /// Work beside the chats: the memory keeper, event triage and chat
-    /// reviews. Servers from before it answer `BadRequest`.
+    /// The memory keeper, and the work beside the chats with no pick of its
+    /// own: event triage and chat reviews.
     Background,
+    /// Agents a turn starts with `spawn_agent`; with no pick, the turn's model.
+    SubAgents,
+    /// Scheduled and event-triggered turns; with no pick, the chat's model.
+    Routines,
+    /// Sorting new events from connected apps; with no pick, the background one.
+    EventTriage,
+    /// The chat review that writes and updates skills.
+    SkillReviewer,
+    /// The chat review that notes what Thingy could do better.
+    ImprovementReviewer,
+    /// Chat titles, starter suggestions, follow-up checks and compaction
+    /// summaries; with no pick, the chat's model.
+    Helpers,
     /// A use this app does not know.
     #[serde(other)]
     Unknown,
@@ -94,6 +119,20 @@ ffi_structs! {
         pub background: Option<ModelSetting>,
         /// OpenRouter ids worth trying, fastest first.
         pub suggested: Vec<String>,
+        /// Every job the owner may pick a model for, in the order Settings
+        /// lists them; empty from a server from before per-job picks.
+        #[serde(default)]
+        pub jobs: Vec<JobModel>,
+    }
+
+    /// The model one job runs on, and the job it follows with no pick.
+    pub struct JobModel {
+        pub job: ModelUse,
+        /// The job whose model it runs on while the owner picked none of its
+        /// own; `None` for one that runs on the server's own.
+        #[serde(default)]
+        pub follows: Option<ModelUse>,
+        pub setting: ModelSetting,
     }
 
     /// The model one kind of turn runs on.

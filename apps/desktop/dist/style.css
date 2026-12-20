@@ -472,16 +472,21 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchip-input[aria-invalid="true"] { border-color: var(--err) }
 .dchip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent); border-color: var(--accent) }
 .dsec-title { margin: 20px 0 8px; font-size: 11.5px; line-height: 16px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600 }
-.djobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px }
-.djob { display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
-.djob-k { font-size: 12px; line-height: 16px; color: var(--muted) }
-.djob-h { font-size: 12px; line-height: 16px; color: var(--muted) }
+.djobs { display: grid; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
+.djob { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px) auto; column-gap: 12px; row-gap: 4px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--border) }
+.djob:first-child { border-top: 0 }
+.djob-text { display: grid; gap: 1px; min-width: 0 }
+.djob-k { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--fg) }
+.djob-about { font-size: 12px; line-height: 16px; color: var(--muted) }
+.djob-h { font-size: 11px; line-height: 15px; color: var(--muted) }
 .djob-h b { color: var(--ok); font-weight: 500 }
 .djob .dcombo { width: 100%; min-width: 0 }
 .djob .dcombo-field { width: 100% }
-.djob > .dbtn { justify-self: start }
+.djob > .dbtn { justify-self: end }
+.djob-note { grid-column: 1 / -1 }
 .djob-pick { width: 100%; min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; padding: 0 8px }
 .djob-facts { font-size: 12px }
+@media (max-width: 560px) { .djob { grid-template-columns: minmax(0, 1fr) auto } .djob > .dcombo, .djob > .djob-pick { grid-column: 1 / -1; grid-row: 2 } }
 .dhosts { display: grid; gap: 12px }
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }
 .dcard-head { display: flex; width: 100%; gap: 12px; align-items: center; padding: 14px 16px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer }

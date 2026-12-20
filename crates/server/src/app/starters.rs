@@ -1,6 +1,7 @@
 //! Conversation starters for the empty chat.
 
-use super::App;
+use super::{App, TurnKind};
+use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
     memory::starters::{Done, LocalTime, MAX_DONE, MemoryNote, StarterContext},
@@ -21,8 +22,9 @@ impl App {
         }
 
         let context = starter_context(user, here.clone(), refresh);
-        user.generate_starters(self.generator(user.id()), context, here)
-            .await
+        let llm = self.llm_for(TurnKind::Helpers);
+        let starters = user.generate_starters(self.generator_on(user.id(), &llm), context, here);
+        for_job(TurnKind::Helpers.into(), starters).await
     }
 }
 

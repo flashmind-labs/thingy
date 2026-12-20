@@ -135,6 +135,7 @@ async fn compacts_only_long_idle_sessions_and_keeps_the_messages() {
         provider: &stub,
         models: &models,
         default: &model,
+        summary: None,
     };
 
     let long_idle = save(&store, "long-idle", 150_000).await;
@@ -295,6 +296,7 @@ async fn idle_sessions_are_summarized_on_the_model_their_chat_ran_on() {
         provider: &stub,
         models: &models,
         default: &default,
+        summary: None,
     };
     assert_eq!(&other, summarizer.model_for(&store, &on_other).await);
     assert_eq!(&default, summarizer.model_for(&store, &unknown).await);
@@ -393,6 +395,7 @@ async fn usage_is_the_last_prompt_against_the_models_window() {
         provider,
         models: &models,
         default: &model,
+        summary: None,
     };
     let session = save(&store, "measured", 58_000).await;
 

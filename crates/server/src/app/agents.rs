@@ -6,7 +6,9 @@
 //! the same rules: a call that asks shows its card in the turn and waits for the answer while
 //! the other agents go on. Stopping the turn stops its agents.
 
+use super::TurnKind;
 use super::{App, device::Parked};
+use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
     agent::{
@@ -579,7 +581,10 @@ impl SpawnAgentTool {
             }),
             gate: None,
         };
-        let running = turn.app.subagents.run_or_reply(turn.user.id(), spec);
+        let running = for_job(
+            TurnKind::SubAgents.into(),
+            turn.app.subagents.run_or_reply(turn.user.id(), spec),
+        );
         tokio::pin!(running);
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
         let ended = loop {

@@ -1,4 +1,4 @@
-//! The models the owner picks for the assistant's chats and spoken turns, over the config's.
+//! The models the owner picks for each of the assistant's jobs, over the config's.
 //! Kept in `server_settings`, so a pick outlives restarts and the read-only config.
 
 use super::{
@@ -10,7 +10,7 @@ use crate::{
     account::user::User,
     agent::models::per_million,
     protocol::{
-        ApiError, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
+        ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
         OwnerModels,
     },
 };
@@ -21,6 +21,7 @@ use flashmind::types::{
 };
 use futures::StreamExt;
 use std::{
+    collections::HashMap,
     sync::{Arc, PoisonError},
     time::{Duration, Instant},
 };
@@ -69,29 +70,20 @@ fn recommended(id: &str) -> Option<(usize, &'static Recommended)> {
         .find(|(_, recommended)| recommended.id == id)
 }
 
-/// The owner's picks; `None` runs on the config's model.
+/// The owner's picks; a job without one runs on the config's model.
 #[derive(Debug, Default)]
-pub(super) struct Picked {
-    chat: Option<Model>,
-    voice: Option<Model>,
-    background: Option<Model>,
-}
+pub(super) struct Picked(HashMap<TurnKind, Model>);
 
 impl Picked {
     pub(super) fn get(&self, kind: TurnKind) -> Option<&Model> {
-        match kind {
-            TurnKind::Chat => self.chat.as_ref(),
-            TurnKind::Voice => self.voice.as_ref(),
-            TurnKind::Background => self.background.as_ref(),
-        }
+        self.0.get(&kind)
     }
 
     fn set(&mut self, kind: TurnKind, model: Option<Model>) {
-        match kind {
-            TurnKind::Chat => self.chat = model,
-            TurnKind::Voice => self.voice = model,
-            TurnKind::Background => self.background = model,
-        }
+        match model {
+            Some(model) => self.0.insert(kind, model),
+            None => self.0.remove(&kind),
+        };
     }
 }
 
@@ -212,7 +204,29 @@ impl TryFrom<ModelUse> for TurnKind {
             ModelUse::Chat => Ok(Self::Chat),
             ModelUse::Voice => Ok(Self::Voice),
             ModelUse::Background => Ok(Self::Background),
+            ModelUse::SubAgents => Ok(Self::SubAgents),
+            ModelUse::Routines => Ok(Self::Routines),
+            ModelUse::EventTriage => Ok(Self::EventTriage),
+            ModelUse::SkillReviewer => Ok(Self::SkillReviewer),
+            ModelUse::ImprovementReviewer => Ok(Self::ImprovementReviewer),
+            ModelUse::Helpers => Ok(Self::Helpers),
             ModelUse::Unknown => Err(ApiError::bad_request("unknown kind of turn")),
+        }
+    }
+}
+
+impl From<TurnKind> for ModelUse {
+    fn from(kind: TurnKind) -> Self {
+        match kind {
+            TurnKind::Chat => Self::Chat,
+            TurnKind::Voice => Self::Voice,
+            TurnKind::Background => Self::Background,
+            TurnKind::SubAgents => Self::SubAgents,
+            TurnKind::Routines => Self::Routines,
+            TurnKind::EventTriage => Self::EventTriage,
+            TurnKind::SkillReviewer => Self::SkillReviewer,
+            TurnKind::ImprovementReviewer => Self::ImprovementReviewer,
+            TurnKind::Helpers => Self::Helpers,
         }
     }
 }
@@ -237,7 +251,7 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
 impl App {
     /// Reads the owner's picks, once at start.
     pub async fn load_owner_models(&self) -> Result<()> {
-        for kind in [TurnKind::Chat, TurnKind::Voice, TurnKind::Background] {
+        for kind in TurnKind::ALL {
             let Some(id) = self.store.owner_model(kind).await? else {
                 continue;
             };
@@ -264,12 +278,23 @@ impl App {
         change(&mut self.picked.write().unwrap_or_else(PoisonError::into_inner));
     }
 
-    /// The config's model for turns of `kind`.
+    /// The config's model for jobs of `kind`: work beside the chats on its own config
+    /// model, the memory keeper's when the config names none.
     pub(super) fn config_model(&self, kind: TurnKind) -> Model {
         match kind {
-            TurnKind::Chat => self.models.default_model().clone(),
+            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines | TurnKind::Helpers => {
+                self.models.default_model().clone()
+            }
             TurnKind::Voice => self.voice.config().turn_model.clone(),
             TurnKind::Background => self.memory_model.model.clone(),
+            TurnKind::EventTriage | TurnKind::SkillReviewer | TurnKind::ImprovementReviewer => self
+                .background_models
+                .iter()
+                .find(|config| config.job == Into::<ModelUse>::into(kind))
+                .map_or_else(
+                    || self.memory_model.model.clone(),
+                    |config| config.model.clone(),
+                ),
         }
     }
 
@@ -282,7 +307,7 @@ impl App {
     pub async fn owner_models(&self, user: &User) -> Result<OwnerModels> {
         let setting = |kind| ModelSetting {
             model: self.model_for(kind).name().to_owned(),
-            default: self.config_model(kind).name().to_owned(),
+            default: self.model_without_pick(kind).name().to_owned(),
             picked: self.owner_pick(kind).is_some(),
         };
         Ok(OwnerModels {
@@ -294,7 +319,22 @@ impl App {
                 .iter()
                 .map(|recommended| recommended.id.to_owned())
                 .collect(),
+            jobs: TurnKind::ALL
+                .into_iter()
+                .map(|kind| JobModel {
+                    job: kind.into(),
+                    follows: kind.follows().map(Into::into),
+                    setting: setting(kind),
+                })
+                .collect(),
         })
+    }
+
+    /// What a job runs on while it has no pick of its own.
+    fn model_without_pick(&self, kind: TurnKind) -> Model {
+        kind.follows()
+            .and_then(|parent| self.owner_pick(parent))
+            .unwrap_or_else(|| self.config_model(kind))
     }
 
     /// The OpenRouter models the owner may pick; none when the provider lists nothing.

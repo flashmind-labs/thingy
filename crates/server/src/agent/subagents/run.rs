@@ -5,6 +5,7 @@ use super::{
     decision::{self, DecisionTool, Slot},
 };
 use crate::AsyncMutex;
+use crate::agent::metering::{ForJob, current_job};
 use flashmind::{
     core::{AgentHandle, AgentManager, AgentStatus, CancellationToken, SpawnBuilder},
     types::{AgentEvent, ToolRegistry},
@@ -143,7 +144,12 @@ impl Subagents {
         };
         let (events, received) = mpsc::unbounded_channel();
         let manager = AgentManager::new(1, 1).with_event_sender(events);
-        let builder = SpawnBuilder::new(task, self.provider.clone())
+        // The agent runs in a task of its own, so its calls take the caller's job here.
+        let provider = match current_job() {
+            Some(job) => Arc::new(ForJob::new(self.provider.clone(), job)),
+            None => self.provider.clone(),
+        };
+        let builder = SpawnBuilder::new(task, provider)
             .system_prompt(kind.instructions)
             .llm(llm)
             .tools(registry);

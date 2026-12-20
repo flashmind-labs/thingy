@@ -18,6 +18,7 @@ use super::{
     steer::{self, Pass},
 };
 use crate::account::user::Recall;
+use crate::agent::metering::{ForJob, for_job};
 use crate::app::{TurnKind, terminals::ChatKey};
 use crate::{
     account::user::User,
@@ -118,6 +119,11 @@ impl App {
         let kind = self
             .turn_kind(user, chat, message.is_spoken(), resuming)
             .await;
+        // A routine's or an event's typed turn runs on the routines' pick.
+        let kind = match kind {
+            TurnKind::Chat if background => TurnKind::Routines,
+            kind => kind,
+        };
         let one_off = message.model.is_some() || kind == TurnKind::Voice;
         // The picks ask a model, so a stop does not wait for them.
         let picking = async {
@@ -164,7 +170,7 @@ impl App {
             None => (self.model_for(kind), self.thinking_for(kind)),
         };
         // The owner's pick, named when the model fails.
-        let picked = self.owner_pick(kind).filter(|pick| *pick == model);
+        let picked = self.job_pick(kind).filter(|pick| *pick == model);
 
         if let Some(auto) = &auto {
             live.push(RunEvent::AutoPicked {
@@ -567,8 +573,12 @@ impl App {
         }
         let agent_turn = match toolkit {
             Some(toolkit) => self.live(&run.id).await.map(|live_run| {
+                // Agents run on their own pick, else on the turn's model.
+                let agents_model = self
+                    .owner_pick(TurnKind::SubAgents)
+                    .unwrap_or_else(|| model.clone());
                 let cheaper = self.models.cheapest();
-                let cheaper = (*cheaper != model).then(|| agents::Choice {
+                let cheaper = (*cheaper != agents_model).then(|| agents::Choice {
                     model: RoleModel {
                         model: cheaper.clone(),
                         thinking,
@@ -576,11 +586,11 @@ impl App {
                     routing: self.routing_for(cheaper),
                 });
                 let own = agents::Choice {
+                    routing: self.routing_for(&agents_model),
                     model: RoleModel {
-                        model: model.clone(),
+                        model: agents_model,
                         thinking,
                     },
-                    routing: self.routing_for(&model),
                 };
                 let place = agents::Place {
                     user: user.clone(),
@@ -618,14 +628,14 @@ impl App {
         });
         conversation.set_system(with_languages(user, prompt).await);
 
-        let kind = if is_cron {
+        let turn_label = if is_cron {
             "routine"
         } else if background {
             "background"
         } else {
             "coordinator"
         };
-        tool_cost::log(kind, &registry);
+        tool_cost::log(turn_label, &registry);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
         let can_schedule = gates::SCHEDULE_TOOLS
             .iter()
@@ -724,7 +734,8 @@ impl App {
                 compaction::DEFAULTS
             });
         let window = self.provider.context_window(&model).await;
-        let mut agent = Agent::builder(self.provider.clone())
+        let provider = Arc::new(ForJob::new(self.provider.clone(), kind.into()));
+        let mut agent = Agent::builder(provider)
             .llm(llm)
             .tools(registry)
             .allow_parallel_tool_calls(true)
@@ -1250,7 +1261,8 @@ impl App {
             };
 
             if !background {
-                let generator = self.generator(user.id());
+                let llm = self.llm_for(TurnKind::Helpers);
+                let generator = self.generator_on(user.id(), &llm);
                 let follow_up = followups::Input::new(
                     &conversation,
                     turn_from,
@@ -1284,12 +1296,15 @@ impl App {
                 // Follow-ups are written only with Jev set up.
                 let follow_up = async {
                     self.decision()?;
-                    followups::write(
-                        generator,
-                        follow_up,
-                        kind,
-                        &exchange.latest.reply,
-                        scores.follow_up,
+                    for_job(
+                        TurnKind::Helpers.into(),
+                        followups::write(
+                            generator,
+                            follow_up,
+                            kind,
+                            &exchange.latest.reply,
+                            scores.follow_up,
+                        ),
                     )
                     .await
                 };

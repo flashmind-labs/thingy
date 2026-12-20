@@ -14,12 +14,18 @@ use uuid::Uuid;
 /// The `server_settings` key that holds the owner's account id.
 const OWNER: &str = "owner";
 
-/// The `server_settings` key that holds the owner's model for turns of `kind`.
+/// The `server_settings` key that holds the owner's model for jobs of `kind`.
 fn model_key(kind: TurnKind) -> &'static str {
     match kind {
         TurnKind::Chat => "chat_model",
         TurnKind::Voice => "voice_model",
         TurnKind::Background => "background_model",
+        TurnKind::SubAgents => "sub_agents_model",
+        TurnKind::Routines => "routines_model",
+        TurnKind::EventTriage => "event_triage_model",
+        TurnKind::SkillReviewer => "skill_reviewer_model",
+        TurnKind::ImprovementReviewer => "improvement_reviewer_model",
+        TurnKind::Helpers => "helpers_model",
     }
 }
 

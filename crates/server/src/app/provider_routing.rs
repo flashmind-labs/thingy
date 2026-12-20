@@ -7,7 +7,7 @@ use crate::{
     account::user::User,
     agent::routing::{self, endpoints},
     protocol::{
-        ApiError, ModelEndpoint, ModelPurpose, ProviderRouting, ProviderRoutingSettings,
+        ApiError, ModelEndpoint, ModelPurpose, ModelUse, ProviderRouting, ProviderRoutingSettings,
         RoutedModel, RoutedModels,
     },
 };
@@ -20,6 +20,8 @@ use flashmind::types::Model;
 pub struct BackgroundModel {
     /// What the work is, such as `Event triage`.
     pub label: &'static str,
+    /// The job whose pick it runs on.
+    pub job: ModelUse,
     pub model: Model,
     /// Its calls send tool definitions.
     pub tools: bool,
@@ -35,42 +37,44 @@ impl App {
         })
     }
 
-    /// One entry per use case: the chat, live turns, background work and
-    /// memory embeddings. The owner's background pick replaces the config's
-    /// models for the memory keeper, event triage and chat reviews.
+    /// One entry per use case: every job, the config's work beside the chats on the
+    /// model its job's pick sets, and memory embeddings. Each model a job runs on gets
+    /// a hosts card from it.
     async fn model_uses(&self, user: &User) -> Result<Vec<RoutedModel>> {
-        let picked = self.background_pick();
-        let background = |model: &Model| picked.clone().unwrap_or_else(|| model.clone());
-        let mut uses = vec![
-            (
-                ModelPurpose::Chat,
-                "Chat".to_owned(),
-                self.model_for(TurnKind::Chat),
-                true,
-            ),
-            (
-                ModelPurpose::Live,
-                "Live voice".to_owned(),
-                self.model_for(TurnKind::Voice),
-                true,
-            ),
+        let mut uses: Vec<(ModelPurpose, String, Model, bool)> = [
+            (ModelPurpose::Chat, "Chat", TurnKind::Chat),
+            (ModelPurpose::Chat, "Sub-agents", TurnKind::SubAgents),
+            (ModelPurpose::Chat, "Routines", TurnKind::Routines),
+            (ModelPurpose::Live, "Live voice", TurnKind::Voice),
             (
                 ModelPurpose::Background,
-                "Memory keeper".to_owned(),
-                self.model_for(TurnKind::Background),
-                true,
+                "Memory keeper",
+                TurnKind::Background,
             ),
-        ];
+        ]
+        .into_iter()
+        .map(|(purpose, label, kind)| (purpose, label.to_owned(), self.model_for(kind), true))
+        .collect();
 
         for config in &self.background_models {
+            let model = TurnKind::try_from(config.job)
+                .ok()
+                .and_then(|kind| self.job_pick(kind))
+                .unwrap_or_else(|| config.model.clone());
             uses.push((
                 ModelPurpose::Background,
                 config.label.to_owned(),
-                background(&config.model),
+                model,
                 config.tools,
             ));
         }
 
+        uses.push((
+            ModelPurpose::Background,
+            "Small helpers".to_owned(),
+            self.model_for(TurnKind::Helpers),
+            false,
+        ));
         uses.push((
             ModelPurpose::Background,
             "Screen picker".to_owned(),

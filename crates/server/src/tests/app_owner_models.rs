@@ -347,6 +347,7 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
         ServerTools {
             background_models: vec![crate::app::BackgroundModel {
                 label: "Event triage",
+                job: ModelUse::EventTriage,
                 model: triage,
                 tools: true,
             }],
@@ -369,7 +370,11 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
         listed[0],
         (ModelPurpose::Chat, "Chat".into(), "vendor/default".into())
     );
-    assert_eq!(listed[1].0, ModelPurpose::Live);
+    assert!(
+        listed
+            .iter()
+            .any(|(purpose, ..)| *purpose == ModelPurpose::Live)
+    );
     assert!(listed.contains(&(
         ModelPurpose::Background,
         "Event triage".into(),
@@ -430,4 +435,106 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
     let again = with_provider(store, Arc::new(Lists::default()));
     again.load_owner_models().await.unwrap();
     assert_eq!(again.model_for(TurnKind::Background).name(), "vendor/fast");
+}
+
+#[tokio::test]
+async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let default: flashmind::types::Model = "openrouter:vendor/default".parse().unwrap();
+    let triage: flashmind::types::Model = "openrouter:vendor/triage".parse().unwrap();
+    let app = App::new(
+        store.clone(),
+        Arc::new(Lists::default()),
+        AgentLlmConfig::new(default.clone()),
+        ServerTools {
+            background_models: vec![crate::app::BackgroundModel {
+                label: "Event triage",
+                job: ModelUse::EventTriage,
+                model: triage,
+                tools: true,
+            }],
+            ..ServerTools::default()
+        },
+        ModelChoices::only(default),
+    );
+    let owner = user(&app).await;
+    let job = |models: &OwnerModels, job: ModelUse| {
+        models
+            .jobs
+            .iter()
+            .find(|listed| listed.job == job)
+            .cloned()
+            .expect("the job is listed")
+    };
+
+    // Every job is listed, and with no picks each runs where it did before.
+    let before = app.owner_models(&owner).await.unwrap();
+    assert_eq!(before.jobs.len(), TurnKind::ALL.len());
+    let routines = job(&before, ModelUse::Routines);
+    assert_eq!(routines.follows, Some(ModelUse::Chat));
+    assert!(!routines.setting.picked);
+    assert_eq!(routines.setting.model, "vendor/default");
+    assert_eq!(
+        job(&before, ModelUse::EventTriage).setting.model,
+        "vendor/triage"
+    );
+    assert_eq!(
+        app.llm_for(TurnKind::Helpers).model.name(),
+        "vendor/default"
+    );
+
+    // A job's own pick moves only that job.
+    app.set_owner_model(&owner, ModelUse::SubAgents, Some("vendor/fast"))
+        .await
+        .expect("the sub-agents pick");
+    assert_eq!(app.model_for(TurnKind::SubAgents).name(), "vendor/fast");
+    assert_eq!(app.model_for(TurnKind::Chat).name(), "vendor/default");
+    assert_eq!(app.model_for(TurnKind::Routines).name(), "vendor/default");
+
+    // A parent's pick moves the jobs that follow it, but not one with a pick of its own.
+    app.set_owner_model(&owner, ModelUse::Chat, Some(SUGGESTED[1].id))
+        .await
+        .expect("the chat pick");
+    assert_eq!(app.model_for(TurnKind::Routines).name(), SUGGESTED[1].id);
+    assert_eq!(app.llm_for(TurnKind::Helpers).model.name(), SUGGESTED[1].id);
+    assert_eq!(app.model_for(TurnKind::SubAgents).name(), "vendor/fast");
+    let models = app.owner_models(&owner).await.unwrap();
+    assert_eq!(
+        job(&models, ModelUse::SubAgents).setting.default,
+        SUGGESTED[1].id
+    );
+
+    // Event triage follows the memory keeper's pick until it has its own.
+    app.set_owner_model(&owner, ModelUse::Background, Some("vendor/fast"))
+        .await
+        .expect("the memory keeper pick");
+    assert_eq!(app.model_for(TurnKind::EventTriage).name(), "vendor/fast");
+    app.set_owner_model(&owner, ModelUse::EventTriage, Some(SUGGESTED[1].id))
+        .await
+        .expect("the triage pick");
+    assert_eq!(app.model_for(TurnKind::EventTriage).name(), SUGGESTED[1].id);
+    assert_eq!(app.model_for(TurnKind::SkillReviewer).name(), "vendor/fast");
+
+    // The hosts list names every model a job runs on.
+    let routed = app.routed_models(&owner).await.unwrap();
+    let model_of = |label: &str| {
+        routed
+            .uses
+            .iter()
+            .find(|routed| routed.label == label)
+            .map(|routed| routed.model.clone())
+    };
+    assert_eq!(model_of("Sub-agents").as_deref(), Some("vendor/fast"));
+    assert_eq!(model_of("Event triage").as_deref(), Some(SUGGESTED[1].id));
+    assert_eq!(model_of("Small helpers").as_deref(), Some(SUGGESTED[1].id));
+
+    // The picks outlive a restart, and going back to none follows again.
+    let again = with_provider(store, Arc::new(Lists::default()));
+    again.load_owner_models().await.unwrap();
+    assert_eq!(again.model_for(TurnKind::SubAgents).name(), "vendor/fast");
+    app.set_owner_model(&owner, ModelUse::SubAgents, None)
+        .await
+        .expect("dropping the pick");
+    assert_eq!(app.model_for(TurnKind::SubAgents).name(), SUGGESTED[1].id);
 }

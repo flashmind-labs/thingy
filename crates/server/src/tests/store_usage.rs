@@ -18,6 +18,7 @@ fn call(prompt: u32, cached: u32, completion: u32, cost: f64, charge: &Charge) -
         },
         cost,
         charge: Some(charge.clone()),
+        job: None,
     }
 }
 
@@ -182,6 +183,7 @@ async fn background_and_chatless_calls_name_who_served_them() {
         },
         cost: 0.0,
         charge: charge.cloned(),
+        job: None,
     };
 
     // The chat's upkeep, then a live call, a memory keeper call and an

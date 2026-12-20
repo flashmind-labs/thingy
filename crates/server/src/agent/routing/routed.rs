@@ -3,7 +3,10 @@
 
 use super::resolve;
 use crate::{
-    agent::{forward::forward_llm, metering::billed_user},
+    agent::{
+        forward::forward_llm,
+        metering::{billed_user, current_job, with_job},
+    },
     store::Store,
 };
 use flashmind::types::{
@@ -40,6 +43,7 @@ forward_llm!(Routed {
         let store = self.store.clone();
         let defaults = self.defaults.clone();
         let user = request.user.clone().or_else(billed_user);
+        let job = current_job();
 
         Box::pin(async_stream::stream! {
             request.provider_preferences = resolve(
@@ -50,7 +54,7 @@ forward_llm!(Routed {
                 &defaults,
             )
             .await;
-            let mut stream = inner.complete(request);
+            let mut stream = with_job(job, || inner.complete(request));
 
             while let Some(event) = stream.next().await {
                 yield event;

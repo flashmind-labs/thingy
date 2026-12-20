@@ -4,7 +4,7 @@ import { openDesktop } from "./harness.ts";
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked });
-const owner = { can_change: true, chat: setting("deepseek/deepseek-v4.1-flash-1214", false), voice: setting("xiaomi/mimo-v2.6-flash", true), suggested: ["deepseek/deepseek-v4.1-flash-1214", "xiaomi/mimo-v2.6-flash"] };
+const owner = { can_change: true, chat: setting("deepseek/deepseek-v4.1-flash-1214", false), voice: setting("xiaomi/mimo-v2.6-flash", true), suggested: ["deepseek/deepseek-v4.1-flash-1214", "xiaomi/mimo-v2.6-flash"], jobs: [] };
 const model = (id: string, name: string, input: number, output: number, context: number, suggested = false) =>
   ({ id, name, context_length: context, input_price: input, output_price: output, images: false, audio: false, suggested, first_token_ms: suggested ? 400 : null });
 const choices = { models: [
@@ -54,6 +54,38 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   await expect(sheet.getByRole("combobox")).toHaveCount(0);
   await expect(chat).toBeFocused();
   await expect(sheet).toBeVisible();
+});
+
+test("each job lists what it does and picks its own model, following another's until then", async ({ page }) => {
+  const flash = "deepseek/deepseek-v4.1-flash-1214";
+  const job = (name: string, follows: string | null, model = flash, picked = false) => ({ job: name, follows, setting: { model, default: flash, picked } });
+  const jobs = [
+    job("chat", null), job("sub_agents", "chat"), job("routines", "chat"), job("voice", null, "xiaomi/mimo-v2.6-flash", true),
+    job("background", null), job("skill_reviewer", "background"), job("improvement_reviewer", "background"), job("event_triage", "background"), job("helpers", "chat"),
+  ];
+  const perJob = { ...owner, background: setting(flash, false), jobs };
+  const picked = { ...perJob, jobs: jobs.map(entry => entry.job === "sub_agents" ? job("sub_agents", "chat", "anthropic/claude-haiku-5.5", true) : entry) };
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: perJob, owner_model_choices: choices, set_owner_model: picked });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+
+  const rows = sheet.locator(".djobs > .djob .djob-k");
+  await expect(rows).toHaveText(["Chat", "Sub-agents", "Routines", "Live voice", "Memory keeper", "Skill reviewer", "Improvement reviewer", "Event triage", "Small helpers"]);
+  const agents = sheet.locator("#model-sub_agents");
+  await expect(agents).toHaveAccessibleName("Sub-agents: Same as Chat (DeepSeek: V4.1 Flash)");
+  await expect(sheet.locator("#model-event_triage")).toHaveAccessibleName("Event triage: Same as Memory keeper (DeepSeek: V4.1 Flash)");
+  await expect(sheet.getByRole("group", { name: "Sub-agents" })).toContainText("Agents a chat starts to work on parts of a task");
+  if (shots) await sheet.screenshot({ path: `${shots}/models-jobs.png` });
+
+  await agents.click();
+  await expect(sheet.getByRole("option", { selected: true })).toHaveText(/Same as Chat/);
+  await sheet.getByRole("combobox", { name: "Search models for Sub-agents" }).fill("haiku");
+  await sheet.getByRole("option", { name: /Claude Haiku 5.5/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_owner_model").map(call => call.args))).toEqual([{ kind: "sub_agents", model: "anthropic/claude-haiku-5.5" }]);
+  await expect(agents).toHaveText(/Anthropic: Claude Haiku 5.5/);
+  await expect(sheet.locator("#model-chat")).toHaveText(/DeepSeek: V4.1 Flash/);
+  if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-picked.png` });
 });
 
 test("Test tries the running model and says how soon it answered", async ({ page }) => {

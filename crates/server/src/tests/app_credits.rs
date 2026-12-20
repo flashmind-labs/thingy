@@ -216,6 +216,7 @@ mod details {
             },
             cost,
             charge: Some(charge.clone()),
+            job: None,
         }
     }
 
