@@ -13,7 +13,7 @@ use tauri::{AppHandle, State};
 use thingy_proto::{
     DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
     LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
-    link::{format_join_code, join_code},
+    link::{format_join_code, join_code, pairing_uri},
 };
 
 /// A join code for a phone to scan or type.
@@ -133,9 +133,10 @@ pub async fn invite_phone(thingy: Service<'_>) -> Result<PhoneInvite> {
     let name = crate::thingy::identity::computer_name();
     let DeviceInvite {
         code,
-        uri,
+        uri: _,
         expires_at,
     } = thingy.call(InviteDevice { name }).await?;
+    let uri = pairing_uri(thingy.server_id().await?, &code);
     let expires_in = expires_at
         .duration_since(SystemTime::now())
         .map(|d| d.as_secs())

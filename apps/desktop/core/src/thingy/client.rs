@@ -202,13 +202,24 @@ impl Thingy {
     /// app's key first: an address that does not is not kept. Returns whether
     /// the app talked to another server before, whose chats are not this
     /// one's.
-    pub async fn connect_assistant(&self, address: AssistantAddress) -> Result<bool> {
+    pub async fn connect_assistant(
+        &self,
+        address: AssistantAddress,
+        code: Option<&str>,
+    ) -> Result<bool> {
         self.refuse_if_started()?;
         let client = Arc::new(client_at(
             &address.to_string(),
             &self.identity,
             self.version,
         )?);
+        if let Some(code) = code {
+            timeout(CALL_TIMEOUT, client.join_as_guest(code))
+                .await
+                .map_err(|_| DesktopError::BadRequest("The invitation timed out.".into()))??;
+            let fresh = client_at(&address.to_string(), &self.identity, self.version)?;
+            return Ok(self.use_assistant(Arc::new(fresh), address));
+        }
         answers_this_key(timeout(CALL_TIMEOUT, client.call(&ListDevices {})).await)?;
         Ok(self.use_assistant(client, address))
     }

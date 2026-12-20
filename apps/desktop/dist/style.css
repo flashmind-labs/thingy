@@ -2052,7 +2052,8 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer }
 .dconnect-create:hover { filter: brightness(1.08) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dconnect-paste { display: flex; gap: 8px; align-items: flex-end; width: 100%; margin-top: 12px; text-align: left }
+.dconnect-paste { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; width: 100%; margin-top: 12px; text-align: left }
+.dconnect-paste .dfield:first-child { flex-basis: 100% }
 .dconnect-paste .dfield { flex: 1; min-width: 0; font-size: 12px; gap: 4px }
 .dconnect-paste .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12px }
 .dconnect-paste .dbtn { min-height: 36px; padding: 0 12px; font-size: 14px }

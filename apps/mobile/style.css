@@ -1,0 +1,207 @@
+@import "../desktop/dist/fonts.css";
+@import "../desktop/dist/style.css";
+@import "../desktop/dist/center.css";
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--ink);
+}
+html:has(.scanner),
+body:has(.scanner),
+#root:has(.scanner) {
+  background: transparent;
+}
+.scanner {
+  display: grid;
+  height: 100dvh;
+  place-items: end center;
+  padding-bottom: max(32px, env(safe-area-inset-bottom));
+}
+main.cwin {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) 16px
+    max(16px, env(safe-area-inset-bottom));
+  gap: 12px;
+}
+main.cwin > * {
+  width: 100%;
+  max-width: 740px;
+  margin-inline: auto;
+}
+main section {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+main .cc-brand {
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.cc-brand .cc-mark {
+  margin-right: auto;
+}
+.cc-brand > b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-brand button,
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  padding: 0 5px;
+}
+.dconnect {
+  padding: max(26px, env(safe-area-inset-top)) 24px
+    max(20px, env(safe-area-inset-bottom));
+}
+.dconnect .dconnect-paste {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 14px;
+}
+.dconnect .dconnect-paste .dfield input,
+.filter input {
+  font-size: 16px;
+  min-height: 46px;
+  color: var(--fg);
+}
+.dconnect .dbtn,
+.dconnect .dconnect-paste .dbtn,
+.list-head .dbtn,
+.scanner .dbtn {
+  min-height: 46px;
+  font-size: 15px;
+  justify-content: center;
+  gap: 8px;
+}
+.dconnect .dbtn {
+  width: 100%;
+}
+.dconnect .pri {
+  margin-top: 12px;
+}
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+main h1 {
+  font: 800 26px/1.2 var(--display);
+  letter-spacing: -0.04em;
+}
+.filter {
+  padding: 0 14px;
+  margin: 12px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+.filter input {
+  background: none;
+  border: none;
+  outline: none;
+  width: 100%;
+  font-family: inherit;
+}
+.filter:focus-within,
+.dinput:focus-within {
+  box-shadow: var(--halo);
+}
+main .dchat {
+  min-height: 50px;
+}
+main .dchat .t span {
+  font-size: 16px;
+}
+#list:not(:empty) + .empty {
+  display: none;
+}
+.empty,
+.pair,
+main small {
+  color: var(--muted);
+  text-align: center;
+}
+.pair {
+  padding: 24px 12px;
+}
+.pair img {
+  display: block;
+  width: min(90%, 320px);
+  margin: 24px auto;
+  border-radius: var(--radius);
+}
+.pair code {
+  font: 600 20px var(--mono);
+  letter-spacing: 0.1em;
+  color: var(--fg);
+  user-select: text;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.thread > * {
+  flex-shrink: 0;
+}
+.thread .dwelcome {
+  min-height: max-content;
+  padding: 20px 0;
+}
+.thread .dcoderen.user,
+.reply {
+  font-size: 16px;
+  line-height: 1.55;
+}
+.reply :first-child {
+  margin-top: 0;
+}
+.reply :last-child {
+  margin-bottom: 0;
+}
+.reply pre {
+  background: var(--surface);
+  padding: 14px;
+  border-radius: var(--radius);
+  overflow: auto;
+}
+main .dinput {
+  padding: 9px 10px 9px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: 16px;
+  line-height: 22px;
+}
+main .dinput .davatar {
+  align-self: center;
+}
+main .dsend {
+  width: 44px;
+  height: 44px;
+}
+@media (max-width: 360px) {
+  .dstarters {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dconnect .dconnect-paste .dfield:first-child {
+  flex-basis: auto;
+}

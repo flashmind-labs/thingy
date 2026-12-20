@@ -1,6 +1,7 @@
 // The connect screen: shown over the window while the app has no assistant, and from
 // Settings to change it. Also the rows Settings shows of the assistant.
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Scan } from "./scan.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { writeClipboard } from "../ui/parts.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -32,19 +33,19 @@ interface ConnectProps {
 
 export function ConnectView({ linkError, back, connected }: ConnectProps) {
   const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
   const [local] = useLocalServer(), [way, setWay] = useState<Way>("server");
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => { setError(linkError); }, [linkError]);
 
-  const connect = (event: FormEvent) => {
-    event.preventDefault();
-    const read = readAddress(text);
+  const connect = (address: string, invitation: string) => {
+    const read = readAddress(address);
     if (busy || read.kind === "empty") return;
     if (read.kind === "invalid") return setError(BAD_ADDRESS);
     setError("");
     setBusy(true);
-    invoke("connect_assistant", { address: read.address }).then(
+    invoke("connect_assistant", { address: read.address, ...(invitation.trim() ? { code: invitation.trim() } : {}) }).then(
       () => { if (active.current) { setBusy(false); setText(""); connected(); } },
       e => { if (active.current) { setBusy(false); setError(String(e)); } },
     );
@@ -59,10 +60,21 @@ export function ConnectView({ linkError, back, connected }: ConnectProps) {
         <button type="button" className="dbtn" id="wayThisMac" aria-pressed={way === "this-mac"} onClick={() => setWay("this-mac")}>Run on this Mac</button>
       </div>}
       {way === "this-mac" && local ? <LocalStart local={local} connected={connected} /> : <>
-        <p id="connectHow">Your assistant runs on a server of your own. Start one with Docker, then run <code>thingy-server link</code> on it to see its address.</p>
-        <form className="dconnect-paste" onSubmit={connect}>
+        <p id="connectHow">Scan a trusted device invitation or the code from <code>thingy-server link</code> to connect immediately.</p>
+        <Scan disabled={busy} onRead={scan => {
+          if (!scan.address) {
+            setCode(scan.code ?? "");
+            setError("This QR code has no assistant address. Update Thingy on the other device and generate a new code.");
+            return;
+          }
+          connect(scan.address, scan.code ?? "");
+        }} />
+        <form className="dconnect-paste" onSubmit={(event: FormEvent) => { event.preventDefault(); connect(text, code); }}>
           <label className={error ? "dfield err" : "dfield"}>Paste your assistant's address
             <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" autoFocus value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
+          </label>
+          <label className="dfield">Invitation code
+            <input autoComplete="off" placeholder="Optional" value={code} disabled={busy} onChange={e => setCode(e.currentTarget.value)} />
           </label>
           <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
         </form>

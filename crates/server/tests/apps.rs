@@ -32,7 +32,7 @@ use thingy_server::{
         SuggestPrompts, UndoSkill, Update, UpdateLocation, UpdatePlace, UpdateSkill, Upload,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
-        link::{LinkOffer, OFFER_TTL},
+        link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
     },
     push::Pulse,
     routines::cron,
@@ -1775,4 +1775,26 @@ async fn the_removed_agents_answer_as_off_and_empty() {
     assert!(c.call(&ask).await.unwrap().is_empty());
     let error = stranger.call(&ask).await.unwrap_err();
     assert!(matches!(api_error(error), ApiError::Unauthorized {}));
+}
+
+#[tokio::test]
+async fn a_scanned_invitation_links_only_one_guest() {
+    let h = Harness::new().await;
+    let owner = h.client_as(alice()).await;
+    let invite = owner
+        .call(&InviteDevice {
+            name: "Desktop".into(),
+        })
+        .await
+        .unwrap();
+    let value = pairing_uri(h.server, &invite.code);
+    let code = read_sign_in(&value).unwrap().code.unwrap();
+
+    assert!(owner.join_as_guest(&code).await.is_err());
+    let phone = h.client_as(SecretKey::generate()).await;
+    phone.join_as_guest(&code).await.unwrap();
+    assert_eq!(phone.call(&ListDevices {}).await.unwrap().len(), 2);
+
+    let other = h.client_as(SecretKey::generate()).await;
+    assert!(other.join_as_guest(&code).await.is_err());
 }

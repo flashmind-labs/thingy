@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+android-ndk-*/
+ndk.zip
+src-tauri/gen/
+src-tauri/target/

@@ -1,0 +1,11 @@
+{
+  "productName": "Thingy",
+  "identifier": "app.thingy.mobile",
+  "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "app": {
+    "windows": [{ "title": "Thingy" }],
+    "security": {
+      "csp": "default-src 'self'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  }
+}

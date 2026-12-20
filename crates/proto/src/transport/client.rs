@@ -3,13 +3,14 @@
 //! iroh endpoint id.
 
 use crate::{
-    ApiError, AppEvent, Call, Duplex, Platform, Stream,
+    ApiError, AppEvent, Call, Duplex, JoinAccount, ListDevices, Platform, Stream,
     desktop::DESKTOP_ALPN,
     dial::{Dial, Payload, Reply, ServerAddress},
     http::{
         self, CONTENT_TYPE, ERR, EVENTS_PATH, HEARTBEAT, OK, PLATFORM_HEADER, REFUSED_HEADER,
         Refusal, SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, SessionToken, VERSION_HEADER,
     },
+    link::join_code,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{Bytes, BytesMut};
@@ -172,6 +173,22 @@ impl Client {
     pub async fn server_id(&self) -> Result<EndpointId> {
         let info = self.server_info().await?;
         info.id.parse().context("the server sent a bad key")
+    }
+
+    /// Only redeem an invitation as a guest. JoinAccount on a signed-in
+    /// device would merge accounts.
+    pub async fn join_as_guest(&self, input: &str) -> Result<()> {
+        let code = join_code(input).context("Invalid invitation code")?;
+        match self.call(&ListDevices {}).await {
+            Ok(_) => bail!("Already connected. Leave the invitation code empty."),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ApiError>(),
+                    Some(ApiError::Unauthorized {})
+                ) => {}
+            Err(error) => return Err(error),
+        }
+        self.call(&JoinAccount { code }).await
     }
 
     /// Sends a request and returns its reply.

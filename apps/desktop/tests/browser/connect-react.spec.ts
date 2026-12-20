@@ -97,3 +97,46 @@ test("an address the app was started with is shown and cannot be changed", async
   await expect(settings.getByText("THINGY_SERVER_URL")).toBeVisible();
   await expect(settings.getByRole("button", { name: "Change…" })).toHaveCount(0);
 });
+
+test("a QR image connects immediately with the address and invitation", async ({ page }) => {
+  const { toBuffer } = await import("qrcode");
+  const code = "ABCDE12345";
+  const value = `thingy-pair:${ADDRESS.slice(5)}:${code}`;
+  await openDesktop(page, { ...fresh, scan_assistant: { address: ADDRESS, code } }, "simple");
+  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+    name: "invitation.png", mimeType: "image/png", buffer: await toBuffer(value),
+  });
+  await expect.poll(() => called(page, "connect_assistant")).toEqual([{ address: ADDRESS, code }]);
+});
+
+test("the camera reads a QR frame and releases the video track", async ({ page }) => {
+  const { toDataURL } = await import("qrcode");
+  const code = "ABCDE12345";
+  const value = `thingy-join:${code}`;
+  await openDesktop(page, { ...fresh, scan_assistant: { address: null, code } }, "simple");
+  await page.evaluate(async src => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = image.width;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Missing test canvas");
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => {
+      const stream = canvas.captureStream(10);
+      const timer = setInterval(() => {
+        if (!stream.active) {
+          clearInterval(timer);
+          document.body.dataset.camera = "off";
+        } else context.drawImage(image, 0, 0);
+      }, 50);
+      return stream;
+    } });
+  }, await toDataURL(value));
+  await page.getByRole("button", { name: "Scan QR code" }).click();
+  await expect(page.getByLabel("Invitation code")).toHaveValue(code);
+  await expect(page.locator("#connectErr")).toContainText("no assistant address");
+  await expect(page.locator("body")).toHaveAttribute("data-camera", "off");
+  expect(await called(page, "scan_assistant")).toEqual([{ value }]);
+  expect(await called(page, "connect_assistant")).toEqual([]);
+});

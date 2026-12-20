@@ -155,6 +155,7 @@ pub fn run() {
             thingy::connection::server_connection,
             thingy::assistant::assistant,
             thingy::assistant::connect_assistant,
+            thingy::assistant::scan_assistant,
             thingy::local::local_server,
             thingy::local::restart_local_server,
             thingy::local::run_on_this_mac,

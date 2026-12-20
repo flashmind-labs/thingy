@@ -18,6 +18,7 @@ use thingy_desktop_core::{
     events::{CoreEvent, Events},
     local::LocalServer,
 };
+use thingy_proto::link::{SignIn, read_sign_in};
 
 /// What starts an assistant's link.
 pub(crate) const LINK: &str = "thingy://assistant";
@@ -45,11 +46,21 @@ pub fn assistant(thingy: Service<'_>) -> AssistantView {
     }
 }
 
+#[tauri::command]
+pub fn scan_assistant(value: String) -> Result<SignIn> {
+    read_sign_in(&value).map_err(|message| DesktopError::BadRequest(message.into()))
+}
+
 /// Connects to the assistant at a pasted address, a bare endpoint id or a
 /// `thingy://assistant` link, and saves it.
 #[tauri::command]
-pub async fn connect_assistant(app: AppHandle, thingy: Service<'_>, address: String) -> Result<()> {
-    connect(&app, &thingy, &address).await
+pub async fn connect_assistant(
+    app: AppHandle,
+    thingy: Service<'_>,
+    address: String,
+    code: Option<String>,
+) -> Result<()> {
+    connect(&app, &thingy, &address, code.as_deref()).await
 }
 
 /// Takes a `thingy://assistant?address=iroh:<endpoint id>` link: the same as
@@ -63,7 +74,7 @@ pub fn open_link(app: &AppHandle, url: &str) {
     let (app, url) = (app.clone(), url.to_owned());
     tauri::async_runtime::spawn(async move {
         let thingy = app.state::<Arc<Thingy>>().inner().clone();
-        let failed = connect(&app, &thingy, &url).await.err();
+        let failed = connect(&app, &thingy, &url, None).await.err();
 
         if let Err(e) = center::open(&app) {
             log::warn!("opening the window for the assistant's link: {e}");
@@ -76,11 +87,16 @@ pub fn open_link(app: &AppHandle, url: &str) {
     });
 }
 
-async fn connect(app: &AppHandle, thingy: &Thingy, address: &str) -> Result<()> {
+async fn connect(
+    app: &AppHandle,
+    thingy: &Thingy,
+    address: &str,
+    code: Option<&str>,
+) -> Result<()> {
     let address = address
         .parse::<AssistantAddress>()
         .map_err(|e| DesktopError::BadRequest(e.to_string()))?;
-    let moved = thingy.connect_assistant(address).await?;
+    let moved = thingy.connect_assistant(address, code).await?;
     // A server of its own is no longer needed.
     app.state::<Arc<LocalServer>>().stop().await;
     connected(app, moved);

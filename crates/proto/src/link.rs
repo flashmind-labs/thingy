@@ -208,3 +208,49 @@ pub fn format_join_code(code: &str) -> String {
         _ => code.to_owned(),
     }
 }
+
+/// A single-use invitation and the server that issued it.
+pub fn pairing_uri(server: EndpointId, code: &str) -> String {
+    format!("thingy-pair:{server}:{code}")
+}
+
+#[derive(Serialize)]
+pub struct SignIn {
+    pub address: Option<String>,
+    pub code: Option<String>,
+}
+
+/// A server QR, a device invitation, or an older invitation without an address.
+pub fn read_sign_in(input: &str) -> Result<SignIn, &'static str> {
+    const INVALID: &str = "Scan a Thingy server or device invitation.";
+    if input.len() > 2048 {
+        return Err(INVALID);
+    }
+    let input = input.trim();
+    if let Some(pair) = input.strip_prefix("thingy-pair:") {
+        let (server, code) = pair.split_once(':').ok_or(INVALID)?;
+        let id = server.parse::<EndpointId>().map_err(|_| INVALID)?;
+        return Ok(SignIn {
+            address: Some(format!("iroh:{id}")),
+            code: Some(join_code(code).ok_or(INVALID)?),
+        });
+    }
+    if input.starts_with(JOIN_SCHEME) {
+        return Ok(SignIn {
+            address: None,
+            code: Some(join_code(input).ok_or(INVALID)?),
+        });
+    }
+    let id = LinkOffer::parse(input)
+        .map_err(|_| INVALID)?
+        .server(SystemTime::now())
+        .ok_or("This server code expired or is invalid. Generate a fresh one.")?;
+    Ok(SignIn {
+        address: Some(format!("iroh:{id}")),
+        code: None,
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/sign_in.rs"]
+mod sign_in_tests;
