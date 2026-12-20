@@ -20,33 +20,36 @@ impl Store {
         scope: Option<&Scope>,
         limit: usize,
     ) -> Result<Vec<Scored>> {
-        let stored = scope.and_then(Scope::stored);
-        let read = if scope == Some(&Scope::User) {
-            limit * 3
-        } else {
-            limit
-        };
-        let space = self.memory_space(user).await?;
-        let mut search = space
-            .store
-            .search(query)
-            .filter(USER, user.as_ref())
-            .limit(read);
-        if let Some(category) = category {
-            search = search.filter(CATEGORY, category);
-        }
+        self.embedding_for(user, async {
+            let stored = scope.and_then(Scope::stored);
+            let read = if scope == Some(&Scope::User) {
+                limit * 3
+            } else {
+                limit
+            };
+            let space = self.memory_space(user).await?;
+            let mut search = space
+                .store
+                .search(query)
+                .filter(USER, user.as_ref())
+                .limit(read);
+            if let Some(category) = category {
+                search = search.filter(CATEGORY, category);
+            }
 
-        if let Some(stored) = &stored {
-            search = search.filter(SCOPE, stored);
-        }
+            if let Some(stored) = &stored {
+                search = search.filter(SCOPE, stored);
+            }
 
-        Ok(search
-            .await?
-            .into_iter()
-            .filter_map(|result| scored(result, space.model))
-            .filter(|found| scope.is_none_or(|scope| found.row.scope == *scope))
-            .take(limit)
-            .collect())
+            Ok(search
+                .await?
+                .into_iter()
+                .filter_map(|result| scored(result, space.model))
+                .filter(|found| scope.is_none_or(|scope| found.row.scope == *scope))
+                .take(limit)
+                .collect())
+        })
+        .await
     }
 
     /// Vector-only candidates for automatic recall, scoped to one user, scoring at least `cut`.
@@ -57,17 +60,20 @@ impl Store {
         cut: Cut,
         limit: usize,
     ) -> Result<Vec<Scored>> {
-        let space = self.memory_space(user).await?;
-        Ok(space
-            .store
-            .similar(query)
-            .filter(USER, user.as_ref())
-            .threshold(space.model.score(cut))
-            .limit(limit)
-            .await?
-            .into_iter()
-            .filter_map(|result| scored(result, space.model))
-            .collect())
+        self.embedding_for(user, async {
+            let space = self.memory_space(user).await?;
+            Ok(space
+                .store
+                .similar(query)
+                .filter(USER, user.as_ref())
+                .threshold(space.model.score(cut))
+                .limit(limit)
+                .await?
+                .into_iter()
+                .filter_map(|result| scored(result, space.model))
+                .collect())
+        })
+        .await
     }
 
     /// The user's memories sharing a rare word with `text`, best first, at most `limit`: a
@@ -140,25 +146,28 @@ impl Store {
         scope: &Scope,
         cut: Cut,
     ) -> Result<Vec<Scored>> {
-        let space = self.memory_space(user).await?;
-        let mut similar = space
-            .store
-            .similar(text)
-            .filter(USER, user.as_ref())
-            .threshold(space.model.score(cut))
-            .limit(CLOSEST_CANDIDATES);
-        let stored = scope.stored();
+        self.embedding_for(user, async {
+            let space = self.memory_space(user).await?;
+            let mut similar = space
+                .store
+                .similar(text)
+                .filter(USER, user.as_ref())
+                .threshold(space.model.score(cut))
+                .limit(CLOSEST_CANDIDATES);
+            let stored = scope.stored();
 
-        if let Some(stored) = &stored {
-            similar = similar.filter(SCOPE, stored);
-        }
+            if let Some(stored) = &stored {
+                similar = similar.filter(SCOPE, stored);
+            }
 
-        Ok(similar
-            .await?
-            .into_iter()
-            .filter_map(|result| scored(result, space.model))
-            .filter(|found| found.row.scope == *scope)
-            .collect())
+            Ok(similar
+                .await?
+                .into_iter()
+                .filter_map(|result| scored(result, space.model))
+                .filter(|found| found.row.scope == *scope)
+                .collect())
+        })
+        .await
     }
 
     /// The user's memories that happened in `from..to`, newest first, at most `limit`.

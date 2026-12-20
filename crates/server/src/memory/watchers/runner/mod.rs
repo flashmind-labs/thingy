@@ -480,15 +480,27 @@ async fn attempt(
         HashMap::new()
     };
     let transcript = transcript(&messages, &arguments, BUDGET);
+    let llm = background_llm(app, &slot.llm);
     let review = Review {
         app,
         user: &user,
         chat: job.chat,
         transcript: &transcript,
-        generator: app.generator_on(user.id(), &slot.llm),
+        generator: app.generator_on(user.id(), &llm),
     };
     watcher.review(&review).await?;
     Ok(transcript.last_seq)
+}
+
+/// `llm` on the owner's background pick when they made one.
+fn background_llm(app: &App, llm: &AgentLlmConfig) -> AgentLlmConfig {
+    let mut llm = llm.clone();
+
+    if let Some(model) = app.background_pick() {
+        llm.model = model;
+    }
+
+    llm
 }
 
 /// The arguments of each tool call the chat's context still holds, by call id.

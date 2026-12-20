@@ -1,62 +1,238 @@
-//! Settings > Models > Providers: how the caller's calls to the chat model
-//! pick among OpenRouter's providers.
+//! Settings > Models > Providers: how the caller's calls to each model the
+//! server runs for them pick among OpenRouter's providers. Routing is kept
+//! per model, so use cases on one model share it.
 
 use super::{App, TurnKind};
 use crate::{
     account::user::User,
     agent::routing::{self, endpoints},
-    protocol::{ApiError, ModelEndpoint, ProviderRouting, ProviderRoutingSettings},
+    protocol::{
+        ApiError, ModelEndpoint, ModelPurpose, ProviderRouting, ProviderRoutingSettings,
+        RoutedModel, RoutedModels,
+    },
 };
 use anyhow::Result;
+use flashmind::types::Model;
+
+/// A model the server runs work beside the chats on, such as event triage,
+/// as the config names it.
+#[derive(Debug, Clone)]
+pub struct BackgroundModel {
+    /// What the work is, such as `Event triage`.
+    pub label: &'static str,
+    pub model: Model,
+    /// Its calls send tool definitions.
+    pub tools: bool,
+}
 
 impl App {
-    /// The routing of the chat model as `user` sees it.
-    pub async fn provider_routing(&self, user: &User) -> Result<ProviderRoutingSettings> {
-        let model = self.model_for(TurnKind::Chat);
-        let id = model.name();
-        let server = self
-            .routing_for(&model)
-            .map(|routing| routing::from_preferences(&routing))
-            .unwrap_or_default();
-        let saved = self.store.provider_routing(user.id(), id).await?;
+    /// Every model the server calls for `user`, one entry per use case,
+    /// and who served each over the last 24 hours.
+    pub async fn routed_models(&self, user: &User) -> Result<RoutedModels> {
+        Ok(RoutedModels {
+            uses: self.model_uses(user).await?,
+            served: self.store.served_last_day(user.id()).await?,
+        })
+    }
+
+    /// One entry per use case: the chat, live turns, background work and
+    /// memory embeddings. The owner's background pick replaces the config's
+    /// models for the memory keeper, event triage and chat reviews.
+    async fn model_uses(&self, user: &User) -> Result<Vec<RoutedModel>> {
+        let picked = self.background_pick();
+        let background = |model: &Model| picked.clone().unwrap_or_else(|| model.clone());
+        let mut uses = vec![
+            (
+                ModelPurpose::Chat,
+                "Chat".to_owned(),
+                self.model_for(TurnKind::Chat),
+                true,
+            ),
+            (
+                ModelPurpose::Live,
+                "Live voice".to_owned(),
+                self.model_for(TurnKind::Voice),
+                true,
+            ),
+            (
+                ModelPurpose::Background,
+                "Memory keeper".to_owned(),
+                self.model_for(TurnKind::Background),
+                true,
+            ),
+        ];
+
+        for config in &self.background_models {
+            uses.push((
+                ModelPurpose::Background,
+                config.label.to_owned(),
+                background(&config.model),
+                config.tools,
+            ));
+        }
+
+        uses.push((
+            ModelPurpose::Background,
+            "Screen picker".to_owned(),
+            self.voice.config().pick_model.clone(),
+            false,
+        ));
+
+        if let Some(vision) = &self.vision_model {
+            uses.push((
+                ModelPurpose::Background,
+                "Image descriptions".to_owned(),
+                vision.clone(),
+                false,
+            ));
+        }
+
+        let catalog = self.catalog.models(self, false).await;
+        let name_of = |id: &str| {
+            catalog
+                .iter()
+                .flat_map(|models| models.iter())
+                .find(|info| info.id == id)
+                .and_then(|info| info.name.clone())
+                .unwrap_or_else(|| id.to_owned())
+        };
+        let mut routed: Vec<RoutedModel> = uses
+            .into_iter()
+            .map(|(purpose, label, model, tools)| RoutedModel {
+                purpose,
+                label,
+                name: name_of(model.name()),
+                model: model.name().to_owned(),
+                tools,
+            })
+            .collect();
+
+        let embeddings = user.embedding_settings().await?;
+        let label_of = |id: &str| {
+            embeddings
+                .models
+                .iter()
+                .find(|choice| choice.id == id)
+                .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
+        };
+        routed.push(RoutedModel {
+            purpose: ModelPurpose::Embeddings,
+            label: "Memory search".to_owned(),
+            name: label_of(&embeddings.current),
+            model: embeddings.current.clone(),
+            tools: false,
+        });
+
+        if let Some(moving) = &embeddings.moving
+            && moving.to != embeddings.current
+        {
+            routed.push(RoutedModel {
+                purpose: ModelPurpose::Embeddings,
+                label: "Memory search (moving to)".to_owned(),
+                name: label_of(&moving.to),
+                model: moving.to.clone(),
+                tools: false,
+            });
+        }
+
+        Ok(routed)
+    }
+
+    /// The routing of `model` (the chat model with none) as `user` sees it.
+    pub async fn provider_routing(
+        &self,
+        user: &User,
+        model: Option<&str>,
+    ) -> Result<ProviderRoutingSettings, ApiError> {
+        let id = self.routed_model(model)?;
+        let server = routing::from_preferences(&self.server_routing(&id));
+        let saved = self.store.provider_routing(user.id(), &id).await?;
 
         Ok(ProviderRoutingSettings {
-            model: id.to_owned(),
+            model: id,
             saved: saved.is_some(),
             routing: saved.unwrap_or_else(|| server.clone()),
             server,
         })
     }
 
-    /// Saves `user`'s routing of the chat model, or with none goes back to
-    /// the server's; `BadRequest` says why one cannot be saved.
+    /// Saves `user`'s routing of `model` (the chat model with none), or with
+    /// none goes back to the server's; `BadRequest` says why one cannot be saved.
     pub async fn set_provider_routing(
         &self,
         user: &User,
+        model: Option<&str>,
         routing: Option<ProviderRouting>,
     ) -> Result<ProviderRoutingSettings, ApiError> {
         if let Some(refusal) = routing.as_ref().and_then(routing::refusal) {
             return Err(ApiError::bad_request(refusal));
         }
 
-        let model = self.model_for(TurnKind::Chat);
+        let id = self.routed_model(model)?;
         self.store
-            .set_provider_routing(user.id(), model.name(), routing.as_ref())
+            .set_provider_routing(user.id(), &id, routing.as_ref())
             .await?;
-        Ok(self.provider_routing(user).await?)
+        self.provider_routing(user, Some(&id)).await
     }
 
-    /// The OpenRouter endpoints serving the chat model.
-    pub async fn chat_model_endpoints(&self) -> Result<Vec<ModelEndpoint>, ApiError> {
-        let model = self.model_for(TurnKind::Chat);
-        endpoints::fetch(model.name()).await.map_err(|error| {
+    /// The OpenRouter endpoints serving `model` (the chat model with none).
+    pub async fn model_endpoints(
+        &self,
+        model: Option<&str>,
+    ) -> Result<Vec<ModelEndpoint>, ApiError> {
+        let id = self.routed_model(model)?;
+
+        endpoints::fetch(&id).await.map_err(|error| {
             log::warn!("unable to list the model's endpoints: {error:#}");
             ApiError::bad_request(format!(
-                "OpenRouter's providers for {} could not be read.",
-                model.name()
+                "OpenRouter's providers for {id} could not be read."
             ))
         })
     }
+
+    /// `model` when it reads as an OpenRouter id, such as `vendor/model`,
+    /// else `BadRequest`; the chat model with none. Only such ids reach
+    /// OpenRouter's URLs.
+    fn routed_model(&self, model: Option<&str>) -> Result<String, ApiError> {
+        let Some(model) = model else {
+            return Ok(self.model_for(TurnKind::Chat).name().to_owned());
+        };
+
+        if is_model_id(model) {
+            Ok(model.to_owned())
+        } else {
+            Err(ApiError::bad_request(format!(
+                "\"{model}\" is not an OpenRouter model id."
+            )))
+        }
+    }
+
+    /// The server's routing for model `id`: its own from the config, else
+    /// the server's default, which keeps to zero data retention.
+    fn server_routing(&self, id: &str) -> flashmind::types::ProviderPreferences {
+        format!("openrouter:{id}")
+            .parse::<Model>()
+            .ok()
+            .and_then(|model| self.routing_for(&model))
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `id` reads as an OpenRouter model id: a vendor and a model of
+/// letters, digits, `.`, `-` and `_`, the model also `:` for a variant.
+pub(crate) fn is_model_id(id: &str) -> bool {
+    let Some((vendor, model)) = id.split_once('/') else {
+        return false;
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+
+    id.len() <= 200
+        && !vendor.is_empty()
+        && !model.is_empty()
+        && !vendor.starts_with('.')
+        && !model.starts_with('.')
+        && vendor.chars().all(plain)
+        && model.chars().all(|c| plain(c) || c == ':')
 }
 
 #[cfg(test)]

@@ -53,6 +53,7 @@ async fn a_chat_sums_its_turns_keeps_upkeep_apart_and_knows_its_last_turn() {
             background: None,
             last_turn: None,
             served_by: Vec::new(),
+            background_served_by: Vec::new(),
         }
     );
 
@@ -162,5 +163,73 @@ async fn each_call_keeps_its_provider_and_the_last_turn_names_who_served_it() {
             Some("vendor/model-0101".to_owned()),
             Some(first_run.id.clone())
         )]
+    );
+}
+
+#[tokio::test]
+async fn background_and_chatless_calls_name_who_served_them() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = test_chat("upkeep");
+    run(&store, &UserKey::for_test("alice"), chat, "req-1").await;
+    let upkeep = Charge::background(chat);
+    let served = |model: &str, provider: &str, charge: Option<&Charge>| CallUsage {
+        model: model.to_owned(),
+        tokens: TokenUsage {
+            provider: Some(provider.to_owned()),
+            prompt_tokens: 10,
+            ..Default::default()
+        },
+        cost: 0.0,
+        charge: charge.cloned(),
+    };
+
+    // The chat's upkeep, then a live call, a memory keeper call and an
+    // embedding call that belong to no chat.
+    for call in [
+        served("openrouter:vendor/upkeep", "Alpha", Some(&upkeep)),
+        served("openrouter:vendor/upkeep", "Beta", Some(&upkeep)),
+        served("openrouter:vendor/upkeep", "Alpha", Some(&upkeep)),
+        served("openrouter:vendor/live", "Gamma", None),
+        served("google/gemini-embedding-2", "Google", None),
+    ] {
+        store.add_model_call("alice", &call).await.unwrap();
+    }
+    store
+        .add_model_call("bob", &served("openrouter:vendor/live", "Other", None))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        store.chat_usage(chat).await.unwrap().background_served_by,
+        ["Alpha", "Beta"]
+    );
+    let host = |provider: &str, calls| HostCalls {
+        provider: provider.into(),
+        calls,
+    };
+    let served = store.served_last_day("alice").await.unwrap();
+    assert_eq!(
+        served,
+        [
+            ModelServed {
+                model: "vendor/upkeep".into(),
+                hosts: vec![host("Alpha", 2), host("Beta", 1)],
+                calls: 3,
+                last: Some("Alpha".into()),
+            },
+            ModelServed {
+                model: "google/gemini-embedding-2".into(),
+                hosts: vec![host("Google", 1)],
+                calls: 1,
+                last: Some("Google".into()),
+            },
+            ModelServed {
+                model: "vendor/live".into(),
+                hosts: vec![host("Gamma", 1)],
+                calls: 1,
+                last: Some("Gamma".into()),
+            },
+        ]
     );
 }

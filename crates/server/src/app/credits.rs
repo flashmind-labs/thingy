@@ -256,6 +256,7 @@ impl App {
             _ => None,
         };
         let account = self.credits.known().await.spend;
+        let served_last_day = self.store.served_last_day(user.id()).await?;
 
         Ok(match chat {
             Some(chat) => UsageDetails {
@@ -264,6 +265,8 @@ impl App {
                 background: chat.background,
                 last_reply: chat.last_turn,
                 served_by: chat.served_by,
+                background_served_by: chat.background_served_by,
+                served_last_day,
             },
             None => UsageDetails {
                 account,
@@ -271,6 +274,8 @@ impl App {
                 background: None,
                 last_reply: None,
                 served_by: Vec::new(),
+                background_served_by: Vec::new(),
+                served_last_day,
             },
         })
     }

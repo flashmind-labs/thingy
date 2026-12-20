@@ -475,6 +475,11 @@ pub async fn waiting_updates(user: &User) -> Result<Vec<UpdateRow>> {
 
 /// The triage run for `rows`: their apps' read tools, read-only `memory`, and user context.
 async fn spec(app: &App, user: &Arc<User>, rows: &[EventRow], model: &RoleModel) -> Spec<Triage> {
+    let model = &RoleModel {
+        model: app.background_pick().unwrap_or_else(|| model.model.clone()),
+        thinking: model.thinking,
+    };
+
     Spec {
         kind: &KIND,
         model: model.clone(),

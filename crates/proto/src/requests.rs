@@ -1481,18 +1481,21 @@ requests! {
     /// own, only the account. Servers from before it do not answer it, and
     /// the app shows only the balance.
     453 GetUsageDetails { #[serde(default)] session_id: Option<Uuid> } => Call<UsageDetails>
-    /// How the caller's calls to the chat model pick among OpenRouter's
-    /// providers. Servers from before it do not answer it, and the app
-    /// shows no provider settings.
-    454 GetProviderRouting {} => Call<ProviderRoutingSettings>
-    /// Saves how the caller's calls to the chat model pick providers, or
-    /// with none goes back to the server's routing. `BadRequest` for a
-    /// provider listed twice or in both `only` and `ignore`.
-    455 SetProviderRouting { routing: Option<ProviderRouting> } => Call<ProviderRoutingSettings>
-    /// The OpenRouter endpoints that serve the chat model, read from
-    /// OpenRouter with its zero data retention list. `BadRequest` when
-    /// OpenRouter cannot be read.
-    456 ListModelEndpoints {} => Call<Vec<ModelEndpoint>>
+    /// How the caller's calls to `model`, an OpenRouter id, pick among
+    /// OpenRouter's providers; the chat model without one. `BadRequest` for
+    /// an id that does not read as `vendor/model`. Servers from before it do not
+    /// answer it, and the app shows no provider settings.
+    454 GetProviderRouting { #[serde(default)] model: Option<String> } => Call<ProviderRoutingSettings>
+    /// Saves how the caller's calls to `model` (the chat model without one)
+    /// pick providers, or with none goes back to the server's routing.
+    /// `BadRequest` for a provider listed twice or in both `only` and
+    /// `ignore`, or an id that does not read as `vendor/model`.
+    455 SetProviderRouting { routing: Option<ProviderRouting>, #[serde(default)] model: Option<String> } => Call<ProviderRoutingSettings>
+    /// The OpenRouter endpoints that serve `model` (the chat model without
+    /// one), read from OpenRouter with its zero data retention list.
+    /// `BadRequest` when OpenRouter cannot be read or for an id that does
+    /// not read as `vendor/model`.
+    456 ListModelEndpoints { #[serde(default)] model: Option<String> } => Call<Vec<ModelEndpoint>>
     /// The embedding models the caller's memories can be in and how a move
     /// between them is going; the app asks again every few seconds while
     /// one runs. Servers from before it do not answer it, and the app shows
@@ -1505,6 +1508,11 @@ requests! {
     458 SetEmbeddingModel { model: Option<String> } => Call<EmbeddingSettings>
     /// Starts the caller's failed move again.
     459 RetryEmbeddingMove {} => Call<EmbeddingSettings>
+    /// Every model the server calls for the caller, one entry per use
+    /// case, for picking which model's provider routing to edit. Use cases
+    /// that share a model share its routing. Servers from before it do not
+    /// answer it, and the app edits only the chat model's routing.
+    460 ListRoutedModels {} => Call<RoutedModels>
 }
 
 #[cfg(test)]

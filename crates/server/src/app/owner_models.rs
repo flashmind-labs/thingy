@@ -74,6 +74,7 @@ fn recommended(id: &str) -> Option<(usize, &'static Recommended)> {
 pub(super) struct Picked {
     chat: Option<Model>,
     voice: Option<Model>,
+    background: Option<Model>,
 }
 
 impl Picked {
@@ -81,6 +82,7 @@ impl Picked {
         match kind {
             TurnKind::Chat => self.chat.as_ref(),
             TurnKind::Voice => self.voice.as_ref(),
+            TurnKind::Background => self.background.as_ref(),
         }
     }
 
@@ -88,6 +90,7 @@ impl Picked {
         match kind {
             TurnKind::Chat => self.chat = model,
             TurnKind::Voice => self.voice = model,
+            TurnKind::Background => self.background = model,
         }
     }
 }
@@ -106,7 +109,7 @@ struct Listing {
 impl Catalog {
     /// Every listed model, from the cache unless it is older than `CATALOG_FOR` or
     /// `fresh` asks for a new list. `None` when the provider lists nothing.
-    async fn models(&self, app: &App, fresh: bool) -> Option<Arc<[ModelInfo]>> {
+    pub(super) async fn models(&self, app: &App, fresh: bool) -> Option<Arc<[ModelInfo]>> {
         let mut listed = self.listed.lock().await;
 
         if let Some(listing) = listed.as_ref()
@@ -208,6 +211,7 @@ impl TryFrom<ModelUse> for TurnKind {
         match kind {
             ModelUse::Chat => Ok(Self::Chat),
             ModelUse::Voice => Ok(Self::Voice),
+            ModelUse::Background => Ok(Self::Background),
             ModelUse::Unknown => Err(ApiError::bad_request("unknown kind of turn")),
         }
     }
@@ -233,7 +237,7 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
 impl App {
     /// Reads the owner's picks, once at start.
     pub async fn load_owner_models(&self) -> Result<()> {
-        for kind in [TurnKind::Chat, TurnKind::Voice] {
+        for kind in [TurnKind::Chat, TurnKind::Voice, TurnKind::Background] {
             let Some(id) = self.store.owner_model(kind).await? else {
                 continue;
             };
@@ -265,6 +269,7 @@ impl App {
         match kind {
             TurnKind::Chat => self.models.default_model().clone(),
             TurnKind::Voice => self.voice.config().turn_model.clone(),
+            TurnKind::Background => self.memory_model.model.clone(),
         }
     }
 
@@ -284,6 +289,7 @@ impl App {
             can_change: self.is_owner(user).await?,
             chat: setting(TurnKind::Chat),
             voice: setting(TurnKind::Voice),
+            background: Some(setting(TurnKind::Background)),
             suggested: SUGGESTED
                 .iter()
                 .map(|recommended| recommended.id.to_owned())

@@ -114,15 +114,18 @@ impl Store {
         fact: Fact<'_>,
         reason: Option<&str>,
     ) -> Result<bool> {
-        let Some(before) = self.revise(user, id, fact.clone()).await? else {
-            return Ok(false);
-        };
+        self.embedding_for(user, async {
+            let Some(before) = self.revise(user, id, fact.clone()).await? else {
+                return Ok(false);
+            };
 
-        if changes(&before, &fact) {
-            self.supersede_because(user, &before, id, reason).await?;
-        }
+            if changes(&before, &fact) {
+                self.supersede_because(user, &before, id, reason).await?;
+            }
 
-        Ok(true)
+            Ok(true)
+        })
+        .await
     }
 
     /// Keeps `row` as it was, superseded by the memory `by`.

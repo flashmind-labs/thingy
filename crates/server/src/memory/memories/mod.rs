@@ -17,6 +17,7 @@ pub use prompts::{Reading, ReadingKind};
 pub mod embeddings;
 pub mod moves;
 mod needs;
+pub(crate) mod routed_embedding;
 
 pub(crate) mod did;
 pub(crate) mod keeper;

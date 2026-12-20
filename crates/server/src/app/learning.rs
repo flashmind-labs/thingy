@@ -1,6 +1,6 @@
 //! What the server adds to a turn after the model: Jev's scores and server-made calls.
 
-use super::App;
+use super::{App, TurnKind};
 use crate::{
     AsyncMutex,
     account::user::User,
@@ -8,6 +8,7 @@ use crate::{
     agent::followups,
     agent::live::LiveRun,
     agent::subagents::{Ended, Pool, Spec, Watch},
+    config::RoleModel,
     memory::memories::{self, Exchange, Hit, Turn, keeper},
     protocol::RunEvent,
     store::SessionRef,
@@ -261,7 +262,10 @@ impl App {
 
             tally
         });
-        let model = self.memory_model.clone();
+        let model = RoleModel {
+            model: self.model_for(TurnKind::Background),
+            thinking: self.memory_model.thinking,
+        };
         let name = model.model.to_string();
         let spec: Spec<()> = Spec {
             kind: &keeper::KIND,

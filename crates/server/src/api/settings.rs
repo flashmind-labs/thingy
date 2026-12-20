@@ -344,26 +344,33 @@ pub(super) async fn remove_mcp_server(
     cx.user.remove_custom_mcp(&id).await
 }
 
-/// How the caller's calls to the chat model pick providers.
+/// How the caller's calls to a model pick providers.
 pub(super) async fn get_provider_routing(
     cx: Cx,
-    _: GetProviderRouting,
+    GetProviderRouting { model }: GetProviderRouting,
 ) -> Reply<ProviderRoutingSettings> {
-    Ok(cx.app.provider_routing(&cx.user).await?)
+    cx.app.provider_routing(&cx.user, model.as_deref()).await
 }
 
-/// Saves how the caller's calls to the chat model pick providers.
+/// Saves how the caller's calls to a model pick providers.
 pub(super) async fn set_provider_routing(
     cx: Cx,
-    SetProviderRouting { routing }: SetProviderRouting,
+    SetProviderRouting { routing, model }: SetProviderRouting,
 ) -> Reply<ProviderRoutingSettings> {
-    cx.app.set_provider_routing(&cx.user, routing).await
+    cx.app
+        .set_provider_routing(&cx.user, model.as_deref(), routing)
+        .await
 }
 
-/// The OpenRouter endpoints serving the chat model.
+/// The OpenRouter endpoints serving a model.
 pub(super) async fn list_model_endpoints(
     cx: Cx,
-    _: ListModelEndpoints,
+    ListModelEndpoints { model }: ListModelEndpoints,
 ) -> Reply<Vec<ModelEndpoint>> {
-    cx.app.chat_model_endpoints().await
+    cx.app.model_endpoints(model.as_deref()).await
+}
+
+/// Every model the server calls for the caller, by use case.
+pub(super) async fn list_routed_models(cx: Cx, _: ListRoutedModels) -> Reply<RoutedModels> {
+    Ok(cx.app.routed_models(&cx.user).await?)
 }

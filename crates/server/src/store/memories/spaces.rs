@@ -11,7 +11,10 @@
 use super::{super::Store, USER, history::HISTORY_OF};
 use crate::{
     account::user::UserKey,
-    memory::memories::embeddings::{Embedders, EmbeddingModel},
+    memory::memories::{
+        embeddings::{Embedders, EmbeddingModel},
+        routed_embedding,
+    },
     protocol::{EmbeddingModelChoice, EmbeddingMove, EmbeddingSettings},
 };
 use anyhow::{Context, Result, bail};
@@ -127,6 +130,15 @@ impl Spaces {
 }
 
 impl Store {
+    /// Runs `work` with its embedding calls routed and counted for `user`.
+    pub(crate) async fn embedding_for<T>(
+        &self,
+        user: &UserKey,
+        work: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        routed_embedding::embedding_for(user.as_ref(), self, work).await
+    }
+
     /// The model the user's memories are in now, which recall reads.
     pub(crate) async fn memory_space(&self, user: &UserKey) -> Result<Space<'_>> {
         let row = self.space_row(user).await?;
@@ -363,62 +375,65 @@ impl Store {
 
     /// Embeds up to `batch` of the user's memories for their move, or ends it.
     pub(crate) async fn move_step(&self, user: &UserKey, batch: usize) -> Result<Moved> {
-        let Some(row) = self.read_space_row(user.as_ref()).await? else {
-            return Ok(Moved::Idle);
-        };
-        let Some(target) = row.target.clone().filter(|_| row.error.is_none()) else {
-            return Ok(Moved::Idle);
-        };
+        self.embedding_for(user, async {
+            let Some(row) = self.read_space_row(user.as_ref()).await? else {
+                return Ok(Moved::Idle);
+            };
+            let Some(target) = row.target.clone().filter(|_| row.error.is_none()) else {
+                return Ok(Moved::Idle);
+            };
 
-        if target == row.model {
-            return self.refresh_step(user, &row, batch).await;
-        }
-
-        let space = self.memories.space(&target)?;
-
-        // Memories first, then their earlier versions.
-        for key in [USER, HISTORY_OF] {
-            let embedded = space
-                .store
-                .embed_missing(&[(key, user.as_ref())], batch)
-                .await?;
-
-            if embedded > 0 {
-                return Ok(Moved::Some(embedded));
+            if target == row.model {
+                return self.refresh_step(user, &row, batch).await;
             }
-        }
 
-        let flipped = sqlx::query(
-            "UPDATE memory_spaces SET model = target, target = NULL, refreshed = NULL, updated_at = now()
-             WHERE user_id = $1 AND target = $2 AND error IS NULL",
-        )
-        .bind(user.as_ref())
-        .bind(&target)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
+            let space = self.memories.space(&target)?;
 
-        if flipped == 0 {
-            return Ok(Moved::Idle);
-        }
+            // Memories first, then their earlier versions.
+            for key in [USER, HISTORY_OF] {
+                let embedded = space
+                    .store
+                    .embed_missing(&[(key, user.as_ref())], batch)
+                    .await?;
 
-        // A memory written between the last batch and the flip has only the
-        // old model's vector, which goes next.
-        for key in [USER, HISTORY_OF] {
-            while space
-                .store
-                .embed_missing(&[(key, user.as_ref())], batch)
-                .await?
-                > 0
-            {}
+                if embedded > 0 {
+                    return Ok(Moved::Some(embedded));
+                }
+            }
 
-            space
-                .store
-                .drop_other_vectors(&[(key, user.as_ref())])
-                .await?;
-        }
+            let flipped = sqlx::query(
+                "UPDATE memory_spaces SET model = target, target = NULL, refreshed = NULL, updated_at = now()
+                 WHERE user_id = $1 AND target = $2 AND error IS NULL",
+            )
+            .bind(user.as_ref())
+            .bind(&target)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
 
-        Ok(Moved::Done)
+            if flipped == 0 {
+                return Ok(Moved::Idle);
+            }
+
+            // A memory written between the last batch and the flip has only the
+            // old model's vector, which goes next.
+            for key in [USER, HISTORY_OF] {
+                while space
+                    .store
+                    .embed_missing(&[(key, user.as_ref())], batch)
+                    .await?
+                    > 0
+                {}
+
+                space
+                    .store
+                    .drop_other_vectors(&[(key, user.as_ref())])
+                    .await?;
+            }
+
+            Ok(Moved::Done)
+        })
+        .await
     }
 
     /// Embeds the next `batch` memories again in the model they are in.
@@ -484,11 +499,14 @@ impl Store {
     /// Embeds up to `batch` of the user's memories that have no vector in
     /// the model they are in, such as ones written while their move ended.
     pub(crate) async fn heal_vectors(&self, user: &UserKey, batch: usize) -> Result<usize> {
-        let space = self.memory_space(user).await?;
-        Ok(space
-            .store
-            .embed_missing(&[(USER, user.as_ref())], batch)
-            .await?)
+        self.embedding_for(user, async {
+            let space = self.memory_space(user).await?;
+            Ok(space
+                .store
+                .embed_missing(&[(USER, user.as_ref())], batch)
+                .await?)
+        })
+        .await
     }
 
     /// Wakes the mover after a move starts or changes.

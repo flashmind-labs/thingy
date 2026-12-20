@@ -17,6 +17,8 @@ mod notice;
 mod notify;
 mod owner_models;
 mod provider_routing;
+
+pub use provider_routing::BackgroundModel;
 mod run;
 mod skills;
 mod starters;
@@ -128,6 +130,8 @@ pub struct App {
     pub credential_key: CredentialKey,
     /// The model the memory keeper runs on after each turn.
     memory_model: RoleModel,
+    /// The config's other models for work beside the chats, for routing.
+    background_models: Vec<BackgroundModel>,
     /// One lock per chat, so its memory captures run in order.
     captures: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
 }
@@ -161,6 +165,9 @@ pub struct ServerTools {
     pub brains: Brains,
     /// The memory keeper's model (`memory_model`); without it, the assistant's model without thinking.
     pub memory_model: Option<RoleModel>,
+    /// The config's models for work beside the chats besides the memory
+    /// keeper's, such as event triage, which Settings routes.
+    pub background_models: Vec<BackgroundModel>,
     /// The OpenRouter key, for the balance the app shows; none shows no balance.
     pub openrouter_key: Option<SecretString>,
 }
@@ -180,6 +187,9 @@ pub(crate) enum TurnKind {
     Chat,
     /// Said aloud: live mode or voice drive, or a turn resuming one.
     Voice,
+    /// Work beside the chats: the memory keeper, event triage and chat
+    /// reviews.
+    Background,
 }
 
 /// Who a connection signed in as.
@@ -224,6 +234,7 @@ impl App {
             credential_key,
             brains,
             memory_model,
+            background_models,
             openrouter_key,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
@@ -283,6 +294,7 @@ impl App {
             watchers: crate::memory::watchers::Hub::default(),
             credential_key: credential_key.unwrap_or_else(CredentialKey::random),
             memory_model,
+            background_models,
             captures: Mutex::default(),
         })
     }
@@ -364,6 +376,12 @@ impl App {
             .unwrap_or_else(|| self.config_model(kind))
     }
 
+    /// The owner's pick for work beside the chats, which replaces the
+    /// config's models for the memory keeper, event triage and chat reviews.
+    pub(crate) fn background_pick(&self) -> Option<Model> {
+        self.owner_pick(TurnKind::Background)
+    }
+
     /// The provider routing a turn on `model` sends: its own from the config, else the
     /// server's, which keeps to zero data retention.
     pub(crate) fn routing_for(&self, model: &Model) -> Option<ProviderPreferences> {
@@ -379,6 +397,7 @@ impl App {
         match kind {
             TurnKind::Chat => self.llm.reasoning,
             TurnKind::Voice => self.voice.config().turn_thinking,
+            TurnKind::Background => self.memory_model.thinking,
         }
     }
 

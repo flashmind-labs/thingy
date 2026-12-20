@@ -104,6 +104,7 @@ sample_values! {
     MailApp => [MailApp::Gmail, MailApp::Outlook, MailApp::Fastmail, MailApp::Unknown]
     CreditUnit => [CreditUnit::Usd, CreditUnit::Credits, CreditUnit::Unknown]
     FlshSort => [FlshSort::Price, FlshSort::Throughput, FlshSort::Latency]
+    ModelPurpose => [ModelPurpose::Chat, ModelPurpose::Live, ModelPurpose::Background, ModelPurpose::Embeddings, ModelPurpose::Unknown]
     RoutingSort => [RoutingSort::Price, RoutingSort::Throughput, RoutingSort::Latency, RoutingSort::Unknown]
     RoutingQuantization => [
         RoutingQuantization::Int4,

@@ -72,6 +72,9 @@ pub enum ModelUse {
     Chat,
     /// Live mode and voice drive.
     Voice,
+    /// Work beside the chats: the memory keeper, event triage and chat
+    /// reviews. Servers from before it answer `BadRequest`.
+    Background,
     /// A use this app does not know.
     #[serde(other)]
     Unknown,
@@ -85,6 +88,10 @@ ffi_structs! {
         pub can_change: bool,
         pub chat: ModelSetting,
         pub voice: ModelSetting,
+        /// The model work beside the chats runs on; `None` from a server
+        /// from before it.
+        #[serde(default)]
+        pub background: Option<ModelSetting>,
         /// OpenRouter ids worth trying, fastest first.
         pub suggested: Vec<String>,
     }
@@ -156,6 +163,40 @@ ffi_structs! {
         /// empty when none was recorded.
         #[serde(default)]
         pub served_by: Vec<String>,
+        /// The providers that served the chat's background work, first
+        /// served first; empty when none was recorded.
+        #[serde(default)]
+        pub background_served_by: Vec<String>,
+        /// The caller's calls over the last 24 hours, chat or not, by
+        /// model with the providers that served them: live, background and
+        /// embedding calls included.
+        #[serde(default)]
+        pub served_last_day: Vec<ModelServed>,
+    }
+
+    /// The providers that served one model's calls.
+    pub struct ModelServed {
+        /// The OpenRouter id, such as `vendor/model`.
+        pub model: String,
+        /// Each provider with its calls, most calls first.
+        pub hosts: Vec<HostCalls>,
+        pub calls: u32,
+        /// The provider that served the latest call.
+        #[serde(default)]
+        pub last: Option<String>,
+    }
+
+    /// How many calls one provider served.
+    pub struct HostCalls {
+        pub provider: String,
+        pub calls: u32,
+    }
+
+    /// Every model the server calls for the caller, by use case, and who
+    /// served each over the last 24 hours.
+    pub struct RoutedModels {
+        pub uses: Vec<RoutedModel>,
+        pub served: Vec<ModelServed>,
     }
 
     /// USD the server's OpenRouter key spent, each `None` when OpenRouter
@@ -449,7 +490,53 @@ pub enum RoutingQuantization {
     Unknown,
 }
 
+/// What the server calls a model for, as Settings > Models > Providers
+/// groups them.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum ModelPurpose {
+    /// Typed chats, routines and events.
+    Chat,
+    /// Spoken turns: live mode and voice drive.
+    Live,
+    /// Work beside the chats, such as the memory keeper or event triage.
+    Background,
+    /// Embedding memories for recall.
+    Embeddings,
+    /// A purpose this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 wire_structs! {
+    /// One use case of a model the server calls for the caller.
+    pub struct RoutedModel {
+        pub purpose: ModelPurpose,
+        /// What the use case is, such as `Chat` or `Memory keeper`.
+        pub label: String,
+        /// The OpenRouter id, such as `vendor/model`.
+        pub model: String,
+        /// The model's name, such as `DeepSeek V4.1 Flash`; the id when
+        /// the server does not know one.
+        pub name: String,
+        /// Its calls send tool definitions, so only endpoints that take
+        /// them can serve it.
+        pub tools: bool,
+    }
+
     /// How the caller's calls to one model pick among OpenRouter's
     /// providers. Unset (`None`, or empty for a list) is OpenRouter's own
     /// default for that key.

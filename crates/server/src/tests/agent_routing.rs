@@ -189,3 +189,68 @@ fn endpoints_are_marked_by_the_zero_data_retention_list() {
     );
     assert_eq!(unknown[0].zdr, None);
 }
+
+#[tokio::test]
+async fn each_use_case_goes_out_with_the_routing_saved_for_its_model() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let server = ProviderPreferences {
+        zdr: Some(true),
+        data_collection: Some("deny".into()),
+        ..Default::default()
+    };
+    let saved = |provider: &str| ProviderRouting {
+        zdr: Some(true),
+        only: vec![provider.into()],
+        ..Default::default()
+    };
+
+    // Chat, live and the memory keeper each on their own model.
+    for (model, provider) in [
+        ("vendor/chat", "ChatHost"),
+        ("vendor/live", "LiveHost"),
+        ("vendor/keeper", "KeeperHost"),
+    ] {
+        store
+            .set_provider_routing("alice", model, Some(&saved(provider)))
+            .await
+            .unwrap();
+    }
+
+    let inner = Arc::new(Recorder::default());
+    let routed = Routed::new(inner.clone(), store.clone(), server.clone());
+    let chat = request("alice", "openrouter:vendor/chat", server.clone());
+    let live = request("alice", "openrouter:vendor/live", server.clone());
+    // Background work names no user on its request, only the billed one.
+    let mut keeper = request("alice", "openrouter:vendor/keeper", server.clone());
+    keeper.user = None;
+    let unsaved = request("alice", "openrouter:vendor/triage", server.clone());
+
+    routed.complete(chat).count().await;
+    routed.complete(live).count().await;
+    crate::agent::metering::billed_to("alice", async { routed.complete(keeper).count().await })
+        .await;
+    routed.complete(unsaved).count().await;
+
+    let sent = inner.routing.lock().unwrap().clone();
+    let only: Vec<Vec<String>> = sent
+        .iter()
+        .map(|routing| routing.clone().unwrap().only)
+        .collect();
+    assert_eq!(
+        only,
+        [
+            vec!["ChatHost".to_owned()],
+            vec!["LiveHost".to_owned()],
+            vec!["KeeperHost".to_owned()],
+            Vec::new(),
+        ]
+    );
+
+    // Saved or not, every call keeps to zero data retention and denies
+    // data collection.
+    for routing in sent.iter().flatten() {
+        assert_eq!(routing.zdr, Some(true));
+        assert_eq!(routing.data_collection.as_deref(), Some("deny"));
+    }
+}

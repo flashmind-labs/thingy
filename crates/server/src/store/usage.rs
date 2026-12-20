@@ -4,7 +4,7 @@
 use super::Store;
 use crate::{
     agent::metering::{CallUsage, Charge},
-    protocol::UsageTotals,
+    protocol::{HostCalls, ModelServed, UsageTotals},
 };
 use anyhow::Result;
 use uuid::Uuid;
@@ -17,6 +17,8 @@ pub struct ChatUsage {
     pub last_turn: Option<UsageTotals>,
     /// The providers that served the latest turn's calls, first served first.
     pub served_by: Vec<String>,
+    /// The providers that served its background work, first served first.
+    pub background_served_by: Vec<String>,
 }
 
 /// `chat_usage` sums: calls, prompt, cached, cache writes, completion,
@@ -157,12 +159,66 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
 
+        let background_served_by: Vec<String> = sqlx::query_scalar(
+            "SELECT provider FROM model_calls WHERE chat_id = $1 AND provider IS NOT NULL
+                 AND run_id = ''
+             GROUP BY provider ORDER BY min(id)",
+        )
+        .bind(chat)
+        .fetch_all(&self.pool)
+        .await?;
+
         Ok(ChatUsage {
             turns: totals(turns),
             background: totals(background),
             last_turn: totals(last_turn),
             served_by,
+            background_served_by,
         })
+    }
+
+    /// The providers that served `user`'s calls over the last 24 hours, by
+    /// OpenRouter model id: the most called model first, each model's
+    /// busiest provider first, and who served its latest call.
+    pub(crate) async fn served_last_day(&self, user: &str) -> Result<Vec<ModelServed>> {
+        let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(
+            "WITH recent AS (
+                 SELECT regexp_replace(model, '^openrouter:', '') AS id, provider, id AS call
+                 FROM model_calls
+                 WHERE user_id = $1 AND provider IS NOT NULL
+                     AND created_at > now() - interval '24 hours'
+             )
+             SELECT id, provider, count(*)::bigint,
+                 bool_or(call = (SELECT max(call) FROM recent latest WHERE latest.id = recent.id))
+             FROM recent GROUP BY id, provider ORDER BY id, count(*) DESC, provider",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut served: Vec<ModelServed> = Vec::new();
+
+        for (model, provider, calls, latest) in rows {
+            let calls = u32::try_from(calls).unwrap_or(u32::MAX);
+            let last = latest.then(|| provider.clone());
+            let host = HostCalls { provider, calls };
+
+            match served.last_mut() {
+                Some(entry) if entry.model == model => {
+                    entry.hosts.push(host);
+                    entry.calls = entry.calls.saturating_add(calls);
+                    entry.last = entry.last.take().or(last);
+                }
+                _ => served.push(ModelServed {
+                    model,
+                    hosts: vec![host],
+                    calls,
+                    last,
+                }),
+            }
+        }
+
+        served.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.model.cmp(&b.model)));
+        Ok(served)
     }
 }
 

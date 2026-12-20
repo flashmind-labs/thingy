@@ -203,36 +203,39 @@ impl EmbeddingProvider for WordEmbedder {
 impl Store {
     /// Stores a new memory and returns its id.
     pub(crate) async fn add_memory(&self, user: &UserKey, fact: Fact<'_>) -> Result<String> {
-        check_memory(fact.content)?;
-        let category = validate_category(fact.category)?;
-        let valid = fact.valid.unwrap_or_default();
-        let updated = now_text();
-        let scope = fact.scope.unwrap_or_default();
-        let kind = fact.kind.unwrap_or_default();
-        let meta = Meta {
-            user: user.as_ref(),
-            category: &category,
-            source: fact.source,
-            valid,
-            origin: fact.origin.as_ref(),
-            core: false,
-            updated: &updated,
-            scope: &scope,
-            at: fact.at.unwrap_or_else(Utc::now),
-            kind,
-            merged_into: None,
-        };
-        let content = pg_text(fact.content);
-        let space = self.memory_space(user).await?;
-        let mut builder = space
-            .store
-            .store(&content)
-            .expires_at_opt(expiry(&valid, kind));
-        for (key, value) in meta.pairs() {
-            builder = builder.meta(key, &value);
-        }
+        self.embedding_for(user, async {
+            check_memory(fact.content)?;
+            let category = validate_category(fact.category)?;
+            let valid = fact.valid.unwrap_or_default();
+            let updated = now_text();
+            let scope = fact.scope.unwrap_or_default();
+            let kind = fact.kind.unwrap_or_default();
+            let meta = Meta {
+                user: user.as_ref(),
+                category: &category,
+                source: fact.source,
+                valid,
+                origin: fact.origin.as_ref(),
+                core: false,
+                updated: &updated,
+                scope: &scope,
+                at: fact.at.unwrap_or_else(Utc::now),
+                kind,
+                merged_into: None,
+            };
+            let content = pg_text(fact.content);
+            let space = self.memory_space(user).await?;
+            let mut builder = space
+                .store
+                .store(&content)
+                .expires_at_opt(expiry(&valid, kind));
+            for (key, value) in meta.pairs() {
+                builder = builder.meta(key, &value);
+            }
 
-        Ok(builder.await?)
+            Ok(builder.await?)
+        })
+        .await
     }
 
     /// The user's memory with this id, if it is theirs.
@@ -285,7 +288,10 @@ impl Store {
         id: &str,
         fact: Fact<'_>,
     ) -> Result<bool> {
-        Ok(self.revise(user, id, fact).await?.is_some())
+        self.embedding_for(user, async {
+            Ok(self.revise(user, id, fact).await?.is_some())
+        })
+        .await
     }
 
     /// `update_memory` that returns the memory as it was.
@@ -328,24 +334,27 @@ impl Store {
         content: &str,
         category: Option<&str>,
     ) -> Result<bool> {
-        let category = category.map(|c| validate_category(Some(c))).transpose()?;
-        let before = self
-            .rewrite(user, id, content, |row| {
-                row.source = MemorySource::User {};
-                if let Some(category) = category {
-                    row.category = category;
-                }
-            })
-            .await?;
-        let Some(before) = before else {
-            return Ok(false);
-        };
+        self.embedding_for(user, async {
+            let category = category.map(|c| validate_category(Some(c))).transpose()?;
+            let before = self
+                .rewrite(user, id, content, |row| {
+                    row.source = MemorySource::User {};
+                    if let Some(category) = category {
+                        row.category = category;
+                    }
+                })
+                .await?;
+            let Some(before) = before else {
+                return Ok(false);
+            };
 
-        if before.content != content {
-            self.supersede(user, &before, id).await?;
-        }
+            if before.content != content {
+                self.supersede(user, &before, id).await?;
+            }
 
-        Ok(true)
+            Ok(true)
+        })
+        .await
     }
 
     /// Every memory of a user, most recently changed first.

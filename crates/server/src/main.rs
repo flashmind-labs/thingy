@@ -21,10 +21,10 @@ use thingy_server::{
     agent::models::ModelChoices,
     agent::routing::Routed,
     api::{http, peer},
-    app::{App, ServerTools, admin},
+    app::{App, BackgroundModel, ServerTools, admin},
     apps::ComposioSettings,
     config::{self, Config},
-    memory::memories,
+    memory::{memories, watchers::WatcherKind},
     push::Pulse,
     push::apns::Apns,
     push::fcm::Firebase,
@@ -145,6 +145,7 @@ async fn main() -> Result<()> {
             credential_key: Some(CredentialKey::derive(&secret_key)),
             brains: Brains::from_config(&config.live),
             memory_model: Some(config.memory_model.clone()),
+            background_models: background_models(&config),
             openrouter_key: Some(SecretString::from(key)),
         },
         models,
@@ -372,4 +373,30 @@ fn start_logging(config: &Config) -> Result<()> {
     )?;
     log::info!("logging to {}", dir.display());
     Ok(())
+}
+
+/// The config's models for work beside the chats, besides the memory
+/// keeper's, as Settings > Models > Providers lists them.
+fn background_models(config: &Config) -> Vec<BackgroundModel> {
+    let mut models = vec![BackgroundModel {
+        label: "Event triage",
+        model: config.events.triage_model.model.clone(),
+        tools: true,
+    }];
+
+    for (kind, label) in [
+        (WatcherKind::Memory, "Chat review: memories"),
+        (WatcherKind::Skills, "Chat review: skills"),
+        (WatcherKind::Improvement, "Chat review: improvements"),
+    ] {
+        if config.watchers.watcher(kind).enabled {
+            models.push(BackgroundModel {
+                label,
+                model: config.watchers.model(kind).clone(),
+                tools: true,
+            });
+        }
+    }
+
+    models
 }

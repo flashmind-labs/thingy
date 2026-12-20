@@ -63,7 +63,7 @@ async fn the_chat_models_routing_starts_as_the_servers_and_round_trips() {
         .user;
 
     // Nothing saved: the server's routing, read back as Settings shows it.
-    let first = app.provider_routing(&alice).await.unwrap();
+    let first = app.provider_routing(&alice, None).await.unwrap();
     assert_eq!(first.model, "vendor/model");
     assert!(!first.saved);
     assert_eq!(first.routing, first.server);
@@ -88,7 +88,7 @@ async fn the_chat_models_routing_starts_as_the_servers_and_round_trips() {
         ignore: vec!["Delta".into()],
     };
     let saved = app
-        .set_provider_routing(&alice, Some(mine.clone()))
+        .set_provider_routing(&alice, None, Some(mine.clone()))
         .await
         .unwrap();
     assert!(saved.saved);
@@ -146,10 +146,10 @@ async fn the_chat_models_routing_starts_as_the_servers_and_round_trips() {
         ..Default::default()
     };
     assert!(matches!(
-        app.set_provider_routing(&alice, Some(twice)).await,
+        app.set_provider_routing(&alice, None, Some(twice)).await,
         Err(ApiError::BadRequest { .. })
     ));
-    let reset = app.set_provider_routing(&alice, None).await.unwrap();
+    let reset = app.set_provider_routing(&alice, None, None).await.unwrap();
     assert!(!reset.saved);
     assert_eq!(reset.routing, reset.server);
 }

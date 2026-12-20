@@ -19,6 +19,7 @@ fn model_key(kind: TurnKind) -> &'static str {
     match kind {
         TurnKind::Chat => "chat_model",
         TurnKind::Voice => "voice_model",
+        TurnKind::Background => "background_model",
     }
 }
 

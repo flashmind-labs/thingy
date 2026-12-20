@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     agent::models::ModelChoices,
     app::ServerTools,
+    protocol::{ModelPurpose, ProviderRouting, RoutedModels},
     store::SignIn,
     store::{Store, TestDb},
 };
@@ -329,4 +330,104 @@ async fn the_owner_tests_a_model_and_hears_why_it_failed() {
         .await
         .expect("signing in");
     assert!(other.is_none(), "another key is not the owner's");
+}
+
+#[tokio::test]
+async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let default = "openrouter:vendor/default".parse().expect("a model name");
+    let mut llm = AgentLlmConfig::new("openrouter:vendor/default".parse().expect("a model name"));
+    llm.provider_preferences = Some(zdr());
+    let triage: flashmind::types::Model = "openrouter:vendor/triage".parse().unwrap();
+    let app = App::new(
+        store.clone(),
+        Arc::new(Lists::default()),
+        llm,
+        ServerTools {
+            background_models: vec![crate::app::BackgroundModel {
+                label: "Event triage",
+                model: triage,
+                tools: true,
+            }],
+            ..ServerTools::default()
+        },
+        ModelChoices::only(default),
+    );
+    let owner = user(&app).await;
+    let uses = |listed: &RoutedModels| -> Vec<(ModelPurpose, String, String)> {
+        listed
+            .uses
+            .iter()
+            .map(|routed| (routed.purpose, routed.label.clone(), routed.model.clone()))
+            .collect()
+    };
+
+    let before = app.routed_models(&owner).await.unwrap();
+    let listed = uses(&before);
+    assert_eq!(
+        listed[0],
+        (ModelPurpose::Chat, "Chat".into(), "vendor/default".into())
+    );
+    assert_eq!(listed[1].0, ModelPurpose::Live);
+    assert!(listed.contains(&(
+        ModelPurpose::Background,
+        "Event triage".into(),
+        "vendor/triage".into()
+    )));
+    let search = before.uses.last().unwrap();
+    assert_eq!(search.purpose, ModelPurpose::Embeddings);
+    assert!(!search.tools);
+
+    app.set_owner_model(&owner, ModelUse::Background, Some("vendor/fast"))
+        .await
+        .expect("the background pick");
+    let after = app.routed_models(&owner).await.unwrap();
+    for (purpose, label, model) in uses(&after) {
+        if ["Memory keeper", "Event triage"].contains(&label.as_str()) {
+            assert_eq!(
+                (purpose, model.as_str()),
+                (ModelPurpose::Background, "vendor/fast")
+            );
+        }
+    }
+    let keeper = after
+        .uses
+        .iter()
+        .find(|routed| routed.label == "Memory keeper")
+        .unwrap();
+    assert_eq!(keeper.name, "Vendor: Zeta Fast");
+    assert_eq!(
+        app.owner_models(&owner)
+            .await
+            .unwrap()
+            .background
+            .unwrap()
+            .model,
+        "vendor/fast"
+    );
+
+    // Routing is per model id, so the background model's leaves the chat's be.
+    let mine = ProviderRouting {
+        only: vec!["Fast".into()],
+        ..Default::default()
+    };
+    let saved = app
+        .set_provider_routing(&owner, Some("vendor/fast"), Some(mine.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        (saved.model.as_str(), &saved.routing),
+        ("vendor/fast", &mine)
+    );
+    assert!(!app.provider_routing(&owner, None).await.unwrap().saved);
+    assert!(matches!(
+        app.provider_routing(&owner, Some("../../keys")).await,
+        Err(ApiError::BadRequest { .. })
+    ));
+
+    // The pick outlives a restart.
+    let again = with_provider(store, Arc::new(Lists::default()));
+    again.load_owner_models().await.unwrap();
+    assert_eq!(again.model_for(TurnKind::Background).name(), "vendor/fast");
 }

@@ -6,10 +6,13 @@
 //! vectors; `Thresholds` holds cosines and `EmbeddingModel::score` turns one into
 //! a store score.
 
+use super::routed_embedding::RoutedEmbedding;
 use crate::config::Config;
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
-use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding, OpenRouterEmbedding};
+use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding};
+use flashmind::types::ProviderPreferences;
+use secrecy::SecretString;
 use std::sync::Arc;
 
 /// The model a server uses unless its config names another.
@@ -219,9 +222,10 @@ impl Embedders {
                     name.to_owned(),
                     None,
                 )?),
-                (_, _, Some(provider_key)) => Arc::new(OpenRouterEmbedding::new(
-                    provider_key.clone(),
-                    model.id.to_owned(),
+                (_, _, Some(provider_key)) => Arc::new(RoutedEmbedding::new(
+                    SecretString::from(provider_key.as_str()),
+                    model,
+                    server_routing(config, model.id),
                 )?),
                 _ => continue,
             };
@@ -261,6 +265,16 @@ impl Embedders {
         self.get(id)
             .with_context(|| format!("no key in the config embeds with {id}"))
     }
+}
+
+/// The config's routing for embedding model `id`: its own order and
+/// precisions when the config names them, else the server's.
+fn server_routing(config: &Config, id: &str) -> ProviderPreferences {
+    config
+        .model_routing()
+        .into_iter()
+        .find(|(model, _)| model.name() == id)
+        .map_or_else(|| config.routing.clone(), |(_, routing)| routing)
 }
 
 /// A provider that labels its vectors with the catalog id, so OpenAI's
