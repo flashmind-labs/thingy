@@ -24,7 +24,7 @@ use crate::{
     },
     protocol::{
         Approval, ApprovalField, SessionHost,
-        desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply, Request},
+        desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply, Request, SecretsProxy},
     },
 };
 use async_trait::async_trait;
@@ -247,14 +247,14 @@ impl RunCommandTool {
         }
     }
 
-    /// The tool, with `secrets` for commands on the server; `asks` when a
-    /// secret not allowed yet may show the user a card. Their names and
-    /// hosts go in the description; their values never do.
+    /// The tool, with `secrets` for commands; `asks` when a secret not
+    /// allowed yet may show the user a card. Their names and hosts go in the
+    /// description; their values never do.
     pub(crate) fn with_secrets(mut self, secrets: Arc<CommandSecrets>, asks: bool) -> Self {
         self.description.push_str(&format!(
-            " On the server only, secrets lists the user's secrets the command uses by name: each \
-             is in its environment as a placeholder that works only through Thingy's proxy, and \
-             only for its hosts. The user's secrets: {}.",
+            " secrets lists the user's secrets the command uses by name, on the server or the \
+             Mac: each is in its environment as a placeholder that works only through Thingy's \
+             proxy, and only for its hosts. The user's secrets: {}.",
             secrets.describe()
         ));
         self.secrets = Some(secrets);
@@ -308,7 +308,7 @@ impl Tool for RunCommandTool {
             parameters["properties"]["secrets"] = json!({
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "Names of the user's secrets the command uses, such as GITHUB_TOKEN, from the list in this tool's description. Server only, not with interactive."
+                "description": "Names of the user's secrets the command uses, such as GITHUB_TOKEN, from the list in this tool's description. Not with interactive."
             });
         }
 
@@ -415,13 +415,10 @@ impl RunCommandTool {
         let id = ctx.tool_call_id;
         let mac = self.devices.mac_label();
 
-        if !call.secrets.is_empty() {
+        if !call.secrets.is_empty() && interactive(&ctx.args) {
             return ToolResult::failure(
                 id,
-                format!(
-                    "Secrets work only in commands on the server, not on {mac}. Run it on the \
-                     server, or ask the user to run it themselves."
-                ),
+                "Secrets work only in a command that runs to its end: leave out interactive.",
             );
         }
 
@@ -440,6 +437,15 @@ impl RunCommandTool {
 
         let asks = ASKS_BEFORE_RUNNING || installs_with_brew(&call.command);
 
+        // One card per call: allowing the install must not allow a secret too.
+        if asks && !call.secrets.is_empty() {
+            return ToolResult::failure(
+                id,
+                "A Homebrew install does not take secrets: install first, then run the command \
+                 that uses them.",
+            );
+        }
+
         if asks && self.approved.as_deref() != Some(id) {
             return ToolResult::interrupt(
                 id,
@@ -454,10 +460,51 @@ impl RunCommandTool {
         }
 
         let wait = Duration::from_secs(call.timeout_secs) + REPLY_MARGIN;
-        let request = Request::RunCommand {
-            command: call.command,
-            cwd: call.cwd,
-            timeout_secs: call.timeout_secs,
+
+        // The lease and the tunnel live as long as the command runs there.
+        let (request, _held) = match call.secrets.is_empty() {
+            true => {
+                let request = Request::RunCommand {
+                    command: call.command,
+                    cwd: call.cwd,
+                    timeout_secs: call.timeout_secs,
+                };
+                (request, None)
+            }
+            false => {
+                let Some(secrets) = &self.secrets else {
+                    return ToolResult::failure(
+                        id,
+                        "Secrets are not available here. Run the command without them, or ask \
+                         the user to run it in the chat.",
+                    );
+                };
+                let lease = match secrets
+                    .lease(
+                        &call.secrets,
+                        &call.command,
+                        id,
+                        self.approved.as_deref(),
+                        self.asks_for_secrets,
+                    )
+                    .await
+                {
+                    Ok(lease) => lease,
+                    Err(result) => return *result,
+                };
+                let tunnel = secrets.app.open_mac_tunnel(secrets.user.id(), lease.addr());
+                let request = Request::RunWithSecrets {
+                    command: call.command,
+                    cwd: call.cwd,
+                    timeout_secs: call.timeout_secs,
+                    secrets: SecretsProxy {
+                        tunnel: tunnel.key().clone(),
+                        placeholders: lease.placeholders().clone(),
+                        ca_pem: lease.ca_pem().to_owned(),
+                    },
+                };
+                (request, Some((lease, tunnel)))
+            }
         };
         let progress = format!("Running a command on {mac}");
 

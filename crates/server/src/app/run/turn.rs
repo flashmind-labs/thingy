@@ -442,11 +442,13 @@ impl App {
             ..(*devices).clone()
         });
 
-        // Commands on the server use the user's secrets. A turn someone watches shows a card
-        // on a secret's first use; a routine's run and the turn's agents use only those the
-        // user allowed before.
-        let secrets_offered =
-            !untrusted && server == tools::ServerAccess::Runs && !vault.is_empty();
+        // Commands on the server or the Mac use the user's secrets; on the Mac they reach the
+        // server's proxy through the desktop link. A turn someone watches shows a card on a
+        // secret's first use; a routine's run and the turn's agents use only those the user
+        // allowed before.
+        let runs_somewhere =
+            server == tools::ServerAccess::Runs || matches!(devices.mac, tools::MacAccess::Full(_));
+        let secrets_offered = !untrusted && runs_somewhere && !vault.is_empty();
         let command_secrets = match secrets_offered {
             true => {
                 let answered = answer

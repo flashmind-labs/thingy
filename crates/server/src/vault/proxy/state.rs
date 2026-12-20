@@ -2,12 +2,15 @@
 //! commands hold them by.
 
 use super::{ca::Ca, serve};
-use crate::vault::{HostPattern, Placeholder, SecretName};
+use crate::{
+    protocol::desktop::{CA_BUNDLE_VARS, NODE_CA_VAR, PROXY_VARS},
+    vault::{HostPattern, Placeholder, SecretName},
+};
 use anyhow::{Context, Result};
 use rustls::{ClientConfig, RootCertStore, crypto::CryptoProvider, pki_types::CertificateDer};
 use secrecy::SecretString;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -143,12 +146,12 @@ impl Proxy {
     /// Placeholders for `grants`, live until the lease is dropped.
     pub fn lease(&self, grants: Vec<Grant>) -> Lease {
         let mut entries = crate::lock(&self.inner.entries);
-        let mut env = Vec::new();
+        let mut named = BTreeMap::new();
         let mut placeholders = Vec::new();
 
         for Grant { name, value, hosts } in grants {
             let placeholder = Placeholder::new(&name);
-            env.push((name.to_string(), placeholder.as_ref().to_owned()));
+            named.insert(name.to_string(), placeholder.as_ref().to_owned());
             placeholders.push(placeholder.clone());
             entries.insert(
                 placeholder.clone(),
@@ -161,27 +164,25 @@ impl Proxy {
             );
         }
 
+        let mut env: Vec<(String, String)> = named
+            .iter()
+            .map(|(name, placeholder)| (name.clone(), placeholder.clone()))
+            .collect();
         let proxy = format!("http://{}", self.addr);
-        for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        for var in PROXY_VARS {
             env.push((var.to_owned(), proxy.clone()));
         }
         let bundle = self.bundle.display().to_string();
-        for var in [
-            "SSL_CERT_FILE",
-            "REQUESTS_CA_BUNDLE",
-            "CURL_CA_BUNDLE",
-            "GIT_SSL_CAINFO",
-        ] {
+        for var in CA_BUNDLE_VARS {
             env.push((var.to_owned(), bundle.clone()));
         }
-        env.push((
-            "NODE_EXTRA_CA_CERTS".to_owned(),
-            self.ca_file.display().to_string(),
-        ));
+        env.push((NODE_CA_VAR.to_owned(), self.ca_file.display().to_string()));
 
         Lease {
             inner: self.inner.clone(),
+            addr: self.addr,
             placeholders,
+            named,
             env,
         }
     }
@@ -199,15 +200,34 @@ impl Proxy {
 /// A command's placeholders, live until it is dropped.
 pub struct Lease {
     inner: Arc<Inner>,
+    addr: SocketAddr,
     placeholders: Vec<Placeholder>,
+    /// Each secret's name and its placeholder.
+    named: BTreeMap<String, String>,
     env: Vec<(String, String)>,
 }
 
 impl Lease {
-    /// What the command's environment gets: each secret's placeholder, the
-    /// proxy and the CA bundle.
+    /// What the command's environment gets on the server: each secret's
+    /// placeholder, the proxy and the CA bundle.
     pub fn env(&self) -> &[(String, String)] {
         &self.env
+    }
+
+    /// Each secret's name and the placeholder that stands for it, for a
+    /// command elsewhere that reaches the proxy through a tunnel.
+    pub fn placeholders(&self) -> &BTreeMap<String, String> {
+        &self.named
+    }
+
+    /// Where the proxy listens, on the server's loopback.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The proxy's CA, PEM encoded.
+    pub fn ca_pem(&self) -> &str {
+        self.inner.ca.pem()
     }
 }
 

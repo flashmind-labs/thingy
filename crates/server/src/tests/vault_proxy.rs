@@ -22,11 +22,11 @@ const OTHER_VALUE: &str = "other-fake-value-987";
 
 /// What the test server received of each request: its authorization
 /// header, its path and query and its body.
-type Seen = Arc<Mutex<Vec<String>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<String>>>;
 
 /// An HTTPS server on loopback answering as every name in `names`, with a
 /// certificate from its own CA. It echoes what it received.
-async fn echo_server(names: &[&str]) -> (SocketAddr, CertificateDer<'static>, Seen) {
+pub(crate) async fn echo_server(names: &[&str]) -> (SocketAddr, CertificateDer<'static>, Seen) {
     let mut ca_params = CertificateParams::default();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca = CertifiedIssuer::self_signed(ca_params, KeyPair::generate().unwrap()).unwrap();

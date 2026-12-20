@@ -1,6 +1,10 @@
 //! Thingy's proxy for commands that use secrets: one HTTP proxy on the
 //! server's loopback for every command.
 //!
+//! A command on the user's Mac reaches it through a tunnel the desktop app
+//! opens on its link for each connection (`crate::app::desktop::MacTunnel`):
+//! the Mac gets the placeholders and the CA, never a value.
+//!
 //! A command run with secrets gets each as a [`Placeholder`] in its
 //! environment, `HTTPS_PROXY` pointing here and a CA bundle that trusts the
 //! proxy's own CA. For `CONNECT` to a host a live secret is allowed for, the
@@ -28,4 +32,4 @@ pub use state::{Grant, Lease, Proxy, ProxyConfig, SYSTEM_BUNDLE};
 
 #[cfg(test)]
 #[path = "../../tests/vault_proxy.rs"]
-mod tests;
+pub(crate) mod tests;

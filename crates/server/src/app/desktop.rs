@@ -2,13 +2,16 @@
 //! `thingy_proto::desktop`, and the sessions the assistant runs on them. The
 //! app dials in and keeps its connection open; the server opens one stream
 //! on it per turn that uses the Mac, which starts with `Begin` and ends with
-//! `End`.
+//! `End`. The Mac opens a stream of its own for each connection a command
+//! that uses secrets makes to the secrets proxy ([`MacTunnel`]).
 
 use super::App;
 use crate::{
     AsyncMutex,
     agent::planner::screen::Screens,
-    protocol::desktop::{Access, Push, Reply, Request, Work, read_frame, write_frame},
+    protocol::desktop::{
+        Access, MacStream, Push, Reply, Request, TunnelKey, Work, read_frame, write_frame,
+    },
     store::SignIn,
 };
 use anyhow::Result;
@@ -20,6 +23,7 @@ use iroh::{
 use std::{
     collections::HashMap,
     io, mem,
+    net::SocketAddr,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -37,6 +41,8 @@ use tokio::{
 const REPLY_WAIT: Duration = Duration::from_secs(60);
 /// How long ending a session may take before the stream is dropped.
 const END_WAIT: Duration = Duration::from_secs(5);
+/// How long a stream the Mac opens may take to say what it is.
+const OPENING_WAIT: Duration = Duration::from_secs(10);
 /// The longest goal the Mac shows while the assistant works.
 const MAX_GOAL_CHARS: usize = 80;
 
@@ -50,6 +56,39 @@ pub(crate) struct Desktops {
     links: Mutex<HashMap<EndpointId, Link>>,
     /// Orders the links, so the newest of a user's Macs is the one used.
     linked: AtomicU64,
+    /// The tunnels to the secrets proxy Macs may open now.
+    tunnels: Tunnels,
+}
+
+/// Live tunnel keys: the user whose Mac may use each, and where the proxy
+/// listens.
+type Tunnels = Arc<Mutex<HashMap<TunnelKey, Tunnel>>>;
+
+struct Tunnel {
+    user: String,
+    proxy: SocketAddr,
+}
+
+/// Lets `user`'s Mac open tunnels to the secrets proxy until it is dropped:
+/// as long as one command there runs with secrets.
+pub(crate) struct MacTunnel {
+    key: TunnelKey,
+    tunnels: Tunnels,
+}
+
+impl MacTunnel {
+    pub(crate) fn key(&self) -> &TunnelKey {
+        &self.key
+    }
+}
+
+impl Drop for MacTunnel {
+    fn drop(&mut self) {
+        self.tunnels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
 }
 
 struct Link {
@@ -114,6 +153,34 @@ impl Desktops {
         }
     }
 
+    /// A tunnel `user`'s Macs may open to the proxy at `proxy`.
+    pub(crate) fn open_tunnel(&self, user: &str, proxy: SocketAddr) -> MacTunnel {
+        let key = TunnelKey::generate();
+        let tunnel = Tunnel {
+            user: user.to_owned(),
+            proxy,
+        };
+
+        self.tunnels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.clone(), tunnel);
+        MacTunnel {
+            key,
+            tunnels: self.tunnels.clone(),
+        }
+    }
+
+    /// Where `key` leads, when it is live and belongs to `user`.
+    fn tunnel_of(&self, user: &str, key: &TunnelKey) -> Option<SocketAddr> {
+        self.tunnels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .filter(|tunnel| tunnel.user == user)
+            .map(|tunnel| tunnel.proxy)
+    }
+
     /// `user`'s Mac that linked last and is still open.
     pub(crate) fn of_user(&self, user: &str) -> Option<LinkedMac> {
         self.newest(user, |link| LinkedMac {
@@ -162,9 +229,15 @@ impl App {
             }
         };
         let pushed = self.desktops.add(&user, connection.clone(), name);
+        let taking = async {
+            tokio::join!(
+                take_pushes(&connection, pushed),
+                take_tunnels(&connection, &user, &self.desktops),
+            );
+        };
         let closed = tokio::select! {
             closed = connection.closed() => closed,
-            () = take_pushes(&connection, pushed) => connection.closed().await,
+            () = taking => connection.closed().await,
         };
         self.desktops.remove(&connection);
         log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
@@ -183,6 +256,12 @@ impl App {
         }
 
         Ok(Some(account.id))
+    }
+
+    /// A tunnel `user`'s Mac may open to the secrets proxy at `proxy`, while
+    /// the returned guard lives.
+    pub(crate) fn open_mac_tunnel(&self, user: &str, proxy: SocketAddr) -> MacTunnel {
+        self.desktops.open_tunnel(user, proxy)
     }
 
     /// `user`'s Mac and what they let the assistant do on it, when one is
@@ -233,6 +312,63 @@ async fn take_pushes(connection: &Connection, pushed: Pushed) {
                 }
             }
         }
+    }
+}
+
+/// Takes each stream the Mac opens both ways, until the connection closes:
+/// tunnels to the secrets proxy for a command of `user`'s running there.
+async fn take_tunnels(connection: &Connection, user: &str, desktops: &Desktops) {
+    let mut streams = JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accepted = connection.accept_bi() => {
+                let Ok((send, mut recv)) = accepted else { break };
+                let opened = timeout(OPENING_WAIT, read_frame::<MacStream>(&mut recv)).await;
+
+                let proxy = match opened {
+                    Ok(Ok(Some(MacStream::Tunnel { key }))) => desktops.tunnel_of(user, &key),
+                    Ok(Ok(Some(other))) => {
+                        log::debug!("an unknown stream from the Mac: {other:?}");
+                        None
+                    }
+                    Ok(Ok(None)) => None,
+                    Ok(Err(e)) => {
+                        log::debug!("a stream from the Mac broke: {e}");
+                        None
+                    }
+                    Err(_) => {
+                        log::debug!("a stream from the Mac did not say what it is in time");
+                        None
+                    }
+                };
+
+                let Some(proxy) = proxy else {
+                    log::info!("refused a tunnel from the Mac: its key is not live");
+                    continue;
+                };
+
+                streams.spawn(tunnel(send, recv, proxy));
+            }
+            Some(done) = streams.join_next() => {
+                if let Err(e) = done {
+                    log::warn!("a tunnel from the Mac panicked: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// Carries one of a Mac command's connections to the secrets proxy at `proxy`.
+async fn tunnel(send: SendStream, recv: RecvStream, proxy: SocketAddr) {
+    let carried = async {
+        let mut server = tokio::net::TcpStream::connect(proxy).await?;
+        let mut mac = tokio::io::join(recv, send);
+        tokio::io::copy_bidirectional(&mut mac, &mut server).await
+    };
+
+    if let Err(e) = carried.await {
+        log::debug!("a tunnel from the Mac ended: {e}");
     }
 }
 

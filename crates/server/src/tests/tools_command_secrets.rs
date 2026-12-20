@@ -348,7 +348,7 @@ async fn always_lets_every_chat_routine_and_agent_use_it_until_taken_back() {
 }
 
 #[tokio::test]
-async fn an_unknown_secret_or_the_mac_is_refused() {
+async fn an_unknown_secret_or_a_session_is_refused() {
     let setup = setup().await;
     let tool = tool(&setup, None).await;
 
@@ -394,4 +394,263 @@ async fn a_value_never_reaches_the_model_or_a_tools_arguments() {
         result.output(),
         "got sent [SECRET:GITHUB_TOKEN]; also [SECRET:GITHUB_TOKEN]"
     );
+}
+
+mod on_the_mac {
+    //! A command on the Mac reaches the server's proxy through a tunnel on
+    //! the desktop link, with the real value sent only from the server.
+
+    use super::*;
+    use crate::{
+        protocol::desktop::{
+            CommandRun, MacStream, Reply, Request, TunnelKey, read_frame, write_frame,
+        },
+        vault::proxy::tests::{Seen, echo_server},
+    };
+    use iroh::endpoint::Connection;
+    use std::process::Stdio;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        process::Command,
+        time::timeout,
+    };
+
+    const HOST: &str = "api.github.com";
+
+    struct Mac {
+        linked: testing::Linked,
+        user: Arc<User>,
+        vault: Arc<Vault>,
+        connection: Connection,
+        upstream_port: u16,
+        seen: Seen,
+        _endpoint: iroh::Endpoint,
+        _dir: tempfile::TempDir,
+    }
+
+    /// A linked Mac whose user saved GITHUB_TOKEN for api.github.com, and a
+    /// proxy that reaches a fake api.github.com.
+    async fn mac() -> Mac {
+        let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
+        let (user, endpoint, connection) = testing::dial_mac(&linked).await;
+        let app = &linked.app;
+        test_turn(&app.store, &UserKey::for_test(user.id()), CHAT, "hi", 1)
+            .await
+            .unwrap();
+        user.add_secret(
+            &app.credential_key,
+            &"GITHUB_TOKEN".parse().unwrap(),
+            &SecretString::from(VALUE),
+            &[HOST.parse().unwrap()],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (addr, ca, seen) = echo_server(&[HOST]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = Proxy::start(ProxyConfig {
+            dir: dir.path().to_owned(),
+            system_bundle: None,
+            extra_roots: vec![ca],
+            pins: vec![(HOST.to_owned(), addr)],
+        })
+        .await
+        .unwrap();
+        app.set_vault_proxy(proxy);
+        let vault = Arc::new(Vault::load(app, &user).await);
+
+        Mac {
+            linked,
+            user,
+            vault,
+            connection,
+            upstream_port: addr.port(),
+            seen,
+            _endpoint: endpoint,
+            _dir: dir,
+        }
+    }
+
+    /// `run_command` with the Mac, scrubbed as a turn's tools are.
+    async fn tool(mac: &Mac, approved: Option<&str>) -> Arc<dyn Tool> {
+        let app = &mac.linked.app;
+        let link = app
+            .mac_of(mac.user.id())
+            .expect("the Mac is linked")
+            .connection;
+        let devices = Devices {
+            server: ServerAccess::Off,
+            workspace: "/tmp".into(),
+            mac_name: None,
+            mac: MacAccess::Full(link),
+        };
+        let answer = match approved {
+            Some(_) => AllowFor::Chat,
+            None => AllowFor::Once,
+        };
+        let secrets = CommandSecrets::new(
+            app.clone(),
+            mac.user.clone(),
+            CHAT,
+            mac.vault.clone(),
+            answer,
+        )
+        .await;
+        let tool: Arc<dyn Tool> = Arc::new(
+            RunCommandTool::new(Arc::new(devices), approved.map(str::to_owned), None)
+                .with_secrets(Arc::new(secrets), true),
+        );
+        let owner = crate::app::terminals::ChatKey {
+            user: mac.user.id().to_owned(),
+            chat: CHAT,
+        };
+        sessions::scrub_tools(vec![tool], app, &owner, &mac.vault).remove(0)
+    }
+
+    /// Opens a tunnel with `key`, as the desktop app does for each of the
+    /// command's connections.
+    async fn open_tunnel(
+        connection: &Connection,
+        key: &TunnelKey,
+    ) -> tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream> {
+        let (mut send, recv) = connection.open_bi().await.unwrap();
+        write_frame(&mut send, &MacStream::Tunnel { key: key.clone() })
+            .await
+            .unwrap();
+        tokio::io::join(recv, send)
+    }
+
+    /// Serves one `RunWithSecrets` the way the desktop app does: a loopback
+    /// listener tunnels each connection to the server, and the command runs
+    /// with the placeholders, that listener as its proxy and the proxy's CA.
+    /// Returns the tunnel key it was given.
+    async fn serve_one(connection: Connection) -> TunnelKey {
+        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+        let Some(Request::RunWithSecrets {
+            command, secrets, ..
+        }) = read_frame::<Request>(&mut recv).await.unwrap()
+        else {
+            panic!("a command with secrets");
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let link = connection.clone();
+        let key = secrets.tunnel.clone();
+        let forwarding = tokio::spawn(async move {
+            while let Ok((mut local, _)) = listener.accept().await {
+                let mut tunnel = open_tunnel(&link, &key).await;
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut local, &mut tunnel).await;
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        std::fs::write(&ca, &secrets.ca_pem).unwrap();
+
+        let output = Command::new("bash")
+            .args(["-c", &command])
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .envs(&secrets.placeholders)
+            .env("HTTPS_PROXY", &proxy)
+            .env("CURL_CA_BUNDLE", &ca)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .unwrap();
+        forwarding.abort();
+
+        let reply = Reply::Ran(CommandRun {
+            exit_code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            timed_out: false,
+        });
+        write_frame(&mut send, &reply).await.unwrap();
+        send.finish().unwrap();
+        secrets.tunnel
+    }
+
+    #[tokio::test]
+    async fn a_command_on_the_mac_sends_the_value_from_the_server_only() {
+        let mac = mac().await;
+        let port = mac.upstream_port;
+        let args = json!({
+            "command": format!(
+                "curl -sS -H \"Authorization: Bearer $GITHUB_TOKEN\" https://{HOST}:{port}/user"
+            ),
+            "device": "mac",
+            "secrets": ["GITHUB_TOKEN"],
+        });
+
+        // The same card as on the server, and nothing reaches the Mac.
+        let asked = run(&tool(&mac, None).await, args.clone()).await;
+        assert!(
+            matches!(asked, ToolResult::Interrupt { .. }),
+            "a card: {asked:?}"
+        );
+
+        let serving = tokio::spawn(serve_one(mac.connection.clone()));
+        let ran = run(&tool(&mac, Some("call-1")).await, args).await;
+        let key = timeout(testing::WAIT, serving).await.unwrap().unwrap();
+        let output = ran.output();
+
+        assert!(matches!(ran, ToolResult::Success { .. }), "{output}");
+        let seen = mac.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "{output}");
+        assert!(
+            seen[0].contains(&format!("auth=Bearer {VALUE}")),
+            "{}",
+            seen[0]
+        );
+        // The echo came back to the Mac as the placeholder.
+        assert!(
+            output.contains("auth=Bearer thingy-secret-GITHUB_TOKEN-"),
+            "{output}"
+        );
+        assert!(!output.contains(VALUE), "{output}");
+
+        // Once the command ended, its key opens nothing.
+        let mut stale = open_tunnel(&mac.connection, &key).await;
+        let connect = format!("CONNECT {HOST}:{port} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+        let _ = stale.write_all(connect.as_bytes()).await;
+        let mut answer = Vec::new();
+        let read = timeout(testing::WAIT, stale.read_to_end(&mut answer)).await;
+        assert!(
+            matches!(read, Ok(Err(_)) | Ok(Ok(0))),
+            "a stale key is refused: {:?}",
+            String::from_utf8_lossy(&answer)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_brew_install_or_a_session_takes_no_secrets_on_the_mac() {
+        let mac = mac().await;
+        let tool = tool(&mac, Some("call-1")).await;
+
+        let brew = run(
+            &tool,
+            json!({"command": "brew install gh", "device": "mac", "secrets": ["GITHUB_TOKEN"]}),
+        )
+        .await;
+        assert!(brew.output().contains("does not take secrets"), "{brew:?}");
+
+        let interactive = run(
+            &tool,
+            json!({
+                "command": "gh auth login",
+                "device": "mac",
+                "secrets": ["GITHUB_TOKEN"],
+                "interactive": true,
+            }),
+        )
+        .await;
+        assert!(
+            interactive.output().contains("leave out interactive"),
+            "{interactive:?}"
+        );
+    }
 }

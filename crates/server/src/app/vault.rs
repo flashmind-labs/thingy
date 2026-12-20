@@ -15,16 +15,18 @@ const PROXY_DIR: &str = ".thingy/proxy";
 
 impl App {
     /// The secrets proxy, started the first time it is needed; `None` where
-    /// the server runs no commands or it could not start.
+    /// it could not start. Its files go in the workspace where the server
+    /// runs commands; elsewhere only Macs use it, through their tunnels, and
+    /// the files go in a temporary folder.
     pub(crate) async fn vault_proxy(&self) -> Option<&Proxy> {
         self.vault
             .get_or_init(|| async {
-                if !server_shell::available() {
-                    return None;
-                }
-
+                let dir = match server_shell::available() {
+                    true => Path::new(server_shell::WORKSPACE).join(PROXY_DIR),
+                    false => std::env::temp_dir().join("thingy-proxy"),
+                };
                 let config = ProxyConfig {
-                    dir: Path::new(server_shell::WORKSPACE).join(PROXY_DIR),
+                    dir,
                     system_bundle: Some(SYSTEM_BUNDLE.into()),
                     extra_roots: Vec::new(),
                     pins: Vec::new(),

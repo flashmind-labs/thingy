@@ -1,9 +1,9 @@
-//! The user's secrets in a turn (see `crate::vault`): `run_command` on the
-//! server takes `secrets` by name and runs with their placeholders and the
-//! secrets proxy. The first use of a secret shows the user a card: Allow
-//! runs that command only, This chat keeps it allowed in the chat, and
-//! Always keeps it allowed on its hosts for good, in every chat, routine and
-//! agent. Routines and agents show no card, so they use only what the user
+//! The user's secrets in a turn (see `crate::vault`): `run_command` takes
+//! `secrets` by name and runs with their placeholders and the secrets proxy,
+//! which a command on the Mac reaches through the desktop link. The first
+//! use of a secret shows the user a card: Allow runs that command only, This
+//! chat keeps it allowed in the chat, and Always keeps it allowed on its
+//! hosts for good, in every chat, routine and agent. Routines and agents show no card, so they use only what the user
 //! allowed before.
 //!
 //! Every tool result of a turn hides the secrets' values, should one ever

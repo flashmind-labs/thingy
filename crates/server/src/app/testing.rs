@@ -77,7 +77,7 @@ pub(crate) async fn with_mac_access(linked: &Linked, access: Access) -> FakeMac 
     (user, endpoint, tokio::spawn(serve(connection)))
 }
 
-async fn dial_mac(linked: &Linked) -> (Arc<User>, iroh::Endpoint, Connection) {
+pub(crate) async fn dial_mac(linked: &Linked) -> (Arc<User>, iroh::Endpoint, Connection) {
     let key = SecretKey::generate();
     let user = linked
         .app
