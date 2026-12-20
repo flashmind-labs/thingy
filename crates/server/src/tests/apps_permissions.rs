@@ -2345,6 +2345,21 @@ fn a_card_carries_every_argument_with_secrets_masked() {
     );
     // A call with no arguments carries none.
     assert_eq!(shown_arguments(&json!({})), "");
+    // A count of tokens shows; a file's base64 shows its start and how much more there is.
+    let data = "A".repeat(MAX_ARGUMENT_CHARS + 10);
+    let shown: Value = serde_json::from_str(&shown_arguments(
+        &json!({"max_tokens": 50, "access_tokens": ["t"], "data": data}),
+    ))
+    .unwrap();
+    assert_eq!(shown["max_tokens"], 50);
+    assert_eq!(shown["access_tokens"], MASKED);
+    assert_eq!(
+        shown["data"],
+        format!(
+            "{}… (and 10 more characters)",
+            "A".repeat(MAX_ARGUMENT_CHARS)
+        )
+    );
 }
 
 #[test]

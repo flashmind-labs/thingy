@@ -1199,10 +1199,25 @@ fn masked(value: &Value) -> Value {
         ),
         Value::Array(items) => Value::Array(items.iter().map(masked).collect()),
         Value::String(text) => match shown_text(text) {
-            shown if shown == text.trim() => Value::String(text.clone()),
+            shown if shown == text.trim() => Value::String(capped(text)),
             shown => Value::String(shown),
         },
         other => other.clone(),
+    }
+}
+
+/// Characters of one string argument a card's "All parameters" show, so a file sent as
+/// base64 does not ride along whole.
+pub(crate) const MAX_ARGUMENT_CHARS: usize = 4000;
+
+/// `text` up to [`MAX_ARGUMENT_CHARS`], saying how much more there is.
+fn capped(text: &str) -> String {
+    match text.char_indices().nth(MAX_ARGUMENT_CHARS) {
+        Some((end, _)) => {
+            let more = text[end..].chars().count();
+            format!("{}… (and {more} more characters)", &text[..end])
+        }
+        None => text.to_owned(),
     }
 }
 
@@ -1231,7 +1246,11 @@ fn secret_key(key: &str) -> bool {
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    PARTS.iter().any(|part| key.contains(part)) || WHOLE.contains(&key.as_str())
+    // A count of model tokens, such as `max_tokens`, is no secret.
+    let counts = (["max", "min", "num"].iter().any(|at| key.starts_with(at))
+        && key.ends_with("tokens"))
+        || key.contains("tokencount");
+    (!counts && PARTS.iter().any(|part| key.contains(part))) || WHOLE.contains(&key.as_str())
 }
 
 /// A Fastmail `{"name", "email"}` recipient as "Jo <jo@example.com>".
