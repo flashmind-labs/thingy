@@ -1566,6 +1566,12 @@ requests! {
     /// it. Servers from before it do not answer it, and the app offers no
     /// download.
     480 GetEmailAttachment { email: EmailRef, attachment: String, name: String } => Call<EmailAttachmentData>
+    /// Recent relationship runs, including automatic indexing.
+    481 ListMemoryImprovements {} => Call<Vec<MemoryImprovement>>
+    /// Start a server-owned pass over the caller's unreviewed facts.
+    482 StartMemoryImprovement { ids: Vec<String>, sources: bool } => Call<MemoryImprovement>
+    /// Pause after the current batch or resume unfinished work.
+    483 PauseMemoryImprovement { id: Uuid, paused: bool } => Call<MemoryImprovement>
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@ use flashmind::memory::search::rrf_fuse;
 use std::{collections::HashMap, time::Instant};
 use uuid::Uuid;
 
+mod improvements;
 mod logs;
 mod observations;
 pub(crate) use logs::{Merge, Merged};

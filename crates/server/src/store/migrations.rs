@@ -552,6 +552,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "chat title routine",
         include_str!("../../migrations/0125_chat_title_routine.sql"),
     ),
+    (
+        126,
+        "memory improvements",
+        include_str!("../../migrations/0126_memory_improvements.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

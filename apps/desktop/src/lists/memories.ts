@@ -108,7 +108,7 @@ interface MemFilter {
   read?: boolean;
 }
 
-type MemMode = "list" | "edit" | "clear" | "graph" | "audit";
+type MemMode = "list" | "edit" | "clear" | "graph" | "improve";
 export type MemAction = MemMode | "save" | "forget" | "clear-yes";
 
 export const MEM_SOURCE: Record<string, string> = { user: "You told Thingy", learned: "Learned in a chat", email: "From your email", slack: "From Slack" };
@@ -295,7 +295,7 @@ function pickMemory(index: number) {
 export async function memAction(a: MemAction) {
   const m = M.list[M.sel];
 
-  if (a === "list" || a === "graph" || a === "audit" || a === "clear" || a === "edit") {
+  if (a === "list" || a === "graph" || a === "improve" || a === "clear" || a === "edit") {
     if (a === "edit" && !m) return;
     M.mode = a;
     return drawMemories();
@@ -338,7 +338,7 @@ export async function memAction(a: MemAction) {
 }
 
 export function memKeys(e: KeyboardEvent, cmd: boolean) {
-  if (M.mode === "graph" || M.mode === "audit") return;
+  if (M.mode === "graph" || M.mode === "improve") return;
   if (M.mode === "edit") {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); memAction("save"); }
     return;

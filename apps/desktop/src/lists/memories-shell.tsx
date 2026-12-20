@@ -7,7 +7,7 @@ import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-hi
 import { ICON, Icon } from "../ui/icons.tsx";
 import { DELETED_CHAT, memoryOrigin } from "./memory-origin-state.ts";
 
-const MemoryAudit = lazy(() => import("./memory-audit.tsx"));
+const MemoryImprove = lazy(() => import("./memory-improve.tsx"));
 const MemoryGraph = lazy(() => import("./memory-graph.tsx"));
 
 interface Filter { key: string; label: string; about?: string; ids?: Set<string>; read?: boolean }
@@ -15,21 +15,21 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
   filters: Filter[]; picked: string; count: string; hints: HintViewModel;
   search(value: string): void; filter(key: string): void; act(action: MemAction): void; pick(index: number): void; menu(event: globalThis.MouseEvent, index: number): void;
   openChat(memory: Memory): void;
-  all: Memory[]; memories: Memory[]; selected: number; mode: "list" | "edit" | "clear" | "graph" | "audit"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
+  all: Memory[]; memories: Memory[]; selected: number; mode: "list" | "edit" | "clear" | "graph" | "improve"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
   sort: MemorySort; resort(sort: MemorySort): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { input.current?.focus(); }, [mode === "graph" || mode === "audit"]);
+  useLayoutEffect(() => { input.current?.focus(); }, [mode === "graph" || mode === "improve"]);
   const firstRead = filters.findIndex(item => item.read);
   const choose = (key: string) => { filter(key); input.current?.focus(); };
   const tabs = <div className="mg-tabs" role="group" aria-label="Memory view">
     <button aria-pressed={mode === "list"} onClick={() => act("list")}>List</button>
     <button aria-pressed={mode === "graph"} onClick={() => act("graph")}>Graph</button>
-    <button aria-pressed={mode === "audit"} onClick={() => act("audit")}>Audit</button>
+    <button aria-pressed={mode === "improve"} onClick={() => act("improve")}>Improve</button>
   </div>;
 
-  if (mode === "audit") return <Suspense fallback={<div className="dpad">Loading audit…</div>}>
-    <MemoryAudit memories={all} initialQuery={query} {...{ tabs, history, openChat, scopes, today, error }} />
+  if (mode === "improve") return <Suspense fallback={<div className="dpad">Loading runs…</div>}>
+    <MemoryImprove {...{ tabs, all, memories, loaded, error }} filtered={!!query || picked !== "all"} />
   </Suspense>;
 
   if (mode === "graph") return <Suspense fallback={<div className="dpad">Loading graph…</div>}>

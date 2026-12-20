@@ -985,10 +985,10 @@ impl LlmProvider for IndexAgent {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        assert_eq!(request.tools.len(), 3);
+        assert!(matches!(request.tools.len(), 3 | 4));
         assert!(request.tools.iter().all(|tool| matches!(
             tool.name.as_str(),
-            "set_observation" | "set_relation" | "skip_memory"
+            "set_observation" | "set_relation" | "skip_memory" | "search_related_memories"
         )));
         let turn = request
             .messages
@@ -1413,4 +1413,116 @@ async fn memory_audit_links_local_entities_and_protects_manual_reviews() {
     assert_eq!(audit.reviewed, vec![job.clone()]);
     assert!(user.edit_memory(&job, "Ana left Acme").await.unwrap());
     assert!(user.memory_audit().await.unwrap().reviewed.is_empty());
+}
+
+#[tokio::test]
+async fn manual_improvement_resumes_across_visits_and_counts_committed_results() {
+    use crate::protocol::{ImprovementStatus as Status, ReviewMemory};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test(store.clone(), "alice");
+    let other = User::for_test(store.clone(), "bob");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    let job = user.add_memory(fact("Ana joined Acme")).await.unwrap();
+    let extra = user.add_memory(fact("Tea with milk")).await.unwrap();
+    let foreign = other.add_memory(fact("Ana sibling")).await.unwrap();
+    let ids = [sister.clone(), job.clone(), extra.clone(), foreign];
+    let run = user.start_improvement(&ids, false).await.unwrap();
+    assert_eq!(run.total, 3);
+    assert_eq!(run.status, Status::Queued);
+    assert!(other.memory_improvements().await.unwrap().is_empty());
+    assert!(other.pause_improvement(run.id, true).await.is_err());
+    assert!(user.start_improvement(&ids, false).await.is_err());
+    assert_eq!(
+        user.pause_improvement(run.id, true).await.unwrap().status,
+        Status::Paused
+    );
+
+    let app = index_app(
+        &user,
+        vec![
+            ("search_related_memories", json!({"term":"Ana"})),
+            sibling(&sister),
+            ("set_relation", json!({"id":job,"subject":{"id":-1,"kind":"person","name":"Ana"},"predicate":"employer","object":{"id":-2,"kind":"organization","name":"Acme"}})),
+        ],
+    )
+    .await;
+    user.improve_next(&app, false).await.unwrap();
+    assert_eq!(user.memory_improvements().await.unwrap()[0].batches, 0);
+    user.review_memory(&ReviewMemory {
+        id: extra.clone(),
+        content: "Tea with milk".into(),
+        previous: None,
+        relation: None,
+    })
+    .await
+    .unwrap();
+    user.pause_improvement(run.id, false).await.unwrap();
+    drop(user);
+
+    let user = User::for_test(store, "alice");
+    user.improve_next(&app, false).await.unwrap();
+    let report = &user.memory_improvements().await.unwrap()[0];
+    assert_eq!(report.id, run.id);
+    assert_eq!(report.status, Status::Completed);
+    assert_eq!(
+        (report.relations, report.observations, report.skipped),
+        (1, 1, 1)
+    );
+    assert!(
+        report
+            .activity
+            .iter()
+            .any(|e| e.message.contains("related memories"))
+    );
+    assert!(!serde_json::to_string(report).unwrap().contains("Ana"));
+    assert_eq!(user.memory_graph().await.unwrap().len(), 2);
+    assert!(user.start_improvement(&[extra], false).await.is_err());
+
+    user.start_improvement(std::slice::from_ref(&job), false)
+        .await
+        .unwrap();
+    let app = index_app(&user, vec![("skip_memory", json!({"id":job}))]).await;
+    user.improve_next(&app, false).await.unwrap();
+    assert_eq!(user.memory_improvements().await.unwrap()[0].skipped, 1);
+    assert_eq!(user.memory_graph().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn failed_manual_improvement_retries_only_the_unsaved_memories() {
+    use crate::protocol::ImprovementStatus as Status;
+
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let one = user.add_memory(fact("Ana sister")).await.unwrap();
+    let two = user.add_memory(fact("Prefers green tea")).await.unwrap();
+    let run = user
+        .start_improvement(&[one.clone(), two.clone()], true)
+        .await
+        .unwrap();
+    user.improve_next(index_app(&user, vec![sibling(&one)]).await.as_ref(), false)
+        .await
+        .unwrap();
+    user.improve_next(index_app(&user, vec![]).await.as_ref(), false)
+        .await
+        .unwrap();
+    let report = &user.memory_improvements().await.unwrap()[0];
+    assert_eq!(report.status, Status::Failed);
+    assert!(
+        report
+            .activity
+            .iter()
+            .any(|e| e.message.contains("Using memories only"))
+    );
+    assert_eq!(report.observations, 1);
+    user.pause_improvement(run.id, false).await.unwrap();
+    let app = index_app(&user, vec![("skip_memory", json!({"id":two}))]).await;
+    user.improve_next(&app, false).await.unwrap();
+    let report = &user.memory_improvements().await.unwrap()[0];
+    assert_eq!(report.status, Status::Completed);
+    assert_eq!(
+        (report.observations, report.skipped, report.batches),
+        (1, 1, 3)
+    );
 }

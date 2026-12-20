@@ -49,6 +49,7 @@ pub(crate) enum ObservationWrite<'a> {
     Index,
     Replace,
     Review(&'a ReviewMemory),
+    Improve(&'a mut super::Improvement),
 }
 
 pub(crate) enum Candidates<'a> {
@@ -174,7 +175,7 @@ impl Store {
         &self,
         user: &UserKey,
         indexed: Vec<(MemoryRow, Option<Observation>)>,
-        mode: ObservationWrite<'_>,
+        mut mode: ObservationWrite<'_>,
     ) -> Result<Vec<String>> {
         if indexed.is_empty() {
             return Ok(Vec::new());
@@ -206,7 +207,8 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let mut saved = Vec::new();
         let reviewed = matches!(mode, ObservationWrite::Review(_));
-        let replace = matches!(mode, ObservationWrite::Replace);
+        let replace = matches!(mode, ObservationWrite::Replace)
+            || matches!(&mode, ObservationWrite::Improve(job) if !job.report.automatic);
 
         for ((row, item), text) in indexed.into_iter().zip(texts) {
             let scope = row.scope.stored().unwrap_or_default();
@@ -219,6 +221,8 @@ impl Store {
                 continue;
             }
 
+            // Skipping an existing fact must preserve its current links.
+            let skip = item.is_none() && matches!(mode, ObservationWrite::Improve(_));
             let result = sqlx::query(
                 "INSERT INTO memory_observations(memory_id, scope, entities, observation, model, embedding, reviewed)
                  SELECT m.id, $4, $5, $6, $7, $8, $9 FROM memories m
@@ -232,12 +236,24 @@ impl Store {
                  WHERE excluded.reviewed OR ($10 AND NOT memory_observations.reviewed)
                    OR memory_observations.observation=excluded.observation")
                 .bind(user.as_ref()).bind(&row.id).bind(&row.content).bind(scope)
-                .bind(entities).bind(item.map(Json)).bind(space.model.id).bind(vector).bind(reviewed).bind(replace)
+                .bind(entities).bind(item.as_ref().map(Json)).bind(space.model.id).bind(vector).bind(reviewed).bind(replace && !skip)
                 .execute(&mut *tx).await?;
 
-            if result.rows_affected() == 1 {
+            if result.rows_affected() == 1 || skip {
+                if let ObservationWrite::Improve(job) = &mut mode {
+                    job.record(&row.id, item.as_ref());
+                }
                 saved.push(row.id);
             }
+        }
+
+        if let ObservationWrite::Improve(job) = mode {
+            if saved.is_empty() {
+                job.fail("No changes saved. A memory may have changed during this batch.");
+            } else if job.report.automatic && !job.pending.is_empty() {
+                job.fail("Partial results saved. Unfinished memories will be checked again automatically.");
+            }
+            job.checkpoint(&mut tx, user).await?;
         }
 
         tx.commit().await?;

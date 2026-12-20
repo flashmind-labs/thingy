@@ -292,3 +292,24 @@ pub(super) async fn build_memory_relations(
     }
     Ok(cx.user.build_relations(&cx.app, &req.ids).await?)
 }
+
+pub(super) async fn list_memory_improvements(
+    cx: Cx,
+    _: ListMemoryImprovements,
+) -> Reply<Vec<MemoryImprovement>> {
+    Ok(cx.user.memory_improvements().await?)
+}
+
+pub(super) async fn start_memory_improvement(
+    cx: Cx,
+    req: StartMemoryImprovement,
+) -> Reply<MemoryImprovement> {
+    cx.user.start_improvement(&req.ids, req.sources).await
+}
+
+pub(super) async fn pause_memory_improvement(
+    cx: Cx,
+    req: PauseMemoryImprovement,
+) -> Reply<MemoryImprovement> {
+    cx.user.pause_improvement(req.id, req.paused).await
+}

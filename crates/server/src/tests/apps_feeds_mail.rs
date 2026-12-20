@@ -70,3 +70,24 @@ fn parses_outlook_page() {
     assert_eq!(second.body, "Booked");
     assert_eq!(page.next.as_deref(), Some("next"));
 }
+
+#[test]
+fn memory_evidence_searches_mail_without_unread_or_pagination_filters() {
+    let listing = Listing::Evidence("Example topic");
+    assert_eq!(listing.query_term(), "\"Example topic\" ");
+    let window = Window {
+        after: DateTime::UNIX_EPOCH,
+        before: Some(Utc::now()),
+    };
+    let search = listing.outlook(window);
+    assert_eq!(search["search"], "Example topic");
+    assert_eq!(search["top"], 5);
+    assert!(search.get("received_date_time_ge").is_none());
+    assert!(search.get("received_date_time_lt").is_none());
+    assert!(search.get("is_read").is_none());
+    let unread = Listing::Unread.outlook(window);
+    assert_eq!(unread["top"], PAGE_SIZE);
+    assert_eq!(unread["is_read"], false);
+    assert!(unread.get("search").is_none());
+    assert!(unread.get("received_date_time_ge").is_some());
+}

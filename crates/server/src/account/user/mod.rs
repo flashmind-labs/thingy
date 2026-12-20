@@ -41,7 +41,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{OnceCell, broadcast},
+    sync::{Notify, OnceCell, broadcast},
     time::{Interval, MissedTickBehavior, interval},
 };
 
@@ -96,6 +96,8 @@ pub struct User {
     starter_refreshes: Mutex<VecDeque<Instant>>,
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
+    improvement_ready: Notify,
+    improvement_batch: Mutex<Option<(uuid::Uuid, Weak<crate::memory::memories::graph::Batch>)>>,
     /// Ends the background loops `start` began, once the account is gone.
     stopped: CancellationToken,
 }
@@ -129,6 +131,8 @@ impl User {
             starters: AsyncMutex::new(None),
             starter_refreshes: Mutex::default(),
             syncing: Mutex::new(HashSet::new()),
+            improvement_ready: Notify::new(),
+            improvement_batch: Mutex::default(),
             stopped: CancellationToken::new(),
         })
     }
@@ -227,12 +231,13 @@ impl User {
             let mut ticks = interval(Duration::from_secs(300));
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-            while user.tick(&mut ticks).await {
-                if background_paused() {
-                    continue;
-                }
-
-                if let Err(error) = user.index_observations(&graph_app).await {
+            loop {
+                let automatic = tokio::select! {
+                    _ = user.stopped.cancelled() => break,
+                    _ = user.improvement_ready.notified() => false,
+                    _ = ticks.tick() => !background_paused(),
+                };
+                if let Err(error) = user.improve_next(&graph_app, automatic).await {
                     log::warn!("unable to index memory relationships: {error}; user={user}");
                 }
             }

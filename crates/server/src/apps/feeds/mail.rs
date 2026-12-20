@@ -163,18 +163,51 @@ struct Page {
 
 /// Which emails a listing returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Listing {
+enum Listing<'a> {
     All,
     Unread,
+    Evidence(&'a str),
 }
 
-impl Listing {
-    /// The Gmail-style search term Gmail and Fastmail take for it.
-    fn query_term(self) -> &'static str {
+impl Listing<'_> {
+    fn limit(self) -> usize {
         match self {
-            Listing::All => "",
-            Listing::Unread => "is:unread ",
+            Self::Evidence(_) => 5,
+            Self::All | Self::Unread => PAGE_SIZE,
         }
+    }
+
+    /// The Gmail-style search term Gmail and Fastmail take for it.
+    fn query_term(self) -> String {
+        match self {
+            Self::All => String::new(),
+            Self::Unread => "is:unread ".to_owned(),
+            Self::Evidence(term) => format!("\"{term}\" "),
+        }
+    }
+
+    fn outlook(self, window: Window) -> Value {
+        let mut args = json!({
+            "folder": "allfolders",
+            "top": self.limit(),
+            "select": OUTLOOK_FIELDS,
+        });
+        // Outlook cannot combine full-text search with date filters.
+        if let Self::Evidence(term) = self {
+            args["search"] = json!(term);
+            return args;
+        }
+
+        args["received_date_time_ge"] =
+            json!(window.after.to_rfc3339_opts(SecondsFormat::Secs, true));
+        if let Some(before) = window.before {
+            args["received_date_time_lt"] =
+                json!(before.to_rfc3339_opts(SecondsFormat::Secs, true));
+        }
+        if self == Self::Unread {
+            args["is_read"] = json!(false);
+        }
+        args
     }
 }
 
@@ -213,9 +246,13 @@ impl<'a> Source<'a> {
         })
     }
 
-    async fn page(&self, window: Window, listing: Listing, cursor: Option<&str>) -> Result<Page> {
+    async fn page(
+        &self,
+        window: Window,
+        listing: Listing<'_>,
+        cursor: Option<&str>,
+    ) -> Result<Page> {
         let Window { after, before } = window;
-
         match self {
             Source::Gmail(client) => {
                 // Gmail reads Unix seconds after `after:`.
@@ -234,7 +271,7 @@ impl<'a> Source<'a> {
                 }
                 // Composio refuses a page of long emails as too large, so the
                 // same page is asked for again with fewer emails.
-                let mut size = PAGE_SIZE;
+                let mut size = listing.limit();
                 let response = loop {
                     arguments["max_results"] = json!(size);
 
@@ -264,7 +301,7 @@ impl<'a> Source<'a> {
                     let _ = write!(query, " before:{}", before.format("%Y-%m-%d"));
                 }
 
-                let mut arguments = json!({"query": query, "limit": PAGE_SIZE});
+                let mut arguments = json!({"query": query, "limit": listing.limit()});
 
                 if let Some(cursor) = cursor {
                     arguments["cursor"] = json!(cursor);
@@ -277,21 +314,7 @@ impl<'a> Source<'a> {
                 client,
                 sent_folder,
             } => {
-                let mut arguments = json!({
-                    "folder": "allfolders",
-                    "received_date_time_ge": after.to_rfc3339_opts(SecondsFormat::Secs, true),
-                    "top": PAGE_SIZE,
-                    "select": OUTLOOK_FIELDS,
-                });
-
-                if let Some(before) = before {
-                    arguments["received_date_time_lt"] =
-                        json!(before.to_rfc3339_opts(SecondsFormat::Secs, true));
-                }
-
-                if listing == Listing::Unread {
-                    arguments["is_read"] = json!(false);
-                }
+                let mut arguments = listing.outlook(window);
 
                 if let Some(cursor) = cursor {
                     arguments["page_token"] = json!(cursor);
@@ -307,6 +330,22 @@ impl<'a> Source<'a> {
                 parse_outlook(&response.data, sent_folder.as_deref())
             }
         }
+    }
+
+    /// One page, without changing read flags or the daily sync cursor.
+    pub(crate) async fn evidence(&self, term: &str) -> Result<Vec<String>> {
+        let window = Window {
+            after: Utc::now() - Days::days(365),
+            before: None,
+        };
+        let page = self.page(window, Listing::Evidence(term), None).await?;
+        Ok(page
+            .emails
+            .into_iter()
+            .filter(|email| !email.bulk && email.received >= window.after)
+            .take(5)
+            .map(|email| clip(&email.render(400), 700))
+            .collect())
     }
 
     /// Replaces a Fastmail preview with the whole body, keeping the preview on failure.
@@ -327,11 +366,11 @@ impl<'a> Source<'a> {
     }
 
     /// Pages of emails received after `after`, each fetched once the previous is taken.
-    fn pages(
-        &self,
+    fn pages<'b>(
+        &'b self,
         window: Window,
-        listing: Listing,
-    ) -> impl Stream<Item = Result<Vec<Email>>> + '_ {
+        listing: Listing<'b>,
+    ) -> impl Stream<Item = Result<Vec<Email>>> + 'b {
         // `None` once the last page is out; `Some(None)` before the first.
         let start: (Option<Option<String>>, usize) = (Some(None), 1);
         stream::try_unfold(start, move |(cursor, number)| async move {
@@ -358,7 +397,7 @@ impl<'a> Source<'a> {
     }
 
     /// Every email received after `after`.
-    async fn list(&self, after: DateTime<Utc>, listing: Listing) -> Result<Vec<Email>> {
+    async fn list(&self, after: DateTime<Utc>, listing: Listing<'_>) -> Result<Vec<Email>> {
         let window = Window {
             after,
             before: None,

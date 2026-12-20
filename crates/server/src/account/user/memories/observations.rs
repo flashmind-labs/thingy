@@ -81,10 +81,8 @@ impl User {
             return Ok(refreshed);
         }
 
-        let saved = self
-            .annotate_batch(app, rows, ObservationWrite::Index)
-            .await?;
-        Ok(refreshed + saved.len())
+        let saved = self.automatic_improvement(app, rows).await?;
+        Ok(refreshed + saved)
     }
 
     pub(crate) async fn build_relations(&self, app: &App, ids: &[String]) -> Result<Vec<String>> {
@@ -112,7 +110,7 @@ impl User {
         let known = self.store.known_observations(&self.key, &rows).await?;
         let batch = Arc::new(Batch::new(rows, known)?);
         let result = app
-            .annotate_memories(self.id(), batch.clone(), &self.stopped)
+            .annotate_memories(self.id(), batch.clone(), &self.stopped, Vec::new())
             .await;
         // Keep valid calls even if a later call timed out. Unvisited rows stay pending.
         let saved = self

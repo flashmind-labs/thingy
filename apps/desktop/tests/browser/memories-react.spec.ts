@@ -128,76 +128,93 @@ const auditSetup = {
   list_memory_reads: [], list_memory_history: [], list_memory_audit: { links: auditLinks, reviewed: ["4"] },
 };
 
-test("audit builds and removes a relationship without changing the source fact", async ({ page }) => {
-  const link = { id: "1", subject: person, predicate: "works at", object: { id: "n", kind: "organization", name: "Northwind", aliases: [] }, scope: "" };
-  await openDesktop(page, { ...auditSetup, review_memory: link });
+const time = "2026-05-01T10:00:00Z";
+const run = {
+  id: "run", automatic: false, sources: true, status: "running", started: time, updated: time,
+  source_reads: 1, source_unavailable: false, total: 3, relations: 1, observations: 0, skipped: 0, batches: 1,
+  activity: [{ at: time, memory_id: "2", message: "Saved relationship" },
+    { at: time, memory_id: null, message: "Searching Gmail" }],
+};
+
+test("improvement excludes reviews, requires source opt-in and follows a background run", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [], start_memory_improvement: run });
   await page.evaluate(() => window.__navigation.open("memories"));
-  await page.getByRole("button", { name: "Audit" }).click();
-  const panel = page.getByRole("complementary", { name: "Review memory" });
-  await expect(panel.getByText("She joined the company in May.")).toBeVisible();
-  await page.getByRole("button", { name: "Unlinked", exact: true }).click();
-  const from = panel.getByLabel("From", { exact: true });
-  await expect(from.locator("option")).toHaveCount(4);
-  await from.selectOption("a");
-  await panel.getByLabel("Relationship label").fill("works at");
-  const to = panel.getByLabel("To", { exact: true });
-  await to.selectOption("a");
-  await expect(panel.getByText("Choose two different entities.")).toBeVisible();
-  await to.selectOption("new");
-  await panel.getByLabel("To type").selectOption("organization");
-  await panel.getByLabel("To name").fill("Northwind");
-  await panel.getByRole("button", { name: "Save relationship" }).click();
-  await expect(page.getByText("Relationship saved")).toBeVisible();
-  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "review_memory")?.args)).toEqual({
-    review: { id: "1", content: auditFacts[0], previous: null, relation: { subject: { id: "a", name: "Ana", kind: "person" },
-      predicate: "works at", object: { id: null, name: "Northwind", kind: "organization" } } },
-  });
-  await page.getByRole("button", { name: "Reviewed", exact: true }).first().click();
-  await expect(panel.getByLabel("Relationship label")).toHaveValue("works at");
-  await page.evaluate(() => window.__navigation.respond("review_memory", null));
-  await panel.getByText("Remove link").click();
-  await panel.getByText("Confirm removal").click();
-  await expect(page.getByText("Reviewed without a link")).toBeVisible();
-  await expect(panel.getByText(auditFacts[0])).toBeVisible();
-  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "review_memory").at(-1)?.args))
-    .toEqual({ review: { id: "1", content: auditFacts[0], previous: link, relation: null } });
+  const improve = page.getByRole("button", { name: "Improve", exact: true });
+  await improve.click();
+  const sources = page.getByRole("checkbox", { name: /connected email/ });
+  await expect(sources).not.toBeChecked();
+  await sources.check();
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), run);
+  await page.getByRole("button", { name: "Improve memories" }).click();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "start_memory_improvement")?.args))
+    .toMatchObject({ sources: true, ids: expect.arrayContaining(["1", "2", "3"]) });
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "start_memory_improvement")?.args)).not.toMatchObject({ ids: expect.arrayContaining(["4"]) });
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+  await page.getByText("View activity").click();
+  await expect(page.getByText("Ana lives in Lisbon.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Manual · 1 connected search")).toBeVisible();
+  const paused = { ...run, status: "paused" };
+  await page.evaluate(value => {
+    window.__navigation.respond("pause_memory_improvement", value);
+    window.__navigation.respond("list_memory_improvements", [value]);
+  }, paused);
+  await page.getByRole("button", { name: "Pause after batch" }).click();
+  await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "pause_memory_improvement")?.args)).toEqual({ id: "run", paused: true });
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const completed = { ...run, status: "completed", observations: 1, skipped: 1, activity: run.activity.slice(0, 1) };
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), completed);
+  await improve.click();
+  await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("3 of 3 processed")).toBeVisible();
+  await page.getByText("View activity").click();
 });
 
-test("building relationships skips reviews, separates scopes and retries unfinished facts", async ({ page }) => {
-  await openDesktop(page, { ...auditSetup, build_memory_relations: ["1"] });
+test("filtered improvement only sends matching memories and uses no connected sources by default", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [], start_memory_improvement: run });
   await page.evaluate(() => window.__navigation.open("memories"));
-  await page.getByRole("button", { name: "Audit" }).click();
-  const calls = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "build_memory_relations").map(c => c.args));
-  await page.getByText("Build relationships").click();
-  await expect(page.getByText(/3 unreviewed memories/)).toBeVisible();
-  expect(await calls()).toEqual([]);
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("No memories");
-  expect(await calls()).toEqual([{ ids: ["1", "2"] }, { ids: ["2"] }]);
-  await page.evaluate(() => window.__navigation.respond("build_memory_relations", ["2", "3"]));
-  await page.getByText("Retry remaining").click();
-  await expect(page.getByText(/Processed 3 memories/)).toBeVisible();
-  expect(await calls()).toEqual([{ ids: ["1", "2"] }, { ids: ["2"] }, { ids: ["2"] }, { ids: ["3"] }]);
+  await page.getByPlaceholder("Search memories").fill("Porto");
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByText("1 matching memory")).toBeVisible();
+  await page.getByRole("button", { name: "Improve memories" }).click();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "start_memory_improvement")?.args)).toEqual({ ids: ["3"], sources: false });
 });
 
-test("audit finds aliases in a large collection and accepts a suggested link", async ({ page }) => {
-  const links = Array.from({ length: 72 }, (_, i) => ({
-    id: String(i + 10), scope: "", subject: null, predicate: "knows",
-    object: { id: String(i), name: "Person " + i, kind: "person", aliases: ["Alias " + i] },
-  }));
-  const memories = links.map(link => ({ ...auditMemories[0], id: link.id, content: "Met " + link.object.name }));
-  await openDesktop(page, { ...auditSetup, list_memories: memories, list_memory_audit: { links, reviewed: [] }, review_memory: links[0] });
+test("a failed manual run stays visible during automatic work and can retry when idle", async ({ page }) => {
+  const failed = { ...run, source_unavailable: true, status: "failed", activity: [{ at: time, message: "Batch failed", memory_id: null }] };
+  const automatic = { ...run, automatic: true, sources: false, id: "auto", activity: [] };
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [automatic, failed], pause_memory_improvement: run });
   await page.evaluate(() => window.__navigation.open("memories"));
-  await page.getByRole("button", { name: "Audit" }).click();
-  await page.getByRole("button", { name: "Unreviewed" }).click();
-  await page.getByLabel("To entity search").fill("Alias 71");
-  const to = page.getByLabel("To", { exact: true });
-  await expect(to.locator("option")).toHaveCount(4);
-  await expect(to.locator("option").last()).toContainText("Person 71");
-  await page.getByRole("button", { name: "Mark reviewed" }).click();
-  await expect(page.getByText("Relationship saved")).toBeVisible();
-  await expect(page.getByRole("complementary").getByText("Met Person 1", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "review_memory")?.args)).toMatchObject({
-    review: { id: "10", previous: links[0], relation: { subject: null, predicate: "knows", object: { id: "0" } } },
-  });
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry remaining" });
+  await expect(retry).toBeDisabled();
+  await expect(page.getByText(/Some connected sources were unavailable/)).toBeVisible();
+  await expect(page.getByText("Batch failed", { exact: true }).first()).toBeVisible();
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), failed);
+  await retry.click();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "pause_memory_improvement")?.args)).toEqual({ id: "run", paused: false });
+});
+
+test("an unavailable server never implies that work is complete", async ({ page }) => {
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: null });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Run status unavailable");
+  await expect(page.getByRole("button", { name: "Improve memories" })).toHaveCount(0);
+});
+
+test("live progress fits a narrow window and updates without reopening Improve", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 660 });
+  await openDesktop(page, { ...auditSetup, list_memory_improvements: [run] });
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await page.getByRole("button", { name: "Improve", exact: true }).click();
+  await expect(page.getByText("1 of 3 processed")).toBeVisible();
+  await page.getByText("View activity").click();
+  await expect(page.getByText("Saved relationship")).toBeVisible();
+  expect(await page.locator(".mi-scroll").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const completed = { ...run, status: "completed", observations: 2, activity: run.activity.slice(0, 1) };
+  await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), completed);
+  await expect(page.getByText("3 of 3 processed")).toBeVisible();
+  await expect(page.getByText("Saved relationship")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause after batch" })).toHaveCount(0);
 });

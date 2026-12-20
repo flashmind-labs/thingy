@@ -3,9 +3,10 @@
 
 use crate::{error::Result, thingy::Service};
 use thingy_proto::{
-    BuildMemoryRelations, ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph,
-    ListMemoryHistory, ListMemoryReads, MemoryAudit, MemoryLink, MemoryRead, MemoryVersion,
-    MergeMemoryEntities, ReviewMemory, UpdateMemory, UpdateMemoryRelation,
+    ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph, ListMemoryHistory,
+    ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement, MemoryLink,
+    MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, StartMemoryImprovement,
+    UpdateMemory, UpdateMemoryRelation,
 };
 use uuid::Uuid;
 
@@ -84,14 +85,24 @@ pub async fn list_memory_audit(thingy: Service<'_>) -> Result<MemoryAudit> {
 }
 
 #[tauri::command]
-pub async fn review_memory(
-    thingy: Service<'_>,
-    review: ReviewMemory,
-) -> Result<Option<MemoryLink>> {
-    thingy.call(review).await
+pub async fn list_memory_improvements(thingy: Service<'_>) -> Result<Vec<MemoryImprovement>> {
+    thingy.call(ListMemoryImprovements {}).await
 }
 
 #[tauri::command]
-pub async fn build_memory_relations(thingy: Service<'_>, ids: Vec<String>) -> Result<Vec<String>> {
-    thingy.call(BuildMemoryRelations { ids }).await
+pub async fn start_memory_improvement(
+    thingy: Service<'_>,
+    ids: Vec<String>,
+    sources: bool,
+) -> Result<MemoryImprovement> {
+    thingy.call(StartMemoryImprovement { ids, sources }).await
+}
+
+#[tauri::command]
+pub async fn pause_memory_improvement(
+    thingy: Service<'_>,
+    id: Uuid,
+    paused: bool,
+) -> Result<MemoryImprovement> {
+    thingy.call(PauseMemoryImprovement { id, paused }).await
 }

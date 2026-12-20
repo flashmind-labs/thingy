@@ -3,7 +3,46 @@
 
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImprovementStatus {
+    Queued,
+    Running,
+    Pausing,
+    Paused,
+    Completed,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
+    /// A bounded activity log, without copies of source messages or memory text.
+    pub struct ImprovementEvent {
+        pub at: String,
+        pub message: String,
+        pub memory_id: Option<String>,
+    }
+
+    pub struct MemoryImprovement {
+        pub id: Uuid,
+        pub status: ImprovementStatus,
+        pub automatic: bool,
+        pub sources: bool,
+        #[serde(default)]
+        pub source_reads: u32,
+        #[serde(default)]
+        pub source_unavailable: bool,
+        pub started: String,
+        pub updated: String,
+        pub total: u32,
+        pub relations: u32,
+        pub observations: u32,
+        pub skipped: u32,
+        pub batches: u32,
+        pub activity: Vec<ImprovementEvent>,
+    }
+
     /// One mention. The id is stable across names for the same entity.
     pub struct MemoryEntity {
         pub id: Uuid,

@@ -2,7 +2,10 @@
 
 use crate::{
     lock,
-    protocol::{MemoryEndpoint, MemoryEntity, MemoryLink, MemoryRelation},
+    protocol::{
+        ImprovementEvent, MemoryEndpoint, MemoryEntity, MemoryImprovement, MemoryLink,
+        MemoryRelation,
+    },
     store::MemoryRow,
 };
 use anyhow::{Result, ensure};
@@ -11,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Write, sync::Mutex};
 use uuid::Uuid;
 
+mod evidence;
 mod tools;
+pub(crate) use evidence::lookups;
 pub(crate) use tools::{batch_tools, keeper_tools};
 
 const MAX_ENTITY: usize = 160;
@@ -259,6 +264,11 @@ impl Observation<i32> {
 struct State {
     ids: HashMap<i32, Identity>,
     edits: HashMap<String, Option<Observation>>,
+    activity: Vec<ImprovementEvent>,
+    lookups: usize,
+    prepared: Option<ImprovementEvent>,
+    source_reads: u32,
+    source_unavailable: bool,
 }
 
 pub(crate) struct Batch {
@@ -321,7 +331,35 @@ impl Batch {
             .transpose()?;
         state.ids = ids;
         state.edits.insert(id.to_owned(), resolved);
+        let count = state.edits.len();
+        state.prepared = Some(ImprovementEvent {
+            at: chrono::Utc::now().to_rfc3339(),
+            message: format!("Prepared {count} of {} in this batch", self.rows.len()),
+            memory_id: Some(id.to_owned()),
+        });
         Ok(())
+    }
+
+    pub(crate) fn add_activity(&self, report: &mut MemoryImprovement) {
+        let state = lock(&self.state);
+        report.activity.extend_from_slice(&state.activity);
+        report.source_reads += state.source_reads;
+        report.source_unavailable |= state.source_unavailable;
+    }
+
+    pub(crate) fn note(&self, message: impl Into<String>) {
+        let mut state = lock(&self.state);
+        if state.activity.len() < 32 {
+            state.activity.push(ImprovementEvent {
+                at: chrono::Utc::now().to_rfc3339(),
+                message: message.into(),
+                memory_id: None,
+            });
+        }
+    }
+
+    pub(crate) fn prepared(&self) -> Option<ImprovementEvent> {
+        lock(&self.state).prepared.clone()
     }
 
     pub(crate) fn take_edits(&self) -> Vec<(MemoryRow, Option<Observation>)> {

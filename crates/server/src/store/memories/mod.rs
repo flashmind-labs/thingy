@@ -7,6 +7,8 @@ use meta::{Meta, expiry, meta_map, now_text, owned_by, row_from};
 pub use scope::Scope;
 
 mod graph;
+mod improvements;
+pub(crate) use improvements::Improvement;
 mod search;
 pub(super) use graph::init_graph;
 pub(crate) use graph::{Candidates, ObservationWrite};

@@ -290,22 +290,51 @@ async fn slack(client: &ComposioClient, tool: &str, arguments: Value) -> Result<
     Ok(response.data)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Order {
+    Asc,
+    Desc,
+}
+
 /// Runs one Slack search and returns its `messages` object.
-async fn search(client: &ComposioClient, query: &str, count: u64, page: u64) -> Result<Value> {
+async fn search(
+    client: &ComposioClient,
+    query: &str,
+    count: u64,
+    page: u64,
+    order: Order,
+) -> Result<Value> {
     let arguments = json!({
         "query": query,
         "count": count,
         "page": page,
         "sort": "timestamp",
-        "sort_dir": "asc",
+        "sort_dir": order,
     });
     let mut data = slack(client, "SLACK_SEARCH_MESSAGES", arguments).await?;
     Ok(data["messages"].take())
 }
 
+/// One page of matching messages, without marking anything seen.
+pub(crate) async fn evidence(user: &User, term: &str) -> Result<Vec<String>> {
+    let client = user.composio_client().context("Slack is unavailable")?;
+    let result = search(&client, &format!("\"{term}\""), 5, 1, Order::Desc).await?;
+    Ok(parse_matches(&result)
+        .into_iter()
+        .take(5)
+        .map(|m| {
+            clip(
+                &format!("{} {}: {}", m.at.date_naive(), m.handle, m.text),
+                600,
+            )
+        })
+        .collect())
+}
+
 /// The user's own Slack id, from a message they wrote.
 async fn own_id(client: &ComposioClient) -> Result<Option<String>> {
-    let messages = search(client, "from:me", 1, 1).await?;
+    let messages = search(client, "from:me", 1, 1, Order::Asc).await?;
     Ok(messages["matches"]
         .as_array()
         .and_then(|matches| matches.first())
@@ -320,7 +349,7 @@ async fn list(client: &ComposioClient, after: DateTime<Utc>) -> Result<Vec<Messa
     let mut messages = Vec::new();
 
     for page in 1..=MAX_PAGES {
-        let result = search(client, &query, PAGE_SIZE, page)
+        let result = search(client, &query, PAGE_SIZE, page, Order::Asc)
             .await
             .with_context(|| format!("page {page}"))?;
         let pages = result["paging"]["pages"].as_u64().unwrap_or(1);
