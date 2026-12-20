@@ -40,11 +40,11 @@ async function clickInPlace(page: Page, target: Locator) {
 /// Waits out a fold's transition and the frames after it.
 const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => setTimeout(() => requestAnimationFrame(() => resolve()), 400)));
 
-/// A finished turn with a long thought and steps, last in the chat.
+/// A finished turn whose steps and long thought fold under one line, last in the chat.
 function workedTurn() {
   return [
     { role: "user", text: "Tidy my inbox", at: 10, images: [], model: "", thinking: "" },
-    { role: "assistant", steps: [{ kind: "thinking", text: "Looking at the inbox. ".repeat(40) }, { kind: "text", html: "<p>Progress so far.</p>" }, { kind: "tool", ...search }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" },
+    { role: "assistant", steps: [{ kind: "text", html: "<p>Progress so far.</p>" }, ...["Search mail", "Read mail", "Search folders", "Read receipts"].map(label => ({ kind: "tool", ...search, label })), { kind: "thinking", text: "Looking at the inbox. ".repeat(40) }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" },
   ];
 }
 

@@ -280,6 +280,9 @@ test("the line says what the thought being written says now", () => {
   // A new heading is what it thinks now.
   think(steps, " three.\n\n## Sorting receipts\nSome are old.", 10);
   assert.equal(thinkingNow(steps), "Sorting receipts");
+  // Folded, the thought is hidden under a line that opens to it.
+  assert.deepEqual(shown(layout(steps, true, false)), ["start [Thinking]: "]);
+  assert.deepEqual(shown(layout(steps, true, false, new Set(["start"]))), ["start [Thinking, open]: thinking **Reading the inbox**\n\nThere are three.\n\n## Sorting receipts\nSome are old."]);
 
   // Once a call starts, the thought ended: nothing to say.
   startTool(steps, tool("a"), 20);

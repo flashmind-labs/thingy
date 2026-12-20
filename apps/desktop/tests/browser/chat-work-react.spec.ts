@@ -281,6 +281,9 @@ test("streamed thought updates keep the thought body mounted", async ({ page }) 
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "thoughtEvent"))).toBe("function");
   await page.evaluate(() => Reflect.get(window, "thoughtEvent")({ kind: "reasoning", delta: "First thought" }));
+  // Folded, the live line says it; its box's line opens to it.
+  await expect(page.locator(".dlive .lb")).toHaveText("First thought");
+  await page.locator(".tools .hd[data-turn]").click();
   const thought = page.locator(".tools .kk[data-kk]");
   await expect(thought).toContainText("First thought");
   await thought.evaluate(el => Reflect.set(window, "thoughtBody", el));
@@ -428,8 +431,16 @@ test("thought and steps toggle through React handlers and keep their rows", asyn
     send({ kind: "tool_started", call_id: "call-2", name: "web_search", description: "Search more" });
   });
 
+  // Running, only the call running now shows, under the line that folds the rest.
+  const steps = page.locator(".tools .hd[data-turn]");
+  const rows = page.locator(".tools .tool.row");
   const thought = page.locator(".tools .dthink:not(.dlive) > button");
   const box = page.locator(".tools .dthink:not(.dlive)");
+  await expect(steps).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveCount(1);
+  await expect(box).toHaveCount(0);
+  await steps.click();
+  await expect(rows).toHaveCount(2);
   await expect(thought).toHaveAttribute("aria-expanded", "false");
   await thought.evaluate(el => Reflect.set(window, "thoughtButton", el));
   await thought.click();
@@ -440,11 +451,10 @@ test("thought and steps toggle through React handlers and keep their rows", asyn
   await expect(box).not.toHaveClass(/open/);
   expect(await thought.evaluate(el => el === Reflect.get(window, "thoughtButton"))).toBe(true);
 
-  // Running, every call shows; the steps fold once the turn ends.
-  const steps = page.locator(".tools .hd[data-turn]");
-  const rows = page.locator(".tools .tool.row");
-  await expect(rows).toHaveCount(2);
-  await expect(steps).toHaveCount(0);
+  await steps.click();
+  await expect(rows).toHaveCount(1);
+
+  // Once the turn ends, the call that ran last folds too.
   await page.evaluate(() => Reflect.get(window, "workEvent")({ kind: "finished", status: "completed" }));
   await expect(steps).toHaveAttribute("aria-expanded", "false");
   await expect(rows).toHaveCount(0);

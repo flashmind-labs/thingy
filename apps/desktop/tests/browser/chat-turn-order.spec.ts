@@ -45,25 +45,24 @@ test("a live turn shows each step where it happened", async ({ page }) => {
   await send({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Search mail" });
   await send({ kind: "tool_result", call_id: "call-1", name: "web_search", success: true, file: null, images: [], products: null, cards: null, chart: null });
   await send({ kind: "reasoning", delta: "Checking the second folder." });
-  // The thought being written is open; the one before it folded.
-  await expect(page.locator(".dthink.dstep.live")).toHaveClass(/open/);
-  await expect(page.locator(".dthink.dstep:not(.live)")).not.toHaveClass(/open/);
-  // It follows its newest line, in the box after the first text too.
-  await send({ kind: "reasoning", delta: "\nMore.".repeat(30) });
-  const live = page.locator(".dthink.dstep.live .kk[data-kk]");
-  await expect.poll(() => live.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 4)).toBe(true);
+  // The thought being written shows as the live line; the one before it folded.
+  await expect(page.locator(".dlive .lb")).toHaveText("Checking the second folder.");
+  await expect(page.locator(".dthink.dstep.live")).toHaveCount(0);
+  await expect(page.locator(".dthink.dstep")).not.toHaveClass(/open/);
   await send({ kind: "text", segment: 1, html: "<p>Second pass done.</p>" });
 
   const texts = page.locator("#body .turn .dcoderen.agent");
   await expect(texts).toHaveCount(2);
   await expect(texts.nth(1)).toHaveText("Second pass done.");
-  // While it runs, the call stays where it ran, even after text follows it.
+  // While it runs, the latest call stays where it ran, even after text
+  // follows it, so its box has nothing to fold.
   await expect.poll(() => order(page)).toEqual(interleaved);
   await expect(page.locator("#body .tools .hd[data-turn]")).toHaveCount(0);
 
+  // Done, the call folds under its box's line; a box of only a thought shows it.
   await send({ kind: "finished", status: "completed" });
   await expect(page.locator("#body .tools .hd[data-turn]")).toHaveAttribute("aria-expanded", "false");
-  await expect.poll(() => order(page)).toEqual([interleaved[1], interleaved[4]]);
+  await expect.poll(() => order(page)).toEqual([interleaved[0], interleaved[1], interleaved[4]]);
   await page.locator("#body .tools .hd[data-turn]").click();
   await expect.poll(() => order(page)).toEqual(interleaved);
   await expect(page.locator(".dthink.dstep.open")).toHaveCount(0);
@@ -97,11 +96,20 @@ test("a running turn keeps each finished call between its thoughts", async ({ pa
     if (n < 2) await send({ kind: "tool_result", call_id: `call-${n}`, ...result });
   }
 
+  // Folded, only the call running now shows, under the line that counts them.
   const steps = ["thinking One.", "tool", "thinking Two.", "tool", "thinking Three.", "tool"];
-  await expect.poll(() => order(page)).toEqual(steps);
+  const fold = page.locator("#body .tools .hd[data-turn]");
+  await expect(fold).toContainText("Made 3 web requests");
+  await expect.poll(() => order(page)).toEqual(["tool"]);
   const rows = page.locator("#body .turn").last().locator(".tool.row");
+  await expect(rows.locator(".dspin")).toHaveCount(1);
+
+  // Opened while it runs, every finished call stays between its thoughts.
+  await fold.click();
+  await expect.poll(() => order(page)).toEqual(steps);
   await expect(rows.locator(".dok")).toHaveCount(2);
   await expect(rows.nth(2).locator(".dspin")).toHaveCount(1);
+  await fold.click();
 
   await send({ kind: "tool_result", call_id: "call-2", ...result });
   await send({ kind: "text", segment: 0, html: "<p>Read them.</p>" });
@@ -128,7 +136,7 @@ test("a turn reopened from history shows each step where it happened", async ({ 
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 
   await expect(page.locator("#body .turn .dcoderen.agent")).toHaveCount(2);
-  await expect.poll(() => order(page)).toEqual([interleaved[1], interleaved[4]]);
+  await expect.poll(() => order(page)).toEqual([interleaved[0], interleaved[1], interleaved[4]]);
   await page.locator("#body .tools .hd[data-turn]").click();
   await expect.poll(() => order(page)).toEqual(interleaved);
 

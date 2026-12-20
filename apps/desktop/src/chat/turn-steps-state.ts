@@ -242,8 +242,9 @@ export type TurnBlock =
 /// `toggled` holds the keys of the boxes the reader opened or folded since.
 /// An open box shows every step. Folded, it keeps in view
 /// the calls of agents, the turn's latest call while the turn runs or when
-/// it failed, and its thoughts when it has no call to hide. The thought
-/// being written never shows folded: the live line says it.
+/// it failed, and its thoughts when it has nothing else to hide. The
+/// thought being written never shows folded, as the live line says it, so
+/// it is hidden under its box's line, which opens to it.
 export function layout(steps: readonly TurnStep[], running: boolean, open: boolean, toggled: ReadonlySet<string> = new Set()): TurnBlock[] {
   const latest = steps.findLastIndex(step => step.kind === "tool");
   const blocks: TurnBlock[] = [];
@@ -265,11 +266,12 @@ export function layout(steps: readonly TurnStep[], running: boolean, open: boole
       if (step.kind !== "tool") return false;
       return step.step.agent !== null || (index === latest && (running || step.step.state === "bad"));
     };
-    const hides = each.at.some(index => steps[index].kind === "tool" && !kept(index));
     const live = (index: number) => {
       const step = steps[index];
       return running && step.kind === "thinking" && step.thought.ms === null && index === steps.length - 1;
     };
+    const thinking = each.at.some(live);
+    const hides = thinking || each.at.some(index => steps[index].kind === "tool" && !kept(index));
     const opened = open !== toggled.has(each.key);
     const shown = opened ? each.at : each.at.filter(index => kept(index) || (!hides && steps[index].kind === "thinking" && !live(index)));
     const rows: WorkRowAt[] = [];
@@ -280,7 +282,7 @@ export function layout(steps: readonly TurnStep[], running: boolean, open: boole
       else if (step.kind === "tool") addTool(rows, index, step.step);
     }
 
-    const fold = hides ? { summary: progressSummary(each.at.map(index => steps[index])), opened } : null;
+    const fold = hides ? { summary: progressSummary(each.at.map(index => steps[index]), thinking), opened } : null;
     return { kind: "work", key: each.key, fold, rows };
   });
 
@@ -302,11 +304,12 @@ export function stepKind(name: string): ToolKind {
 /// A box's steps as one line: how long it thought, then its calls, naming
 /// at most two kinds and counting the rest, each with how many failed:
 /// "Thought for 21s · Ran 8 commands, used 2 other tools (1 failed)".
-/// Thoughts whose length is not known count as none.
-export function progressSummary(steps: readonly TurnStep[]): string {
+/// Thoughts whose length is not known count as none; with none known, it
+/// says "Thinking" while a thought is being written.
+export function progressSummary(steps: readonly TurnStep[], thinking = false): string {
   const thoughts = steps.flatMap(step => step.kind === "thinking" ? [step.thought] : []);
   const ms = thoughts.reduce((total, thought) => total + (thought.ms ?? 0), 0);
-  const thought = thoughts.length ? thoughtLabel(ms > 0 ? ms : null) : "";
+  const thought = !thoughts.length ? "" : ms > 0 ? thoughtLabel(ms) : thinking ? "Thinking" : thoughtLabel(null);
   const calls = toolSteps(steps);
   return [thought, calls.length ? callsSummary(calls) : ""].filter(Boolean).join(" · ");
 }

@@ -86,6 +86,7 @@ test("a thought being written grows in place and the chat stays at its end", asy
   const send = await ask(page, "Tidy my inbox");
 
   await send({ kind: "reasoning", delta: "Looking at the inbox." });
+  await page.locator("#body .tools .hd[data-turn]").click();
   const live = page.locator(".dthink.dstep.live");
   await expect(live).toHaveClass(/open/);
   const small = (await live.boundingBox())?.height ?? 0;
