@@ -3,6 +3,7 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { IC } from "../ui/icons.tsx";
 import { WINDOWS, commandKey } from "../ui/platform.ts";
 import type { GroupSlot } from "./state.ts";
+import { IDLE, onWheel, type TickScroll } from "./sidebar-scroll-state.ts";
 
 export interface SideLink { label: string; svg: string; current: boolean; shortcut: string; className: string; open(): void }
 export interface SideFooter { text: string; dot: "off" | "bad" | "on"; action: "signin" | null }
@@ -46,6 +47,8 @@ export function SidebarShell({ host, links, groups, footer, signIn }: { host: HT
     setCollapsed(win.classList.toggle("side-collapsed"));
   };
   const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  const list = useRef<HTMLDivElement>(null);
+  useTickScroll(list);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -57,7 +60,37 @@ export function SidebarShell({ host, links, groups, footer, signIn }: { host: HT
     return () => document.removeEventListener("keydown", onKey);
   });
 
-  return <><div className="cc-head" data-tauri-drag-region="" /><div className="cc-brand"><span className="cc-mark"><AvatarFace mood="idle" /><b>Thingy</b></span><button type="button" className="cc-side-toggle" aria-label={label} aria-keyshortcuts={WINDOWS ? "Control+\\" : "Meta+\\"} data-tip-always="" data-keys={TOGGLE_KEYS} aria-expanded={!collapsed} aria-controls="side-content" onClick={toggle}><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg></span></button></div><div className="cc-side-list" id="side-content"><div className="cc-grp cc-nav">{links.map(link => <button key={link.label} type="button" className={`cc-si${link.className ? ` ${link.className}` : ""}`} aria-label={link.label} aria-current={link.current ? "true" : undefined} onClick={link.open}><span className="sidebar-icon" style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: link.svg }} /><span className="tt">{link.label}</span>{link.shortcut && <kbd>{link.shortcut}</kbd>}</button>)}</div>{groups}<div className="cc-foot"><span><span className={`ddot${footer.dot === "on" ? "" : ` ${footer.dot}`}`} /> {footer.text}</span>{footer.action === "signin" && <button type="button" className="quiet small" onClick={signIn}>Sign in</button>}</div></div><RailTip host={host} /></>;
+  return <><div className="cc-head" data-tauri-drag-region="" /><div className="cc-brand"><span className="cc-mark"><AvatarFace mood="idle" /><b>Thingy</b></span><button type="button" className="cc-side-toggle" aria-label={label} aria-keyshortcuts={WINDOWS ? "Control+\\" : "Meta+\\"} data-tip-always="" data-keys={TOGGLE_KEYS} aria-expanded={!collapsed} aria-controls="side-content" onClick={toggle}><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg></span></button></div><div ref={list} className="cc-side-list" id="side-content"><div className="cc-grp cc-nav">{links.map(link => <button key={link.label} type="button" className={`cc-si${link.className ? ` ${link.className}` : ""}`} aria-label={link.label} aria-current={link.current ? "true" : undefined} onClick={link.open}><span className="sidebar-icon" style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: link.svg }} /><span className="tt">{link.label}</span>{link.shortcut && <kbd>{link.shortcut}</kbd>}</button>)}</div>{groups}<div className="cc-foot"><span><span className={`ddot${footer.dot === "on" ? "" : ` ${footer.dot}`}`} /> {footer.text}</span>{footer.action === "signin" && <button type="button" className="quiet small" onClick={signIn}>Sign in</button>}</div></div><RailTip host={host} /></>;
+}
+
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/// Moves the list one row per mouse wheel tick, animated unless motion is reduced. A trackpad
+/// scrolls freely and the list's scroll snap settles it on a row.
+function useTickScroll(list: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    let state: TickScroll = IDLE;
+
+    const wheel = (e: WheelEvent) => {
+      const maxTop = el.scrollHeight - el.clientHeight;
+      // The collapsed rail does not scroll.
+      if (maxTop <= 0 || getComputedStyle(el).overflowY === "visible") return;
+
+      const top = el.getBoundingClientRect().top - el.scrollTop;
+      const rows = [...el.querySelectorAll(".cc-si")].map(row => row.getBoundingClientRect().top - top);
+      const out = onWheel(state, { deltaY: e.deltaY, deltaX: e.deltaX, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, at: e.timeStamp }, { scrollTop: el.scrollTop, maxTop, rows });
+      state = out.state;
+      if (out.scrollTo === null) return;
+
+      e.preventDefault();
+      el.scrollTo({ top: out.scrollTo, behavior: reduceMotion.matches ? "instant" : "smooth" });
+    };
+
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [list]);
 }
 
 interface Tip { text: string; keys: string; top: number; left: number }
