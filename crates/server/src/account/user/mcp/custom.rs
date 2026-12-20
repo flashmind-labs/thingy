@@ -44,7 +44,7 @@ impl User {
     fn find_missing_icons(&self, rows: &[McpServerRow]) {
         let missing = rows.iter().filter_map(|row| {
             let custom = row.custom.as_ref().filter(|custom| is_http(custom))?;
-            (custom_mcp::proxy_key(&row.name).is_none()
+            (!custom.transport.proxied(&row.name)
                 && custom.icon_url.is_none()
                 && icon::due(&custom.url))
             .then(|| (row.name.clone(), custom.url.clone()))
@@ -141,6 +141,10 @@ impl User {
             )));
         }
 
+        if transport.proxy().is_some() && custom_mcp::proxy_key(&name).is_some() {
+            return Err(ApiError::bad_request("The server manages this proxy."));
+        }
+
         let custom = CustomMcp {
             url,
             label: label.to_owned(),
@@ -160,7 +164,7 @@ impl User {
 
         let http = is_http(&custom);
         let url = custom.url.clone();
-        let mut connect = if http && custom_mcp::proxy_key(&name).is_none() {
+        let mut connect = if http && !custom.transport.proxied(&name) {
             icon::due(&url);
             let (connect, found) = tokio::join!(
                 self.connect_custom(&name, custom, &redirect_uri),
@@ -203,6 +207,62 @@ impl User {
         connect
     }
 
+    pub async fn set_custom_mcp_proxy(
+        &self,
+        id: &str,
+        value: Option<SecretText>,
+    ) -> Result<McpServer, ApiError> {
+        let row = self.custom_row(id).await?;
+        let mut custom = row.custom.ok_or(ApiError::NotFound {})?;
+        let old = custom.transport.clone();
+        let Transport::Http { auth, proxy } = &mut custom.transport else {
+            return Err(ApiError::bad_request("Only HTTP servers support proxies."));
+        };
+
+        if custom_mcp::proxy_key(id).is_some() {
+            return Err(ApiError::bad_request("The server manages this proxy."));
+        }
+
+        if custom.sign_in || matches!(auth, Auth::SignIn) {
+            return Err(ApiError::bad_request(
+                "OAuth sign-in through an MCP proxy is unsupported.",
+            ));
+        }
+
+        *proxy = value
+            .as_ref()
+            .map(custom_mcp::transport::checked_proxy)
+            .transpose()
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        self.store
+            .set_mcp_transport(&self.key, id, &custom.transport, false)
+            .await
+            .map_err(internal("save MCP proxy"))?;
+        self.close_custom(id).await;
+
+        let result = self
+            .connect_custom(id, custom, MCP_APP_CALLBACK)
+            .await
+            .and_then(|connected| {
+                if connected.auth_url.is_some() {
+                    return Err(ApiError::bad_request(
+                        "Change sign-in before removing this proxy.",
+                    ));
+                }
+                Ok(connected.server)
+            });
+
+        if result.is_err() {
+            self.close_custom(id).await;
+            self.store
+                .set_mcp_transport(&self.key, id, &old, false)
+                .await
+                .map_err(internal("restore MCP proxy"))?;
+        }
+
+        result
+    }
+
     /// Changes how Thingy signs in to the added HTTP server `id`, forgetting its old login,
     /// then connects it again as `reconnect_custom_mcp` does.
     pub async fn set_custom_mcp_auth(
@@ -226,7 +286,10 @@ impl User {
             Auth::try_from(auth).map_err(|error| ApiError::bad_request(error.to_string()))?;
         let (old, old_sign_in) = (custom.transport.clone(), custom.sign_in);
         let signs_in = matches!(auth, Auth::None | Auth::SignIn);
-        custom.transport = Transport::Http { auth };
+        custom.transport = Transport::Http {
+            auth,
+            proxy: old.proxy().cloned(),
+        };
         custom.sign_in = false;
         self.store
             .set_mcp_transport(&self.key, id, &custom.transport, false)
@@ -389,6 +452,11 @@ impl User {
 
         let row = self.custom_row(&flow.server).await?;
         let custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
+        if custom.transport.proxy().is_some() {
+            return Err(ApiError::bad_request(
+                "OAuth sign-in through an MCP proxy is unsupported.",
+            ));
+        }
         recheck(&custom.url)
             .await
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
@@ -492,9 +560,15 @@ impl User {
             .await
             .map_err(ApiError::bad_request)?;
 
-        if custom_mcp::proxy_key(name).is_some()
+        if custom.transport.proxied(name)
             && (custom.sign_in
-                || matches!(custom.transport, Transport::Http { auth: Auth::SignIn }))
+                || matches!(
+                    custom.transport,
+                    Transport::Http {
+                        auth: Auth::SignIn,
+                        ..
+                    }
+                ))
         {
             return Err(ApiError::bad_request(
                 "OAuth sign-in through an MCP proxy is unsupported.",

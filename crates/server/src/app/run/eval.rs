@@ -672,6 +672,11 @@ impl App {
             approved: None,
             untrusted: false,
         }));
+        registry.register(Arc::new(mcp_servers::SetMcpProxyTool {
+            user: user.clone(),
+            approved: None,
+            untrusted: false,
+        }));
         registry.register(Arc::new(mcp_servers::RemoveMcpServerTool {
             user: user.clone(),
             approved: None,

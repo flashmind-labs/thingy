@@ -12,7 +12,7 @@ use thingy_desktop_core::{
 use thingy_proto::{
     AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpAuth,
     McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
-    RenameMcpServer, SecretText, SetMcpTool,
+    RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -118,6 +118,15 @@ pub async fn set_mcp_auth(
         .await
 }
 
+#[tauri::command]
+pub async fn set_mcp_proxy(
+    thingy: Service<'_>,
+    id: String,
+    proxy: Option<SecretText>,
+) -> Result<McpServer> {
+    thingy.call(SetMcpProxy { id, proxy }).await
+}
+
 /// Renames server `id`; its tools and permissions stay as they are.
 #[tauri::command]
 pub async fn rename_mcp_server(thingy: Service<'_>, id: String, name: String) -> Result<McpServer> {
@@ -132,6 +141,11 @@ pub async fn rename_mcp_server(thingy: Service<'_>, id: String, name: String) ->
 /// `transport` with its text trimmed and rows without a name dropped.
 fn tidy_transport(transport: McpTransport) -> McpTransport {
     match transport {
+        McpTransport::ProxiedHttp { url, auth, proxy } => McpTransport::ProxiedHttp {
+            url: url.trim().to_owned(),
+            auth: tidy_auth(auth),
+            proxy,
+        },
         McpTransport::Http { url, auth } => McpTransport::Http {
             url: url.trim().to_owned(),
             auth: tidy_auth(auth),

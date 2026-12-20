@@ -3,8 +3,8 @@ import { openDesktop } from "./harness.ts";
 
 const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search", "write"], icon_url: null };
 const tools = { tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }, { name: "write", description: "Write notes", enabled: false, usable: true }] };
-async function openServer(page: import("@playwright/test").Page) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: tools });
+async function openServer(page: import("@playwright/test").Page, entry: typeof server = server) {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [entry], list_mcp_tools: tools });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
@@ -154,4 +154,21 @@ test("long tool lists scroll without moving server details", async ({ page }) =>
   await expect(list.getByRole("switch").last()).toBeInViewport();
   await expect(list.getByRole("switch").first()).not.toBeInViewport();
   await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeInViewport();
+});
+
+test("HTTP proxy can be set and removed without resending sign-in", async ({ page }) => {
+  const entry = { ...server, transport: { kind: "http", auth: { kind: "bearer" } } };
+  const settings = await openServer(page, entry);
+  await settings.getByRole("button", { name: "Add proxy" }).click();
+  const field = settings.getByLabel(/Proxy URL/);
+  await expect(field).toHaveAttribute("type", "password");
+  const proxy = "https://proxy.example.com";
+  await field.fill(proxy);
+  await page.evaluate(value => window.__navigation.respond("set_mcp_proxy", value), { ...entry, transport: { ...entry.transport, proxy } });
+  await settings.getByRole("button", { name: "Save and connect" }).click();
+  await expect(settings.getByText(proxy)).toBeVisible();
+  await page.evaluate(value => window.__navigation.respond("set_mcp_proxy", value), entry);
+  await settings.getByRole("button", { name: "Remove proxy" }).click();
+  await expect(settings.getByRole("button", { name: "Add proxy" })).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_mcp_proxy").map(c => c.args))).toEqual([{ id: entry.id, proxy }, { id: entry.id, proxy: null }]);
 });

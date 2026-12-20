@@ -42,7 +42,7 @@ export const forRoutine = (action: string | null | undefined) => /for a routine$
 /// program, a skill or an MCP server, or removing an MCP server, which ask
 /// every time. Always and the session key allow it.
 export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
-const ONCE = /^install |^remove an MCP server$/;
+const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$/;
 
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();

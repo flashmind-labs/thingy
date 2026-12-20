@@ -411,6 +411,13 @@ pub(crate) fn info(
     tools: Vec<String>,
     process: Option<McpProcess>,
 ) -> McpServerInfo {
+    let mut transport = custom.transport.info();
+    if let crate::protocol::McpTransportInfo::Http { proxy, .. } = &mut transport
+        && proxy_key(name).is_some()
+    {
+        *proxy = Some("Managed by server".to_owned());
+    }
+
     McpServerInfo {
         id: name.to_owned(),
         name: custom.label.clone(),
@@ -419,7 +426,7 @@ pub(crate) fn info(
         sign_in: custom.sign_in,
         tools,
         icon_url: custom.icon_url.clone(),
-        transport: Some(custom.transport.info()),
+        transport: Some(transport),
         process: matches!(custom.transport, Transport::Stdio(_))
             .then(|| process.unwrap_or(McpProcess::Stopped)),
     }
@@ -760,7 +767,7 @@ pub(crate) fn custom_tools(
             continue;
         };
         let config = config_of(row, custom);
-        if custom.sign_in && proxy_key(&row.name).is_some() {
+        if custom.sign_in && custom.transport.proxied(&row.name) {
             continue;
         }
 
@@ -1091,13 +1098,8 @@ impl Tool for CustomTool {
         }
     }
 
-    /// A stdio server may fetch its package before it starts.
     fn timeout_secs(&self) -> Option<u64> {
-        Some(if self.target.as_ref().is_some_and(Target::is_stdio) {
-            150
-        } else {
-            60
-        })
+        Some(30)
     }
 
     fn max_output_bytes(&self) -> usize {

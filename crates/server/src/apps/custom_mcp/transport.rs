@@ -25,6 +25,7 @@ pub enum Transport {
     /// Streamable HTTP at the row's `url`.
     Http {
         auth: Auth,
+        proxy: Option<SecretString>,
     },
     Stdio(Stdio),
 }
@@ -110,16 +111,70 @@ pub enum TransportError {
     EnvName(String),
     #[error("Choose where the server runs: on the Mac or on the server.")]
     NoPlace,
+    #[error("Enter an HTTP, HTTPS or SOCKS5h proxy URL without a path, query or fragment.")]
+    InvalidProxy,
+    #[error("OAuth sign-in through an MCP proxy is unsupported.")]
+    ProxyOAuth,
+}
+
+pub(crate) fn checked_proxy(text: &SecretText) -> Result<SecretString, TransportError> {
+    let value = secret(text)?.ok_or(TransportError::InvalidProxy)?;
+    let url =
+        reqwest::Url::parse(value.expose_secret()).map_err(|_| TransportError::InvalidProxy)?;
+
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err(TransportError::InvalidProxy);
+    }
+
+    super::direct::parse_proxy(value.expose_secret()).map_err(|_| TransportError::InvalidProxy)?;
+    Ok(value)
+}
+
+pub(crate) fn proxy_label(value: &SecretString) -> String {
+    use reqwest::Url;
+    use url::Position;
+    match Url::parse(value.expose_secret()) {
+        Ok(url) => format!(
+            "{}://{}",
+            url.scheme(),
+            &url[Position::BeforeHost..Position::AfterPort]
+        ),
+        Err(_) => "Invalid proxy".to_owned(),
+    }
 }
 
 impl Transport {
+    pub(crate) fn proxy(&self) -> Option<&SecretString> {
+        match self {
+            Self::Http { proxy, .. } => proxy.as_ref(),
+            Self::Stdio(_) => None,
+        }
+    }
+
+    pub(crate) fn proxied(&self, name: &str) -> bool {
+        self.proxy().is_some() || super::proxy_key(name).is_some()
+    }
+
     /// The transport the app asked for, checked. `Http`'s URL is checked
     /// apart, by `check_url`.
     pub(crate) fn from_request(transport: McpTransport) -> Result<(Self, String), TransportError> {
         match transport {
+            McpTransport::ProxiedHttp { url, auth, proxy } => {
+                if auth == McpAuth::OAuth {
+                    return Err(TransportError::ProxyOAuth);
+                }
+                Ok((
+                    Self::Http {
+                        auth: Auth::try_from(auth)?,
+                        proxy: Some(checked_proxy(&proxy)?),
+                    },
+                    url,
+                ))
+            }
             McpTransport::Http { url, auth } => Ok((
                 Transport::Http {
                     auth: Auth::try_from(auth)?,
+                    proxy: None,
                 },
                 url,
             )),
@@ -152,6 +207,7 @@ impl Transport {
         });
 
         parsed.unwrap_or_else(|| Transport::Http {
+            proxy: None,
             auth: match (token, sign_in) {
                 (Some(token), _) => Auth::Bearer(token),
                 (None, true) => Auth::SignIn,
@@ -171,6 +227,7 @@ impl Transport {
         match self {
             Transport::Http {
                 auth: Auth::Bearer(token),
+                ..
             } => Some(token),
             _ => None,
         }
@@ -178,7 +235,7 @@ impl Transport {
 
     pub(crate) fn auth(&self) -> Option<&Auth> {
         match self {
-            Transport::Http { auth } => Some(auth),
+            Transport::Http { auth, .. } => Some(auth),
             Transport::Stdio(_) => None,
         }
     }
@@ -189,6 +246,7 @@ impl Transport {
         matches!(
             self,
             Transport::Http {
+                proxy: None,
                 auth: Auth::None | Auth::SignIn | Auth::Bearer(_)
             }
         )
@@ -196,7 +254,10 @@ impl Transport {
 
     pub(crate) fn info(&self) -> McpTransportInfo {
         match self {
-            Transport::Http { auth } => McpTransportInfo::Http { auth: auth.info() },
+            Transport::Http { auth, proxy } => McpTransportInfo::Http {
+                auth: auth.info(),
+                proxy: proxy.as_ref().map(proxy_label),
+            },
             Transport::Stdio(stdio) => McpTransportInfo::Stdio {
                 command: stdio.command.clone(),
                 args: stdio.args.clone(),
@@ -425,6 +486,8 @@ fn quote(word: &str) -> String {
 enum Stored {
     Http {
         auth: StoredAuth,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy: Option<String>,
     },
     Stdio {
         command: String,
@@ -462,7 +525,8 @@ impl From<&Transport> for Stored {
         };
 
         match transport {
-            Transport::Http { auth } => Stored::Http {
+            Transport::Http { auth, proxy } => Stored::Http {
+                proxy: proxy.as_ref().map(|p| p.expose_secret().to_owned()),
                 auth: match auth {
                     Auth::None => StoredAuth::None,
                     Auth::SignIn => StoredAuth::OAuth,
@@ -502,7 +566,8 @@ impl From<&Transport> for Stored {
 impl From<Stored> for Transport {
     fn from(stored: Stored) -> Self {
         match stored {
-            Stored::Http { auth } => Transport::Http {
+            Stored::Http { auth, proxy } => Transport::Http {
+                proxy: proxy.map(Into::into),
                 auth: match auth {
                     StoredAuth::None => Auth::None,
                     StoredAuth::OAuth => Auth::SignIn,

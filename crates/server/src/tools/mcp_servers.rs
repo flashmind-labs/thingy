@@ -1,13 +1,14 @@
-//! `add_mcp_server`, `list_mcp_servers` and `remove_mcp_server`: the agent
-//! manages the MCP servers the user added, as Apps does. Adding and removing
-//! ask every time, outside the user's rules, and a turn on untrusted text
-//! never does either. The card shows header and variable names, never their
-//! values.
+//! Agents can list custom MCP servers. Adding, removing and changing a proxy
+//! require approval each time and are unavailable on turns from untrusted text.
+//! Approval cards omit credentials.
 
 use crate::{
     account::user::User,
     apps::{
-        custom_mcp::{Transport, tool_name},
+        custom_mcp::{
+            Transport, tool_name,
+            transport::{checked_proxy, proxy_label},
+        },
         permissions::{self, ApprovalPayload},
     },
     protocol::{
@@ -24,17 +25,18 @@ use std::sync::Arc;
 
 pub(crate) const ADD: &str = "add_mcp_server";
 pub(crate) const LIST: &str = "list_mcp_servers";
+pub(crate) const SET_PROXY: &str = "set_mcp_proxy";
 pub(crate) const REMOVE: &str = "remove_mcp_server";
 
 /// The cards' app and actions. The desktop offers only Allow and Deny for
-/// an action starting "install " and for `REMOVE_ACTION`.
+/// installations, removals and proxy changes.
 pub(crate) const APP_NAME: &str = "MCP servers";
 pub(crate) const ADD_ACTION: &str = "install an MCP server";
 pub(crate) const REMOVE_ACTION: &str = "remove an MCP server";
 
 /// Why a turn on untrusted text cannot change the user's servers.
 const UNTRUSTED: &str = "Not done: this turn started from text that came in from outside, such \
-     as an email, so it cannot add or remove MCP servers. Tell the user they can ask for it \
+     as an email, so it cannot add or remove MCP servers or change proxies. Tell the user they can ask for it \
      themselves.";
 
 pub(crate) struct AddMcpServerTool {
@@ -57,7 +59,9 @@ pub(crate) struct RemoveMcpServerTool {
 
 /// What the model passes to `add_mcp_server`.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AddArgs {
+    proxy: Option<SecretText>,
     name: String,
     #[serde(default)]
     url: Option<String>,
@@ -121,10 +125,20 @@ impl AddArgs {
                         ));
                     }
                 };
+                if let Some(proxy) = &self.proxy {
+                    return Ok(McpTransport::ProxiedHttp {
+                        url: url.clone(),
+                        auth,
+                        proxy: proxy.clone(),
+                    });
+                }
                 Ok(McpTransport::Http {
                     url: url.clone(),
                     auth,
                 })
+            }
+            (None, Some(_)) if self.proxy.is_some() => {
+                Err("Only HTTP servers support proxies.".into())
             }
             (None, Some(command)) => {
                 let place = match self.runs_on.as_deref().unwrap_or("mac") {
@@ -156,9 +170,12 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
     let mut fields = vec![field("Name", name.to_owned())];
 
     match transport.info() {
-        McpTransportInfo::Http { auth } => {
+        McpTransportInfo::Http { auth, proxy } => {
             fields.push(field("URL", permissions::shown_text(given)));
             fields.push(field("Sign-in", auth_label(&auth)));
+            if let Some(proxy) = proxy {
+                fields.push(field("Proxy", proxy));
+            }
         }
         McpTransportInfo::Stdio {
             env, place: where_, ..
@@ -225,6 +242,7 @@ impl Tool for AddMcpServerTool {
             "properties": {
                 "name": {"type": "string", "description": "A short name, such as Notion."},
                 "url": {"type": "string", "description": "The server's http or https URL."},
+                "proxy": {"type":"string","minLength":1,"maxLength":8192,"description":"Optional HTTP, HTTPS or SOCKS5h proxy URL for a non-OAuth HTTP server."},
                 "auth": {
                     "type": "string",
                     "enum": ["none", "oauth", "bearer", "headers", "basic"],
@@ -400,8 +418,13 @@ fn server_line(server: &McpServer) -> String {
                 place_label(*place).to_lowercase()
             )
         }
-        Some(McpTransportInfo::Http { auth }) => {
-            format!("{} with {}", server.url, auth_label(auth).to_lowercase())
+        Some(McpTransportInfo::Http { auth, proxy }) => {
+            format!(
+                "{} with {}, proxy: {}",
+                server.url,
+                auth_label(auth).to_lowercase(),
+                proxy.as_deref().unwrap_or("off")
+            )
         }
         _ => server.url.clone(),
     };
@@ -519,6 +542,132 @@ impl Tool for RemoveMcpServerTool {
             ),
             Err(error) => ToolResult::failure(id, format!("Not removed: {}", said(&error))),
         })
+    }
+}
+
+pub(crate) struct SetMcpProxyTool {
+    pub(crate) user: Arc<User>,
+    pub(crate) approved: Option<String>,
+    pub(crate) untrusted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProxyArgs {
+    id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    proxy: Option<SecretText>,
+}
+
+#[async_trait]
+impl Tool for SetMcpProxyTool {
+    fn name(&self) -> &str {
+        SET_PROXY
+    }
+
+    fn description(&self) -> &str {
+        "Set or replace a custom HTTP MCP server's proxy, or pass null to remove it. Requires user approval. OAuth is unsupported."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type":"object",
+            "properties":{
+                "id":{"type":"string","minLength":1,"maxLength":256,"description":"Server id from list_mcp_servers."},
+                "proxy":{"type":["string","null"],"minLength":1,"maxLength":8192,"description":"HTTP, HTTPS or SOCKS5h proxy URL, or null for a direct connection."}
+            },
+            "required":["id","proxy"],
+            "additionalProperties":false
+        })
+    }
+
+    fn humanize(&self, _: &Value) -> String {
+        "Changing an MCP proxy".into()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: ProxyArgs = match ctx.parse_args(self.name()) {
+            Ok(args) => args,
+            Err(_) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    "Give the server id and a proxy URL or null.",
+                ));
+            }
+        };
+        if args.id.is_empty() || args.id.len() > 256 {
+            return Ok(ToolResult::failure(id, "Use an id from list_mcp_servers."));
+        }
+
+        let label = match args.proxy.as_ref().map(checked_proxy).transpose() {
+            Ok(Some(value)) => proxy_label(&value),
+            Ok(None) => "Direct connection".to_owned(),
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+
+        if self.approved.as_deref() != Some(id) {
+            let servers = match self.user.list_custom_mcp().await {
+                Ok(servers) => servers,
+                Err(error) => return Ok(ToolResult::failure(id, said(&error))),
+            };
+            let Some(server) = servers.iter().find(|s| s.id == args.id) else {
+                return Ok(ToolResult::failure(id, "Use an id from list_mcp_servers."));
+            };
+            let Some(McpTransportInfo::Http { auth, proxy }) = &server.transport else {
+                return Ok(ToolResult::failure(
+                    id,
+                    "Only HTTP servers support proxies.",
+                ));
+            };
+            if server.sign_in
+                || matches!(auth, McpAuthInfo::OAuth)
+                || crate::apps::custom_mcp::proxy_key(&args.id).is_some()
+            {
+                return Ok(ToolResult::failure(
+                    id,
+                    "OAuth and administrator-managed proxies cannot be changed here.",
+                ));
+            }
+
+            let field = |label: &str, value: String| ApprovalField {
+                label: label.into(),
+                value,
+                item: None,
+                email: None,
+            };
+            let approval = Approval {
+                app: APP_NAME.into(),
+                action: "change an MCP proxy".into(),
+                fields: vec![
+                    field("Name", server.name.clone()),
+                    field("Connects to", permissions::shown_text(&server.url)),
+                    field(
+                        "Current proxy",
+                        proxy.clone().unwrap_or_else(|| "Off".into()),
+                    ),
+                    field("New route", label),
+                ],
+                arguments: String::new(),
+            };
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
+        }
+
+        Ok(
+            match self.user.set_custom_mcp_proxy(&args.id, args.proxy).await {
+                Ok(server) => {
+                    ToolResult::success(id, format!("Reconnected {}. Route: {label}", server.name))
+                }
+                Err(error) => ToolResult::failure(id, said(&error)),
+            },
+        )
     }
 }
 

@@ -61,7 +61,7 @@ export type McpAuthInfo =
 
 /// How Thingy reaches an added server, as the server lists it.
 export type McpTransportInfo =
-  | { kind: "http"; auth: McpAuthInfo }
+  | { kind: "http"; auth: McpAuthInfo; proxy?: string | null }
   | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown" }
   | { kind: "unknown" };
 
@@ -552,6 +552,7 @@ export function drawMcpTools() {
   current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
     waiting: A.waiting === server.id, authEdit: A.authEdit, authError: A.authError,
+    saveProxy: (proxy: string | null) => saveProxy(server, proxy),
     startAuth: () => { if (server.transport?.kind === "http") { A.authEdit = authDraftOf(server.transport.auth); A.authError = null; drawMcpTools(); } },
     changeAuth: (edit: Edit<AuthDraft>, redraw: boolean) => { if (!A.authEdit) return; A.authEdit = edit(A.authEdit); if (A.authError) { A.authError = null; drawMcpTools(); } else if (redraw) drawMcpTools(); },
     cancelAuth: () => { A.authEdit = null; A.authError = null; drawMcpTools(); },
@@ -566,6 +567,26 @@ export function drawMcpTools() {
     remove: () => void removeServer(server),
   }));
 }
+async function saveProxy(server: McpServer, proxy: string | null): Promise<boolean> {
+  if (mcpBusy) return false;
+  const owner = mcpRoot, here = () => mcpRoot === owner && viewIs("mcp") && A.server?.id === server.id;
+  mcpBusy = true; A.error = ""; drawMcpTools();
+  try {
+    const changed = await invoke<McpServer>("set_mcp_proxy", { id: server.id, proxy });
+    A.servers = A.servers?.map(item => item.id === server.id ? changed : item) ?? null;
+    if (here()) {
+      A.server = changed;
+      await reloadServerTools(server.id);
+    }
+    return true;
+  } catch (error) {
+    if (here()) A.error = String(error);
+    return false;
+  } finally {
+    if (here()) { mcpBusy = false; drawMcpTools(); }
+  }
+}
+
 /// Sends the Change sign-in fields, then shows the server as it connected, or waits for its
 /// browser sign-in as reconnecting does.
 async function saveAuth(server: McpServer) {

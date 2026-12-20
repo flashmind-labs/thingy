@@ -39,13 +39,19 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// stopped.
 const STDERR_TAIL: usize = 2000;
 
+#[derive(Clone, Debug)]
+pub(crate) enum Proxy {
+    Environment(String),
+    Saved(secrecy::SecretString),
+}
+
 /// Where to reach an added server directly.
 #[derive(Clone, Debug)]
 pub(crate) enum Target {
     Http {
         url: String,
         auth: Auth,
-        proxy: Option<String>,
+        proxy: Option<Proxy>,
     },
     Stdio(Stdio),
 }
@@ -54,14 +60,16 @@ impl Target {
     /// The direct target of `transport` at `url`, `None` when the registry
     /// reaches it.
     pub(crate) fn of(server: &str, transport: &Transport, url: &str) -> Option<Self> {
-        let proxy = super::proxy_key(server);
+        let proxy = super::proxy_key(server)
+            .map(Proxy::Environment)
+            .or_else(|| transport.proxy().cloned().map(Proxy::Saved));
 
         if proxy.is_none() && transport.via_registry() {
             return None;
         }
 
         Some(match transport {
-            Transport::Http { auth } => Target::Http {
+            Transport::Http { auth, .. } => Target::Http {
                 url: url.to_owned(),
                 auth: auth.clone(),
                 proxy,
@@ -390,7 +398,7 @@ async fn drop_live(slot: &mut Slot) {
     }
 }
 
-fn parse_proxy(value: &str) -> Result<reqwest::Proxy> {
+pub(super) fn parse_proxy(value: &str) -> Result<reqwest::Proxy> {
     let invalid = || anyhow!("Expected an HTTP, HTTPS or SOCKS5h proxy URL");
     let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
 
@@ -407,9 +415,13 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
             let headers = auth.headers().map_err(|error| anyhow!("{error}"))?;
             let mut builder = reqwest::Client::builder().default_headers(headers);
 
-            if let Some(key) = proxy {
-                let value = std::env::var(key).map_err(|_| anyhow!("Check {key}"))?;
-                builder = builder.proxy(parse_proxy(&value)?);
+            if let Some(proxy) = proxy {
+                builder = builder.proxy(match proxy {
+                    Proxy::Environment(key) => {
+                        parse_proxy(&std::env::var(key).map_err(|_| anyhow!("Check {key}"))?)?
+                    }
+                    Proxy::Saved(value) => parse_proxy(value.expose_secret())?,
+                });
             }
 
             let http = builder.build().context("could not build the HTTP client")?;

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Spinner } from "../ui/kit.tsx";
-import { AuthFields, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
+import { AuthFields, ProxyField, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
 import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { ToolRow, type ToolActions } from "./app-permissions-view.tsx";
@@ -13,6 +13,7 @@ interface Props {
   toggle(name: string): void; confirmRemove(): void; cancelRemove(): void; remove(): void;
   /// Whether its browser sign-in is open; the Change sign-in fields while open, and why the change failed.
   waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
+  saveProxy(proxy: string | null): Promise<boolean>;
   startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
   /// The Rename field while open, and why the rename failed.
   nameEdit: string | null; nameError: string | null;
@@ -25,6 +26,7 @@ export function McpView(p: Props) {
   return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
     <Name p={p} />
     <Connection p={p} />
+    {p.server.transport?.kind === "http" && <ProxySettings key={p.server.id} p={p} />}
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {tools && <><div className="dsec dsplit"><span>Tools</span><span>{count} of {tools.tools.length} on</span></div>
       <div className="dtool-list" role="region" aria-label="Tools" tabIndex={0}>
@@ -84,6 +86,35 @@ function Connection({ p }: { p: Props }) {
 
 function Setting({ title, value, children }: { title: string; value: string; children: ReactNode }) {
   return <div className="dserver-setting"><span className="dmuted">{title}</span><span>{value}</span>{children}</div>;
+}
+
+function ProxySettings({ p }: { p: Props }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const transport = p.server.transport;
+  if (transport?.kind !== "http") return null;
+  const current = transport.proxy ?? null;
+  const oauth = p.server.sign_in || transport.auth.kind === "oauth";
+  const busy = p.busy || p.waiting || p.authEdit !== null;
+  const save = async (value: string | null) => {
+    if (await p.saveProxy(value)) setDraft(null);
+  };
+
+  if (draft === null || oauth || current === "Managed by server") {
+    return <Setting title="Proxy" value={oauth ? "Unavailable with OAuth" : current ?? "Off"}>
+      {!oauth && current !== "Managed by server" && <div className="dline">
+        <button className="dbtn small quiet" disabled={busy} onClick={() => setDraft("")}>{current ? "Change proxy" : "Add proxy"}</button>
+        {current && <button className="dbtn quiet small" disabled={busy} onClick={() => void save(null)}>Remove proxy</button>}
+      </div>}
+    </Setting>;
+  }
+
+  return <form className="dform dmcp" onSubmit={event => { event.preventDefault(); if (draft.trim()) void save(draft.trim()); }}>
+    <ProxyField value={draft} busy={busy} change={setDraft} />
+        <div className="dline">
+          <button className="dbtn pri" disabled={busy || !draft.trim()}>Save and connect</button>
+          <button type="button" className="dbtn quiet" disabled={busy} onClick={() => setDraft(null)}>Cancel</button>
+        </div>
+  </form>;
 }
 
 function Fact({ title, children }: { title: string; children: ReactNode }) {

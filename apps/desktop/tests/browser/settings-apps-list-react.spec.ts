@@ -97,7 +97,7 @@ test("the add form starts at the URL and names the server after its host", async
   await settings.getByRole("button", { name: "Add MCP server" }).click();
   const name = settings.getByRole("textbox", { name: "Name" }), url = settings.getByRole("textbox", { name: "Server URL" });
   await expect(url).toBeFocused();
-  expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname"]);
+  expect(await settings.locator("form.dmcp input").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(["murl", "mname", "mproxy"]);
 
   await url.fill("http://127.0.0.1:8080/mcp");
   await expect(name).toHaveValue("");

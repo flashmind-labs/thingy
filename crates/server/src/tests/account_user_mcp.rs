@@ -83,6 +83,7 @@ async fn every_tool_of_an_added_server_is_on_until_turned_off() {
         sign_in: false,
         tools_off: Vec::new(),
         transport: crate::apps::custom_mcp::Transport::Http {
+            proxy: None,
             auth: crate::apps::custom_mcp::Auth::None,
         },
         icon_url: Some("https://notes.example.com/icon.svg".to_owned()),
@@ -148,6 +149,7 @@ async fn an_icon_is_saved_only_for_the_url_it_was_found_for() {
         sign_in: false,
         tools_off: Vec::new(),
         transport: crate::apps::custom_mcp::Transport::Http {
+            proxy: None,
             auth: crate::apps::custom_mcp::Auth::None,
         },
         icon_url: None,
@@ -200,6 +202,7 @@ async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
         sign_in: false,
         tools_off: Vec::new(),
         transport: crate::apps::custom_mcp::Transport::Http {
+            proxy: None,
             auth: crate::apps::custom_mcp::Auth::None,
         },
         icon_url: None,
@@ -548,6 +551,7 @@ async fn a_server_added_with_a_token_sends_it_on_every_call() {
         .find(|tool| tool.name() == "MCP_STUB_ECHO")
         .unwrap();
     let cancel = CancellationToken::new();
+    assert_eq!(echo.timeout_secs(), Some(30));
     let result = echo
         .execute(ToolContext::new("call", json!({}), None, &cancel))
         .await
@@ -564,7 +568,7 @@ fn notes_server(label: &str, auth: crate::apps::custom_mcp::Auth) -> CustomMcp {
         label: label.to_owned(),
         sign_in: false,
         tools_off: Vec::new(),
-        transport: crate::apps::custom_mcp::Transport::Http { auth },
+        transport: crate::apps::custom_mcp::Transport::Http { proxy: None, auth },
         icon_url: None,
     }
 }
@@ -737,6 +741,7 @@ async fn a_new_bearer_token_replaces_the_old_one_and_reconnects() {
     assert_eq!(
         changed.server.transport,
         Some(McpTransportInfo::Http {
+            proxy: None,
             auth: McpAuthInfo::Bearer
         })
     );
@@ -752,6 +757,7 @@ async fn a_new_bearer_token_replaces_the_old_one_and_reconnects() {
         .find(|tool| tool.name() == "MCP_STUB_ECHO")
         .unwrap();
     let cancel = CancellationToken::new();
+    assert_eq!(echo.timeout_secs(), Some(30));
     let result = echo
         .execute(ToolContext::new("call", json!({}), None, &cancel))
         .await
@@ -929,6 +935,7 @@ async fn add_and_call(user: &Arc<User>, label: &str, url: &str, auth: McpAuth) -
     let name = format!("{}_ECHO", added.server.id.to_ascii_uppercase());
     let echo = tools.iter().find(|tool| tool.name() == name).unwrap();
     let cancel = CancellationToken::new();
+    assert_eq!(echo.timeout_secs(), Some(30));
     let result = echo
         .execute(ToolContext::new("call", json!({}), None, &cancel))
         .await
@@ -975,6 +982,7 @@ async fn custom_headers_and_basic_sign_in_go_with_every_call() {
     assert_eq!(
         listed[0].transport,
         Some(McpTransportInfo::Http {
+            proxy: None,
             auth: McpAuthInfo::Headers {
                 names: vec!["x-api-key".to_owned()]
             }
@@ -1123,4 +1131,69 @@ async fn what_a_servers_author_says_reaches_the_model_and_follows_reconnects() {
     );
     assert!(!context.contains("author"), "{context}");
     assert!(!loaded.contains("author"), "{loaded}");
+}
+
+#[tokio::test]
+async fn changing_proxy_routes_mcp_and_preserves_auth() {
+    use crate::protocol::SecretText;
+    use std::sync::atomic::Ordering;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let loopback = std::net::Ipv4Addr::LOCALHOST;
+    let isolated = std::net::Ipv4Addr::from(loopback.to_bits() + 10);
+    let (url, origin) =
+        guarded_server(&isolated.to_string(), "authorization", "Bearer test-key").await;
+    let (route, via) =
+        guarded_server(&loopback.to_string(), "authorization", "Bearer test-key").await;
+    let proxy = route.trim_end_matches("/mcp");
+    let added = user
+        .add_custom_mcp_with(
+            "Proxy test",
+            McpTransport::ProxiedHttp {
+                url,
+                auth: McpAuth::Bearer {
+                    token: SecretText::new("test-key"),
+                },
+                proxy: SecretText::new(proxy),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let id = &added.server.id;
+    assert_eq!(origin.load(Ordering::SeqCst), 0);
+    assert!(via.load(Ordering::SeqCst) > 0);
+
+    use crate::tools::mcp_servers::SetMcpProxyTool;
+    use flashmind::types::tool::Tool;
+
+    let mut tool = SetMcpProxyTool {
+        user: user.clone(),
+        approved: None,
+        untrusted: false,
+    };
+    let cancel = CancellationToken::new();
+    let remove = || ToolContext::new("remove", json!({"id":id,"proxy":null}), None, &cancel);
+    assert!(tool.execute(remove()).await.unwrap().is_interrupt());
+    assert_eq!(origin.load(Ordering::SeqCst), 0);
+    tool.approved = Some("remove".into());
+    tool.untrusted = true;
+    assert!(!tool.execute(remove()).await.unwrap().is_success());
+    assert_eq!(origin.load(Ordering::SeqCst), 0);
+    tool.untrusted = false;
+    assert!(tool.execute(remove()).await.unwrap().is_success());
+    assert!(origin.load(Ordering::SeqCst) > 0);
+    let before = via.load(Ordering::SeqCst);
+    user.set_custom_mcp_proxy(id, Some(SecretText::new(proxy)))
+        .await
+        .unwrap();
+    assert!(via.load(Ordering::SeqCst) > before);
+    assert!(
+        user.set_custom_mcp_proxy(id, Some(SecretText::new("invalid")))
+            .await
+            .is_err()
+    );
+    let listed = user.list_custom_mcp().await.unwrap();
+    assert_eq!(listed[0].transport, added.server.transport);
 }

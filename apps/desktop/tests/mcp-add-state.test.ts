@@ -116,3 +116,9 @@ test("a rename sends the trimmed name, or says what to fix", () => {
   assert.deepEqual(checkServerName("!!!", "Notes"), { kind: "invalid", field: "name", message: "Use at least one letter or digit" });
   assert.deepEqual(checkServerName("Ünïcode 2", "Notes"), { kind: "ok", value: "Ünïcode 2" });
 });
+
+test("a proxy is used from the first connection and rejects OAuth", () => {
+  const draft = { ...emptyDraft(), name: "Notes", url: "https://example.com/mcp", proxy: "socks5h://proxy.example.com" };
+  assert.deepEqual(checkDraft(draft), { kind: "ok", value: { name: draft.name, transport: { kind: "proxied_http", url: draft.url, proxy: draft.proxy, auth: { kind: "none" } } } });
+  assert.equal(checkDraft({ ...draft, auth: { ...draft.auth, choice: "oauth" } }).kind, "invalid");
+});

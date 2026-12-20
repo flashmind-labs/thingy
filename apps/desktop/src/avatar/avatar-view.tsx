@@ -258,7 +258,7 @@ export function Avatar() {
   }
 
   const behind = asks.current.count - 1;
-  const grant = /for a routine$|^install |^remove an MCP server$/.test(waiting?.approval.action ?? "");
+  const grant = /for a routine$|^install |^remove an MCP server$|^change an MCP proxy$/.test(waiting?.approval.action ?? "");
   const shownAsk = waiting ? askedCard(waiting.approval) : null;
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;

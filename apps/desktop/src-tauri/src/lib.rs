@@ -252,6 +252,7 @@ pub fn run() {
             settings::apps::rename_mcp_server,
             settings::apps::set_app_permissions,
             settings::apps::set_mcp_auth,
+            settings::apps::set_mcp_proxy,
             settings::apps::set_mcp_tool,
             settings::grants::list_grants,
             settings::grants::revoke_grant,

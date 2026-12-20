@@ -136,6 +136,7 @@ export type McpPlace = "mac" | "server";
 
 /// How Thingy reaches a server it adds, as `add_mcp_server_with` takes it.
 export type McpTransport =
+  | { kind: "proxied_http"; url: string; auth: McpAuth; proxy: string }
   | { kind: "http"; url: string; auth: McpAuth }
   | { kind: "stdio"; command: string; args: string[]; env: McpSecretPair[]; place: McpPlace };
 
@@ -170,6 +171,7 @@ export interface AddDraft {
   /// Whether the user typed the name, which stops it following the URL or command.
   nameTyped: boolean;
   url: string;
+  proxy: string;
   auth: AuthDraft;
   line: string;
   env: PairRow[];
@@ -178,7 +180,7 @@ export interface AddDraft {
 
 export const emptyAuth = (): AuthDraft => ({ choice: "none", token: "", headers: [], user: "", password: "" });
 
-export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", auth: emptyAuth(), line: "", env: [], place: "mac" });
+export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: "", auth: emptyAuth(), line: "", env: [], place: "mac" });
 
 /// The Auth fields for a server that signs in as `info`: the method and its names, with no secret.
 export function authDraftOf(info: McpAuthInfo): AuthDraft {
@@ -256,6 +258,9 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
     if (!name) return invalid("name", "Name");
     const auth = checkAuth(draft.auth);
     if (auth.kind !== "ok") return auth;
+    const proxy = draft.proxy.trim();
+    if (proxy && auth.value.kind === "oauth") return invalid("url", "OAuth cannot use a proxy. Clear the proxy or change sign-in.");
+    if (proxy) return { kind: "ok", value: { name, transport: { kind: "proxied_http", url, auth: auth.value, proxy } } };
     return { kind: "ok", value: { name, transport: { kind: "http", url, auth: auth.value } } };
   }
 

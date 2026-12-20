@@ -149,7 +149,24 @@ async fn an_allowed_server_run_server_is_added_with_its_tools_listed() {
 /// outside the rules.
 #[test]
 fn server_changes_are_not_under_the_rules() {
-    for tool in [ADD, REMOVE, LIST] {
+    for tool in [ADD, REMOVE, LIST, SET_PROXY] {
         assert!(lookup(tool).is_none(), "{tool} is under the rules");
     }
+}
+
+#[test]
+fn proxy_arguments_and_approval_hide_credentials() {
+    assert!(serde_json::from_value::<ProxyArgs>(json!({"id":"notes"})).is_err());
+    assert!(serde_json::from_value::<ProxyArgs>(json!({"id":"notes","proxy":null})).is_ok());
+    let mut args = headers_args();
+    args["proxy"] = json!("socks5h://example:secret@proxy.example.com");
+    let args: AddArgs = serde_json::from_value(args).unwrap();
+    let (transport, given) = Transport::from_request(args.transport().unwrap()).unwrap();
+    let restored = Transport::stored(Some(transport.to_stored()), None, false);
+    assert!(!restored.via_registry());
+    let card = add_card("Notes", &restored, &given);
+    let shown = serde_json::to_string(&card.fields).unwrap();
+    assert!(shown.contains("socks5h://proxy.example.com"));
+    assert!(!shown.contains("secret"));
+    assert!(!format!("{restored:?}").contains("secret"));
 }

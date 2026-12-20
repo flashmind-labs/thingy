@@ -1578,6 +1578,8 @@ requests! {
     /// name could be made. Servers from before it do not answer it, and the
     /// app offers no suggestion.
     484 SuggestCronName { id: String } => Call<String>
+    /// Replace or remove a custom HTTP server's proxy.
+    485 SetMcpProxy { id: String, proxy: Option<SecretText> } => Call<McpServer>
 }
 
 #[cfg(test)]

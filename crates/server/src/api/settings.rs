@@ -362,6 +362,13 @@ pub(super) async fn set_mcp_auth(
         .await
 }
 
+pub(super) async fn set_mcp_proxy(
+    cx: Cx,
+    SetMcpProxy { id, proxy }: SetMcpProxy,
+) -> Reply<McpServer> {
+    cx.user.set_custom_mcp_proxy(&id, proxy).await
+}
+
 pub(super) async fn rename_mcp_server(
     cx: Cx,
     RenameMcpServer { id, name }: RenameMcpServer,

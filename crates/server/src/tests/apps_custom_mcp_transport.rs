@@ -182,10 +182,16 @@ fn transports_survive_the_store_and_old_rows_read_as_before() {
     );
     assert!(matches!(
         Transport::stored(None, None, true),
-        Transport::Http { auth: Auth::SignIn }
+        Transport::Http {
+            proxy: None,
+            auth: Auth::SignIn
+        }
     ));
     assert!(matches!(
         Transport::stored(None, None, false),
-        Transport::Http { auth: Auth::None }
+        Transport::Http {
+            proxy: None,
+            auth: Auth::None
+        }
     ));
 }

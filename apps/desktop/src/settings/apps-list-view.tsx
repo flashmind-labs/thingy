@@ -61,6 +61,15 @@ export function RefreshButton({ server, refresh, run }: { server: McpServer; ref
   const busy = refresh?.kind === "busy";
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${server.name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(server.id); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
+export function ProxyField({ value, busy, change }: { value: string; busy: boolean; change(value: string): void }) {
+  return <label className="dfield"><span>Proxy URL (optional)</span>
+    <input id="mproxy" type="password" autoComplete="new-password" spellCheck={false} maxLength={8192}
+      placeholder="https://proxy.example.com" defaultValue={value} disabled={busy}
+      onChange={event => change(event.currentTarget.value)} />
+    <small className="note">HTTP, HTTPS or SOCKS5h. Unavailable with OAuth.</small>
+  </label>;
+}
+
 function AddServer({ p }: { p: Props }) {
   const draft = p.draft, busy = p.busy === "new", error = p.addError, change = p.changeDraft;
   const http = draft.via === "http", first = http ? p.fields.url : p.fields.line;
@@ -72,6 +81,7 @@ function AddServer({ p }: { p: Props }) {
       ? <label className={`dfield${top ? " err" : ""}`}><span>{top || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} disabled={busy} /></label>
       : <label className={`dfield${top ? " err" : ""}`}><span>{top || "Command"}</span><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" autoComplete="off" spellCheck={false} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} disabled={busy} /></label>}
     <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} disabled={busy} /></label>
+    {http && <ProxyField value={draft.proxy} busy={busy} change={proxy => change(d => ({ ...d, proxy }), false)} />}
     {http
       ? <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
       : <>

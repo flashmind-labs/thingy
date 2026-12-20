@@ -259,11 +259,13 @@ impl Sample for McpTransportInfo {
     fn samples() -> Vec<Self> {
         vec![
             McpTransportInfo::Http {
+                proxy: None,
                 auth: McpAuthInfo::Headers {
                     names: vec!["X-API-Key".to_owned()],
                 },
             },
             McpTransportInfo::Http {
+                proxy: None,
                 auth: McpAuthInfo::Basic {
                     user: "jo".to_owned(),
                 },

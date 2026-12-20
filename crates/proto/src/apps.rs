@@ -113,6 +113,12 @@ pub enum McpPlace {
 pub enum McpTransport {
     /// Streamable HTTP at `url`.
     Http { url: String, auth: McpAuth },
+    /// A separate variant prevents older servers from silently connecting directly.
+    ProxiedHttp {
+        url: String,
+        auth: McpAuth,
+        proxy: SecretText,
+    },
     /// A process started with `command` and `args`, spoken to over its
     /// standard input and output.
     Stdio {
@@ -151,6 +157,8 @@ pub enum McpAuthInfo {
 pub enum McpTransportInfo {
     Http {
         auth: McpAuthInfo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy: Option<String>,
     },
     Stdio {
         command: String,
