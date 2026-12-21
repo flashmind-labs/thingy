@@ -73,6 +73,7 @@ impl<T> Delivered<T> {
             .unwrap_or_default()
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
     fn take_matching(&mut self, mut predicate: impl FnMut(&T) -> bool) -> Option<T> {
         let mut empty_key = None;
         let mut found = None;
