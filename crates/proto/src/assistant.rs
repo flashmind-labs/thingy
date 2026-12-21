@@ -253,5 +253,33 @@ ffi_structs! {
         /// The routine's dedicated chat, when assigned.
         #[serde(default)]
         pub chat_id: Option<String>,
+        /// The custom bot this routine wakes, when assigned.
+        #[serde(default)]
+        pub bot_id: Option<String>,
+    }
+
+    /// A user-defined custom bot with its own persona, goal, and scoped tools.
+    pub struct Bot {
+        pub id: String,
+        pub name: String,
+        pub description: String,
+        pub instructions: String,
+        pub avatar_color: String,
+        /// Optional model override id; `None` uses the server's default pick.
+        #[serde(default)]
+        pub model: Option<String>,
+        /// Connected app slugs this bot may use (for example `gmail`, `fastmail`).
+        #[serde(default)]
+        pub apps: Vec<String>,
+        /// Custom MCP server ids this bot may use (for example `mcp_linear`).
+        #[serde(default)]
+        pub mcp_servers: Vec<String>,
+        /// Built-in capability groups enabled for this bot (`memory`, `web`,
+        /// `files`, `shell`, `routines`, `webhooks`, `charts`, `screen`).
+        #[serde(default)]
+        pub builtin_tools: Vec<String>,
+        pub enabled: bool,
+        pub created_at: String,
+        pub updated_at: String,
     }
 }

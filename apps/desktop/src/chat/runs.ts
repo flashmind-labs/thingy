@@ -381,7 +381,7 @@ export async function send(message: string) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, botId: S.botId ?? null, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

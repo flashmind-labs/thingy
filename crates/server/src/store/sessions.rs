@@ -146,8 +146,8 @@ fn remove_turn(conversation: &mut Conversation, timestamp: i64, which: TurnsToDe
     true
 }
 
-/// Session id, title, pinned and updated_at columns, reading `chats c` and `chat_members m`.
-const SESSION_COLUMNS: &str = "c.id, {title}, m.pinned, c.updated_at";
+/// Session id, title, pinned, updated_at and bot_id columns, reading `chats c` and `chat_members m`.
+const SESSION_COLUMNS: &str = "c.id, {title}, m.pinned, c.updated_at, c.bot_id";
 
 /// Listed once a turn is saved or its first run is going, so it shows everywhere at once.
 const SHOWN: &str = "(EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = c.id)
@@ -176,13 +176,14 @@ fn session_columns() -> String {
     SESSION_COLUMNS.replace("{title}", SESSION_TITLE)
 }
 
-/// A session from the columns id, title, pinned and updated_at.
+/// A session from the columns id, title, pinned, updated_at and bot_id.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
         title: r.try_get(1)?,
         pinned: r.try_get(2)?,
         updated_at: r.try_get::<DateTime<Utc>, _>(3)?.timestamp_millis(),
+        bot_id: r.try_get(4)?,
     })
 }
 
@@ -282,8 +283,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(4)?,
-                    from_user: r.try_get(5)?,
+                    text: r.try_get(5)?,
+                    from_user: r.try_get(6)?,
                 })
             })
             .collect()

@@ -264,11 +264,26 @@ impl Store {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, false).await
+        self.start_run(user, chat, request, message, false, None)
+            .await
+    }
+
+    /// Starts a run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
+    pub(crate) async fn create_run_for_bot(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.start_run(user, chat, request, message, false, bot_id)
+            .await
     }
 
     /// Starts a run for prompt `message` as `create_run` does, and shows the
     /// prompt in the chat in the same transaction, before any model call.
+    #[cfg(test)]
     pub(crate) async fn create_prompt_run(
         &self,
         user: &UserKey,
@@ -276,7 +291,21 @@ impl Store {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, true).await
+        self.start_run(user, chat, request, message, true, None)
+            .await
+    }
+
+    /// Starts a prompt run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
+    pub(crate) async fn create_prompt_run_for_bot(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.start_run(user, chat, request, message, true, bot_id)
+            .await
     }
 
     async fn start_run(
@@ -286,6 +315,7 @@ impl Store {
         request: &str,
         message: &str,
         shown: bool,
+        bot_id: Option<&str>,
     ) -> Result<CreateRun> {
         let user = user.as_ref();
 
@@ -302,6 +332,24 @@ impl Store {
         if session == SessionChat::Taken {
             tx.rollback().await?;
             return Ok(CreateRun::Conflict);
+        }
+
+        // Bind a bot owned by the user when creating a chat or waking an unassigned one.
+        let mut bot_bound = false;
+
+        if let Some(bot) = bot_id {
+            let updated = sqlx::query(
+                "UPDATE chats SET bot_id = $2
+                 WHERE id = $1 AND bot_id IS NULL
+                   AND EXISTS (SELECT 1 FROM bots WHERE id = $2 AND user_id = $3)",
+            )
+            .bind(chat)
+            .bind(bot)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            bot_bound = updated > 0;
         }
 
         let busy: bool = sqlx::query_scalar(
@@ -345,7 +393,7 @@ impl Store {
         .rows_affected();
         // A new session shows up in the user's list right away, titled by
         // this first message.
-        let mut bumped = if inserted == 1 && session == SessionChat::New {
+        let mut bumped = if inserted == 1 && (session == SessionChat::New || bot_bound) {
             log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
         } else {
             Vec::new()

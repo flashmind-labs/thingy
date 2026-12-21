@@ -3,6 +3,7 @@
 //! and the languages the user speaks.
 
 pub(crate) mod apps;
+pub(crate) mod bots;
 pub(crate) mod grants;
 pub(crate) mod languages;
 pub(crate) mod memories;

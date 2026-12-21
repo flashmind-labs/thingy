@@ -22,6 +22,19 @@ impl User {
             .await
     }
 
+    /// Schedules a repeating job optionally bound to a bot and returns its id.
+    pub async fn create_cron_for_bot(
+        &self,
+        label: &str,
+        schedule: &str,
+        prompt: &str,
+        bot_id: Option<&str>,
+    ) -> Result<String> {
+        self.store
+            .create_cron_for_bot(&self.key, label, schedule, prompt, bot_id)
+            .await
+    }
+
     /// Changes a job; `false` when the user has no such job.
     pub async fn update_cron(
         &self,
@@ -32,6 +45,20 @@ impl User {
     ) -> Result<bool> {
         self.store
             .update_cron(&self.key, id, enabled, label, schedule)
+            .await
+    }
+
+    /// Changes a job, optionally updating or clearing its assigned bot.
+    pub async fn update_cron_with_bot(
+        &self,
+        id: &str,
+        enabled: Option<bool>,
+        label: Option<&str>,
+        schedule: Option<&str>,
+        bot: Option<Option<&str>>,
+    ) -> Result<bool> {
+        self.store
+            .update_cron_with_bot(&self.key, id, enabled, label, schedule, bot)
             .await
     }
 

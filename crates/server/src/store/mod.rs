@@ -22,6 +22,7 @@ mod app_notices;
 mod apps;
 mod backfill;
 mod blobs;
+mod bots;
 mod chat_allows;
 pub(crate) use chat_allows::ChatAllow;
 mod chats;
@@ -69,6 +70,8 @@ pub use app_notices::{EVENTS_CHANNEL, LoggedNotice};
 pub(crate) use apps::AppPermissionRow;
 pub use apps::{CustomMcp, McpServerRow};
 pub use blobs::{Blobs, PgBlobs};
+pub(crate) use bots::AVATAR_COLORS;
+pub use bots::{BotRow, BotTool, NewBot, UpdateBot};
 pub use credentials::{
     AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
 };

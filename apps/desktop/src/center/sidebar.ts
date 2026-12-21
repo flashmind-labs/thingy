@@ -16,7 +16,9 @@ import { createElement, type ReactNode } from "react";
 import { placeWindowParts } from "./window-root.ts";
 import { windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
-import { SidebarChatRow } from "./sidebar-rows.tsx";
+import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
+import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
+import { loadBotsCache, onBotsChanged, renderBotEditor } from "../lists/bots.ts";
 
 function registerSidebarGroup<T>(name: string, group: SidebarGroup<T>) {
   const slot: GroupSlot<T> = { ...group, items: null, loading: false, again: false };
@@ -46,23 +48,25 @@ export async function reloadGroup(name: string) {
   if (g.again) { g.again = false; reloadGroup(name); }
 }
 
-/// The ids of the chats the sidebar lists, top to bottom: Pinned, then Chats.
+/// The ids of the chats the sidebar lists, top to bottom: Pinned, Chats, then Bot chats.
 export function sidebarChats(): string[] {
   if (!state.subscribed) return [];
-  const pinned = chatList.filter(c => c.pinned), rest = chatList.filter(c => !c.pinned);
-  return [...pinned, ...rest].map(c => c.id);
+  const pinned = chatList.filter(c => c.pinned);
+  const { general, byBot } = splitChatsByBot(chatList.filter(c => !c.pinned));
+  const botChats = [...byBot.values()].flat();
+  return [...pinned, ...general, ...botChats].map(c => c.id);
 }
 
 /// What the pane shows, for the sidebar's highlight.
-export function paneOn(): { view: View | null; session: string | null } {
-  return currentLocation() ? pane.current() : { view: null, session: null };
+export function paneOn(): { view: View | null; session: string | null; botId: string | null } {
+  return currentLocation() ? pane.current() : { view: null, session: null, botId: null };
 }
 
 export function drawSide() {
   const on = paneOn(), linked = S.link === "linked";
   const links: SideLink[] = [
     // The chat is the window's home.
-    { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null, className: "", shortcut: "", open: goHome },
+    { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null && on.botId === null, className: "", shortcut: "", open: goHome },
     { svg: IC.find, label: "Search", current: false, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
   ];
   const side: ReactNode[] = [];
@@ -198,13 +202,109 @@ registerSidebarGroup<ChatItem>("chats", {
   order: 3,
   title: "Chats",
   onTitle: () => { go("chats"); },
-  empty: () => (chatList.length ? "" : "No chats yet"),
-  action: { label: "New chat", run: () => { go({ chat: { session: null } }); } },
-  // Pinned chats show under Pinned; the newest of the rest stay here.
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned) : null,
+  empty: () => (chatList.some(c => !c.bot_id) ? "" : "No chats yet"),
+  action: { label: "New chat", run: () => { go({ chat: { session: null, botId: null } }); } },
+  // Pinned chats show under Pinned; bot chats nest under Bots.
+  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned && !c.bot_id) : null,
   render: chatReact,
   key: c => c.id,
 });
+
+const EXPANDED_BOTS_KEY = "thingy.sidebar.expandedBots";
+const expandedBots = new Set<string>(loadExpandedBots());
+
+function loadExpandedBots(): string[] {
+  try {
+    const raw = localStorage.getItem(EXPANDED_BOTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveExpandedBots() {
+  try {
+    localStorage.setItem(EXPANDED_BOTS_KEY, JSON.stringify([...expandedBots]));
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+function toggleBotExpanded(botId: string) {
+  if (expandedBots.has(botId)) expandedBots.delete(botId);
+  else expandedBots.add(botId);
+  saveExpandedBots();
+  drawSide();
+}
+
+function botMenu(e: MouseEvent, bot: Bot) {
+  openMenu(e, bot.name, [
+    { label: "New chat", on: () => { expandedBots.add(bot.id); saveExpandedBots(); go({ chat: { session: null, botId: bot.id } }); } },
+    { label: "Configure…", on: () => { go("bots"); void renderBotEditor(bot); } },
+    {
+      label: "Delete…",
+      warn: true,
+      on: () => confirmSheet({
+        title: `Delete ${bot.name}?`,
+        text: "Existing chats stay in your history as regular chats.",
+        action: "Delete",
+        run: async () => {
+          await invoke("delete_bot", { id: bot.id });
+          await Promise.all([reloadGroup("bots"), reloadChats()]);
+        },
+      }),
+    },
+  ]);
+}
+
+function botReact(bot: Bot) {
+  const on = paneOn();
+  const { byBot } = splitChatsByBot(chatList.filter(c => !c.pinned));
+  const chats = byBot.get(bot.id) ?? [];
+  const activeChat = on.view === "chat" && chats.some(c => c.id === on.session);
+  const currentBot = on.view === "chat" && on.session === null && on.botId === bot.id;
+  const expanded = expandedBots.has(bot.id) || activeChat;
+
+  return createElement(SidebarBotGroup, {
+    bot,
+    chats,
+    expanded,
+    currentBot,
+    currentSession: on.view === "chat" ? on.session : null,
+    running: running(),
+    onToggleExpand: () => toggleBotExpanded(bot.id),
+    onOpenBot: () => {
+      expandedBots.add(bot.id);
+      saveExpandedBots();
+      if (chats.length > 0) go({ chat: { session: chats[0].id } });
+      else go({ chat: { session: null, botId: bot.id } });
+    },
+    onNewChat: () => {
+      expandedBots.add(bot.id);
+      saveExpandedBots();
+      go({ chat: { session: null, botId: bot.id } });
+    },
+    onMenu: event => botMenu(event, bot),
+    onOpenChat: c => { go({ chat: { session: c.id } }); },
+    onPinChat: c => { void setPinned(c, !c.pinned); },
+    onChatMenu: (event, c) => chatMenu(event, c),
+  });
+}
+
+registerSidebarGroup<Bot>("bots", {
+  order: 4,
+  title: "Bots",
+  onTitle: () => { go("bots"); },
+  empty: () => (state.subscribed ? "No bots yet" : ""),
+  action: { label: "New bot", run: () => { go("bots"); void renderBotEditor(null); } },
+  load: async () => state.subscribed ? loadBotsCache() : null,
+  render: botReact,
+  key: b => b.id,
+});
+
+onBotsChanged(() => { void reloadGroup("bots"); });
+setInterval(() => { if (!document.hidden && state.subscribed) drawSide(); }, 60_000);
 
 registerSidebarGroup("views", {
   order: 6,

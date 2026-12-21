@@ -82,6 +82,7 @@ async fn chat(c: &Client, message: &str) -> Result<()> {
         secrets: false,
         choices: false,
         thinking_pick: None,
+        bot_id: None,
     };
     let mut events = c.stream(&request).await?;
     let wait = Duration::from_secs(120);

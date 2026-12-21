@@ -586,7 +586,27 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchip:disabled { opacity: .5 }
 #setModel { flex: none; max-width: 46%; min-height: 28px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12.5px }
 .dfield textarea { padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; outline: 0; resize: none; caret-color: var(--accent) }
+.dfield select { min-height: 32px; padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13.5px; outline: 0 }
+.dfield select:focus { border-color: var(--accent) }
 .dfield input[type="time"], .dfield input[type="date"] { color-scheme: dark }
+
+/* Custom bots list and editor */
+.bot-av { flex: none; display: inline-grid; place-items: center; border-radius: 6px; color: #fff; font-weight: 700; letter-spacing: -.02em; line-height: 1; user-select: none }
+.bot-item { align-items: center }
+.bot-color-chip { display: inline-flex; align-items: center; gap: 6px }
+.bot-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none }
+.bot-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px }
+.bot-tool-opt { display: grid; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; cursor: pointer }
+.bot-tool-opt:hover { border-color: var(--muted) }
+.bot-tool-opt.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent) }
+.bot-tool-opt b { font-size: 13px; font-weight: 600; line-height: 17px }
+.bot-tool-opt span { font-size: 11.5px; line-height: 15px; color: var(--muted) }
+.bot-sec-row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.bot-routines { display: grid; gap: 6px }
+.bot-routine-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface) }
+.bot-routine-row > span { display: grid; gap: 1px; min-width: 0 }
+.bot-routine-row b { font-size: 13px; font-weight: 600 }
+.bot-routine-row small { font-size: 11.5px; color: var(--muted) }
 
 
 /* Over the whole bar: the shortcut sheet and the picture viewer. */

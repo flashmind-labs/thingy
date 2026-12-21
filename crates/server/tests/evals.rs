@@ -262,6 +262,7 @@ impl Server {
             secrets: false,
             choices: false,
             thinking_pick: None,
+            bot_id: None,
         };
         let mut replies = client.stream(&chat).await.expect("the chat starts");
         let mut events = Vec::new();

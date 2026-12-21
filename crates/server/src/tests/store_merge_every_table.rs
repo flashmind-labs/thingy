@@ -182,6 +182,8 @@ const BOTH: &[&str] = &[
      VALUES ($1, '2026-01-01', 'opus', 'thingy', 2)",
     "INSERT INTO webhooks (id, user_id, name, token)
      VALUES ('wh-{t}', $1, 'Deploy', 'tok-{t}')",
+    "INSERT INTO bots (id, user_id, name)
+     VALUES ('bot-{t}', $1, 'Bot {t}')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

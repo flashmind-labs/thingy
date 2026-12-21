@@ -98,6 +98,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("app_notices", &[]),
     // Inbound webhooks move with the account.
     ("webhooks", &[]),
+    // Custom bots move with the account.
+    ("bots", &[]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.

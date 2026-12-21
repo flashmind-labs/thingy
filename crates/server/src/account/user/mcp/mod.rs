@@ -156,6 +156,16 @@ impl User {
 
     /// Agent tools for the user's connected servers, one per remote tool.
     pub async fn mcp_tools(&self) -> ServerTools {
+        self.mcp_tools_for(None, None).await
+    }
+
+    /// Agent tools for the user's connected servers, optionally restricted by allowed app slugs
+    /// (for preset servers such as Fastmail) and custom MCP server ids (`row.name`).
+    pub async fn mcp_tools_for(
+        &self,
+        allowed_apps: Option<&HashSet<String>>,
+        allowed_mcps: Option<&HashSet<String>>,
+    ) -> ServerTools {
         let rows = match self.mcp_servers().await {
             Ok(rows) if !rows.is_empty() => rows,
             Ok(_) => return ServerTools::default(),
@@ -164,7 +174,12 @@ impl User {
                 return ServerTools::default();
             }
         };
-        let accounts = fastmail_rows(&rows);
+        let allow_fastmail = allowed_apps.is_none_or(|set| set.contains(FASTMAIL));
+        let accounts = if allow_fastmail {
+            fastmail_rows(&rows)
+        } else {
+            Vec::new()
+        };
         let mut tools = Vec::new();
         let mut said = ServerHints::new();
         let mut groups = Vec::new();
@@ -187,7 +202,14 @@ impl User {
             groups.push(Group::fastmail().said(said.as_deref()));
         }
 
-        if rows.iter().any(ready) {
+        let custom_rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                ready(row) && allowed_mcps.is_none_or(|set| set.contains(row.name.as_str()))
+            })
+            .collect();
+
+        if !custom_rows.is_empty() {
             let registry = self.custom_registry().await;
             registry.drain_pending_ops();
             let reach = Ways {
@@ -195,10 +217,10 @@ impl User {
                 direct: self.direct_mcp.clone(),
                 desktops: self.desktops.clone(),
             };
-            let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &rows);
+            let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &custom_rows);
             tools.extend(custom);
             said = hints;
-            groups.extend(rows.iter().filter(|row| ready(row)).filter_map(|row| {
+            groups.extend(custom_rows.iter().filter_map(|row| {
                 let group = Group::custom(&row.name, &row.custom.as_ref()?.label);
                 Some(group.said(offered(row).instructions.as_deref()))
             }));

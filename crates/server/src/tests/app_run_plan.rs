@@ -226,6 +226,7 @@ mod linked {
             session_id,
             request_id: Uuid::new_v4(),
             message: text.into(),
+            bot_id: None,
             cron_id: None,
             scheduled: None,
             always_sent: false,

@@ -18,6 +18,19 @@ impl User {
             .await
     }
 
+    /// Starts a run for `message` in `session`, attaching `bot_id` to a new or unassigned chat.
+    pub async fn create_run_for_bot(
+        &self,
+        session: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.store
+            .create_run_for_bot(&self.key, session, request, message, bot_id)
+            .await
+    }
+
     /// Starts a run for prompt `message` as `create_run` does, showing the
     /// prompt on every device at once.
     pub async fn create_prompt_run(
@@ -26,9 +39,21 @@ impl User {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
+        self.create_prompt_run_for_bot(session, request, message, None)
+            .await
+    }
+
+    /// Starts a prompt run in `session`, attaching `bot_id` to a new or unassigned chat.
+    pub async fn create_prompt_run_for_bot(
+        &self,
+        session: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
         let created = self
             .store
-            .create_prompt_run(&self.key, session, request, message)
+            .create_prompt_run_for_bot(&self.key, session, request, message, bot_id)
             .await?;
 
         if let CreateRun::Created(run) = &created {

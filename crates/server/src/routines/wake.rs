@@ -273,10 +273,33 @@ pub async fn wake_with(
     event: Event,
     rule: Rule,
 ) -> Result<Option<Run>> {
+    wake_target(app, user, event, rule, None, None).await
+}
+
+/// Wakes custom bot `bot_id` on `event` (for example from an inbound webhook).
+pub async fn wake_bot(
+    app: &Arc<App>,
+    user: &Arc<User>,
+    bot_id: &str,
+    chat: Option<Uuid>,
+    event: Event,
+) -> Result<Option<Run>> {
+    wake_target(app, user, event, Rule::Accounts, Some(bot_id), chat).await
+}
+
+async fn wake_target(
+    app: &Arc<App>,
+    user: &Arc<User>,
+    event: Event,
+    rule: Rule,
+    bot_id: Option<&str>,
+    chat: Option<Uuid>,
+) -> Result<Option<Run>> {
     let message = Message {
-        session_id: Uuid::new_v4(),
+        session_id: chat.unwrap_or_else(Uuid::new_v4),
         request_id: Uuid::new_v4(),
         message: event.message(),
+        bot_id: bot_id.map(str::to_owned),
         cron_id: None,
         scheduled: None,
         always_sent: false,

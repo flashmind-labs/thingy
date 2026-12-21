@@ -17,12 +17,14 @@ pub async fn create_cron(
     label: String,
     prompt: String,
     schedule: String,
+    bot_id: Option<String>,
 ) -> Result<String> {
     thingy
         .call(CreateCron {
             label,
             prompt,
             schedule,
+            bot_id,
         })
         .await
 }
@@ -39,6 +41,8 @@ pub async fn update_cron(
     id: String,
     label: Option<String>,
     schedule: Option<String>,
+    bot_id: Option<String>,
+    clear_bot: Option<bool>,
 ) -> Result<()> {
     thingy
         .call(UpdateCron {
@@ -46,6 +50,8 @@ pub async fn update_cron(
             enabled: None,
             label,
             schedule,
+            bot_id,
+            clear_bot: clear_bot.unwrap_or(false),
         })
         .await
 }

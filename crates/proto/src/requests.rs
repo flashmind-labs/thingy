@@ -86,6 +86,8 @@ requests! {
         secrets: bool,
         #[serde(default)]
         choices: bool,
+        #[serde(default)]
+        bot_id: Option<String>,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
@@ -115,11 +117,11 @@ requests! {
     /// `leave:<place id>` starts it on arriving at or leaving a saved place
     /// instead of at a time; ending it in `:daily` runs it once a day at most,
     /// and in `:once` only the next time.
-    15 CreateCron { label: String, prompt: String, schedule: String } => Call<String>
+    15 CreateCron { label: String, prompt: String, schedule: String, #[serde(default)] bot_id: Option<String> } => Call<String>
     /// Returns whether the cron is now enabled.
     16 ToggleCron { id: String } => Call<bool>
     17 DeleteCron { id: String } => Call<()>
-    18 UpdateCron { id: String, enabled: Option<bool>, label: Option<String>, schedule: Option<String> } => Call<()>
+    18 UpdateCron { id: String, enabled: Option<bool>, label: Option<String>, schedule: Option<String>, #[serde(default)] bot_id: Option<String>, #[serde(default)] clear_bot: bool } => Call<()>
     /// `fcm_token` is the push token: Firebase's, or with `apns` set, the
     /// one Apple gave an iPhone for that environment.
     19 RegisterDevice {
@@ -1595,6 +1597,8 @@ requests! {
         prompt: Option<String>,
         #[serde(default)]
         chat_id: Option<String>,
+        #[serde(default)]
+        bot_id: Option<String>,
     } => Call<CreatedWebhook>
     /// Updates an inbound webhook owned by the caller.
     488 UpdateWebhook {
@@ -1614,6 +1618,10 @@ requests! {
         #[serde(default)]
         clear_prompt: bool,
         #[serde(default)]
+        bot_id: Option<String>,
+        #[serde(default)]
+        clear_bot: bool,
+        #[serde(default)]
         enabled: Option<bool>,
     } => Call<WebhookInfo>
     /// Deletes an inbound webhook owned by the caller.
@@ -1624,6 +1632,52 @@ requests! {
     /// and returns its session id. `NotFound` when the caller has no such
     /// routine. Servers from before it do not answer it.
     491 OpenCronChat { id: String } => Call<String>
+    /// The caller's custom bots, by name.
+    492 ListBots {} => Call<Vec<Bot>>
+    /// Creates a custom bot for the caller.
+    493 CreateBot {
+        name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        instructions: String,
+        #[serde(default)]
+        avatar_color: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        apps: Vec<String>,
+        #[serde(default)]
+        mcp_servers: Vec<String>,
+        #[serde(default)]
+        builtin_tools: Vec<String>,
+    } => Call<Bot>
+    /// Updates a custom bot owned by the caller.
+    494 UpdateBot {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        instructions: Option<String>,
+        #[serde(default)]
+        avatar_color: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        clear_model: bool,
+        #[serde(default)]
+        apps: Option<Vec<String>>,
+        #[serde(default)]
+        mcp_servers: Option<Vec<String>>,
+        #[serde(default)]
+        builtin_tools: Option<Vec<String>>,
+        #[serde(default)]
+        enabled: Option<bool>,
+    } => Call<Bot>
+    /// Deletes a custom bot owned by the caller. Its chats remain as regular chats.
+    495 DeleteBot { id: String } => Call<()>
 }
 
 #[cfg(test)]

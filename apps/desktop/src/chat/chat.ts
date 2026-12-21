@@ -169,8 +169,9 @@ export async function openRecent(id: string) {
   await opening;
 }
 
-export async function newChat() {
+export async function newChat(botId: string | null = null) {
   S.session = null;
+  S.botId = botId;
   renderChat();
   await invoke("new_chat");
 }

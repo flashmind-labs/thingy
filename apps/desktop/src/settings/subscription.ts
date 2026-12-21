@@ -22,7 +22,7 @@ export function keyHidden(key: string, subscribed: boolean) {
 }
 
 /// Pane pages that need an account.
-const ASSISTANT_PAGES: readonly PanePage[] = ["chats", "memories", "routines", "skills", "apps"];
+const ASSISTANT_PAGES: readonly PanePage[] = ["chats", "memories", "routines", "skills", "bots", "apps"];
 
 /// Whether pane target `target` opens something only an account has, such as a deep link from
 /// the tray or a notification. The window shows its home instead.

@@ -114,7 +114,7 @@ async function readStatus() {
   if (status) S.link = status.link;
   S.signedOut = status?.signed_out ?? false;
   S.server = status?.server ?? false;
-  for (const name of ["pinned", "chats", "views"]) reloadGroup(name);
+  for (const name of ["pinned", "chats", "bots", "views"]) reloadGroup(name);
   // No server address yet: the window asks for the assistant's.
   if (status?.needs_address === true) openConnect();
 }
@@ -129,7 +129,7 @@ function linkChanged(link: LinkState) {
   const now = link === "linked";
   if (now === state.subscribed) return;
   state.subscribed = now;
-  for (const name of ["pinned", "chats", "views"]) reloadGroup(name);
+  for (const name of ["pinned", "chats", "bots", "views"]) reloadGroup(name);
   const page = currentLocation();
   if (!page) return;
 

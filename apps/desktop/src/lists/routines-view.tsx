@@ -3,6 +3,7 @@ import { Fragment, useLayoutEffect, useRef } from "react";
 import { ICON, Icon, type IconName } from "../ui/icons.tsx";
 import { AppLogo } from "../chat/applogo-view.tsx";
 import { describeDay, routineWhen, span, type Cron, type Grant, type GrantAction, type Repeat, type RoutineAction, type RoutineForm } from "./routines.ts";
+import type { Bot } from "./bots-state.ts";
 
 function Glyph({ name, size }: { name: IconName; size?: number }) { return <span style={{ display: "contents" }}><Icon name={name} size={size} /></span>; }
 function useSelected(index: number) {
@@ -10,9 +11,10 @@ function useSelected(index: number) {
   useLayoutEffect(() => { ref.current?.scrollIntoView({ block: "nearest" }); }, [index]);
   return ref;
 }
-export function RoutinesList(p: { list: Cron[]; selected: number; mode: "list" | "actions" | "delete"; loaded: boolean; error: string; summary: string; grants: number; hints: HintViewModel;
+export function RoutinesList(p: { list: Cron[]; bots: Bot[]; selected: number; mode: "list" | "actions" | "delete"; loaded: boolean; error: string; summary: string; grants: number; hints: HintViewModel;
   act(action: RoutineAction, index: number | null): void; pick(index: number): void; menu(event: MouseEvent, index: number): void }) {
   const selected = useSelected(p.selected);
+  const botNames = new Map(p.bots.map(b => [b.id, b.name]));
   const button = (action: RoutineAction, index: number | null = null) => ({ onClick: (event: React.MouseEvent) => { event.stopPropagation(); p.act(action, index); } });
   return <><div className="dhead"><span className="tt"><b>Routines</b><small>{p.summary}</small></span><button className="dbtn" {...button("grants")}>Grants{p.grants > 0 && <> <span className="dmut">{p.grants}</span></>}<kbd>⌘G</kbd></button><button className="dbtn" {...button("new")}><Glyph name="add" />New<kbd>⌘N</kbd></button></div>
     {p.error && <div className="derr dpadx">{p.error}</div>}
@@ -20,7 +22,8 @@ export function RoutinesList(p: { list: Cron[]; selected: number; mode: "list" |
       const on = index === p.selected, label = routine.label || "Reminder";
       if (on && p.mode === "delete") return <div key={routine.id} ref={selected} className="drt" aria-selected="true" data-i={index} onClick={() => p.pick(index)} onContextMenu={event => p.menu(event.nativeEvent, index)}><span className="tt"><b>Delete <b>{label}</b>?</b></span><span className="acts"><button className="dbtn warn" {...button("delete-yes", index)}>Delete</button><button className="dbtn quiet" {...button("list", index)}>Cancel</button></span></div>;
       const next = routine.enabled ? routine.next_run_at && !routine.run_once ? `Next: ${describeDay(new Date(routine.next_run_at))}` : "" : "Paused";
-      return <div key={routine.id} ref={on ? selected : null} className={`drt${routine.enabled ? "" : " off"}`} role="option" aria-selected={on} data-i={index} onClick={() => p.pick(index)} onContextMenu={event => p.menu(event.nativeEvent, index)}><span className="ic"><Glyph name="rout" size={16} /></span><span className="tt"><b>{label}</b><span>{routine.prompt}</span><small>{[routineWhen(routine.schedule), next].filter(Boolean).join(" · ")}</small></span>{on && p.mode === "actions" ? <span className="acts"><button className="dbtn" {...button("open", index)}>Open chat</button><button className="dbtn" {...button("run", index)}><Glyph name="playSmall" />Run now</button><button className="dbtn" {...button("edit", index)}>Edit<kbd>⌘E</kbd></button><button className="dbtn warn" {...button("delete", index)}>Delete<kbd>⌘⌫</kbd></button></span> : <button className="dswitch" role="switch" aria-checked={routine.enabled} aria-label={`${label} on`} {...button("toggle", index)} />}</div>;
+      const runner = routine.bot_id ? botNames.get(routine.bot_id) ?? "Bot" : "";
+      return <div key={routine.id} ref={on ? selected : null} className={`drt${routine.enabled ? "" : " off"}`} role="option" aria-selected={on} data-i={index} onClick={() => p.pick(index)} onContextMenu={event => p.menu(event.nativeEvent, index)}><span className="ic"><Glyph name="rout" size={16} /></span><span className="tt"><b>{label}</b><span>{routine.prompt}</span><small>{[runner, routineWhen(routine.schedule), next].filter(Boolean).join(" · ")}</small></span>{on && p.mode === "actions" ? <span className="acts"><button className="dbtn" {...button("open", index)}>Open chat</button><button className="dbtn" {...button("run", index)}><Glyph name="playSmall" />Run now</button><button className="dbtn" {...button("edit", index)}>Edit<kbd>⌘E</kbd></button><button className="dbtn warn" {...button("delete", index)}>Delete<kbd>⌘⌫</kbd></button></span> : <button className="dswitch" role="switch" aria-checked={routine.enabled} aria-label={`${label} on`} {...button("toggle", index)} />}</div>;
     })}</div>}
     <HintView value={p.hints} /></>;
 }
@@ -38,8 +41,8 @@ export function GrantsList(p: { list: Grant[]; selected: number; mode: "list" | 
     <HintView value={p.hints} /></>;
 }
 
-export function RoutineEditor(p: { form: RoutineForm; hints: HintViewModel; input(key: "label" | "prompt" | "time" | "date" | "cron", value: string): void;
-  repeat(repeat: Repeat): void; day(day: number): void; suggest(): void; go(): void; cancel(): void }) {
+export function RoutineEditor(p: { form: RoutineForm; bots: Bot[]; hints: HintViewModel; input(key: "label" | "prompt" | "time" | "date" | "cron", value: string): void;
+  bot(botId: string | null): void; repeat(repeat: Repeat): void; day(day: number): void; suggest(): void; go(): void; cancel(): void }) {
   const { form } = p, edit = form.edit, missing = form.error === "prompt";
   const input = (key: "label" | "prompt" | "time" | "date" | "cron") => (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => p.input(key, event.currentTarget.value);
   const choices: [Repeat, string][] = [["day", "Every day"], ["weekdays", "Weekdays"], ["week", "Weekly"], ["hour", "Every hour"], ["once", "Once"], ["cron", "Cron"]];
@@ -48,6 +51,7 @@ export function RoutineEditor(p: { form: RoutineForm; hints: HintViewModel; inpu
     <label className="dfield"><span>Name</span><input key={form.labelKey} id="nrlabel" placeholder={edit ? "Morning briefing" : "Left empty, Thingy names it"} defaultValue={form.label} onInput={input("label")} /></label>
     {edit && <div className="dline"><button className="dbtn quiet" id="nrsuggest" disabled={form.suggest.kind === "busy"} onClick={p.suggest}>{form.suggest.kind === "busy" ? "Suggesting…" : "Suggest a name"}</button>{form.suggest.kind === "failed" && <span className="derr">{form.suggest.message}</span>}</div>}
     {edit ? <div className="dfield"><span>What Thingy does</span><div className="dtext">{form.prompt}</div></div> : <label className={`dfield${missing ? " err" : ""}`}><span>{missing ? "Tell Thingy what to do" : "What should Thingy do?"}</span><textarea id="nrprompt" rows={2} placeholder="Summarise my calendar and the weather" defaultValue={form.prompt} onInput={input("prompt")} /></label>}
+    {p.bots.length > 0 && <label className="dfield"><span>Run as</span><select id="nrbot" value={form.botId ?? ""} onChange={event => p.bot(event.currentTarget.value || null)}><option value="">Thingy (default)</option>{p.bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}</select></label>}
     {form.repeat === "place" && edit ? <div className="dfield"><span>Starts</span><div className="dtext">{routineWhen(edit.schedule)}</div><span>Change the place in a chat.</span></div> : <><div className="dfield"><span>Repeat</span><div className="dchips">{choices.map(([value, label]) => <button key={value} className="dchip" aria-pressed={form.repeat === value} onClick={() => p.repeat(value)}>{label}</button>)}</div></div>
       {form.repeat === "cron" ? <><label className="dfield"><span>Cron expression</span><input id="nrcron" className="mono plain" placeholder="30 7 * * 1-5" defaultValue={form.cron} spellCheck={false} onInput={input("cron")} /></label><span className="dmuted dpull" id="nrcronsays">{cronSays(form.cron)}</span></> : form.repeat === "once" ? <div className="dtwo"><label className="dfield"><span>Date</span><input id="nrdate" type="date" defaultValue={form.date} onInput={input("date")} /></label>{time}</div> : <>{form.repeat === "week" && <div className="dchips">{[1, 2, 3, 4, 5, 6, 0].map(day => <button key={day} className="dchip day" aria-pressed={form.days.includes(day)} data-day={day} onClick={() => p.day(day)}>{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]}</button>)}</div>}{time}</>}</>}
     {form.error && !missing && <div className="derr">{form.error}</div>}

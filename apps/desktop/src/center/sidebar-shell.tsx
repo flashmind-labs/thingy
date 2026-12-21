@@ -3,7 +3,7 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { IC } from "../ui/icons.tsx";
 import { WINDOWS, commandKey } from "../ui/platform.ts";
 import type { GroupSlot } from "./state.ts";
-import { IDLE, onWheel, type TickScroll } from "./sidebar-scroll-state.ts";
+import { IDLE, onWheel, scrollEdges, type ScrollEdges, type TickScroll } from "./sidebar-scroll-state.ts";
 
 export interface SideLink { label: string; svg: string; current: boolean; shortcut: string; className: string; open(): void }
 export interface SideFooter { text: string; dot: "off" | "bad" | "on"; action: "signin" | null }
@@ -41,25 +41,72 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
 }
 function ChatScroll({ children }: { children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState<ScrollEdges>({ awayFromTop: false, moreBelow: false });
   useTickScroll(list);
 
   useEffect(() => {
     const el = list.current;
-    const fifth = el?.querySelector(".cc-chat:nth-child(5)");
-    if (!el || !fifth) return;
+    if (!el) return;
 
+    const updateEdges = () => {
+      const next = scrollEdges({
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      });
+      setEdges(prev =>
+        prev.awayFromTop === next.awayFromTop && prev.moreBelow === next.moreBelow ? prev : next,
+      );
+    };
+
+    const fifth = el.querySelector(".cc-chat:nth-child(5)");
     const resize = () => {
-      const height = fifth.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
-      if (height > 0) el.style.maxHeight = `${height}px`;
+      if (fifth) {
+        const height = fifth.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
+        if (height > 0) el.style.maxHeight = `${height}px`;
+      } else {
+        el.style.maxHeight = "";
+      }
+      updateEdges();
     };
 
     resize();
+    el.addEventListener("scroll", updateEdges, { passive: true });
     const observer = new ResizeObserver(resize);
-    observer.observe(fifth);
-    return () => observer.disconnect();
+    observer.observe(el);
+    if (fifth) observer.observe(fifth);
+    return () => {
+      el.removeEventListener("scroll", updateEdges);
+      observer.disconnect();
+    };
   }, [children]);
 
-  return <div className="cc-chat-scroll" ref={list}>{children}</div>;
+  const toTop = () => {
+    list.current?.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" });
+  };
+
+  return (
+    <div
+      className="cc-chat-scroll-wrap"
+      data-top={edges.awayFromTop ? "away" : "at"}
+      data-bottom={edges.moreBelow ? "more" : "end"}
+    >
+      {edges.awayFromTop && (
+        <button
+          type="button"
+          className="cc-scroll-top"
+          aria-label="Scroll to latest chats"
+          onClick={toTop}
+        >
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2.5 7.5L6 4l3.5 3.5" />
+          </svg>
+          <span>Newer chats above</span>
+        </button>
+      )}
+      <div className="cc-chat-scroll" ref={list}>{children}</div>
+    </div>
+  );
 }
 
 const TOGGLE_KEYS = WINDOWS ? "Ctrl+\\" : "⌘\\";

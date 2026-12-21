@@ -75,6 +75,7 @@ async fn a_suggested_name_comes_from_the_task_and_is_saved_only_by_a_rename() {
             label: "Mine".into(),
             prompt: "Remind me to water the plants".into(),
             schedule: "0 9 * * *".into(),
+            bot_id: None,
         },
     )
     .await
@@ -99,6 +100,8 @@ async fn a_suggested_name_comes_from_the_task_and_is_saved_only_by_a_rename() {
             enabled: None,
             label: Some(name),
             schedule: None,
+            bot_id: None,
+            clear_bot: false,
         },
     )
     .await
@@ -116,6 +119,7 @@ async fn a_name_the_model_cannot_make_is_a_conflict() {
             label: "Mine".into(),
             prompt: "Remind me to water the plants".into(),
             schedule: "0 9 * * *".into(),
+            bot_id: None,
         },
     )
     .await
@@ -137,6 +141,7 @@ async fn open_cron_chat_returns_one_dedicated_chat_per_routine() {
             label: "Evening digest".into(),
             prompt: "Summarize unread mail".into(),
             schedule: "0 18 * * *".into(),
+            bot_id: None,
         },
     )
     .await

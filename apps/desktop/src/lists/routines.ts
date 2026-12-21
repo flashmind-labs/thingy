@@ -8,6 +8,7 @@ import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { dayDiff } from "../ui/format.ts";
+import { cachedBots, loadBotsCache } from "./bots.ts";
 
 // ---------- Routines ----------
 
@@ -24,6 +25,7 @@ export interface Cron {
   last_run_at: string | null;
   next_run_at: string | null;
   chat_id: string | null;
+  bot_id?: string | null;
 }
 
 type RoutineMode = "list" | "actions" | "delete";
@@ -47,6 +49,7 @@ export interface RoutineForm {
   time: string;
   date: string;
   cron: string;
+  botId: string | null;
   /// "prompt" when the prompt is missing, else what to show.
   error: string;
   busy: boolean;
@@ -60,9 +63,15 @@ export interface RoutineForm {
 export type SuggestState = { kind: "idle" } | { kind: "busy" } | { kind: "failed"; message: string };
 
 const IDLE: SuggestState = { kind: "idle" };
+<<<<<<< HEAD
 export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
 /// Called when editing finishes or cancels; null returns to Routines.
 let formDone: (() => void) | null = null;
+||||||| parent of 049156fe (Add custom bots and sidebar chat scroll/age indicators)
+export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
+=======
+export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
+>>>>>>> 049156fe (Add custom bots and sidebar chat scroll/age indicators)
 export const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
 export const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -121,8 +130,9 @@ export function renderRoutines() {
 export async function loadRoutines() {
   // The header's Grants count; a failure leaves it out.
   invoke<Grant[]>("list_grants").then(list => { GR.list = list; GR.loaded = true; if (S.view === "routines") drawRoutines(); }).catch(() => {});
+  void loadBotsCache().then(() => { if (S.view === "routines") drawRoutines(); });
   await loadList(R, "list_crons");
-  R.list = R.list.map(c => ({ ...c, chat_id: c.chat_id ?? null }));
+  R.list = R.list.map(c => ({ ...c, chat_id: c.chat_id ?? null, bot_id: c.bot_id ?? null }));
   if (S.view === "routines") drawRoutines();
 }
 
@@ -136,7 +146,7 @@ export function drawRoutines() {
   const keys = R.loaded && !R.list.length ? [["⌘N", "new routine"], ["esc", "back"]] : R.mode === "actions"
     ? [["⌘E", "edit"], ["tab", "hide actions"], ["esc", "back"]] : [["↑↓", "move"], [ICON.ret, "open chat"], ["space", "on or off"], ["tab", "actions"], ["⌘N", "new routine"], ["⌘G", "grants"], ["esc", "back"]];
   const root = routinePage();
-  flushSync(() => root.show({ view: "routines", props: { list: R.list, selected: R.sel, mode: R.mode, loaded: R.loaded, error: R.error, summary: sum, grants: GR.list.length, hints: hintModel(keys),
+  flushSync(() => root.show({ view: "routines", props: { list: R.list, bots: cachedBots(), selected: R.sel, mode: R.mode, loaded: R.loaded, error: R.error, summary: sum, grants: GR.list.length, hints: hintModel(keys),
     act: routineAct, pick: pickRoutine, menu: routineMenu } }));
 }
 
@@ -250,8 +260,9 @@ export function routineSchedule() {
 export function renderRoutineNew(edit: Cron | null = null, fields: Partial<RoutineForm> = {}, onDone: (() => void) | null = null) {
   S.view = "rnew";
   formDone = onDone;
-  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
+  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", botId: null, error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
   drawRoutineNew();
+  void loadBotsCache().then(() => { if (S.view === "rnew") drawRoutineNew(); });
   $$("#nrlabel").focus();
 }
 
@@ -279,7 +290,7 @@ export function routineFields(schedule: string): Partial<RoutineForm> {
 
 /// Edits routine `c`'s name and schedule. What it does stays as it is.
 export function renderRoutineEdit(c: Cron, onDone: (() => void) | null = null) {
-  renderRoutineNew(c, { label: c.label, prompt: c.prompt, ...routineFields(c.schedule) }, onDone);
+  renderRoutineNew(c, { label: c.label, prompt: c.prompt, botId: c.bot_id ?? null, ...routineFields(c.schedule) }, onDone);
 }
 
 /// Leaves the routine editor, returning to where it was opened from.
@@ -294,8 +305,9 @@ export function drawRoutineNew() {
   const go = NR.edit ? "Save" : "Create";
   const root = routinePage();
   flushSync(() => root.show({ view: "routine-editor", props: {
-    form: NR, hints: hintModel([["tab", "next field"], [`⌘${ICON.ret}`, go.toLowerCase()], ["esc", "cancel"]]),
+    form: NR, bots: cachedBots(), hints: hintModel([["tab", "next field"], [`⌘${ICON.ret}`, go.toLowerCase()], ["esc", "cancel"]]),
     input: (key: "label" | "prompt" | "time" | "date" | "cron", value: string) => { NR[key] = value; if (key === "cron") drawRoutineNew(); },
+    bot: (botId: string | null) => { NR.botId = botId; drawRoutineNew(); },
     repeat: (repeat: Repeat) => { NR.repeat = repeat; drawRoutineNew(); },
     day: (d: number) => { NR.days = NR.days.includes(d) ? NR.days.filter(x => x !== d) : [...NR.days, d]; drawRoutineNew(); },
     suggest: () => void suggestRoutineName(),
@@ -326,7 +338,7 @@ export async function createRoutine() {
   NR.error = !prompt ? "prompt" : !schedule ? scheduleMissing() : "";
   if (NR.error) return drawRoutineNew();
   NR.busy = true;
-  return submitForm(invoke("create_cron", { label: NR.label.trim() || prompt.slice(0, 40), prompt, schedule }));
+  return submitForm(invoke("create_cron", { label: NR.label.trim() || prompt.slice(0, 40), prompt, schedule, botId: NR.botId }));
 }
 
 /// Asks the server for a name for the routine being edited and puts it in
@@ -366,8 +378,23 @@ export async function saveRoutine() {
   NR.error = !schedule ? scheduleMissing() : "";
   if (NR.error) return drawRoutineNew();
   const label = NR.label.trim();
+<<<<<<< HEAD
   const changed = { label: label && label !== c.label ? label : null, schedule: sameSchedule(schedule, c.schedule) ? null : schedule };
   if (changed.label == null && changed.schedule == null) return cancelRoutineForm();
+||||||| parent of 049156fe (Add custom bots and sidebar chat scroll/age indicators)
+  const changed = { label: label && label !== c.label ? label : null, schedule: sameSchedule(schedule, c.schedule) ? null : schedule };
+  if (changed.label == null && changed.schedule == null) return renderRoutines();
+=======
+  const prevBot = c.bot_id ?? null;
+  const botChanged = NR.botId !== prevBot;
+  const changed = {
+    label: label && label !== c.label ? label : null,
+    schedule: sameSchedule(schedule, c.schedule) ? null : schedule,
+    botId: botChanged ? NR.botId : null,
+    clearBot: botChanged && NR.botId === null,
+  };
+  if (changed.label == null && changed.schedule == null && !botChanged) return renderRoutines();
+>>>>>>> 049156fe (Add custom bots and sidebar chat scroll/age indicators)
   NR.busy = true;
   return submitForm(invoke("update_cron", { id: c.id, ...changed }));
 }

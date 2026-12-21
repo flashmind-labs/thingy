@@ -279,6 +279,8 @@ ffi_structs! {
         pub prompt: Option<String>,
         #[serde(default)]
         pub chat_id: Option<String>,
+        #[serde(default)]
+        pub bot_id: Option<String>,
         pub enabled: bool,
         #[serde(default)]
         pub last_triggered_at: Option<SystemTime>,

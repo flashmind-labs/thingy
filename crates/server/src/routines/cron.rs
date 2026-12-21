@@ -216,6 +216,13 @@ pub(crate) async fn submit(
         .get("label")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let bot_id = job
+        .metadata
+        .get("bot_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
 
     // Run in the chat the routine was set up from, so its reply lands
     // there. A routine made outside a chat gets a chat on its first run and
@@ -242,6 +249,7 @@ pub(crate) async fn submit(
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: task.to_owned(),
+        bot_id: bot_id.clone(),
         cron_id: Some(job.id.to_string()),
         scheduled: Some(label.to_owned()),
         always_sent: always_sent(job),

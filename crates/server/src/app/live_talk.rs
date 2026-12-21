@@ -293,6 +293,7 @@ impl Talk<'_> {
             session_id: self.chat,
             request_id: Uuid::new_v4(),
             message: job,
+            bot_id: None,
             cron_id: None,
             scheduled: None,
             always_sent: false,

@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Spinner } from "../ui/kit.tsx";
+import { cachedBots, loadBotsCache } from "../lists/bots.ts";
+import type { Bot } from "../lists/bots-state.ts";
 import {
   checkCreate, checkEdit, checkPublicUrl, refusal, withPublicUrl, withSavedWebhook, withoutWebhook,
   type CreateWebhookDraft, type CreatedWebhook, type EditWebhookDraft, type Webhook,
@@ -15,10 +17,13 @@ const EMPTY_CREATE: CreateWebhookDraft = {
   secret: "",
   generate_secret: true,
   prompt: "",
+  bot_id: null,
 };
 
 export function WebhooksView({ state, update }: { state: WebhooksState; update: StateEdit }) {
   const [revealedSecret, setRevealedSecret] = useState<{ name: string; secret: string } | null>(null);
+  const [bots, setBots] = useState<Bot[]>(() => cachedBots());
+  useEffect(() => { void loadBotsCache().then(setBots); }, []);
 
   return <>
     <div className="dmuted dmodels-intro">
@@ -34,10 +39,11 @@ export function WebhooksView({ state, update }: { state: WebhooksState; update: 
     <h3 className="dsec-title">Your webhooks</h3>
     {state.webhooks.length
       ? <div className="dsecrets">{state.webhooks.map(webhook =>
-        <WebhookCard key={webhook.id} webhook={webhook} update={update} />)}</div>
+        <WebhookCard key={webhook.id} webhook={webhook} bots={bots} update={update} />)}</div>
       : <div className="dmuted">No webhooks yet.</div>}
     <h3 className="dsec-title">Add a webhook</h3>
     <CreateWebhookForm
+      bots={bots}
       update={update}
       onCreated={created => {
         if (created.generated_secret !== null) {
@@ -106,7 +112,7 @@ function GeneratedSecretBanner({ name, secret, dismiss }: { name: string; secret
   </div>;
 }
 
-function CreateWebhookForm({ update, onCreated }: { update: StateEdit; onCreated: (created: CreatedWebhook) => void }) {
+function CreateWebhookForm({ bots, update, onCreated }: { bots: Bot[]; update: StateEdit; onCreated: (created: CreatedWebhook) => void }) {
   const [draft, setDraft] = useState<CreateWebhookDraft>(EMPTY_CREATE);
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,7 +124,7 @@ function CreateWebhookForm({ update, onCreated }: { update: StateEdit; onCreated
     setBusy(true);
     setError(null);
     try {
-      const created = await invoke<CreatedWebhook>("create_webhook", { ...checked.request });
+      const created = await invoke<CreatedWebhook>("create_webhook", { ...checked.request, botId: checked.request.bot_id ?? null });
       update(prev => withSavedWebhook(prev, created.webhook));
       setDraft(EMPTY_CREATE);
       onCreated(created);
@@ -148,6 +154,14 @@ function CreateWebhookForm({ update, onCreated }: { update: StateEdit; onCreated
       <textarea id="webhook-prompt" rows={2} maxLength={2000} placeholder="Summarize failed builds and alert me immediately" disabled={busy}
         value={draft.prompt} onChange={e => { const prompt = e.currentTarget.value; setDraft(d => ({ ...d, prompt })); }} />
     </Field>
+    {bots.length > 0 && <div className="dfield">
+      <label className="dlabel" htmlFor="webhook-bot">Run as</label>
+      <select id="webhook-bot" disabled={busy} value={draft.bot_id ?? ""}
+        onChange={e => { const bot_id = e.currentTarget.value || null; setDraft(d => ({ ...d, bot_id })); }}>
+        <option value="">Thingy (default)</option>
+        {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}
+      </select>
+    </div>}
     {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
     <div className="dline">{busy ? <span className="dmuted"><Spinner /> Creating…</span> : <button type="submit" className="dbtn pri">Add webhook</button>}</div>
   </form>;
@@ -155,7 +169,7 @@ function CreateWebhookForm({ update, onCreated }: { update: StateEdit; onCreated
 
 type CardMode = { kind: "view" } | { kind: "edit"; draft: EditWebhookDraft } | { kind: "delete" };
 
-function WebhookCard({ webhook, update }: { webhook: Webhook; update: StateEdit }) {
+function WebhookCard({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; update: StateEdit }) {
   const [mode, setMode] = useState<CardMode>({ kind: "view" });
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -201,7 +215,11 @@ function WebhookCard({ webhook, update }: { webhook: Webhook; update: StateEdit 
     setBusy(true);
     setError(null);
     try {
-      const saved = await invoke<Webhook>("update_webhook", { ...checked.request });
+      const saved = await invoke<Webhook>("update_webhook", {
+        ...checked.request,
+        botId: checked.request.bot_id ?? null,
+        clearBot: checked.request.clear_bot ?? false,
+      });
       update(prev => withSavedWebhook(prev, saved));
       close();
     } catch (e) { setError(refusal(e)); }
@@ -227,8 +245,9 @@ function WebhookCard({ webhook, update }: { webhook: Webhook; update: StateEdit 
     <div className="head"><span className="tt"><b>{webhook.name}</b><small>{statusText}</small></span></div>
     <div className="kv"><span>URL</span><span className="dmono">{webhook.url}</span></div>
     {webhook.custom_domain && <div className="kv"><span>Custom domain</span><span className="dmono">{webhook.custom_domain}</span></div>}
+    {webhook.bot_id && <div className="kv"><span>Bot</span><span>{bots.find(b => b.id === webhook.bot_id)?.name ?? webhook.bot_id}</span></div>}
     {webhook.prompt && <div className="kv"><span>Instructions</span><span>{webhook.prompt}</span></div>}
-    {mode.kind === "edit" && <EditForm draft={mode.draft} hasSecret={webhook.has_secret} busy={busy} error={error}
+    {mode.kind === "edit" && <EditForm draft={mode.draft} bots={bots} hasSecret={webhook.has_secret} busy={busy} error={error}
       change={draft => setMode({ kind: "edit", draft })} save={() => void saveEdit(mode.draft)} cancel={close} />}
     {mode.kind !== "edit" && error?.field === "form" && <div className="derr dsecret-note" role="alert">{error.message}</div>}
     {mode.kind === "view" && <div className="acts">
@@ -242,6 +261,7 @@ function WebhookCard({ webhook, update }: { webhook: Webhook; update: StateEdit 
           secret: "",
           clear_secret: false,
           prompt: webhook.prompt ?? "",
+          bot_id: webhook.bot_id ?? null,
         },
       })}>Edit</button>
       <button type="button" className="dbtn warn small" disabled={busy} onClick={() => { setError(null); setMode({ kind: "delete" }); }}>Delete</button>
@@ -256,8 +276,8 @@ function WebhookCard({ webhook, update }: { webhook: Webhook; update: StateEdit 
   </div>;
 }
 
-function EditForm({ draft, hasSecret, busy, error, change, save, cancel }: {
-  draft: EditWebhookDraft; hasSecret: boolean; busy: boolean; error: WebhookError | null;
+function EditForm({ draft, bots, hasSecret, busy, error, change, save, cancel }: {
+  draft: EditWebhookDraft; bots: Bot[]; hasSecret: boolean; busy: boolean; error: WebhookError | null;
   change: (draft: EditWebhookDraft) => void; save: () => void; cancel: () => void;
 }) {
   return <form className="dform" onSubmit={e => { e.preventDefault(); save(); }}>
@@ -282,6 +302,14 @@ function EditForm({ draft, hasSecret, busy, error, change, save, cancel }: {
       <textarea rows={2} maxLength={2000} disabled={busy} value={draft.prompt}
         onChange={e => change({ ...draft, prompt: e.currentTarget.value })} />
     </Field>
+    {bots.length > 0 && <div className="dfield">
+      <label className="dlabel">Run as</label>
+      <select disabled={busy} value={draft.bot_id ?? ""}
+        onChange={e => change({ ...draft, bot_id: e.currentTarget.value || null })}>
+        <option value="">Thingy (default)</option>
+        {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}
+      </select>
+    </div>}
     {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
     <div className="acts">
       {busy ? <span className="dmuted"><Spinner /> Saving…</span> : <>

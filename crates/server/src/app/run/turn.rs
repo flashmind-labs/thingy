@@ -44,7 +44,8 @@ use crate::{
     routines::events,
     routines::wake,
     store::{
-        FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody, TurnRecord, kept_before,
+        BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody,
+        TurnRecord, kept_before,
     },
     tools::{self, mac::Mac},
 };
@@ -94,6 +95,15 @@ impl App {
         }
 
         let chat = Uuid::parse_str(&run.session_id)?;
+        let bot: Option<BotRow> = match message.bot_id.as_deref() {
+            Some(id) => user.get_bot(id).await?,
+            None => user.chat_bot(chat).await?,
+        };
+        let bot_model = bot
+            .as_ref()
+            .and_then(|b| b.model.as_deref())
+            .and_then(|id| self.models.find(id))
+            .cloned();
         let answer = message.answer.as_ref();
         // The model runs on the context, which may be compacted. The apps
         // read the turn's steps, saved as messages when it ends.
@@ -122,7 +132,7 @@ impl App {
             TurnKind::Chat if background => TurnKind::Routines,
             kind => kind,
         };
-        let one_off = message.model.is_some() || kind == TurnKind::Voice;
+        let one_off = message.model.is_some() || bot_model.is_some() || kind == TurnKind::Voice;
         // The chat's own level wins over the owner's pick for the job, and either over Auto.
         let fixed_thinking = message.thinking.or_else(|| self.thinking_pick(kind));
         // The picks ask a model, so a stop does not wait for them.
@@ -164,10 +174,11 @@ impl App {
             .map(|mac| mac.connection.clone());
         let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
         let desktop_linked = screen.is_some();
-        let (model, thinking) = match &auto {
-            Some(auto) => (auto.model.clone(), auto.thinking),
+        let (model, thinking) = match (&auto, &bot_model) {
+            (_, Some(override_model)) => (override_model.clone(), self.thinking_for(kind)),
+            (Some(auto), None) => (auto.model.clone(), auto.thinking),
             // The server picks; `message.model` from older apps is ignored.
-            None => (self.model_for(kind), self.thinking_for(kind)),
+            (None, None) => (self.model_for(kind), self.thinking_for(kind)),
         };
         // The owner's pick, named when the model fails.
         let picked = self.job_pick(kind).filter(|pick| *pick == model);
@@ -200,6 +211,28 @@ impl App {
             message.draws,
         );
 
+        let allow_builtin = |tool: BotTool| bot.as_ref().is_none_or(|b| b.has_builtin(tool));
+
+        if let Some(bot) = &bot {
+            if !bot.has_builtin(BotTool::Memory) {
+                registry.remove("memory");
+            }
+            if !bot.has_builtin(BotTool::Routines) {
+                cron::remove_changing_tools(&mut registry);
+                registry.remove("cron_list");
+                registry.remove("save_place");
+                registry.remove("list_places");
+                registry.remove("delete_place");
+            }
+            if !bot.has_builtin(BotTool::Charts) {
+                registry.remove("show");
+                registry.remove("show_chart");
+                registry.remove("show_stock_chart");
+                registry.remove("show_products");
+                registry.remove("show_cards");
+            }
+        }
+
         if is_cron {
             cron::remove_changing_tools(&mut registry);
             // A watch ends itself once it has told the user; the digest is
@@ -215,7 +248,20 @@ impl App {
             }
         }
 
-        self.register_server_tools(&mut registry, user, chat, desktop_linked);
+        if allow_builtin(BotTool::Web) {
+            self.register_server_tools(&mut registry, user, chat, desktop_linked);
+            if !allow_builtin(BotTool::Charts) {
+                registry.remove("get_route");
+            }
+        } else if allow_builtin(BotTool::Charts)
+            && let Some(transitous) = &self.tools.transitous
+        {
+            registry.register(Arc::new(tools::GetRouteTool {
+                user: user.clone(),
+                transitous: transitous.clone(),
+                chat,
+            }));
+        }
         // A turn woken by account events reads text anyone can send, so it
         // only reads: below, no app tool that acts.
         let untrusted = message
@@ -236,7 +282,10 @@ impl App {
                 user: user.clone(),
             }));
         }
-        registry.register(Arc::new(tools::SendImageTool));
+
+        if allow_builtin(BotTool::Files) {
+            registry.register(Arc::new(tools::SendImageTool));
+        }
         let notify = Arc::new(AtomicBool::new(message.always_sent));
 
         if background {
@@ -303,7 +352,18 @@ impl App {
             .and_then(|id| id.parse::<Uuid>().ok())
             .map(|routine| Arc::new(RoutineGrants::new(user.clone(), routine, &run.id, chat)));
 
-        let loading = async { tokio::join!(user.app_tools(), user.mcp_tools(), user.apps()) };
+        let allowed_apps: Option<HashSet<String>> =
+            bot.as_ref().map(|b| b.apps.iter().cloned().collect());
+        let allowed_mcps: Option<HashSet<String>> = bot
+            .as_ref()
+            .map(|b| b.mcp_servers.iter().cloned().collect());
+        let loading = async {
+            tokio::join!(
+                user.app_tools_for(allowed_apps.as_ref()),
+                user.mcp_tools_for(allowed_apps.as_ref(), allowed_mcps.as_ref()),
+                user.apps()
+            )
+        };
         let Some((composio, mcp, apps)) = cancel.run_until_cancelled(loading).await else {
             return self.stopped_early(user, run, message, live).await;
         };
@@ -322,8 +382,8 @@ impl App {
         }
 
         // Connecting an app only opens a sign-in the user completes, so it
-        // runs without asking; a turn with nobody watching never gets it.
-        if !background && !untrusted {
+        // runs without asking; a turn with nobody watching or a custom bot never gets it.
+        if bot.is_none() && !background && !untrusted {
             registry.register(Arc::new(tools::ConnectAppTool {
                 user: user.clone(),
                 desktop: desktop.clone(),
@@ -336,64 +396,87 @@ impl App {
             }));
         }
 
+        // Thingy manages custom bots; custom bots stay focused on their own scope.
+        if bot.is_none() {
+            registry.register(Arc::new(tools::bots::ListBotsTool { user: user.clone() }));
+
+            if !background && !untrusted {
+                registry.register(Arc::new(tools::bots::CreateBotTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                }));
+                registry.register(Arc::new(tools::bots::UpdateBotTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                }));
+                registry.register(Arc::new(tools::bots::DeleteBotTool { user: user.clone() }));
+            }
+        }
+
         // Adding or removing an MCP server asks every time, outside the rules, so a turn
-        // nobody watches never gets them; one on untrusted text gets them only to refuse.
-        registry.register(Arc::new(tools::mcp_servers::ListMcpServersTool {
-            user: user.clone(),
-        }));
-        if !background {
-            registry.register(Arc::new(tools::mcp_servers::AddMcpServerTool {
+        // nobody watches or a custom bot never gets them; one on untrusted text gets them only to refuse.
+        if bot.is_none() {
+            registry.register(Arc::new(tools::mcp_servers::ListMcpServersTool {
                 user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
             }));
-            registry.register(Arc::new(tools::mcp_servers::SetMcpProxyTool {
-                user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
-            }));
-            registry.register(Arc::new(tools::mcp_servers::RemoveMcpServerTool {
-                user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
-            }));
+            if !background {
+                registry.register(Arc::new(tools::mcp_servers::AddMcpServerTool {
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::mcp_servers::SetMcpProxyTool {
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::mcp_servers::RemoveMcpServerTool {
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+            }
         }
 
         // Inbound webhooks: listing and verifying are free; creating, updating,
         // deleting and setting the server public URL ask every time and are
         // unavailable on background or untrusted turns.
-        registry.register(Arc::new(tools::webhooks::ListWebhooksTool {
-            app: self.clone(),
-            user: user.clone(),
-        }));
-        registry.register(Arc::new(tools::webhooks::VerifyPublicUrlTool {
-            app: self.clone(),
-        }));
-        if !background {
-            registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
+        if allow_builtin(BotTool::Webhooks) {
+            registry.register(Arc::new(tools::webhooks::ListWebhooksTool {
                 app: self.clone(),
                 user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
             }));
-            registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
+            registry.register(Arc::new(tools::webhooks::VerifyPublicUrlTool {
                 app: self.clone(),
-                user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
             }));
-            registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
-                app: self.clone(),
-                user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
-            }));
-            registry.register(Arc::new(tools::webhooks::SetPublicUrlTool {
-                app: self.clone(),
-                user: user.clone(),
-                approved: allowed_once.clone(),
-                untrusted,
-            }));
+            if !background {
+                registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                if bot.is_none() {
+                    registry.register(Arc::new(tools::webhooks::SetPublicUrlTool {
+                        app: self.clone(),
+                        user: user.clone(),
+                        approved: allowed_once.clone(),
+                        untrusted,
+                    }));
+                }
+            }
         }
 
         // A question with answers to click waits for the user, so a turn nobody
@@ -414,7 +497,7 @@ impl App {
             user: user.id().to_owned(),
             chat,
         };
-        let sessions = (!background && !untrusted)
+        let sessions = (allow_builtin(BotTool::Shell) && !background && !untrusted)
             .then(|| tools::sessions::Place {
                 app: self.clone(),
                 owner: owner.clone(),
@@ -509,7 +592,10 @@ impl App {
             false => None,
         };
 
-        if !untrusted && (server != tools::ServerAccess::Off || desktop.is_some()) {
+        if allow_builtin(BotTool::Shell)
+            && !untrusted
+            && (server != tools::ServerAccess::Off || desktop.is_some())
+        {
             let mut run_command =
                 tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
 
@@ -520,20 +606,22 @@ impl App {
             registry.register(Arc::new(run_command));
         }
 
-        registry.register(Arc::new(tools::ReadFileTool::new(
-            user.clone(),
-            chat,
-            devices.clone(),
-        )));
-        // Saving a file on the Mac asks, until the user allows saves in this chat or always.
         let saves_free = permissions::mac_saves_free(&rules);
-        registry.register(Arc::new(tools::SendFileTool::new(
-            user.clone(),
-            chat,
-            devices.clone(),
-            allowed_once.clone(),
-            saves_free,
-        )));
+        if allow_builtin(BotTool::Files) {
+            registry.register(Arc::new(tools::ReadFileTool::new(
+                user.clone(),
+                chat,
+                devices.clone(),
+            )));
+            // Saving a file on the Mac asks, until the user allows saves in this chat or always.
+            registry.register(Arc::new(tools::SendFileTool::new(
+                user.clone(),
+                chat,
+                devices.clone(),
+                allowed_once.clone(),
+                saves_free,
+            )));
+        }
         let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
             user.clone(),
             chat,
@@ -545,7 +633,9 @@ impl App {
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
         // A page the user links is read from their Chrome before the first model call.
-        let chrome = screen.clone().filter(|_| !resuming);
+        let chrome = screen
+            .clone()
+            .filter(|_| !resuming && allow_builtin(BotTool::Screen));
         let chat_files = kept::ChatFiles {
             user: user.clone(),
             chat,
@@ -553,7 +643,7 @@ impl App {
         // `None` when the user keeps the Mac to reading.
         let free = permissions::mac_free(&rules);
         let act = free.is_some();
-        let mac = match screen {
+        let mac = match screen.filter(|_| allow_builtin(BotTool::Screen)) {
             Some(connection) => {
                 let goal = desktop::goal(&message.message, &conversation);
                 let sees_images = self.provider.capabilities(&model).await.images;
@@ -685,8 +775,11 @@ impl App {
             None => None,
         };
 
-        if let Some(agent_turn) = &agent_turn {
+        if let Some(agent_turn) = &agent_turn
+            && bot.is_none()
+        {
             registry.register(agent_turn.tool());
+            registry.register(agent_turn.call_bot_tool());
         }
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
@@ -706,8 +799,9 @@ impl App {
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
             mac: linked_mac.as_ref().map(|mac| mac.access),
-            server: server == tools::ServerAccess::Runs,
-            secrets: secrets_offered && !untrusted,
+            server: allow_builtin(BotTool::Shell) && server == tools::ServerAccess::Runs,
+            secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
+            bot: bot.as_ref(),
         });
         conversation.set_system(with_languages(user, prompt).await);
 
@@ -775,9 +869,18 @@ impl App {
         }
 
         let building = Instant::now();
-        let apps = apps.unwrap_or_default();
-        let building_context =
-            self.build_context(user, &conversation, message, &apps, mac.is_some());
+        let mut apps = apps.unwrap_or_default();
+        if let Some(allowed) = &allowed_apps {
+            apps.retain(|app| allowed.contains(&app.slug));
+        }
+        let building_context = self.build_context(
+            user,
+            &conversation,
+            message,
+            &apps,
+            mac.is_some(),
+            bot.as_ref(),
+        );
         let reading_linked = async {
             let connection = chrome.as_ref()?;
             let started = Instant::now();
@@ -875,8 +978,14 @@ impl App {
 
         parts.extend(linked_page);
 
-        let mut recalled = saved_memories(user, &mut conversation, None).await;
-        let query = if message.is_prompt() {
+        let mut recalled = if allow_builtin(BotTool::Memory) {
+            saved_memories(user, &mut conversation, None).await
+        } else {
+            Vec::new()
+        };
+        let query = if !allow_builtin(BotTool::Memory) {
+            None
+        } else if message.is_prompt() {
             Some(message.message.as_str())
         } else if resuming && !background {
             conversation
@@ -1079,7 +1188,7 @@ impl App {
                                 // An agent's step shows what it did; the model read its summary.
                                 let output = agent_turn
                                     .as_ref()
-                                    .filter(|_| name == SPAWN_AGENT)
+                                    .filter(|_| name == SPAWN_AGENT || name == tools::bots::CALL)
                                     .and_then(|agent_turn| agent_turn.shown(&id))
                                     .unwrap_or(output);
                                 RunEvent::ToolResult {
@@ -1475,7 +1584,7 @@ impl App {
                     output,
                     ..
                 } = &mut step.body
-                    && name == SPAWN_AGENT
+                    && (name == SPAWN_AGENT || name == tools::bots::CALL)
                     && let Some(shown) = agent_turn.shown(call_id)
                 {
                     *output = shown;

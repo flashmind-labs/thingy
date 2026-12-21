@@ -59,6 +59,7 @@ describe("webhooks-state", () => {
           secret: null,
           generate_secret: true,
           prompt: "Watch failed payments",
+          bot_id: null,
         },
       },
     );
@@ -95,6 +96,8 @@ describe("webhooks-state", () => {
           clear_secret: true,
           prompt: null,
           clear_prompt: true,
+          bot_id: null,
+          clear_bot: false,
           enabled: null,
         },
       },

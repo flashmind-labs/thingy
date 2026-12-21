@@ -582,6 +582,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "tool call search",
         include_str!("../../migrations/0131_tool_call_search.sql"),
     ),
+    (132, "bots", include_str!("../../migrations/0132_bots.sql")),
 ];
 
 /// The last migration before the transcript backfill runs.

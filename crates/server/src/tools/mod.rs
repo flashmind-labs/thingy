@@ -4,6 +4,7 @@ mod alarm;
 pub(crate) mod args;
 pub(crate) mod ask_user;
 pub(crate) mod blocked;
+pub(crate) mod bots;
 mod cards;
 mod charts;
 pub(crate) mod chat;

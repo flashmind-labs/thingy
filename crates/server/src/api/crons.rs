@@ -25,7 +25,12 @@ pub(super) async fn list_crons(cx: Cx, _: ListCrons) -> Reply<Vec<Cron>> {
 
 pub(super) async fn create_cron(cx: Cx, req: CreateCron) -> Reply<String> {
     cx.user
-        .create_cron(&req.label, &req.schedule, &req.prompt)
+        .create_cron_for_bot(
+            &req.label,
+            &req.schedule,
+            &req.prompt,
+            req.bot_id.as_deref(),
+        )
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))
 }
@@ -42,9 +47,16 @@ pub(super) async fn delete_cron(cx: Cx, DeleteCron { id }: DeleteCron) -> Reply<
 pub(super) async fn update_cron(cx: Cx, req: UpdateCron) -> Reply<()> {
     let label = req.label.as_deref();
     let schedule = req.schedule.as_deref();
+    let bot = if req.clear_bot {
+        Some(None)
+    } else if req.bot_id.is_some() {
+        Some(req.bot_id.as_deref())
+    } else {
+        None
+    };
     let updated = cx
         .user
-        .update_cron(&req.id, req.enabled, label, schedule)
+        .update_cron_with_bot(&req.id, req.enabled, label, schedule, bot)
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     found(updated)

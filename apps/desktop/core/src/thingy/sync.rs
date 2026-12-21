@@ -267,6 +267,7 @@ impl Chats {
                 title: chat.title.clone(),
                 pinned: chat.pinned,
                 updated_at: synced.latest(chat.id),
+                bot_id: chat.bot_id.clone(),
             })
             .collect();
         sessions.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.updated_at)));
@@ -324,6 +325,7 @@ impl Chats {
                         title: chat.title.clone(),
                         pinned: chat.pinned,
                         updated_at: synced.latest(chat.id),
+                        bot_id: chat.bot_id.clone(),
                     },
                     snippet,
                     from_user,

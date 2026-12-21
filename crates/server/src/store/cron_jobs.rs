@@ -10,7 +10,7 @@ use sqlx::{Row, postgres::PgRow};
 use uuid::Uuid;
 
 pub(super) const COLUMNS: &str = "id, user_id, label, prompt, schedule, enabled, run_once, created_at, \
-    last_run_at, chat_id::text AS session_id, kind";
+    last_run_at, chat_id::text AS session_id, kind, bot_id";
 
 /// A routine that wakes the agent with its prompt; the other kind is [`crate::routines::digest::DIGEST_KIND`].
 const PROMPT_KIND: &str = "prompt";
@@ -21,13 +21,14 @@ pub(super) fn job_from(row: &PgRow) -> Result<CronJob> {
     let label: String = row.try_get("label")?;
     let session_id: Option<String> = row.try_get("session_id")?;
     let kind: String = row.try_get("kind")?;
+    let bot_id: Option<String> = row.try_get("bot_id")?;
     Ok(CronJob {
         id: id.parse().unwrap_or_else(|_| Uuid::new_v4()),
         schedule: decode_schedule(row.try_get("schedule")?),
         task: row.try_get("prompt")?,
         enabled: row.try_get("enabled")?,
         once: row.try_get("run_once")?,
-        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind}),
+        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind, "bot_id": bot_id}),
         created_at: row.try_get("created_at")?,
         last_run: row.try_get("last_run_at")?,
     })
@@ -116,10 +117,11 @@ impl Store {
         // A typed label is saved as the job carries it. Any other label read back with the
         // job is not written over the stored one, which a generated name may have replaced
         // since. A new task needs a new name, unless the user typed it.
+        let bot_id = meta(job, "bot_id");
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once,
-                 created_at, last_run_at, chat_id, kind, label_source)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 created_at, last_run_at, chat_id, kind, label_source, bot_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              ON CONFLICT (user_id, id) DO UPDATE SET
                  label=CASE WHEN crons.label = '' OR (crons.label_source = 'typed' AND $12 = 'typed')
                      THEN $3 ELSE crons.label END,
@@ -128,7 +130,8 @@ impl Store {
                  label_tried_at=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
                      THEN NULL ELSE crons.label_tried_at END,
                  prompt=$4, schedule=$5, enabled=$6, run_once=$7, last_run_at=$9,
-                 chat_id=COALESCE(crons.chat_id, $10)",
+                 chat_id=COALESCE(crons.chat_id, $10),
+                 bot_id=COALESCE($13, crons.bot_id)",
         )
         .bind(user)
         .bind(&id)
@@ -142,6 +145,7 @@ impl Store {
         .bind(chat_id)
         .bind(meta(job, "kind").unwrap_or(PROMPT_KIND))
         .bind(source.as_ref())
+        .bind(bot_id)
         .execute(&mut *tx)
         .await?;
 

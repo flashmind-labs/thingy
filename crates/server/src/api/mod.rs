@@ -19,6 +19,7 @@ use crate::{api::router::Cx, protocol::*, routines::cron::next_run};
 use uuid::Uuid;
 
 mod alerts;
+mod bots;
 mod credentials;
 mod crons;
 mod devices;

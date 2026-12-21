@@ -11,6 +11,7 @@ import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
 import { paneOn, chatList, drawSide, setPinned } from "./sidebar.ts";
+import { findCachedBot, renderBotEditor } from "../lists/bots.ts";
 import { showNotices } from "./notices.ts";
 
 const ROUTINES_TITLE: [string, string] = ["Routines", "What Thingy does on its own"];
@@ -24,6 +25,8 @@ const PANE_TITLES: Partial<Record<View, [string, string]>> = {
   rnew: ROUTINES_TITLE,
   grants: ROUTINES_TITLE,
   skills: ["Skills", "What Thingy knows how to do"],
+  bots: ["Bots", "Custom agents with their own instructions and tools"],
+  "bot-editor": ["Bots", "Configure persona, tools and model"],
   apps: APPS_TITLE,
   mcp: APPS_TITLE,
   appperms: APPS_TITLE,
@@ -35,9 +38,25 @@ export function paneTitle(): ViewHead {
 
   if (on.view === "chat") {
     const c = chatList.find(x => x.id === on.session);
+    const bot = findCachedBot(c?.bot_id ?? on.botId);
     // A chat just started is not in the list until the server has it.
     const at = pane.startedAt();
-    return { title: c?.title ?? "New chat", sub: at ? `Started ${formatAgo(at, "day").replace(/^Yesterday$/, "yesterday")}` : "", tools: c ? pinButton(c) : null };
+    const started = at ? `Started ${formatAgo(at, "day").replace(/^Yesterday$/, "yesterday")}` : "";
+    const sub = [bot?.name ?? "", started].filter(Boolean).join(" · ");
+    const tools = [
+      bot ? createElement("button", {
+        type: "button",
+        className: "dbtn quiet small",
+        key: "bot-config",
+        onClick: () => { go("bots"); void renderBotEditor(bot); },
+      }, "Configure") : null,
+      c ? pinButton(c) : null,
+    ].filter(Boolean);
+    return {
+      title: c?.title ?? (bot ? `New ${bot.name} chat` : "New chat"),
+      sub,
+      tools: tools.length ? tools : null,
+    };
   }
 
   const [title, sub] = (on.view ? PANE_TITLES[on.view] : null) ?? ["Thingy", ""];

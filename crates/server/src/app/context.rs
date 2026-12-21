@@ -8,7 +8,7 @@ use crate::{
     protocol::{AppIntegration, DeviceKind},
     routines::cron,
     routines::wake,
-    store::Location,
+    store::{BotRow, BotTool, Location},
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -25,6 +25,7 @@ impl App {
         message: &Message,
         apps: &[AppIntegration],
         mac: bool,
+        bot: Option<&BotRow>,
     ) -> Option<String> {
         let mut ctx = String::new();
 
@@ -96,6 +97,23 @@ impl App {
             let _ = writeln!(ctx, "{line}");
         }
 
+        if bot.is_none()
+            && let Ok(bots) = user.list_bots().await
+        {
+            let enabled: Vec<_> = bots.into_iter().filter(|b| b.enabled).collect();
+            if !enabled.is_empty() {
+                let _ = writeln!(ctx, "Custom bots available via call_bot:");
+                for item in enabled {
+                    let desc = item.description.trim();
+                    if desc.is_empty() {
+                        let _ = writeln!(ctx, "- {}", item.name);
+                    } else {
+                        let _ = writeln!(ctx, "- {}: {desc}", item.name);
+                    }
+                }
+            }
+        }
+
         if let Some(label) = message.scheduled.as_deref() {
             let _ = writeln!(ctx, "{}", cron::scheduled_context(label));
         }
@@ -116,12 +134,18 @@ impl App {
         }
 
         // Last, so the profile a chat got runs to the end of its message.
-        match user.memory_profile().await {
-            Ok(Some(profile)) if last_profile(chat) != Some(profile.as_str()) => {
-                let _ = writeln!(ctx, "{profile}");
+        let use_memory = bot.is_none_or(|b| b.has_builtin(BotTool::Memory));
+
+        if use_memory {
+            match user.memory_profile().await {
+                Ok(Some(profile)) if last_profile(chat) != Some(profile.as_str()) => {
+                    let _ = writeln!(ctx, "{profile}");
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    log::warn!("unable to build the memory profile: {error}; user={user}")
+                }
             }
-            Ok(_) => {}
-            Err(error) => log::warn!("unable to build the memory profile: {error}; user={user}"),
         }
 
         (!ctx.is_empty()).then_some(ctx)

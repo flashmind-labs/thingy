@@ -18,19 +18,20 @@ import { renderMemories } from "../lists/memories.ts";
 import { renderRoutineEdit, renderRoutines, routineWhen, type Cron } from "../lists/routines.ts";
 import { renderSettings, settingsBack } from "../settings/settings.ts";
 import { renderSkills } from "../lists/skills.ts";
+import { renderBots } from "../lists/bots.ts";
 import type { Status } from "./views.ts";
 import { invoke } from "../ui/tauri.ts";
 import { setPaneShown } from "../ui/active.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
 /// What the window can open in the pane: a CenterTarget in its JSON form.
-export type PanePage = "chats" | "memories" | "routines" | "skills"
+export type PanePage = "chats" | "memories" | "routines" | "skills" | "bots"
   | "apps" | "settings" | "link" | "invite" | "revoked";
 
 export type PaneTarget =
   | PanePage
   | null
-  | { chat: { session: string | null } };
+  | { chat: { session: string | null; botId?: string | null } };
 
 /// Pages the window opens in the pane by name.
 const VIEWS: Record<PanePage, () => unknown> = {
@@ -38,6 +39,7 @@ const VIEWS: Record<PanePage, () => unknown> = {
   memories: renderMemories,
   routines: renderRoutines,
   skills: renderSkills,
+  bots: renderBots,
   apps: renderApps,
   settings: renderSettings,
   link: renderLink,
@@ -87,7 +89,7 @@ export const pane = {
     if (target && typeof target === "object") {
       if ("chat" in target) {
         const id = target.chat?.session ?? null;
-        if (!id) return newChat();
+        if (!id) return newChat(target.chat?.botId ?? null);
         if (id === S.session && S.view === "chat" && chatAsk.current) return backOn();
         return openSession(id);
       }

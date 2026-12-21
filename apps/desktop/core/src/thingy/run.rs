@@ -256,6 +256,8 @@ pub struct Sent {
     pub screen: Option<thingy_proto::desktop::Tree>,
     /// The thinking level the user fixed for the chat; `None` leaves it to Auto.
     pub thinking: Option<ReasoningLevel>,
+    /// Optional custom bot id when starting a new bot chat.
+    pub bot_id: Option<String>,
 }
 
 impl Sent {
@@ -269,6 +271,7 @@ impl Sent {
             spoken: false,
             screen: None,
             thinking,
+            bot_id: None,
         }
     }
 }
@@ -406,6 +409,7 @@ impl Thingy {
             progress: true,
             secrets: true,
             choices: true,
+            bot_id: sent.bot_id,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));

@@ -31,6 +31,7 @@ pub async fn send_prompt(
     images: Vec<DataImage>,
     files: Vec<FileUpload>,
     thinking: Option<ReasoningLevel>,
+    bot_id: Option<String>,
     on_event: Channel<BarEvent>,
 ) -> Result<String> {
     let sent = Sent {
@@ -41,6 +42,7 @@ pub async fn send_prompt(
         spoken: false,
         screen: None,
         thinking,
+        bot_id,
     };
     let session_id = chat_id(session.as_deref());
     // Made current before the run, so its own notices stay quiet.

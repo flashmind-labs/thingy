@@ -243,6 +243,11 @@ impl Turn {
         Arc::new(SpawnAgentTool { turn: self.clone() })
     }
 
+    /// The tool Thingy uses to delegate work to one of the user's custom bots.
+    pub(super) fn call_bot_tool(self: &Arc<Self>) -> Arc<dyn Tool> {
+        Arc::new(CallBotTool { turn: self.clone() })
+    }
+
     /// What the chat shows for call `call_id`, when it spawned an agent: its task, how it ended
     /// and its own calls, as JSON the apps draw. The model reads only the summary.
     pub(super) fn shown(&self, call_id: &str) -> Option<String> {
@@ -646,6 +651,279 @@ impl SpawnAgentTool {
             Ended::Replied(reply) => Ok(reply),
             Ended::Decided(()) => Ok(String::new()),
         }
+    }
+}
+
+/// What a delegated custom bot is; its persona and instructions come in its context.
+const BOT_KIND: Kind = Kind {
+    name: "custom_bot",
+    instructions: "You are a custom bot delegated a task by Thingy. Follow the bot persona \
+        and instructions in your context strictly. Use only the tools given to you, claim an \
+        action only after a tool confirms it, and return a clear, concise result.",
+    max_turns: None,
+    max_tokens: None,
+    time_limit: None,
+};
+
+/// Delegates a task to one of the user's enabled custom bots with that bot's scoped tools.
+struct CallBotTool {
+    turn: Arc<Turn>,
+}
+
+#[async_trait]
+impl Tool for CallBotTool {
+    fn name(&self) -> &str {
+        tools::bots::CALL
+    }
+
+    fn description(&self) -> &str {
+        "Delegate a task to one of the user's enabled custom bots by id or name. The bot runs \
+         with its own persona, optional model override, and only its configured apps, MCP \
+         servers, and built-in tools. Give it everything it needs in `task`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "bot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The bot's id or name."
+                },
+                "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Complete task for the bot, including what to check or do and what to return."
+                }
+            },
+            "required": ["bot", "task"],
+            "additionalProperties": false
+        })
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        let bot = args
+            .get("bot")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match bot {
+            Some(name) => format!("Asking bot {name}"),
+            None => "Asking custom bot".to_owned(),
+        }
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let call = ctx.tool_call_id;
+        let Some(bot_ref) = ctx
+            .args
+            .get("bot")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(ToolResult::failure(
+                call,
+                "Bad arguments: `bot` is required.",
+            ));
+        };
+        let Some(task) = ctx
+            .args
+            .get("task")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(ToolResult::failure(
+                call,
+                "Bad arguments: `task` is required.",
+            ));
+        };
+
+        let turn = &self.turn;
+        let Some(bot) = turn.user.find_bot(bot_ref).await? else {
+            return Ok(ToolResult::failure(
+                call,
+                format!("Custom bot '{bot_ref}' not found."),
+            ));
+        };
+
+        if !bot.enabled {
+            return Ok(ToolResult::failure(
+                call,
+                format!("Custom bot '{}' is currently disabled.", bot.name),
+            ));
+        }
+
+        let choice = match bot.model.as_deref().and_then(|id| turn.app.models.find(id)) {
+            Some(model) => Choice {
+                routing: turn.app.routing_for(model),
+                model: RoleModel {
+                    model: model.clone(),
+                    thinking: turn.model.model.thinking,
+                },
+            },
+            None => turn.model.clone(),
+        };
+
+        let allowed_apps: HashSet<String> = bot.apps.iter().cloned().collect();
+        let allowed_mcps: HashSet<String> = bot.mcp_servers.iter().cloned().collect();
+        let (composio, mcp) = tokio::join!(
+            turn.user.app_tools_for(Some(&allowed_apps)),
+            turn.user
+                .mcp_tools_for(Some(&allowed_apps), Some(&allowed_mcps)),
+        );
+        let chat_files = crate::apps::kept::ChatFiles {
+            user: turn.user.clone(),
+            chat: turn.chat,
+        };
+        let app_tools: Vec<Arc<dyn Tool>> = composio.tools.into_iter().chain(mcp.tools).collect();
+        let mut app_tools = bound::wrap(crate::apps::kept::wrap(
+            crate::apps::markdown::wrap(app_tools),
+            &chat_files,
+        ));
+
+        if bot.has_builtin(crate::store::BotTool::Files) {
+            app_tools.push(turn.toolkit.send_file.clone());
+        }
+
+        let asker = Arc::new(AgentAsker {
+            turn: turn.clone(),
+            agent: call.to_owned(),
+        });
+        let mut scoped_tools = permissions::guard_asking(
+            app_tools,
+            turn.toolkit.rules.clone(),
+            &composio.hinted,
+            &mcp.said,
+            asker,
+        );
+
+        for tool in &turn.toolkit.plain {
+            let allow = match tool.name() {
+                "time" | "js" => true,
+                "memory" => bot.has_builtin(crate::store::BotTool::Memory),
+                "web_search" => bot.has_builtin(crate::store::BotTool::Web),
+                "read_file" | "send_image" => bot.has_builtin(crate::store::BotTool::Files),
+                "run_command" => bot.has_builtin(crate::store::BotTool::Shell),
+                _ => false,
+            };
+            if allow {
+                scoped_tools.push(tool.clone());
+            }
+        }
+
+        if bot.has_builtin(crate::store::BotTool::Web)
+            && let Some((key, chrome)) = &turn.toolkit.firecrawl
+        {
+            scoped_tools.extend(super::run::web_tools(key, *chrome));
+        }
+
+        let stop = ctx.child_token();
+        let running = Running::start(turn, call, &stop);
+        let label = format!("{}: {task}", bot.name);
+        lock(&turn.records).insert(
+            call.to_owned(),
+            Record {
+                task: label,
+                status: Status::Running,
+                summary: String::new(),
+                steps: Vec::new(),
+            },
+        );
+
+        let held = match turn
+            .app
+            .subagents
+            .hold(Pool::Chat, turn.user.id(), &stop)
+            .await
+        {
+            Ok(held) => held,
+            Err(Busy) => {
+                drop(running);
+                return Ok(ToolResult::failure(call, "Too many agents running."));
+            }
+        };
+
+        let today = turn.user.today().await;
+        let mut bot_context = format!("Today is {today}.\nBot name: {}", bot.name);
+        if !bot.description.trim().is_empty() {
+            bot_context.push_str("\nGoal: ");
+            bot_context.push_str(bot.description.trim());
+        }
+        if !bot.instructions.trim().is_empty() {
+            bot_context.push_str("\n\nBot instructions:\n");
+            bot_context.push_str(bot.instructions.trim());
+        }
+
+        let (events, mut received) = mpsc::unbounded_channel();
+        let spec = Spec {
+            kind: &BOT_KIND,
+            model: choice.model,
+            routing: choice.routing,
+            tools: scoped_tools,
+            decisions: Vec::<Decision<()>>::new(),
+            task: task.to_owned(),
+            context: Some(bot_context),
+            watch: Some(Watch {
+                cancel: stop.clone(),
+                events: Some(events),
+            }),
+            gate: None,
+        };
+        let running_fut = for_job(
+            TurnKind::SubAgents.into(),
+            turn.app.subagents.run_or_reply(turn.user.id(), spec),
+        );
+        tokio::pin!(running_fut);
+        let mut heartbeat = tokio::time::interval(HEARTBEAT);
+        let ended = loop {
+            tokio::select! {
+                ended = &mut running_fut => break ended,
+                Some(event) = received.recv() => {
+                    turn.follow(call, event);
+                    ctx.progress("");
+                }
+                _ = heartbeat.tick() => ctx.progress(""),
+            }
+        };
+
+        while let Ok(event) = received.try_recv() {
+            turn.follow(call, event);
+        }
+
+        drop(held);
+        drop(running);
+
+        let turn_stopped = ctx.cancel_token().is_cancelled();
+        let (status, result) = match ended {
+            Ok(Ended::Replied(reply)) if reply.trim().is_empty() => (
+                Status::Done,
+                ToolResult::success(call, "The bot ended without a reply."),
+            ),
+            Ok(Ended::Replied(reply)) => (Status::Done, ToolResult::success(call, reply)),
+            Ok(Ended::Decided(())) => (Status::Done, ToolResult::success(call, String::new())),
+            Err(Failure::Cancelled) if !turn_stopped => {
+                (Status::Stopped, ToolResult::success(call, STOPPED))
+            }
+            Err(Failure::Cancelled) => (Status::Stopped, ToolResult::failure(call, STOPPED)),
+            Err(failure) => (
+                Status::Failed,
+                ToolResult::failure(call, format!("The bot {failure}.")),
+            ),
+        };
+        let summary = result.output();
+        turn.record(call, |record| {
+            record.status = status;
+            record.summary = summary;
+        });
+
+        Ok(result)
     }
 }
 

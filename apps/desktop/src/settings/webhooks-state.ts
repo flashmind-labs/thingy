@@ -8,6 +8,7 @@ export interface Webhook {
   has_secret: boolean;
   prompt: string | null;
   chat_id: string | null;
+  bot_id?: string | null;
   enabled: boolean;
   last_triggered_at: number | null;
   created_at: number;
@@ -31,6 +32,7 @@ export interface CreateWebhookDraft {
   secret: string;
   generate_secret: boolean;
   prompt: string;
+  bot_id?: string | null;
 }
 
 export interface EditWebhookDraft {
@@ -39,6 +41,7 @@ export interface EditWebhookDraft {
   secret: string;
   clear_secret: boolean;
   prompt: string;
+  bot_id?: string | null;
 }
 
 export type WebhookField = "name" | "custom_domain" | "secret" | "prompt" | "public_url";
@@ -54,6 +57,7 @@ export interface CreateWebhookRequest {
   secret: string | null;
   generate_secret: boolean;
   prompt: string | null;
+  bot_id?: string | null;
 }
 
 export interface UpdateWebhookRequest {
@@ -65,6 +69,8 @@ export interface UpdateWebhookRequest {
   clear_secret: boolean;
   prompt: string | null;
   clear_prompt: boolean;
+  bot_id?: string | null;
+  clear_bot?: boolean;
   enabled: boolean | null;
 }
 
@@ -129,6 +135,7 @@ export function checkCreate(draft: CreateWebhookDraft): Checked<CreateWebhookReq
       secret: secret === "" ? null : secret,
       generate_secret: secret === "" && draft.generate_secret,
       prompt: prompt === "" ? null : prompt,
+      bot_id: draft.bot_id ?? null,
     },
   };
 }
@@ -151,13 +158,16 @@ export function checkEdit(webhook: Webhook, draft: EditWebhookDraft): Checked<Up
   const nextDomain = normalizeUrl(draft.custom_domain);
   const nextPrompt = prompt === "" ? null : prompt;
   const nextSecret = draft.secret.trim();
+  const prevBot = webhook.bot_id ?? null;
+  const nextBot = draft.bot_id !== undefined ? draft.bot_id : prevBot;
 
   const nameChanged = name !== webhook.name;
   const domainChanged = nextDomain !== webhook.custom_domain;
   const promptChanged = nextPrompt !== webhook.prompt;
   const secretChanged = draft.clear_secret || nextSecret !== "";
+  const botChanged = nextBot !== prevBot;
 
-  if (!nameChanged && !domainChanged && !promptChanged && !secretChanged) {
+  if (!nameChanged && !domainChanged && !promptChanged && !secretChanged && !botChanged) {
     return { kind: "unchanged" };
   }
 
@@ -172,6 +182,8 @@ export function checkEdit(webhook: Webhook, draft: EditWebhookDraft): Checked<Up
       clear_secret: draft.clear_secret,
       prompt: promptChanged && nextPrompt !== null ? nextPrompt : null,
       clear_prompt: promptChanged && nextPrompt === null,
+      bot_id: botChanged && nextBot !== null ? nextBot : null,
+      clear_bot: botChanged && nextBot === null,
       enabled: null,
     },
   };

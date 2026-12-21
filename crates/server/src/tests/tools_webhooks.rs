@@ -243,6 +243,7 @@ async fn public_url_verify_save_and_inbound_webhook_delivery() {
                 custom_domain: None,
                 prompt: Some("Alert on failure"),
                 chat_id: None,
+                bot_id: None,
             },
         )
         .await

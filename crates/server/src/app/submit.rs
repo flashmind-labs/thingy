@@ -64,11 +64,21 @@ impl App {
         }
 
         let result = if message.is_prompt() {
-            user.create_prompt_run(message.session_id, &message.request(), &message.message)
-                .await?
+            user.create_prompt_run_for_bot(
+                message.session_id,
+                &message.request(),
+                &message.message,
+                message.bot_id.as_deref(),
+            )
+            .await?
         } else {
-            user.create_run(message.session_id, &message.request(), &message.message)
-                .await?
+            user.create_run_for_bot(
+                message.session_id,
+                &message.request(),
+                &message.message,
+                message.bot_id.as_deref(),
+            )
+            .await?
         };
         if let CreateRun::Created(run) = &result {
             let live = Arc::new(LiveRun::new(CancellationToken::new()));
@@ -193,6 +203,7 @@ impl App {
                 session_id: cut.chat,
                 request_id: Uuid::new_v4(),
                 message: cut.message,
+                bot_id: None,
                 cron_id: None,
                 scheduled: None,
                 always_sent: false,

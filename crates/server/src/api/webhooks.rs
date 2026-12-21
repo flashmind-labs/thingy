@@ -83,7 +83,29 @@ pub(crate) async fn receive(
         log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
     }
 
-    submit(&app, &webhook.user_id, event).await;
+    if let Some(bot_id) = webhook.bot_id.as_deref()
+        && let Some(user) = app.user(&webhook.user_id)
+    {
+        let chat = webhook
+            .chat_id
+            .as_deref()
+            .and_then(|id| Uuid::parse_str(id).ok());
+        let wake_event = crate::routines::wake::Event {
+            label: event.summary.clone(),
+            description: event
+                .detail
+                .clone()
+                .unwrap_or_else(|| event.summary.clone()),
+            data: event.ids.clone(),
+        };
+        if let Err(error) =
+            crate::routines::wake::wake_bot(&app, &user, bot_id, chat, wake_event).await
+        {
+            log::warn!("webhooks: failed to wake bot {bot_id}: {error:#}");
+        }
+    } else {
+        submit(&app, &webhook.user_id, event).await;
+    }
 
     (
         StatusCode::ACCEPTED,
@@ -253,6 +275,7 @@ fn webhook_info(row: WebhookRow, public_url: Option<&str>) -> WebhookInfo {
         has_secret: row.secret.is_some(),
         prompt: row.prompt,
         chat_id: row.chat_id,
+        bot_id: row.bot_id,
         enabled: row.enabled,
         last_triggered_at: row.last_triggered_at.map(SystemTime::from),
         created_at: SystemTime::from(row.created_at),
@@ -320,6 +343,21 @@ pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedW
         None => (None, None),
     };
 
+    let bot_id = match req
+        .bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => {
+            if cx.user.get_bot(id).await?.is_none() {
+                return Err(ApiError::bad_request("Bot not found."));
+            }
+            Some(id)
+        }
+        None => None,
+    };
+
     let row = cx
         .app
         .store
@@ -331,6 +369,7 @@ pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedW
                 custom_domain: custom_domain.as_deref(),
                 prompt,
                 chat_id: req.chat_id.as_deref(),
+                bot_id,
             },
         )
         .await?;
@@ -401,6 +440,22 @@ pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<Webho
         None
     };
 
+    let bot_id = if req.clear_bot {
+        Some(None)
+    } else if let Some(raw) = req.bot_id.as_deref() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Some(None)
+        } else {
+            if cx.user.get_bot(trimmed).await?.is_none() {
+                return Err(ApiError::bad_request("Bot not found."));
+            }
+            Some(Some(trimmed.to_owned()))
+        }
+    } else {
+        None
+    };
+
     let updated = cx
         .app
         .store
@@ -413,6 +468,7 @@ pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<Webho
                 custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                 prompt: prompt.as_ref().map(|opt| opt.as_deref()),
                 chat_id: None,
+                bot_id: bot_id.as_ref().map(|opt| opt.as_deref()),
                 enabled: req.enabled,
             },
         )

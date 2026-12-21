@@ -49,6 +49,17 @@ impl User {
 
     /// Agent tools for the user's connected Composio toolkits; a failing Composio gives none.
     pub async fn app_tools(&self) -> AppTools {
+        self.app_tools_for(None).await
+    }
+
+    /// Agent tools for the user's connected Composio toolkits, optionally restricted to `allowed`.
+    pub async fn app_tools_for(&self, allowed: Option<&HashSet<String>>) -> AppTools {
+        if let Some(allowed) = allowed
+            && allowed.is_empty()
+        {
+            return AppTools::default();
+        }
+
         let Some(composio) = self.composio.as_deref() else {
             return AppTools::default();
         };
@@ -57,9 +68,15 @@ impl User {
             let connected = connected_slugs(&client, self.external_id()).await?;
             let slugs: Vec<&str> = connected
                 .iter()
+                .filter(|slug| allowed.is_none_or(|set| set.contains(slug.as_str())))
                 .filter_map(|slug| catalog_app(slug))
                 .flat_map(|app| app.tools.iter().map(|tool| tool.slug))
                 .collect();
+
+            if slugs.is_empty() {
+                return Ok(Vec::new());
+            }
+
             composio.tools(&slugs).await
         };
 

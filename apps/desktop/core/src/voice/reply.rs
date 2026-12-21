@@ -146,6 +146,7 @@ impl Voice {
                 spoken: true,
                 screen,
                 thinking: None,
+                bot_id: None,
             };
 
             // Talked over: the turn it stopped lets go of the chat first.

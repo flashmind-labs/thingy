@@ -2,6 +2,7 @@
 //! Only this module makes a `UserKey`, so no code outside a `User` can reach a user's rows.
 
 mod apps;
+mod bots;
 mod credentials;
 mod events;
 mod feed_sync;

@@ -447,6 +447,9 @@ ffi_structs! {
         /// When its turns last changed, in milliseconds since the Unix epoch. A
         /// phone holding a copy from then has nothing to fetch.
         pub updated_at: i64,
+        /// The custom bot this session belongs to, when it is a bot chat.
+        #[serde(default)]
+        pub bot_id: Option<String>,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -497,6 +500,9 @@ ffi_structs! {
         pub members: Vec<GroupMember>,
         /// Thingy may use the caller's apps in this group when others ask.
         pub apps_shared: bool,
+        /// The custom bot this chat belongs to, when it is a bot chat.
+        #[serde(default)]
+        pub bot_id: Option<String>,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

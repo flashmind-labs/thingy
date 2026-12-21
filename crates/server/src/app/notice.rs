@@ -75,6 +75,8 @@ pub struct Message {
     pub session_id: Uuid,
     pub request_id: Uuid,
     pub message: String,
+    /// Custom bot id for a new chat or a bot-scoped run; existing bot chats inherit theirs from storage.
+    pub bot_id: Option<String>,
     pub cron_id: Option<String>,
     /// A routine's label, empty when it has none. Set for routine runs only.
     pub scheduled: Option<String>,

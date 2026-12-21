@@ -140,6 +140,7 @@ function takeJump(id: string): number | null {
 export async function openSession(id: string): Promise<boolean> {
   const at = takeJump(id);
   S.session = id;
+  S.botId = S.cache.find(c => c.id === id)?.bot_id ?? null;
   // A chat still answering keeps its body; anything else comes from the server.
   const running = live.get(id)?.run;
   if (!running) forgetChat(id);

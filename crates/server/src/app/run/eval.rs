@@ -479,6 +479,7 @@ impl App {
             mac: None,
             server: tools::server_shell::available(),
             secrets: false,
+            bot: None,
         });
         conversation.set_system(with_languages(user, prompt).await);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
@@ -488,7 +489,7 @@ impl App {
 
         let message = eval_message(chat, &request.prompt);
         let context = self
-            .build_context(user, &conversation, &message, &apps.connected, false)
+            .build_context(user, &conversation, &message, &apps.connected, false, None)
             .await;
         // The profile now may hold what was learned after the cut; the history keeps the
         // one it had then.
@@ -973,6 +974,7 @@ fn eval_message(chat: Uuid, prompt: &str) -> Message {
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: prompt.to_owned(),
+        bot_id: None,
         cron_id: None,
         scheduled: None,
         always_sent: false,

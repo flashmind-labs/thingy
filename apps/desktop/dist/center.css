@@ -150,6 +150,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 /* A chat row: the open button and the pin toggle, side by side. */
 .cc-si.cc-chat { padding: 0; position: relative }
 .cc-chat .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap }
+.cc-chat .open .cc-age { margin-left: auto; flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums }
 .cc-chat:has(.open[aria-current="true"]) { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--fg) }
 /* The pin lies over the row's end, so counts line up with the links above; it takes the count's place on hover. */
 .cc-chat .pa { position: absolute; top: 0; right: 0; bottom: 0; display: grid; align-items: center; padding: 0 8px; border: 0; background: transparent; color: var(--muted); opacity: 0 }
@@ -158,6 +159,31 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-chat:is(:hover, :focus-within) .open .n { visibility: hidden }
 .cc-chat .pa:hover { color: var(--hot) }
 .cc-grp.pinned .cc-chat .pa { color: var(--hot) }
+
+/* Scroll-position indicator and edge fades for the sidebar Chats list. */
+.cc-chat-scroll-wrap { position: relative; display: flex; flex-direction: column; min-width: 0 }
+.cc-chat-scroll-wrap[data-top="away"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%) }
+.cc-chat-scroll-wrap[data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%) }
+.cc-chat-scroll-wrap[data-top="away"][data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 16px), transparent 100%) }
+.cc-scroll-top { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; padding: 3px 8px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); color: var(--muted); font: inherit; font-size: 11px; line-height: 15px; cursor: pointer }
+.cc-scroll-top:hover, .cc-scroll-top:focus-visible { color: var(--fg); border-color: var(--muted) }
+
+/* Sidebar Bots group with nested bot chats. */
+.cc-bot-block { display: grid; gap: 1px; min-width: 0 }
+.cc-si.cc-bot-row { padding: 0 4px 0 2px; gap: 0; align-items: center }
+.cc-si.cc-bot-row.off { opacity: .6 }
+.cc-bot-twist { flex: none; width: 18px; height: 24px; display: grid; place-items: center; border: 0; background: transparent; color: var(--dim); cursor: pointer; padding: 0 }
+.cc-bot-twist:hover { color: var(--fg) }
+.cc-bot-twist svg { transition: transform .14s ease }
+.cc-bot-twist.open svg { transform: rotate(90deg) }
+.cc-bot-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 4px 4px 4px 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer }
+.cc-bot-open .n { margin-left: auto; flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums }
+.cc-bot-add { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); opacity: 0; cursor: pointer; padding: 0 }
+.cc-bot-row:is(:hover, :focus-within) .cc-bot-add { opacity: 1 }
+.cc-bot-add:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent) }
+.cc-bot-chats { display: grid; gap: 1px; margin-left: 11px; padding-left: 8px; border-left: 1px solid var(--border) }
+.cc-si.cc-chat.cc-bot-chat .open { font-size: 12.5px; padding: 3px 6px }
+.cwin.side-collapsed :is(.cc-bot-twist, .cc-bot-add, .cc-bot-chats, .cc-scroll-top, .cc-age) { display: none }
 
 /* Before Home first loads: pulsing dots, then Retry, as in the mock. */
 .cc-view > .cc-conn { flex: 1 }

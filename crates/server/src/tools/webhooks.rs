@@ -433,6 +433,7 @@ impl Tool for CreateWebhookTool {
                     custom_domain: custom_domain.as_deref(),
                     prompt: prompt.as_deref(),
                     chat_id: args.chat_id.as_deref(),
+                    bot_id: None,
                 },
             )
             .await
@@ -651,6 +652,7 @@ impl Tool for UpdateWebhookTool {
                     custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                     prompt: prompt.as_ref().map(|opt| opt.as_deref()),
                     chat_id: args.chat_id.as_ref().map(|opt| opt.as_deref()),
+                    bot_id: None,
                     enabled: args.enabled,
                 },
             )

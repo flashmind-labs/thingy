@@ -105,7 +105,7 @@ fn place_once(schedule: &str) -> Option<bool> {
 impl Store {
     pub(crate) async fn list_crons(&self, user: &UserKey) -> Result<Vec<Cron>> {
         let rows = sqlx::query(
-            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id
+            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id, bot_id
              FROM crons WHERE user_id=$1 AND group_id IS NULL ORDER BY created_at DESC LIMIT 100",
         )
         .bind(user.as_ref())
@@ -124,6 +124,7 @@ impl Store {
                     last_run_at: r.try_get::<Option<DateTime<Utc>>, _>(7)?.map(format_time),
                     next_run_at: None,
                     chat_id: r.try_get::<Option<Uuid>, _>(8)?.map(|id| id.to_string()),
+                    bot_id: r.try_get(9)?,
                 })
             })
             .collect()
@@ -135,6 +136,18 @@ impl Store {
         label: &str,
         schedule: &str,
         prompt: &str,
+    ) -> Result<String> {
+        self.create_cron_for_bot(user, label, schedule, prompt, None)
+            .await
+    }
+
+    pub(crate) async fn create_cron_for_bot(
+        &self,
+        user: &UserKey,
+        label: &str,
+        schedule: &str,
+        prompt: &str,
+        bot_id: Option<&str>,
     ) -> Result<String> {
         // Stored trimmed, so the generated place_id sees a place trigger.
         let schedule = schedule.trim();
@@ -152,11 +165,22 @@ impl Store {
         check_label(&label)?;
         check_schedule(schedule)?;
         self.check_place_schedule(user, schedule).await?;
+
+        let bot_id = match bot_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => {
+                if self.get_bot(user, id).await?.is_none() {
+                    bail!("bot not found");
+                }
+                Some(id)
+            }
+            None => None,
+        };
+
         let id = Uuid::new_v4().to_string();
         let chat_id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source, bot_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(user.as_ref())
         .bind(&id)
@@ -166,6 +190,7 @@ impl Store {
         .bind(place_once(schedule).unwrap_or(false))
         .bind(chat_id)
         .bind(source.as_ref())
+        .bind(bot_id)
         .execute(&self.pool)
         .await?;
         self.notify_crons_changed();
@@ -180,6 +205,19 @@ impl Store {
         label: Option<&str>,
         schedule: Option<&str>,
     ) -> Result<bool> {
+        self.update_cron_with_bot(user, id, enabled, label, schedule, None)
+            .await
+    }
+
+    pub(crate) async fn update_cron_with_bot(
+        &self,
+        user: &UserKey,
+        id: &str,
+        enabled: Option<bool>,
+        label: Option<&str>,
+        schedule: Option<&str>,
+        bot: Option<Option<&str>>,
+    ) -> Result<bool> {
         if let Some(label) = label {
             check_label(label)?;
         }
@@ -191,6 +229,24 @@ impl Store {
             self.check_place_schedule(user, schedule).await?;
         }
 
+        let bot_patch = match bot {
+            Some(Some(raw)) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    Some(None)
+                } else {
+                    if self.get_bot(user, trimmed).await?.is_none() {
+                        bail!("bot not found");
+                    }
+                    Some(Some(trimmed))
+                }
+            }
+            Some(None) => Some(None),
+            None => None,
+        };
+        let set_bot = bot_patch.is_some();
+        let bot_value = bot_patch.flatten();
+
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE crons SET enabled=COALESCE($1, enabled), label=COALESCE($2, label),
@@ -198,8 +254,10 @@ impl Store {
                  schedule=COALESCE($3, schedule),
                  run_once=CASE WHEN $6 IS NOT NULL THEN $6
                      WHEN $3 IS NOT NULL AND place_id IS NOT NULL THEN FALSE
-                     ELSE run_once END
-             WHERE user_id=$4 AND id=$5 AND group_id IS NULL AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL)",
+                     ELSE run_once END,
+                 bot_id=CASE WHEN $7 THEN $8 ELSE bot_id END
+             WHERE user_id=$4 AND id=$5 AND group_id IS NULL
+               AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR $7)",
         )
         .bind(enabled)
         .bind(label)
@@ -207,15 +265,45 @@ impl Store {
         .bind(user.as_ref())
         .bind(id)
         .bind(schedule.and_then(place_once))
+        .bind(set_bot)
+        .bind(bot_value)
         .execute(&mut *tx)
         .await?
         .rows_affected();
         // Chats named after the routine follow a new label.
-        let bumped = if changed > 0 && label.is_some() {
+        let mut bumped = if changed > 0 && label.is_some() {
             follow_routine_label(&mut tx, user.as_ref(), id).await?
         } else {
             Vec::new()
         };
+
+        if changed > 0 && set_bot {
+            let routine_chat: Option<Uuid> = sqlx::query_scalar(
+                "SELECT chat_id FROM crons WHERE user_id=$1 AND id=$2 AND group_id IS NULL",
+            )
+            .bind(user.as_ref())
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+
+            if let Some(chat) = routine_chat {
+                let chat_updated =
+                    sqlx::query("UPDATE chats SET bot_id = $2 WHERE id = $1 AND kind = 'session'")
+                        .bind(chat)
+                        .bind(bot_value)
+                        .execute(&mut *tx)
+                        .await?
+                        .rows_affected();
+                if chat_updated > 0 {
+                    bumped.extend(
+                        log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref()))
+                            .await?,
+                    );
+                }
+            }
+        }
+
         tx.commit().await?;
         self.announce(&bumped);
         self.notify_crons_changed();
@@ -340,7 +428,7 @@ impl Store {
     pub(crate) async fn open_cron_chat(&self, user: &UserKey, id: &str) -> Result<Option<Uuid>> {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
-            "SELECT label, chat_id FROM crons
+            "SELECT label, chat_id, bot_id FROM crons
              WHERE user_id=$1 AND id=$2 AND group_id IS NULL FOR UPDATE",
         )
         .bind(user.as_ref())
@@ -353,6 +441,7 @@ impl Store {
         };
         let label: String = row.try_get(0)?;
         let stored_chat: Option<Uuid> = row.try_get(1)?;
+        let bot_id: Option<String> = row.try_get(2)?;
         let mut chat = stored_chat.unwrap_or_else(Uuid::new_v4);
         let mut chat_changed = stored_chat.is_none();
 
@@ -375,6 +464,20 @@ impl Store {
                 .bind(chat)
                 .execute(&mut *tx)
                 .await?;
+        }
+
+        let mut bot_bound = false;
+
+        if let Some(bot) = bot_id.as_deref() {
+            bot_bound = sqlx::query(
+                "UPDATE chats SET bot_id = $2 WHERE id = $1 AND kind = 'session' AND bot_id IS DISTINCT FROM $2",
+            )
+            .bind(chat)
+            .bind(bot)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
         }
 
         sqlx::query(
@@ -404,7 +507,7 @@ impl Store {
             false
         };
 
-        let bumped = if session == SessionChat::New || titled {
+        let bumped = if session == SessionChat::New || titled || bot_bound {
             log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?
         } else {
             Vec::new()

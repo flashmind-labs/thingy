@@ -99,6 +99,7 @@ fn message(session_id: Uuid) -> Message {
         session_id,
         request_id: Uuid::new_v4(),
         message: "Halloween events today in Tokyo".into(),
+        bot_id: None,
         cron_id: None,
         scheduled: None,
         always_sent: false,

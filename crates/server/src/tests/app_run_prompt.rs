@@ -43,6 +43,7 @@ fn render(tools: &[&str], mac: Option<Access>) -> String {
         mac,
         server: tools.contains(&"run_command"),
         secrets: false,
+        bot: None,
     })
 }
 
@@ -188,6 +189,7 @@ fn run_command_offered_only_to_say_commands_are_off_is_not_explained() {
         }),
         server: false,
         secrets: false,
+        bot: None,
     });
 
     assert!(prompt.contains("does not let you run commands"));
@@ -262,6 +264,7 @@ fn saved_secrets_are_explained_only_when_run_command_takes_them() {
             mac: None,
             server: true,
             secrets,
+            bot: None,
         })
     };
 
@@ -283,4 +286,38 @@ fn inline_visual_instructions_and_3d_example_survive_tool_filtering() {
     ] {
         assert!(prompt.contains(needle), "missing {needle}");
     }
+}
+
+#[test]
+fn custom_bot_prompt_replaces_thingy_identity_and_scopes_tools() {
+    let now = chrono::Utc::now();
+    let bot = crate::store::BotRow {
+        id: "bot-1".into(),
+        user_id: "user-1".into(),
+        name: "Release Scout".into(),
+        description: "Tracks weekly software releases".into(),
+        instructions: "Only summarize changelogs and breaking changes.".into(),
+        avatar_color: "mint".into(),
+        model: None,
+        apps: vec![],
+        mcp_servers: vec![],
+        builtin_tools: vec!["web".into()],
+        enabled: true,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let prompt = system_prompt(&Offer {
+        tool: &|name| name == "web_search",
+        mac: None,
+        server: false,
+        secrets: false,
+        bot: Some(&bot),
+    });
+
+    assert!(prompt.contains("You are Release Scout"));
+    assert!(prompt.contains("Only summarize changelogs and breaking changes."));
+    assert!(!prompt.contains("You are Thingy"));
+    assert!(prompt.contains("- `web_search`"));
+    assert!(!prompt.contains("- `memory`:"));
 }

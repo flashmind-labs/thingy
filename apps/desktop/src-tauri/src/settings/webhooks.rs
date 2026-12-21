@@ -22,6 +22,7 @@ pub struct WebhookView {
     pub has_secret: bool,
     pub prompt: Option<String>,
     pub chat_id: Option<String>,
+    pub bot_id: Option<String>,
     pub enabled: bool,
     pub last_triggered_at: Option<u64>,
     pub created_at: u64,
@@ -38,6 +39,7 @@ impl From<WebhookInfo> for WebhookView {
             has_secret: info.has_secret,
             prompt: info.prompt,
             chat_id: info.chat_id,
+            bot_id: info.bot_id,
             enabled: info.enabled,
             last_triggered_at: info.last_triggered_at.map(epoch_ms),
             created_at: epoch_ms(info.created_at),
@@ -91,6 +93,7 @@ pub async fn list_webhooks(thingy: Service<'_>) -> Result<Option<WebhooksStateVi
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn create_webhook(
     thingy: Service<'_>,
@@ -99,6 +102,7 @@ pub async fn create_webhook(
     secret: Option<SecretText>,
     generate_secret: bool,
     prompt: Option<String>,
+    bot_id: Option<String>,
 ) -> Result<CreatedWebhookView> {
     let request = CreateWebhook {
         name: name.trim().to_owned(),
@@ -107,6 +111,7 @@ pub async fn create_webhook(
         generate_secret,
         prompt: tidy_text(prompt),
         chat_id: None,
+        bot_id: tidy_text(bot_id),
     };
 
     plain(thingy.call(request).await).map(CreatedWebhookView::from)
@@ -124,6 +129,8 @@ pub async fn update_webhook(
     clear_secret: bool,
     prompt: Option<String>,
     clear_prompt: bool,
+    bot_id: Option<String>,
+    clear_bot: Option<bool>,
     enabled: Option<bool>,
 ) -> Result<WebhookView> {
     let request = UpdateWebhook {
@@ -135,6 +142,8 @@ pub async fn update_webhook(
         clear_secret,
         prompt: tidy_text(prompt),
         clear_prompt,
+        bot_id: tidy_text(bot_id),
+        clear_bot: clear_bot.unwrap_or(false),
         enabled,
     };
 

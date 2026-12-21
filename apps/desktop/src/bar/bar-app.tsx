@@ -12,6 +12,7 @@ import { GrantsList, RoutineEditor, RoutinesList } from "../lists/routines-view.
 import { SkillDetail, SkillsList } from "../lists/skills-view.tsx";
 import { SkillEditor } from "../lists/skill-editor.tsx";
 import { MemoriesShell } from "../lists/memories-shell.tsx";
+import { BotEditor, BotsList } from "../lists/bots-view.tsx";
 import { ChatShell } from "../chat/chat-shell.tsx";
 import { ChatsShell } from "../chat/chats-view.tsx";
 
@@ -30,7 +31,9 @@ export type BarPage =
   | { view: "skills"; props: ComponentProps<typeof SkillsList> }
   | { view: "skill"; props: ComponentProps<typeof SkillDetail> }
   | { view: "skill-editor"; props: ComponentProps<typeof SkillEditor> }
-  | { view: "memories"; props: ComponentProps<typeof MemoriesShell> };
+  | { view: "memories"; props: ComponentProps<typeof MemoriesShell> }
+  | { view: "bots"; props: ComponentProps<typeof BotsList> }
+  | { view: "bot-editor"; props: ComponentProps<typeof BotEditor> };
 
 /// A page opened in the bar. It draws while no other page has opened since.
 export interface BarPageSlot {
@@ -103,5 +106,7 @@ function Page({ page }: { page: BarPage }) {
     case "skill": return <SkillDetail {...page.props} />;
     case "skill-editor": return <SkillEditor key={page.props.skill.id} {...page.props} />;
     case "memories": return <MemoriesShell {...page.props} />;
+    case "bots": return <BotsList {...page.props} />;
+    case "bot-editor": return <BotEditor {...page.props} />;
   }
 }
