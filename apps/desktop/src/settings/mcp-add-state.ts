@@ -335,3 +335,46 @@ export function serverIcon(server: Pick<McpServer, "url" | "icon_url" | "transpo
   const { domain, subdomain, isIcann } = parse(url.hostname, { allowPrivateDomains: true });
   return isIcann && domain && subdomain === "mcp" ? `https://${domain}/favicon.ico` : null;
 }
+
+// ---------- Suggested OAuth apps ----------
+
+/// A remote OAuth app offered for one-click Connect under Settings > Apps.
+export interface SuggestedApp {
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly url: string;
+  readonly iconUrl: string | null;
+}
+
+export const SUGGESTED_APPS: readonly SuggestedApp[] = [
+  { slug: "composio", name: "Composio", description: "Gmail, Calendar, Slack, Drive and 100+ apps", url: "https://connect.composio.dev/mcp", iconUrl: "https://composio.dev/favicon.ico" },
+  { slug: "github", name: "GitHub", description: "Repositories, issues and pull requests", url: "https://api.githubcopilot.com/mcp/", iconUrl: null },
+  { slug: "linear", name: "Linear", description: "Issues, projects and cycles", url: "https://mcp.linear.app/mcp", iconUrl: "https://linear.app/favicon.ico" },
+  { slug: "notion", name: "Notion", description: "Pages and databases", url: "https://mcp.notion.com/mcp", iconUrl: "https://www.notion.so/images/favicon.ico" },
+  { slug: "stripe", name: "Stripe", description: "Payments, customers and subscriptions", url: "https://mcp.stripe.com", iconUrl: "https://stripe.com/favicon.ico" },
+];
+
+function normalizedUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value.trim());
+    return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
+
+/// Suggested apps not yet added to `servers`. Empty until `servers` has loaded.
+export function availableSuggestedApps(servers: readonly McpServer[] | null): SuggestedApp[] {
+  if (!servers) return [];
+  const added = new Set(servers.map(server => normalizedUrl(server.url)).filter((url): url is string => url !== null));
+  return SUGGESTED_APPS.filter(app => {
+    const key = normalizedUrl(app.url);
+    return key === null || !added.has(key);
+  });
+}
+
+/// What `add_mcp_server_with` receives when connecting a suggested app with OAuth.
+export function suggestedAppPayload(app: SuggestedApp): { name: string; transport: McpTransport } {
+  return { name: app.name, transport: { kind: "http", url: app.url, auth: { kind: "oauth" } } };
+}

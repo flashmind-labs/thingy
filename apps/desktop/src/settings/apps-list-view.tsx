@@ -7,7 +7,7 @@ import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import type { AddFields, App, AppAccount, ConnectError, McpRefresh, McpServer } from "./apps.ts";
-import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow } from "./mcp-add-state.ts";
+import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type SuggestedApp } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
 /// A change to a form's draft, made to the draft as it is when the change lands, since inputs
@@ -24,7 +24,7 @@ interface Props {
   /// Servers whose tools are being read again, or failed to be, by id.
   refresh: ReadonlyMap<string, McpRefresh>; refreshServer(id: string): void; refreshAll(): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
-  connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
+  connectApp(slug: string): void; connectSuggested(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
   mac: App | null;
 }
@@ -46,6 +46,17 @@ function AppRow({ app, p }: { app: App; p: Props }) {
   return <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
     <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
     {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <><span className="dtag">Connected</span><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
+  </div>;
+}
+function SuggestedAppRow({ app, p }: { app: SuggestedApp; p: Props }) {
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const logo = appLogo({ slug: app.slug, logo_url: app.iconUrl });
+  const busy = p.busy === `suggested:${app.slug}`;
+  const failed = !busy && p.connectError?.slug === app.slug ? p.connectError.message : null;
+  return <div className="dappr" data-suggested={app.slug}>
+    {logo && failedLogo !== logo ? <img className="dalogo" src={logo} alt="" onError={() => setFailedLogo(logo)} /> : <span className="dalogo"><Icon name="app" size={16} /></span>}
+    <span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.description}</small>}</span>
+    {busy ? <span className="dmuted"><Spinner /></span> : <button className="dbtn pri" disabled={!!p.busy || !!p.connecting} onClick={() => p.connectSuggested(app.slug)}>Connect</button>}
   </div>;
 }
 function ServerRow({ server, p }: { server: McpServer; p: Props }) {
@@ -126,9 +137,11 @@ function ServersHeader({ servers, p }: { servers: McpServer[]; p: Props }) {
 }
 export function AppsListView(p: Props) {
   const connected = (p.apps ?? []).filter(app => app.connected), more = (p.apps ?? []).filter(app => !app.connected);
+  const suggested = availableSuggestedApps(p.servers);
+  const availableCount = more.length + suggested.length;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {!!connected.length && <><div className="dsec">Connected</div>{connected.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
-    {!!more.length && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
+    {availableCount > 0 && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}{suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}</>}
     {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo"><Icon name="laptop" size={16} /></span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
     {p.servers && <><ServersHeader servers={p.servers} p={p} />{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Tools a server marks as read only run without asking; the rest ask first.</div></>}
   </div>;

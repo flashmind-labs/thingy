@@ -6,7 +6,7 @@ import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
-import { authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, type AddDraft, type AuthDraft, type FormField } from "./mcp-add-state.ts";
+import { SUGGESTED_APPS, authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, suggestedAppPayload, type AddDraft, type AuthDraft, type FormField, type SuggestedApp } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -298,6 +298,7 @@ export function drawApps() {
     refresh: A.refresh, refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
     connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug)),
+    connectSuggested: (slug: string) => { const app = SUGGESTED_APPS.find(item => item.slug === slug); if (app) void connectSuggestedApp(app); },
     openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug)),
     mac: THIS_MAC,
     cancelApp: () => { cancelSignIn(); stopConnecting(); },
@@ -374,6 +375,24 @@ async function serverAction(kind: "connect" | "remove", id: string) {
 
   A.busy = null;
   loadApps();
+}
+
+async function connectSuggestedApp(app: SuggestedApp) {
+  if (A.busy || A.connecting) return;
+  A.busy = `suggested:${app.slug}`;
+  A.connectError = null;
+  A.error = "";
+  drawApps();
+
+  try {
+    const server = await invoke<McpServer>("add_mcp_server_with", suggestedAppPayload(app));
+    if (waitsForBrowser(server)) A.waiting = server.id;
+  } catch (e) {
+    A.connectError = { slug: app.slug, message: String(e) };
+  }
+
+  A.busy = null;
+  await loadApps();
 }
 
 /// Reads server `id`'s tools again by connecting it again, which keeps its token or sign-in and

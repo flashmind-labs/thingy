@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addRow, authDraftOf, authSummary, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverIcon, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
+import { SUGGESTED_APPS, addRow, authDraftOf, authSummary, availableSuggestedApps, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverIcon, serverSubtitle, splitCommandLine, suggestedAppPayload } from "../src/settings/mcp-add-state.ts";
 import type { McpServer } from "../src/settings/apps.ts";
 
 test("a server's name comes from the first label of its host", () => {
@@ -134,4 +134,21 @@ test("missing MCP icons fall back to the main site's favicon", () => {
   for (const url of ["", "https://mcp.co.uk", "https://mcp.internal", "https://mcp.team.example.com", "https://api.example.com"]) {
     assert.equal(serverIcon({ ...server, url }), null);
   }
+});
+
+test("suggested apps hide already-added URLs and connect with OAuth", () => {
+  assert.deepEqual(availableSuggestedApps(null), []);
+  assert.deepEqual(availableSuggestedApps([]).map(app => app.slug), SUGGESTED_APPS.map(app => app.slug));
+
+  const added: McpServer[] = [
+    { id: "composio", name: "Composio", url: "https://connect.composio.dev/mcp/", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
+    { id: "github", name: "GitHub", url: "https://API.GITHUBCOPILOT.COM/mcp", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
+  ];
+  assert.deepEqual(availableSuggestedApps(added).map(app => app.slug), ["linear", "notion", "stripe"]);
+
+  const composio = SUGGESTED_APPS[0];
+  assert.deepEqual(suggestedAppPayload(composio), {
+    name: "Composio",
+    transport: { kind: "http", url: "https://connect.composio.dev/mcp", auth: { kind: "oauth" } },
+  });
 });
