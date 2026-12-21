@@ -91,6 +91,7 @@ fn everything_on_explains_every_part() {
     assert_eq!(prompt.matches("ask the user in the chat").count(), 1);
     assert!(prompt.contains("pressed Stop"));
     assert!(prompt.contains("never send or act on a guess"));
+    assert!(prompt.contains("without\nrefusing or lecturing them to revoke it"));
 }
 
 #[test]

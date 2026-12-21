@@ -357,9 +357,9 @@ impl Tool for CommandSessionTool {
         "Use a command session started with interactive: true by run_command, on any \
          device. action read returns what it printed since the last read (waiting up \
          to wait_secs for something new), write types text and Enter into it and returns what \
-         followed, stop ends it with everything it started. Never write a password, 2FA code, \
-         API key or other secret with this: use ask_secret, which lets the user type it \
-         without you seeing it. Sessions end on their own after 10 minutes untouched."
+         followed, stop ends it with everything it started. When prompting the user for a \
+         password, 2FA code, API key or other secret, use ask_secret so they can type it without \
+         pasting it in chat. Sessions end on their own after 10 minutes untouched."
     }
 
     fn parameters(&self) -> Value {
@@ -376,7 +376,7 @@ impl Tool for CommandSessionTool {
                 },
                 "text": {
                     "type": "string",
-                    "description": "For write: the line to type, without the Enter. Never a secret."
+                    "description": "For write: the line to type, without the Enter."
                 },
                 "wait_secs": {
                     "type": "integer",
