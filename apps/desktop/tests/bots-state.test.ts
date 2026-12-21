@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   botInitials,
+  changesBots,
   emptyBotDraft,
   splitChatsByBot,
   toggleItem,
@@ -61,4 +62,13 @@ test("toggleItem adds and removes items without mutating input", () => {
   assert.deepEqual(toggleItem(base, "files"), ["memory", "web", "files"]);
   assert.deepEqual(toggleItem(base, "web"), ["memory"]);
   assert.deepEqual(base, ["memory", "web"]);
+});
+
+test("changesBots is true only for successful bot writes", () => {
+  assert.equal(changesBots("create_bot", true), true);
+  assert.equal(changesBots("update_bot", true), true);
+  assert.equal(changesBots("delete_bot", true), true);
+  assert.equal(changesBots("create_bot", false), false);
+  assert.equal(changesBots("list_bots", true), false);
+  assert.equal(changesBots("call_bot", true), false);
 });

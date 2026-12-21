@@ -26,6 +26,8 @@ import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
 import { liveCard } from "./shown-state.ts";
+import { refreshBots } from "../lists/bots.ts";
+import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { deniesCard, route } from "./queue-state.ts";
@@ -255,6 +257,7 @@ export function follow(id: string | null, first: Turn) {
         drawWork(at);
         if (ev.name === "ask_user" && ev.parent === null) dropChoiceCard(at);
         if ((ev.name === "save_dashboard" || ev.name === "delete_dashboard") && ev.success) void refreshDashboards();
+        if (changesBots(ev.name, ev.success)) void refreshBots();
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;
       }

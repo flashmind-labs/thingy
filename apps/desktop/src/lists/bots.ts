@@ -50,6 +50,14 @@ export async function loadBotsCache(): Promise<Bot[]> {
   return botsCache;
 }
 
+// Reloads bots after the assistant changes them in chat, so the sidebar and
+// an open Bots page show the change without reopening the page.
+export async function refreshBots(): Promise<void> {
+  await loadBotsCache();
+  notifyBotsChanged();
+  if (S.view === "bots" && listLoaded) drawBotsList();
+}
+
 let root: BarPageSlot | null = null;
 function botPage() {
   return root ??= openBarPage(() => { root = null; });
