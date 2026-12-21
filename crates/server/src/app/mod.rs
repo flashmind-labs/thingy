@@ -46,6 +46,7 @@ use crate::{
     agent::models::ModelChoices,
     agent::titles,
     agent::tool_attachments::RecentAttachments,
+    apps::{Composio, ComposioSettings},
     config::RoleModel,
     memory::starters::Generator,
     protocol::DeviceKind,
@@ -136,7 +137,7 @@ pub struct App {
     /// Agents that read finished chats over (see `crate::memory::watchers`).
     pub watchers: crate::memory::watchers::Hub,
     /// Seals and opens users' credentials.
-    pub credential_key: CredentialKey,
+    pub credential_key: Arc<CredentialKey>,
     /// The proxy commands with secrets go through, started on first use.
     vault: tokio::sync::OnceCell<Option<crate::vault::Proxy>>,
     /// The model the memory keeper runs on after each turn.
@@ -154,6 +155,8 @@ pub struct ServerTools {
     /// Firecrawl key for scraping, mapping, crawling and extracting pages.
     pub firecrawl_key: Option<SecretString>,
     pub decision: Option<Arc<DecisionTool>>,
+    /// Composio apps the user connects from the phone.
+    pub composio: Option<ComposioSettings>,
     /// Describes images; see `Config::vision_model`.
     pub vision_model: Option<Model>,
     /// Transit routes for `get_route`.
@@ -275,6 +278,7 @@ impl App {
             search,
             firecrawl_key,
             decision,
+            composio,
             vision_model,
             transitous,
             voice,
@@ -294,9 +298,12 @@ impl App {
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
 
+        let credential_key = Arc::new(credential_key.unwrap_or_else(CredentialKey::random));
         let shared = Shared {
             store: store.clone(),
             notifications: notifications.clone(),
+            composio: composio.map(|settings| Arc::new(Composio::new(settings))),
+            credential_key: credential_key.clone(),
             decision: decision.clone(),
             desktops: Arc::default(),
         };
@@ -352,7 +359,7 @@ impl App {
             agents: agents::Agents::default(),
             instance: Instance::new(instance),
             watchers: crate::memory::watchers::Hub::default(),
-            credential_key: credential_key.unwrap_or_else(CredentialKey::random),
+            credential_key,
             vault: tokio::sync::OnceCell::new(),
             memory_model,
             background_models,
@@ -651,6 +658,11 @@ impl App {
             titles::name_routine(&generator, task),
         )
         .await
+    }
+
+    /// The Composio account, when the server has a key.
+    pub(crate) fn composio(&self) -> Option<&Arc<Composio>> {
+        self.shared.composio.as_ref()
     }
 
     /// Jev, when the server has an OpenRouter key.

@@ -6,7 +6,7 @@ import { useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
-import type { AddFields, App, AppAccount, ConnectError, McpRefresh, McpServer } from "./apps.ts";
+import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer } from "./apps.ts";
 import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type SuggestedApp } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
@@ -27,6 +27,23 @@ interface Props {
   connectApp(slug: string): void; connectSuggested(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
   mac: App | null;
+  /// Composio Platform integration configuration.
+  composio: ComposioIntegration | null;
+  composioOpen: boolean;
+  composioKey: string;
+  composioBusy: boolean;
+  composioError: string;
+  openComposio(): void;
+  cancelComposio(): void;
+  changeComposioKey(value: string): void;
+  saveComposioKey(): void;
+  removeComposioKey(): void;
+  /// Live search across Composio apps.
+  appQuery: string;
+  searchResults: App[] | null;
+  searching: boolean;
+  searchError: string;
+  changeAppQuery(query: string): void;
 }
 function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
@@ -135,16 +152,75 @@ function ConnectedHeader({ servers, p }: { servers: readonly McpServer[]; p: Pro
   const connected = servers.filter(server => server.connected), busy = connected.some(server => p.refresh.get(server.id)?.kind === "busy");
   return <div className="dsec dsplit dservers"><span>Connected</span>{connected.length > 0 && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
 }
+function ComposioIntegrationRow({ p }: { p: Props }) {
+  const [failedLogo, setFailedLogo] = useState(false);
+  const info = p.composio;
+  if (!info) return null;
+  const subtitle = info.user_key
+    ? `Platform API key ••••${info.last4 ?? ""}`
+    : info.configured
+      ? "Configured by server"
+      : "Add your Composio Platform API key to connect 500+ apps";
+
+  return <>
+    <div className="dsec">Integrations</div>
+    <div className="dappr" data-integration="composio">
+      {!failedLogo
+        ? <img className="dalogo" src="https://composio.dev/favicon.ico" alt="" onError={() => setFailedLogo(true)} />
+        : <span className="dalogo"><Icon name="plug" size={16} /></span>}
+      <span className="tt"><b>Composio</b><small>{subtitle}</small></span>
+      {!p.composioOpen && (info.user_key
+        ? <><span className="dtag">Connected</span><button type="button" className="dbtn quiet small" onClick={p.openComposio}>Change key</button></>
+        : info.configured
+          ? <><span className="dtag">Server key</span><button type="button" className="dbtn quiet small" onClick={p.openComposio}>Use own key</button></>
+          : <button type="button" className="dbtn pri" onClick={p.openComposio}>Configure</button>)}
+    </div>
+    {p.composioOpen && <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveComposioKey(); }}>
+      <label className={`dfield${p.composioError ? " err" : ""}`}>
+        <span>{p.composioError || "Composio Platform API key"}</span>
+        <input id="composio-key" type="password" autoComplete="off" spellCheck={false} maxLength={512}
+          placeholder="ak_..." defaultValue={p.composioKey} disabled={p.composioBusy} autoFocus
+          onChange={e => p.changeComposioKey(e.currentTarget.value)}
+          onKeyDown={e => { if (e.key === "Escape") p.cancelComposio(); }} />
+        <small className="note">Get a Platform API key at platform.composio.dev. Stored encrypted on your server.</small>
+      </label>
+      <div className="dline">
+        {p.composioBusy
+          ? <span className="dmuted"><Spinner /> Verifying…</span>
+          : <>
+              <button type="submit" className="dbtn pri">Save key</button>
+              {info.user_key && <button type="button" className="dbtn quiet warn" onClick={p.removeComposioKey}>Remove key</button>}
+              <button type="button" className="dbtn quiet" onClick={p.cancelComposio}>Cancel</button>
+            </>}
+      </div>
+    </form>}
+  </>;
+}
 export function AppsListView(p: Props) {
-  const connectedApps = (p.apps ?? []).filter(app => app.connected), moreApps = (p.apps ?? []).filter(app => !app.connected);
+  const connectedApps = (p.apps ?? []).filter(app => app.connected);
+  const composioConfigured = p.composio ? p.composio.configured : true;
+  const moreApps = (p.apps ?? []).filter(app => !app.connected && (app.kind !== "composio" || composioConfigured));
   const servers = p.servers ?? [];
   const connectedServers = servers.filter(server => server.connected), disconnectedServers = servers.filter(server => !server.connected);
   const hasConnected = connectedApps.length > 0 || servers.length > 0;
   const suggested = availableSuggestedApps(p.servers);
-  const hasMore = moreApps.length > 0 || suggested.length > 0 || p.servers !== null;
+  const searching = p.appQuery.trim().length > 0;
+  const shownMore = searching ? (p.searchResults ?? []) : moreApps;
+  const hasMore = shownMore.length > 0 || suggested.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {hasConnected && <><ConnectedHeader servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
-    {hasMore && <><div className="dsec">{hasConnected ? "More apps" : "Available"}</div>{moreApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}{p.servers && <>{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add custom app</button></div>}<div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div></>}</>}
+    {hasMore && <>
+      <div className="dsec">{hasConnected ? "More apps" : "Available"}</div>
+      {p.composio?.configured && <div className="dpad"><label className="dfield"><input id="app-search" type="search" aria-label="Search apps" autoComplete="off" spellCheck={false} placeholder="Search apps (Gmail, Outlook, Slack, Linear, Notion…)" value={p.appQuery} onChange={e => p.changeAppQuery(e.currentTarget.value)} /></label></div>}
+      {searching && p.searching && <div className="dmuted dpad"><Spinner /> Searching…</div>}
+      {searching && p.searchError && <div className="derr dpad" role="alert">{p.searchError}</div>}
+      {searching && !p.searching && !p.searchError && p.searchResults && p.searchResults.length === 0 && <div className="dmuted dpad">No apps found for &ldquo;{p.appQuery.trim()}&rdquo;.</div>}
+      {shownMore.map(app => <AppRow key={app.slug} app={app} p={p} />)}
+      {!searching && suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}
+      {p.composio && !p.composio.configured && <div className="dmuted dpad dblock">Configure Composio under Integrations below to connect Gmail, Calendar, Slack, Linear and 500+ apps.</div>}
+      {p.servers && <>{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add custom app</button></div>}<div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div></>}
+    </>}
+    <ComposioIntegrationRow p={p} />
     {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo"><Icon name="laptop" size={16} /></span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
   </div>;
 }

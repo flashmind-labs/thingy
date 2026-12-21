@@ -1678,6 +1678,14 @@ requests! {
     } => Call<Bot>
     /// Deletes a custom bot owned by the caller. Its chats remain as regular chats.
     495 DeleteBot { id: String } => Call<()>
+    /// Searches available Composio apps (or popular ones when `query` is empty),
+    /// with whether the caller has each connected.
+    496 SearchApps { query: String } => Call<Vec<AppIntegration>>
+    /// Whether Composio Platform is configured for this account (user key or server key).
+    497 GetComposioIntegration {} => Call<ComposioIntegration>
+    /// Saves or clears the caller's own Composio Platform API key. Validates the key live
+    /// against Composio before saving.
+    498 SetComposioIntegration { api_key: Option<SecretText> } => Call<ComposioIntegration>
 }
 
 #[cfg(test)]

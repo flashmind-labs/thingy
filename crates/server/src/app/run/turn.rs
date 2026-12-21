@@ -302,27 +302,11 @@ impl App {
             .filter(|answer| answer.decision == (ApprovalDecision::Always {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
             .map(|call| call.name.clone());
-        if let Some(slug) = saved
-            && let Err(error) = permissions::allow_always_in(user, &slug, false).await
-        {
-            log::warn!(
-                "permissions: unable to save; run_id={} error={error:#}",
-                run.id
-            );
-        }
         // Allow in this chat saves the same action for this chat only.
         let for_chat = answer
             .filter(|answer| answer.for_session && answer.decision == (ApprovalDecision::Allow {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
             .map(|call| call.name.clone());
-        if let Some(slug) = for_chat
-            && let Err(error) = permissions::allow_in_chat(user, chat, &slug, false).await
-        {
-            log::warn!(
-                "permissions: unable to allow for the chat; run_id={} error={error:#}",
-                run.id
-            );
-        }
 
         // The calls an answer covers: the one asked about and the other calls of its tool its
         // card listed. Allowed, they run without asking again; denied, none of them runs.
@@ -368,6 +352,24 @@ impl App {
         let Some((composio, mcp, apps)) = cancel.run_until_cancelled(loading).await else {
             return self.stopped_early(user, run, message, live).await;
         };
+        // Persist any approval decision after loading app tools so dynamically
+        // connected Composio toolkits are registered in `permissions::lookup`.
+        if let Some(slug) = saved
+            && let Err(error) = permissions::allow_always_in(user, &slug, false).await
+        {
+            log::warn!(
+                "permissions: unable to save; run_id={} error={error:#}",
+                run.id
+            );
+        }
+        if let Some(slug) = for_chat
+            && let Err(error) = permissions::allow_in_chat(user, chat, &slug, false).await
+        {
+            log::warn!(
+                "permissions: unable to allow for the chat; run_id={} error={error:#}",
+                run.id
+            );
+        }
         // The user's secrets for commands: tool results hide their values, should one come back.
         let vault = Arc::new(tools::command_secrets::Vault::load(self, user).await);
         let mut rules = user.app_rules().await.unwrap_or_else(|error| {
@@ -665,7 +667,8 @@ impl App {
             None => None,
         };
 
-        let said = mcp.said;
+        let mut said = mcp.said;
+        said.extend(composio.said);
         let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp.tools).collect();
         let app_tools = if untrusted {
             permissions::read_tools_only(app_tools, &composio.hinted)
@@ -787,7 +790,10 @@ impl App {
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers with many tools wait as one line of context each until the
         // model loads them; what the chat loaded before stays loaded.
-        let groups = Group::catalog_apps().chain(mcp.groups).collect();
+        let groups = Group::catalog_apps()
+            .chain(composio.groups)
+            .chain(mcp.groups)
+            .collect();
         let shelf = Arc::new(Shelf::take(&mut registry, groups, &conversation));
 
         if !shelf.is_empty() {

@@ -290,6 +290,15 @@ ffi_structs! {
         pub url: String,
     }
 
+    /// Whether Composio Platform is configured for this account (never carries the key).
+    pub struct ComposioIntegration {
+        pub configured: bool,
+        #[serde(default)]
+        pub user_key: bool,
+        #[serde(default)]
+        pub last4: Option<String>,
+    }
+
     /// A standing permission the user approved once for one routine: each run
     /// of the routine may make up to `per_run` calls of one action without
     /// asking, when the call matches what the user approved. Anything else

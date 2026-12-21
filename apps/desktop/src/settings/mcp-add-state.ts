@@ -347,9 +347,7 @@ export interface SuggestedApp {
   readonly iconUrl: string | null;
 }
 
-export const SUGGESTED_APPS: readonly SuggestedApp[] = [
-  { slug: "composio", name: "Composio", description: "Gmail, Calendar, Slack, Drive and 100+ apps", url: "https://connect.composio.dev/mcp", iconUrl: "https://composio.dev/favicon.ico" },
-];
+export const SUGGESTED_APPS: readonly SuggestedApp[] = [];
 
 function normalizedUrl(value: string): string | null {
   try {

@@ -1,11 +1,18 @@
 //! Per-user app settings: server-managed MCP servers and app permissions.
 
 use super::Store;
-use crate::{account::user::UserKey, apps::custom_mcp::Transport, protocol::PermissionLevel};
+use crate::{
+    account::{
+        credentials::{CredentialKey, IntegrationOwner},
+        user::UserKey,
+    },
+    apps::custom_mcp::Transport,
+    protocol::PermissionLevel,
+};
 use anyhow::Result;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 
 /// One row of `app_permissions`.
 pub(crate) struct AppPermissionRow {
@@ -306,4 +313,125 @@ impl Store {
             .rows_affected();
         Ok(deleted > 0)
     }
+
+    /// Reads and opens a user's sealed integration key (such as `"composio"`).
+    pub(crate) async fn get_integration(
+        &self,
+        user: &UserKey,
+        key: &CredentialKey,
+        provider: &str,
+    ) -> Result<Option<(SecretString, String)>> {
+        let row = sqlx::query(
+            "SELECT secret, last4 FROM user_integrations WHERE user_id=$1 AND provider=$2",
+        )
+        .bind(user.as_ref())
+        .bind(provider)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let sealed: Vec<u8> = row.try_get(0)?;
+        let last4: String = row.try_get(1)?;
+        let owner = IntegrationOwner {
+            user: user.as_ref(),
+            provider,
+        };
+        let secret = key.open_integration(&owner, &sealed)?;
+        Ok(Some((secret, last4)))
+    }
+
+    /// Reads the masked tail (`last4`) of a user's integration key without opening it.
+    pub(crate) async fn get_integration_last4(
+        &self,
+        user: &UserKey,
+        provider: &str,
+    ) -> Result<Option<String>> {
+        let last4: Option<String> = sqlx::query_scalar(
+            "SELECT last4 FROM user_integrations WHERE user_id=$1 AND provider=$2",
+        )
+        .bind(user.as_ref())
+        .bind(provider)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(last4)
+    }
+
+    /// Seals and saves (or replaces) a user's integration key.
+    pub(crate) async fn save_integration(
+        &self,
+        user: &UserKey,
+        key: &CredentialKey,
+        provider: &str,
+        secret: &SecretString,
+        last4: &str,
+    ) -> Result<()> {
+        let owner = IntegrationOwner {
+            user: user.as_ref(),
+            provider,
+        };
+        let sealed = key.seal_integration(&owner, secret)?;
+        sqlx::query(
+            "INSERT INTO user_integrations (user_id, provider, secret, last4)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, provider) DO UPDATE
+             SET secret=excluded.secret, last4=excluded.last4, updated_at=NOW()",
+        )
+        .bind(user.as_ref())
+        .bind(provider)
+        .bind(sealed)
+        .bind(last4)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes a user's saved integration key; returns whether a row was removed.
+    pub(crate) async fn delete_integration(&self, user: &UserKey, provider: &str) -> Result<bool> {
+        let deleted = sqlx::query("DELETE FROM user_integrations WHERE user_id=$1 AND provider=$2")
+            .bind(user.as_ref())
+            .bind(provider)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        Ok(deleted > 0)
+    }
+}
+
+/// Reseals `source`'s `user_integrations` rows so `target` can open them after merge.
+pub(super) async fn reseal_integrations_for(
+    tx: &mut PgConnection,
+    key: &CredentialKey,
+    source: &str,
+    target: &str,
+) -> Result<()> {
+    let rows = sqlx::query("SELECT provider, secret FROM user_integrations WHERE user_id=$1")
+        .bind(source)
+        .fetch_all(&mut *tx)
+        .await?;
+
+    for row in rows {
+        let provider: String = row.try_get(0)?;
+        let sealed: Vec<u8> = row.try_get(1)?;
+        let from = IntegrationOwner {
+            user: source,
+            provider: &provider,
+        };
+        let Ok(plain) = key.open_integration(&from, &sealed) else {
+            continue;
+        };
+        let to = IntegrationOwner {
+            user: target,
+            provider: &provider,
+        };
+        let resealed = key.seal_integration(&to, &plain)?;
+        sqlx::query("UPDATE user_integrations SET secret=$1 WHERE user_id=$2 AND provider=$3")
+            .bind(resealed)
+            .bind(source)
+            .bind(&provider)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    Ok(())
 }

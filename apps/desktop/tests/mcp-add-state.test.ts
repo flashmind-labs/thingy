@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SUGGESTED_APPS, addRow, authDraftOf, authSummary, availableSuggestedApps, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverIcon, serverSubtitle, splitCommandLine, suggestedAppPayload } from "../src/settings/mcp-add-state.ts";
+import { addRow, authDraftOf, authSummary, availableSuggestedApps, checkAuth, checkDraft, checkServerName, chooseAuth, editRow, emptyAuth, emptyDraft, joinCommandLine, nameAfterCommand, nameAfterUrl, nameFromCommand, nameFromUrl, processLine, removeRow, serverIcon, serverSubtitle, splitCommandLine, suggestedAppPayload } from "../src/settings/mcp-add-state.ts";
 import type { McpServer } from "../src/settings/apps.ts";
 
 test("a server's name comes from the first label of its host", () => {
@@ -138,16 +138,18 @@ test("missing MCP icons fall back to the main site's favicon", () => {
 
 test("suggested apps hide already-added URLs and connect with OAuth", () => {
   assert.deepEqual(availableSuggestedApps(null), []);
-  assert.deepEqual(availableSuggestedApps([]).map(app => app.slug), ["composio"]);
-
-  const added: McpServer[] = [
-    { id: "composio", name: "Composio", url: "https://CONNECT.COMPOSIO.DEV/mcp/", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
-  ];
-  assert.deepEqual(availableSuggestedApps(added), []);
-
-  const composio = SUGGESTED_APPS[0];
-  assert.deepEqual(suggestedAppPayload(composio), {
-    name: "Composio",
-    transport: { kind: "http", url: "https://connect.composio.dev/mcp", auth: { kind: "oauth" } },
-  });
+  assert.deepEqual(availableSuggestedApps([]), []);
+  assert.deepEqual(
+    suggestedAppPayload({
+      slug: "example",
+      name: "Example",
+      description: "Example app",
+      url: "https://mcp.example.com/mcp",
+      iconUrl: null,
+    }),
+    {
+      name: "Example",
+      transport: { kind: "http", url: "https://mcp.example.com/mcp", auth: { kind: "oauth" } },
+    },
+  );
 });

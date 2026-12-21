@@ -49,8 +49,8 @@ pub(crate) struct Group {
     /// What the model names it by, such as `outlook` or `mcp_telegram`.
     id: String,
     label: String,
-    /// What the catalog says it does; an added server is summed up by its tool names.
-    about: Option<&'static str>,
+    /// What the catalog or toolkit says it does; an added server is summed up by its tool names.
+    about: Option<String>,
     members: Members,
     /// What an MCP server's author says about using it, cleaned and sanitized.
     instructions: Option<String>,
@@ -63,6 +63,8 @@ enum Members {
     Prefix(String),
     /// A catalog app's picked tools.
     Catalog(&'static CatalogApp),
+    /// A dynamically connected Composio toolkit's tools (uppercased slugs).
+    Set(HashSet<String>),
     /// Tools always offered, such as Fastmail's: only what its author says is shown.
     Offered,
 }
@@ -102,11 +104,27 @@ impl Group {
         Some(format_instructions(&self.id, &self.label, said))
     }
 
+    /// A dynamically connected Composio toolkit (outside `CATALOG`) with its tool slugs.
+    pub(crate) fn composio_dynamic(
+        slug: &str,
+        label: &str,
+        about: String,
+        tools: HashSet<String>,
+    ) -> Self {
+        Self {
+            id: slug.to_owned(),
+            label: label.to_owned(),
+            about: (!about.is_empty()).then_some(about),
+            members: Members::Set(tools),
+            instructions: None,
+        }
+    }
+
     fn catalog(app: &'static CatalogApp) -> Self {
         Self {
             id: app.slug.to_owned(),
             label: app.name.to_owned(),
-            about: Some(app.description),
+            about: Some(app.description.to_owned()),
             members: Members::Catalog(app),
             instructions: None,
         }
@@ -127,6 +145,7 @@ impl Group {
                 let slug = name.to_ascii_uppercase();
                 app.tools.iter().any(|tool| tool.slug == slug)
             }
+            Members::Set(set) => set.contains(&name.to_ascii_uppercase()),
             Members::Offered => false,
         }
     }
@@ -146,7 +165,7 @@ impl Group {
     fn short<'a>(&self, name: &'a str) -> &'a str {
         match &self.members {
             Members::Prefix(prefix) => name.strip_prefix(prefix.as_str()).unwrap_or(name),
-            Members::Catalog(_) | Members::Offered => name,
+            Members::Catalog(_) | Members::Set(_) | Members::Offered => name,
         }
     }
 }
@@ -245,8 +264,8 @@ impl Shelved {
     /// One line for the turn's context: label, id, count and what it covers.
     fn line(&self) -> String {
         let Shelved { group, tools } = self;
-        let about = match group.about {
-            Some(about) => about.to_owned(),
+        let about = match &group.about {
+            Some(about) => about.clone(),
             None => {
                 let mut names: Vec<String> = tools
                     .iter()

@@ -9,14 +9,18 @@ use crate::{
     store::{AttentionItem, Feed, MemoryRef, MemoryRefKind},
 };
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Duration as Days, Utc};
+use chrono::{DateTime, Duration as Days, SecondsFormat, Utc};
+use flashmind::tools::composio::ComposioClient;
 use futures::{FutureExt, Stream, StreamExt, TryStreamExt, future, stream};
 use serde_json::{Value, json};
 use std::{
     fmt::{self, Write},
     iter::once,
     slice,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::{MissedTickBehavior, interval};
@@ -37,6 +41,21 @@ const MAX_PAGES: usize = 10_000;
 const JEV_EMAIL_CHARS: usize = 2500;
 /// What the learner reads of an email Jev passed.
 const LEARN_EMAIL_CHARS: usize = 4000;
+/// Line width for HTML bodies turned into text.
+const HTML_TEXT_WIDTH: usize = 200;
+/// The Outlook message fields a listing returns.
+const OUTLOOK_FIELDS: &[&str] = &[
+    "id",
+    "receivedDateTime",
+    "from",
+    "toRecipients",
+    "subject",
+    "body",
+    "bodyPreview",
+    "parentFolderId",
+    "isDraft",
+    "conversationId",
+];
 /// Gmail's tabs for mail nobody wrote to the user in person.
 pub(crate) const BULK_LABELS: [&str; 3] =
     ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"];
@@ -165,13 +184,37 @@ impl Listing<'_> {
         }
     }
 
-    /// The Gmail-style search term Fastmail takes for it.
+    /// The Gmail-style search term Gmail and Fastmail take for it.
     fn query_term(self) -> String {
         match self {
             Self::All => String::new(),
             Self::Unread => "is:unread ".to_owned(),
             Self::Evidence(term) => format!("\"{term}\" "),
         }
+    }
+
+    fn outlook(self, window: Window) -> Value {
+        let mut args = json!({
+            "folder": "allfolders",
+            "top": self.limit(),
+            "select": OUTLOOK_FIELDS,
+        });
+        // Outlook cannot combine full-text search with date filters.
+        if let Self::Evidence(term) = self {
+            args["search"] = json!(term);
+            return args;
+        }
+
+        args["received_date_time_ge"] =
+            json!(window.after.to_rfc3339_opts(SecondsFormat::Secs, true));
+        if let Some(before) = window.before {
+            args["received_date_time_lt"] =
+                json!(before.to_rfc3339_opts(SecondsFormat::Secs, true));
+        }
+        if self == Self::Unread {
+            args["is_read"] = json!(false);
+        }
+        args
     }
 }
 
@@ -184,20 +227,36 @@ pub(crate) struct Window {
 
 /// Where a user's mail is read from.
 pub(crate) enum Source<'a> {
+    Gmail(Arc<ComposioClient>),
     Fastmail(&'a User),
+    Outlook {
+        client: Arc<ComposioClient>,
+        /// The Sent Items folder, which marks mail the user sent.
+        sent_folder: Option<String>,
+    },
 }
 
 impl<'a> Source<'a> {
     pub(crate) async fn new(user: &'a User, mailbox: Mailbox) -> Result<Self> {
-        match mailbox {
-            Mailbox::Fastmail => Ok(Source::Fastmail(user)),
-            Mailbox::Gmail | Mailbox::Outlook => {
-                bail!(
-                    "{} sync is unavailable without an MCP server",
-                    mailbox.name()
-                )
+        Ok(match mailbox {
+            Mailbox::Gmail => Source::Gmail(
+                user.composio_client()
+                    .await
+                    .context("Composio is not configured")?,
+            ),
+            Mailbox::Fastmail => Source::Fastmail(user),
+            Mailbox::Outlook => {
+                let client = user
+                    .composio_client()
+                    .await
+                    .context("Composio is not configured")?;
+                let sent_folder = outlook_sent_folder(&client).await;
+                Source::Outlook {
+                    client,
+                    sent_folder,
+                }
             }
-        }
+        })
     }
 
     async fn page(
@@ -208,6 +267,45 @@ impl<'a> Source<'a> {
     ) -> Result<Page> {
         let Window { after, before } = window;
         match self {
+            Source::Gmail(client) => {
+                // Gmail reads Unix seconds after `after:`.
+                let mut arguments = json!({
+                    "query": format!(
+                        "{}after:{}{}",
+                        listing.query_term(),
+                        after.timestamp(),
+                        before.map(|b| format!(" before:{}", b.timestamp())).unwrap_or_default()
+                    ),
+                    "include_payload": true,
+                });
+
+                if let Some(cursor) = cursor {
+                    arguments["page_token"] = json!(cursor);
+                }
+                // Composio refuses a page of long emails as too large, so the
+                // same page is asked for again with fewer emails.
+                let mut size = listing.limit();
+                let response = loop {
+                    arguments["max_results"] = json!(size);
+
+                    match client
+                        .execute_tool("GMAIL_FETCH_EMAILS", arguments.clone())
+                        .await
+                    {
+                        Err(error) if size > 1 && too_large(&error) => {
+                            size /= 2;
+                            log::debug!("mail: Gmail page too large, asking for {size}");
+                        }
+                        result => break result?,
+                    }
+                };
+
+                if response.successful == Some(false) {
+                    bail!("Gmail fetch failed");
+                }
+
+                parse_gmail(&response.data)
+            }
             Source::Fastmail(user) => {
                 // Fastmail only takes days; the overlap and seen ids cover the rest.
                 let mut query =
@@ -224,6 +322,25 @@ impl<'a> Source<'a> {
 
                 let value = user.call_fastmail(None, "search_email", arguments).await?;
                 parse_fastmail(&value)
+            }
+            Source::Outlook {
+                client,
+                sent_folder,
+            } => {
+                let mut arguments = listing.outlook(window);
+
+                if let Some(cursor) = cursor {
+                    arguments["page_token"] = json!(cursor);
+                }
+
+                let response = client
+                    .execute_tool("OUTLOOK_LIST_MESSAGES", arguments)
+                    .await?;
+                if response.successful == Some(false) {
+                    bail!("Outlook listing failed");
+                }
+
+                parse_outlook(&response.data, sent_folder.as_deref())
             }
         }
     }
@@ -246,7 +363,9 @@ impl<'a> Source<'a> {
 
     /// Replaces a Fastmail preview with the whole body, keeping the preview on failure.
     pub(crate) async fn fill_body(&self, email: &mut Email) {
-        let Source::Fastmail(user) = self;
+        let Source::Fastmail(user) = self else {
+            return;
+        };
         let arguments = json!({"id": email.id});
 
         match user.call_fastmail(None, "read_email", arguments).await {
@@ -303,6 +422,11 @@ impl<'a> Source<'a> {
     pub(crate) fn history(&self, window: Window) -> impl Stream<Item = Result<Vec<Email>>> + '_ {
         self.pages(window, Listing::All)
     }
+}
+
+/// Whether Composio refused a response for its size (only the message says so).
+fn too_large(error: &anyhow::Error) -> bool {
+    error.to_string().contains(" returned 413")
 }
 
 /// How a mailbox run went.
@@ -505,6 +629,45 @@ pub(crate) async fn unread_after(
     Ok(unread)
 }
 
+fn parse_gmail(data: &Value) -> Result<Page> {
+    let messages = data["messages"]
+        .as_array()
+        .context("Gmail returned no messages list")?;
+    let mut emails = Vec::new();
+
+    for message in messages {
+        let Some(id) = message["messageId"].as_str() else {
+            continue;
+        };
+        let Some(received) = message["messageTimestamp"].as_str().and_then(timestamp) else {
+            log::debug!("mail: Gmail message without a usable date; id={id}");
+            continue;
+        };
+        let labels = message["labelIds"].as_array();
+        let has = |label: &str| labels.is_some_and(|labels| labels.iter().any(|l| l == label));
+        let sent = has("SENT");
+        let bulk = BULK_LABELS.iter().any(|label| has(label));
+        let body = message["messageText"]
+            .as_str()
+            .or_else(|| message["preview"]["body"].as_str())
+            .unwrap_or_default();
+        emails.push(Email {
+            id: id.to_owned(),
+            received,
+            from: text(&message["sender"]),
+            to: text(&message["to"]),
+            subject: text(&message["subject"]),
+            sent,
+            bulk,
+            thread: message["threadId"].as_str().map(str::to_owned),
+            body: body.to_owned(),
+        });
+    }
+
+    let next = data["nextPageToken"].as_str().map(str::to_owned);
+    Ok(Page { emails, next })
+}
+
 fn parse_fastmail(value: &Value) -> Result<Page> {
     let results = value["results"]
         .as_array()
@@ -541,6 +704,89 @@ fn parse_fastmail(value: &Value) -> Result<Page> {
         .filter(|_| more)
         .map(str::to_owned);
     Ok(Page { emails, next })
+}
+
+/// The Sent Items folder id, from the newest sent message.
+async fn outlook_sent_folder(client: &ComposioClient) -> Option<String> {
+    let arguments = json!({"folder": "sentitems", "top": 1, "select": ["parentFolderId"]});
+
+    match client
+        .execute_tool("OUTLOOK_LIST_MESSAGES", arguments)
+        .await
+    {
+        Ok(response) if response.successful != Some(false) => {
+            response.data["value"][0]["parentFolderId"]
+                .as_str()
+                .map(str::to_owned)
+        }
+        Ok(_) => {
+            log::debug!("mail: unable to find the Outlook Sent Items folder");
+            None
+        }
+        Err(error) => {
+            log::debug!("mail: unable to find the Outlook Sent Items folder: {error:#}");
+            None
+        }
+    }
+}
+
+fn parse_outlook(data: &Value, sent_folder: Option<&str>) -> Result<Page> {
+    let messages = data["value"]
+        .as_array()
+        .context("Outlook returned no value list")?;
+    let mut emails = Vec::new();
+
+    for message in messages {
+        let Some(id) = message["id"].as_str() else {
+            continue;
+        };
+
+        if message["isDraft"].as_bool() == Some(true) {
+            continue;
+        }
+
+        let Some(received) = message["receivedDateTime"].as_str().and_then(timestamp) else {
+            log::debug!("mail: Outlook message without a usable date; id={id}");
+            continue;
+        };
+        let sent = sent_folder.is_some_and(|folder| message["parentFolderId"] == folder);
+        emails.push(Email {
+            id: id.to_owned(),
+            received,
+            from: recipients(&message["from"]),
+            to: recipients(&message["toRecipients"]),
+            subject: text(&message["subject"]),
+            sent,
+            bulk: false,
+            thread: message["conversationId"].as_str().map(str::to_owned),
+            body: outlook_body(message),
+        });
+    }
+
+    let next = data["next_page_token"].as_str().map(str::to_owned);
+    Ok(Page { emails, next })
+}
+
+/// The body as plain text, or the preview when there is no body.
+fn outlook_body(message: &Value) -> String {
+    let body = &message["body"];
+    let content = body["content"].as_str().unwrap_or_default();
+
+    if content.trim().is_empty() {
+        return text(&message["bodyPreview"]);
+    }
+
+    if !body["contentType"]
+        .as_str()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("html"))
+    {
+        return content.to_owned();
+    }
+
+    html2text::config::plain_no_decorate()
+        .raw_mode(true)
+        .string_from_read(content.as_bytes(), HTML_TEXT_WIDTH)
+        .unwrap_or_else(|_| text(&message["bodyPreview"]))
 }
 
 /// `Name <address>` for one Microsoft Graph recipient or a list of them.

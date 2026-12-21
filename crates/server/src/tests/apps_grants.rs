@@ -24,25 +24,25 @@ use std::{
 };
 use uuid::Uuid;
 
-const REPLY: &str = "FASTMAIL_SEND_EMAIL";
-const EMAIL_ID: &str = "M18c2a9f0";
+const REPLY: &str = "GMAIL_REPLY_TO_THREAD";
+const THREAD: &str = "18c2a9f0d4e5b6a7";
 
 fn reply_spec() -> &'static Grantable {
-    grantable(&ToolSlug::new(REPLY)).expect("Fastmail replies can be granted")
+    grantable(&ToolSlug::new(REPLY)).expect("Gmail replies can be granted")
 }
 
 fn ana_in_thread() -> Constraints {
-    let exact = json!({"mode": "reply", "emailId": EMAIL_ID});
+    let exact = json!({"thread_id": THREAD});
     Constraints::new(
         reply_spec(),
         &["Ana@Example.com".to_owned()],
         exact.as_object().expect("an object"),
     )
-    .expect("a grant Fastmail replies can have")
+    .expect("a grant Gmail replies can have")
 }
 
 fn reply(to: &str) -> Value {
-    json!({"mode": "reply", "emailId": EMAIL_ID, "to": [to], "body": "Thanks, see you then."})
+    json!({"thread_id": THREAD, "recipient_email": to, "message_body": "Thanks, see you then."})
 }
 
 #[test]
@@ -53,10 +53,10 @@ fn a_call_within_the_grant_matches() {
     // Addresses compare without case, and a display name is fine.
     assert!(grant.allow(spec, &reply("ANA@example.COM")));
     assert!(grant.allow(spec, &reply("Ana <ana@example.com>")));
-    // Formatting and non-replyAll are not widening.
+    // Formatting and the user's own mailbox are not widening.
     let mut args = reply("ana@example.com");
-    args["format"] = json!("text");
-    args["replyAll"] = json!(false);
+    args["is_html"] = json!(false);
+    args["user_id"] = json!("me");
     args["cc"] = json!([]);
     assert!(grant.allow(spec, &args));
 }
@@ -70,15 +70,19 @@ fn a_call_outside_the_grant_does_not_match() {
         change(&mut args);
         !grant.allow(spec, &args)
     };
-    assert!(outside(&|args| args["to"] = json!(["sam@example.com"])));
-    assert!(outside(&|args| args["emailId"] = json!("other-email")));
+    assert!(outside(
+        &|args| args["recipient_email"] = json!("sam@example.com")
+    ));
+    assert!(outside(&|args| args["thread_id"] = json!("other-thread")));
     assert!(outside(&|args| {
-        args.as_object_mut().expect("an object").remove("emailId");
+        args.as_object_mut().expect("an object").remove("thread_id");
     }));
     assert!(outside(&|args| {
-        args.as_object_mut().expect("an object").remove("to");
+        args.as_object_mut()
+            .expect("an object")
+            .remove("recipient_email");
     }));
-    assert!(outside(&|args| args["replyAll"] = json!(true)));
+    assert!(outside(&|args| args["user_id"] = json!("boss@example.com")));
     assert!(!grant.allow(spec, &json!("not an object")));
 }
 
@@ -94,24 +98,34 @@ fn arguments_cannot_widen_a_grant() {
     // More recipients, in any field or form.
     assert!(widened("bcc", json!(["sam@example.com"])));
     assert!(widened("cc", json!(["ana@example.com", "sam@example.com"])));
-    assert!(widened("to", json!("ana@example.com, sam@example.com")));
-    assert!(widened("to", json!("ana@example.com;sam@example.com")));
-    assert!(widened("to", json!("ana@example.com <sam@example.com>")));
+    assert!(widened("extra_recipients", json!(["sam@example.com"])));
     assert!(widened(
-        "to",
+        "recipient_email",
+        json!("ana@example.com, sam@example.com")
+    ));
+    assert!(widened(
+        "recipient_email",
+        json!("ana@example.com;sam@example.com")
+    ));
+    assert!(widened(
+        "recipient_email",
+        json!("ana@example.com <sam@example.com>")
+    ));
+    assert!(widened(
+        "recipient_email",
         json!("Ana <ana@example.com> sam@example.com")
     ));
-    assert!(widened("to", json!(["sam@example.com"])));
+    assert!(widened("recipient_email", json!(["sam@example.com"])));
     // Arguments the grant says nothing about.
     assert!(widened(
         "attachment",
-        json!({"name": "notes.pdf", "blobId": "x"})
+        json!({"name": "notes.pdf", "s3key": "x"})
     ));
     assert!(widened("from_email", json!("other@example.com")));
-    assert!(widened("EmailId", json!(EMAIL_ID)));
+    assert!(widened("Thread_Id", json!(THREAD)));
     // The same recipient again is still only Ana.
     let mut args = reply("ana@example.com");
-    args["cc"] = json!(["ANA@example.com"]);
+    args["extra_recipients"] = json!(["ANA@example.com"]);
     assert!(grant.allow(spec, &args));
 }
 
@@ -121,12 +135,14 @@ fn a_grant_can_only_hold_what_its_tool_allows() {
     let ana = ["ana@example.com".to_owned()];
     let pin =
         |exact: Value| Constraints::new(spec, &ana, exact.as_object().expect("an object")).is_err();
+    // A reply grant names its thread.
+    assert!(pin(json!({})));
     // Recipients and text are not pinned, and only text pins.
-    assert!(pin(json!({"emailId": EMAIL_ID, "bcc": "sam@example.com"})));
-    assert!(pin(json!({"emailId": EMAIL_ID, "body": "hi"})));
-    assert!(pin(json!({"emailId": ""})));
-    assert!(pin(json!({"emailId": 7})));
-    let thread = json!({"mode": "reply", "emailId": EMAIL_ID});
+    assert!(pin(json!({"thread_id": THREAD, "bcc": "sam@example.com"})));
+    assert!(pin(json!({"thread_id": THREAD, "message_body": "hi"})));
+    assert!(pin(json!({"thread_id": ""})));
+    assert!(pin(json!({"thread_id": 7})));
+    let thread = json!({"thread_id": THREAD});
     let thread = thread.as_object().expect("an object");
     assert!(Constraints::new(spec, &[], thread).is_err());
     assert!(Constraints::new(spec, &["Ana <ana@example.com>".to_owned()], thread).is_err());
@@ -134,7 +150,7 @@ fn a_grant_can_only_hold_what_its_tool_allows() {
     let saved = serde_json::to_value(ana_in_thread()).expect("constraints save");
     assert_eq!(
         saved,
-        json!({"recipients": ["ana@example.com"], "pinned": {"emailId": EMAIL_ID, "mode": "reply"}})
+        json!({"recipients": ["ana@example.com"], "pinned": {"thread_id": THREAD}})
     );
 }
 
@@ -214,7 +230,7 @@ async fn fixture() -> Fixture {
     let store = db.store().await.expect("a store");
     let user = User::for_test(store.clone(), "alice");
     user.save_app_permissions(&AppPermissionRow {
-        app: "fastmail".to_owned(),
+        app: "gmail".to_owned(),
         level: PermissionLevel::Ask {},
         allowed: Vec::new(),
     })
@@ -248,7 +264,7 @@ impl Fixture {
             "routine": self.routine.to_string(),
             "tool": REPLY,
             "recipients": ["ana@example.com"],
-            "exact": {"mode": "reply", "emailId": EMAIL_ID},
+            "exact": {"thread_id": THREAD},
         });
         let before = self.user.live_grants().await.expect("grants").len();
         let asking = RequestGrantTool {
@@ -270,12 +286,12 @@ impl Fixture {
             .iter()
             .map(|field| (field.label.as_str(), field.value.as_str()))
             .collect();
-        assert_eq!(card.app, "Fastmail");
+        assert_eq!(card.app, "Gmail");
         assert!(shown.contains(&("Routine", "Reply to Ana")), "{shown:?}");
         assert!(shown.contains(&("To", "ana@example.com only")), "{shown:?}");
-        assert!(shown.contains(&("Only in", "this email")), "{shown:?}");
+        assert!(shown.contains(&("Only in", "this thread")), "{shown:?}");
         assert!(
-            shown.contains(&("Allows", "1 email each time it runs, without asking")),
+            shown.contains(&("Allows", "1 reply each time it runs, without asking")),
             "{shown:?}"
         );
         assert!(
@@ -368,7 +384,7 @@ async fn a_grant_lets_one_call_through_per_run() {
     assert!(fixture.call(&second, "c3", reply("ana@example.com")).await);
     let listed = listed(fixture.user.live_grants().await.expect("grants").remove(0));
     assert!(listed.last_used_at.is_some());
-    assert_eq!(listed.app, "Fastmail");
+    assert_eq!(listed.app, "Gmail");
 }
 
 #[tokio::test]
@@ -377,9 +393,9 @@ async fn a_call_outside_the_grant_asks() {
     fixture.grant().await;
     let run = fixture.run("run-1");
     assert!(!fixture.call(&run, "c1", reply("sam@example.com")).await);
-    let mut other_email = reply("ana@example.com");
-    other_email["emailId"] = json!("other-email");
-    assert!(!fixture.call(&run, "c2", other_email).await);
+    let mut other_thread = reply("ana@example.com");
+    other_thread["thread_id"] = json!("other-thread");
+    assert!(!fixture.call(&run, "c2", other_thread).await);
     let mut bcc = reply("ana@example.com");
     bcc["bcc"] = json!(["sam@example.com"]);
     assert!(!fixture.call(&run, "c3", bcc).await);
@@ -504,30 +520,27 @@ async fn a_request_outside_what_can_be_granted_is_refused() {
         }
     };
     let routine = fixture.routine.to_string();
-    assert!(refused(json!({"routine": routine, "tool": "FASTMAIL_DELETE_EMAIL", "recipients": ["ana@example.com"]})).await);
+    assert!(refused(json!({"routine": routine, "tool": "GMAIL_MOVE_TO_TRASH", "recipients": ["ana@example.com"]})).await);
     assert!(
         refused(json!({"routine": Uuid::new_v4().to_string(), "tool": REPLY,
-        "recipients": ["ana@example.com"], "exact": {"mode": "reply", "emailId": EMAIL_ID}}))
+        "recipients": ["ana@example.com"], "exact": {"thread_id": THREAD}}))
         .await
+    );
+    assert!(
+        refused(json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"]}))
+            .await
     );
     assert!(
         refused(
             json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"],
-        "exact": {"body": "not pinnable"}})
+        "exact": {"thread_id": THREAD}, "per_run": 50})
         )
         .await
     );
     assert!(
         refused(
             json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"],
-        "exact": {"mode": "reply", "emailId": EMAIL_ID}, "per_run": 50})
-        )
-        .await
-    );
-    assert!(
-        refused(
-            json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"],
-        "exact": {"mode": "reply", "emailId": EMAIL_ID}, "hours": MAX_HOURS + 1})
+        "exact": {"thread_id": THREAD}, "hours": MAX_HOURS + 1})
         )
         .await
     );

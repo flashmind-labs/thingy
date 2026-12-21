@@ -90,6 +90,14 @@ pub struct RecentEvent {
     pub triage: Option<TriageRow>,
 }
 
+/// A Composio trigger instance made for one of a user's accounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerRow {
+    pub slug: String,
+    pub account_id: String,
+    pub trigger_id: String,
+}
+
 impl Store {
     /// Stores `event` and returns its id; `None` for a duplicate.
     pub(crate) async fn insert_event(
@@ -380,6 +388,54 @@ impl Store {
         .bind(enabled)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn save_event_trigger(&self, user: &UserKey, row: &TriggerRow) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO event_triggers (user_id, slug, account_id, trigger_id)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, slug, account_id) DO UPDATE SET trigger_id=excluded.trigger_id",
+        )
+        .bind(user.as_ref())
+        .bind(&row.slug)
+        .bind(&row.account_id)
+        .bind(&row.trigger_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn event_triggers(&self, user: &UserKey) -> Result<Vec<TriggerRow>> {
+        let rows = sqlx::query(
+            "SELECT slug, account_id, trigger_id FROM event_triggers WHERE user_id=$1
+             ORDER BY slug, account_id",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(TriggerRow {
+                    slug: row.try_get("slug")?,
+                    account_id: row.try_get("account_id")?,
+                    trigger_id: row.try_get("trigger_id")?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn delete_event_trigger(
+        &self,
+        user: &UserKey,
+        row: &TriggerRow,
+    ) -> Result<()> {
+        sqlx::query("DELETE FROM event_triggers WHERE user_id=$1 AND slug=$2 AND account_id=$3")
+            .bind(user.as_ref())
+            .bind(&row.slug)
+            .bind(&row.account_id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

@@ -5,7 +5,7 @@ mod net;
 mod seal;
 
 pub use check::host_client;
-pub use seal::{CredentialKey, Owner, SecretOwner};
+pub use seal::{CredentialKey, IntegrationOwner, Owner, SecretOwner};
 
 use thingy_projects::model::ForgejoUrl;
 

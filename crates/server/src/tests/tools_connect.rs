@@ -91,7 +91,7 @@ async fn fastmail_without_a_mac_says_how_to_connect() {
 }
 
 #[tokio::test]
-async fn removed_composio_slug_is_not_in_catalog() {
+async fn a_composio_app_on_a_server_without_composio_cannot_connect() {
     let db = TestDb::new().await.expect("a test database");
     let user = User::for_test(db.store().await.expect("a store"), "alice");
     let tool = ConnectAppTool {
@@ -101,7 +101,11 @@ async fn removed_composio_slug_is_not_in_catalog() {
 
     let refused = call(&tool, json!({ "slug": "gmail" })).await;
     assert!(!refused.is_success());
-    assert!(refused.output().contains("no app"), "{}", refused.output());
+    assert!(
+        refused.output().contains("not set up"),
+        "{}",
+        refused.output()
+    );
 }
 
 #[tokio::test]

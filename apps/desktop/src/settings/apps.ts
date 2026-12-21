@@ -35,6 +35,13 @@ export interface AppAccount {
   address: string | null;
 }
 
+/// Whether Composio Platform is configured for this account (never carries the key).
+export interface ComposioIntegration {
+  configured: boolean;
+  user_key: boolean;
+  last4: string | null;
+}
+
 /// A remote MCP server the user added.
 export interface McpServer {
   id: string;
@@ -149,6 +156,17 @@ interface AppsState {
   removing: string | null;
   /// Why the open app's accounts did not load.
   accountsError: string;
+  /// Composio Platform integration status, or null when not loaded / unsupported.
+  composio: ComposioIntegration | null;
+  composioOpen: boolean;
+  composioKey: string;
+  composioBusy: boolean;
+  composioError: string;
+  /// Live search across Composio apps under Settings > Apps.
+  appQuery: string;
+  searchResults: App[] | null;
+  searching: boolean;
+  searchError: string;
 }
 
 /// The Apps view: every app, the one being connected and the one whose
@@ -156,7 +174,9 @@ interface AppsState {
 export const A: AppsState = { apps: null, error: "", connecting: null, connectError: null, poll: null, open: null, perms: null, confirmTool: null,
   servers: null, adding: false, draft: emptyDraft(), addError: null, waiting: null, busy: null, refresh: new Map(),
   server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
-  accounts: {}, removing: null, accountsError: "" };
+  accounts: {}, removing: null, accountsError: "",
+  composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
+  appQuery: "", searchResults: null, searching: false, searchError: "" };
 
 /// Stops waiting for a browser sign-in.
 const cancelSignIn = () => invoke("cancel_app_sign_in").catch(() => {});
@@ -266,16 +286,113 @@ export async function loadApps() {
   }
 
   const fastmail = (A.apps ?? []).filter(app => app.kind === "fastmail");
-  const [servers, ...accounts] = await Promise.all([
+  const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
+    invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
     ...fastmail.map(app => app.connected ? invoke<AppAccount[] | null>("list_app_accounts", { slug: app.slug }).catch(() => null) : Promise.resolve([])),
   ]);
   if (version !== appsReadVersion) return;
   A.servers = servers;
+  if (composio) A.composio = composio;
   fastmail.forEach((app, index) => { const rows = accounts[index]; if (rows) A.accounts[app.slug] = rows; else delete A.accounts[app.slug]; });
   if (A.waiting && A.servers?.find(server => server.id === A.waiting)?.connected) A.waiting = null;
   if (A.connecting && A.apps?.find(app => app.slug === A.connecting)?.connected) stopConnecting();
   if (viewIs("apps")) drawApps();
+  if (A.appQuery.trim()) void runAppSearch(A.appQuery);
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let searchVersion = 0;
+
+function changeAppQuery(query: string) {
+  A.appQuery = query;
+  A.searchError = "";
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  if (!query.trim()) {
+    searchVersion++;
+    A.searchResults = null;
+    A.searching = false;
+    drawApps();
+    return;
+  }
+  A.searching = true;
+  drawApps();
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void runAppSearch(query);
+  }, 250);
+}
+
+async function runAppSearch(query: string) {
+  const version = ++searchVersion;
+  A.searching = true;
+  A.searchError = "";
+  if (viewIs("apps")) drawApps();
+  try {
+    const results = await invoke<App[]>("search_apps", { query });
+    if (version !== searchVersion) return;
+    A.searchResults = results;
+    A.searchError = "";
+  } catch (error) {
+    if (version !== searchVersion) return;
+    A.searchError = String(error);
+  } finally {
+    if (version === searchVersion) {
+      A.searching = false;
+      if (viewIs("apps")) drawApps();
+    }
+  }
+}
+
+async function saveComposioKey() {
+  if (A.composioBusy) return;
+  const key = A.composioKey.trim();
+  if (!key) {
+    A.composioError = "Paste your Composio Platform API key.";
+    drawApps();
+    return;
+  }
+  A.composioBusy = true;
+  A.composioError = "";
+  drawApps();
+  try {
+    const updated = await invoke<ComposioIntegration>("set_composio_integration", { apiKey: key });
+    A.composio = updated;
+    A.composioKey = "";
+    A.composioOpen = false;
+    A.composioError = "";
+    await loadApps();
+  } catch (error) {
+    A.composioError = String(error);
+  } finally {
+    A.composioBusy = false;
+    if (viewIs("apps")) drawApps();
+  }
+}
+
+async function removeComposioKey() {
+  if (A.composioBusy) return;
+  A.composioBusy = true;
+  A.composioError = "";
+  drawApps();
+  try {
+    const updated = await invoke<ComposioIntegration>("set_composio_integration", { apiKey: null });
+    A.composio = updated;
+    A.composioKey = "";
+    A.composioOpen = false;
+    A.composioError = "";
+    A.appQuery = "";
+    A.searchResults = null;
+    await loadApps();
+  } catch (error) {
+    A.composioError = String(error);
+  } finally {
+    A.composioBusy = false;
+    if (viewIs("apps")) drawApps();
+  }
 }
 
 async function loadAccounts(app: App) {
@@ -297,11 +414,26 @@ export function drawApps() {
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
     refresh: A.refresh, refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
-    connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug)),
+    connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     connectSuggested: (slug: string) => { const app = SUGGESTED_APPS.find(item => item.slug === slug); if (app) void connectSuggestedApp(app); },
-    openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug)),
+    openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     mac: THIS_MAC,
     cancelApp: () => { cancelSignIn(); stopConnecting(); },
+    composio: A.composio,
+    composioOpen: A.composioOpen,
+    composioKey: A.composioKey,
+    composioBusy: A.composioBusy,
+    composioError: A.composioError,
+    openComposio: () => { A.composioOpen = true; A.composioKey = ""; A.composioError = ""; drawApps(); },
+    cancelComposio: () => { A.composioOpen = false; A.composioKey = ""; A.composioError = ""; drawApps(); },
+    changeComposioKey: (value: string) => { A.composioKey = value; if (A.composioError) { A.composioError = ""; drawApps(); } },
+    saveComposioKey: () => void saveComposioKey(),
+    removeComposioKey: () => void removeComposioKey(),
+    appQuery: A.appQuery,
+    searchResults: A.searchResults,
+    searching: A.searching,
+    searchError: A.searchError,
+    changeAppQuery,
   }));
 }
 export function hostOf(url: string) {

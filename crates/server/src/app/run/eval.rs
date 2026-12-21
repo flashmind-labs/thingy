@@ -326,14 +326,16 @@ impl App {
             rules.allow_in_chat(allows);
         }
 
+        let mut said = mcp.said;
+        said.extend(composio.said);
         let apps = Apps {
             connected: connected.unwrap_or_default(),
-            groups: mcp.groups,
+            groups: composio.groups.into_iter().chain(mcp.groups).collect(),
             tools: composio.tools.into_iter().chain(mcp.tools).collect(),
             rules,
             judge: Arc::new(Judge {
                 hinted: composio.hinted,
-                said: mcp.said,
+                said,
             }),
         };
         let _ = events.send(EvalEvent::Started {

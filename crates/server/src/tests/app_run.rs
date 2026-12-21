@@ -1208,6 +1208,7 @@ async fn waiting_on_a_card(
     Uuid,
     Arc<AddsServer>,
 ) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let store = db.store().await.expect("a store");
     let provider = Arc::new(AddsServer {
         seen: Mutex::new(Vec::new()),

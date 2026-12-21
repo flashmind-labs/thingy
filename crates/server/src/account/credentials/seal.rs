@@ -55,6 +55,21 @@ impl SecretOwner<'_> {
     }
 }
 
+/// Associated data for a user's integration key (such as Composio), so it does
+/// not open as another user, provider, credential or command secret.
+pub struct IntegrationOwner<'a> {
+    pub user: &'a str,
+    pub provider: &'a str,
+}
+
+impl IntegrationOwner<'_> {
+    fn aad(&self) -> Vec<u8> {
+        ["user integration", self.user, self.provider]
+            .join("\0")
+            .into_bytes()
+    }
+}
+
 pub struct CredentialKey(SecretBox<[u8; 32]>);
 
 impl CredentialKey {
@@ -108,6 +123,28 @@ impl CredentialKey {
     /// What `seal_secret` sealed for `owner`.
     pub fn open_secret(&self, owner: &SecretOwner<'_>, sealed: &[u8]) -> Result<SecretString> {
         self.open_for(&owner.aad(), sealed, &format!("secret {}", owner.name))
+    }
+
+    /// An integration key, sealed for `owner`.
+    pub fn seal_integration(
+        &self,
+        owner: &IntegrationOwner<'_>,
+        plain: &SecretString,
+    ) -> Result<Vec<u8>> {
+        self.seal_for(&owner.aad(), plain)
+    }
+
+    /// What `seal_integration` sealed for `owner`.
+    pub fn open_integration(
+        &self,
+        owner: &IntegrationOwner<'_>,
+        sealed: &[u8],
+    ) -> Result<SecretString> {
+        self.open_for(
+            &owner.aad(),
+            sealed,
+            &format!("integration {}", owner.provider),
+        )
     }
 
     fn open_for(&self, aad: &[u8], sealed: &[u8], id: &str) -> Result<SecretString> {

@@ -10,8 +10,8 @@ use thingy_desktop_core::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    AppAccount, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools, McpAuth,
-    McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
+    AppAccount, ComposioIntegration, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools,
+    McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
     RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool,
 };
 
@@ -20,6 +20,24 @@ use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn
 #[tauri::command]
 pub async fn list_apps(thingy: Service<'_>) -> Result<Vec<AppView>> {
     thingy.list_apps().await
+}
+
+#[tauri::command]
+pub async fn search_apps(thingy: Service<'_>, query: String) -> Result<Vec<AppView>> {
+    thingy.search_apps(query).await
+}
+
+#[tauri::command]
+pub async fn get_composio_integration(thingy: Service<'_>) -> Result<ComposioIntegration> {
+    thingy.composio_integration().await
+}
+
+#[tauri::command]
+pub async fn set_composio_integration(
+    thingy: Service<'_>,
+    api_key: Option<String>,
+) -> Result<ComposioIntegration> {
+    thingy.set_composio_integration(api_key).await
 }
 
 /// Opens the app's sign-in page. A Composio app returns at once and shows

@@ -184,6 +184,8 @@ const BOTH: &[&str] = &[
      VALUES ('wh-{t}', $1, 'Deploy', 'tok-{t}')",
     "INSERT INTO bots (id, user_id, name)
      VALUES ('bot-{t}', $1, 'Bot {t}')",
+    "INSERT INTO user_integrations (user_id, provider, secret, last4)
+     VALUES ($1, 'composio', E'\\\\x01', '1234')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
@@ -244,6 +246,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("skills", 1),
     ("sync_counters", 1),
     ("token_usage", 1),
+    ("user_integrations", 1),
 ];
 
 async fn seed(pool: &PgPool, statements: &[&str], user: &str, tag: &str, chat: Uuid) {

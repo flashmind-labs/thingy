@@ -1,14 +1,15 @@
 //! `connect_app`: connects an app from Settings > Apps when the user asks in
 //! the chat or by voice. Fastmail signs in through the user's Mac, which the
-//! desktop link asks to run the Apps page's sign-in. It only opens a page the
-//! user completes, so it runs without asking.
+//! desktop link asks to run the Apps page's sign-in; a Composio app opens
+//! its sign-in page on the Mac, or the reply hands out the link. It only
+//! opens a page the user completes, so it runs without asking.
 
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
-    apps::{CatalogApp, catalog_app},
+    apps::{catalog_app, connected_slugs, permissions, valid_slug},
     protocol::{
-        AppKind,
+        ApiError, AppKind,
         desktop::{Reply, Request},
     },
 };
@@ -18,12 +19,17 @@ use iroh::endpoint::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::time::{Instant, interval_at};
+use tokio::time::{Instant, interval_at, sleep};
 
 pub(crate) const NAME: &str = "connect_app";
 
 /// How long a sign-in through the Mac may take; the app gives up after five minutes.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(6 * 60);
+/// How long opening a page on the Mac may take.
+const OPEN_WAIT: Duration = Duration::from_secs(30);
+/// How long to look for a Composio app to show up once its page is open.
+const PAGE_WAIT: Duration = Duration::from_secs(5 * 60);
+const POLL: Duration = Duration::from_secs(3);
 /// How often a waiting call tells the turn it is still alive, well inside
 /// the turn's idle limit.
 const KEEP_ALIVE: Duration = Duration::from_secs(45);
@@ -57,20 +63,22 @@ impl Tool for ConnectAppTool {
     }
 
     fn description(&self) -> &str {
-        "Connect a built-in app from Settings > Apps (Fastmail) by opening its sign-in for the \
-         user, instead of sending them to Settings. Use it when they ask to connect, sign in to \
-         or add an account, or when a request needs Fastmail and it is not connected. Set add to \
-         sign in another Fastmail account. For other services (including Composio, Gmail, \
-         Calendar, GitHub, Notion, Linear, etc.), use add_mcp_server instead. It waits until the \
-         sign-in is done, up to a few minutes."
+        "Connect an app (Fastmail, Gmail, Google Calendar, Outlook, Slack, Notion, Linear, Jira, \
+         GitHub, HubSpot, or any other Composio app slug) by opening its sign-in for the user, \
+         instead of sending them to Settings. Use it when they ask to connect, sign in to or add \
+         an account, or when a request needs an app that is not connected. Set add to sign in \
+         another account of an app already connected, such as a second Fastmail account. It waits \
+         until the sign-in is done, up to a few minutes."
     }
 
     fn parameters(&self) -> Value {
-        let slugs: Vec<&str> = crate::apps::CATALOG.iter().map(|app| app.slug).collect();
         json!({
             "type": "object",
             "properties": {
-                "slug": { "type": "string", "enum": slugs },
+                "slug": {
+                    "type": "string",
+                    "description": "Lowercase app slug, e.g. fastmail, gmail, googlecalendar, outlook, slack, notion, linear, jira, github, hubspot"
+                },
                 "add": {
                     "type": "boolean",
                     "description": "Sign in another account of an app that is already connected"
@@ -85,8 +93,13 @@ impl Tool for ConnectAppTool {
         let app = args
             .get("slug")
             .and_then(Value::as_str)
-            .and_then(catalog_app)
-            .map_or("an app", |app| app.name);
+            .map(|slug| {
+                catalog_app(slug).map_or_else(
+                    || permissions::capitalize(&slug.replace(['_', '-'], " ")),
+                    |app| app.name.to_owned(),
+                )
+            })
+            .unwrap_or_else(|| "an app".to_owned());
 
         if args.get("add").and_then(Value::as_bool) == Some(true) {
             return format!("Adding a {app} account…");
@@ -98,14 +111,41 @@ impl Tool for ConnectAppTool {
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
         let args: Args = ctx.parse_args(NAME)?;
         let id = ctx.tool_call_id;
-        let Some(app) = catalog_app(args.slug.trim()) else {
+        let slug = args.slug.trim().to_ascii_lowercase();
+        let (name, kind) = if let Some(app) = catalog_app(&slug) {
+            (app.name.to_owned(), app.kind)
+        } else if valid_slug(&slug) {
+            let Some(composio) = self.user.composio_instance().await else {
+                return Ok(ToolResult::failure(
+                    id,
+                    "App connections are not configured on this server. Tell the user in one line.",
+                ));
+            };
+            let info = match composio.toolkit_info(&slug).await {
+                Ok(Some(info)) => info,
+                Ok(None) => {
+                    return Ok(ToolResult::failure(
+                        id,
+                        format!("There is no app {:?} to connect.", args.slug),
+                    ));
+                }
+                Err(error) => {
+                    log::warn!("connect_app: unable to inspect {slug}: {error:#}");
+                    return Ok(ToolResult::failure(
+                        id,
+                        format!("Could not check app {:?}. Try again later.", args.slug),
+                    ));
+                }
+            };
+            (info.name, AppKind::Composio {})
+        } else {
             return Ok(ToolResult::failure(
                 id,
                 format!("There is no app {:?} to connect.", args.slug),
             ));
         };
         let listed = match self.user.apps().await {
-            Ok(apps) => apps.into_iter().find(|listed| listed.slug == app.slug),
+            Ok(apps) => apps.into_iter().find(|listed| listed.slug == slug),
             Err(e) => {
                 log::warn!(
                     "connect_app: unable to list apps: {e:?}; user={}",
@@ -122,40 +162,30 @@ impl Tool for ConnectAppTool {
             return Ok(ToolResult::failure(
                 id,
                 format!(
-                    "{} cannot be connected: this server is not set up for it. Tell the user \
-                     in one line.",
-                    app.name
+                    "{name} cannot be connected: this server is not set up for it. Tell the user \
+                     in one line."
                 ),
             ));
         }
 
-        let several = app.kind == (AppKind::Fastmail {});
+        let several = kind == (AppKind::Fastmail {});
         let add = args.add && connected && several;
 
         if connected && !add {
             let more = if several {
-                format!(
-                    " To sign in another {} account, call again with add.",
-                    app.name
-                )
+                format!(" To sign in another {name} account, call again with add.")
             } else {
                 String::new()
             };
             return Ok(ToolResult::success(
                 id,
-                format!("{} is already connected.{more}", app.name),
+                format!("{name} is already connected.{more}"),
             ));
         }
 
-        let result = match app.kind {
-            AppKind::Fastmail {} => self.sign_in_on_mac(&ctx, app, add).await,
-            AppKind::Composio {} => ToolResult::failure(
-                id,
-                format!(
-                    "{} connects as a custom MCP server now. Use add_mcp_server instead.",
-                    app.name
-                ),
-            ),
+        let result = match kind {
+            AppKind::Fastmail {} => self.sign_in_on_mac(&ctx, &slug, &name, add).await,
+            AppKind::Composio {} => self.open_page(&ctx, &slug, &name).await,
         };
         Ok(result)
     }
@@ -166,7 +196,8 @@ impl ConnectAppTool {
     async fn sign_in_on_mac(
         &self,
         ctx: &ToolContext<'_>,
-        app: &CatalogApp,
+        slug: &str,
+        name: &str,
         add: bool,
     ) -> ToolResult {
         let id = ctx.tool_call_id;
@@ -177,13 +208,12 @@ impl ConnectAppTool {
                     "Not started: {name} signs in through Thingy on the user's Mac, and no Mac \
                      is linked now. Tell the user in one line to open Thingy on their Mac with \
                      \"Let Thingy use this Mac\" on and ask again, or to connect {name} under \
-                     Settings > Apps there.",
-                    name = app.name
+                     Settings > Apps there."
                 ),
             );
         };
         let request = Request::ConnectApp {
-            slug: app.slug.to_owned(),
+            slug: slug.to_owned(),
             add,
         };
 
@@ -195,14 +225,13 @@ impl ConnectAppTool {
         .await
         {
             Ok(Reply::Done { .. }) => {
-                ToolResult::success(id, format!("Connected {}. {NEXT_MESSAGE}", app.name))
+                ToolResult::success(id, format!("Connected {name}. {NEXT_MESSAGE}"))
             }
             Ok(Reply::Failed { reason, .. }) => ToolResult::failure(
                 id,
                 format!(
-                    "{} did not connect: {reason}. Tell the user in one line; they can ask \
-                     again or connect it under Settings > Apps.",
-                    app.name
+                    "{name} did not connect: {reason}. Tell the user in one line; they can ask \
+                     again or connect it under Settings > Apps."
                 ),
             ),
             Ok(other) => {
@@ -216,12 +245,85 @@ impl ConnectAppTool {
                 id,
                 format!(
                     "The sign-in did not finish on the Mac ({why}). Thingy on the Mac may need \
-                     an update. Tell the user in one line that they can connect {} under \
-                     Settings > Apps.",
-                    app.name
+                     an update. Tell the user in one line that they can connect {name} under \
+                     Settings > Apps."
                 ),
             ),
         }
+    }
+
+    /// Opens `app`'s sign-in page on the Mac and waits for it to connect;
+    /// without a Mac, the result hands out the link.
+    async fn open_page(&self, ctx: &ToolContext<'_>, slug: &str, name: &str) -> ToolResult {
+        let id = ctx.tool_call_id;
+        let url = match self.user.connect_app(slug).await {
+            Ok(link) => link.url,
+            Err(ApiError::BadRequest { message }) => {
+                return ToolResult::failure(id, format!("{name} cannot connect: {message}"));
+            }
+            Err(e) => {
+                return ToolResult::failure(
+                    id,
+                    format!("Could not start connecting {name}: {e:?}. Try again later."),
+                );
+            }
+        };
+        let link = format!(
+            "Not connected yet. Give the user this sign-in link in one line, as a markdown \
+             link: [Connect {name}]({url}). {name} connects once they finish; its tools work \
+             from their next message after that."
+        );
+        let Some(desktop) = &self.desktop else {
+            return ToolResult::success(id, link);
+        };
+        let open = Request::Open {
+            target: url.clone(),
+        };
+
+        match ask_once(desktop, &open, OPEN_WAIT).await {
+            Ok(Reply::Done { .. }) => {}
+            Ok(reply) => {
+                log::info!("connect_app: the Mac did not open the page: {reply:?}");
+                return ToolResult::success(id, link);
+            }
+            Err(e) => {
+                log::info!("connect_app: the Mac did not open the page: {e}");
+                return ToolResult::success(id, link);
+            }
+        }
+
+        if keep_alive(ctx, "Waiting for the sign-in", self.until_connected(slug)).await {
+            return ToolResult::success(id, format!("Connected {name}. {NEXT_MESSAGE}"));
+        }
+
+        ToolResult::success(
+            id,
+            format!(
+                "Opened the {name} sign-in in the browser on the user's Mac, but {name} is not \
+                 connected yet. Tell them in one line to finish signing in there, or give them \
+                 this link: [Connect {name}]({url})."
+            ),
+        )
+    }
+
+    /// Whether the Composio app `slug` shows up as connected within `PAGE_WAIT`.
+    async fn until_connected(&self, slug: &str) -> bool {
+        let Some(client) = self.user.composio_client().await else {
+            return false;
+        };
+        let until = Instant::now() + PAGE_WAIT;
+
+        while Instant::now() < until {
+            sleep(POLL).await;
+
+            match connected_slugs(&client, self.user.external_id()).await {
+                Ok(slugs) if slugs.contains(slug) => return true,
+                Ok(_) => {}
+                Err(e) => log::debug!("connect_app: unable to list connected accounts: {e:#}"),
+            }
+        }
+
+        false
     }
 }
 

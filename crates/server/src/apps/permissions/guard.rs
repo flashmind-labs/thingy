@@ -1,7 +1,7 @@
 //! Wraps acting tools so a call asks first, runs or is refused by the app's level.
 
 use super::{
-    Acts, Approved, MAC_RULE, MAC_SAVE_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug,
+    Approved, MAC_RULE, MAC_SAVE_RULE, Rules, ServerHint, ServerHints, ToolApp, ToolSlug,
     append_fields, approval_for, call_fields, call_title, describe_call,
     effects::{FolderNames, LIST_LABELS, mail_effect, needs_labels},
     group_fields, group_records, group_title, lookup, lookup_in, named_count, reads_by_hint,
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     account::user::User,
-    apps::grants::RoutineGrants,
+    apps::{Acts, grants::RoutineGrants},
     protocol::{Approval, HistoryEntry, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
     tools::file,

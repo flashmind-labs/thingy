@@ -23,7 +23,10 @@ use crate::{
     agent::decision::DecisionTool,
     app::{App, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
-    apps::mcp::{KEEP_ALIVE, McpSlot},
+    apps::{
+        Composio,
+        mcp::{KEEP_ALIVE, McpSlot},
+    },
     memory::memories::{CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_SWEEP, LOG_SWEPT},
     memory::starters::Cached,
     memory::starters::background_paused,
@@ -74,6 +77,11 @@ pub struct User {
     store: Store,
     /// This user, for parts that must reach back without keeping it alive.
     pub(crate) me: Weak<User>,
+    pub(crate) composio: Option<Arc<Composio>>,
+    credential_key: Arc<crate::account::credentials::CredentialKey>,
+    /// Cached per-user Composio client loaded from `user_integrations`:
+    /// `None` = not yet loaded, `Some(None)` = no user key, `Some(Some(c))` = user's key.
+    user_composio: AsyncMutex<Option<Option<Arc<Composio>>>>,
     /// Files memories under a category; without it they stay unfiled.
     decision: Option<Arc<DecisionTool>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
@@ -103,6 +111,8 @@ pub struct User {
 pub(crate) struct Shared {
     pub store: Store,
     pub notifications: broadcast::Sender<UserNotice>,
+    pub composio: Option<Arc<Composio>>,
+    pub credential_key: Arc<crate::account::credentials::CredentialKey>,
     pub decision: Option<Arc<DecisionTool>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
 }
@@ -116,6 +126,9 @@ impl User {
             key: UserKey(account.id.clone()),
             store: shared.store.clone(),
             me: me.clone(),
+            composio: shared.composio.clone(),
+            credential_key: shared.credential_key.clone(),
+            user_composio: AsyncMutex::new(None),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),
@@ -141,6 +154,8 @@ impl User {
             &Shared {
                 store,
                 notifications,
+                composio: None,
+                credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: None,
                 desktops: Arc::default(),
             },

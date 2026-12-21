@@ -58,8 +58,8 @@ async fn a_card_saved_before_emails_opens_them_after_a_start() {
             body: StepBody::Approval {
                 query_id: "move".to_owned(),
                 approval: Approval {
-                    app: "Fastmail".to_owned(),
-                    action: "update email".to_owned(),
+                    app: "Outlook".to_owned(),
+                    action: "batch move messages".to_owned(),
                     fields: old,
                     arguments: String::new(),
                 },
@@ -72,8 +72,8 @@ async fn a_card_saved_before_emails_opens_them_after_a_start() {
         "",
         vec![ToolCall {
             id: "move".into(),
-            name: "FASTMAIL_UPDATE_EMAIL".into(),
-            arguments: json!({"ids": ["m1", "m2"], "folder": "Archive"}),
+            name: "OUTLOOK_BATCH_MOVE_MESSAGES".into(),
+            arguments: json!({"message_ids": ["m1", "m2"], "destination_id": "archive"}),
         }],
         None,
     ));
@@ -124,7 +124,7 @@ async fn a_card_saved_before_emails_opens_them_after_a_start() {
     assert!(
         card.iter()
             .flat_map(|f| &f.email)
-            .all(|e| e.app == MailApp::Fastmail)
+            .all(|e| e.app == MailApp::Outlook)
     );
 
     // The apps fetch the card again.

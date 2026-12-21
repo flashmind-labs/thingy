@@ -1,6 +1,6 @@
 //! The agent's event tools: `event_topics`, `recent_events` and `hold_events`.
 
-use super::{Topic, Urgency, Verdict};
+use super::{Topic, Urgency, Verdict, triggers};
 use crate::{
     account::user::User,
     store::{EventState, RecentEvent},
@@ -10,7 +10,10 @@ use chrono::{Duration as Days, Utc};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fmt::Write, str::FromStr, sync::Arc};
+use std::{fmt::Write, str::FromStr, sync::Arc, time::Duration};
+
+/// How long a change waits for Composio to set its triggers up.
+const TRIGGER_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct EventTopicsTool {
     pub user: Arc<User>,
@@ -79,6 +82,20 @@ impl Tool for EventTopicsTool {
         }
 
         let mut text = String::new();
+
+        if !args.changes.is_empty() {
+            let synced =
+                tokio::time::timeout(TRIGGER_SYNC_TIMEOUT, triggers::sync_user(&self.user)).await;
+            match synced {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    log::warn!("events: unable to update triggers: {error:#}");
+                    text.push_str("Saved, but the app triggers could not be updated yet; ");
+                    text.push_str("the next check in a few minutes tries again.\n");
+                }
+                Err(_) => text.push_str("Saved; the app triggers are still being updated.\n"),
+            }
+        }
 
         for (topic, on) in self.user.event_topics().await?.iter() {
             let state = if on { "on" } else { "off" };

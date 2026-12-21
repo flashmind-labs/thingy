@@ -35,7 +35,40 @@ use crate::{
 };
 use flashmind::types::ToolCall;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{OnceLock, RwLock},
+};
+
+/// Dynamic Composio tool slug -> toolkit slug mapping populated as toolkits load.
+static DYNAMIC_TOOLS: OnceLock<RwLock<HashMap<ToolSlug, String>>> = OnceLock::new();
+
+fn dynamic_tools() -> &'static RwLock<HashMap<ToolSlug, String>> {
+    DYNAMIC_TOOLS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Records the tool slugs belonging to a dynamically connected Composio toolkit.
+pub(crate) fn register_dynamic_tools<'a>(
+    toolkit: &str,
+    tool_slugs: impl IntoIterator<Item = &'a str>,
+) {
+    let mut map = dynamic_tools()
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let slug = toolkit.to_ascii_lowercase();
+
+    for tool in tool_slugs {
+        map.insert(ToolSlug::new(tool), slug.clone());
+    }
+}
+
+fn dynamic_owner(tool: &str) -> Option<String> {
+    dynamic_tools()
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&ToolSlug::new(tool))
+        .cloned()
+}
 
 /// Most argument fields shown on an approval, and the longest value.
 const MAX_FIELDS: usize = 8;
@@ -66,6 +99,14 @@ impl Acts {
     fn can_act(self) -> bool {
         self != Acts::Never
     }
+}
+
+/// Composio tags of tools that create or destroy, which ask even when listed as reads.
+const ACTING_HINTS: &[&str] = &["createHint", "destructiveHint"];
+
+/// Whether a Composio tool's tags say it creates or destroys something.
+pub(crate) fn hinted_to_act(tags: &[String]) -> bool {
+    tags.iter().any(|tag| ACTING_HINTS.contains(&tag.as_str()))
 }
 
 /// The project agent's own tools, gated by `crate::projects::gate` rather than `guard`, hence `Acts::Never`.
@@ -174,9 +215,12 @@ impl ToolApp {
     pub(crate) fn name(&self) -> String {
         match self {
             ToolApp::Catalog(app) => app.name.to_owned(),
-            ToolApp::Added { slug, .. } => {
-                capitalize(&slug.trim_start_matches(ADDED_PREFIX).replace('-', " "))
-            }
+            ToolApp::Added { slug, .. } => capitalize(
+                &slug
+                    .strip_prefix(ADDED_PREFIX)
+                    .unwrap_or(slug)
+                    .replace(['-', '_'], " "),
+            ),
             ToolApp::Mac => mac::APP_NAME.to_owned(),
         }
     }
@@ -233,7 +277,19 @@ pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
         return None;
     }
 
-    project_tool(tool)
+    if let Some(found) = project_tool(tool) {
+        return Some(found);
+    }
+
+    dynamic_owner(tool).map(|slug| {
+        (
+            ToolApp::Added {
+                slug,
+                destructive: false,
+            },
+            Acts::Always,
+        )
+    })
 }
 
 /// Whether the Fastmail tool `slug` (`FASTMAIL_READ_EMAIL`) acts, when it is one the agent gets.
@@ -457,6 +513,27 @@ pub(crate) fn app_permissions(app: &'static CatalogApp, rules: &Rules) -> AppPer
         .collect();
     AppPermissions {
         level: rules.level(app.slug),
+        actions,
+    }
+}
+
+/// What the phone shows for a dynamically added app or server.
+pub(crate) fn added_permissions(slug: &str, tools: &[ServerTool], rules: &Rules) -> AppPermissions {
+    let owner = ToolApp::Added {
+        slug: slug.to_owned(),
+        destructive: false,
+    };
+    let actions = tools
+        .iter()
+        .filter(|tool| tool.hint != Some(ServerHint::ReadOnly))
+        .map(|tool| AppAction {
+            label: capitalize(&action_name(&owner, tool.slug.as_ref())),
+            allowed: rules.allows(slug, tool.slug.as_ref()),
+            tool: tool.slug.as_ref().to_owned(),
+        })
+        .collect();
+    AppPermissions {
+        level: rules.level(slug),
         actions,
     }
 }

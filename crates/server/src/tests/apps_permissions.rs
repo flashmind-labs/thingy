@@ -1,6 +1,6 @@
 use super::{
     actions::{MAX_ACTION_VALUE_CHARS, describe_action},
-    guard::{Check, READ_ONLY, check},
+    guard::{Check, READ_ONLY, check, classify},
     records::*,
     *,
 };
@@ -22,9 +22,9 @@ use std::{collections::HashSet, sync::Arc};
 
 #[test]
 fn tools_are_classified_by_app() {
-    let (app, acts) = lookup("FASTMAIL_SEND_EMAIL").unwrap();
-    assert_eq!((app.as_ref(), acts), ("fastmail", Acts::Always));
-    assert_eq!(lookup("FASTMAIL_SEARCH_EMAIL").unwrap().1, Acts::Never);
+    let (app, acts) = lookup("GMAIL_SEND_EMAIL").unwrap();
+    assert_eq!((app.as_ref(), acts), ("gmail", Acts::Always));
+    assert_eq!(lookup("GMAIL_FETCH_EMAILS").unwrap().1, Acts::Never);
     let (app, acts) = lookup("FASTMAIL_UPDATE_EMAIL").unwrap();
     assert_eq!((app.as_ref(), acts), ("fastmail", Acts::WhenMoving));
     assert!(lookup("open_maps").is_none());
@@ -38,6 +38,13 @@ fn tools_are_classified_by_app() {
     );
     assert!(call_acts("MCP_MY-NOTES_SEARCH_PAGES", &Value::Null).is_none());
     assert!(lookup("MCP_").is_none());
+    // GitHub's notifications only read; using the Mac's Chrome never asks.
+    let (app, acts) = lookup("GITHUB_LIST_NOTIFICATIONS").unwrap();
+    assert_eq!((app.as_ref(), acts), ("github", Acts::Never));
+    assert_eq!(
+        lookup("GITHUB_CREATE_AN_ISSUE_COMMENT").unwrap().1,
+        Acts::Always
+    );
     assert_eq!(lookup("chrome_click").unwrap().1, Acts::Never);
     assert_eq!(lookup("mac_click").unwrap().1, Acts::Always);
 }
@@ -46,13 +53,18 @@ fn tools_are_classified_by_app() {
 fn a_read_back_finds_the_record_and_not_a_person_named_like_the_owner() {
     let call = ToolCall {
         id: "comment".into(),
-        name: "MCP_GITHUB_CREATE_AN_ISSUE_COMMENT".into(),
+        name: "GITHUB_CREATE_AN_ISSUE_COMMENT".into(),
         arguments: json!({"owner": "ana", "repo": "notes", "issue_number": 7, "body": "On it"}),
     };
-    let mut args = Map::new();
-    args.insert("owner".into(), json!("ana"));
-    args.insert("repo".into(), json!("notes"));
-    args.insert("issue_number".into(), json!(7));
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"GITHUB_CREATE_AN_ISSUE_COMMENT"))
+        .unwrap();
+    let args = read_args(lookup, &call.arguments).remove(0);
+    assert_eq!(
+        Value::Object(args.clone()),
+        json!({"owner": "ana", "repo": "notes", "issue_number": 7})
+    );
     let issue = json!({"number": 7, "title": "Sync breaks", "user": {"login": "ana"}});
     let shown = record_fields(read_record_of(&issue, &args, &call), &call);
     assert_eq!(shown[0].label, "Title");
@@ -74,14 +86,14 @@ fn a_read_back_finds_the_record_and_not_a_person_named_like_the_owner() {
 #[test]
 fn a_chat_allow_runs_without_asking_but_never_past_read_only() {
     let mut rules = Rules::from(vec![AppPermissionRow {
-        app: "mcp_notes".into(),
+        app: "notion".into(),
         level: PermissionLevel::ReadOnly {},
         allowed: Vec::new(),
     }]);
     let args = Value::Null;
-    let fastmail = lookup("FASTMAIL_SEND_EMAIL").unwrap().0;
+    let gmail = lookup("GMAIL_SEND_EMAIL").unwrap().0;
     assert!(matches!(
-        check(&rules, &fastmail, "FASTMAIL_SEND_EMAIL", &args),
+        check(&rules, &gmail, "GMAIL_SEND_EMAIL", &args),
         Check::Ask(_)
     ));
     let allow = |app: &str, tool: &str| ChatAllow {
@@ -89,21 +101,21 @@ fn a_chat_allow_runs_without_asking_but_never_past_read_only() {
         tool: tool.into(),
     };
     rules.allow_in_chat(vec![
-        allow("fastmail", "FASTMAIL_SEND_EMAIL"),
-        allow("mcp_notes", "MCP_NOTES_CREATE_PAGE"),
+        allow("gmail", "GMAIL_SEND_EMAIL"),
+        allow("notion", "NOTION_CREATE_NOTION_PAGE"),
     ]);
     assert!(matches!(
-        check(&rules, &fastmail, "FASTMAIL_SEND_EMAIL", &args),
+        check(&rules, &gmail, "GMAIL_SEND_EMAIL", &args),
         Check::Run
     ));
     // Only the action allowed.
     assert!(matches!(
-        check(&rules, &fastmail, "FASTMAIL_DELETE_EMAIL", &args),
+        check(&rules, &gmail, "GMAIL_MOVE_TO_TRASH", &args),
         Check::Ask(_)
     ));
-    let notes = lookup("MCP_NOTES_CREATE_PAGE").unwrap().0;
+    let notion = lookup("NOTION_CREATE_NOTION_PAGE").unwrap().0;
     assert!(matches!(
-        check(&rules, &notes, "MCP_NOTES_CREATE_PAGE", &args),
+        check(&rules, &notion, "NOTION_CREATE_NOTION_PAGE", &args),
         Check::Refuse(_)
     ));
 }
@@ -116,16 +128,13 @@ fn the_chat_machine_log_tool_has_no_card_and_no_rule() {
 #[test]
 fn only_tools_that_never_act_are_read_tools() {
     let none = HashSet::new();
-    assert_eq!(
-        read_tool_app("fastmail_search_email", &none),
-        Some("fastmail")
-    );
-    assert_eq!(read_tool_app("FASTMAIL_SEND_EMAIL", &none), None);
+    assert_eq!(read_tool_app("gmail_fetch_emails", &none), Some("gmail"));
+    assert_eq!(read_tool_app("GMAIL_SEND_EMAIL", &none), None);
     assert_eq!(read_tool_app("FASTMAIL_UPDATE_EMAIL", &none), None);
     assert_eq!(read_tool_app("MCP_MY-NOTES_SEARCH_PAGES", &none), None);
     assert_eq!(read_tool_app("open_maps", &none), None);
-    let hinted = HashSet::from([ToolSlug::new("FASTMAIL_SEARCH_EMAIL")]);
-    assert_eq!(read_tool_app("FASTMAIL_SEARCH_EMAIL", &hinted), None);
+    let hinted = HashSet::from([ToolSlug::new("GMAIL_FETCH_EMAILS")]);
+    assert_eq!(read_tool_app("GMAIL_FETCH_EMAILS", &hinted), None);
 }
 
 /// A tool that is only its name.
@@ -150,8 +159,8 @@ impl Tool for Named {
 #[test]
 fn an_untrusted_turn_keeps_only_read_tools() {
     let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(Named("FASTMAIL_SEARCH_EMAIL")),
-        Arc::new(Named("FASTMAIL_SEND_EMAIL")),
+        Arc::new(Named("GMAIL_FETCH_EMAILS")),
+        Arc::new(Named("GMAIL_SEND_EMAIL")),
         Arc::new(Named("FASTMAIL_UPDATE_EMAIL")),
         Arc::new(Named("MCP_MY-NOTES_SEARCH_PAGES")),
     ];
@@ -159,7 +168,7 @@ fn an_untrusted_turn_keeps_only_read_tools() {
         .iter()
         .map(|tool| tool.name().to_owned())
         .collect();
-    assert_eq!(kept, ["FASTMAIL_SEARCH_EMAIL"]);
+    assert_eq!(kept, ["GMAIL_FETCH_EMAILS"]);
     assert!(crate::routines::wake::Rule::Accounts.untrusted());
     assert!(crate::routines::wake::Rule::Digest.untrusted());
     assert!(crate::routines::wake::Rule::Triaged.untrusted());
@@ -188,6 +197,32 @@ fn project_tools_are_known_and_can_be_allowed_always() {
     assert_eq!(
         saved.allowed,
         ["EXEC", "PROJECT_PLAN", "PROJECT_TASKS_DROP"]
+    );
+}
+
+#[test]
+fn hints_add_asking() {
+    assert!(hinted_to_act(&[
+        "openWorldHint".into(),
+        "createHint".into()
+    ]));
+    assert!(hinted_to_act(&["destructiveHint".into()]));
+    assert!(!hinted_to_act(&[
+        "updateHint".into(),
+        "openWorldHint".into()
+    ]));
+    let hinted: HashSet<ToolSlug> = [ToolSlug::new("GMAIL_FETCH_EMAILS")].into();
+    assert_eq!(
+        classify("gmail_fetch_emails", &hinted).unwrap().1,
+        Acts::Always
+    );
+    // A read the catalog checked stays a read whatever its tags say.
+    let hinted: HashSet<ToolSlug> = [ToolSlug::new("SLACK_OPEN_DM")].into();
+    assert_eq!(classify("slack_open_dm", &hinted).unwrap().1, Acts::Never);
+    // An update-only catalog action keeps asking without a hint.
+    assert_eq!(
+        classify("gmail_move_to_trash", &HashSet::new()).unwrap().1,
+        Acts::Always
     );
 }
 
@@ -224,8 +259,8 @@ fn a_session_stopped_on_a_call_shows_its_card() {
         "",
         vec![ToolCall {
             id: "send".into(),
-            name: "fastmail_send_email".into(),
-            arguments: json!({"to": ["a@example.com"], "subject": "Stay"}),
+            name: "gmail_send_email".into(),
+            arguments: json!({"recipient_email": "a@example.com", "subject": "Stay"}),
         }],
         None,
     ));
@@ -237,10 +272,10 @@ fn a_session_stopped_on_a_call_shows_its_card() {
     assert_eq!(query_id, "send");
     assert_eq!(
         (approval.app.as_str(), approval.action.as_str()),
-        ("Fastmail", "send email")
+        ("Gmail", "send email")
     );
     let labels: Vec<&str> = approval.fields.iter().map(|f| f.label.as_str()).collect();
-    assert_eq!(labels, ["Warning", "Subject", "To"]);
+    assert_eq!(labels, ["Warning", "Recipient email", "Subject"]);
     conversation.add(ConversationEntry::tool("send", DENIED));
     assert!(waiting_approval(&conversation, false).is_none());
 }
@@ -280,22 +315,22 @@ fn a_card_says_which_email_an_id_names() {
         "",
         vec![ToolCall {
             id: "find".into(),
-            name: "fastmail_search_email".into(),
+            name: "gmail_fetch_emails".into(),
             arguments: json!({"query": "in:inbox"}),
         }],
         None,
     ));
-    let found = json!({"results": [
-        {"id": "m1", "subject": "Renew example.com", "from": [{"name": "Registrar", "email": "billing@example.com"}]},
-        {"id": "m2", "subject": "New listings", "from": [{"email": "alerts@example.com"}]},
-    ]});
+    let found = json!({"data": {"messages": [
+        {"messageId": "m1", "subject": "Renew example.com", "sender": "Registrar <billing@example.com>"},
+        {"messageId": "m2", "subject": "New listings", "sender": "alerts@example.com"},
+    ]}});
     conversation.add(ConversationEntry::tool("find", found.to_string()));
     conversation.add(ConversationEntry::assistant_with_tool_calls(
         "",
         vec![ToolCall {
             id: "trash".into(),
-            name: "fastmail_delete_email".into(),
-            arguments: json!({"ids": ["m2"]}),
+            name: "gmail_move_to_trash".into(),
+            arguments: json!({"message_id": "m2"}),
         }],
         None,
     ));
@@ -332,11 +367,22 @@ fn a_read_takes_the_ids_a_call_names() {
         [json!({"id": "M1"}), json!({"id": "M2"})].map(|v| v.as_object().unwrap().clone())
     );
     let reads = read_args(
-        lookup("FASTMAIL_SEND_EMAIL"),
-        &json!({"emailId": "M9", "mode": "reply"}),
+        lookup("GOOGLECALENDAR_DELETE_EVENT"),
+        &json!({"event_id": "e1", "calendar_id": "primary", "send_updates": "all"}),
     );
-    assert_eq!(Value::Object(reads[0].clone()), json!({"id": "M9"}));
-    assert!(read_args(lookup("FASTMAIL_SEND_EMAIL"), &json!({})).is_empty());
+    assert_eq!(
+        Value::Object(reads[0].clone()),
+        json!({"event_id": "e1", "calendar_id": "primary"})
+    );
+    let reads = read_args(
+        lookup("ONE_DRIVE_MOVE_ITEM"),
+        &json!({"itemId": "i1", "driveId": "d1", "parentReference": {"id": "p"}}),
+    );
+    assert_eq!(
+        Value::Object(reads[0].clone()),
+        json!({"item_id": "i1", "drive_id": "d1"})
+    );
+    assert!(read_args(lookup("NOTION_UPDATE_PAGE"), &json!({})).is_empty());
     // Every tool listed is one that asks, so a renamed slug fails here.
     for tool in LOOKUPS.iter().flat_map(|l| l.tools) {
         let acts = call_acts(tool, &json!({"folder": "x"})).is_some_and(|(_, acts)| acts);
@@ -352,13 +398,13 @@ fn values_at_the_limit_are_not_marked_cut() {
     let shown = &fields(&json!({ "body": long }))[0].value;
     assert_eq!(shown.chars().count(), MAX_VALUE_CHARS + 3);
     assert!(shown.ends_with("é..."));
-    let fastmail = catalog_app("fastmail").expect("fastmail is in the catalog");
+    let gmail = catalog_app("gmail").expect("gmail is in the catalog");
     let call = ToolCall {
         id: "send".into(),
-        name: "FASTMAIL_SEND_EMAIL".into(),
+        name: "GMAIL_SEND_EMAIL".into(),
         arguments: json!({ "subject": "s".repeat(MAX_ACTION_VALUE_CHARS) }),
     };
-    let action = describe_action(&ToolApp::Catalog(fastmail), &call, &Conversation::new());
+    let action = describe_action(&ToolApp::Catalog(gmail), &call, &Conversation::new());
     assert!(!action.contains("..."), "{action}");
 }
 
@@ -372,15 +418,15 @@ fn actions_are_the_calls_that_acted_and_went_through() {
     let mut conversation = Conversation::new();
     conversation.add(ConversationEntry::user("Email Jo about lunch"));
     let since = conversation.entries()[0].timestamp;
-    let email = json!({"to": ["jo@example.com"], "subject": "Lunch", "body": "See you at noon."});
+    let email = json!({"recipient_email": "jo@example.com", "subject": "Lunch", "body": "See you at noon."});
     conversation.add(ConversationEntry::assistant_with_tool_calls(
         "",
         vec![
-            call("read", "FASTMAIL_SEARCH_EMAIL", json!({})),
-            call("sent", "FASTMAIL_SEND_EMAIL", email.clone()),
-            call("denied", "FASTMAIL_SEND_EMAIL", email.clone()),
-            call("read_only", "FASTMAIL_SEND_EMAIL", email.clone()),
-            call("failed", "FASTMAIL_SEND_EMAIL", email),
+            call("read", "GMAIL_FETCH_EMAILS", json!({})),
+            call("sent", "GMAIL_SEND_EMAIL", email.clone()),
+            call("denied", "GMAIL_SEND_EMAIL", email.clone()),
+            call("read_only", "GMAIL_SEND_EMAIL", email.clone()),
+            call("failed", "GMAIL_SEND_EMAIL", email),
         ],
         None,
     ));
@@ -389,7 +435,7 @@ fn actions_are_the_calls_that_acted_and_went_through() {
     conversation.add(ConversationEntry::tool("denied", DENIED));
     conversation.add(ConversationEntry::tool(
         "read_only",
-        format!("{READ_ONLY} Fastmail to read only."),
+        format!("{READ_ONLY} Gmail to read only."),
     ));
     conversation.add(ConversationEntry::tool(
         "failed",
@@ -397,7 +443,7 @@ fn actions_are_the_calls_that_acted_and_went_through() {
     ));
     let actions = actions_since(&conversation, since, &ServerHints::new());
     assert_eq!(actions.len(), 1, "{actions:?}");
-    assert!(actions[0].starts_with("Fastmail: "), "{}", actions[0]);
+    assert!(actions[0].starts_with("Gmail: "), "{}", actions[0]);
     assert!(actions[0].contains("jo@example.com"), "{}", actions[0]);
     assert!(actions[0].contains("Lunch"), "{}", actions[0]);
 }
@@ -409,6 +455,85 @@ const WRITES: Acts = Acts::Always;
 /// Mail tools that ask when they move mail and run when they only flag or label it.
 const MOVING: Acts = Acts::WhenMoving;
 const CLASSES: &[(&str, Acts)] = &[
+    ("GMAIL_FETCH_EMAILS", READS),
+    ("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", READS),
+    ("GMAIL_GET_ATTACHMENT", READS),
+    ("GMAIL_SEARCH_PEOPLE", READS),
+    ("GMAIL_SEND_EMAIL", WRITES),
+    ("GMAIL_REPLY_TO_THREAD", WRITES),
+    ("GMAIL_MOVE_TO_TRASH", WRITES),
+    ("GMAIL_BATCH_MODIFY_MESSAGES", MOVING),
+    ("GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS", READS),
+    ("GOOGLECALENDAR_FREE_BUSY_QUERY", READS),
+    ("GOOGLECALENDAR_CREATE_EVENT", WRITES),
+    ("GOOGLECALENDAR_PATCH_EVENT", WRITES),
+    ("GOOGLECALENDAR_DELETE_EVENT", WRITES),
+    ("NOTION_SEARCH_NOTION_PAGE", READS),
+    ("NOTION_GET_PAGE_MARKDOWN", READS),
+    ("NOTION_QUERY_DATABASE", READS),
+    ("NOTION_CREATE_NOTION_PAGE", WRITES),
+    ("NOTION_ADD_MULTIPLE_PAGE_CONTENT", WRITES),
+    ("NOTION_UPDATE_PAGE", WRITES),
+    ("NOTION_INSERT_ROW_FROM_NL", WRITES),
+    ("GOOGLEDRIVE_LIST_FILES", READS),
+    ("GOOGLEDRIVE_GET_FILE_METADATA", READS),
+    ("GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE", READS),
+    ("GOOGLEDRIVE_DOWNLOAD_FILE", READS),
+    ("OUTLOOK_SEARCH_MESSAGES", READS),
+    ("OUTLOOK_GET_MESSAGE", READS),
+    ("OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT", READS),
+    ("OUTLOOK_QUERY_EMAILS", READS),
+    ("OUTLOOK_GET_CALENDAR_VIEW", READS),
+    ("OUTLOOK_SEND_EMAIL", WRITES),
+    ("OUTLOOK_REPLY_EMAIL", WRITES),
+    ("OUTLOOK_MOVE_MESSAGE", WRITES),
+    ("OUTLOOK_BATCH_MOVE_MESSAGES", WRITES),
+    ("OUTLOOK_CALENDAR_CREATE_EVENT", WRITES),
+    ("OUTLOOK_ACCEPT_EVENT", WRITES),
+    ("OUTLOOK_DECLINE_EVENT", WRITES),
+    ("OUTLOOK_UPDATE_CALENDAR_EVENT", WRITES),
+    ("OUTLOOK_DELETE_CALENDAR_EVENT", WRITES),
+    ("MICROSOFT_TEAMS_SEARCH_MESSAGES", READS),
+    ("MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", READS),
+    ("MICROSOFT_TEAMS_GET_CHAT_MESSAGE", READS),
+    ("MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES", READS),
+    ("MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", WRITES),
+    ("ONE_DRIVE_SEARCH_DRIVE_ITEMS", READS),
+    ("ONE_DRIVE_GET_RECENT_ITEMS", READS),
+    ("ONE_DRIVE_GET_SHARED_ITEMS", READS),
+    ("ONE_DRIVE_GET_ITEM", READS),
+    ("ONE_DRIVE_LIST_FOLDER_CHILDREN", READS),
+    ("ONE_DRIVE_GET_DRIVE_ITEM_BY_SHARING_URL", READS),
+    ("ONE_DRIVE_DOWNLOAD_FILE", READS),
+    ("ONE_DRIVE_MOVE_ITEM", WRITES),
+    ("ONE_DRIVE_ONEDRIVE_CREATE_FOLDER", WRITES),
+    ("ONE_DRIVE_CREATE_LINK", WRITES),
+    ("EXCEL_SEARCH_FILES", READS),
+    ("EXCEL_GET_WORKSHEET_USED_RANGE", READS),
+    ("EXCEL_LIST_TABLE_COLUMNS", READS),
+    ("EXCEL_INSERT_RANGE", WRITES),
+    ("SLACK_SEARCH_MESSAGES", READS),
+    ("SLACK_FETCH_CONVERSATION_HISTORY", READS),
+    ("SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION", READS),
+    ("SLACK_LIST_UNREAD_CHANNEL_MESSAGES", READS),
+    ("SLACK_FIND_CHANNELS", READS),
+    ("SLACK_FIND_USERS", READS),
+    // Only opens the channel a message needs; the send asks.
+    ("SLACK_OPEN_DM", READS),
+    ("SLACK_SEND_MESSAGE", WRITES),
+    ("SLACK_ADD_REACTION_TO_AN_ITEM", WRITES),
+    ("GITHUB_LIST_NOTIFICATIONS", READS),
+    ("GITHUB_GET_A_THREAD", READS),
+    ("GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS", READS),
+    ("GITHUB_GET_AN_ISSUE", READS),
+    ("GITHUB_GET_A_PULL_REQUEST", READS),
+    ("GITHUB_LIST_ISSUE_COMMENTS", READS),
+    ("GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER", READS),
+    ("GITHUB_MARK_A_THREAD_AS_READ", WRITES),
+    ("GITHUB_MARK_A_THREAD_AS_DONE", WRITES),
+    ("GITHUB_CREATE_AN_ISSUE", WRITES),
+    ("GITHUB_CREATE_AN_ISSUE_COMMENT", WRITES),
+    ("GITHUB_UPDATE_AN_ISSUE", WRITES),
     ("FASTMAIL_SEARCH_EMAIL", READS),
     ("FASTMAIL_READ_EMAIL", READS),
     ("FASTMAIL_READ_THREAD", READS),
@@ -434,8 +559,13 @@ const CLASSES: &[(&str, Acts)] = &[
     ("FASTMAIL_DELETE_CONTACT", WRITES),
 ];
 
-/// Tools no table lists: of Fastmail and of servers the user added.
+/// Tools no table lists: of catalog apps, of Fastmail and of servers the user added.
 const UNKNOWN: &[(&str, &str)] = &[
+    ("GMAIL_DELETE_DRAFT", "gmail"),
+    ("gmail_list_labels", "gmail"),
+    ("GOOGLEDRIVE_DELETE_FILE", "googledrive"),
+    ("ONE_DRIVE_DELETE_ITEM", "one_drive"),
+    ("MICROSOFT_TEAMS_DELETE_CHAT", "microsoft_teams"),
     ("FASTMAIL_EMPTY_FOLDER", "fastmail"),
     ("MCP_NOTES_SEARCH_PAGES", "mcp_notes"),
     ("MCP_NOTES_DELETE_PAGE", "mcp_notes"),
@@ -584,6 +714,38 @@ async fn an_unknown_tool_is_a_write() {
 }
 
 #[tokio::test]
+async fn a_composio_tag_makes_a_listed_read_ask() {
+    let token = tokio_util::sync::CancellationToken::new();
+
+    for (tool, tagged, expected) in [
+        ("GMAIL_FETCH_EMAILS", false, "runs"),
+        ("GMAIL_FETCH_EMAILS", true, "asks"),
+        // The catalog's answer for opening a DM holds over the tag.
+        ("SLACK_OPEN_DM", true, "runs"),
+    ] {
+        let hinted: HashSet<ToolSlug> = tagged.then(|| ToolSlug::new(tool)).into_iter().collect();
+        let guarded = guard(
+            vec![Arc::new(Named(tool))],
+            Rules::default(),
+            Approved::default(),
+            &hinted,
+            &ServerHints::new(),
+            None,
+        );
+        let result = guarded[0]
+            .execute(ToolContext::new("call", json!({}), None, &token))
+            .await
+            .unwrap();
+        let did = if result.is_interrupt() {
+            "asks"
+        } else {
+            "runs"
+        };
+        assert_eq!(did, expected, "{tool} tagged={tagged}");
+    }
+}
+
+#[tokio::test]
 async fn the_level_and_the_users_yes_decide_a_write() {
     /// One write under one set of rules.
     struct Case {
@@ -599,64 +761,64 @@ async fn the_level_and_the_users_yes_decide_a_write() {
     let cases = [
         Case {
             name: "ask first",
-            tool: "FASTMAIL_DELETE_EMAIL",
+            tool: "GMAIL_MOVE_TO_TRASH",
             rules: Rules::default(),
             approved: None,
             expected: Some("asks"),
         },
         Case {
             name: "allowed once",
-            tool: "FASTMAIL_DELETE_EMAIL",
+            tool: "GMAIL_MOVE_TO_TRASH",
             rules: Rules::default(),
             approved: Some("call"),
             expected: Some("runs"),
         },
         Case {
             name: "another call allowed once",
-            tool: "FASTMAIL_DELETE_EMAIL",
+            tool: "GMAIL_MOVE_TO_TRASH",
             rules: Rules::default(),
             approved: Some("other"),
             expected: Some("asks"),
         },
         Case {
             name: "always allowed",
-            tool: "FASTMAIL_DELETE_EMAIL",
-            rules: level_of("fastmail", ask, &["FASTMAIL_DELETE_EMAIL"]),
+            tool: "GMAIL_MOVE_TO_TRASH",
+            rules: level_of("gmail", ask, &["GMAIL_MOVE_TO_TRASH"]),
             approved: None,
             expected: Some("runs"),
         },
         Case {
             name: "another action always allowed",
-            tool: "FASTMAIL_SEND_EMAIL",
-            rules: level_of("fastmail", ask, &["FASTMAIL_DELETE_EMAIL"]),
+            tool: "GMAIL_SEND_EMAIL",
+            rules: level_of("gmail", ask, &["GMAIL_MOVE_TO_TRASH"]),
             approved: None,
             expected: Some("asks"),
         },
         Case {
             name: "allow all",
-            tool: "FASTMAIL_SEND_EMAIL",
-            rules: level_of("fastmail", PermissionLevel::Allow {}, &[]),
+            tool: "GMAIL_SEND_EMAIL",
+            rules: level_of("gmail", PermissionLevel::Allow {}, &[]),
             approved: None,
             expected: Some("runs"),
         },
         Case {
             name: "another app allows all",
-            tool: "FASTMAIL_SEND_EMAIL",
-            rules: level_of("mcp_notes", PermissionLevel::Allow {}, &[]),
+            tool: "GMAIL_SEND_EMAIL",
+            rules: level_of("notion", PermissionLevel::Allow {}, &[]),
             approved: None,
             expected: Some("asks"),
         },
         Case {
             name: "read only",
-            tool: "FASTMAIL_SEND_EMAIL",
-            rules: level_of("fastmail", PermissionLevel::ReadOnly {}, &[]),
+            tool: "GMAIL_SEND_EMAIL",
+            rules: level_of("gmail", PermissionLevel::ReadOnly {}, &[]),
             approved: None,
             expected: None,
         },
         Case {
             name: "read only keeps reads",
-            tool: "FASTMAIL_SEARCH_EMAIL",
-            rules: level_of("fastmail", PermissionLevel::ReadOnly {}, &[]),
+            tool: "GMAIL_FETCH_EMAILS",
+            rules: level_of("gmail", PermissionLevel::ReadOnly {}, &[]),
             approved: None,
             expected: Some("runs"),
         },
@@ -697,6 +859,8 @@ async fn the_level_and_the_users_yes_decide_a_write() {
 #[tokio::test]
 async fn mail_flags_and_labels_run_and_moves_ask() {
     const FASTMAIL: &str = "FASTMAIL_UPDATE_EMAIL";
+    const GMAIL: &str = "GMAIL_BATCH_MODIFY_MESSAGES";
+    const OUTLOOK: &str = "OUTLOOK_MOVE_MESSAGE";
     let cases = [
         (FASTMAIL, json!({"ids": ["M1"], "isRead": true}), "runs"),
         (FASTMAIL, json!({"ids": ["M1"], "isRead": false}), "runs"),
@@ -727,8 +891,60 @@ async fn mail_flags_and_labels_run_and_moves_ask() {
         // Arguments Thingy cannot read are taken to move.
         (FASTMAIL, json!("folder=Trash"), "asks"),
         (
-            "fastmail_update_email",
-            json!({"ids": ["M1"], "folder": "Trash"}),
+            GMAIL,
+            json!({"messageIds": ["m1"], "removeLabelIds": ["UNREAD"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["STARRED"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["Label_12"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["INBOX"]}),
+            "runs",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            "asks",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["SPAM"]}),
+            "asks",
+        ),
+        // Taking the inbox label off archives.
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "removeLabelIds": ["INBOX"]}),
+            "asks",
+        ),
+        (
+            GMAIL,
+            json!({"messageIds": ["m1"], "addLabelIds": ["Label_12"], "removeLabelIds": ["UNREAD", "INBOX"]}),
+            "asks",
+        ),
+        (
+            "gmail_batch_modify_messages",
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            "asks",
+        ),
+        // Outlook's only mail change is a move.
+        (
+            OUTLOOK,
+            json!({"message_id": "m1", "destination_id": "archive"}),
+            "asks",
+        ),
+        (
+            OUTLOOK,
+            json!({"message_id": "m1", "destination_id": "deleteditems"}),
             "asks",
         ),
     ];
@@ -749,6 +965,11 @@ async fn mail_flags_and_labels_run_and_moves_ask() {
         "FASTMAIL_ARCHIVE_EMAIL",
         "FASTMAIL_DELETE_EMAIL",
         "FASTMAIL_SEND_EMAIL",
+        "GMAIL_MOVE_TO_TRASH",
+        "GMAIL_SEND_EMAIL",
+        "GMAIL_REPLY_TO_THREAD",
+        "OUTLOOK_SEND_EMAIL",
+        "OUTLOOK_REPLY_EMAIL",
     ] {
         let flag = json!({"ids": ["M1"], "isRead": true});
         assert_eq!(
@@ -762,6 +983,7 @@ async fn mail_flags_and_labels_run_and_moves_ask() {
 #[tokio::test]
 async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
     const FASTMAIL: &str = "FASTMAIL_UPDATE_EMAIL";
+    const GMAIL: &str = "GMAIL_BATCH_MODIFY_MESSAGES";
     let flag = json!({"ids": ["M1"], "isRead": true});
     let moved = json!({"ids": ["M1"], "folder": "Trash"});
     let ask = PermissionLevel::Ask {};
@@ -810,9 +1032,9 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
         decide_with(FASTMAIL, moved.clone(), other, None).await,
         Some("asks")
     );
-    let notes = level_of("mcp_notes", ask, &["MCP_NOTES_UPDATE"]);
+    let gmail = level_of("gmail", ask, &[GMAIL]);
     assert_eq!(
-        decide_with(FASTMAIL, moved.clone(), notes, None).await,
+        decide_with(FASTMAIL, moved.clone(), gmail, None).await,
         Some("asks")
     );
 
@@ -830,19 +1052,64 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
         decide_with(FASTMAIL, flag.clone(), read_only, None).await,
         None
     );
-    assert!(read_tools_only(vec![Arc::new(Named(FASTMAIL))], &HashSet::new()).is_empty());
+    assert!(read_tools_only(vec![Arc::new(Named(GMAIL))], &HashSet::new()).is_empty());
+
+    // Composio tagging Gmail's label tool as destructive does not make a label change ask.
+    let hinted = HashSet::from([ToolSlug::new(GMAIL)]);
+    assert_eq!(classify(GMAIL, &hinted).unwrap().1, MOVING);
+    let guarded = guard(
+        vec![Arc::new(Named(GMAIL))],
+        Rules::default(),
+        Approved::default(),
+        &hinted,
+        &ServerHints::new(),
+        None,
+    );
+
+    for (args, asks) in [
+        (
+            json!({"messageIds": ["m1"], "removeLabelIds": ["UNREAD"]}),
+            false,
+        ),
+        (
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            true,
+        ),
+    ] {
+        let result = guarded[0]
+            .execute(ToolContext::new("call", args.clone(), None, &token))
+            .await
+            .unwrap();
+        assert_eq!(result.is_interrupt(), asks, "{args}");
+    }
 }
 
 #[test]
 fn a_card_warns_when_the_call_sends_or_deletes() {
     let none = json!({});
     let cases = [
-        ("FASTMAIL_SEND_EMAIL", none.clone(), Some(Risk::Sends)),
+        ("GMAIL_SEND_EMAIL", none.clone(), Some(Risk::Sends)),
+        ("gmail_reply_to_thread", none.clone(), Some(Risk::Sends)),
+        ("SLACK_SEND_MESSAGE", none.clone(), Some(Risk::Sends)),
         ("FASTMAIL_RSVP_EVENT", none.clone(), Some(Risk::Sends)),
-        ("FASTMAIL_DELETE_EMAIL", none.clone(), Some(Risk::Deletes)),
-        ("FASTMAIL_DELETE_EVENT", none.clone(), Some(Risk::Deletes)),
+        ("GMAIL_MOVE_TO_TRASH", none.clone(), Some(Risk::Deletes)),
         ("FASTMAIL_DELETE_CONTACT", none.clone(), Some(Risk::Deletes)),
-        // A move deletes only when it names the bin.
+        (
+            "GOOGLECALENDAR_DELETE_EVENT",
+            none.clone(),
+            Some(Risk::Deletes),
+        ),
+        // A move or a label deletes only when it names the bin.
+        (
+            "GMAIL_BATCH_MODIFY_MESSAGES",
+            json!({"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+            Some(Risk::Deletes),
+        ),
+        (
+            "GMAIL_BATCH_MODIFY_MESSAGES",
+            json!({"messageIds": ["m1"], "removeLabelIds": ["UNREAD"]}),
+            None,
+        ),
         (
             "FASTMAIL_UPDATE_EMAIL",
             json!({"ids": ["M1"], "folder": "Trash"}),
@@ -858,10 +1125,16 @@ fn a_card_warns_when_the_call_sends_or_deletes() {
             json!({"ids": ["M1"], "isRead": true}),
             None,
         ),
-        ("FASTMAIL_CREATE_EVENT", none.clone(), None),
+        (
+            "OUTLOOK_MOVE_MESSAGE",
+            json!({"message_id": "m1", "destination_id": "deleteditems"}),
+            Some(Risk::Deletes),
+        ),
+        ("GOOGLECALENDAR_CREATE_EVENT", none.clone(), None),
+        ("NOTION_UPDATE_PAGE", none.clone(), None),
         ("FASTMAIL_ARCHIVE_EMAIL", none.clone(), None),
         ("MCP_NOTES_SEARCH_PAGES", none.clone(), Some(Risk::Unknown)),
-        ("FASTMAIL_EMPTY_FOLDER", none, Some(Risk::Unknown)),
+        ("GMAIL_DELETE_DRAFT", none, Some(Risk::Unknown)),
     ];
 
     for (tool, args, expected) in cases {
@@ -892,11 +1165,11 @@ fn a_card_warns_when_the_call_sends_or_deletes() {
 #[tokio::test]
 async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
     let ids: Vec<String> = (1..=40).map(|n| format!("m{n}")).collect();
-    let args = json!({"ids": ids});
+    let args = json!({"messageIds": ids, "addLabelIds": ["TRASH"]});
     // One call names all forty, so the user answers once.
     assert_eq!(
         decide_with(
-            "FASTMAIL_DELETE_EMAIL",
+            "GMAIL_BATCH_MODIFY_MESSAGES",
             args.clone(),
             Rules::default(),
             None
@@ -909,21 +1182,21 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         "",
         vec![ToolCall {
             id: "find".into(),
-            name: "fastmail_search_email".into(),
+            name: "gmail_fetch_emails".into(),
             arguments: json!({"query": "older_than:1y"}),
         }],
         None,
     ));
-    let found = json!({"results": [
-        {"id": "m1", "subject": "Renew example.com", "from": [{"email": "billing@example.com"}]},
-        {"id": "m2", "subject": "New listings", "from": [{"email": "alerts@example.com"}]},
-    ]});
+    let found = json!({"data": {"messages": [
+        {"messageId": "m1", "subject": "Renew example.com", "sender": "billing@example.com"},
+        {"messageId": "m2", "subject": "New listings", "sender": "alerts@example.com"},
+    ]}});
     conversation.add(ConversationEntry::tool("find", found.to_string()));
     conversation.add(ConversationEntry::assistant_with_tool_calls(
         "",
         vec![ToolCall {
             id: "bin".into(),
-            name: "fastmail_delete_email".into(),
+            name: "gmail_batch_modify_messages".into(),
             arguments: args,
         }],
         None,
@@ -934,6 +1207,8 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         panic!("expected the batch's card");
     };
     assert_eq!(query_id, "bin");
+    // The title says what the batch does and to how many, so the labels and count are not repeated.
+    assert_eq!(approval.action, "Move 40 emails to Trash");
     let shown: Vec<_> = approval
         .fields
         .iter()
@@ -943,7 +1218,6 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
         shown,
         [
             ("Warning", "Deletes or moves to the bin"),
-            ("Items", "40"),
             ("Subject", "Renew example.com"),
             ("From", "billing@example.com"),
             ("Subject", "New listings"),
@@ -953,12 +1227,24 @@ async fn a_batch_is_one_card_that_counts_and_names_the_mail() {
     );
     // Each email is its own item.
     let items: Vec<_> = approval.fields.iter().map(|f| f.item).collect();
-    assert_eq!(
-        items,
-        [None, None, Some(1), Some(1), Some(2), Some(2), None]
-    );
+    assert_eq!(items, [None, Some(1), Some(1), Some(2), Some(2), None]);
     // No bare ID reaches the card.
     assert!(shown.iter().all(|(_, value)| !value.contains("m17")));
+    // Fastmail's delete counts the same way.
+    let approval = approval_for(
+        &lookup("FASTMAIL_DELETE_EMAIL").unwrap().0,
+        "FASTMAIL_DELETE_EMAIL",
+        &json!({"ids": ["M1", "M2", "M3"]}),
+    );
+    let shown: Vec<_> = approval
+        .fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Warning", "Deletes or moves to the bin"), ("Items", "3")]
+    );
 }
 
 #[test]
@@ -1123,8 +1409,8 @@ async fn an_added_servers_word_decides_what_its_tool_does() {
         case(search, None, read_only, None, None),
         case(search, None, allow, Some("runs"), None),
         // Only an added server's word counts: a catalog tool keeps its class.
-        case("FASTMAIL_SEND_EMAIL", reads, ask, Some("asks"), Some(SENDS)),
-        case("FASTMAIL_SEARCH_EMAIL", destroys, ask, Some("runs"), None),
+        case("GMAIL_SEND_EMAIL", reads, ask, Some("asks"), Some(SENDS)),
+        case("GMAIL_FETCH_EMAILS", destroys, ask, Some("runs"), None),
     ];
     let token = tokio_util::sync::CancellationToken::new();
 
@@ -1227,31 +1513,36 @@ fn kinds(tools: &AppTools) -> Vec<(&str, ToolKind, bool)> {
 
 #[test]
 fn settings_group_an_apps_tools_by_what_they_do() {
-    let fastmail = catalog_app("fastmail").unwrap();
-    let listed = app_tools(fastmail, &Rules::default());
+    let gmail = catalog_app("gmail").unwrap();
+    let listed = app_tools(gmail, &Rules::default());
     let shown = kinds(&listed);
-    assert!(shown.contains(&("FASTMAIL_SEARCH_EMAIL", ToolKind::Reads {}, true)));
-    assert!(shown.contains(&("FASTMAIL_SEND_EMAIL", ToolKind::Destroys {}, false)));
-    assert!(shown.contains(&("FASTMAIL_DELETE_EMAIL", ToolKind::Destroys {}, false)));
-    assert!(shown.contains(&("FASTMAIL_UPDATE_EMAIL", ToolKind::Acts {}, false)));
+    assert!(shown.contains(&("GMAIL_FETCH_EMAILS", ToolKind::Reads {}, true)));
+    assert!(shown.contains(&("GMAIL_SEND_EMAIL", ToolKind::Destroys {}, false)));
+    assert!(shown.contains(&("GMAIL_MOVE_TO_TRASH", ToolKind::Destroys {}, false)));
+    assert!(shown.contains(&("GMAIL_BATCH_MODIFY_MESSAGES", ToolKind::Acts {}, false)));
     let send = listed
         .tools
         .iter()
-        .find(|tool| tool.tool == "FASTMAIL_SEND_EMAIL")
+        .find(|tool| tool.tool == "GMAIL_SEND_EMAIL")
         .unwrap();
     assert_eq!(send.label, "Send email");
 
     // A tool the user allowed runs without asking; read only turns every action off.
     let allowed = Rules::from(vec![row(
-        fastmail,
+        gmail,
         PermissionLevel::Ask {},
-        vec!["FASTMAIL_SEND_EMAIL".into(), "FASTMAIL_SEARCH_EMAIL".into()],
+        vec!["GMAIL_SEND_EMAIL".into(), "GMAIL_FETCH_EMAILS".into()],
     )]);
-    assert!(kinds(&app_tools(fastmail, &allowed)).contains(&(
-        "FASTMAIL_SEND_EMAIL",
+    assert!(kinds(&app_tools(gmail, &allowed)).contains(&(
+        "GMAIL_SEND_EMAIL",
         ToolKind::Destroys {},
         true
     )));
+
+    let fastmail = app_tools(catalog_app("fastmail").unwrap(), &Rules::default());
+    let fastmail = kinds(&fastmail);
+    assert!(fastmail.contains(&("FASTMAIL_DELETE_EMAIL", ToolKind::Destroys {}, false)));
+    assert!(fastmail.contains(&("FASTMAIL_READ_EMAIL", ToolKind::Reads {}, true)));
 }
 
 #[test]
@@ -1351,8 +1642,8 @@ fn the_mac_runs_without_asking_until_the_user_says_to_ask() {
 fn move_call(id: &str, message: &str, to: &str) -> ToolCall {
     ToolCall {
         id: id.into(),
-        name: "fastmail_update_email".into(),
-        arguments: json!({"ids": [message], "folder": to}),
+        name: "outlook_move_message".into(),
+        arguments: json!({"message_id": message, "destination_id": to}),
     }
 }
 
@@ -1360,7 +1651,7 @@ fn move_call(id: &str, message: &str, to: &str) -> ToolCall {
 fn one_answer_covers_the_open_calls_of_its_tool() {
     let send = ToolCall {
         id: "send".into(),
-        name: "FASTMAIL_SEND_EMAIL".into(),
+        name: "OUTLOOK_SEND_EMAIL".into(),
         arguments: json!({}),
     };
     let click = ToolCall {
@@ -1369,13 +1660,13 @@ fn one_answer_covers_the_open_calls_of_its_tool() {
         arguments: json!({}),
     };
     let open = vec![
-        move_call("a", "m1", "Archive"),
+        move_call("a", "m1", "archive"),
         send.clone(),
-        move_call("b", "m2", "Archive"),
+        move_call("b", "m2", "archive"),
         click.clone(),
         ToolCall {
-            name: "FASTMAIL_UPDATE_EMAIL".into(),
-            ..move_call("c", "m3", "Archive")
+            name: "OUTLOOK_MOVE_MESSAGE".into(),
+            ..move_call("c", "m3", "archive")
         },
     ];
     let ids = |answered: &str| -> Vec<String> {
@@ -1385,6 +1676,7 @@ fn one_answer_covers_the_open_calls_of_its_tool() {
             .collect()
     };
 
+    // Names differ only in case between Composio's wrappers and the rules.
     assert_eq!(ids("b"), ["a", "b", "c"]);
     assert_eq!(ids("send"), ["send"]);
     // The Mac asks once per action, outside the app rules.
@@ -1399,22 +1691,22 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
         "",
         vec![ToolCall {
             id: "find".into(),
-            name: "fastmail_search_email".into(),
-            arguments: json!({"query": "in:inbox"}),
+            name: "outlook_query_emails".into(),
+            arguments: json!({"folder": "inbox"}),
         }],
         None,
     ));
-    let found = json!({"results": [
-        {"id": "m1", "subject": "Your receipt", "from": [{"email": "shop@example.com"}]},
-        {"id": "m2", "subject": "Weekly digest", "from": [{"email": "news@example.com"}]},
-    ]});
+    let found = json!({"data": {"value": [
+        {"id": "m1", "subject": "Your receipt", "from": "shop@example.com"},
+        {"id": "m2", "subject": "Weekly digest", "from": "news@example.com"},
+    ]}});
     conversation.add(ConversationEntry::tool("find", found.to_string()));
     conversation.add(ConversationEntry::assistant_with_tool_calls(
         "",
         vec![
-            move_call("a", "m1", "Archive"),
-            move_call("b", "m2", "Trash"),
-            move_call("c", "m3", "Archive"),
+            move_call("a", "m1", "archive"),
+            move_call("b", "m2", "deleteditems"),
+            move_call("c", "m3", "archive"),
         ],
         None,
     ));
@@ -1428,7 +1720,7 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
     assert_eq!(query_id, "a");
     assert_eq!(
         (approval.app.as_str(), approval.action.as_str()),
-        ("Fastmail", "update email")
+        ("Outlook", "move message")
     );
     let shown: Vec<_> = approval
         .fields
@@ -1442,11 +1734,14 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
             ("Warning", "Deletes or moves to the bin", None),
             ("Subject", "Your receipt", Some(1)),
             ("From", "shop@example.com", Some(1)),
-            ("Folder", "Archive", Some(1)),
+            // The moves go different places, so each says where in plain words.
+            ("Action", "Archive this email", Some(1)),
             ("Subject", "Weekly digest", Some(2)),
             ("From", "news@example.com", Some(2)),
-            ("Folder", "Trash", Some(2)),
-            ("Folder", "Archive", Some(3)),
+            ("Action", "Move this email to Deleted Items", Some(2)),
+            // An email no result named shows the ID the call gives.
+            ("Message", "m3", Some(3)),
+            ("Action", "Archive this email", Some(3)),
         ]
     );
 
@@ -1459,13 +1754,33 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
     };
     assert_eq!(query_id, "b");
     assert_eq!(approval.fields.iter().filter_map(|f| f.item).max(), Some(2));
+    // Moves that all go one place are one plain title, and the items do not repeat it.
+    let mut same = Conversation::new();
+    same.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            move_call("a", "m1", "archive"),
+            move_call("c", "m3", "archive"),
+        ],
+        None,
+    ));
+    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&same, false) else {
+        panic!("expected one card for the moves");
+    };
+    assert_eq!(approval.action, "Archive 2 emails");
+    assert!(
+        approval
+            .fields
+            .iter()
+            .all(|f| f.label != "Action" && f.label != "Destination")
+    );
 }
 
 #[tokio::test]
 async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
     let token = tokio_util::sync::CancellationToken::new();
     let guarded = guard(
-        vec![Arc::new(Named("FASTMAIL_ARCHIVE_EMAIL"))],
+        vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
         Rules::default(),
         Approved(HashSet::from(["a".to_owned(), "b".to_owned()])),
         &HashSet::new(),
@@ -1475,7 +1790,7 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
     let tool = guarded.first().unwrap();
 
     for (id, asks) in [("a", false), ("b", false), ("c", true)] {
-        let args = json!({"ids": ["m1"]});
+        let args = json!({"message_id": "m1", "destination_id": "archive"});
         let result = tool
             .execute(ToolContext::new(id, args, None, &token))
             .await
@@ -1487,7 +1802,7 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
 #[test]
 fn a_batch_says_how_many_items_it_acts_on() {
     let guarded = guard(
-        vec![Arc::new(Named("FASTMAIL_UPDATE_EMAIL"))],
+        vec![Arc::new(Named("OUTLOOK_BATCH_MOVE_MESSAGES"))],
         Rules::default(),
         Approved::default(),
         &HashSet::new(),
@@ -1498,22 +1813,22 @@ fn a_batch_says_how_many_items_it_acts_on() {
     let ids: Vec<String> = (1..=20).map(|n| format!("m{n}")).collect();
 
     assert_eq!(
-        tool.humanize(&json!({"ids": ids, "folder": "Archive"})),
+        tool.humanize(&json!({"message_ids": ids, "destination_id": "archive"})),
         "20 items"
     );
     // One email is not a batch.
     assert_ne!(
-        tool.humanize(&json!({"ids": ["m1"], "folder": "Archive"})),
+        tool.humanize(&json!({"message_ids": ["m1"], "destination_id": "archive"})),
         "1 items"
     );
     // Its warning holds when it bins mail.
-    let (app, acts) = lookup("FASTMAIL_UPDATE_EMAIL").unwrap();
-    assert_eq!(acts, Acts::WhenMoving);
+    let (app, acts) = lookup("OUTLOOK_BATCH_MOVE_MESSAGES").unwrap();
+    assert_eq!(acts, Acts::Always);
     assert_eq!(
         risk(
             &app,
-            &ToolSlug::new("FASTMAIL_UPDATE_EMAIL"),
-            &json!({"ids": ["m1", "m2"], "folder": "Trash"})
+            &ToolSlug::new("OUTLOOK_BATCH_MOVE_MESSAGES"),
+            &json!({"message_ids": ["m1", "m2"], "destination_id": "deleteditems"})
         ),
         Some(Risk::Deletes)
     );
@@ -1522,15 +1837,15 @@ fn a_batch_says_how_many_items_it_acts_on() {
 fn batch_bin(ids: &[String]) -> ToolCall {
     ToolCall {
         id: "bin".into(),
-        name: "FASTMAIL_DELETE_EMAIL".into(),
-        arguments: json!({"ids": ids}),
+        name: "GMAIL_BATCH_MODIFY_MESSAGES".into(),
+        arguments: json!({"messageIds": ids, "addLabelIds": ["TRASH"]}),
     }
 }
 
 fn batch_lookup() -> &'static Lookup {
     LOOKUPS
         .iter()
-        .find(|l| l.tools.contains(&"FASTMAIL_DELETE_EMAIL"))
+        .find(|l| l.tools.contains(&"GMAIL_BATCH_MODIFY_MESSAGES"))
         .unwrap()
 }
 
@@ -1547,20 +1862,20 @@ fn item_lines(fields: &[ApprovalField]) -> Vec<(u32, String)> {
 #[tokio::test]
 async fn a_batch_card_lists_every_email_from_the_chat_or_read_back() {
     let ids: Vec<String> = (1..=6).map(|n| format!("m{n}")).collect();
-    let known = vec![json!({"results": [
-        {"id": "m2", "subject": "New listings", "from": [{"email": "alerts@example.com"}]},
-        {"id": "m5", "subject": "Renew example.com", "from": [{"email": "billing@example.com"}]},
-    ]})];
+    let known = vec![json!({"data": {"messages": [
+        {"messageId": "m2", "subject": "New listings", "sender": "alerts@example.com"},
+        {"messageId": "m5", "subject": "Renew example.com", "sender": "billing@example.com"},
+    ]}})];
     let asked = std::sync::Mutex::new(Vec::new());
     let shown = named_items(&batch_bin(&ids), batch_lookup(), &known, |args| {
-        let id = args["id"].as_str().unwrap().to_owned();
+        let id = args["message_id"].as_str().unwrap().to_owned();
         asked.lock().unwrap().push(id.clone());
         async move {
             if id == "m4" {
                 anyhow::bail!("not found");
             }
 
-            Ok(json!({"id": id, "subject": format!("Read {id}")}))
+            Ok(json!({"messageId": id, "subject": format!("Read {id}")}))
         }
     })
     .await;
@@ -1592,12 +1907,12 @@ async fn a_batch_card_lists_every_email_from_the_chat_or_read_back() {
 async fn reads_that_finish_out_of_order_keep_the_calls_order() {
     let ids: Vec<String> = (1..=30).map(|n| format!("m{n}")).collect();
     let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
-        let id = args["id"].as_str().unwrap().to_owned();
+        let id = args["message_id"].as_str().unwrap().to_owned();
         let n: u64 = id[1..].parse().unwrap();
         async move {
             // Earlier ones take longer, so they finish last.
             tokio::time::sleep(std::time::Duration::from_millis(40 - n)).await;
-            Ok(json!({"id": id, "subject": format!("Read {id}")}))
+            Ok(json!({"messageId": id, "subject": format!("Read {id}")}))
         }
     })
     .await;
@@ -1609,8 +1924,8 @@ async fn reads_that_finish_out_of_order_keep_the_calls_order() {
 async fn only_a_batch_past_the_cap_says_how_many_more() {
     let ids: Vec<String> = (1..=150).map(|n| format!("m{n}")).collect();
     let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
-        let id = args["id"].as_str().unwrap().to_owned();
-        async move { Ok(json!({"id": id, "subject": "Hi"})) }
+        let id = args["message_id"].as_str().unwrap().to_owned();
+        async move { Ok(json!({"messageId": id, "subject": "Hi"})) }
     })
     .await;
     assert_eq!(item_lines(&shown).len(), MAX_RECORDS);
@@ -1625,13 +1940,13 @@ async fn only_a_batch_past_the_cap_says_how_many_more() {
 async fn each_email_a_batch_names_carries_what_opens_it() {
     let ids: Vec<String> = vec!["m1".into(), "m2".into()];
     let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
-        let id = args["id"].as_str().unwrap().to_owned();
+        let id = args["message_id"].as_str().unwrap().to_owned();
         async move {
             if id == "m2" {
                 anyhow::bail!("not found");
             }
 
-            Ok(json!({"id": id, "subject": "Hi", "from": [{"email": "jo@example.com"}]}))
+            Ok(json!({"messageId": id, "subject": "Hi", "sender": "jo@example.com"}))
         }
     })
     .await;
@@ -1642,7 +1957,7 @@ async fn each_email_a_batch_names_carries_what_opens_it() {
         assert!(!fields.is_empty());
         assert!(fields.iter().all(|f| f.email
             == Some(EmailRef {
-                app: MailApp::Fastmail,
+                app: MailApp::Gmail,
                 id: id.to_owned(),
                 account: None,
             })));
@@ -1671,6 +1986,25 @@ async fn a_fastmail_email_opens_in_the_account_the_call_acts_in() {
     );
 }
 
+#[tokio::test]
+async fn a_calendar_event_is_not_an_email() {
+    let call = ToolCall {
+        id: "c".into(),
+        name: "GOOGLECALENDAR_DELETE_EVENT".into(),
+        arguments: json!({"event_id": "ev1", "calendar_id": "primary"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"GOOGLECALENDAR_DELETE_EVENT"))
+        .unwrap();
+    let shown = named_items(&call, lookup, &[], |_| async {
+        Ok(json!({"id": "ev1", "summary": "Dentist"}))
+    })
+    .await;
+    assert!(!shown.is_empty());
+    assert!(shown.iter().all(|f| f.email.is_none()));
+}
+
 #[test]
 fn an_id_argument_reads_as_what_it_names() {
     assert_eq!(field_label("destination_id"), "Destination");
@@ -1682,10 +2016,10 @@ fn an_id_argument_reads_as_what_it_names() {
 #[test]
 fn a_card_rebuilt_from_the_chat_still_opens_its_emails() {
     let ids: Vec<String> = vec!["m1".into(), "m2".into()];
-    let known = vec![json!({"results": [
-        {"id": "m1", "subject": "One", "from": [{"email": "a@example.com"}]},
-        {"id": "m2", "subject": "Two", "from": [{"email": "b@example.com"}]},
-    ]})];
+    let known = vec![json!({"data": {"messages": [
+        {"messageId": "m1", "subject": "One", "sender": "a@example.com"},
+        {"messageId": "m2", "subject": "Two", "sender": "b@example.com"},
+    ]}})];
     let shown = known_records(&batch_bin(&ids), &known);
     let opened: Vec<(u32, String)> = shown
         .iter()
@@ -1719,13 +2053,13 @@ fn a_card_saved_before_emails_opens_them_once_refreshed() {
         "",
         vec![ToolCall {
             id: "move".into(),
-            name: "fastmail_update_email".into(),
-            arguments: json!({"ids": ["m1", "m2"], "folder": "Archive"}),
+            name: "outlook_batch_move_messages".into(),
+            arguments: json!({"message_ids": ["m1", "m2"], "destination_id": "archive"}),
         }],
         None,
     ));
     let mut fields = vec![
-        saved("Destination id", "Archive", None),
+        saved("Destination id", "archive", None),
         saved("Messages", "2", None),
         saved("Subject", "Your receipt", Some(1)),
         saved("From", "shop@example.com", Some(1)),
@@ -1734,9 +2068,9 @@ fn a_card_saved_before_emails_opens_them_once_refreshed() {
 
     assert!(refresh_saved(&mut fields, "move", &conversation));
 
-    let fastmail = |id: &str| {
+    let outlook = |id: &str| {
         Some(EmailRef {
-            app: MailApp::Fastmail,
+            app: MailApp::Outlook,
             id: id.to_owned(),
             account: None,
         })
@@ -1750,9 +2084,9 @@ fn a_card_saved_before_emails_opens_them_once_refreshed() {
         [
             ("Destination", None),
             ("Messages", None),
-            ("Subject", fastmail("m1")),
-            ("From", fastmail("m1")),
-            ("Subject", fastmail("m2")),
+            ("Subject", outlook("m1")),
+            ("From", outlook("m1")),
+            ("Subject", outlook("m2")),
         ]
     );
     // Done once, so the next start leaves it alone.
@@ -1765,16 +2099,16 @@ fn a_saved_card_of_several_moves_opens_each_calls_email() {
     conversation.add(ConversationEntry::assistant_with_tool_calls(
         "",
         vec![
-            move_call("a", "m1", "Archive"),
-            move_call("b", "m2", "Archive"),
+            move_call("a", "m1", "archive"),
+            move_call("b", "m2", "archive"),
         ],
         None,
     ));
     let mut fields = vec![
         saved("Subject", "Your receipt", Some(1)),
-        saved("Folder", "Archive", Some(1)),
+        saved("Destination id", "archive", Some(1)),
         saved("Subject", "Weekly digest", Some(2)),
-        saved("Folder", "Archive", Some(2)),
+        saved("Destination id", "archive", Some(2)),
     ];
 
     assert!(refresh_saved(&mut fields, "a", &conversation));
@@ -1787,9 +2121,9 @@ fn a_saved_card_of_several_moves_opens_each_calls_email() {
         ids,
         [
             ("Subject", Some("m1")),
-            ("Folder", Some("m1")),
+            ("Destination", Some("m1")),
             ("Subject", Some("m2")),
-            ("Folder", Some("m2")),
+            ("Destination", Some("m2")),
         ]
     );
 }
@@ -1799,6 +2133,125 @@ fn a_saved_card_whose_call_is_gone_keeps_its_items_closed() {
     let mut fields = vec![saved("Subject", "Your receipt", Some(1))];
     assert!(!refresh_saved(&mut fields, "gone", &Conversation::new()));
     assert_eq!(fields[0].email, None);
+}
+
+/// An Outlook search answer as Composio returns it: each hit's message under `resource`.
+fn outlook_search(hits: &[(&str, &str, &str)]) -> Value {
+    let hits: Vec<Value> = hits
+        .iter()
+        .map(|(hit, subject, sender)| {
+            json!({
+                "hitId": hit,
+                "rank": 1,
+                "summary": "...the start of the body...",
+                "resource": {
+                    "@odata.type": "#microsoft.graph.message",
+                    "subject": subject,
+                    "from": {"emailAddress": {"name": "Jo", "address": sender}},
+                    "bodyPreview": "the start of the body",
+                },
+            })
+        })
+        .collect();
+    json!({"data": {"value": [{"hitsContainers": [{"hits": hits, "total": hits.len()}]}]}})
+}
+
+#[tokio::test]
+async fn an_outlook_batch_finds_its_emails_in_the_chats_search_results() {
+    let call = ToolCall {
+        id: "move".into(),
+        name: "OUTLOOK_BATCH_MOVE_MESSAGES".into(),
+        arguments: json!({"message_ids": ["AQMk1", "AQMk2"], "destination_id": "archive"}),
+    };
+    let lookup = LOOKUPS
+        .iter()
+        .find(|l| l.tools.contains(&"OUTLOOK_BATCH_MOVE_MESSAGES"))
+        .unwrap();
+    let known = vec![outlook_search(&[
+        ("AQMk1", "Invoice 12", "billing@example.com"),
+        ("AQMk2", "Team lunch", "jo@example.com"),
+    ])];
+    let shown = named_items(&call, lookup, &known, |_| async {
+        anyhow::bail!("nothing is read when the chat has it")
+    })
+    .await;
+
+    // Each by its subject and sender, not the body snippet a hit's `summary` holds.
+    let first: Vec<(&str, &str)> = shown
+        .iter()
+        .filter(|f| f.item == Some(1))
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            ("Subject", "Invoice 12"),
+            ("From", "Jo <billing@example.com>")
+        ]
+    );
+    assert_eq!(
+        item_lines(&shown),
+        [(1, "Invoice 12".to_owned()), (2, "Team lunch".to_owned())]
+    );
+}
+
+#[test]
+fn a_failed_read_says_what_the_provider_answered() {
+    let response: flashmind::tools::composio::ExecuteResponse = serde_json::from_value(json!({
+        "successful": false,
+        "error": "Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated.",
+        "data": {"status_code": 400, "message": "Invalid message ID format"},
+        "log_id": "log_abc",
+    }))
+    .unwrap();
+    assert_eq!(
+        failure_reason(&response),
+        "status 400: Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated. \
+         (log log_abc)"
+    );
+
+    let bare: flashmind::tools::composio::ExecuteResponse =
+        serde_json::from_value(json!({"successful": false, "data": {}})).unwrap();
+    assert_eq!(failure_reason(&bare), "no reason given");
+}
+
+#[test]
+fn a_label_card_names_the_users_label_from_the_chat() {
+    let call = |id: &str| {
+        ConversationEntry::assistant_with_tool_calls(
+            "",
+            vec![ToolCall {
+                id: id.into(),
+                name: "gmail_batch_modify_messages".into(),
+                arguments: json!({
+                    "userId": "me",
+                    "messageIds": ["m1", "m2"],
+                    "addLabelIds": ["Label_123"],
+                }),
+            }],
+            None,
+        )
+    };
+    let card = |conversation: &Conversation| match waiting_approval(conversation, false) {
+        Some(HistoryEntry::Approval { approval, .. }) => approval,
+        _ => panic!("expected the label's card"),
+    };
+
+    // With no name for the label, the card keeps the tool's title and its raw labels.
+    let mut conversation = Conversation::new();
+    conversation.add(call("unnamed"));
+    let approval = card(&conversation);
+    assert_eq!(approval.action, "batch modify messages");
+    assert!(approval.fields.iter().any(|f| f.label == "Add labels"));
+
+    let mut conversation = Conversation::new();
+    let labels =
+        json!({"data": {"labels": [{"id": "Label_123", "name": "Taxes", "type": "user"}]}});
+    conversation.add(ConversationEntry::tool("labels", labels.to_string()));
+    conversation.add(call("named"));
+    let approval = card(&conversation);
+    assert_eq!(approval.action, "Label 2 emails 'Taxes'");
+    assert!(approval.fields.is_empty());
 }
 
 #[test]
@@ -1868,8 +2321,8 @@ fn a_card_carries_every_argument_with_secrets_masked() {
         "link": "https://files.example/a/b.pdf?X-Amz-Signature=s",
         "plain": "https://files.example/a/b.pdf",
     });
-    let (app, _) = lookup("fastmail_send_email").unwrap();
-    let card = approval_for(&app, "fastmail_send_email", &args);
+    let (app, _) = lookup("gmail_send_email").unwrap();
+    let card = approval_for(&app, "gmail_send_email", &args);
     let shown: Value = serde_json::from_str(&card.arguments).unwrap();
     assert_eq!(
         shown,
@@ -1888,7 +2341,7 @@ fn a_card_carries_every_argument_with_secrets_masked() {
     // The plain card above it is as before.
     assert_eq!(
         card.fields,
-        call_fields(&app, "fastmail_send_email", &args, &Default::default())
+        call_fields(&app, "gmail_send_email", &args, &Default::default())
     );
     // A call with no arguments carries none.
     assert_eq!(shown_arguments(&json!({})), "");
@@ -1918,13 +2371,13 @@ fn a_card_over_several_calls_lists_each_calls_arguments_in_order() {
         vec![
             ToolCall {
                 id: "one".into(),
-                name: "fastmail_send_email".into(),
-                arguments: json!({"to": ["a@example.com"], "password": "pw"}),
+                name: "gmail_send_email".into(),
+                arguments: json!({"recipient_email": "a@example.com", "password": "pw"}),
             },
             ToolCall {
                 id: "two".into(),
-                name: "fastmail_send_email".into(),
-                arguments: json!({"to": ["b@example.com"]}),
+                name: "gmail_send_email".into(),
+                arguments: json!({"recipient_email": "b@example.com"}),
             },
         ],
         None,
@@ -1937,8 +2390,8 @@ fn a_card_over_several_calls_lists_each_calls_arguments_in_order() {
     assert_eq!(
         shown,
         json!([
-            {"to": ["a@example.com"], "password": MASKED},
-            {"to": ["b@example.com"]},
+            {"recipient_email": "a@example.com", "password": MASKED},
+            {"recipient_email": "b@example.com"},
         ])
     );
 }

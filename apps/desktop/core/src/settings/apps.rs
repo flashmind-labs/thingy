@@ -23,10 +23,10 @@ use std::{
 };
 use thingy_proto::{
     AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
-    AppTools, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth, FinishMcpAuth,
-    GetAppPermissions, GetAppTools, ListApps, McpAuth, McpCallback, McpConnect, McpServer,
-    McpTransport, PermissionLevel, SecretText, SetAppPermissions, SetMcpAuth, StartAppAuth,
-    ToolKind, mcp_callback,
+    AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
+    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, ListApps, McpAuth,
+    McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, SearchApps, SecretText,
+    SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -386,6 +386,25 @@ impl Thingy {
     pub async fn list_apps(&self) -> Result<Vec<AppView>> {
         let apps = self.call(ListApps {}).await?;
         Ok(apps.into_iter().map(AppView::from).collect())
+    }
+
+    pub async fn search_apps(&self, query: String) -> Result<Vec<AppView>> {
+        let apps = self.call(SearchApps { query }).await?;
+        Ok(apps.into_iter().map(AppView::from).collect())
+    }
+
+    pub async fn composio_integration(&self) -> Result<ComposioIntegration> {
+        self.call(GetComposioIntegration {}).await
+    }
+
+    pub async fn set_composio_integration(
+        &self,
+        api_key: Option<String>,
+    ) -> Result<ComposioIntegration> {
+        self.call(SetComposioIntegration {
+            api_key: api_key.map(SecretText::new),
+        })
+        .await
     }
 
     pub async fn app_permissions(&self, slug: String) -> Result<PermissionsView> {

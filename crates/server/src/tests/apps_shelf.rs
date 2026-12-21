@@ -1,4 +1,5 @@
 use super::*;
+use crate::apps::catalog_app;
 use flashmind::{core::CancellationToken, core::ConversationEntry, types::ToolCall};
 
 struct Named(String);
@@ -22,7 +23,7 @@ impl Tool for Named {
     }
 }
 
-/// Telegram with 50 tools, Notes with 3, Calendar with 12 and the memory tool.
+/// Telegram with 50 tools, Notes with 3, every Outlook tool and the memory tool.
 fn offered() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     let mut add = |name: String| registry.register(Arc::new(Named(name)));
@@ -38,11 +39,10 @@ fn offered() -> ToolRegistry {
         add(custom_mcp::tool_name("mcp_notes", &format!("tool_{n}")));
     }
 
-    for n in 0..12 {
-        add(custom_mcp::tool_name(
-            "mcp_calendar",
-            &format!("event_{n:02}"),
-        ));
+    let outlook = catalog_app("outlook").expect("Outlook is in the catalog");
+
+    for tool in outlook.tools {
+        add(tool.slug.to_owned());
     }
 
     add("memory".to_owned());
@@ -50,11 +50,12 @@ fn offered() -> ToolRegistry {
 }
 
 fn groups() -> Vec<Group> {
-    vec![
-        Group::custom("mcp_telegram", "Telegram"),
-        Group::custom("mcp_notes", "Notes"),
-        Group::custom("mcp_calendar", "Calendar"),
-    ]
+    Group::catalog_apps()
+        .chain([
+            Group::custom("mcp_telegram", "Telegram"),
+            Group::custom("mcp_notes", "Notes"),
+        ])
+        .collect()
 }
 
 fn call(name: &str, arguments: Value) -> ToolCall {
@@ -87,7 +88,7 @@ fn big_groups_wait_as_context_lines_and_small_ones_stay() {
     let shelf = Shelf::take(&mut registry, groups(), &Conversation::new());
 
     assert!(!registry.contains("MCP_TELEGRAM_TOOL_00"));
-    assert!(!registry.contains("MCP_CALENDAR_EVENT_00"));
+    assert!(!registry.contains("OUTLOOK_SEARCH_MESSAGES"));
     assert!(registry.contains("MCP_NOTES_TOOL_0"));
     assert!(registry.contains("memory"));
 
@@ -97,10 +98,7 @@ fn big_groups_wait_as_context_lines_and_small_ones_stay() {
         context.contains("- Telegram (`mcp_telegram`, 50 tools): tools such as tool_00,"),
         "{context}"
     );
-    assert!(
-        context.contains("- Calendar (`mcp_calendar`, 12 tools): tools such as event_00,"),
-        "{context}"
-    );
+    assert!(context.contains("- Outlook (`outlook`, "), "{context}");
     assert!(!context.contains("Notes"), "{context}");
 }
 
@@ -125,10 +123,10 @@ async fn loading_hands_every_tool_to_the_agent_once() {
 
     let unknown = run(&loader, json!({"action": "load", "app": "fax"})).await;
     assert!(!unknown.is_success());
-    assert!(unknown.output().contains("Calendar"));
+    assert!(unknown.output().contains("Outlook"));
 
     let list = run(&loader, json!({"action": "list"})).await;
-    assert!(list.output().contains("`mcp_calendar`"), "{list:?}");
+    assert!(list.output().contains("`outlook`"), "{list:?}");
 }
 
 #[test]
@@ -137,14 +135,14 @@ fn a_chat_keeps_what_it_loaded_or_called_until_compacted() {
     let mut registry = offered();
     let shelf = Shelf::take(&mut registry, groups(), &chat_with(vec![load.clone()]));
     assert!(registry.contains("MCP_TELEGRAM_TOOL_49"));
-    assert!(!registry.contains("MCP_CALENDAR_EVENT_00"));
+    assert!(!registry.contains("OUTLOOK_SEARCH_MESSAGES"));
     assert!(!shelf.context().unwrap_or_default().contains("Telegram"));
 
     // A call waiting for the user's answer runs on a loaded tool.
-    let waiting = call("MCP_CALENDAR_EVENT_00", json!({}));
+    let waiting = call("OUTLOOK_SEARCH_MESSAGES", json!({}));
     let mut registry = offered();
     Shelf::take(&mut registry, groups(), &chat_with(vec![waiting]));
-    assert!(registry.contains("MCP_CALENDAR_EVENT_00"));
+    assert!(registry.contains("OUTLOOK_SEARCH_MESSAGES"));
 
     let mut compacted = chat_with(vec![load]);
     compacted.add(ConversationEntry::summary("They read Telegram."));

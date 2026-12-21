@@ -251,3 +251,50 @@ test("an error from the server shows on the add form", async ({ page }) => {
   await expect(settings.getByText("Update Thingy's server to use this.")).toBeVisible();
   await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Git");
 });
+
+test("Composio integration saves and removes a personal API key and enables app search", async ({ page }) => {
+  const unconfigured = { configured: false, user_key: false, last4: null };
+  const configured = { configured: true, user_key: true, last4: "9z1a" };
+  const linear = { slug: "linear", name: "Linear", description: "Issues and projects", logo_url: null, connected: false, configured: true, kind: "composio" };
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_apps: [app],
+    list_mcp_servers: [],
+    get_composio_integration: unconfigured,
+    set_composio_integration: configured,
+    search_apps: [linear],
+  });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+
+  const row = settings.locator("[data-integration=composio]");
+  await expect(row).toContainText("Composio");
+  await expect(settings.getByRole("searchbox", { name: "Search apps" })).toHaveCount(0);
+
+  await row.getByRole("button", { name: "Configure" }).click();
+  const input = settings.locator("#composio-key");
+  await expect(input).toHaveAttribute("type", "password");
+  await input.fill("ak_test_key_9z1a");
+  await page.evaluate(value => window.__navigation.respond("get_composio_integration", value), configured);
+  await settings.getByRole("button", { name: "Save key" }).click();
+
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_composio_integration").map(call => call.args))).toEqual([{ apiKey: "ak_test_key_9z1a" }]);
+  await expect(row).toContainText("••••9z1a");
+
+  const search = settings.getByRole("searchbox", { name: "Search apps" });
+  await expect(search).toBeVisible();
+  await search.fill("linear");
+  await expect(settings.getByText("Linear")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "search_apps").map(call => call.args))).toEqual([{ query: "linear" }]);
+
+  await page.evaluate(value => {
+    window.__navigation.respond("set_composio_integration", value);
+    window.__navigation.respond("get_composio_integration", value);
+  }, unconfigured);
+  await row.getByRole("button", { name: "Change key" }).click();
+  await settings.getByRole("button", { name: "Remove key" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_composio_integration").map(call => call.args))).toEqual([{ apiKey: "ak_test_key_9z1a" }, { apiKey: null }]);
+  await expect(row.getByRole("button", { name: "Configure" })).toBeVisible();
+});

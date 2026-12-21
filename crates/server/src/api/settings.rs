@@ -4,8 +4,8 @@ use super::Reply;
 use crate::app::TurnKind;
 use crate::{
     agent::compaction, api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom,
-    apps::email, apps::feeds, apps::permissions, memory::profile, protocol::*, store::Feed,
-    voice::stt::Languages,
+    apps::email, apps::feeds, apps::permissions, apps::valid_slug, memory::profile, protocol::*,
+    store::Feed, voice::stt::Languages,
 };
 use secrecy::SecretString;
 
@@ -28,6 +28,28 @@ pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>>
         .collect();
     profile::spawn(&cx.app, &cx.user, &connected);
     Ok(apps)
+}
+
+pub(super) async fn search_apps(
+    cx: Cx,
+    SearchApps { query }: SearchApps,
+) -> Reply<Vec<AppIntegration>> {
+    cx.user.search_apps(&query).await
+}
+
+pub(super) async fn get_composio_integration(
+    cx: Cx,
+    _: GetComposioIntegration,
+) -> Reply<ComposioIntegration> {
+    cx.user.composio_integration().await
+}
+
+pub(super) async fn set_composio_integration(
+    cx: Cx,
+    SetComposioIntegration { api_key }: SetComposioIntegration,
+) -> Reply<ComposioIntegration> {
+    let secret = api_key.map(|text| SecretString::from(text.expose().to_owned()));
+    cx.user.set_composio_integration(secret).await
 }
 
 pub(super) async fn connect_app(cx: Cx, ConnectApp { slug }: ConnectApp) -> Reply<ConnectLink> {
@@ -178,9 +200,18 @@ pub(super) async fn get_app_permissions(
     cx: Cx,
     GetAppPermissions { slug }: GetAppPermissions,
 ) -> Reply<AppPermissions> {
-    let app = catalog_app(&slug).ok_or(ApiError::NotFound {})?;
     let rules = cx.user.app_rules().await?;
-    Ok(permissions::app_permissions(app, &rules))
+
+    if let Some(app) = catalog_app(&slug) {
+        return Ok(permissions::app_permissions(app, &rules));
+    }
+
+    if valid_slug(&slug) {
+        let tools = cx.user.composio_toolkit_tools(&slug).await?;
+        return Ok(permissions::added_permissions(&slug, &tools, &rules));
+    }
+
+    Err(ApiError::NotFound {})
 }
 
 pub(super) async fn set_app_permissions(cx: Cx, req: SetAppPermissions) -> Reply<()> {
@@ -199,9 +230,13 @@ pub(super) async fn set_app_permissions(cx: Cx, req: SetAppPermissions) -> Reply
             req.allowed,
             &known,
         )
-    } else {
-        let app = catalog_app(&req.slug).ok_or(ApiError::NotFound {})?;
+    } else if let Some(app) = catalog_app(&req.slug) {
         permissions::row(app, req.level, req.allowed)
+    } else if valid_slug(&req.slug) {
+        let known = permissions::added_actions(&cx.user.composio_toolkit_tools(&req.slug).await?);
+        permissions::tools_row(&req.slug, req.level, req.allowed, &known)
+    } else {
+        return Err(ApiError::NotFound {});
     };
     Ok(cx.user.save_app_permissions(&row).await?)
 }
@@ -279,8 +314,17 @@ pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> 
         ));
     }
 
-    let app = catalog_app(&slug).ok_or(ApiError::NotFound {})?;
-    Ok(permissions::app_tools(app, &cx.user.app_rules().await?))
+    if let Some(app) = catalog_app(&slug) {
+        return Ok(permissions::app_tools(app, &cx.user.app_rules().await?));
+    }
+
+    if valid_slug(&slug) {
+        let tools = cx.user.composio_toolkit_tools(&slug).await?;
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::added_tools(&slug, &tools, &rules));
+    }
+
+    Err(ApiError::NotFound {})
 }
 
 pub(super) async fn start_app_auth(
