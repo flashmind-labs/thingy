@@ -7,16 +7,16 @@ import type { Mood } from "../avatar/avatar-state.ts";
 export type Face = "idle" | "thinking";
 
 /// Thingy's face. It is decoration: the text beside it says what Thingy is doing. A `still` face does not blink.
-export function AvatarFace({ mood, className = "", still = false }: { mood: Face; className?: string; still?: boolean }) {
-  return <Robot mood={mood === "thinking" ? "working" : "idle"} className={className ? `davatar ${className}` : "davatar"} still={still} />;
+export function AvatarFace({ mood, className = "", still = false, color = null }: { mood: Face; className?: string; still?: boolean; color?: string | null }) {
+  return <Robot mood={mood === "thinking" ? "working" : "idle"} className={className ? `davatar ${className}` : "davatar"} still={still} color={color} />;
 }
 
 /// Thingy as the app icon draws it: a coral pager with a green pixel screen for a face, on a 64 grid.
-export function Robot({ mood, className = "", still = false }: { mood: Mood; className?: string; still?: boolean }) {
+export function Robot({ mood, className = "", still = false, color = null }: { mood: Mood; className?: string; still?: boolean; color?: string | null }) {
   const body = useRef<SVGSVGElement>(null);
   const eyes = useRef<SVGGElement>(null);
   useIdleLife(still ? null : mood, body, eyes);
-  return <svg ref={body} className={className ? `bot ${mood} ${className}` : `bot ${mood}`} width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
+  return <svg ref={body} className={className ? `bot ${mood} ${className}` : `bot ${mood}`} data-bot-color={color ?? undefined} width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
     {mood === "listening" && <><circle className="ping" cx="35" cy="6" r="4" /><circle className="ping late" cx="35" cy="6" r="4" /></>}
     <g className="antenna">
       <rect x="31" y="6" width="3" height="10" rx="1.5" fill="var(--bot-dark)" transform="rotate(14 32 16)" />

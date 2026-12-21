@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
-import { newChat, openRecent } from "../chat/chat.ts";
+import { drawQueue, newChat, openRecent } from "../chat/chat.ts";
 import { invoke } from "../ui/tauri.ts";
 import {
   botDraftFrom,
@@ -39,6 +39,7 @@ function notifyBotsChanged() {
 export async function loadBotsCache(): Promise<Bot[]> {
   try {
     botsCache = await invoke<Bot[]>("list_bots");
+    if (S.view === "chat" && S.botId) drawQueue();
   } catch (e) {
     console.warn("loading bots:", e);
   }

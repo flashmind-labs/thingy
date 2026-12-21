@@ -20,6 +20,7 @@ import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
 import { canSteer, sendNow, setAsk, takeBackSending } from "./queue.ts";
 import { openSession } from "./history.ts";
+import { findCachedBot } from "../lists/bots.ts";
 
 const retiringBodies = new WeakSet<ChatBody>();
 
@@ -122,7 +123,7 @@ export function drawQueue() {
     focusAsk();
   };
   flushSync(() => shell.page.show({ view: "chat", props: {
-    body: shell.body, hints: currentChatHints(), running: !!here()?.run, approval: !!here()?.approval, steerable: canSteer(), followUp: S.session != null, dock: shell.dock, queue: q ?? null, attachments: attached,
+    body: shell.body, hints: currentChatHints(), running: !!here()?.run, approval: !!here()?.approval, steerable: canSteer(), followUp: S.session != null, bot: findCachedBot(S.botId), dock: shell.dock, queue: q ?? null, attachments: attached,
     recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },

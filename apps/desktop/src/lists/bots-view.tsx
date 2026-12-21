@@ -1,10 +1,10 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
+import { AvatarFace, type Face } from "../ui/avatar.tsx";
 import { Icon } from "../ui/icons.tsx";
 import {
   BOT_COLORS,
   BOT_TOOL_GROUPS,
-  botColorSwatch,
-  botInitials,
+  normalizeBotColor,
   type Bot,
   type BotColor,
   type BotDraft,
@@ -28,18 +28,21 @@ export interface BotModelChoice {
   name: string;
 }
 
-export function BotAvatar({ name, color, size = 24 }: { name: string; color: string; size?: number }) {
+export function BotAvatar({
+  color,
+  size = 24,
+  mood = "idle",
+  still = true,
+}: {
+  name?: string;
+  color: string;
+  size?: number;
+  mood?: Face;
+  still?: boolean;
+}) {
   return (
-    <span
-      className="bot-av"
-      style={{
-        width: `${size}px`,
-        height: `${size}px`,
-        background: botColorSwatch(color),
-        fontSize: `${Math.max(9, Math.round(size * 0.43))}px`,
-      }}
-    >
-      {botInitials(name)}
+    <span className="bot-av" style={{ width: `${size}px`, height: `${size}px` }}>
+      <AvatarFace mood={mood} color={normalizeBotColor(color)} still={still} className="bot-face" />
     </span>
   );
 }
@@ -205,7 +208,7 @@ export function BotEditor(p: {
         </label>
 
         <div className="dfield">
-          <span>Badge color</span>
+          <span>Robot face color</span>
           <div className="dchips">
             {BOT_COLORS.map(color => (
               <button
@@ -215,7 +218,7 @@ export function BotEditor(p: {
                 aria-pressed={draft.avatar_color === color.id}
                 onClick={() => p.onChange({ avatar_color: color.id as BotColor })}
               >
-                <span className="bot-swatch" style={{ background: color.swatch }} />
+                <BotAvatar color={color.id} size={20} />
                 {color.label}
               </button>
             ))}

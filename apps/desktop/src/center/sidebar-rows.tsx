@@ -95,7 +95,7 @@ export function SidebarBotGroup({
           </svg>
         </button>
         <button type="button" className="cc-bot-open" title={bot.description || bot.name} onClick={onOpenBot}>
-          <BotAvatar name={bot.name} color={bot.avatar_color} size={18} />
+          <BotAvatar name={bot.name} color={bot.avatar_color} size={20} />
           <span className="tt">{bot.name}</span>
           {chats.length > 0 && <span className="n">{chats.length}</span>}
         </button>

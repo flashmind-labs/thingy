@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { S } from "../bar/core.ts";
 import { invoke } from "../ui/tauri.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
+import { normalizeBotColor, type Bot } from "../lists/bots-state.ts";
 
 type Starter = { title: string; prompt: string };
 type Suggestions = { personal: boolean; suggestions: Starter[] };
@@ -13,13 +14,13 @@ const STARTERS: readonly Starter[] = [
   "Remind me to call home tomorrow at 10",
 ].map(prompt => ({ title: prompt, prompt }));
 
-/// A new chat's greeting: Thingy's face and a few things to ask.
-export function Welcome({ send }: { send(text: string): void }) {
+/// A new chat's greeting: Thingy's (or a bot's) robot face and starter prompts.
+export function Welcome({ bot = null, send }: { bot?: Bot | null; send(text: string): void }) {
   const connected = S.server && !S.signedOut;
   const [starters, setStarters] = useState(STARTERS);
 
   useEffect(() => {
-    if (!connected) {
+    if (!connected || bot) {
       setStarters(STARTERS);
       return;
     }
@@ -41,7 +42,15 @@ export function Welcome({ send }: { send(text: string): void }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [connected]);
+  }, [connected, bot]);
+
+  if (bot) {
+    return <div className="dwelcome" id="welcome">
+      <AvatarFace mood="idle" color={normalizeBotColor(bot.avatar_color)} />
+      <h1>{bot.name}</h1>
+      <p>{bot.description || "Ask me anything to get started."}</p>
+    </div>;
+  }
 
   return <div className="dwelcome" id="welcome">
     <AvatarFace mood="idle" />
