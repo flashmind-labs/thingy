@@ -14,6 +14,7 @@ fn bundled_pages_can_load_reload_and_use_fragments() {
         "/avatar.html",
         "/overlay.html?part=strip",
         "/diagrams/index.html",
+        "/diagrams/scene3d.html",
     ] {
         assert!(allowed(&Url::parse(&format!("{origin}{path}")).unwrap()));
     }

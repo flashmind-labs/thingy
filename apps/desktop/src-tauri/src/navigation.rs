@@ -36,6 +36,7 @@ fn allowed(url: &Url) -> bool {
                 | "/avatar.html"
                 | "/overlay.html"
                 | "/diagrams/index.html"
+                | "/diagrams/scene3d.html"
         )
 }
 

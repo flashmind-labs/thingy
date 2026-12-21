@@ -1,13 +1,17 @@
-// One persistent sandbox renders diagrams while streamed replies replace their HTML.
-// Previews receive only the cached SVG, so they do not load Mermaid again.
+// Sandboxed inline visuals in chat replies: Mermaid diagrams (rendered through
+// one persistent worker), 2D SVG drawings, and interactive Three.js 3D scenes.
 import { createElement, type SyntheticEvent } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
+import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
 import { notice, saveUrl } from "./media.ts";
+
+type VisualFormat = "mermaid" | "svg" | "3d";
 
 interface Diagram {
   frame: HTMLIFrameElement;
   source: string;
+  format: VisualFormat;
   expanded: boolean;
   worker?: boolean;
   fallback?: HTMLElement;
@@ -28,28 +32,59 @@ function close() {
   dialog.close(); dialogScope.remove(["dialog"]); dialog = null;
   returnFocus?.focus(); returnFocus = null;
 }
-function expand(source: string) {
+
+function dialogLabel(format: VisualFormat): string {
+  if (format === "3d") return "3D scene";
+  if (format === "svg") return "Drawing";
+  return "Diagram";
+}
+
+function frameTitle(format: VisualFormat, isWorker: boolean): string {
+  if (isWorker) return "Diagram renderer";
+  if (format === "3d") return "3D scene";
+  if (format === "svg") return "SVG drawing";
+  return "Mermaid diagram";
+}
+
+function expand(source: string, format: VisualFormat) {
   if (dialog) close();
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   dialogScope.set([{ slot: "dialog", host: document.body, content: createElement("dialog", {
-    "aria-label": "Diagram",
+    "aria-label": dialogLabel(format),
     ref: (element: HTMLDialogElement | null) => { dialog = element; },
     onCancel: (event: SyntheticEvent<HTMLDialogElement>) => { event.preventDefault(); close(); },
     style: { width: "100vw", height: "100vh", maxWidth: "100vw", maxHeight: "100vh", margin: 0, padding: 0, border: 0, background: "var(--d-bg, #181818)" },
   }) }]);
   if (!dialog) return;
-  const frame = makeFrame(source, true);
+  const frame = makeFrame(source, format, true);
   frame.style.height = "100%";
   dialog.append(frame);
   dialog.showModal(); frame.focus();
 }
-function render(diagram: Diagram) {
-  diagram.frame.contentWindow?.postMessage({ kind: "thingy-diagram", action: "render", source: diagram.source,
-    expanded: diagram.expanded, desktop: true, dark: getComputedStyle(document.documentElement).colorScheme === "dark",
-    palette: palette(), ...(diagram.worker ? {} : cache.get(diagram.source)) }, "*");
+
+/// How far the window's own buttons reach in from the left (--chrome-inset),
+/// which an expanded visual's header keeps clear of.
+function chromeInset() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--chrome-inset")) || 0;
 }
-/// The skin's colors as hex, since the renderer bakes them into the SVG. Cached drawings
-/// in another skin's colors are dropped when the skin changes.
+
+function render(diagram: Diagram) {
+  diagram.frame.contentWindow?.postMessage({
+    kind: "thingy-diagram",
+    action: "render",
+    format: diagram.format,
+    source: diagram.source,
+    expanded: diagram.expanded,
+    inset: diagram.expanded ? chromeInset() : 0,
+    desktop: true,
+    dark: getComputedStyle(document.documentElement).colorScheme === "dark",
+    palette: palette(),
+    ...(diagram.worker || diagram.format !== "mermaid" ? {} : cache.get(diagram.source)),
+  }, "*");
+}
+
+/// The skin's colors as hex, since the renderer bakes them into SVG/WebGL.
+/// Cached Mermaid drawings in another skin's colors are dropped when the skin changes.
 interface Palette { bg: string; fg: string; muted: string; box: string; line: string; accent: string }
 let lastPalette = "";
 function palette(): Palette {
@@ -70,14 +105,15 @@ function palette(): Palette {
 
   return colors;
 }
-function makeFrame(source: string, expanded: boolean, fallback?: HTMLElement, isWorker = false) {
+
+function makeFrame(source: string, format: VisualFormat, expanded: boolean, fallback?: HTMLElement, isWorker = false) {
   const frame = document.createElement("iframe");
-  frame.src = "diagrams/index.html";
-  frame.title = isWorker ? "Diagram renderer" : "Mermaid diagram";
+  frame.src = format === "3d" ? "diagrams/scene3d.html" : "diagrams/index.html";
+  frame.title = frameTitle(format, isWorker);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
-  Object.assign(frame.style, { width: "100%", height: "320px", display: "block", border: "0" });
-  const diagram: Diagram = { frame, source, expanded, fallback, worker: isWorker };
+  Object.assign(frame.style, { width: "100%", height: format === "3d" ? "380px" : "320px", display: "block", border: "0" });
+  const diagram: Diagram = { frame, source, format, expanded, fallback, worker: isWorker };
 
   if (isWorker) {
     frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1;
@@ -92,7 +128,12 @@ function makeFrame(source: string, expanded: boolean, fallback?: HTMLElement, is
 
       if (isWorker) finish({ failed: true }, true);
       else if (fallback && !fallback.hidden) {
-        const error = document.createElement("p"); error.textContent = "Diagram unavailable. Source is shown below.";
+        const error = document.createElement("p");
+        error.textContent = format === "3d"
+          ? "3D scene unavailable. Source is shown below."
+          : format === "svg"
+            ? "Drawing unavailable. Source is shown below."
+            : "Diagram unavailable. Source is shown below.";
         frame.replaceWith(error);
       }
     }, 20000);
@@ -100,6 +141,7 @@ function makeFrame(source: string, expanded: boolean, fallback?: HTMLElement, is
   diagrams.set(frame, diagram);
   return frame;
 }
+
 function next() {
   if (working) return;
 
@@ -111,7 +153,7 @@ function next() {
     if (!elements.size) { waiting.delete(source); continue; }
     working = true;
 
-    if (!worker) document.body.append(makeFrame(source, false, undefined, true));
+    if (!worker) document.body.append(makeFrame(source, "mermaid", false, undefined, true));
     else {
       worker.source = source; render(worker);
       worker.timer = setTimeout(() => finish({ failed: true }, true), 20000);
@@ -120,6 +162,7 @@ function next() {
     break;
   }
 }
+
 function finish(result: Rendered, discard = false) {
   if (!worker || !working) return;
   clearTimeout(worker.timer);
@@ -128,11 +171,19 @@ function finish(result: Rendered, discard = false) {
   cache.set(source, result);
   if (cache.size > 16) cache.delete(cache.keys().next().value!);
   for (const pre of waiting.get(source) ?? []) {
-    if (pre.isConnected) pre.before(makeFrame(source, false, pre));
+    if (pre.isConnected) pre.before(makeFrame(source, "mermaid", false, pre));
     else delete pre.dataset.diagram;
   }
   waiting.delete(source); working = false; next();
 }
+
+function saveName(format: VisualFormat, mime: string): string {
+  const ext = mime === "image/png" ? "png" : "svg";
+  if (format === "3d") return `scene-3d.${ext}`;
+  if (format === "svg") return `drawing.${ext}`;
+  return `diagram.${ext}`;
+}
+
 addEventListener("message", event => {
   const diagram = [...diagrams.values()].find(d => d.frame.contentWindow === event.source);
   if (!diagram || !diagram.frame.isConnected) return;
@@ -151,41 +202,60 @@ addEventListener("message", event => {
   } else if (data.action === "rendered" || data.action === "error") {
     clearTimeout(diagram.timer);
     if (diagram.fallback) diagram.fallback.hidden = true;
-  } else if (data.action === "expand") expand(diagram.source);
+  } else if (data.action === "expand") expand(diagram.source, diagram.format);
   else if (data.action === "close") close();
-  else if (data.action === "copy") navigator.clipboard.writeText(diagram.source).then(() => notice("Copied diagram source"), () => notice("Could not copy diagram source", { bad: true }));
-  else if ((data.action === "save" || data.action === "copy-image") && (data.mime === "image/svg+xml" || data.mime === "image/png")
+  else if (data.action === "copy") {
+    const label = diagram.format === "3d" ? "3D scene source" : diagram.format === "svg" ? "drawing source" : "diagram source";
+    navigator.clipboard.writeText(diagram.source).then(() => notice(`Copied ${label}`), () => notice(`Could not copy ${label}`, { bad: true }));
+  } else if ((data.action === "save" || data.action === "copy-image") && (data.mime === "image/svg+xml" || data.mime === "image/png")
     && typeof data.data === "string" && data.data.length <= 24000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data.data)) {
     if (data.action === "copy-image" && data.mime === "image/png") {
-      void invoke("copy_diagram_image", { png: data.data }).then(() => notice("Copied diagram image"), () => notice("Could not copy diagram image", { bad: true }));
-    } else if (data.action === "save") void saveUrl(`data:${data.mime};base64,${data.data}`, data.mime === "image/png" ? "diagram.png" : "diagram.svg");
+      const label = diagram.format === "3d" ? "3D scene image" : diagram.format === "svg" ? "drawing image" : "diagram image";
+      void invoke("copy_diagram_image", { png: data.data }).then(() => notice(`Copied ${label}`), () => notice(`Could not copy ${label}`, { bad: true }));
+    } else if (data.action === "save") {
+      void saveUrl(`data:${data.mime};base64,${data.data}`, saveName(diagram.format, data.mime));
+    }
   }
 });
-/// Mermaid blocks on the page. The engine keeps this list current, so a scan
-/// costs the blocks there are, not the nodes a redraw adds.
-const blocks = document.getElementsByClassName("language-mermaid");
+
+/// Live collections for each inline visual fence class; scanning costs only
+/// the blocks present, not every DOM node a redraw touches.
+const BLOCK_COLLECTIONS: readonly [VisualFormat, HTMLCollectionOf<Element>][] = [
+  ["mermaid", document.getElementsByClassName("language-mermaid")],
+  ["svg", document.getElementsByClassName("language-svg")],
+  ["3d", document.getElementsByClassName("language-3d")],
+];
 
 function scan() {
   sweep();
 
-  for (const code of blocks) {
-    const pre = code.parentElement;
-    if (code.localName !== "code" || !(pre instanceof HTMLElement) || pre.localName !== "pre" || pre.dataset.diagram) continue;
-    pre.dataset.diagram = "true";
-    const source = code.textContent ?? "";
+  for (const [format, blocks] of BLOCK_COLLECTIONS) {
+    for (const code of blocks) {
+      const pre = code.parentElement;
+      if (code.localName !== "code" || !(pre instanceof HTMLElement) || pre.localName !== "pre" || pre.dataset.diagram) continue;
+      pre.dataset.diagram = "true";
+      const source = code.textContent ?? "";
 
-    if (cache.has(source)) pre.before(makeFrame(source, false, pre));
-    else {
-      const elements = waiting.get(source) ?? new Set<HTMLElement>();
-      elements.add(pre); waiting.set(source, elements);
+      if (format !== "mermaid") {
+        pre.before(makeFrame(source, format, false, pre));
+      } else if (cache.has(source)) {
+        pre.before(makeFrame(source, "mermaid", false, pre));
+      } else {
+        const elements = waiting.get(source) ?? new Set<HTMLElement>();
+        elements.add(pre); waiting.set(source, elements);
+      }
     }
   }
 
   next();
 }
+
 /// Forgets frames a redraw removed; a block whose frame went shows its source and is found again.
+/// A frame whose block a redraw replaced goes too, so the new block's frame is the only one.
 function sweep() {
-  for (const [frame, diagram] of diagrams) if (!frame.isConnected) {
+  for (const [frame, diagram] of diagrams) {
+    if (diagram.fallback && !diagram.fallback.isConnected) frame.remove();
+    if (frame.isConnected) continue;
     clearTimeout(diagram.timer); diagrams.delete(frame);
     if (diagram.fallback) {
       delete diagram.fallback.dataset.diagram;
@@ -193,7 +263,19 @@ function sweep() {
     }
   }
 }
-// A Mermaid block not yet drawn plays a 1 ms animation (style.css) as it shows, so a new block
+
+// A visual block not yet drawn plays a 1 ms animation (style.css) as it shows, so a new block
 // costs one event, and the rest of the page's changes cost nothing.
 document.addEventListener("animationstart", event => { if (event.animationName === "diagram-found") scan(); });
+skinChanged.add(() => {
+  if (!diagrams.size) return;
+  const before = lastPalette;
+  palette();
+  if (before && lastPalette === before) return;
+  for (const [frame, diagram] of diagrams) {
+    if (diagram.expanded || diagram.format !== "mermaid") render(diagram);
+    else if (diagram.fallback) frame.remove();
+  }
+  scan();
+});
 scan();

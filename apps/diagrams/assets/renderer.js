@@ -1,9 +1,10 @@
-// Only this local page receives diagram text. Rendered SVG is displayed as an image.
+// Only this local page receives diagram or SVG drawing text. Rendered SVG is displayed as an image.
 (() => {
   const $ = id => document.getElementById(id);
   const stage = $("stage"), picture = $("picture"), code = $("code"), status = $("status");
-  let source = "", svg = "", imageURL = "", expanded = false, zoom = 1, busy = false;
-  let drag = null, queued = null, engine = null, png = "";
+  let source = "", format = "mermaid", svg = "", imageURL = "", expanded = false, zoom = 1, busy = false;
+  let drag = null, queued = null, engine = null, png = "", pinch = 1;
+  const touches = new Map();
   const menu = $("menu");
   // The chat sends its skin's colors; native clients without one get Thingy's default skin.
   const palettes = {
@@ -54,37 +55,141 @@
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(binary);
   }
+  function fittedWidth() {
+    if (!picture.naturalWidth || !picture.naturalHeight) return 0;
+    const pad = 32;
+    const availW = Math.max(1, stage.clientWidth - pad);
+    const availH = Math.max(1, stage.clientHeight - pad);
+    return Math.min(availW, availH * picture.naturalWidth / picture.naturalHeight);
+  }
   function fit() {
     if (!expanded || !picture.naturalWidth) return;
-    const width = Math.min(stage.clientWidth, stage.clientHeight * picture.naturalWidth / picture.naturalHeight);
-    picture.style.width = `${Math.max(1, width) * zoom}px`;
+    const base = fittedWidth();
+    picture.style.width = `${Math.max(1, base) * zoom}px`;
+    updateZoomButtons();
+  }
+  function updateZoomButtons() {
+    $("fit").textContent = `${Math.round(zoom * 100)}%`;
+    $("fit").setAttribute("aria-pressed", String(Math.abs(zoom - 1) < 0.02));
+    const base = fittedWidth();
+    const actualZoom = base > 0 && picture.naturalWidth > 0 ? picture.naturalWidth / base : 1;
+    $("actual").setAttribute("aria-pressed", String(Math.abs(zoom - actualZoom) < 0.02 && Math.abs(zoom - 1) >= 0.02));
+  }
+  function setZoom(value, clientX = null, clientY = null) {
+    const next = Math.min(8, Math.max(0.25, value));
+    if (!expanded || !picture.naturalWidth) { zoom = next; return; }
+
+    let focus = null;
+    if (clientX !== null && clientY !== null) {
+      const stageRect = stage.getBoundingClientRect();
+      const picRect = picture.getBoundingClientRect();
+      if (picRect.width > 0 && picRect.height > 0) {
+        focus = {
+          vx: clientX - stageRect.left,
+          vy: clientY - stageRect.top,
+          rx: (clientX - picRect.left) / picRect.width,
+          ry: (clientY - picRect.top) / picRect.height,
+        };
+      }
+    }
+
+    zoom = next;
+    fit();
+
+    if (focus) {
+      const stageRect = stage.getBoundingClientRect();
+      const picRect = picture.getBoundingClientRect();
+      const targetX = picRect.left - stageRect.left + stage.scrollLeft + focus.rx * picRect.width;
+      const targetY = picRect.top - stageRect.top + stage.scrollTop + focus.ry * picRect.height;
+      stage.scrollTo(targetX - focus.vx, targetY - focus.vy);
+    }
   }
   addEventListener("resize", fit);
+
+  function parsePositiveLength(value) {
+    if (typeof value !== "string") return NaN;
+    const match = value.trim().match(/^(\d+(?:\.\d+)?)(?:px)?$/i);
+    return match ? Number(match[1]) : NaN;
+  }
+
+  function sanitizeSvg(raw, isDrawing) {
+    const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
+    if (doc.querySelector("parsererror")) throw new Error("Invalid SVG image.");
+    const root = doc.documentElement;
+    if (!root || root.localName !== "svg") throw new Error("Invalid SVG root.");
+
+    // Exports must be self-contained, including when opened outside this page's CSP.
+    for (const node of doc.querySelectorAll("script,foreignObject,image,iframe,object,embed,a,audio,video,canvas,link,meta,base")) {
+      node.remove();
+    }
+
+    const internalRef = /^#[A-Za-z_][\w:.-]*$/;
+    for (const node of doc.querySelectorAll("*")) {
+      for (const attr of [...node.attributes]) {
+        const externalUrl = /(?:@import|url\(\s*["']?\s*(?!#)[^)]*\))/i.test(attr.value);
+        const badHref = /href$/i.test(attr.name) && !(isDrawing && internalRef.test(attr.value.trim()));
+        if (/^on/i.test(attr.name) || badHref || externalUrl) node.removeAttribute(attr.name);
+      }
+    }
+
+    for (const style of doc.querySelectorAll("style")) {
+      style.textContent = style.textContent.replace(/@import[^;]*;?|url\(\s*["']?\s*(?!#)[^)]*\)/gi, "");
+    }
+
+    let box = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
+    if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) {
+      const w = parsePositiveLength(root.getAttribute("width"));
+      const h = parsePositiveLength(root.getAttribute("height"));
+      if (isDrawing && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+        box = [0, 0, w, h];
+        root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      } else {
+        throw new Error("Invalid diagram size.");
+      }
+    }
+
+    if (box[2] > 100000 || box[3] > 100000) throw new Error("Invalid diagram size.");
+    if (!root.getAttribute("xmlns")) root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    root.setAttribute("width", String(Math.ceil(box[2])));
+    root.setAttribute("height", String(Math.ceil(box[3])));
+    const priorStyle = isDrawing ? (root.getAttribute("style") ?? "").trim() : "";
+    const themeStyle = `background: ${colors.bg}; color: ${colors.fg}`;
+    root.setAttribute("style", priorStyle ? `${themeStyle}; ${priorStyle}` : themeStyle);
+
+    const title = isDrawing ? root.querySelector(":scope > title")?.textContent?.trim() ?? "" : "";
+    return { markup: new XMLSerializer().serializeToString(root), title };
+  }
+
   async function render(input) {
     if (typeof input.source !== "string") return;
     if (busy) { queued = input; return; }
-    busy = true; png = "";
+    busy = true; png = ""; zoom = 1;
     setExports(false); closeMenu();
     source = input.source;
+    format = input.format === "svg" ? "svg" : "mermaid";
     expanded = input.expanded === true;
+    const isDrawing = format === "svg";
     $("png").textContent = input.desktop ? "Save image to Downloads" : "Save image";
     document.body.classList.toggle("expanded", expanded);
+    document.body.style.setProperty("--inset", `${expanded && Number.isFinite(input.inset) ? input.inset : 0}px`);
     $("expand").setAttribute("aria-label", expanded ? "Close" : "Expand");
     if (expanded) $("expand").textContent = "Close";
-    $("kind").textContent = kindOf(source);
+    $("kind").textContent = isDrawing ? "Drawing" : kindOf(source);
+    document.querySelector("main").setAttribute("aria-label", isDrawing ? "SVG drawing" : "Mermaid diagram");
     code.textContent = source;
     if (input.dark != null) document.documentElement.style.colorScheme = input.dark ? "dark" : "light";
     colors = paletteFor(input);
     for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(`--${key}`, value);
 
     try {
-      if (!source.trim() || source.length > 50000) throw new Error("Diagram is empty or too large.");
-      // Configuration stays with the app. A diagram cannot change its security or resource limits.
-      if (/%%\s*\{|^\s*---/.test(source)) throw new Error("Diagram configuration is not supported.");
+      const limit = isDrawing ? 100000 : 50000;
+      if (!source.trim() || source.length > limit) throw new Error("Diagram is empty or too large.");
+      // Configuration stays with the app. A Mermaid diagram cannot change its security or resource limits.
+      if (!isDrawing && /%%\s*\{|^\s*---/.test(source)) throw new Error("Diagram configuration is not supported.");
       if (input.failed) throw new Error("Invalid diagram.");
-      let image = input.svg;
+      let image = isDrawing ? source : input.svg;
 
-      if (typeof image !== "string" || image.length > 4000000) {
+      if (!isDrawing && (typeof image !== "string" || image.length > 4000000)) {
         await loadEngine();
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", look: "classic", htmlLabels: false,
           themeVariables: themeVariables(colors, input.dark !== false),
@@ -94,43 +199,28 @@
         image = rendered.svg;
       }
 
-      const doc = new DOMParser().parseFromString(image, "image/svg+xml");
-      if (doc.querySelector("parsererror")) throw new Error("Invalid diagram image.");
-      // Exports must be self contained too, including when opened outside this page's CSP.
-      for (const node of doc.querySelectorAll("script,foreignObject,image,iframe,object,embed,a")) node.remove();
-
-      for (const node of doc.querySelectorAll("*")) {
-        for (const attr of [...node.attributes]) {
-          if (/^on/i.test(attr.name) || /href$/i.test(attr.name) || /(?:@import|url\(\s*["']?\s*(?!#)[^)]*\))/i.test(attr.value)) node.removeAttribute(attr.name);
-        }
-      }
-
-      for (const style of doc.querySelectorAll("style")) {
-        style.textContent = style.textContent.replace(/@import[^;]*;?|url\(\s*["']?\s*(?!#)[^)]*\)/gi, "");
-      }
-
-      const root = doc.documentElement;
-      const box = root.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
-      if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0 || box[2] > 100000 || box[3] > 100000) throw new Error("Invalid diagram size.");
-      root.setAttribute("width", String(Math.ceil(box[2])));
-      root.setAttribute("height", String(Math.ceil(box[3])));
-      root.setAttribute("style", `background: ${colors.bg}; color: ${colors.fg}`);
-      svg = new XMLSerializer().serializeToString(root);
+      const cleaned = sanitizeSvg(image, isDrawing);
+      svg = cleaned.markup;
+      if (cleaned.title) $("kind").textContent = cleaned.title;
       if (imageURL) URL.revokeObjectURL(imageURL);
       imageURL = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
       picture.src = imageURL;
-      picture.alt = source.match(/^\s*accTitle\s*:\s*(.+)$/m)?.[1] || "Mermaid diagram";
+      picture.alt = isDrawing
+        ? (cleaned.title || "SVG drawing")
+        : (source.match(/^\s*accTitle\s*:\s*(.+)$/m)?.[1] || "Mermaid diagram");
       await picture.decode();
       stage.hidden = false; code.hidden = true; status.textContent = "";
       $("source").disabled = false; $("source").setAttribute("aria-pressed", "false");
       setExports(true);
       fit();
-      send("rendered", { svg, source });
+      send("rendered", { svg, source, format });
     } catch (error) {
       svg = ""; stage.hidden = true; code.hidden = false;
       $("source").disabled = true; $("source").setAttribute("aria-pressed", "true");
-      status.textContent = error.message === "Diagram configuration is not supported." ? error.message : "Could not render diagram. Source is shown below.";
-      send("error", { source });
+      status.textContent = error.message === "Diagram configuration is not supported."
+        ? error.message
+        : (isDrawing ? "Could not render drawing. Source is shown below." : "Could not render diagram. Source is shown below.");
+      send("error", { source, format });
     } finally {
       busy = false; resize();
       if (queued) { const next = queued; queued = null; void render(next); }
@@ -159,12 +249,25 @@
   };
   $("expand").onclick = () => send(expanded ? "close" : "expand");
   picture.onclick = () => { if (!expanded) send("expand"); };
+  stage.addEventListener("dblclick", event => {
+    if (!expanded || !svg || stage.hidden) return;
+    if (Math.abs(zoom - 1) < 0.02) {
+      const base = fittedWidth();
+      const actualZoom = base > 0 && picture.naturalWidth > 0 ? picture.naturalWidth / base : 2;
+      const target = actualZoom > 1.25 ? Math.min(4, actualZoom) : 2;
+      setZoom(target, event.clientX, event.clientY);
+    } else {
+      setZoom(1);
+      stage.scrollTo(0, 0);
+    }
+  });
   $("source").onclick = () => {
     code.hidden = !code.hidden; stage.hidden = !code.hidden;
     $("source").setAttribute("aria-pressed", String(!code.hidden)); resize();
   };
   $("copy").onclick = () => send("copy", { text: source });
-  const saveSvg = () => { if (svg) send("save", { name: "diagram.svg", mime: "image/svg+xml", data: encoded(svg) }); };
+  const baseName = () => format === "svg" ? "drawing" : "diagram";
+  const saveSvg = () => { if (svg) send("save", { name: `${baseName()}.svg`, mime: "image/svg+xml", data: encoded(svg) }); };
   function pngData() {
     if (png) return png;
     const canvas = document.createElement("canvas");
@@ -180,7 +283,7 @@
     if (!svg || busy) return;
     closeMenu();
 
-    try { send(copy ? "copy-image" : "save", { name: "diagram.png", mime: "image/png", data: pngData() }); }
+    try { send(copy ? "copy-image" : "save", { name: `${baseName()}.png`, mime: "image/png", data: pngData() }); }
     catch { status.textContent = copy ? "Could not copy image." : "Could not export PNG. Try SVG instead."; }
   }
   stage.addEventListener("contextmenu", event => {
@@ -197,20 +300,67 @@
   };
   addEventListener("pointerdown", event => { if (!menu.contains(event.target) && !$("export").contains(event.target)) closeMenu(); });
   addEventListener("blur", closeMenu);
-  const setZoom = value => { zoom = Math.min(8, Math.max(.25, value)); $("fit").textContent = `${Math.round(zoom * 100)}%`; fit(); };
   $("in").onclick = () => setZoom(zoom * 1.25);
   $("out").onclick = () => setZoom(zoom / 1.25);
   $("fit").onclick = () => { setZoom(1); stage.scrollTo(0, 0); };
+  $("actual").onclick = () => {
+    const base = fittedWidth();
+    if (base > 0 && picture.naturalWidth > 0) setZoom(picture.naturalWidth / base);
+  };
   stage.addEventListener("wheel", event => {
-    if (expanded && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); }
+    if (!expanded) return;
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      setZoom(zoom * Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY);
+    }
   }, { passive: false });
+  stage.addEventListener("gesturestart", event => {
+    if (!expanded) return;
+    event.preventDefault();
+    pinch = 1;
+  });
+  stage.addEventListener("gesturechange", event => {
+    if (!expanded || touches.size > 0) return;
+    event.preventDefault();
+    if (typeof event.scale === "number" && event.scale > 0) {
+      setZoom(zoom * (event.scale / pinch), event.clientX ?? innerWidth / 2, event.clientY ?? innerHeight / 2);
+      pinch = event.scale;
+    }
+  });
   stage.onpointerdown = event => {
-    if (!expanded || event.pointerType !== "mouse") return;
+    if (!expanded) return;
+    if (event.pointerType === "touch") {
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      stage.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
     drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+    stage.classList.add("dragging");
     stage.setPointerCapture(event.pointerId);
   };
-  stage.onpointermove = event => { if (drag) stage.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY); };
-  stage.onpointerup = stage.onpointercancel = () => { drag = null; };
+  stage.onpointermove = event => {
+    if (touches.has(event.pointerId)) {
+      const before = [...touches.values()];
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const after = [...touches.values()];
+      if (before.length === 2 && after.length === 2) {
+        const gap = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        const mid = p => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
+        const from = mid(before), to = mid(after), start = gap(before);
+        stage.scrollBy(from.x - to.x, from.y - to.y);
+        if (start > 0) setZoom(zoom * (gap(after) / start), to.x, to.y);
+      } else if (before.length === 1 && after.length === 1) {
+        stage.scrollBy(before[0].x - after[0].x, before[0].y - after[0].y);
+      }
+      return;
+    }
+    if (drag) stage.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
+  };
+  stage.onpointerup = stage.onpointercancel = event => {
+    touches.delete(event.pointerId);
+    if (drag) { drag = null; stage.classList.remove("dragging"); }
+  };
   addEventListener("keydown", event => {
     if (!menu.hidden) {
       if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); closeMenu(); $("export").focus(); return; }
@@ -227,6 +377,11 @@
       && ["c", "s"].includes(event.key.toLowerCase()) && svg && !stage.hidden && !getSelection()?.toString()) {
       event.preventDefault(); event.stopPropagation(); imageAction(event.key.toLowerCase() === "c");
     } else if (expanded && event.key === "Escape") send("close");
+    else if (expanded && !stage.hidden && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "+" || event.key === "=") { event.preventDefault(); setZoom(zoom * 1.25); }
+      else if (event.key === "-") { event.preventDefault(); setZoom(zoom / 1.25); }
+      else if (event.key === "0") { event.preventDefault(); setZoom(1); stage.scrollTo(0, 0); }
+    }
   });
   send("ready");
 })();

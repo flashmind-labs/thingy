@@ -4,7 +4,13 @@ import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { chromium, webkit } from "playwright";
 
-const bundle = await build({ entryPoints: [new URL("../../desktop/src/chat/diagrams.ts", import.meta.url).pathname], bundle: true, format: "esm", write: false });
+const bundle = await build({
+  entryPoints: [new URL("../../desktop/src/chat/diagrams.ts", import.meta.url).pathname],
+  bundle: true,
+  format: "esm",
+  loader: { ".svg": "text" },
+  write: false,
+});
 const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
 
 test("desktop renders through streamed updates, caches, expands and exports", async t => {
@@ -16,14 +22,14 @@ test("desktop renders through streamed updates, caches, expands and exports", as
   let loads = 0;
   await page.route("https://diagram.test/**", async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === "/") return route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><style>pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms } @keyframes diagram-found { from { opacity: .99 } }</style></head><body>
+    if (path === "/") return route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><style>pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d) { animation: diagram-found 1ms } @keyframes diagram-found { from { opacity: .99 } }</style></head><body>
       <div id="bar"><div id="reply"><pre><code class="language-mermaid-pending">flowchart LR\n A--&gt;B</code></pre></div></div>
-      <script>window.calls=[];window.__TAURI__={core:{invoke:async(name,args)=>{calls.push({name,args});return name==='save_picture'?'/downloads/'+args.name:null},Channel:class{}},event:{listen:async()=>()=>{}}};</script>
+      <script>window.calls=[];window.__TAURI__={core:{invoke:async(name,args)=>{calls.push({name,args});return name==='save_picture'?'/downloads/'+args.name:null},Channel:class{}},event:{listen:async()=>()=>{}},webviewWindow:{getCurrentWebviewWindow:()=>new Proxy({},{get:()=>async()=>()=>{}})}};</script>
       <script type="module">await import('/app.js');window.ready=true;</script></body></html>` });
     if (path === "/app.js") return route.fulfill({ contentType: "text/javascript", body: bundle.outputFiles[0].text });
     if (path === "/diagrams/mermaid.min.js") loads++;
     const name = path.split("/").pop();
-    if (!["index.html", "renderer.js", "mermaid.min.js"].includes(name)) return route.abort();
+    if (!["index.html", "renderer.js", "mermaid.min.js", "scene3d.html", "scene3d.js", "scene3d.min.js"].includes(name)) return route.abort();
     return route.fulfill({ body: await readFile(new URL(`../assets/${name}`, import.meta.url)), contentType: name.endsWith(".html") ? "text/html" : "text/javascript" });
   });
   await page.goto("https://diagram.test/");
@@ -83,6 +89,25 @@ test("desktop renders through streamed updates, caches, expands and exports", as
   await page.waitForFunction(() => calls.some(c => c.args?.name === "diagram.png"));
   await expanded.locator("#expand").click();
   await page.locator("dialog").waitFor({ state: "detached" });
+
+  // Inline SVG drawings and 3D scenes render directly without reloading Mermaid.
+  await page.evaluate(() => {
+    const svg = '<svg viewBox="0 0 120 60"><title>Flow</title><rect width="120" height="60" fill="#5e6ad2"/></svg>';
+    const scene = JSON.stringify({ title: "Demo cube", objects: [{ type: "box", color: "#5e6ad2", label: "Box" }] });
+    document.getElementById("reply").innerHTML = `<pre><code class="language-svg">${svg.replace(/</g, "&lt;")}</code></pre><pre><code class="language-3d">${scene}</code></pre>`;
+  });
+  const svgPreview = page.frameLocator('iframe[title="SVG drawing"]').first();
+  await svgPreview.locator("#export:not(:disabled)").waitFor({ timeout: 5000 });
+  assert.equal(await svgPreview.locator("#kind").textContent(), "Flow");
+  await svgPreview.locator("#export").click(); await svgPreview.locator("#svg").click();
+  await page.waitForFunction(() => calls.some(c => c.args?.name === "drawing.svg"));
+
+  const scenePreview = page.frameLocator('iframe[title="3D scene"]').first();
+  await scenePreview.locator("#export:not(:disabled)").waitFor({ timeout: 10000 });
+  assert.equal(await scenePreview.locator("#kind").textContent(), "Demo cube");
+  await scenePreview.locator("#export").click(); await scenePreview.locator("#png").click();
+  await page.waitForFunction(() => calls.some(c => c.args?.name === "scene-3d.png"));
+
   assert.equal(loads, 1);
   assert.deepEqual(errors, []);
 });

@@ -1,20 +1,30 @@
-// One pinned, offline engine and its licenses ship with every client.
+// Pinned, offline Mermaid and Three.js engines and their licenses ship with every client.
 import { build } from "esbuild";
 import { copyFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
-const result = await build({
+const shared = {
   absWorkingDir: import.meta.dirname,
-  entryPoints: ["engine.js"],
-  outfile: "assets/mermaid.min.js",
   bundle: true,
   minify: true,
   format: "iife",
   target: ["safari16", "chrome100"],
   legalComments: "eof",
   metafile: true,
-});
+};
+
+const [mermaidResult, scene3dResult] = await Promise.all([
+  build({ ...shared, entryPoints: ["engine.js"], outfile: "assets/mermaid.min.js" }),
+  build({ ...shared, entryPoints: ["scene3d-engine.js"], outfile: "assets/scene3d.min.js" }),
+]);
+
 copyFileSync(new URL("node_modules/mermaid/LICENSE", import.meta.url), new URL("assets/MERMAID-LICENSE", import.meta.url));
-const packages = new Set(Object.keys(result.metafile.inputs).flatMap(path => path.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/) ?? []));
+copyFileSync(new URL("node_modules/three/LICENSE", import.meta.url), new URL("assets/THREE-LICENSE", import.meta.url));
+
+const inputs = [
+  ...Object.keys(mermaidResult.metafile.inputs),
+  ...Object.keys(scene3dResult.metafile.inputs),
+];
+const packages = new Set(inputs.flatMap(path => path.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/) ?? []));
 const licenses = [...packages].sort().map(path => {
   const folder = new URL(`${path}/`, import.meta.url);
   const info = JSON.parse(readFileSync(new URL("package.json", folder), "utf8"));

@@ -62,9 +62,15 @@ export function setDetailed(on: boolean) {
   save({ ...UNSET, detail: on ? "full" : "simple" });
 }
 
+/// Listeners notified when the active skin changes.
+export const skinChanged = new Set<() => void>();
+
 function apply() {
-  document.documentElement.dataset.skin = skinId();
+  const next = skinId();
+  const changed = document.documentElement.dataset.skin !== next;
+  document.documentElement.dataset.skin = next;
   document.documentElement.dataset.detail = detailed() ? "full" : "simple";
+  if (changed) for (const listener of skinChanged) listener();
 }
 
 /// Picks skin `id` for every window.

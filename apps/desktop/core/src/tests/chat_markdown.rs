@@ -9,6 +9,36 @@ fn mermaid_waits_for_its_closing_fence() {
     }
 }
 
+#[test]
+fn svg_and_3d_wait_for_closing_fence_and_stay_source_in_user_prompts() {
+    for (tag, expected) in [
+        ("svg", "svg"),
+        ("SVG", "svg"),
+        ("3d", "3d"),
+        ("scene3d", "3d"),
+    ] {
+        let open = format!("```{tag}\n<svg></svg>\n");
+        let pending = super::to_html(&open);
+        assert!(
+            pending.contains(&format!("class=\"language-{expected}-pending\"")),
+            "{pending}"
+        );
+
+        let closed_block = format!("{open}```\n");
+        let reply = super::to_html(&closed_block);
+        assert!(
+            reply.contains(&format!("class=\"language-{expected}\"")),
+            "{reply}"
+        );
+
+        let user = super::prompt_html(&closed_block);
+        assert!(
+            user.contains(&format!("class=\"language-{expected}-source\"")),
+            "{user}"
+        );
+    }
+}
+
 use super::*;
 
 #[test]

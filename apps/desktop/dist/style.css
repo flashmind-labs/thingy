@@ -120,9 +120,9 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
 @keyframes spin { to { transform: rotate(360deg) } }
 /* A hidden window keeps no spinner turning (ui/active.ts sets data-hidden). */
 :root[data-hidden] :is(.dspin, .drun, .dcoderen.user.fresh), :root[data-hidden] .drim::before { animation-play-state: paused }
-/* A Mermaid block not yet drawn announces itself to chat/diagrams.ts as it shows. */
+/* A Mermaid, SVG or 3D block not yet drawn announces itself to chat/diagrams.ts as it shows. */
 /* Found even with Reduce motion on, which stops most other animation. */
-pre:not([data-diagram]) > code.language-mermaid { animation: diagram-found 1ms !important }
+pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d) { animation: diagram-found 1ms !important }
 @keyframes diagram-found { from { opacity: .99 } }
 .dok { color: var(--accent); display: grid } .dbad { color: var(--err); display: grid }
 /* A step seen running: it rises in, and when it finishes its spinner fades as the check draws itself. */

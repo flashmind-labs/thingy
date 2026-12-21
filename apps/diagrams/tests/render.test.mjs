@@ -5,12 +5,20 @@ const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
 let browser;
 before(async () => { browser = await engine.launch({ executablePath: process.env.DIAGRAM_BROWSER }); });
 after(async () => { await browser?.close(); });
-async function pageFor(t, source, expanded = false) {
+async function pageFor(t, source, expanded = false, extra = {}) {
   const page = await browser.newPage();
   t.after(() => page.close());
   await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
   await page.goto(new URL("../assets/index.html", import.meta.url).href);
-  await page.evaluate(input => window.renderDiagram(input), { source, expanded });
+  await page.evaluate(input => window.renderDiagram(input), { source, expanded, ...extra });
+  return page;
+}
+async function scenePageFor(t, source, expanded = false) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
+  await page.goto(new URL("../assets/scene3d.html", import.meta.url).href);
+  await page.evaluate(input => window.renderScene3D(input), { source, expanded });
   return page;
 }
 for (const [type, source] of Object.entries({
@@ -97,4 +105,99 @@ test('copies the image with a button, shortcuts and the context menu', async t =
   });
   await page.keyboard.press('Meta+c');
   assert.equal(await page.evaluate(() => messages.filter(m => m.action === 'copy-image').length), 4);
+});
+
+test('double-click toggles zoom in expanded view', async t => {
+  const source = 'flowchart LR\n A[Start] --> B[End]';
+  const page = await pageFor(t, source, true);
+  await page.locator('#picture').waitFor({ state: 'visible', timeout: 10000 });
+  const fitted = await page.locator('#picture').evaluate(img => img.clientWidth);
+  await page.locator('#stage').dblclick();
+  const zoomed = await page.locator('#picture').evaluate(img => img.clientWidth);
+  assert.ok(zoomed > fitted, `expected ${zoomed} > ${fitted}`);
+  await page.locator('#stage').dblclick();
+  const reset = await page.locator('#picture').evaluate(img => img.clientWidth);
+  assert.ok(Math.abs(reset - fitted) <= 2, `expected ${reset} ~= ${fitted}`);
+});
+
+test('renders inline SVG drawing, keeps internal refs, strips unsafe nodes, and exports', async t => {
+  const source = `<svg viewBox="0 0 320 180">
+    <title>Motor schematic</title>
+    <defs>
+      <linearGradient id="g1"><stop offset="0%" stop-color="#3b9b7a"/><stop offset="100%" stop-color="#5e6ad2"/></linearGradient>
+      <rect id="cell" width="40" height="24" rx="4"/>
+    </defs>
+    <script>alert(1)</script>
+    <rect x="10" y="20" width="120" height="80" fill="url(#g1)" onclick="alert(2)"/>
+    <use href="#cell" x="150" y="40"/>
+    <use href="https://evil.example/a.svg#x" x="200" y="40"/>
+    <a href="javascript:alert(3)"><text x="20" y="60">Bad</text></a>
+    <text x="20" y="140" fill="currentColor">Battery to Motor</text>
+  </svg>`;
+  const page = await pageFor(t, source, true, { format: 'svg' });
+  await page.locator('#picture').waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('#kind').textContent(), 'Motor schematic');
+  await page.locator('#export').click();
+  await page.locator('#svg').click();
+  const saved = await page.evaluate(() => window.messages.find(m => m.action === 'save'));
+  assert.equal(saved.name, 'drawing.svg');
+  const out = Buffer.from(saved.data, 'base64').toString();
+  assert.match(out, /url\(#g1\)/);
+  assert.match(out, /href="#cell"/);
+  assert.doesNotMatch(out, /<script|onclick|evil\.example|<a\b|javascript:/);
+});
+
+test('inline SVG synthesizes viewBox from width and height and rejects broken XML', async t => {
+  const sized = '<svg width="240" height="120"><circle cx="120" cy="60" r="40" fill="#5e6ad2"/></svg>';
+  const page = await pageFor(t, sized, false, { format: 'svg' });
+  await page.locator('#picture').waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('#kind').textContent(), 'Drawing');
+
+  const broken = await pageFor(t, '<svg><unclosed></svg>', false, { format: 'svg' });
+  assert.equal(await broken.locator('#code').isVisible(), true);
+  assert.equal(await broken.locator('#svg').isDisabled(), true);
+});
+
+test('renders interactive 3D scene with controls, animation toggle, and PNG export', async t => {
+  const spec = JSON.stringify({
+    title: 'Electric motor and propeller',
+    objects: [
+      { type: 'box', position: [-2, 0.5, 0], size: [1.2, 0.9, 0.8], color: '#3b9b7a', label: 'Battery' },
+      { type: 'cylinder', position: [0.5, 0.5, 0], rotation: [0, 0, 90], radius: 0.45, height: 1.1, color: '#8fb3e8', label: 'Motor' },
+      { type: 'tube', points: [[-1.4, 0.6, 0.2], [-0.5, 0.8, 0.2], [0, 0.6, 0.2]], radius: 0.04, color: '#f07a6a' },
+      { type: 'arrow', from: [1.3, 0.5, 0], to: [2.5, 0.5, 0], color: '#e8c46a', label: 'Thrust' },
+      { type: 'group', position: [1.15, 0.5, 0], spin: [180, 0, 0], children: [
+        { type: 'box', size: [0.08, 1.4, 0.18], color: '#e3e4e6' },
+      ] },
+    ],
+  });
+  const page = await scenePageFor(t, spec, true);
+  await page.waitForFunction(() => window.messages.some(m => m.action === 'rendered' || m.action === 'error'), { timeout: 10000 });
+  const result = await page.evaluate(() => window.messages.find(m => m.action === 'rendered' || m.action === 'error'));
+  assert.equal(result.action, 'rendered');
+  assert.equal(await page.locator('#kind').textContent(), 'Electric motor and propeller');
+  assert.equal(await page.locator('#labels .label').count(), 3);
+  assert.equal(await page.locator('#play').isVisible(), true);
+  await page.locator('#wireframe').click();
+  assert.equal(await page.locator('#wireframe').getAttribute('aria-pressed'), 'true');
+  await page.locator('#play').click();
+  assert.equal(await page.locator('#play').getAttribute('aria-pressed'), 'false');
+  await page.locator('#reset').click();
+  await page.locator('#stage').dblclick();
+  await page.locator('#export').click();
+  await page.locator('#png').click();
+  const saved = await page.evaluate(() => window.messages.find(m => m.action === 'save'));
+  assert.equal(saved.name, 'scene-3d.png');
+  assert.equal(Buffer.from(saved.data, 'base64').subarray(1, 4).toString(), 'PNG');
+  await page.locator('#source').click();
+  assert.equal(await page.locator('#code').isVisible(), true);
+});
+
+test('invalid 3D scene falls back to source', async t => {
+  for (const bad of ['{not json', '{}', JSON.stringify({ objects: [] })]) {
+    const page = await scenePageFor(t, bad);
+    await page.waitForFunction(() => window.messages.some(m => m.action === 'error'), { timeout: 10000 });
+    assert.equal(await page.locator('#code').isVisible(), true);
+    assert.equal(await page.locator('#export').isDisabled(), true);
+  }
 });

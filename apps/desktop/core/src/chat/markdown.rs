@@ -79,8 +79,9 @@ const STYLE_PROPERTIES: &[&str] = &["color", "border-color", "margin-left", "hei
 /// What wrote the Markdown, which decides how it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Author {
-    /// A reply: product, OpenUI and Mermaid fences become cards and
-    /// diagrams, and a single newline joins lines as Markdown says.
+    /// A reply: product, OpenUI, Mermaid, SVG and 3D fences become cards,
+    /// diagrams, drawings and scenes, and a single newline joins lines as
+    /// Markdown says.
     Thingy,
     /// What the user typed: every fence stays code, and a single newline
     /// stays a line break, as it was typed.
@@ -106,22 +107,30 @@ fn render(markdown: &str, author: Author) -> String {
         .into_offset_iter()
         .map(|(event, range)| {
             let event = match event {
-                // A pasted diagram stays its source: the page draws every
-                // `language-mermaid` block it finds.
+                // A pasted visual stays its source: the page draws every
+                // `language-mermaid`, `language-svg` and `language-3d` block it finds.
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if author == Author::User && lang.trim() == "mermaid" =>
+                    if author == Author::User =>
                 {
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
-                        "mermaid-source".into(),
-                    )))
+                    if let Some(kind) = visual_fence(&lang) {
+                        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
+                            format!("{kind}-source").into(),
+                        )))
+                    } else {
+                        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
+                    }
                 }
                 _ if author == Author::User => event,
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if lang.trim() == "mermaid" && !closed(&source[range.clone()]) =>
+                    if visual_fence(&lang).is_some() =>
                 {
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
-                        "mermaid-pending".into(),
-                    )))
+                    let kind = visual_fence(&lang).unwrap_or("mermaid");
+                    let class = if closed(&source[range.clone()]) {
+                        kind.to_owned()
+                    } else {
+                        format!("{kind}-pending")
+                    };
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(class.into())))
                 }
                 // An OpenUI block draws as it streams, so the page is told whether it is whole.
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) if is_openui(&lang) => {
@@ -179,6 +188,16 @@ fn render(markdown: &str, author: Author) -> String {
     }
 
     clean
+}
+
+/// Whether a fence's info string names an inline visual block (`mermaid`, `svg`, or `3d`).
+fn visual_fence(lang: &str) -> Option<&'static str> {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "mermaid" => Some("mermaid"),
+        "svg" => Some("svg"),
+        "3d" | "scene3d" => Some("3d"),
+        _ => None,
+    }
 }
 
 /// Whether a fence's info string names OpenUI Lang.
