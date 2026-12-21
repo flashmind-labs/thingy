@@ -3,7 +3,7 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { IC } from "../ui/icons.tsx";
 import { WINDOWS, commandKey } from "../ui/platform.ts";
 import type { GroupSlot } from "./state.ts";
-import { IDLE, onWheel, scrollEdges, type ScrollEdges, type TickScroll } from "./sidebar-scroll-state.ts";
+import { IDLE, TICK_ANIMATION_MS, onWheel, scrollEdges, wheelKind, type ScrollEdges, type TickScroll } from "./sidebar-scroll-state.ts";
 
 export interface SideLink { label: string; svg: string; current: boolean; shortcut: string; className: string; open(): void }
 export interface SideFooter { text: string; dot: "off" | "bad" | "on"; action: "signin" | null }
@@ -39,10 +39,12 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
     {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
   </div>;
 }
+const VISIBLE_CHATS = 10;
+
 function ChatScroll({ children }: { children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState<ScrollEdges>({ awayFromTop: false, moreBelow: false });
-  useTickScroll(list);
+  const scrollTo = useTickScroll(list);
 
   useEffect(() => {
     const el = list.current;
@@ -59,10 +61,10 @@ function ChatScroll({ children }: { children: ReactNode }) {
       );
     };
 
-    const fifth = el.querySelector(".cc-chat:nth-child(5)");
+    const limitRow = el.querySelector(`.cc-chat:nth-child(${VISIBLE_CHATS})`);
     const resize = () => {
-      if (fifth) {
-        const height = fifth.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
+      if (limitRow) {
+        const height = limitRow.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
         if (height > 0) el.style.maxHeight = `${height}px`;
       } else {
         el.style.maxHeight = "";
@@ -74,7 +76,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
     el.addEventListener("scroll", updateEdges, { passive: true });
     const observer = new ResizeObserver(resize);
     observer.observe(el);
-    if (fifth) observer.observe(fifth);
+    if (limitRow) observer.observe(limitRow);
     return () => {
       el.removeEventListener("scroll", updateEdges);
       observer.disconnect();
@@ -82,7 +84,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
   }, [children]);
 
   const toTop = () => {
-    list.current?.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" });
+    scrollTo(0);
   };
 
   return (
@@ -139,35 +141,117 @@ export function SidebarShell({ host, links, groups, footer, signIn }: { host: HT
 
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-/// Moves the list one row per mouse wheel tick, animated unless motion is reduced. A trackpad
-/// scrolls freely and the list's scroll snap settles it on a row.
+/// Animates `el.scrollTop` to `target` with a short ease-out curve.
+/// Temporarily clears scroll-snap so WebKit does not fight intermediate frames.
+function createScrollAnimator(el: HTMLElement) {
+  let frame: number | null = null;
+  let startTop = 0;
+  let endTop = 0;
+  let startTime: number | null = null;
+  let duration = TICK_ANIMATION_MS;
+
+  const stop = () => {
+    if (frame === null) return;
+    cancelAnimationFrame(frame);
+    frame = null;
+    startTime = null;
+    el.style.scrollSnapType = "";
+  };
+
+  const step = (now: number) => {
+    if (startTime === null) startTime = now - 16;
+    const elapsed = Math.max(0, now - startTime);
+    const t = duration > 0 ? Math.min(1, elapsed / duration) : 1;
+    const eased = 1 - (1 - t) ** 3;
+    el.scrollTop = startTop + (endTop - startTop) * eased;
+
+    if (t < 1) {
+      frame = requestAnimationFrame(step);
+    } else {
+      frame = null;
+      startTime = null;
+      el.scrollTop = endTop;
+      el.style.scrollSnapType = "";
+    }
+  };
+
+  const scrollTo = (top: number, ms = TICK_ANIMATION_MS) => {
+    if (reduceMotion.matches) {
+      stop();
+      el.scrollTop = top;
+      return;
+    }
+
+    if (frame !== null) cancelAnimationFrame(frame);
+    startTop = el.scrollTop;
+    endTop = top;
+    if (Math.abs(endTop - startTop) < 0.5) {
+      el.scrollTop = endTop;
+      stop();
+      return;
+    }
+
+    duration = ms;
+    startTime = null;
+    el.style.scrollSnapType = "none";
+    frame = requestAnimationFrame(step);
+  };
+
+  return { scrollTo, stop };
+}
+
+/// Moves the list cleanly by rows per mouse wheel tick, accelerating when spun quickly.
+/// A trackpad scrolls freely without DOM measurement and CSS scroll snap settles it on a row.
 function useTickScroll(list: { current: HTMLElement | null }) {
+  const scrollRef = useRef<(top: number) => void>(() => {});
+
   useEffect(() => {
     const el = list.current;
     if (!el) return;
     let state: TickScroll = IDLE;
+    const animator = createScrollAnimator(el);
+    scrollRef.current = (top: number) => {
+      state = IDLE;
+      animator.scrollTo(top);
+    };
 
     const wheel = (e: WheelEvent) => {
       const maxTop = el.scrollHeight - el.clientHeight;
       // The collapsed rail does not scroll.
-      if (maxTop <= 0 || getComputedStyle(el).overflowY === "visible") return;
+      if (maxTop <= 0) return;
 
       const chats = el.classList.contains("cc-chat-scroll");
       if (chats) e.stopPropagation();
 
+      const ev = { deltaY: e.deltaY, deltaX: e.deltaX, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, at: e.timeStamp };
+      const kind = wheelKind(state, ev);
+      if (kind === "free") {
+        animator.stop();
+        state = { last: { kind, at: ev.at }, target: null };
+        return;
+      }
+
+      if (getComputedStyle(el).overflowY === "visible") return;
+
       const top = el.getBoundingClientRect().top - el.scrollTop;
       const rows = [...el.querySelectorAll(chats ? ".cc-si" : ".cc-si:not(.chats .cc-si)")].map(row => row.getBoundingClientRect().top - top);
-      const out = onWheel(state, { deltaY: e.deltaY, deltaX: e.deltaX, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, at: e.timeStamp }, { scrollTop: el.scrollTop, maxTop, rows });
+      const out = onWheel(state, ev, { scrollTop: el.scrollTop, maxTop, rows });
       state = out.state;
       if (out.scrollTo === null) return;
 
       e.preventDefault();
-      el.scrollTo({ top: out.scrollTo, behavior: reduceMotion.matches ? "instant" : "smooth" });
+      animator.scrollTo(out.scrollTo);
     };
 
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
+    return () => {
+      scrollRef.current = () => {};
+      animator.stop();
+      el.removeEventListener("wheel", wheel);
+    };
   }, [list]);
+
+  return (top: number) => scrollRef.current(top);
 }
 
 interface Tip { text: string; keys: string; top: number; left: number }

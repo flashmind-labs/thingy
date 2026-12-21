@@ -38,7 +38,7 @@ async function openList(page: Page) {
 /// The first row top past `at`, or before it going up.
 const next = (tops: number[], at: number) => tops.find(top => top > at + 1) ?? Number.NaN;
 
-test("each wheel tick moves the sidebar list by one row, animated", async ({ page }) => {
+test("each wheel tick steps cleanly and accelerates on rapid spins", async ({ page }) => {
   const errors = pageErrors(page);
   await openList(page);
   const tops = await rowTops(page);
@@ -56,14 +56,16 @@ test("each wheel tick moves the sidebar list by one row, animated", async ({ pag
   expect(await settled(page)).toBeCloseTo(one, 0);
   expect(seen.filter(at => at > 0.5 && at < one - 0.5).length).toBeGreaterThan(0);
 
-  // Three quick ticks add up to three rows.
+  // Three quick ticks accelerate past three rows (1 + 2 + 3 = 6 rows).
   for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
-  const four = next(tops, next(tops, next(tops, one)));
-  expect(await settled(page)).toBeCloseTo(four, 0);
+  let target = one;
+  for (let i = 0; i < 6; i++) target = next(tops, target);
+  expect(await settled(page)).toBeCloseTo(target, 0);
 
-  // A tick up goes back one row.
+  // A tick up reverses by one row.
+  const prev = tops.findLast(top => top < target - 1) ?? 0;
   await page.mouse.wheel(0, -100);
-  expect(await settled(page)).toBeCloseTo(next(tops, next(tops, one)), 0);
+  expect(await settled(page)).toBeCloseTo(prev, 0);
   expect(errors).toEqual([]);
 });
 
@@ -73,6 +75,7 @@ test("with reduced motion a tick still moves one row, at once", async ({ page })
   const tops = await rowTops(page);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => scrollTop(page), { timeout: 200 }).toBe(next(tops, 0));
+  await page.waitForTimeout(300);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => scrollTop(page), { timeout: 200 }).toBe(next(tops, next(tops, 0)));
 });
@@ -83,17 +86,17 @@ test("small pixel scrolls, as from a trackpad, scroll freely", async ({ page }) 
   expect(await settled(page)).toBeGreaterThan(0);
 });
 
-test("Chats shows five rows and ticks independently", async ({ page }) => {
+test("Chats shows ten rows and ticks independently", async ({ page }) => {
   await openDesktop(page, { status: linked, list_sessions: chats.map(chat => ({ ...chat, pinned: false })) });
   const panel = page.locator("#side .cc-chat-scroll");
   const rows = panel.locator(".cc-chat");
   await expect(rows).toHaveCount(chats.length);
-  await expect(rows.nth(4)).toBeInViewport({ ratio: 1 });
-  await expect(rows.nth(5)).not.toBeInViewport();
+  await expect(rows.nth(9)).toBeInViewport({ ratio: 1 });
+  await expect(rows.nth(10)).not.toBeInViewport();
   await panel.hover();
   await page.mouse.wheel(0, 100);
   await expect(rows.first()).not.toBeInViewport();
-  await expect(rows.nth(5)).toBeInViewport({ ratio: 1 });
-  await expect(rows.nth(6)).not.toBeInViewport();
+  await expect(rows.nth(10)).toBeInViewport({ ratio: 1 });
+  await expect(rows.nth(11)).not.toBeInViewport();
   expect(await scrollTop(page)).toBe(0);
 });

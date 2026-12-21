@@ -21,15 +21,18 @@ test("a mouse wheel's tick is told from a trackpad's stream", () => {
   // A fling's large deltas keep the kind of the small ones that opened the stream.
   assert.equal(wheelKind({ last: { kind: "free", at: 0 }, target: null }, wheel(120, 16)), "free");
   assert.equal(wheelKind({ last: { kind: "free", at: 0 }, target: null }, wheel(120, 500)), "tick");
-  // Pinch zoom and sideways scrolls are the browser's.
+  // Pinch zoom, sideways scrolls, and 2D pixel gestures (trackpad / Magic Mouse) are free.
   assert.equal(wheelKind(IDLE, wheel(100, 0, { ctrlKey: true })), "free");
   assert.equal(wheelKind(IDLE, wheel(50, 0, { deltaX: 80 })), "free");
+  assert.equal(wheelKind(IDLE, wheel(80, 0, { deltaX: 2 })), "free");
 });
 
-test("a tick steps one row, past a header's gap, and stays in the list", () => {
+test("a tick steps rows cleanly, past a header's gap, and stays in the list", () => {
   assert.equal(stepRow(box, 0, 1), 26);
   assert.equal(stepRow(box, 26, 1), 70);
   assert.equal(stepRow(box, 70, -1), 26);
+  assert.equal(stepRow(box, 0, 1, 3), 96);
+  assert.equal(stepRow(box, 122, -1, 2), 70);
   // Between rows, a tick goes to the next row's top either way.
   assert.equal(stepRow(box, 50, 1), 70);
   assert.equal(stepRow(box, 50, -1), 26);
@@ -39,7 +42,7 @@ test("a tick steps one row, past a header's gap, and stays in the list", () => {
   assert.equal(stepRow({ ...box, maxTop: 190 }, 174, 1), 190);
 });
 
-test("fast ticks add up while the list is still moving", () => {
+test("fast ticks accelerate while spinning and reset when paused or reversed", () => {
   let state = IDLE, at = 0;
   const targets: number[] = [];
   for (let i = 0; i < 3; i++) {
@@ -49,13 +52,22 @@ test("fast ticks add up while the list is still moving", () => {
     at += 30;
   }
 
-  assert.deepEqual(targets, [26, 70, 96]);
-  // Once it has settled, the next tick starts from where the list is.
+  // 1 row, then +2 rows, then +3 rows (rows: 0, 26, 70, 96, 122, 148, 174, 200).
+  assert.deepEqual(targets, [26, 96, 174]);
+  // Reversing resets the streak to 1 row.
+  assert.equal(onWheel(state, wheel(-100, at), box).scrollTo, 148);
+  // Once it has settled, the next tick starts from where the list is at 1 row.
   assert.equal(onWheel(state, wheel(-100, 2000), { ...box, scrollTop: 148 }).scrollTo, 122);
 });
 
+test("larger wheel deltas step multiple rows in one tick", () => {
+  assert.equal(onWheel(IDLE, wheel(200, 0), box).scrollTo, 70);
+  assert.equal(onWheel(IDLE, wheel(300, 0), box).scrollTo, 96);
+  assert.equal(onWheel(IDLE, wheel(6, 0, { deltaMode: 1 }), box).scrollTo, 70);
+});
+
 test("a free scroll leaves the list to the browser and forgets the ticks", () => {
-  const out = onWheel({ last: null, target: { top: 70, at: 0 } }, wheel(3, 10), box);
+  const out = onWheel({ last: null, target: { top: 70, at: 0, direction: 1, streak: 2 } }, wheel(3, 10), box);
   assert.equal(out.scrollTo, null);
   assert.equal(out.state.target, null);
 });
