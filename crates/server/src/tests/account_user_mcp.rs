@@ -1106,30 +1106,34 @@ async fn what_a_servers_author_says_reaches_the_model_and_follows_reconnects() {
         .id;
     let (context, loaded) = shelf_of(&user, &id).await;
 
-    let said = r#"Its author says: "Search notes first.\n  Never delete.""#;
+    let expected_block = "<mcp_instructions server=\"mcp_notes\" name=\"Notes\" source=\"server_author\">\n  \
+        Search notes first.\n    \
+        Never delete.\n\
+        </mcp_instructions>";
     assert!(
-        context.contains(&format!(
-            "- Notes (`mcp_notes`, 10 tools): tools such as t0, t1, t2, t3, t4, t5, and more \
-             {said}"
-        )),
+        context.contains(
+            "- Notes (`mcp_notes`, 10 tools): tools such as t0, t1, t2, t3, t4, t5, and more"
+        ),
         "{context}"
     );
-    assert!(context.contains("not from the user"), "{context}");
+    assert!(!context.contains("Search notes first"), "{context}");
+    assert!(!context.contains("<mcp_instructions"), "{context}");
     assert!(loaded.starts_with("Loaded 10 Notes tools"), "{loaded}");
-    assert!(loaded.contains(said), "{loaded}");
-    assert!(loaded.contains("not from the user"), "{loaded}");
+    assert!(loaded.contains(expected_block), "{loaded}");
+    assert!(loaded.contains("not from Thingy or the user"), "{loaded}");
 
     std::fs::write(&says, "Use t0 before t1.").unwrap();
     user.reconnect_custom_mcp(&id, None).await.unwrap();
     let (context, loaded) = shelf_of(&user, &id).await;
 
+    assert!(!context.contains("Use t0 before t1."), "{context}");
+    assert!(!loaded.contains("Never delete"), "{loaded}");
     assert!(
-        context.contains(r#"Its author says: "Use t0 before t1.""#),
-        "{context}"
-    );
-    assert!(!context.contains("Never delete"), "{context}");
-    assert!(
-        loaded.contains(r#"Its author says: "Use t0 before t1.""#),
+        loaded.contains(
+            "<mcp_instructions server=\"mcp_notes\" name=\"Notes\" source=\"server_author\">\n  \
+             Use t0 before t1.\n\
+             </mcp_instructions>"
+        ),
         "{loaded}"
     );
 

@@ -4,6 +4,7 @@ use super::{
     super::{
         App, Message, agents,
         auto::{AutoChoice, Prompt},
+        context::ContextInput,
         desktop::{self, MacSession},
         device::Parked,
         learning::{
@@ -876,10 +877,14 @@ impl App {
         let building_context = self.build_context(
             user,
             &conversation,
-            message,
-            &apps,
-            mac.is_some(),
-            bot.as_ref(),
+            ContextInput {
+                message,
+                apps: &apps,
+                shelf: &shelf,
+                mac: mac.is_some(),
+                bot: bot.as_ref(),
+                include_profile: true,
+            },
         );
         let reading_linked = async {
             let connection = chrome.as_ref()?;
@@ -902,10 +907,6 @@ impl App {
         let preparing = async { tokio::join!(building_context, reading_linked) };
         let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
             return self.stopped_early(user, run, message, live).await;
-        };
-        let context = match (context, shelf.context()) {
-            (Some(context), Some(shelved)) => Some(format!("{context}\n{shelved}")),
-            (context, shelved) => context.or(shelved),
         };
 
         timer.context_built(building.elapsed());
@@ -1010,11 +1011,12 @@ impl App {
             conversation.add(ConversationEntry::system_message(RESUMED));
         }
 
+        let mut turn_context = (!resuming).then_some(context).flatten();
         let input = match resuming {
             true => AgentInput::Resume,
             false => AgentInput::User {
                 content: message.message.clone(),
-                context,
+                context: None,
                 parts: (!parts.is_empty()).then_some(parts),
             },
         };
@@ -1053,6 +1055,11 @@ impl App {
             loop {
                 // Flashmind removes memory entries after each agent pass.
                 memory_context::restore(&mut conversation, &recalled, false);
+                // Add the turn's developer context (with dedup hash metadata) right before the
+                // user message, matching `AgentInput::User.context` ordering.
+                if let Some(turn_context) = turn_context.take() {
+                    conversation.add(turn_context.into_entry());
+                }
                 // What the model said and thought since its last tool calls,
                 // which a stopped run would otherwise lose.
                 let mut said = String::new();

@@ -5,7 +5,7 @@
 //! watcher reads the runs.
 
 use super::{
-    super::{App, learning::drop_follow_ups, memory_context},
+    super::{App, context::ContextInput, learning::drop_follow_ups, memory_context},
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, TOOL_IDLE_TIMEOUT, failure_message, prompt,
     steer::{self, Pass},
     turn::{recall_for, saved_memories, with_languages},
@@ -488,21 +488,22 @@ impl App {
             .any(|tool| registry.contains(tool));
 
         let message = eval_message(chat, &request.prompt);
-        let context = self
-            .build_context(user, &conversation, &message, &apps.connected, false, None)
+        let mut turn_context = self
+            .build_context(
+                user,
+                &conversation,
+                ContextInput {
+                    message: &message,
+                    apps: &apps.connected,
+                    shelf: &shelf,
+                    mac: false,
+                    bot: None,
+                    // The profile now may hold what was learned after the cut; the history keeps
+                    // the one it had then.
+                    include_profile: seen.before.is_none(),
+                },
+            )
             .await;
-        // The profile now may hold what was learned after the cut; the history keeps the
-        // one it had then.
-        let context = match (context, seen.before, user.memory_profile().await) {
-            (Some(context), Some(_), Ok(Some(profile))) => {
-                Some(context.replace(&profile, "")).filter(|left| !left.trim().is_empty())
-            }
-            (context, ..) => context,
-        };
-        let context = match (context, shelf.context()) {
-            (Some(context), Some(shelved)) => Some(format!("{context}\n{shelved}")),
-            (context, shelved) => context.or(shelved),
-        };
         let mut recalled = saved_memories(user, &mut conversation, seen.before).await;
         recall_for(
             user,
@@ -539,7 +540,7 @@ impl App {
 
         let mut input = AgentInput::User {
             content: request.prompt.clone(),
-            context,
+            context: None,
             parts: None,
         };
         let deadline = tokio::time::Instant::now() + MAX_RUN;
@@ -550,6 +551,9 @@ impl App {
         loop {
             // Flashmind removes memory entries after each agent pass.
             memory_context::restore(&mut conversation, &recalled, false);
+            if let Some(turn_context) = turn_context.take() {
+                conversation.add(turn_context.into_entry());
+            }
             let cancel = CancellationToken::new();
             // Nobody watches or steers the run; it only carries the cancel.
             let live = LiveRun::new(cancel.clone());

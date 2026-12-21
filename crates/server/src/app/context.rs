@@ -3,7 +3,7 @@
 use super::{App, Message};
 use crate::{
     account::user::User,
-    memory::memories::PROFILE_HEADER,
+    apps::shelf::Shelf,
     memory::skills::{self, INDEX_HEADER},
     protocol::{AppIntegration, DeviceKind},
     routines::cron,
@@ -12,22 +12,66 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use flashmind::core::{Conversation, EntryKind};
-use std::fmt::Write;
+use flashmind::core::{Conversation, ConversationEntry, EntryKind};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fmt::Write};
+
+/// Metadata key storing per-section Blake3 hashes on turn developer entries.
+const CTX_METADATA_KEY: &str = "ctx";
+
+/// Inputs for building a turn's developer context message.
+pub(super) struct ContextInput<'a> {
+    pub(super) message: &'a Message,
+    pub(super) apps: &'a [AppIntegration],
+    pub(super) shelf: &'a Shelf,
+    pub(super) mac: bool,
+    pub(super) bot: Option<&'a BotRow>,
+    pub(super) include_profile: bool,
+}
+
+/// The rendered developer message and its section-hash snapshot for next-turn deduplication.
+pub(super) struct TurnContext {
+    pub(super) content: String,
+    pub(super) metadata: Value,
+}
+
+impl TurnContext {
+    /// Converts this turn context into an untagged developer entry with hash metadata.
+    pub(super) fn into_entry(self) -> ConversationEntry {
+        ConversationEntry {
+            kind: EntryKind::Developer {
+                content: self.content,
+                tag: None,
+                metadata: Some(self.metadata),
+            },
+            timestamp: Utc::now(),
+        }
+    }
+}
+
+/// Stateful sections that are emitted once per chat (or after compaction) and only re-emitted
+/// when their content changes.
+#[derive(Default)]
+struct StatefulSections {
+    client: Option<String>,
+    apps: Option<String>,
+    bots: Option<String>,
+    shelf: Option<String>,
+    mcp_notes: Option<String>,
+    skills: Option<String>,
+    profile: Option<String>,
+}
 
 impl App {
-    /// The turn's developer message: time, location, apps, routine or event instructions, skills and profile.
-    /// `mac` says the user's Mac is linked for this turn.
+    /// Builds the turn's developer message: ephemeral turn data (time, location, voice, scheduled
+    /// or webhook directives) plus stateful sections deduplicated against the chat's active window.
     pub(super) async fn build_context(
         &self,
         user: &User,
         chat: &Conversation,
-        message: &Message,
-        apps: &[AppIntegration],
-        mac: bool,
-        bot: Option<&BotRow>,
-    ) -> Option<String> {
-        let mut ctx = String::new();
+        input: ContextInput<'_>,
+    ) -> Option<TurnContext> {
+        let mut ephemeral = Vec::new();
 
         if let Ok(tz_name) = user.get_timezone().await {
             let now = if let Ok(tz) = tz_name.parse::<Tz>() {
@@ -38,148 +82,277 @@ impl App {
             } else {
                 Utc::now().format("%A %Y-%m-%d %H:%M UTC").to_string()
             };
-            let _ = writeln!(ctx, "Time: {now}");
+            ephemeral.push(format!("Time: {now}"));
         }
 
         if let Ok(Some(loc)) = user.get_location().await {
-            let _ = writeln!(ctx, "{}", location_line(&loc, Utc::now()));
+            ephemeral.push(location_line(&loc, Utc::now()));
         }
 
-        if let Some(platform) = message.platform {
-            let _ = writeln!(ctx, "The user is writing from {}.", platform.describe());
+        if let Some(handed) = &input.message.handed {
+            ephemeral.push(handed.clone());
         }
 
-        if message.origin == (DeviceKind::Desktop {}) {
-            let _ = writeln!(
-                ctx,
-                "The user is writing from their computer: phone actions such as alarms, \
-                 maps, contacts and opening apps are not available in this turn."
-            );
+        for line in voice_lines(
+            input.message.voice.is_some(),
+            input.message.spoken,
+            input.mac,
+        ) {
+            ephemeral.push(line.to_owned());
         }
 
-        if let Some(handed) = &message.handed {
-            let _ = writeln!(ctx, "{handed}");
+        if let Some(label) = input.message.scheduled.as_deref() {
+            ephemeral.push(cron::scheduled_context(label));
         }
 
-        for line in voice_lines(message.voice.is_some(), message.spoken, mac) {
-            let _ = writeln!(ctx, "{line}");
+        if let Some(woken) = &input.message.woken {
+            ephemeral.push(wake::woken_context(woken));
         }
 
-        if message.draws.charts {
-            let _ = writeln!(
-                ctx,
-                "Their app draws charts under your reply: use show_stock_chart for a stock, \
-                 index, currency or crypto price, and show_chart for numbers a tool or page \
-                 gave you that read better as a chart."
-            );
-        }
+        let bots = if input.bot.is_none() {
+            user.list_bots()
+                .await
+                .ok()
+                .and_then(|list| bots_block(&list))
+        } else {
+            None
+        };
 
-        let _ = writeln!(ctx, "{}", sources_line(message.draws.sources));
-
-        if message.draws.cards {
-            let _ = writeln!(
-                ctx,
-                "Their app draws recommendation cards under your reply. When you recommend \
-                 places to eat, drink or visit, films, shows, books, events or anything else \
-                 to pick from, search first, then call show_cards with two to five, each with \
-                 its real page URL and the part for its kind. Keep the reply short: what you \
-                 looked for and which one you would pick, without repeating the cards' details. \
-                 Products still go in show_products.{}",
-                if message.origin == (DeviceKind::Phone {}) {
-                    " For a single place the user will go to, open_maps is still right."
-                } else {
-                    ""
-                }
-            );
-        }
-
-        if let Some(line) = apps_line(apps) {
-            let _ = writeln!(ctx, "{line}");
-        }
-
-        if bot.is_none()
-            && let Ok(bots) = user.list_bots().await
-        {
-            let enabled: Vec<_> = bots.into_iter().filter(|b| b.enabled).collect();
-            if !enabled.is_empty() {
-                let _ = writeln!(ctx, "Custom bots available via call_bot:");
-                for item in enabled {
-                    let desc = item.description.trim();
-                    if desc.is_empty() {
-                        let _ = writeln!(ctx, "- {}", item.name);
-                    } else {
-                        let _ = writeln!(ctx, "- {}: {desc}", item.name);
-                    }
-                }
+        let skills = match self.store.visible_skills(&user.skill_owner()).await {
+            Ok(owned) => skills::index(INDEX_HEADER, &owned),
+            Err(error) => {
+                log::warn!("unable to list skills: {error}; user={user}");
+                None
             }
-        }
+        };
 
-        if let Some(label) = message.scheduled.as_deref() {
-            let _ = writeln!(ctx, "{}", cron::scheduled_context(label));
-        }
-
-        if let Some(woken) = &message.woken {
-            let _ = writeln!(ctx, "{}", wake::woken_context(woken));
-        }
-        // Ends in a blank line, which is where `last_block` stops reading.
-        match self.store.visible_skills(&user.skill_owner()).await {
-            Ok(owned) => {
-                if let Some(index) = skills::index(INDEX_HEADER, &owned)
-                    && last_block(chat, INDEX_HEADER) != Some(index.as_str())
-                {
-                    let _ = writeln!(ctx, "{index}\n");
-                }
-            }
-            Err(error) => log::warn!("unable to list skills: {error}; user={user}"),
-        }
-
-        // Last, so the profile a chat got runs to the end of its message.
-        let use_memory = bot.is_none_or(|b| b.has_builtin(BotTool::Memory));
-
-        if use_memory {
+        let use_memory = input.bot.is_none_or(|bot| bot.has_builtin(BotTool::Memory));
+        let profile = if input.include_profile && use_memory {
             match user.memory_profile().await {
-                Ok(Some(profile)) if last_profile(chat) != Some(profile.as_str()) => {
-                    let _ = writeln!(ctx, "{profile}");
-                }
-                Ok(_) => {}
+                Ok(profile) => profile,
                 Err(error) => {
-                    log::warn!("unable to build the memory profile: {error}; user={user}")
+                    log::warn!("unable to build the memory profile: {error}; user={user}");
+                    None
                 }
             }
-        }
+        } else {
+            None
+        };
 
-        (!ctx.is_empty()).then_some(ctx)
+        let sections = StatefulSections {
+            client: Some(client_block(input.message)),
+            apps: apps_line(input.apps),
+            bots,
+            shelf: input.shelf.shelved_context(),
+            mcp_notes: input.shelf.offered_instructions(),
+            skills,
+            profile,
+        };
+
+        assemble_context(chat, ephemeral, sections)
     }
 }
 
-/// The block starting at `header` that the chat's context last carried, up to the next blank line.
-fn last_block<'a>(chat: &'a Conversation, header: &str) -> Option<&'a str> {
-    chat.entries()
+/// Assembles the developer message by combining ephemeral lines with any stateful sections whose
+/// Blake3 hash differs from the latest turn context after the most recent compaction boundary.
+fn assemble_context(
+    chat: &Conversation,
+    ephemeral: Vec<String>,
+    sections: StatefulSections,
+) -> Option<TurnContext> {
+    let prev = last_ctx_hashes(chat);
+    let mut next = BTreeMap::new();
+    let mut blocks = Vec::new();
+
+    if !ephemeral.is_empty() {
+        blocks.push(ephemeral.join("\n"));
+    }
+
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "client",
+        sections.client,
+        None,
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "apps",
+        sections.apps,
+        Some("Connected apps: none."),
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "bots",
+        sections.bots,
+        Some("Custom bots available via call_bot: none."),
+    );
+    emit_section(&prev, &mut next, &mut blocks, "shelf", sections.shelf, None);
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "mcp_notes",
+        sections.mcp_notes,
+        None,
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "skills",
+        sections.skills,
+        None,
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "profile",
+        sections.profile,
+        None,
+    );
+
+    if blocks.is_empty() {
+        return None;
+    }
+
+    Some(TurnContext {
+        content: blocks.join("\n\n"),
+        metadata: json!({ CTX_METADATA_KEY: next }),
+    })
+}
+
+fn emit_section(
+    prev: &BTreeMap<String, String>,
+    next: &mut BTreeMap<String, String>,
+    blocks: &mut Vec<String>,
+    key: &str,
+    value: Option<String>,
+    cleared_note: Option<&str>,
+) {
+    let hash = hash_section(value.as_deref());
+    let prev_hash = prev.get(key).map(String::as_str).unwrap_or("");
+    next.insert(key.to_owned(), hash.clone());
+
+    if hash == prev_hash {
+        return;
+    }
+
+    if let Some(text) = value {
+        blocks.push(text);
+    } else if !prev_hash.is_empty()
+        && let Some(note) = cleared_note
+    {
+        blocks.push(note.to_owned());
+    }
+}
+
+fn hash_section(content: Option<&str>) -> String {
+    match content {
+        Some(text) => blake3::hash(text.as_bytes()).to_hex().to_string(),
+        None => String::new(),
+    }
+}
+
+/// The section-hash snapshot carried by the latest turn context entry since the last compaction.
+fn last_ctx_hashes(chat: &Conversation) -> BTreeMap<String, String> {
+    let entries = chat.entries();
+    let since = entries
+        .iter()
+        .rposition(|entry| entry.is_summary() || entry.is_native_checkpoint())
+        .map_or(0, |at| at + 1);
+
+    entries[since..]
         .iter()
         .rev()
         .find_map(|entry| match &entry.kind {
-            EntryKind::Developer { content, .. } => content.find(header).map(|at| {
-                let index = &content[at..];
-                index
-                    .find("\n\n")
-                    .map_or(index, |end| &index[..end])
-                    .trim_end()
+            EntryKind::Developer {
+                tag: None,
+                metadata: Some(metadata),
+                ..
+            } => metadata.get(CTX_METADATA_KEY)?.as_object().map(|map| {
+                map.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect()
             }),
             _ => None,
         })
+        .unwrap_or_default()
 }
 
-/// The memory profile the chat's context last carried.
-fn last_profile(chat: &Conversation) -> Option<&str> {
-    chat.entries()
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.kind {
-            EntryKind::Developer { content, .. } => content
-                .find(PROFILE_HEADER)
-                .map(|at| content[at..].trim_end()),
-            _ => None,
-        })
+/// Client platform and rendering capability instructions for the turn.
+fn client_block(message: &Message) -> String {
+    let mut lines = Vec::new();
+
+    if let Some(platform) = message.platform {
+        lines.push(format!("The user is writing from {}.", platform.describe()));
+    }
+
+    if message.origin == (DeviceKind::Desktop {}) {
+        lines.push(
+            "The user is writing from their computer: phone actions such as alarms, \
+             maps, contacts and opening apps are not available in this turn."
+                .to_owned(),
+        );
+    }
+
+    if message.draws.charts {
+        lines.push(
+            "Their app draws charts under your reply: use show_stock_chart for a stock, \
+             index, currency or crypto price, and show_chart for numbers a tool or page \
+             gave you that read better as a chart."
+                .to_owned(),
+        );
+    }
+
+    lines.push(sources_line(message.draws.sources).to_owned());
+
+    if message.draws.cards {
+        lines.push(format!(
+            "Their app draws recommendation cards under your reply. When you recommend \
+             places to eat, drink or visit, films, shows, books, events or anything else \
+             to pick from, search first, then call show_cards with two to five, each with \
+             its real page URL and the part for its kind. Keep the reply short: what you \
+             looked for and which one you would pick, without repeating the cards' details. \
+             Products still go in show_products.{}",
+            if message.origin == (DeviceKind::Phone {}) {
+                " For a single place the user will go to, open_maps is still right."
+            } else {
+                ""
+            }
+        ));
+    }
+
+    lines.join("\n")
+}
+
+/// Enabled custom bots available for delegation via `call_bot`.
+fn bots_block(bots: &[BotRow]) -> Option<String> {
+    let enabled: Vec<_> = bots.iter().filter(|bot| bot.enabled).collect();
+
+    if enabled.is_empty() {
+        return None;
+    }
+
+    let mut out = String::from("Custom bots available via call_bot:");
+
+    for item in enabled {
+        let desc = item.description.trim();
+
+        if desc.is_empty() {
+            let _ = write!(out, "\n- {}", item.name);
+        } else {
+            let _ = write!(out, "\n- {}: {desc}", item.name);
+        }
+    }
+
+    Some(out)
 }
 
 /// `Location: 35.6938 N, 139.7034 E (3 min ago)`. The reverse-geocoded name is left out: it is often wrong.
