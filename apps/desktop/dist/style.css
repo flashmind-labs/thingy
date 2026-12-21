@@ -740,7 +740,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchart .px { text-align: right; display: grid; line-height: 20px; font-variant-numeric: tabular-nums }
 .dchart .px b { font-size: 18px }
 .dchart .up { color: var(--accent) } .dchart .down { color: var(--err) }
-.dchart .plot { position: relative; height: 150px; transition: opacity .15s }
+.dchart .plot { position: relative; min-height: 150px; transition: opacity .15s }
 .dchart .plot.wait { opacity: .35 }
 .dchart svg { display: block; overflow: visible }
 .dchart .gl { stroke: var(--border); stroke-dasharray: 2 4 }

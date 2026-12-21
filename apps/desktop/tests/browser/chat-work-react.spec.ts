@@ -387,6 +387,45 @@ test("bar chart hover tracks values and legend changes without replacing the plo
   await expect(plot.locator(".tipc")).toBeHidden();
 });
 
+test("bar chart wraps long category labels and keeps all axis text inside the card", async ({ page }) => {
+  const categories = ["Groceries", "Dining", "Utilities + phone", "Subscriptions", "Local transport", "Medical + pharmacy", "Other discretionary"];
+  const values = [1000, 800, 500, 300, 300, 500, 1600];
+  const chart = { title: "2027 monthly spending caps", kind: "bar", x: "category", categories, unit: "AED", series: [{ name: "Cap", points: values.map((y, x) => ({ x, y })) }], stock: null, source: "Proposed 2027 budget breakdown; totals AED 5,000/month" };
+  const history = [{ role: "user", text: "Show budget", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart }, { kind: "text", html: "<p>Redone as a bar chart.</p>" }], replies: [], model: "" }];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const card = page.locator(".dchart");
+  const svg = card.locator(".plot svg");
+  await expect(svg.locator("rect")).toHaveCount(7);
+
+  const layout = await card.evaluate(el => {
+    const cardBox = el.getBoundingClientRect();
+    const plotBox = el.querySelector(".plot")!.getBoundingClientRect();
+    const footBox = el.querySelector(".foot")!.getBoundingClientRect();
+    const texts = Array.from(el.querySelectorAll("svg text.ax"), node => {
+      const box = node.getBoundingClientRect();
+      return { text: node.textContent ?? "", left: box.left, right: box.right, top: box.top, bottom: box.bottom, anchoredMiddle: node.getAttribute("text-anchor") === "middle" };
+    });
+    return { cardBox: { left: cardBox.left, right: cardBox.right, bottom: cardBox.bottom }, plotBottom: plotBox.bottom, footTop: footBox.top, texts };
+  });
+
+  const xLabels = layout.texts.filter(t => t.anchoredMiddle).sort((a, b) => a.left - b.left);
+  const yLabels = layout.texts.filter(t => !t.anchoredMiddle);
+
+  expect(xLabels).toHaveLength(7);
+  expect(yLabels.length).toBeGreaterThanOrEqual(4);
+  for (let i = 1; i < xLabels.length; i++) {
+    expect(xLabels[i].left).toBeGreaterThan(xLabels[i - 1].right + 1);
+  }
+  for (const label of layout.texts) {
+    expect(label.left).toBeGreaterThanOrEqual(layout.cardBox.left);
+    expect(label.right).toBeLessThanOrEqual(layout.cardBox.right);
+    expect(label.bottom).toBeLessThanOrEqual(layout.footTop + 1);
+  }
+  expect(layout.plotBottom).toBeLessThanOrEqual(layout.footTop + 1);
+});
+
 test("area charts keep separate gradients and resize without replacing plot controls", async ({ page }) => {
   const makeChart = (title: string) => ({ title, kind: "area", x: "category", categories: ["One", "Two"], unit: "%", series: [{ name: "First", points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }], stock: null, source: "" });
   const tool = (chart: ReturnType<typeof makeChart>) => ({ name: "show_chart", label: "Show chart", success: true, route: null, file: null, images: [], products: null, cards: null, chart });
