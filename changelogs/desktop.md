@@ -7,6 +7,20 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.2] - 2026-12-21
+
+### Added
+
+- Desktop Appearance now switches between Classic light and Classic dark with your system. Existing theme choices stay in place until you select System.
+- Desktop chats show the local time beneath each prompt and reply, with the full date and time on hover.
+
+### Changed
+
+- Desktop Settings now groups related controls, highlights the current page and keeps navigation available in narrow windows. The Secrets form shows where each value can be sent.
+- Desktop: unified connected MCP servers into the Connected section under Settings > Apps (and the Settings sidebar/overview) instead of showing a separate Your MCP servers section.
+- Desktop: removed the bundled local server ("Run on this Mac") and Postgres sidecar so the desktop app stays lightweight and always connects to a hosted or self-hosted server (including local Docker).
+- Desktop: Settings > Apps now suggests only Composio alongside Fastmail.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

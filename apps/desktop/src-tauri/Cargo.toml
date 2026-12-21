@@ -1,6 +1,6 @@
 [package]
 name = "thingy-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Thingy desktop: the assistant's chat window and a quick-access tray bar"
