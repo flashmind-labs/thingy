@@ -49,7 +49,7 @@ async fn no_tool_that_sets_up_routines_is_left() {
     let store = db.store().await.expect("store opens");
     let user = User::for_test(store.clone(), "user");
     let mut registry = ToolRegistry::new();
-    register_tools(&mut registry, store, user, None);
+    register_tools(&mut registry, store, user, None, None);
     assert!(registry.contains("cron_create"));
     remove_changing_tools(&mut registry);
 
@@ -66,7 +66,7 @@ async fn a_local_reminder_time_is_read_in_the_users_timezone() {
     let store = db.store().await.expect("store opens");
     let user = User::for_test(store.clone(), "user");
     let mut registry = ToolRegistry::new();
-    register_tools(&mut registry, store, user, Some("Asia/Singapore"));
+    register_tools(&mut registry, store, user, None, Some("Asia/Singapore"));
     let tool = registry
         .get("schedule_once")
         .expect("schedule_once registered");
@@ -231,10 +231,12 @@ async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
         .await
         .expect("timezone saved");
     let mut registry = ToolRegistry::new();
+    let current_chat = Uuid::new_v4().to_string();
     register_tools(
         &mut registry,
         store.clone(),
         user.clone(),
+        Some(&current_chat),
         Some("Europe/Madrid"),
     );
 
@@ -243,7 +245,7 @@ async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
     let first = create
         .execute(ToolContext::new(
             "c1",
-            json!({"schedule": "0 8 * * *", "task": "Check morning mail"}),
+            json!({"schedule": "0 8 * * *", "task": "Check morning mail", "chat": "new"}),
             None,
             &cancel,
         ))
@@ -253,24 +255,66 @@ async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
     let second = create
         .execute(ToolContext::new(
             "c2",
-            json!({"schedule": "0 18 * * *", "task": "Check evening mail"}),
+            json!({"schedule": "0 18 * * *", "task": "Check evening mail", "chat": "new"}),
             None,
             &cancel,
         ))
         .await
         .expect("second create runs");
     assert!(second.is_success(), "{}", second.output());
+    let attached = create
+        .execute(ToolContext::new(
+            "c2b",
+            json!({"schedule": "0 * * * *", "task": "Check upload progress"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("attached create runs");
+    assert!(attached.is_success(), "{}", attached.output());
+
+    let invalid = create
+        .execute(ToolContext::new(
+            "c2c",
+            json!({"schedule": "0 * * * *", "task": "Bad target", "chat": "other"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("invalid target handled");
+    assert!(!invalid.is_success());
+
+    let unknown = create
+        .execute(ToolContext::new(
+            "c2d",
+            json!({"schedule": "0 * * * *", "task": "Bad field", "extra": true}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("unknown field handled");
+    assert!(!unknown.is_success());
 
     let crons = user.list_crons().await.expect("crons load");
-    assert_eq!(crons.len(), 2);
-    let first_chat = crons[0].chat_id.as_deref().expect("first has chat_id");
-    let second_chat = crons[1].chat_id.as_deref().expect("second has chat_id");
-    assert_ne!(first_chat, second_chat);
-
-    let target = crons
+    assert_eq!(crons.len(), 3);
+    let morning = crons
         .iter()
         .find(|c| c.prompt == "Check morning mail")
         .expect("morning routine found");
+    let evening = crons
+        .iter()
+        .find(|c| c.prompt == "Check evening mail")
+        .expect("evening routine found");
+    let upload = crons
+        .iter()
+        .find(|c| c.prompt == "Check upload progress")
+        .expect("upload routine found");
+    assert_ne!(morning.chat_id.as_deref(), Some(current_chat.as_str()));
+    assert_ne!(evening.chat_id.as_deref(), Some(current_chat.as_str()));
+    assert_ne!(morning.chat_id, evening.chat_id);
+    assert_eq!(upload.chat_id.as_deref(), Some(current_chat.as_str()));
+
+    let target = morning;
     user.record_cron_run_start(&target.id, "run-1")
         .await
         .expect("start recorded");
@@ -300,4 +344,65 @@ async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
     assert_eq!(runs[0]["notified"], false);
     assert_eq!(runs[0]["note"], "No urgent emails found.");
     assert!(runs[0]["finished_at"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn schedule_once_defaults_to_current_chat_and_supports_new_chat() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store opens");
+    let user = User::for_test(store.clone(), "user");
+    let current_chat = Uuid::new_v4().to_string();
+    let mut registry = ToolRegistry::new();
+    register_tools(
+        &mut registry,
+        store,
+        user.clone(),
+        Some(&current_chat),
+        Some("UTC"),
+    );
+
+    let cancel = CancellationToken::new();
+    let once = registry
+        .get("schedule_once")
+        .expect("schedule_once registered");
+    let attached = once
+        .execute(ToolContext::new(
+            "o1",
+            json!({"datetime": "2099-10-05T11:30:00", "task": "Check upload again"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("attached schedule_once runs");
+    assert!(attached.is_success(), "{}", attached.output());
+
+    let separate = once
+        .execute(ToolContext::new(
+            "o2",
+            json!({"datetime": "2099-10-05T12:30:00", "task": "Call dentist", "chat": "new"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("separate schedule_once runs");
+    assert!(separate.is_success(), "{}", separate.output());
+
+    let crons = user.list_crons().await.expect("crons load");
+    let attached_cron = crons
+        .iter()
+        .find(|c| c.prompt == "Check upload again")
+        .expect("attached reminder found");
+    let separate_cron = crons
+        .iter()
+        .find(|c| c.prompt == "Call dentist")
+        .expect("separate reminder found");
+    assert_eq!(
+        attached_cron.chat_id.as_deref(),
+        Some(current_chat.as_str())
+    );
+    assert_ne!(
+        separate_cron.chat_id.as_deref(),
+        Some(current_chat.as_str())
+    );
+    assert!(separate_cron.chat_id.is_some());
 }

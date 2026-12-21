@@ -61,6 +61,8 @@ export type SuggestState = { kind: "idle" } | { kind: "busy" } | { kind: "failed
 
 const IDLE: SuggestState = { kind: "idle" };
 export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
+/// Called when editing finishes or cancels; null returns to Routines.
+let formDone: (() => void) | null = null;
 export const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
 export const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -245,8 +247,9 @@ export function routineSchedule() {
 }
 
 /// Opens the form on `edit`, or empty for a new routine.
-export function renderRoutineNew(edit: Cron | null = null, fields: Partial<RoutineForm> = {}) {
+export function renderRoutineNew(edit: Cron | null = null, fields: Partial<RoutineForm> = {}, onDone: (() => void) | null = null) {
   S.view = "rnew";
+  formDone = onDone;
   Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
   drawRoutineNew();
   $$("#nrlabel").focus();
@@ -275,8 +278,16 @@ export function routineFields(schedule: string): Partial<RoutineForm> {
 }
 
 /// Edits routine `c`'s name and schedule. What it does stays as it is.
-export function renderRoutineEdit(c: Cron) {
-  renderRoutineNew(c, { label: c.label, prompt: c.prompt, ...routineFields(c.schedule) });
+export function renderRoutineEdit(c: Cron, onDone: (() => void) | null = null) {
+  renderRoutineNew(c, { label: c.label, prompt: c.prompt, ...routineFields(c.schedule) }, onDone);
+}
+
+/// Leaves the routine editor, returning to where it was opened from.
+export function cancelRoutineForm() {
+  const done = formDone;
+  formDone = null;
+  if (done) done();
+  else renderRoutines();
 }
 
 export function drawRoutineNew() {
@@ -288,19 +299,19 @@ export function drawRoutineNew() {
     repeat: (repeat: Repeat) => { NR.repeat = repeat; drawRoutineNew(); },
     day: (d: number) => { NR.days = NR.days.includes(d) ? NR.days.filter(x => x !== d) : [...NR.days, d]; drawRoutineNew(); },
     suggest: () => void suggestRoutineName(),
-    go: () => void createRoutine(), cancel: () => void renderRoutines(),
+    go: () => void createRoutine(), cancel: () => cancelRoutineForm(),
   } }));
 }
 
 /// Why the form's schedule is not complete.
 const scheduleMissing = () => NR.repeat === "week" ? "Pick at least one day" : "Set when it runs";
 
-/// Sends `call` for the form, then shows Routines, or the form again with
+/// Sends `call` for the form, then leaves the editor, or shows it again with
 /// the error.
 async function submitForm(call: Promise<unknown>) {
   try {
     await call;
-    if (S.view === "rnew") renderRoutines();
+    if (S.view === "rnew") cancelRoutineForm();
   } catch (e) {
     NR.error = String(e);
     NR.busy = false;
@@ -356,7 +367,7 @@ export async function saveRoutine() {
   if (NR.error) return drawRoutineNew();
   const label = NR.label.trim();
   const changed = { label: label && label !== c.label ? label : null, schedule: sameSchedule(schedule, c.schedule) ? null : schedule };
-  if (changed.label == null && changed.schedule == null) return renderRoutines();
+  if (changed.label == null && changed.schedule == null) return cancelRoutineForm();
   NR.busy = true;
   return submitForm(invoke("update_cron", { id: c.id, ...changed }));
 }

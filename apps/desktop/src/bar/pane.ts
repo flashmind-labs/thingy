@@ -15,7 +15,7 @@ import { renderInvitePhone, renderLink, renderRevoked } from "./link.ts";
 
 import { renderMemories } from "../lists/memories.ts";
 
-import { renderRoutines, routineWhen } from "../lists/routines.ts";
+import { renderRoutineEdit, renderRoutines, routineWhen, type Cron } from "../lists/routines.ts";
 import { renderSettings, settingsBack } from "../settings/settings.ts";
 import { renderSkills } from "../lists/skills.ts";
 import type { Status } from "./views.ts";
@@ -65,6 +65,10 @@ function backOn() {
 export const pane = {
   /// A routine's schedule in words, as Routines shows it.
   when: routineWhen,
+  /// Opens the routine editor for `routine`, calling `onDone` when saved or cancelled.
+  editRoutine(routine: Cron, onDone?: () => void) {
+    renderRoutineEdit(routine, onDone ?? null);
+  },
   /// Hands the pane what the window does for it.
   connect: connectWindow,
   /// Draws Settings into `el`, the window's sheet, leaving the pane as it

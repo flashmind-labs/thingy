@@ -29,7 +29,7 @@ import { viewerKeys } from "../chat/media.ts";
 import { arrowKey, drawMemories, M, memKeys, renderMemories } from "../lists/memories.ts";
 import { discardNote, stopDictation } from "../chat/dictation.ts";
 
-import { createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
+import { cancelRoutineForm, createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { K, renderSkills, skillAction, skillKeys } from "../lists/skills.ts";
 import { answerWork, waitingQuestion } from "./work.ts";
@@ -65,7 +65,7 @@ function backStep(): (() => unknown) | null {
   if (S.view === "grants") return renderRoutines;
 
   if (S.view === "skills" && K.mode !== "list") return () => skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
-  if (S.view === "rnew") return renderRoutines;
+  if (S.view === "rnew") return cancelRoutineForm;
   if (S.view === "appperms" || S.view === "mcp") return renderApps;
   if (S.view === "apps" && A.adding) return cancelServerAdd;
   if (S.view === "apps") return () => renderSettings();

@@ -13,6 +13,7 @@ import type { Status } from "../bar/views.ts";
 import { mountNotices } from "./notices.ts";
 import { mountCredits } from "./credits.ts";
 import { mountContext } from "./context.ts";
+import { mountChatRoutines } from "./chat-routines.ts";
 import { mountMacAccess, openMacAccess } from "./mac-access.tsx";
 import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
@@ -36,6 +37,7 @@ mountServerConnection();
 mountNotices();
 mountCredits();
 mountContext();
+mountChatRoutines();
 mountMacAccess();
 initPalette({ go, ask: askThingy, settings: openSettings });
 

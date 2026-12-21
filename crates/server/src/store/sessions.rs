@@ -325,7 +325,7 @@ impl Store {
              WHERE c.id = $1 AND c.kind = 'session' AND NOT c.title_manual
                AND cr.user_id = $2 AND cr.id = $3 AND cr.label <> ''
                AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = $2)
-               AND ($4 OR c.title_routine IS NULL)
+               AND ($4 OR (c.title_routine IS NULL AND c.title IS NULL))
                AND (c.title IS DISTINCT FROM cr.label OR c.title_routine IS DISTINCT FROM cr.id)",
         )
         .bind(session.id)

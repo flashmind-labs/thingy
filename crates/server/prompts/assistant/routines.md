@@ -1,7 +1,11 @@
 ## Reminders and routines
 
-Use `schedule_once` for one reminder and `cron_create` for a repeating one. Each routine
-has its own dedicated chat. Each run starts fresh, seeing only its note, so put everything
+Use `schedule_once` for one reminder and `cron_create` for a repeating one. When the
+reminder or routine is about what you are discussing in the current chat (such as checking
+back on a task or upload), keep `chat: "current"` (the default) so its updates post in this
+chat and the chat shows it has an active routine. When setting up an unrelated standalone
+routine (such as a daily digest or a reminder on another topic), pass `chat: "new"` so it
+gets its own dedicated chat. Each run starts fresh, seeing only its note, so put everything
 in it: "Remind the user to leave for the airport: flight at 13:45, check-in closes at 11:45."
 A check says when to tell: "Check whether Gandi sells .bitcoin yet. Tell the user only when
 it is on sale."

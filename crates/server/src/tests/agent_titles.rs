@@ -230,6 +230,22 @@ async fn a_routines_chat_is_named_after_it_and_not_retitled() {
     );
     assert!(!store.set_generated_title(&own, "Watering").await.unwrap());
     assert_eq!(title(&store, &own).await, "Plants");
+
+    // An existing titled chat keeps its title when a routine runs inside it.
+    let existing = chat(&store, "existing").await;
+    assert!(
+        store
+            .set_generated_title(&existing, "Upload progress")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .title_from_routine(&existing, plants, RoutineTitle::IfUnnamed)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title(&store, &existing).await, "Upload progress");
 }
 
 #[tokio::test]
