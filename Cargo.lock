@@ -1727,7 +1727,8 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 [[package]]
 name = "flashmind"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef62b609c1f3e3543c4ac8e94e86fbdea0b50b8cd7fb79b5301971300f0f4fd6"
 dependencies = [
  "flashmind-core",
  "flashmind-cron",
@@ -1740,7 +1741,8 @@ dependencies = [
 [[package]]
 name = "flashmind-core"
 version = "0.6.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a2b2f40ed814ffdde966610029c547008e2f525ffdd164a70a5a9199252a36c"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1763,7 +1765,8 @@ dependencies = [
 [[package]]
 name = "flashmind-cron"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c304114053444a5c337e559be03e0f47c0010bf166993226e1023cd2de3bc05f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1784,7 +1787,8 @@ dependencies = [
 [[package]]
 name = "flashmind-llm"
 version = "0.6.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06dd6d09a34ebca83c82731c4b22a171d1dc87f7a86136c82532717607111486"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1818,7 +1822,8 @@ dependencies = [
 [[package]]
 name = "flashmind-memory"
 version = "0.5.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a3fe9d2655b64abf1a6a8aed12d7ba184bf204ac22534dd49ebf46cc460ca10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1843,7 +1848,8 @@ dependencies = [
 [[package]]
 name = "flashmind-tools"
 version = "0.6.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5068a34e9cfaa1c54525883f1f2068353f2e69dad8574ebd40f3a4d17ea9df2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1883,7 +1889,8 @@ dependencies = [
 [[package]]
 name = "flashmind-types"
 version = "0.6.0"
-source = "git+https://github.com/flashmind-labs/flashmind.git#ecf22dd0720351473b15600916de1faab1a92233"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20379d4d3c94cae80dca964c358f5a41aea07a771d5fe183e474a915a7905c16"
 dependencies = [
  "anyhow",
  "async-trait",
