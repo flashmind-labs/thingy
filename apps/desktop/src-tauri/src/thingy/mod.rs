@@ -6,7 +6,6 @@ pub(crate) mod assistant;
 pub(crate) mod connection;
 pub(crate) mod devices;
 pub(crate) mod identity;
-pub(crate) mod local;
 mod run;
 pub(crate) mod signout;
 

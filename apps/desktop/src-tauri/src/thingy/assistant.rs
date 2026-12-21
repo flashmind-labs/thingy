@@ -14,10 +14,7 @@ use crate::{
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
-use thingy_desktop_core::{
-    events::{CoreEvent, Events},
-    local::LocalServer,
-};
+use thingy_desktop_core::events::{CoreEvent, Events};
 use thingy_proto::link::{SignIn, read_sign_in};
 
 /// What starts an assistant's link.
@@ -97,8 +94,6 @@ async fn connect(
         .parse::<AssistantAddress>()
         .map_err(|e| DesktopError::BadRequest(e.to_string()))?;
     let moved = thingy.connect_assistant(address, code).await?;
-    // A server of its own is no longer needed.
-    app.state::<Arc<LocalServer>>().stop().await;
     connected(app, moved);
     Ok(())
 }

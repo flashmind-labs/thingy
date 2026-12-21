@@ -85,7 +85,6 @@ fn message(event: CoreEvent) -> Option<Message> {
             Value::String(slug),
         ),
         CoreEvent::McpSignedIn(failed) => (To::Only(&[bar::LABEL]), "mcp-signed-in", json(failed)),
-        CoreEvent::LocalServer(status) => (To::Every, "local-server", json(status)),
     };
 
     Some(Message { to, name, payload })

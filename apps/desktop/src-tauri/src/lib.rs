@@ -24,7 +24,6 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use thingy::{Thingy, state::StateFile};
 use thingy_desktop_core::events::Events;
-use thingy_desktop_core::local::{Bundle, LocalServer};
 use thingy_desktop_core::thingy::{Chats, Setup};
 use voice::Voice;
 
@@ -156,12 +155,6 @@ pub fn run() {
             thingy::assistant::assistant,
             thingy::assistant::connect_assistant,
             thingy::assistant::scan_assistant,
-            thingy::local::local_server,
-            thingy::local::restart_local_server,
-            thingy::local::run_on_this_mac,
-            thingy::local::set_local_key,
-            thingy::local::set_local_optional_key,
-            thingy::local::use_remote_server,
             thingy::devices::invite_phone,
             thingy::devices::join_account,
             thingy::devices::list_devices,
@@ -385,7 +378,6 @@ fn quit(app: &AppHandle) {
     }
 
     hide_windows(app);
-    thingy::local::stop_for_quit(app);
     // However Thingy quits, a downloaded update is installed for next time.
     // With none this returns at once.
     platform::update::install(app);
@@ -450,15 +442,6 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         Err(e) => log::warn!("metrics unavailable: {e:#}"),
     }
 
-    // The server this app can run here, made before the connection, which
-    // dials it while the app runs it.
-    let local = Arc::new(LocalServer::new(
-        &dir,
-        Bundle::find(),
-        thingy_desktop_core::identity::secret_key(&identity).public(),
-        events.clone(),
-    ));
-    app.manage(local.clone());
     let (thingy, notices) = Thingy::start(Setup {
         identity,
         server: thingy::SERVER_ENABLED,
@@ -466,7 +449,6 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         chats,
         events: events.clone(),
         local: thingy::LOCAL_DEFAULT,
-        this_mac: local.address(),
         version: env!("CARGO_PKG_VERSION"),
     });
     app.manage(thingy.clone());
@@ -561,7 +543,6 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     }
 
     refresh_login_item(&handle);
-    thingy::local::start_at_launch(&handle);
     Ok(())
 }
 

@@ -90,8 +90,6 @@ impl From<AssistantAddress> for String {
 pub enum AddressSource {
     /// `THINGY_SERVER_URL` as the app was started. Fixed until it quits.
     Started,
-    /// The server the app runs on this Mac.
-    ThisMac,
     /// Saved by the connect screen or a `thingy://assistant` link.
     Saved,
     /// `THINGY_SERVER_URL` as the app was built.
@@ -111,15 +109,13 @@ pub struct ServerChoice {
 #[derive(Debug, Default)]
 pub struct Candidates<'a> {
     pub started_with: Option<String>,
-    /// The server on this Mac, when the app runs it.
-    pub this_mac: Option<&'a str>,
     pub saved: Option<&'a AssistantAddress>,
     pub built_with: Option<&'a str>,
     pub local: Option<&'a str>,
 }
 
-/// The address started with, unless it is empty, then the server on this
-/// Mac, the saved one, the one built in and the local one. None when there is none: the app asks for one.
+/// The address started with, unless it is empty, then the saved one, the one
+/// built in and the local one. None when there is none: the app asks for one.
 pub fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> {
     let choice = |address: String, source| ServerChoice { address, source };
     let filled = |address: &&str| !address.trim().is_empty();
@@ -128,11 +124,6 @@ pub fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> {
         .started_with
         .filter(|address| !address.trim().is_empty())
         .map(|address| choice(address, AddressSource::Started))
-        .or_else(|| {
-            candidates
-                .this_mac
-                .map(|address| choice(address.to_owned(), AddressSource::ThisMac))
-        })
         .or_else(|| {
             candidates
                 .saved

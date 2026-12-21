@@ -10,8 +10,8 @@ use crate::{
     identity::{Identity, secret_key},
     link::{self, SERVER_VARIABLE},
     state::{
-        Appearance, AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, ServerMode, StateFile,
-        WindowFrame, Zoom,
+        Appearance, AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame,
+        Zoom,
     },
     thingy::Chats,
     voice::audio::Mics,
@@ -47,11 +47,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long reaching a server may take. Without a limit an unreachable
 /// server held every call behind it for good.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long the server on this Mac may take to answer once started: it
-/// sets up its database first.
-const LOCAL_READY: Duration = Duration::from_secs(120);
-/// How long one try to reach the server on this Mac may take.
-const LOCAL_TRY: Duration = Duration::from_secs(10);
 /// Chats remembered as live ones, for the mic in the chat list.
 const MAX_LIVE_CHATS: usize = 200;
 
@@ -67,9 +62,6 @@ pub struct Setup {
     /// The server a development build reaches when it has no other
     /// address, None in a released app, which asks for one.
     pub local: Option<&'static str>,
-    /// Where the server on this Mac answers, used while the saved mode is
-    /// `ServerMode::ThisMac`. None in a build without one.
-    pub this_mac: Option<String>,
     /// The app's version, which its requests name.
     pub version: &'static str,
 }
@@ -116,16 +108,14 @@ impl Thingy {
             chats,
             events,
             local,
-            this_mac,
             version,
         } = setup;
         let (tx, rx) = mpsc::unbounded_channel();
         let saved = file.load();
         crate::desktop::privacy::set(saved.privacy.clone());
         crate::desktop::background::set(saved.background);
-        let this_mac = this_mac.filter(|_| saved.server_mode == ServerMode::ThisMac);
         let choice = server
-            .then(|| link::server_choice(this_mac.as_deref(), saved.assistant.as_ref(), local))
+            .then(|| link::server_choice(saved.assistant.as_ref(), local))
             .flatten();
         let server =
             choice.and_then(
@@ -224,51 +214,6 @@ impl Thingy {
         Ok(self.use_assistant(client, address))
     }
 
-    /// Talks to the server on this Mac at `address` from now on, once it
-    /// answers this app's key, and keeps doing so on the next launch. The
-    /// app owns it, as the config the app started it on says, so this is
-    /// the link. Returns whether the app talked to another server before.
-    pub async fn use_this_mac(&self, address: &str) -> Result<bool> {
-        self.refuse_if_started()?;
-        let client = Arc::new(client_at(address, &self.identity, self.version)?);
-        until_answers(&client).await?;
-        let choice = ServerChoice {
-            address: address.to_owned(),
-            source: AddressSource::ThisMac,
-        };
-        Ok(self.use_server(client, choice, |s| s.server_mode = ServerMode::ThisMac))
-    }
-
-    /// Goes back to the server at the saved address. With none the app has
-    /// no server, and asks for an address. Returns whether the app talked to
-    /// another server before.
-    pub fn use_remote(&self) -> Result<bool> {
-        self.refuse_if_started()?;
-        let saved = self.saved().assistant.clone();
-
-        if let Some(address) = saved {
-            let client = Arc::new(client_at(
-                &address.to_string(),
-                &self.identity,
-                self.version,
-            )?);
-            return Ok(self.use_assistant(client, address));
-        }
-
-        let moved = self.address().is_some();
-        self.stop_events();
-        self.chats.clear();
-        *self.server.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        self.replaced.send_modify(|count| *count += 1);
-        self.update_saved(|s| s.server_mode = ServerMode::Remote);
-        Ok(moved)
-    }
-
-    /// Where the assistant runs, as saved.
-    pub fn server_mode(&self) -> ServerMode {
-        self.saved().server_mode
-    }
-
     /// An app started with `THINGY_SERVER_URL` keeps that server.
     fn refuse_if_started(&self) -> Result<()> {
         if self
@@ -293,7 +238,6 @@ impl Thingy {
         };
         self.use_server(client, choice, |s| {
             s.assistant = Some(address);
-            s.server_mode = ServerMode::Remote;
         })
     }
 
@@ -954,30 +898,6 @@ fn answers_this_key<T>(
         }
         .to_owned(),
     ))
-}
-
-/// Waits until the server on this Mac answers this app's key, trying again
-/// while it starts.
-async fn until_answers(client: &Client) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + LOCAL_READY;
-
-    loop {
-        let failed = match timeout(LOCAL_TRY, client.call(&ListDevices {})).await {
-            Ok(Ok(_)) => return Ok(()),
-            Ok(Err(e)) if refusal(&e).is_some() => return Err(e.into()),
-            Ok(Err(e)) => e,
-            Err(_) => anyhow::anyhow!("no answer in {} seconds", LOCAL_TRY.as_secs()),
-        };
-
-        if tokio::time::Instant::now() >= deadline {
-            return Err(DesktopError::Other(
-                failed.context("the server on this Mac did not answer"),
-            ));
-        }
-
-        log::debug!("the server on this Mac does not answer yet: {failed:#}");
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
 }
 
 /// What `connect` makes, or an error once `limit` passes without it.

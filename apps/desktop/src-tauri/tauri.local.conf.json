@@ -1,8 +1,0 @@
-{
-  "bundle": {
-    "externalBin": ["binaries/thingy-server"],
-    "resources": {
-      "local-server/postgres/": "postgres/"
-    }
-  }
-}
