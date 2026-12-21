@@ -18,6 +18,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ use uuid::Uuid;
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Maximum characters of payload preview kept in the event detail.
 const PREVIEW_CHARS: usize = 500;
+/// Maximum characters of payload handed directly to a woken webhook turn.
+const WAKE_PAYLOAD_CHARS: usize = 4000;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -83,25 +86,46 @@ pub(crate) async fn receive(
         log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
     }
 
-    if let Some(bot_id) = webhook.bot_id.as_deref()
-        && let Some(user) = app.user(&webhook.user_id)
-    {
-        let chat = webhook
-            .chat_id
-            .as_deref()
-            .and_then(|id| Uuid::parse_str(id).ok());
+    let chat = webhook
+        .chat_id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let has_prompt = webhook
+        .prompt
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+    let direct_wake = webhook.bot_id.is_some() || has_prompt || chat.is_some();
+
+    if direct_wake && let Some(user) = app.user(&webhook.user_id) {
+        let raw_text = clip(&event.raw.to_string(), WAKE_PAYLOAD_CHARS);
         let wake_event = crate::routines::wake::Event {
             label: event.summary.clone(),
-            description: event
-                .detail
-                .clone()
-                .unwrap_or_else(|| event.summary.clone()),
-            data: event.ids.clone(),
+            description: match webhook
+                .prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                Some(prompt) => format!("{}\n\nInstructions: {prompt}", event.summary),
+                None => event.summary.clone(),
+            },
+            data: json!({
+                "webhook_id": webhook.id,
+                "webhook_name": webhook.name,
+                "delivery_id": delivery_id,
+                "payload": raw_text,
+            }),
         };
-        if let Err(error) =
-            crate::routines::wake::wake_bot(&app, &user, bot_id, chat, wake_event).await
+        if let Err(error) = crate::routines::wake::wake_webhook(
+            &app,
+            &user,
+            webhook.bot_id.as_deref(),
+            chat,
+            wake_event,
+        )
+        .await
         {
-            log::warn!("webhooks: failed to wake bot {bot_id}: {error:#}");
+            log::warn!("webhooks: failed to wake webhook {}: {error:#}", webhook.id);
         }
     } else {
         submit(&app, &webhook.user_id, event).await;
@@ -119,12 +143,20 @@ pub(crate) async fn receive(
 
 /// Verifies `secret` against standard webhook headers:
 /// - `X-Hub-Signature-256: sha256=<hex>` or `X-Webhook-Signature: sha256=<hex>`
+/// - Standard Webhooks / Svix (`webhook-signature: v1,<base64>` with `webhook-id` & `webhook-timestamp`)
 /// - `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>`
 pub(crate) fn verify_secret(secret: &str, headers: &HeaderMap, body: &[u8]) -> bool {
     if let Some(sig) = header_str(headers, "x-hub-signature-256")
         .or_else(|| header_str(headers, "x-webhook-signature"))
     {
         return verify_hmac_sha256(secret, sig, body);
+    }
+
+    if let Some(sig) = header_str(headers, "webhook-signature")
+        && let Some(msg_id) = header_str(headers, "webhook-id")
+        && let Some(ts) = header_str(headers, "webhook-timestamp")
+    {
+        return verify_standard_webhook(secret, msg_id, ts, sig, body);
     }
 
     if let Some(given) = header_str(headers, "x-webhook-secret") {
@@ -140,6 +172,38 @@ pub(crate) fn verify_secret(secret: &str, headers: &HeaderMap, body: &[u8]) -> b
     }
 
     false
+}
+
+/// Verifies Standard Webhooks / Svix HMAC-SHA256 (`v1,<base64>` over `<id>.<timestamp>.<body>`).
+fn verify_standard_webhook(
+    secret: &str,
+    msg_id: &str,
+    timestamp: &str,
+    header_value: &str,
+    body: &[u8],
+) -> bool {
+    let key_bytes = match secret.strip_prefix("whsec_") {
+        Some(rest) => BASE64
+            .decode(rest)
+            .unwrap_or_else(|_| secret.as_bytes().to_vec()),
+        None => secret.as_bytes().to_vec(),
+    };
+    let Ok(mut mac) = HmacSha256::new_from_slice(&key_bytes) else {
+        return false;
+    };
+    mac.update(msg_id.as_bytes());
+    mac.update(b".");
+    mac.update(timestamp.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    let expected = mac.finalize().into_bytes();
+
+    header_value.split_whitespace().any(|entry| {
+        entry
+            .strip_prefix("v1,")
+            .and_then(|b64| BASE64.decode(b64).ok())
+            .is_some_and(|given| constant_time_eq(&expected, &given))
+    })
 }
 
 fn verify_hmac_sha256(secret: &str, header_value: &str, body: &[u8]) -> bool {

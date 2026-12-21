@@ -75,7 +75,10 @@ function PublicUrlForm({ state, update }: { state: WebhooksState; update: StateE
   };
 
   return <form className="dform" aria-label="Public URL" onSubmit={e => { e.preventDefault(); void save(value); }}>
-    {state.http_listen && <div className="kv"><span>Local HTTP origin</span><span className="dmono">{state.http_listen}</span></div>}
+    {state.http_listen && <div className="dfield">
+      <span>Local HTTP origin</span>
+      <div className="f"><span className="dmono" style={{ fontSize: 13, userSelect: "text" }}>{state.http_listen}</span></div>
+    </div>}
     <Field label="Server public URL" hint="Full http:// or https:// URL pointing at this server, e.g. https://hooks.example.com" field="public_url" error={error}>
       <input id="webhook-public-url" className="dmono" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy}
         value={value} onChange={e => setValue(e.currentTarget.value)} />
@@ -145,7 +148,7 @@ function CreateWebhookForm({ bots, update, onCreated }: { bots: Bot[]; update: S
       <input id="webhook-secret" type="password" maxLength={512} placeholder="Paste a shared secret or leave blank" autoComplete="off" spellCheck={false} disabled={busy}
         value={draft.secret} onChange={e => { const secret = e.currentTarget.value; setDraft(d => ({ ...d, secret })); }} />
     </Field>
-    {draft.secret.trim() === "" && <label className="dline">
+    {draft.secret.trim() === "" && <label className="dline" style={{ fontSize: 13, color: "var(--fg)", cursor: "pointer" }}>
       <input type="checkbox" checked={draft.generate_secret} disabled={busy}
         onChange={e => { const generate_secret = e.currentTarget.checked; setDraft(d => ({ ...d, generate_secret })); }} />
       <span>Generate a signing secret automatically</span>
@@ -293,7 +296,7 @@ function EditForm({ draft, bots, hasSecret, busy, error, change, save, cancel }:
       <input type="password" maxLength={512} placeholder="Replace secret" autoComplete="off" spellCheck={false} disabled={busy || draft.clear_secret}
         value={draft.secret} onChange={e => change({ ...draft, secret: e.currentTarget.value })} />
     </Field>
-    {hasSecret && <label className="dline">
+    {hasSecret && <label className="dline" style={{ fontSize: 13, color: "var(--fg)", cursor: "pointer" }}>
       <input type="checkbox" checked={draft.clear_secret} disabled={busy}
         onChange={e => change({ ...draft, clear_secret: e.currentTarget.checked, secret: e.currentTarget.checked ? "" : draft.secret })} />
       <span>Remove signing secret</span>
@@ -323,12 +326,12 @@ function EditForm({ draft, bots, hasSecret, busy, error, change, save, cancel }:
 function Field({ label, hint, field, error, children }: {
   label: string; hint: string | null; field: WebhookField; error: WebhookError | null; children: ReactNode;
 }) {
-  return <div className="dfield">
-    <label className="dlabel">{label}</label>
+  const wrong = error?.field === field ? error.message : null;
+  return <label className={`dfield${wrong === null ? "" : " err"}`}>
+    <span>{label}</span>
     {children}
-    {error?.field === field ? <div className="derr" role="alert">{error.message}</div>
-      : hint !== null && <div className="dmuted">{hint}</div>}
-  </div>;
+    {(wrong ?? hint) !== null && <small className="note" role={wrong === null ? undefined : "alert"}>{wrong ?? hint}</small>}
+  </label>;
 }
 
 function formatDate(ms: number): string {
