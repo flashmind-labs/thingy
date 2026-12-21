@@ -45,26 +45,27 @@ export function chatHints() {
   const e = here();
   const make = (items: readonly Hint[]): HintViewModel => hintModel(items);
   const approval = e?.approval, question = !approval && !e?.run && waitingQuestion(S.session);
+  const escHint: Hint[] = PANE ? [] : [S.session !== null || S.botId !== null ? ["esc", "back"] : ["esc", "to hide"]];
 
   if (approval || question) {
     const once = question ? forRoutine(question.action) : approval?.once;
-    return make([[`⌘${ICON.ret}`, "allow"], ...(once ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "to hide"]]);
+    return make([[`⌘${ICON.ret}`, "allow"], ...(once ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ...escHint]);
   }
 
   const editQueued: Hint[] = queued.get(S.session)?.list.length ? [["↑", "edit queued"]] : [];
-  if (e?.run) return make([[ICON.ret, canSteer() ? "send to the reply" : "queue"], ...(editQueued.length ? [[`⌘${ICON.ret}`, "send now"] as Hint] : []), ...editQueued, ["⌘.", "stop"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (queued.get(S.session)?.held) return make([[`⌘${ICON.ret}`, "send queued"], ...editQueued, newHint(), ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (attachedCount()) return make([[ICON.ret, "send"], ["⌘V", "paste"], ["⌫", "remove last"], ["esc", "to hide"]]);
+  if (e?.run) return make([[ICON.ret, canSteer() ? "send to the reply" : "queue"], ...(editQueued.length ? [[`⌘${ICON.ret}`, "send now"] as Hint] : []), ...editQueued, ["⌘.", "stop"], ["⌘K", "chats"], ...escHint]);
+  if (queued.get(S.session)?.held) return make([[`⌘${ICON.ret}`, "send queued"], ...editQueued, newHint(), ["⌘K", "chats"], ...escHint]);
+  if (attachedCount()) return make([[ICON.ret, "send"], ["⌘V", "paste"], ["⌫", "remove last"], ...escHint]);
   const typed = chatAsk.current?.value;
-  if (typed?.includes("\n")) return make([[ICON.ret, "send"], [`⇧${ICON.ret}`, "new line"], ["⌘K", "chats"], ["esc", "to hide"]]);
-  if (typed?.trim()) return make([[ICON.ret, "ask"], ["esc", "to hide"]]);
+  if (typed?.includes("\n")) return make([[ICON.ret, "send"], [`⇧${ICON.ret}`, "new line"], ["⌘K", "chats"], ...escHint]);
+  if (typed?.trim()) return make([[ICON.ret, "ask"], ...escHint]);
   // Under a new chat's prompt the bar lists them; in a chat, holding ⌘ shows them.
   const recent: Hint[] = barRecent().length ? [["⌘1-9", "recent"]] : switchChats().length > 1 ? [["⌘1-9", "switch"]] : [];
   if (PANE) return make([["⌘K", "search"], newHint(), ...recent, [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
-  if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ...recent, ["esc", "to hide"]]);
+  if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ...recent, ...escHint]);
   // Holding Option records a voice note, which needs what live mode needs: the server.
   const note: Hint[] = S.live ? [["hold ⌥ 3s", "voice note"]] : [];
-  return make([newHint(), ...note, ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ["esc", "to hide"]]);
+  return make([newHint(), ...note, ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ...escHint]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";

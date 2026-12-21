@@ -2,17 +2,17 @@
 import { loadApps, renderApps } from "../settings/apps.ts";
 import { focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { loadChats, renderChats } from "../chat/chats.ts";
-import { $, here, type LinkState, PANE, S } from "./core.ts";
-import { waitingQuestion } from "./work.ts";
+import { $, bar, type LinkState, PANE, S, type View } from "./core.ts";
 import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
-import { drawDock, LIVE_CHATS, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
+import { drawDock, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
 import { renderMemories } from "../lists/memories.ts";
 
 import { renderRoutines } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { renderSkills } from "../lists/skills.ts";
 
+import { fit } from "./size.ts";
 import { invoke } from "../ui/tauri.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
@@ -54,6 +54,9 @@ const NAMED: Record<string, () => unknown> = {
   apps: renderApps,
 };
 
+/// Views that only sign the app in; once linked, reopening the bar leaves them for a new chat.
+const SIGN_IN_VIEWS = new Set<View>(["link", "revoked", "starting", "joincode", "joining", "invite-phone"]);
+
 /// Shows the bar on `view`, as Rust names it, or on what it showed last.
 export async function show(view: string | null) {
   const st = await refreshStatus();
@@ -68,8 +71,6 @@ export async function show(view: string | null) {
   // The recent chats under a new chat's prompt, fresh for this showing.
   if (!PANE) void loadChats("");
   if (view && Object.hasOwn(NAMED, view)) return NAMED[view]();
-  // Back from the browser: look again at what is connected.
-  if (S.view === "apps") return loadApps();
 
   // A chat picked from the tray's Recent menu, or the orb's approval card,
   // already made current in Rust. In live mode it opens under the dock.
@@ -82,12 +83,22 @@ export async function show(view: string | null) {
   // Live mode runs in the bar until it ends.
   if (LV.on) return renderLive();
 
-  // The bar's chat stays while words are left unsent in it, or a reply or a question typed there is under way;
-  // otherwise a prompt typed now starts a new chat. An earlier chat goes on only when the user picks it (⌘K, the
-  // tray's Recent, a card). A chat live mode talked in never stays for being busy: a prompt would queue behind live
-  // mode's reply, out of sight.
-  const spoken = S.session !== null && LIVE_CHATS.has(S.session);
-  const busy = !spoken && (!!here()?.run || !!here()?.approval || !!waitingQuestion(S.session));
-  if (S.view === "chat" && chatAsk.current && (chatAsk.current.value.trim() || busy || S.session === null)) return focusAsk();
+  // Back from the browser: look again at what is connected.
+  if (S.view === "apps") return loadApps();
+
+  // Reopening the bar keeps the last view that was open, whether a chat,
+  // the new-chat view, or another page.
+  if (S.view === "chat" && chatAsk.current) {
+    focusAsk();
+    fit();
+    return;
+  }
+
+  if (bar.childElementCount > 0 && S.view !== "chat" && !SIGN_IN_VIEWS.has(S.view)) {
+    bar.querySelector<HTMLElement>('input:not([type="checkbox"]):not([type="radio"]), textarea')?.focus();
+    fit();
+    return;
+  }
+
   return newChat();
 }

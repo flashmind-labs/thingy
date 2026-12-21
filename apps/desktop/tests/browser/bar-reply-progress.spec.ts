@@ -37,7 +37,7 @@ test("a prompt sent from the bar shows its reply's progress as it comes, and the
   expect(errors).toEqual([]);
 });
 
-test("after live mode in the bar, a prompt typed in the bar shown again is sent at once, not queued behind live mode's reply", async ({ page }) => {
+test("after live mode in the bar, Escape starts a new chat whose prompt is sent at once instead of queuing behind live mode's reply", async ({ page }) => {
   const errors = pageErrors(page);
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: true, session: null }, live_chats: [], open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.goto("https://app.test/index.html");
@@ -53,6 +53,8 @@ test("after live mode in the bar, a prompt typed in the bar shown again is sent 
   await page.evaluate(() => window.__navigation.emit("live", { kind: "left", draft: null, session: "chat-live", quiet: false, failure: null }));
 
   await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
+  await expect(page.locator("#body .turn")).toContainText("Like that post");
+  await page.keyboard.press("Escape");
   const ask = page.locator("#ask");
   await expect(ask).toBeVisible();
   await ask.fill("https://example.com what is this?");

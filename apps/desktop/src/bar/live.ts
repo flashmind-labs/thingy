@@ -313,8 +313,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
       LV.soon = null;
       LV.toast = "";
       LV.sent = "";
-      // The bar, still up or hidden, finishes on the chat live mode was in; shown again it starts a new chat
-      // unless words were kept in this one.
+      // The bar, still up or hidden, finishes on the chat live mode was in.
       if (v.session && !GONE.has(v.session)) S.session = v.session;
       // The chat takes the draft the next time it opens. A second draft for
       // the same chat joins the first instead of replacing it.

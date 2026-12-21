@@ -48,7 +48,7 @@ const decision = (e: KeyboardEvent) => e.altKey ? "always" : e.shiftKey ? "sessi
 const backToChat = () => S.session ? openSession(S.session) : renderChat();
 
 /// One step back in the bar or the pane; false when there is none, as on
-/// the chat itself.
+/// the bar's new-chat view or the pane's chat.
 export function back(): boolean {
   const step = backStep();
   if (!step) return false;
@@ -70,6 +70,7 @@ function backStep(): (() => unknown) | null {
   if (S.view === "apps" && A.adding) return cancelServerAdd;
   if (S.view === "apps") return () => renderSettings();
   if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "bots" || S.view === "settings") && S.link === "linked") return backToChat;
+  if (!PANE && S.view === "chat" && (S.session !== null || S.botId !== null)) return newChat;
   return null;
 }
 

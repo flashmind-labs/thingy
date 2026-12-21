@@ -67,10 +67,17 @@ test("a click on a row does the same, and words typed go along", async ({ page }
   await expect.poll(() => sentTo(page)).toEqual(["chat-3"]);
 });
 
-test("a picked chat is not kept when the bar is shown again with nothing typed", async ({ page }) => {
+test("a picked chat stays open when the bar is shown again, until Escape returns to the new-chat view", async ({ page }) => {
   await openBar(page);
   await command(page, "4");
   await expect(page.locator("#body")).toContainText("Plan the trip");
+  await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
+  await expect(page.locator("#body")).toContainText("Plan the trip");
+  await expect(page.locator("#recent")).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#body")).not.toContainText("Plan the trip");
+  await expect(page.locator("#recent .dchat")).toHaveCount(9);
   await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
   await expect(page.locator("#body")).not.toContainText("Plan the trip");
   await expect(page.locator("#recent .dchat")).toHaveCount(9);
