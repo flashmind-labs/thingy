@@ -76,7 +76,7 @@ bar.addEventListener("click", e => {
 
   const img = t.closest<HTMLImageElement>(".dcoderen.agent img");
 
-  if (img && !img.closest("a, .dprods, .drecs")) {
+  if (img && !img.closest("a, .dprods, .drecs, .oui-block")) {
     return openViewer([{ url: img.currentSrc || img.src, caption: img.alt }], 0);
   }
 

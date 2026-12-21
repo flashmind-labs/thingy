@@ -23,8 +23,9 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Badge(text: string | number, tone?: Tone)`
 - `Callout(tone: Tone, text: string, title?: string)`: A notice
 - `Stat(label: string, value: string | number, detail?: string, tone?: Tone)`: One number; put several in a Grid
-- `List(rows: (Row | KV)[])`
+- `List(rows: (Row | KV | ProductRow)[])`
 - `Row(title: string, subtitle?: string, badge?: string | number, tone?: Tone)`: An item with a short badge
+- `ProductRow(title: string, url: string, subtitle?: string, price?: string | number, image?: string, badge?: string | number, tone?: Tone)`: Clickable product item; opens url
 - `KV(label: string, value: string | number, tone?: Tone)`: A detail line
 - `Table(columns: string[], rows: (string | number | Badge)[][])`
 - `BarChart(title: string, bars: Bar[])`

@@ -365,6 +365,11 @@ impl App {
         })
     }
 
+    /// The server's Firecrawl search tool, if configured.
+    pub(crate) fn search(&self) -> Option<Arc<SearchTool>> {
+        self.tools.search.clone()
+    }
+
     /// The server's configured public base URL / custom domain, if any.
     pub fn public_url(&self) -> Option<String> {
         self.public_url

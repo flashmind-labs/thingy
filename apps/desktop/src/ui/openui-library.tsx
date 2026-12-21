@@ -22,6 +22,44 @@ const Scalar = z.union([z.string(), z.number()]);
 
 const WAIT_HINT = "Wait for the reply to finish";
 
+/// Only http(s) web URLs are safe to open or load as product thumbnails.
+function safeWebUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/// A product thumbnail over its placeholder once loaded; a broken one collapses away.
+function ProductThumb({ url }: { url: string }) {
+  const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
+  useEffect(() => { setState("loading"); }, [url]);
+  if (state === "broken") return null;
+  return (
+    <span className="oui-prod-img">
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        className={state === "shown" ? "on" : undefined}
+        onLoad={() => setState("shown")}
+        onError={() => setState("broken")}
+      />
+    </span>
+  );
+}
+
 // ---------- Layout ----------
 
 const Stack = defineComponent({
@@ -162,6 +200,56 @@ const Row = defineComponent({
   ),
 });
 
+const ProductRow = defineComponent({
+  name: "ProductRow",
+  description: "Clickable product item; opens url",
+  props: z.object({
+    title: z.string(),
+    url: z.string(),
+    subtitle: z.string().optional(),
+    price: Scalar.optional(),
+    image: z.string().optional(),
+    badge: Scalar.optional(),
+    tone: Tone.optional(),
+  }),
+  component: ({ props }) => {
+    const trigger = useTriggerAction();
+    const href = safeWebUrl(props.url);
+    const image = safeWebUrl(props.image);
+    const detail = props.subtitle?.trim() || (href ? hostOf(href) : "");
+    const body = (
+      <>
+        {image && <ProductThumb url={image} />}
+        <div className="oui-row-main">
+          <span className="oui-prod-title">{props.title}</span>
+          {detail && <span className="oui-row-sub">{detail}</span>}
+        </div>
+        <div className="oui-prod-side">
+          {props.price !== undefined && props.price !== "" && <span className="oui-prod-price">{props.price}</span>}
+          {props.badge !== undefined && props.badge !== "" && <span className={`oui-badge${toneClass(props.tone)}`}>{props.badge}</span>}
+          {href && (
+            <svg className="oui-prod-ext" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M5 11L11 5M6.5 5H11V9.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </div>
+      </>
+    );
+
+    if (!href) return <div className="oui-row oui-product-row">{body}</div>;
+    return (
+      <button
+        type="button"
+        className="oui-row oui-product-row clickable"
+        title={href}
+        onClick={() => void trigger(props.title, undefined, { type: "open_url", params: { url: href } })}
+      >
+        {body}
+      </button>
+    );
+  },
+});
+
 const KV = defineComponent({
   name: "KV",
   description: "A detail line",
@@ -177,7 +265,7 @@ const KV = defineComponent({
 const List = defineComponent({
   name: "List",
   description: "",
-  props: z.object({ rows: z.array(z.union([Row.ref, KV.ref])) }),
+  props: z.object({ rows: z.array(z.union([Row.ref, KV.ref, ProductRow.ref])) }),
   component: ({ props, renderNode }) => <div className="oui-list">{renderNode(props.rows)}</div>,
 });
 
@@ -522,5 +610,5 @@ const Choice = defineComponent({
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
+  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

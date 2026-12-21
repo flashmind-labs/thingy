@@ -273,3 +273,45 @@ test("openui choices take a pick per item, keep picks across tabs, and send them
   await ready.getByRole("tab", { name: "Gmail" }).click();
   await expect(ready.getByRole("radiogroup", { name: "Promos (3)" }).getByRole("radio", { name: "keep" })).toHaveAttribute("aria-checked", "true");
 });
+
+const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
+
+test("openui product rows show thumbnails, prices and badges, open links on click, hide broken images, and ignore unsafe urls", async ({ page }) => {
+  await page.route("https://cdn.example.test/good.png", route => route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG }));
+  await page.route("https://cdn.example.test/broken.png", route => route.fulfill({ status: 404, body: "" }));
+
+  await openReply(page, [
+    "root = Stack([items])",
+    "items = List([p1, p2, p3])",
+    'p1 = ProductRow("Sunrise Escape Tee", "https://www.example.test/p/sunrise", "100% cotton", "45 EUR", "https://cdn.example.test/good.png", "Cotton", "ok")',
+    'p2 = ProductRow("Merino Beanie", "https://www.shop.example.test/beanie", "", "64 EUR", "https://cdn.example.test/broken.png", "Sold out", "warn")',
+    'p3 = ProductRow("Unsafe Item", "javascript:alert(1)", "Ignored link")',
+  ].join("\n"));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  const opened = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url));
+
+  const first = ready.getByRole("button", { name: /Sunrise Escape Tee/ });
+  await expect(first).toContainText("100% cotton");
+  await expect(first).toContainText("45 EUR");
+  await expect(first).toContainText("Cotton");
+  const thumb = first.locator(".oui-prod-img img");
+  await expect(thumb).toHaveClass(/on/);
+
+  // Clicking the thumbnail opens the product page rather than the reply image viewer.
+  await thumb.click();
+  await expect.poll(opened).toEqual(["https://www.example.test/p/sunrise"]);
+  await expect(page.locator("#viewer")).toBeHidden();
+
+  // Omitted subtitle falls back to the store host, and a broken thumbnail collapses away.
+  const second = ready.getByRole("button", { name: /Merino Beanie/ });
+  await expect(second).toContainText("shop.example.test");
+  await expect(second).toContainText("64 EUR");
+  await expect(second.locator(".oui-prod-img")).toHaveCount(0);
+  await second.click();
+  await expect.poll(opened).toEqual(["https://www.example.test/p/sunrise", "https://www.shop.example.test/beanie"]);
+
+  // A non-http(s) URL renders as text, never a clickable link.
+  await expect(ready.getByRole("button", { name: /Unsafe Item/ })).toHaveCount(0);
+  await expect(ready).toContainText("Unsafe Item");
+});

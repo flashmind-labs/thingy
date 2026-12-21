@@ -165,6 +165,51 @@ impl SearchTool {
         normalize(&data, limit as usize)
     }
 
+    /// Finds a verified https product photo via Firecrawl image search,
+    /// preferring results whose source page matches `page_host`.
+    pub(crate) async fn find_image(&self, query: &str, page_host: &str) -> Option<String> {
+        let query = query.trim();
+
+        if query.is_empty() {
+            return None;
+        }
+
+        let request = json!({
+            "query": query,
+            "limit": 5,
+            "sources": ["images"],
+            "timeout": 15000,
+        });
+        let response = self.send(&request).await.ok()?;
+
+        if !response.status().is_success() {
+            return None;
+        }
+
+        let mut body = Vec::new();
+        let mut stream = response.bytes_stream();
+
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.ok()?;
+
+            if body.len() + chunk.len() > 2_000_000 {
+                return None;
+            }
+
+            body.extend_from_slice(&chunk);
+        }
+
+        let data: Value = serde_json::from_slice(&body).ok()?;
+
+        for url in image_candidates(&data, page_host).into_iter().take(2) {
+            if super::image::check(&url).await.is_ok() {
+                return Some(url);
+            }
+        }
+
+        None
+    }
+
     async fn send(&self, request: &Value) -> Result<Response, String> {
         let mut retried = false;
 
@@ -279,6 +324,52 @@ fn normalize(data: &Value, limit: usize) -> Result<Value, String> {
     Ok(output)
 }
 
+/// Valid https image URLs from a Firecrawl response, with results from `page_host` first.
+fn image_candidates(data: &Value, page_host: &str) -> Vec<String> {
+    if data.get("success").and_then(Value::as_bool) != Some(true) {
+        return Vec::new();
+    }
+
+    let Some(found) = data.pointer("/data/images").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let target = normalize_host(page_host);
+    let mut matching = Vec::new();
+    let mut other = Vec::new();
+
+    for image in found {
+        let Some(url) = image.get("imageUrl").and_then(Value::as_str) else {
+            continue;
+        };
+
+        if !url.starts_with("https://") || !safe_url(url) {
+            continue;
+        }
+
+        let same_host = !target.is_empty()
+            && image
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|page| Url::parse(page).ok())
+                .and_then(|parsed| parsed.host_str().map(normalize_host))
+                .is_some_and(|host| host == target);
+
+        if same_host {
+            matching.push(url.to_owned());
+        } else {
+            other.push(url.to_owned());
+        }
+    }
+
+    matching.extend(other);
+    matching
+}
+
+fn normalize_host(host: &str) -> String {
+    let lower = host.trim().to_ascii_lowercase();
+    lower.strip_prefix("www.").unwrap_or(&lower).to_owned()
+}
+
 /// The results of a normalized search as reply sources.
 fn result_sources(output: &Value) -> Vec<Source> {
     output["results"]
@@ -305,7 +396,7 @@ impl Tool for SearchTool {
         "web_search"
     }
     fn description(&self) -> &str {
-        "Search the live web with Firecrawl. Returns each result's title, URL and a short snippet; read a page with web_scrape when the snippet is not enough. Use for web searches and current facts. Returns 5 results unless `limit` says otherwise; ask for up to 10 when comparing options or researching. One search is rarely enough for a question with several parts: search again with other words, a narrower query or the local language for what is still missing. For anything nearby, pass `location` (the place from the context, e.g. 'Shinjuku,Tokyo,Japan') and `country` so results are local. Set `images` to also get image URLs you can show with send_image. Never send secrets or unnecessary personal data in queries."
+        "Search the live web with Firecrawl. Returns each result's title, URL and a short snippet; read a page with web_scrape when the snippet is not enough. Use for web searches and current facts. Returns 5 results unless `limit` says otherwise; ask for up to 10 when comparing options or researching. One search is rarely enough for a question with several parts: search again with other words, a narrower query or the local language for what is still missing. For anything nearby, pass `location` (the place from the context, e.g. 'Shinjuku,Tokyo,Japan') and `country` so results are local. Set `images` to also get image URLs you can show with send_image, show_products or OpenUI ProductRow. Never send secrets or unnecessary personal data in queries."
     }
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":1000},"limit":{"type":"integer","minimum":1,"maximum":10},"location":{"type":"string","maxLength":200,"description":"Area to search from as District,Region,Country, e.g. 'Shinjuku,Tokyo,Japan' or 'Tokyo,Japan'."},"country":{"type":"string","minLength":2,"maxLength":2,"description":"ISO country code, e.g. 'JP'."},"images":{"type":"boolean","description":"Also return image results."}},"required":["query"],"additionalProperties":false})

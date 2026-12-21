@@ -1,9 +1,10 @@
-use super::image;
+use super::{image, search::SearchTool};
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 const NAME: &str = "show_products";
 const MAX_PRODUCTS: usize = 6;
@@ -11,7 +12,9 @@ const MAX_TITLE: usize = 200;
 const MAX_NOTE: usize = 120;
 
 /// Shows products as cards under the reply, each checked here.
-pub(crate) struct ShowProductsTool;
+pub(crate) struct ShowProductsTool {
+    pub(crate) search: Option<Arc<SearchTool>>,
+}
 
 #[derive(Debug, Deserialize)]
 struct Args {
@@ -89,7 +92,7 @@ impl Tool for ShowProductsTool {
         NAME
     }
     fn description(&self) -> &str {
-        "Show products to the user as cards under your reply: title, shop, price, picture, rating. Use it whenever the user is shopping, after searching. Only use what a tool or page gave you: the real product page URL, the price you saw. Leave out a field you do not know. Links and images are checked, and anything dropped is reported back."
+        "Show products to the user as cards under your reply: title, shop, price, picture, rating. Use it whenever the user is shopping, after searching. Only use what a tool or page gave you: the real product page URL, the price you saw, and any product photo URL from web_search (with images: true) or web_scrape. Leave out a field you do not know. Links and images are checked, and anything dropped is reported back."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -173,11 +176,22 @@ impl Tool for ShowProductsTool {
                 card.image = None;
             }
         }
-        // A card without a picture gets its page's link preview image.
-        let previews = cards.iter().map(|card| async move {
-            match card.image {
-                Some(_) => None,
-                None => image::page_image(&card.url).await,
+        // A card without a picture gets its page's link preview image, falling
+        // back to Firecrawl image search when the store blocks direct fetches.
+        let previews = cards.iter().map(|card| {
+            let search = self.search.clone();
+            async move {
+                if card.image.is_some() {
+                    return None;
+                }
+
+                if let Some(found) = image::page_image(&card.url).await {
+                    return Some(found);
+                }
+
+                let search = search?;
+                let host = public_host(&card.url).unwrap_or_default();
+                search.find_image(&image_query(card), &host).await
             }
         });
         let previews = futures::future::join_all(previews).await;
@@ -251,6 +265,22 @@ fn card(requested: Requested, dropped: &mut Vec<String>) -> Result<Card, String>
         reviews: requested.reviews,
         note,
     })
+}
+
+/// Builds an image search query for a product whose page gave no preview photo.
+fn image_query(card: &Card) -> String {
+    let store = card.store.trim();
+
+    if store.is_empty()
+        || card
+            .title
+            .to_ascii_lowercase()
+            .contains(&store.to_ascii_lowercase())
+    {
+        return card.title.clone();
+    }
+
+    format!("{store} {}", card.title)
 }
 
 /// The host of an http(s) page on a public domain name.

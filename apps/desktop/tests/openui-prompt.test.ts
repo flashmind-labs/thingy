@@ -15,17 +15,18 @@ test("the server's interface blocks prompt matches the component library", () =>
 });
 
 test("the interface blocks prompt stays small", () => {
-  assert.ok(Buffer.byteLength(interfaceBlocks()) < 5000, `${Buffer.byteLength(interfaceBlocks())} bytes`);
+  assert.ok(Buffer.byteLength(interfaceBlocks()) < 5200, `${Buffer.byteLength(interfaceBlocks())} bytes`);
 });
 
 test("the prompt's example and the functions and actions it names parse without errors", () => {
   const taught = [
-    "root = Stack([total, rows, reset])",
+    "root = Stack([total, rows, products, reset])",
     '$min = 2',
     'items = [{name: "a", n: 1}, {name: "b", n: 3}]',
     'kept = @Sort(@Filter(items, "n", ">=", $min), "n", "desc")',
     'total = Stat("Total", @Round(@Sum(kept.n) + @Avg(kept.n) + @Min(kept.n) + @Max(kept.n), 1), @Count(kept) + " kept")',
     'rows = List(@Each(kept, "x", Row(x.name, "n " + x.n)))',
+    'products = List([ProductRow("Sunrise Tee", "https://example.com/tee", "100% cotton", "45 EUR", "https://example.com/tee.jpg", "Cotton", "ok"), ProductRow("Plain Hat", "https://example.com/hat")])',
     'reset = Button("Reset", Action([@Set($min, 0), @Reset($min), @OpenUrl("https://example.com"), @ToAssistant("Done")]))',
   ].join("\n");
 

@@ -132,3 +132,27 @@ async fn a_blank_location_searches_without_one() {
     assert!(error.contains("rate limited"));
     server.await.unwrap();
 }
+
+#[test]
+fn image_candidates_prefer_matching_store_host_and_skip_non_https() {
+    let data = json!({
+        "success": true,
+        "data": {
+            "images": [
+                { "imageUrl": "http://cdn.example/insecure.jpg", "url": "https://www.thenorthface.com/p/1" },
+                { "imageUrl": "https://other.example/a.jpg", "url": "https://other.example/p/1" },
+                { "imageUrl": "https://assets.thenorthface.eu/hero.jpg", "url": "https://www.thenorthface.com/es-es/p/tee" },
+                { "imageUrl": "https://third.example/b.jpg", "url": "https://third.example/p/2" }
+            ]
+        }
+    });
+    assert_eq!(
+        image_candidates(&data, "thenorthface.com"),
+        vec![
+            "https://assets.thenorthface.eu/hero.jpg",
+            "https://other.example/a.jpg",
+            "https://third.example/b.jpg",
+        ]
+    );
+    assert!(image_candidates(&json!({ "success": false }), "thenorthface.com").is_empty());
+}

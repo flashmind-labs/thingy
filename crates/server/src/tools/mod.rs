@@ -117,7 +117,9 @@ pub fn registry(
         timezone,
     );
     registry.register(Arc::new(location::GetLocationTool { user: user.clone() }));
-    registry.register(Arc::new(products::ShowProductsTool));
+    registry.register(Arc::new(products::ShowProductsTool {
+        search: app.search(),
+    }));
 
     if draws.cards {
         registry.register(Arc::new(cards::ShowCardsTool { user: user.clone() }));
