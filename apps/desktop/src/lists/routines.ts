@@ -63,15 +63,9 @@ export interface RoutineForm {
 export type SuggestState = { kind: "idle" } | { kind: "busy" } | { kind: "failed"; message: string };
 
 const IDLE: SuggestState = { kind: "idle" };
-<<<<<<< HEAD
-export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
+export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
 /// Called when editing finishes or cancels; null returns to Routines.
 let formDone: (() => void) | null = null;
-||||||| parent of 049156fe (Add custom bots and sidebar chat scroll/age indicators)
-export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: IDLE, labelKey: 0 };
-=======
-export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
->>>>>>> 049156fe (Add custom bots and sidebar chat scroll/age indicators)
 export const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
 export const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -378,13 +372,6 @@ export async function saveRoutine() {
   NR.error = !schedule ? scheduleMissing() : "";
   if (NR.error) return drawRoutineNew();
   const label = NR.label.trim();
-<<<<<<< HEAD
-  const changed = { label: label && label !== c.label ? label : null, schedule: sameSchedule(schedule, c.schedule) ? null : schedule };
-  if (changed.label == null && changed.schedule == null) return cancelRoutineForm();
-||||||| parent of 049156fe (Add custom bots and sidebar chat scroll/age indicators)
-  const changed = { label: label && label !== c.label ? label : null, schedule: sameSchedule(schedule, c.schedule) ? null : schedule };
-  if (changed.label == null && changed.schedule == null) return renderRoutines();
-=======
   const prevBot = c.bot_id ?? null;
   const botChanged = NR.botId !== prevBot;
   const changed = {
@@ -393,8 +380,7 @@ export async function saveRoutine() {
     botId: botChanged ? NR.botId : null,
     clearBot: botChanged && NR.botId === null,
   };
-  if (changed.label == null && changed.schedule == null && !botChanged) return renderRoutines();
->>>>>>> 049156fe (Add custom bots and sidebar chat scroll/age indicators)
+  if (changed.label == null && changed.schedule == null && !botChanged) return cancelRoutineForm();
   NR.busy = true;
   return submitForm(invoke("update_cron", { id: c.id, ...changed }));
 }
