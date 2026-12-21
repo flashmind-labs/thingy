@@ -1,9 +1,13 @@
-// Bots list and editor pages.
+// Bots list page and compact configuration modal sheet.
+import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
 import { drawQueue, newChat, openRecent } from "../chat/chat.ts";
+import { closeMenu } from "../ui/menu.ts";
+import { openSheet } from "../ui/parts.ts";
+import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import {
   botDraftFrom,
@@ -13,7 +17,7 @@ import {
   type Bot,
   type BotDraft,
 } from "./bots-state.ts";
-import type { BotAppChoice, BotMcpChoice, BotModelChoice } from "./bots-view.tsx";
+import { BotSheetView, type BotAppChoice, type BotMcpChoice, type BotModelChoice } from "./bots-view.tsx";
 import { renderRoutineNew, type Cron } from "./routines.ts";
 
 let botsCache: Bot[] = [];
@@ -51,22 +55,10 @@ function botPage() {
   return root ??= openBarPage(() => { root = null; });
 }
 
-interface EditorState {
-  editing: Bot | null;
-  draft: BotDraft;
-  apps: BotAppChoice[];
-  mcps: BotMcpChoice[];
-  models: BotModelChoice[];
-  routines: Cron[];
-  busy: boolean;
-  error: string;
-}
-
 let listError = "";
 let listLoaded = false;
 let listRoutines: Cron[] = [];
 let deletingId: string | null = null;
-let editor: EditorState | null = null;
 
 export async function renderBots() {
   S.view = "bots";
@@ -103,9 +95,9 @@ function drawBotsList() {
         error: listError,
         deletingId,
         hints: hintModel([["esc", "back"]]),
-        onNew: () => void renderBotEditor(null),
+        onNew: () => openBotSheet(null),
         onChat: (bot: Bot) => void startBotChat(bot.id),
-        onEdit: (bot: Bot) => void renderBotEditor(bot),
+        onEdit: (bot: Bot) => openBotSheet(bot),
         onToggle: (bot: Bot) => void toggleBot(bot),
         onAskDelete: (id: string | null) => { deletingId = id; drawBotsList(); },
         onDelete: (bot: Bot) => void removeBot(bot),
@@ -156,9 +148,25 @@ export async function startBotChat(botId: string) {
   await newChat(botId);
 }
 
-export async function renderBotEditor(bot: Bot | null) {
-  S.view = "bot-editor";
-  editor = {
+export interface BotSheetOptions {
+  onSaved?(bot: Bot): void;
+}
+
+/// Opens a compact modal sheet over the current window to create or configure a bot.
+export function openBotSheet(bot: Bot | null, options: BotSheetOptions = {}) {
+  closeMenu();
+
+  const state: {
+    editing: Bot | null;
+    draft: BotDraft;
+    apps: BotAppChoice[];
+    mcps: BotMcpChoice[];
+    models: BotModelChoice[];
+    routines: Cron[];
+    busy: boolean;
+    error: string;
+    open: boolean;
+  } = {
     editing: bot,
     draft: bot ? botDraftFrom(bot) : emptyBotDraft(),
     apps: [],
@@ -167,123 +175,142 @@ export async function renderBotEditor(bot: Bot | null) {
     routines: [],
     busy: false,
     error: "",
+    open: true,
   };
-  drawBotEditor();
 
-  const [appsRes, mcpsRes, modelsRes, cronsRes] = await Promise.all([
+  let saveRef: () => void = () => {};
+  const { close: shut, render } = openSheet(bot ? `Configure ${bot.name}` : "New bot", "am-sheet bot-sheet", {
+    scrim: "bot-scrim",
+    canClose: () => !state.busy,
+    onClose: () => { state.open = false; },
+    onKey: event => {
+      if (commandKey(event) && event.key === "Enter") {
+        event.preventDefault();
+        saveRef();
+        return true;
+      }
+      return false;
+    },
+  });
+
+  const close = () => {
+    if (!state.busy) shut();
+  };
+
+  const draw = () => {
+    if (!state.open) return;
+    render(createElement(BotSheetView, {
+      editing: state.editing,
+      draft: state.draft,
+      apps: state.apps,
+      mcps: state.mcps,
+      models: state.models,
+      routines: state.routines,
+      busy: state.busy,
+      error: state.error,
+      onChange: (patch: Partial<BotDraft>) => {
+        state.draft = { ...state.draft, ...patch };
+        state.error = "";
+        draw();
+      },
+      onToggleApp: (slug: string) => {
+        state.draft = { ...state.draft, apps: toggleItem(state.draft.apps, slug) };
+        draw();
+      },
+      onToggleMcp: (id: string) => {
+        state.draft = { ...state.draft, mcp_servers: toggleItem(state.draft.mcp_servers, id) };
+        draw();
+      },
+      onToggleTool: (id: string) => {
+        state.draft = { ...state.draft, builtin_tools: toggleItem(state.draft.builtin_tools, id) };
+        draw();
+      },
+      onSave: () => void save(),
+      onCancel: close,
+      onAddRoutine: () => {
+        if (!state.editing) return;
+        const botId = state.editing.id;
+        shut();
+        renderRoutineNew(null, { botId });
+      },
+      onOpenRoutineChat: (r: Cron) => {
+        shut();
+        void invoke<string>("open_cron_chat", { id: r.id }).then(session => openRecent(session));
+      },
+    }));
+  };
+
+  const save = async () => {
+    if (state.busy) return;
+    const checked = validateBotDraft(state.draft);
+    if (checked.kind === "error") {
+      state.error = checked.message;
+      draw();
+      return;
+    }
+
+    state.busy = true;
+    state.error = "";
+    draw();
+
+    try {
+      let saved: Bot;
+      if (state.editing) {
+        saved = await invoke<Bot>("update_bot", {
+          id: state.editing.id,
+          name: checked.name,
+          description: checked.description,
+          instructions: checked.instructions,
+          avatarColor: checked.avatar_color,
+          model: checked.model,
+          clearModel: checked.model === null,
+          apps: checked.apps,
+          mcpServers: checked.mcp_servers,
+          builtinTools: checked.builtin_tools,
+          enabled: checked.enabled,
+        });
+        botsCache = botsCache.map(b => b.id === saved.id ? saved : b);
+      } else {
+        saved = await invoke<Bot>("create_bot", {
+          name: checked.name,
+          description: checked.description,
+          instructions: checked.instructions,
+          avatarColor: checked.avatar_color,
+          model: checked.model,
+          apps: checked.apps,
+          mcpServers: checked.mcp_servers,
+          builtinTools: checked.builtin_tools,
+        });
+        botsCache = [...botsCache, saved].sort((a, b) => a.name.localeCompare(b.name));
+      }
+
+      state.busy = false;
+      notifyBotsChanged();
+      if (S.view === "bots") drawBotsList();
+      if (S.view === "chat" && S.botId === saved.id) drawQueue();
+      shut();
+      options.onSaved?.(saved);
+    } catch (e) {
+      state.busy = false;
+      state.error = String(e);
+      draw();
+    }
+  };
+
+  saveRef = () => { void save(); };
+  flushSync(() => draw());
+
+  void Promise.all([
     invoke<Array<{ slug: string; name: string; connected: boolean }>>("list_apps").catch(() => []),
     invoke<Array<{ id: string; name: string; ready?: boolean }>>("list_mcp_servers").catch(() => []),
     invoke<{ choices?: Array<{ id: string; name: string }> }>("owner_models").catch(() => ({ choices: [] })),
     bot ? invoke<Cron[]>("list_crons").catch((): Cron[] => []) : Promise.resolve<Cron[]>([]),
-  ]);
-
-  if (!editor || S.view !== "bot-editor") return;
-  editor.apps = appsRes.map(a => ({ slug: a.slug, name: a.name, connected: a.connected }));
-  editor.mcps = mcpsRes.map(m => ({ id: m.id, name: m.name, ready: m.ready ?? true }));
-  editor.models = (modelsRes.choices ?? []).map(m => ({ id: m.id, name: m.name }));
-  editor.routines = bot ? cronsRes.filter(c => c.bot_id === bot.id) : [];
-  drawBotEditor();
-}
-
-function drawBotEditor() {
-  if (!editor) return;
-  const state = editor;
-  const page = botPage();
-  flushSync(() => {
-    page.show({
-      view: "bot-editor",
-      props: {
-        editing: state.editing,
-        draft: state.draft,
-        apps: state.apps,
-        mcps: state.mcps,
-        models: state.models,
-        routines: state.routines,
-        busy: state.busy,
-        error: state.error,
-        hints: hintModel([["esc", "cancel"]]),
-        onChange: (patch: Partial<BotDraft>) => {
-          state.draft = { ...state.draft, ...patch };
-          state.error = "";
-          drawBotEditor();
-        },
-        onToggleApp: (slug: string) => {
-          state.draft = { ...state.draft, apps: toggleItem(state.draft.apps, slug) };
-          drawBotEditor();
-        },
-        onToggleMcp: (id: string) => {
-          state.draft = { ...state.draft, mcp_servers: toggleItem(state.draft.mcp_servers, id) };
-          drawBotEditor();
-        },
-        onToggleTool: (id: string) => {
-          state.draft = { ...state.draft, builtin_tools: toggleItem(state.draft.builtin_tools, id) };
-          drawBotEditor();
-        },
-        onSave: () => void saveBot(),
-        onCancel: () => void renderBots(),
-        onAddRoutine: () => {
-          if (state.editing) {
-            renderRoutineNew(null, { botId: state.editing.id });
-          }
-        },
-        onOpenRoutineChat: (r: Cron) => {
-          void invoke<string>("open_cron_chat", { id: r.id }).then(session => openRecent(session));
-        },
-      },
-    });
+  ]).then(([appsRes, mcpsRes, modelsRes, cronsRes]) => {
+    if (!state.open) return;
+    state.apps = appsRes.map(a => ({ slug: a.slug, name: a.name, connected: a.connected }));
+    state.mcps = mcpsRes.map(m => ({ id: m.id, name: m.name, ready: m.ready ?? true }));
+    state.models = (modelsRes.choices ?? []).map(m => ({ id: m.id, name: m.name }));
+    state.routines = bot ? cronsRes.filter(c => c.bot_id === bot.id) : [];
+    draw();
   });
-}
-
-async function saveBot() {
-  if (!editor || editor.busy) return;
-  const checked = validateBotDraft(editor.draft);
-  if (checked.kind === "error") {
-    editor.error = checked.message;
-    drawBotEditor();
-    return;
-  }
-
-  editor.busy = true;
-  editor.error = "";
-  drawBotEditor();
-
-  try {
-    if (editor.editing) {
-      const updated = await invoke<Bot>("update_bot", {
-        id: editor.editing.id,
-        name: checked.name,
-        description: checked.description,
-        instructions: checked.instructions,
-        avatarColor: checked.avatar_color,
-        model: checked.model,
-        clearModel: checked.model === null,
-        apps: checked.apps,
-        mcpServers: checked.mcp_servers,
-        builtinTools: checked.builtin_tools,
-        enabled: checked.enabled,
-      });
-      botsCache = botsCache.map(b => b.id === updated.id ? updated : b);
-    } else {
-      const created = await invoke<Bot>("create_bot", {
-        name: checked.name,
-        description: checked.description,
-        instructions: checked.instructions,
-        avatarColor: checked.avatar_color,
-        model: checked.model,
-        apps: checked.apps,
-        mcpServers: checked.mcp_servers,
-        builtinTools: checked.builtin_tools,
-      });
-      botsCache = [...botsCache, created].sort((a, b) => a.name.localeCompare(b.name));
-    }
-
-    notifyBotsChanged();
-    await renderBots();
-  } catch (e) {
-    if (editor) {
-      editor.busy = false;
-      editor.error = String(e);
-      drawBotEditor();
-    }
-  }
 }

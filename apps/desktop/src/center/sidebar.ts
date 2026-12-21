@@ -18,7 +18,7 @@ import { windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
 import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
-import { loadBotsCache, onBotsChanged, renderBotEditor } from "../lists/bots.ts";
+import { loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
 
 function registerSidebarGroup<T>(name: string, group: SidebarGroup<T>) {
   const slot: GroupSlot<T> = { ...group, items: null, loading: false, again: false };
@@ -241,7 +241,7 @@ function toggleBotExpanded(botId: string) {
 function botMenu(e: MouseEvent, bot: Bot) {
   openMenu(e, bot.name, [
     { label: "New chat", on: () => { expandedBots.add(bot.id); saveExpandedBots(); go({ chat: { session: null, botId: bot.id } }); } },
-    { label: "Configure…", on: () => { go("bots"); void renderBotEditor(bot); } },
+    { label: "Configure…", on: () => { openBotSheet(bot); } },
     {
       label: "Delete…",
       warn: true,
@@ -297,7 +297,18 @@ registerSidebarGroup<Bot>("bots", {
   title: "Bots",
   onTitle: () => { go("bots"); },
   empty: () => (state.subscribed ? "No bots yet" : ""),
-  action: { label: "New bot", run: () => { go("bots"); void renderBotEditor(null); } },
+  action: {
+    label: "New bot",
+    run: () => {
+      openBotSheet(null, {
+        onSaved: bot => {
+          expandedBots.add(bot.id);
+          saveExpandedBots();
+          go({ chat: { session: null, botId: bot.id } });
+        },
+      });
+    },
+  },
   load: async () => state.subscribed ? loadBotsCache() : null,
   render: botReact,
   key: b => b.id,

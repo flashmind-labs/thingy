@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { AvatarFace, type Face } from "../ui/avatar.tsx";
 import { Icon } from "../ui/icons.tsx";
@@ -145,7 +146,18 @@ export function BotsList(p: {
   );
 }
 
-export function BotEditor(p: {
+const COMPACT_TOOL_LABELS: Record<string, string> = {
+  memory: "Memory",
+  web: "Web",
+  files: "Files",
+  shell: "Shell",
+  routines: "Routines",
+  webhooks: "Webhooks",
+  charts: "Charts",
+  screen: "Mac screen",
+};
+
+export function BotSheetView(p: {
   editing: Bot | null;
   draft: BotDraft;
   apps: BotAppChoice[];
@@ -154,7 +166,6 @@ export function BotEditor(p: {
   routines: Cron[];
   busy: boolean;
   error: string;
-  hints: HintViewModel;
   onChange(patch: Partial<BotDraft>): void;
   onToggleApp(slug: string): void;
   onToggleMcp(id: string): void;
@@ -165,179 +176,188 @@ export function BotEditor(p: {
   onOpenRoutineChat(routine: Cron): void;
 }) {
   const { draft, editing } = p;
+  const nameRef = useRef<HTMLInputElement>(null);
   const connectedApps = p.apps.filter(a => a.connected || draft.apps.includes(a.slug));
+  const hasExternalTools = connectedApps.length > 0 || p.mcps.length > 0;
+
+  useLayoutEffect(() => {
+    nameRef.current?.focus();
+  }, []);
 
   return (
-    <>
-      <div className="dhead">
-        <span className="tt">
-          <b>{editing ? `Configure ${editing.name}` : "New bot"}</b>
-          <small>Define its persona, goal, and which tools it can use</small>
-        </span>
+    <form
+      className="bot-sheet-form"
+      onSubmit={event => {
+        event.preventDefault();
+        p.onSave();
+      }}
+    >
+      <div className="am-head">
+        <b>{editing ? editing.name : "New bot"}</b>
+        <kbd>esc</kbd>
       </div>
 
-      <div className="dform dscroll bot-form">
-        <label className="dfield">
-          <span>Name</span>
+      <div className="bot-id-row">
+        <BotAvatar color={draft.avatar_color} size={44} still={false} />
+        <div className="bot-id-main">
           <input
+            ref={nameRef}
+            className="ip-field"
             type="text"
-            placeholder="Inbox Triage"
+            placeholder="Bot name"
+            aria-label="Bot name"
             value={draft.name}
+            disabled={p.busy}
             onChange={e => p.onChange({ name: e.currentTarget.value })}
           />
-        </label>
-
-        <label className="dfield">
-          <span>Short goal</span>
-          <input
-            type="text"
-            placeholder="Summarizes urgent mail each morning and tracks bugs"
-            value={draft.description}
-            onChange={e => p.onChange({ description: e.currentTarget.value })}
-          />
-        </label>
-
-        <label className="dfield">
-          <span>Persona &amp; instructions</span>
-          <textarea
-            rows={5}
-            placeholder="Describe this bot's role, tone, workflow, and boundaries."
-            value={draft.instructions}
-            onChange={e => p.onChange({ instructions: e.currentTarget.value })}
-          />
-        </label>
-
-        <div className="dfield">
-          <span>Robot face color</span>
-          <div className="dchips">
+          <div className="bot-dots" role="radiogroup" aria-label="Robot color">
             {BOT_COLORS.map(color => (
               <button
                 key={color.id}
                 type="button"
-                className="dchip bot-color-chip"
-                aria-pressed={draft.avatar_color === color.id}
+                role="radio"
+                className="bot-dot"
+                aria-label={color.label}
+                aria-checked={draft.avatar_color === color.id}
+                title={color.label}
+                style={{ background: color.swatch }}
+                disabled={p.busy}
                 onClick={() => p.onChange({ avatar_color: color.id as BotColor })}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <label className="bot-field">
+        <span>Instructions</span>
+        <textarea
+          className="ip-field bot-textarea"
+          rows={3}
+          placeholder="What should this bot do, and how should it act?"
+          value={draft.instructions}
+          disabled={p.busy}
+          onChange={e => p.onChange({ instructions: e.currentTarget.value })}
+        />
+      </label>
+
+      {hasExternalTools && (
+        <div className="bot-field">
+          <span>Apps &amp; MCPs</span>
+          <div className="dchips">
+            {connectedApps.map(app => (
+              <button
+                key={`app:${app.slug}`}
+                type="button"
+                className="dchip"
+                aria-pressed={draft.apps.includes(app.slug)}
+                disabled={p.busy}
+                onClick={() => p.onToggleApp(app.slug)}
               >
-                <BotAvatar color={color.id} size={20} />
-                {color.label}
+                {app.name}
+              </button>
+            ))}
+            {p.mcps.map(server => (
+              <button
+                key={`mcp:${server.id}`}
+                type="button"
+                className="dchip"
+                aria-pressed={draft.mcp_servers.includes(server.id)}
+                disabled={p.busy}
+                onClick={() => p.onToggleMcp(server.id)}
+              >
+                {server.name}
               </button>
             ))}
           </div>
         </div>
+      )}
 
-        <label className="dfield">
-          <span>Model override</span>
-          <select
-            value={draft.model}
-            onChange={e => p.onChange({ model: e.currentTarget.value })}
-          >
-            <option value="">Default Thingy model</option>
-            {p.models.map(m => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
-        </label>
-
-        <div className="dfield">
-          <span>Allowed connected apps</span>
-          {connectedApps.length === 0 ? (
-            <span className="dmuted">No connected apps yet. Connect apps in Apps to grant them here.</span>
-          ) : (
+      <details className="bot-more">
+        <summary>More options</summary>
+        <div className="bot-more-body">
+          <div className="bot-field">
+            <span>Built-in tools</span>
             <div className="dchips">
-              {connectedApps.map(app => (
-                <button
-                  key={app.slug}
-                  type="button"
-                  className="dchip"
-                  aria-pressed={draft.apps.includes(app.slug)}
-                  onClick={() => p.onToggleApp(app.slug)}
-                >
-                  {app.name}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="dfield">
-          <span>Allowed custom MCP servers</span>
-          {p.mcps.length === 0 ? (
-            <span className="dmuted">No custom MCP servers added yet.</span>
-          ) : (
-            <div className="dchips">
-              {p.mcps.map(server => (
-                <button
-                  key={server.id}
-                  type="button"
-                  className="dchip"
-                  aria-pressed={draft.mcp_servers.includes(server.id)}
-                  onClick={() => p.onToggleMcp(server.id)}
-                >
-                  {server.name}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="dfield">
-          <span>Built-in tools</span>
-          <div className="bot-tools-grid">
-            {BOT_TOOL_GROUPS.map(tool => {
-              const on = draft.builtin_tools.includes(tool.id);
-              return (
+              {BOT_TOOL_GROUPS.map(tool => (
                 <button
                   key={tool.id}
                   type="button"
-                  className={`bot-tool-opt${on ? " on" : ""}`}
-                  aria-pressed={on}
+                  className="dchip"
+                  title={tool.detail}
+                  aria-pressed={draft.builtin_tools.includes(tool.id)}
+                  disabled={p.busy}
                   onClick={() => p.onToggleTool(tool.id)}
                 >
-                  <b>{tool.label}</b>
-                  <span>{tool.detail}</span>
+                  {COMPACT_TOOL_LABELS[tool.id] ?? tool.label}
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {editing && (
-          <div className="dfield">
-            <div className="bot-sec-row">
-              <span>Routines waking this bot</span>
-              <button type="button" className="dbtn small" onClick={p.onAddRoutine}>+ Add routine</button>
+              ))}
             </div>
-            {p.routines.length === 0 ? (
-              <span className="dmuted">No routines assigned to this bot yet.</span>
-            ) : (
-              <div className="bot-routines">
-                {p.routines.map(r => (
-                  <div key={r.id} className="bot-routine-row">
-                    <span>
-                      <b>{r.label || "Routine"}</b>
-                      <small>{r.schedule}</small>
-                    </span>
-                    <button type="button" className="dbtn small" onClick={() => p.onOpenRoutineChat(r)}>
-                      Open chat
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
-        )}
 
-        {p.error && <div className="derr">{p.error}</div>}
+          <label className="bot-field">
+            <span>Model</span>
+            <select
+              className="ip-field"
+              value={draft.model}
+              disabled={p.busy}
+              onChange={e => p.onChange({ model: e.currentTarget.value })}
+            >
+              <option value="">Default Thingy model</option>
+              {p.models.map(m => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </label>
 
-        <div className="dline">
-          <button type="button" className="dbtn pri" disabled={p.busy} onClick={p.onSave}>
-            {editing ? "Save" : "Create bot"}
-          </button>
-          <button type="button" className="dbtn quiet" onClick={p.onCancel}>Cancel</button>
+          <label className="bot-field">
+            <span>Short note (optional)</span>
+            <input
+              className="ip-field"
+              type="text"
+              placeholder="Shown in the Bots list"
+              value={draft.description}
+              disabled={p.busy}
+              onChange={e => p.onChange({ description: e.currentTarget.value })}
+            />
+          </label>
+
+          {editing && (
+            <div className="bot-field">
+              <div className="bot-sec-row">
+                <span>Routines</span>
+                <button type="button" className="dbtn small" onClick={p.onAddRoutine}>+ Add routine</button>
+              </div>
+              {p.routines.length === 0 ? (
+                <span className="dmuted">None assigned yet.</span>
+              ) : (
+                <div className="bot-routines">
+                  {p.routines.map(r => (
+                    <div key={r.id} className="bot-routine-row">
+                      <span>
+                        <b>{r.label || "Routine"}</b>
+                        <small>{r.schedule}</small>
+                      </span>
+                      <button type="button" className="dbtn small" onClick={() => p.onOpenRoutineChat(r)}>
+                        Open chat
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </div>
+      </details>
 
-      <HintView value={p.hints} />
-    </>
+      {p.error && <div className="am-msg bad">{p.error}</div>}
+
+      <div className="gp-foot">
+        <button type="button" className="dbtn quiet" disabled={p.busy} onClick={p.onCancel}>Cancel</button>
+        <button type="submit" className="dbtn pri" disabled={p.busy}>
+          {editing ? "Save" : "Create"}
+        </button>
+      </div>
+    </form>
   );
 }

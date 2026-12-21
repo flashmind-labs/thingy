@@ -32,7 +32,6 @@ import { discardNote, stopDictation } from "../chat/dictation.ts";
 import { cancelRoutineForm, createRoutine, drawGrants, GR, grantKeys, R, renderGrants, renderRoutineNew, renderRoutines, routineAction, routineKeys } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
 import { K, renderSkills, skillAction, skillKeys } from "../lists/skills.ts";
-import { renderBots } from "../lists/bots.ts";
 import { answerWork, waitingQuestion } from "./work.ts";
 
 import { windowTakes } from "../ui/windowkeys.ts";
@@ -66,7 +65,6 @@ function backStep(): (() => unknown) | null {
   if (S.view === "grants") return renderRoutines;
 
   if (S.view === "skills" && K.mode !== "list") return () => skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
-  if (S.view === "bot-editor") return renderBots;
   if (S.view === "rnew") return cancelRoutineForm;
   if (S.view === "appperms" || S.view === "mcp") return renderApps;
   if (S.view === "apps" && A.adding) return cancelServerAdd;

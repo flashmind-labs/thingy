@@ -11,7 +11,7 @@ import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
 import { paneOn, chatList, drawSide, setPinned } from "./sidebar.ts";
-import { findCachedBot, renderBotEditor } from "../lists/bots.ts";
+import { findCachedBot, openBotSheet } from "../lists/bots.ts";
 import { showNotices } from "./notices.ts";
 
 const ROUTINES_TITLE: [string, string] = ["Routines", "What Thingy does on its own"];
@@ -26,7 +26,6 @@ const PANE_TITLES: Partial<Record<View, [string, string]>> = {
   grants: ROUTINES_TITLE,
   skills: ["Skills", "What Thingy knows how to do"],
   bots: ["Bots", "Custom agents with their own instructions and tools"],
-  "bot-editor": ["Bots", "Configure persona, tools and model"],
   apps: APPS_TITLE,
   mcp: APPS_TITLE,
   appperms: APPS_TITLE,
@@ -48,7 +47,7 @@ export function paneTitle(): ViewHead {
         type: "button",
         className: "dbtn quiet small",
         key: "bot-config",
-        onClick: () => { go("bots"); void renderBotEditor(bot); },
+        onClick: () => { openBotSheet(bot); },
       }, "Configure") : null,
       c ? pinButton(c) : null,
     ].filter(Boolean);
