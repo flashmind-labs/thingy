@@ -353,7 +353,7 @@ impl App {
                 .into_iter()
                 .map(|kind| JobModel {
                     job: kind.into(),
-                    follows: kind.follows().map(Into::into),
+                    follows: None,
                     setting: setting(kind),
                 })
                 .collect(),
@@ -362,16 +362,12 @@ impl App {
 
     /// What a job runs on while it has no pick of its own.
     fn model_without_pick(&self, kind: TurnKind) -> Model {
-        kind.follows()
-            .and_then(|parent| self.owner_pick(parent))
-            .unwrap_or_else(|| self.config_model(kind))
+        self.config_model(kind)
     }
 
     /// How long a job thinks while it has no thinking pick of its own.
     fn thinking_without_pick(&self, kind: TurnKind) -> ReasoningLevel {
-        kind.follows()
-            .and_then(|parent| self.owner_thinking(parent))
-            .unwrap_or_else(|| self.config_thinking(kind))
+        self.config_thinking(kind)
     }
 
     /// The config's thinking level for jobs of `kind`: the chat's for work in a chat,
@@ -390,8 +386,7 @@ impl App {
         }
     }
 
-    /// The owner picks how long jobs of `kind` think; `None` goes back to the level
-    /// of the job it follows, else the config's.
+    /// The owner picks how long jobs of `kind` think; `None` goes back to the config's.
     pub async fn set_job_thinking(
         &self,
         user: &User,

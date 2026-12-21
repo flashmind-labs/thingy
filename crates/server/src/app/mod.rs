@@ -233,17 +233,6 @@ impl TurnKind {
         Self::EventTriage,
         Self::Helpers,
     ];
-
-    /// The job whose pick it runs on while it has none of its own.
-    pub(crate) fn follows(self) -> Option<Self> {
-        match self {
-            Self::SubAgents | Self::Routines | Self::Helpers => Some(Self::Chat),
-            Self::EventTriage | Self::SkillReviewer | Self::ImprovementReviewer => {
-                Some(Self::Background)
-            }
-            Self::Chat | Self::Voice | Self::Background => None,
-        }
-    }
 }
 
 /// Who a connection signed in as.
@@ -485,29 +474,22 @@ impl App {
         user
     }
 
-    /// The model a job of `kind` runs on: the owner's pick, else the pick of the job it
-    /// follows, else the config's: the server's default for a chat and the
-    /// `[voice] turn_model` for a voice turn, so spoken replies come fast. A pick an older
-    /// app stored or sent is ignored.
+    /// The model a job of `kind` runs on: the owner's pick, else the config's: the
+    /// server's default for a chat and the `[voice] turn_model` for a voice turn, so
+    /// spoken replies come fast. A pick an older app stored or sent is ignored.
     pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
         self.job_pick(kind)
             .unwrap_or_else(|| self.config_model(kind))
     }
 
-    /// The owner's pick for `kind`, else for the job it follows; `None` runs it on the
-    /// config's model. Every job's model is resolved here.
+    /// The owner's pick for `kind`; `None` runs it on the config's model.
     pub(crate) fn job_pick(&self, kind: TurnKind) -> Option<Model> {
         self.owner_pick(kind)
-            .or_else(|| kind.follows().and_then(|parent| self.owner_pick(parent)))
     }
 
-    /// The owner's thinking level for `kind`, else for the job it follows; `None`
-    /// thinks as the config says.
+    /// The owner's thinking level for `kind`; `None` thinks as the config says.
     pub(crate) fn thinking_pick(&self, kind: TurnKind) -> Option<ReasoningLevel> {
-        self.owner_thinking(kind).or_else(|| {
-            kind.follows()
-                .and_then(|parent| self.owner_thinking(parent))
-        })
+        self.owner_thinking(kind)
     }
 
     /// The assistant's model settings on the model and thinking level jobs of `kind`
@@ -533,9 +515,8 @@ impl App {
             .cloned()
     }
 
-    /// How long the model reasons on a job of `kind`: the owner's pick, else the pick of
-    /// the job it follows, else the config's, such as the `[voice] turn_thinking` for a
-    /// voice turn.
+    /// How long the model reasons on a job of `kind`: the owner's pick, else the
+    /// config's, such as the `[voice] turn_thinking` for a voice turn.
     pub(crate) fn thinking_for(&self, kind: TurnKind) -> ReasoningLevel {
         self.thinking_pick(kind)
             .unwrap_or_else(|| self.config_thinking(kind))
@@ -612,7 +593,7 @@ impl App {
                 return;
             }
 
-            let summary = app.owner_pick(TurnKind::Helpers).unwrap_or(model);
+            let summary = app.model_for(TurnKind::Helpers);
             let compacting = compaction::compact_session(
                 &app.store,
                 app.provider.as_ref(),
@@ -664,13 +645,13 @@ impl App {
         self.tools.decision.as_deref()
     }
 
-    /// Summarizes each session on the model its chat ran on.
+    /// Summarizes each session on the helpers model (the owner's pick or server default).
     fn summarizer(&self) -> Summarizer<'_> {
         Summarizer {
             provider: self.provider.as_ref(),
             models: &self.models,
             default: &self.llm.model,
-            summary: self.owner_pick(TurnKind::Helpers),
+            summary: Some(self.model_for(TurnKind::Helpers)),
         }
     }
 

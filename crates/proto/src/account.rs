@@ -80,25 +80,24 @@ ffi_structs! {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ModelUse {
-    /// Typed messages, and routines and events with no pick of their own.
+    /// Typed messages.
     Chat,
     /// Live mode and voice drive.
     Voice,
-    /// The memory keeper, and the work beside the chats with no pick of its
-    /// own: event triage and chat reviews.
+    /// The memory keeper.
     Background,
-    /// Agents a turn starts with `spawn_agent`; with no pick, the turn's model.
+    /// Agents a turn starts with `spawn_agent`.
     SubAgents,
-    /// Scheduled and event-triggered turns; with no pick, the chat's model.
+    /// Scheduled and event-triggered turns.
     Routines,
-    /// Sorting new events from connected apps; with no pick, the background one.
+    /// Sorting new events from connected apps.
     EventTriage,
     /// The chat review that writes and updates skills.
     SkillReviewer,
     /// The chat review that notes what Thingy could do better.
     ImprovementReviewer,
     /// Chat titles, starter suggestions, follow-up checks and compaction
-    /// summaries; with no pick, the chat's model.
+    /// summaries.
     Helpers,
     /// A use this app does not know.
     #[serde(other)]

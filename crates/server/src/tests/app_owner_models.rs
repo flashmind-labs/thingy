@@ -343,7 +343,7 @@ async fn the_owner_tests_a_model_and_hears_why_it_failed() {
 }
 
 #[tokio::test]
-async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
+async fn every_use_case_is_listed_and_the_background_pick_moves_only_memory_keeper() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let default = "openrouter:vendor/default".parse().expect("a model name");
@@ -399,14 +399,17 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
         .await
         .expect("the background pick");
     let after = app.routed_models(&owner).await.unwrap();
-    for (purpose, label, model) in uses(&after) {
-        if ["Memory keeper", "Event triage"].contains(&label.as_str()) {
-            assert_eq!(
-                (purpose, model.as_str()),
-                (ModelPurpose::Background, "vendor/fast")
-            );
-        }
-    }
+    let after_uses = uses(&after);
+    assert!(after_uses.contains(&(
+        ModelPurpose::Background,
+        "Memory keeper".into(),
+        "vendor/fast".into()
+    )));
+    assert!(after_uses.contains(&(
+        ModelPurpose::Background,
+        "Event triage".into(),
+        "vendor/triage".into()
+    )));
     let keeper = after
         .uses
         .iter()
@@ -449,7 +452,7 @@ async fn every_use_case_is_listed_and_the_background_pick_moves_its_jobs() {
 }
 
 #[tokio::test]
-async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
+async fn each_job_runs_on_its_own_pick_else_on_its_default() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let default: flashmind::types::Model = "openrouter:vendor/default".parse().unwrap();
@@ -480,11 +483,11 @@ async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
             .expect("the job is listed")
     };
 
-    // Every job is listed, and with no picks each runs where it did before.
+    // Every job is listed, inherits its server default, and follows no other job.
     let before = app.owner_models(&owner).await.unwrap();
     assert_eq!(before.jobs.len(), TurnKind::ALL.len());
     let routines = job(&before, ModelUse::Routines);
-    assert_eq!(routines.follows, Some(ModelUse::Chat));
+    assert_eq!(routines.follows, None);
     assert!(!routines.setting.picked);
     assert_eq!(routines.setting.model, "vendor/default");
     assert_eq!(
@@ -504,29 +507,33 @@ async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
     assert_eq!(app.model_for(TurnKind::Chat).name(), "vendor/default");
     assert_eq!(app.model_for(TurnKind::Routines).name(), "vendor/default");
 
-    // A parent's pick moves the jobs that follow it, but not one with a pick of its own.
+    // Picking Chat moves only Chat; unpicked jobs keep the server default.
     app.set_owner_model(&owner, ModelUse::Chat, Some(SUGGESTED[1].id))
         .await
         .expect("the chat pick");
-    assert_eq!(app.model_for(TurnKind::Routines).name(), SUGGESTED[1].id);
-    assert_eq!(app.llm_for(TurnKind::Helpers).model.name(), SUGGESTED[1].id);
+    assert_eq!(app.model_for(TurnKind::Chat).name(), SUGGESTED[1].id);
+    assert_eq!(app.model_for(TurnKind::Routines).name(), "vendor/default");
+    assert_eq!(
+        app.llm_for(TurnKind::Helpers).model.name(),
+        "vendor/default"
+    );
     assert_eq!(app.model_for(TurnKind::SubAgents).name(), "vendor/fast");
     let models = app.owner_models(&owner).await.unwrap();
     assert_eq!(
         job(&models, ModelUse::SubAgents).setting.default,
-        SUGGESTED[1].id
+        "vendor/default"
     );
 
-    // Event triage follows the memory keeper's pick until it has its own.
+    // Picking Memory keeper leaves Event triage and Skill reviewer on their defaults.
     app.set_owner_model(&owner, ModelUse::Background, Some("vendor/fast"))
         .await
         .expect("the memory keeper pick");
-    assert_eq!(app.model_for(TurnKind::EventTriage).name(), "vendor/fast");
+    assert_eq!(app.model_for(TurnKind::EventTriage).name(), "vendor/triage");
     app.set_owner_model(&owner, ModelUse::EventTriage, Some(SUGGESTED[1].id))
         .await
         .expect("the triage pick");
     assert_eq!(app.model_for(TurnKind::EventTriage).name(), SUGGESTED[1].id);
-    assert_eq!(app.model_for(TurnKind::SkillReviewer).name(), "vendor/fast");
+    assert_ne!(app.model_for(TurnKind::SkillReviewer).name(), "vendor/fast");
 
     // The hosts list names every model a job runs on.
     let routed = app.routed_models(&owner).await.unwrap();
@@ -537,22 +544,23 @@ async fn each_job_runs_on_its_own_pick_else_on_the_job_it_follows() {
             .find(|routed| routed.label == label)
             .map(|routed| routed.model.clone())
     };
+    assert_eq!(model_of("Chat").as_deref(), Some(SUGGESTED[1].id));
     assert_eq!(model_of("Sub-agents").as_deref(), Some("vendor/fast"));
     assert_eq!(model_of("Event triage").as_deref(), Some(SUGGESTED[1].id));
-    assert_eq!(model_of("Small helpers").as_deref(), Some(SUGGESTED[1].id));
+    assert_eq!(model_of("Small helpers").as_deref(), Some("vendor/default"));
 
-    // The picks outlive a restart, and going back to none follows again.
+    // The picks outlive a restart, and going back to none restores the server default.
     let again = with_provider(store, Arc::new(Lists::default()));
     again.load_owner_models().await.unwrap();
     assert_eq!(again.model_for(TurnKind::SubAgents).name(), "vendor/fast");
     app.set_owner_model(&owner, ModelUse::SubAgents, None)
         .await
         .expect("dropping the pick");
-    assert_eq!(app.model_for(TurnKind::SubAgents).name(), SUGGESTED[1].id);
+    assert_eq!(app.model_for(TurnKind::SubAgents).name(), "vendor/default");
 }
 
 #[tokio::test]
-async fn each_job_thinks_at_its_own_pick_else_at_the_job_it_follows() {
+async fn each_job_thinks_at_its_own_pick_else_at_its_default() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let default: flashmind::types::Model = "openrouter:vendor/default".parse().unwrap();
@@ -592,15 +600,16 @@ async fn each_job_thinks_at_its_own_pick_else_at_the_job_it_follows() {
     );
     assert_eq!(app.thinking_pick(TurnKind::Routines), None);
 
-    // The chat's pick moves the jobs that follow it, and a job's own pick wins.
+    // Chat's pick moves only Chat; unpicked jobs keep their config default.
     app.set_job_thinking(&owner, ModelUse::Chat, Some(ReasoningLevel::High))
         .await
         .expect("the chat's level");
     app.set_job_thinking(&owner, ModelUse::Helpers, Some(ReasoningLevel::Off))
         .await
         .expect("the helpers' level");
-    assert_eq!(app.thinking_for(TurnKind::Routines), ReasoningLevel::High);
-    assert_eq!(app.thinking_for(TurnKind::SubAgents), ReasoningLevel::High);
+    assert_eq!(app.thinking_for(TurnKind::Chat), ReasoningLevel::High);
+    assert_eq!(app.thinking_for(TurnKind::Routines), ReasoningLevel::Low);
+    assert_eq!(app.thinking_for(TurnKind::SubAgents), ReasoningLevel::Low);
     assert_eq!(
         app.llm_for(TurnKind::Helpers).reasoning,
         ReasoningLevel::Off
@@ -612,17 +621,17 @@ async fn each_job_thinks_at_its_own_pick_else_at_the_job_it_follows() {
     let after = app.owner_models(&owner).await.unwrap();
     assert_eq!(
         thinking(&after, ModelUse::Helpers),
-        (Some(ReasoningLevel::Off), Some(ReasoningLevel::High))
+        (Some(ReasoningLevel::Off), Some(ReasoningLevel::Low))
     );
 
-    // The picks outlive a restart; going back to none follows again.
+    // The picks outlive a restart; going back to none restores the config default.
     let again = with_provider(store.clone(), Arc::new(Lists::default()));
     again.load_owner_models().await.unwrap();
     assert_eq!(again.thinking_for(TurnKind::Helpers), ReasoningLevel::Off);
     app.set_job_thinking(&owner, ModelUse::Helpers, None)
         .await
         .expect("dropping the level");
-    assert_eq!(app.thinking_for(TurnKind::Helpers), ReasoningLevel::High);
+    assert_eq!(app.thinking_for(TurnKind::Helpers), ReasoningLevel::Low);
 
     // Only the owner picks.
     let SignIn::Account { account, .. } = store

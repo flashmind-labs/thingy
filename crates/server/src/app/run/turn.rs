@@ -769,11 +769,9 @@ impl App {
         }
         let agent_turn = match toolkit {
             Some(toolkit) => self.live(&run.id).await.map(|live_run| {
-                // Agents run on their own pick, else on the turn's model.
-                let agents_model = self
-                    .owner_pick(TurnKind::SubAgents)
-                    .unwrap_or_else(|| model.clone());
-                let thinking = self.owner_thinking(TurnKind::SubAgents).unwrap_or(thinking);
+                // Agents run on their own pick, else on the server's default.
+                let agents_model = self.model_for(TurnKind::SubAgents);
+                let thinking = self.thinking_for(TurnKind::SubAgents);
                 let cheaper = self.models.cheapest();
                 let cheaper = (*cheaper != agents_model).then(|| agents::Choice {
                     model: RoleModel {
