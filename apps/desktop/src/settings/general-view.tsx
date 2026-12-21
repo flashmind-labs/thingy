@@ -62,6 +62,8 @@ export function PrivacyView(p: PrivacyProps) {
 
 interface VoiceProps {
   settings: MacSettings; busy: ReadonlySet<string>;
+  /// Whether live mode is enabled on this build; off, live-mode controls stay hidden.
+  live: boolean;
   voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
@@ -76,16 +78,16 @@ const voiceNotes: Record<NoticeVoice, string> = { ask: "Shown by the assistant o
 /// Voice: how Thingy listens, how it answers in live mode, and how it reads out notes.
 export function VoiceView(p: VoiceProps) {
   const s = p.settings, busy = p.busy.size > 0;
-  return <><Group title="Listening">
+  return <>{(p.speaking || p.live) && <Group title="Listening">
       {p.speaking && <SpeakingLanguagesSetting speaking={p.speaking} busy={busy} error={p.speakingError} pick={p.languages} />}
-      <div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={busy} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={busy} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
-      {s.send_on_pause && <div className="dset-nest"><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={busy} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></div>}
-    </Group>
-    <Group title="Live mode">
+      {p.live && <><div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={busy} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={busy} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
+      {s.send_on_pause && <div className="dset-nest"><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={busy} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></div>}</>}
+    </Group>}
+    {p.live && <Group title="Live mode">
       {p.engines && p.engines.length > 1 && <LiveEngines engines={p.engines} picked={s.live_engine ?? "eleven_labs"} busy={busy} pick={p.engine} />}
       <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={busy} onClick={() => p.speak(s.speak_replies !== true)} /></div>
       <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={busy} onClick={() => p.sounds(s.voice_sounds === false)} /></div>
-    </Group>
+    </Group>}
     <Group title="Notes">
       <div className="dtoggle"><span><b>Voice notes</b><small>{voiceNotes[s.notice_voice] ?? ""}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Voice notes">{voices.map(([key, label]) => <button key={key} className="dchip" role="radio" aria-checked={s.notice_voice === key} aria-pressed={s.notice_voice === key} data-vn={key} disabled={busy} onClick={() => p.voice(key)}>{label}</button>)}</div>
     </Group></>;

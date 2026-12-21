@@ -5,6 +5,7 @@ import { openDesktop } from "./harness.ts";
 const goTo = (settings: Locator, name: string) => settings.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true }).click();
 
 const responses = { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" } };
+const liveStatus = { link: "linked", signed_out: false, server: true, live: true, session: null };
 test("general settings retain focus on refresh", async ({ page }) => {
   await openDesktop(page, responses);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
@@ -21,7 +22,7 @@ test("general settings retain focus on refresh", async ({ page }) => {
 
 test("voice, pause and autostart controls send the expected settings", async ({ page }) => {
   const current = responses.settings;
-  await openDesktop(page, responses);
+  await openDesktop(page, { ...responses, status: liveStatus });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   const launch = settings.getByRole("switch", { name: "Launch at login" });
@@ -42,7 +43,7 @@ test("voice, pause and autostart controls send the expected settings", async ({ 
 
 test("the pause before sending is a choice shown only while pauses send", async ({ page }) => {
   const pausing = { ...responses.settings, send_on_pause: true };
-  await openDesktop(page, { ...responses, settings: pausing });
+  await openDesktop(page, { ...responses, status: liveStatus, settings: pausing });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await goTo(settings, "Voice");
@@ -63,7 +64,7 @@ test("the live engine is picked from what the server offers, and one it lacks sa
     { engine: "eleven_labs", name: "ElevenLabs + server model", configured: true, hint: "" },
     { engine: "openai_realtime", name: "OpenAI Realtime", configured: false, hint: "Needs an OpenAI key on the server" },
   ];
-  await openDesktop(page, { ...responses, live_engines: engines });
+  await openDesktop(page, { ...responses, status: liveStatus, live_engines: engines });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await goTo(settings, "Voice");
@@ -201,6 +202,22 @@ test("a server without the speaking language setting shows none", async ({ page 
   await goTo(settings, "Voice");
   await expect(settings.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect(settings.locator("#speakingLanguage")).toHaveCount(0);
+});
+
+test("when live mode is off, Voice hides live-mode controls and keeps voice notes", async ({ page }) => {
+  const engines = [
+    { engine: "eleven_labs", name: "ElevenLabs + server model", configured: true, hint: "" },
+    { engine: "openai_realtime", name: "OpenAI Realtime", configured: true, hint: "" },
+  ];
+  await openDesktop(page, { ...responses, live_engines: engines });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await goTo(settings, "Voice");
+  await expect(settings.getByRole("radio", { name: "Off" })).toBeVisible();
+  await expect(settings.getByRole("radio", { name: "Send when I stop talking" })).toHaveCount(0);
+  await expect(settings.getByRole("radio", { name: "ElevenLabs + server model" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "Speak replies" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "Voice sounds" })).toHaveCount(0);
 });
 
 test("the privacy shield has its own page with a compact list of blocked apps", async ({ page }) => {

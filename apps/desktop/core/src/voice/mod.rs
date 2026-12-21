@@ -44,7 +44,7 @@ use tokio::runtime::Handle;
 
 /// Whether live mode, push to talk and the orb exist. Off, Option never
 /// starts live mode and the orb window never opens.
-pub const LIVE_ENABLED: bool = true;
+pub const LIVE_ENABLED: bool = false;
 
 pub struct Voice {
     events: Events,

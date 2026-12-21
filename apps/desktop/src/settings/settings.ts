@@ -234,8 +234,10 @@ function loadServerParts(alive: () => boolean) {
       if (SET.root) return drawSheet();
       redrawSettings();
     });
-  invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
-    .then(() => { if (alive()) redrawSettings(); });
+  if (S.live) {
+    invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
+      .then(() => { if (alive()) redrawSettings(); });
+  }
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
       if (alive()) redrawSettings();
@@ -514,7 +516,7 @@ function localView(kind: LocalView): ReactNode {
       openComputer: SET.root ? () => goTo(selectPage("computer")) : null,
     }) : null;
     case "voice": return local ? createElement(VoiceView, {
-      settings: local.set, busy: generalPending,
+      settings: local.set, busy: generalPending, live: S.live,
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
       pauseLength: (length: PauseLength) => void changeGeneral("pauseLength", "set_pause_length", { length }),

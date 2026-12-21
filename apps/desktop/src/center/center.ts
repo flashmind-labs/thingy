@@ -114,6 +114,7 @@ async function readStatus() {
   if (status) S.link = status.link;
   S.signedOut = status?.signed_out ?? false;
   S.server = status?.server ?? false;
+  S.live = status?.live ?? false;
   for (const name of ["pinned", "chats", "bots", "views"]) reloadGroup(name);
   // No server address yet: the window asks for the assistant's.
   if (status?.needs_address === true) openConnect();

@@ -922,27 +922,34 @@ pub fn set_shown<R: Runtime>(app: &AppHandle<R>, shown: bool, needed: bool) {
     }
 }
 
-/// The menu a right click on the robot opens: Talk, Hide and Open Thingy.
+/// The menu a right click on the robot opens: Talk (when live mode is on),
+/// Hide and Open Thingy.
 pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(avatar) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
     let tucked = spot(app).tucked;
-    let menu = Menu::with_items(
+    let menu = Menu::new(app)?;
+
+    if super::LIVE_ENABLED {
+        menu.append(&MenuItem::with_id(app, TALK, "Talk", true, None::<&str>)?)?;
+    }
+
+    menu.append(&MenuItem::with_id(
         app,
-        &[
-            &MenuItem::with_id(app, TALK, "Talk", true, None::<&str>)?,
-            &MenuItem::with_id(
-                app,
-                HIDE,
-                if tucked { "Show" } else { "Hide" },
-                true,
-                None::<&str>,
-            )?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, OPEN, "Open Thingy", true, None::<&str>)?,
-        ],
-    )?;
+        HIDE,
+        if tucked { "Show" } else { "Hide" },
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        OPEN,
+        "Open Thingy",
+        true,
+        None::<&str>,
+    )?)?;
     avatar.popup_menu(&menu)
 }
 
