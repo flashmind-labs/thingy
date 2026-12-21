@@ -31,3 +31,5 @@ admin.sock
 /apps/site/node_modules/
 /apps/site/.wrangler/
 /.cloudflare/
+
+/docs/
