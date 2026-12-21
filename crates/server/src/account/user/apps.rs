@@ -48,13 +48,12 @@ fn key_last4(raw: &str) -> String {
 }
 
 impl User {
-    /// The effective Composio instance for this user: their own saved key if set,
-    /// falling back to the server's `composio_key` from config.
+    /// The Composio instance for this user, built from their own saved Platform API key.
     pub async fn composio_instance(&self) -> Option<Arc<Composio>> {
         let mut slot = self.user_composio.lock().await;
 
         if let Some(cached) = slot.as_ref() {
-            return cached.clone().or_else(|| self.composio.clone());
+            return cached.clone();
         }
 
         let loaded = match self
@@ -62,16 +61,10 @@ impl User {
             .get_integration(&self.key, &self.credential_key, COMPOSIO_PROVIDER)
             .await
         {
-            Ok(Some((key, _))) => {
-                let callback_url = self
-                    .composio
-                    .as_ref()
-                    .and_then(|c| c.settings.callback_url.clone());
-                Some(Arc::new(Composio::new(ComposioSettings {
-                    key,
-                    callback_url,
-                })))
-            }
+            Ok(Some((key, _))) => Some(Arc::new(Composio::new(ComposioSettings {
+                key,
+                callback_url: self.composio_callback_url.clone(),
+            }))),
             Ok(None) => None,
             Err(error) => {
                 log::warn!("apps: unable to open user Composio key: {error:#}; user={self}");
@@ -79,10 +72,10 @@ impl User {
             }
         };
         *slot = Some(loaded.clone());
-        loaded.or_else(|| self.composio.clone())
+        loaded
     }
 
-    /// A Composio client acting for the user, if either the user or server has a key.
+    /// A Composio client acting for the user, if they have configured their own key.
     pub async fn composio_client(&self) -> Option<Arc<ComposioClient>> {
         let composio = self.composio_instance().await?;
         Some(self.client_for(&composio))
@@ -96,18 +89,10 @@ impl User {
             .await
             .map_err(internal("read Composio integration"))?;
 
-        if let Some(last4) = last4 {
-            return Ok(ComposioIntegration {
-                configured: true,
-                user_key: true,
-                last4: Some(last4),
-            });
-        }
-
         Ok(ComposioIntegration {
-            configured: self.composio.is_some(),
-            user_key: false,
-            last4: None,
+            configured: last4.is_some(),
+            user_key: last4.is_some(),
+            last4,
         })
     }
 
@@ -129,14 +114,10 @@ impl User {
             return self.composio_integration().await;
         };
 
-        let callback_url = self
-            .composio
-            .as_ref()
-            .and_then(|c| c.settings.callback_url.clone());
         let secret = SecretString::from(raw.clone());
         let candidate = Arc::new(Composio::new(ComposioSettings {
             key: secret.clone(),
-            callback_url,
+            callback_url: self.composio_callback_url.clone(),
         }));
 
         match candidate.verify_key().await {
@@ -579,13 +560,14 @@ impl User {
     /// A link that connects a Composio app to the user.
     pub async fn connect_app(&self, slug: &str) -> Result<ConnectLink, ApiError> {
         let client = self.composio_app(slug).await?;
-        let callback = self
-            .composio
-            .as_ref()
-            .and_then(|composio| composio.settings.callback_url.as_deref());
-        let url = connect_url(&client, self.external_id(), slug, callback)
-            .await
-            .map_err(internal("start OAuth"))?;
+        let url = connect_url(
+            &client,
+            self.external_id(),
+            slug,
+            self.composio_callback_url.as_deref(),
+        )
+        .await
+        .map_err(internal("start OAuth"))?;
         Ok(ConnectLink { url })
     }
 

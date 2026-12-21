@@ -3,7 +3,7 @@
 use super::{
     AppEvent, EventApp,
     limit::{Limits, RateLimiter},
-    poll, realtime, triage, triggers,
+    poll, triage, triggers,
 };
 use crate::{
     account::user::User,
@@ -132,14 +132,6 @@ impl Hub {
         }
     }
 
-    pub(crate) fn stopping(&self) -> &CancellationToken {
-        &self.stop
-    }
-
-    pub(crate) fn set_realtime(&self, up: bool) {
-        self.realtime.store(up, Ordering::Relaxed);
-    }
-
     pub(crate) fn realtime_up(&self) -> bool {
         self.realtime.load(Ordering::Relaxed)
     }
@@ -186,16 +178,10 @@ pub fn start(app: &Arc<App>, settings: Settings) {
         return;
     };
     *lock(&hub.limiter) = RateLimiter::new(settings.limits);
-    let mut tasks = vec![
+    let tasks = vec![
         tokio::spawn(work(app.clone(), receiver, settings.clone())),
         tokio::spawn(sweep(app.clone(), settings.clone())),
     ];
-
-    if settings.poll
-        && let Some(composio) = app.composio()
-    {
-        tasks.push(tokio::spawn(realtime::run(app.clone(), composio.clone())));
-    }
 
     lock(&hub.tasks).extend(tasks);
 }

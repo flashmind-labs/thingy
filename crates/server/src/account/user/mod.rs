@@ -77,7 +77,7 @@ pub struct User {
     store: Store,
     /// This user, for parts that must reach back without keeping it alive.
     pub(crate) me: Weak<User>,
-    pub(crate) composio: Option<Arc<Composio>>,
+    pub(crate) composio_callback_url: Option<String>,
     credential_key: Arc<crate::account::credentials::CredentialKey>,
     /// Cached per-user Composio client loaded from `user_integrations`:
     /// `None` = not yet loaded, `Some(None)` = no user key, `Some(Some(c))` = user's key.
@@ -111,7 +111,7 @@ pub struct User {
 pub(crate) struct Shared {
     pub store: Store,
     pub notifications: broadcast::Sender<UserNotice>,
-    pub composio: Option<Arc<Composio>>,
+    pub composio_callback_url: Option<String>,
     pub credential_key: Arc<crate::account::credentials::CredentialKey>,
     pub decision: Option<Arc<DecisionTool>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
@@ -126,7 +126,7 @@ impl User {
             key: UserKey(account.id.clone()),
             store: shared.store.clone(),
             me: me.clone(),
-            composio: shared.composio.clone(),
+            composio_callback_url: shared.composio_callback_url.clone(),
             credential_key: shared.credential_key.clone(),
             user_composio: AsyncMutex::new(None),
             decision: shared.decision.clone(),
@@ -154,7 +154,7 @@ impl User {
             &Shared {
                 store,
                 notifications,
-                composio: None,
+                composio_callback_url: None,
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: None,
                 desktops: Arc::default(),

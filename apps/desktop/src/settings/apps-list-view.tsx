@@ -156,11 +156,9 @@ function ComposioIntegrationRow({ p }: { p: Props }) {
   const [failedLogo, setFailedLogo] = useState(false);
   const info = p.composio;
   if (!info) return null;
-  const subtitle = info.user_key
+  const subtitle = info.configured
     ? `Platform API key ••••${info.last4 ?? ""}`
-    : info.configured
-      ? "Configured by server"
-      : "Add your Composio Platform API key to connect 500+ apps";
+    : "Add your Composio Platform API key to connect 500+ apps";
 
   return <>
     <div className="dsec">Integrations</div>
@@ -169,11 +167,9 @@ function ComposioIntegrationRow({ p }: { p: Props }) {
         ? <img className="dalogo" src="https://composio.dev/favicon.ico" alt="" onError={() => setFailedLogo(true)} />
         : <span className="dalogo"><Icon name="plug" size={16} /></span>}
       <span className="tt"><b>Composio</b><small>{subtitle}</small></span>
-      {!p.composioOpen && (info.user_key
+      {!p.composioOpen && (info.configured
         ? <><span className="dtag">Connected</span><button type="button" className="dbtn quiet small" onClick={p.openComposio}>Change key</button></>
-        : info.configured
-          ? <><span className="dtag">Server key</span><button type="button" className="dbtn quiet small" onClick={p.openComposio}>Use own key</button></>
-          : <button type="button" className="dbtn pri" onClick={p.openComposio}>Configure</button>)}
+        : <button type="button" className="dbtn pri" onClick={p.openComposio}>Configure</button>)}
     </div>
     {p.composioOpen && <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveComposioKey(); }}>
       <label className={`dfield${p.composioError ? " err" : ""}`}>
