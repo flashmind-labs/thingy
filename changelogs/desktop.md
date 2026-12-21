@@ -7,7 +7,7 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
-## [0.8.16] - 2026-12-21
+## [0.1.1] - 2026-12-21
 
 ### Added
 
