@@ -49,7 +49,7 @@ export function pageErrors(page: Page): string[] {
 /// the window's pages are served with.
 export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
-  const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".mjs", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
+  const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
   await page.route("https://app.test/**", async route => {
     const path = resolve(dist, decodeURIComponent(new URL(route.request().url()).pathname).replace(/^\/+/, ""));
     const within = relative(dist, path);

@@ -3,8 +3,20 @@
 import * as esbuild from "esbuild";
 import { cpSync, readdirSync, rmSync } from "node:fs";
 
+import { fileURLToPath } from "node:url";
+
 cpSync(new URL("../diagrams/assets/", import.meta.url), new URL("dist/diagrams/", import.meta.url), { recursive: true });
-cpSync(new URL("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url), new URL("dist/maplibre-gl-worker.mjs", import.meta.url));
+cpSync(new URL("node_modules/maplibre-gl/dist/maplibre-gl-csp-worker.js", import.meta.url), new URL("dist/maplibre-gl-csp-worker.js", import.meta.url));
+
+// Use MapLibre's CSP build so the worker loads from same-origin dist/maplibre-gl-csp-worker.js
+// instead of an inline blob URL or v6's http(s)-only import.meta.url lookup (which fails on tauri://).
+const maplibreCsp = {
+  name: "maplibre-csp",
+  setup(build) {
+    const entry = fileURLToPath(new URL("node_modules/maplibre-gl/dist/maplibre-gl-csp.js", import.meta.url));
+    build.onResolve({ filter: /^maplibre-gl$/ }, () => ({ path: entry }));
+  },
+};
 
 // Chunks from earlier builds, named by their hash, would ship with the app.
 const dist = new URL("dist/", import.meta.url);
@@ -35,7 +47,7 @@ const options = {
   target: "safari16",
   // Modules a window needs only on use load in their own chunks.
   splitting: true,
-  plugins: [noZodLocales],
+  plugins: [noZodLocales, maplibreCsp],
   // Logos imported from .svg files come in as their markup, drawn inline.
   loader: { ".svg": "text" },
   logLevel: "warning",

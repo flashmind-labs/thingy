@@ -317,7 +317,12 @@ test("openui product rows show thumbnails, prices and badges, open links on clic
 });
 
 test("openui Image and Map components render photos and interactive pins synced with $state", async ({ page }) => {
+  const errors = pageErrors(page);
   const styleUrls: string[] = [];
+  const workerStatuses: number[] = [];
+  page.on("response", res => {
+    if (res.url().includes("maplibre-gl-csp-worker.js")) workerStatuses.push(res.status());
+  });
   await page.route("https://tiles.openfreemap.org/**", route => {
     styleUrls.push(route.request().url());
     return route.fulfill({
@@ -372,9 +377,13 @@ test("openui Image and Map components render photos and interactive pins synced 
   await ready.getByRole("button", { name: "Open in Maps" }).click();
   await expect.poll(opened).toEqual(["https://maps.apple.com/?ll=38.179000,-0.869000&q=Albatera"]);
 
-  // Switching skins swaps between OpenFreeMap's dark and light Positron styles.
+  // Switching skins swaps between OpenFreeMap's dark Fiord and light Positron styles.
   await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic-light"));
   await expect.poll(() => styleUrls.some(url => url.includes("/styles/positron"))).toBe(true);
   await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic"));
-  await expect.poll(() => styleUrls.some(url => url.includes("/styles/dark"))).toBe(true);
+  await expect.poll(() => styleUrls.some(url => url.includes("/styles/fiord"))).toBe(true);
+  await expect.poll(() => workerStatuses.length).toBeGreaterThan(0);
+  expect(workerStatuses.every(status => status === 200)).toBe(true);
+  // Only the intentionally broken 404 test image should log a console error.
+  expect(errors.filter(err => !err.includes("404"))).toEqual([]);
 });

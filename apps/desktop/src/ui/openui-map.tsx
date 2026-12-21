@@ -1,5 +1,5 @@
 // Interactive vector map component for OpenUI `Map(...)` blocks.
-// Uses OpenFreeMap keyless vector styles (`dark` and `positron`) via MapLibre GL,
+// Uses OpenFreeMap keyless vector styles (`fiord` and `positron`) via MapLibre GL,
 // matching Thingy's active skin and syncing clicked pins with OpenUI `$state`.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Map as MlMap, Marker as MlMarker } from "maplibre-gl";
@@ -24,13 +24,21 @@ export interface OpenUiMapProps {
   height: number;
 }
 
-const STYLE_DARK = "https://tiles.openfreemap.org/styles/dark";
+const STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord";
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron";
 
 type MapLibreModule = typeof import("maplibre-gl");
+type MapLibreImport = MapLibreModule & { default?: MapLibreModule };
 let maplibrePromise: Promise<MapLibreModule> | null = null;
 function loadMapLibre(): Promise<MapLibreModule> {
-  maplibrePromise ??= import("maplibre-gl");
+  maplibrePromise ??= import("maplibre-gl").then(raw => {
+    const mod: MapLibreImport = raw;
+    const ml = typeof mod.Map === "function" ? mod : (mod.default ?? mod);
+    if (typeof window !== "undefined") {
+      ml.setWorkerUrl(new URL("./maplibre-gl-csp-worker.js", window.location.href).href);
+    }
+    return ml;
+  });
   return maplibrePromise;
 }
 
@@ -139,6 +147,10 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
           return;
         }
         mapRef.current = map;
+        map.on("error", event => {
+          const message = event?.error instanceof Error ? event.error.message : String(event?.error ?? "unknown map error");
+          console.warn(`openui-map: ${message}`);
+        });
         setReady(true);
 
         observer = new MutationObserver(() => {
