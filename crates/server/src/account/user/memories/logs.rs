@@ -6,7 +6,7 @@ use crate::{
     memory::memories::{LOG_MERGE_SYSTEM, clip, local_hour, log_merge_prompt},
     memory::starters::Generator,
     protocol::MemorySource,
-    store::{Fact, MemoryKind, MemoryRow, Origin, Scope},
+    store::{Fact, MemoryKind, MemoryRow, Origin, Scope, merge_refs},
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -126,6 +126,10 @@ impl User {
         }
 
         let at = logs.iter().map(|row| row.at).max().unwrap_or_else(Utc::now);
+        let mut refs = Vec::new();
+        for row in logs {
+            refs = merge_refs(&refs, &row.refs);
+        }
         let id = self
             .add_memory(Fact {
                 content: &summary,
@@ -139,6 +143,7 @@ impl User {
                 scope: Some(Scope::User),
                 at: Some(at),
                 kind: Some(MemoryKind::Summary),
+                refs,
             })
             .await?;
 

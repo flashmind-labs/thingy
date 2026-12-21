@@ -585,6 +585,7 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     };
     let coffee = User::for_test(store.clone(), "alice")
         .add_memory(memory("coffee"))

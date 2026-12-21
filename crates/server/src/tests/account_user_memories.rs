@@ -93,6 +93,7 @@ fn fact(content: &str) -> Fact<'_> {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     }
 }
 
@@ -562,6 +563,7 @@ async fn curation_splits_a_memory_and_preserves_its_metadata() {
             scope: Some(scope.clone()),
             at: None,
             kind: None,
+            refs: Vec::new(),
         })
         .await
         .unwrap()
@@ -812,7 +814,7 @@ async fn mail_does_not_store_what_a_memory_already_says() {
     .unwrap();
 
     let learned = alice
-        .apply_all(&[], ops, MemorySource::Email {}, "mail-1", &|_| None)
+        .apply_all(&[], ops, MemorySource::Email {}, "mail-1", &[], &|_| None)
         .await;
     let stored: Vec<&str> = learned.iter().map(|l| l.content.as_str()).collect();
     assert_eq!(stored, ["Has a cat named Tom."]);

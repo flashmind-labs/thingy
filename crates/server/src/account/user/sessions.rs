@@ -9,9 +9,9 @@ use crate::{
         ToolArguments, ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
-        AlertRow, DeletedTurn, FinishedTurn, FoundSession, Listing, NewAttachment, NewFile,
-        NewPicture, PicturesOf, RunStatus, SavedTurn, StoredContext, StoredMessage, TurnRecord,
-        TurnsToDelete,
+        AlertRow, ChatMessageHit, ChatSearchFilter, DeletedTurn, FinishedTurn, FoundSession,
+        Listing, NewAttachment, NewFile, NewPicture, PicturesOf, RunStatus, SavedTurn,
+        StoredContext, StoredMessage, TurnRecord, TurnsToDelete,
     },
 };
 use anyhow::Result;
@@ -40,6 +40,18 @@ impl User {
     pub async fn search_chats(&self, query: &str, limit: i64) -> Result<Vec<FoundSession>> {
         self.store
             .search_sessions(&self.key, query, limit, Listing::Chats)
+            .await
+    }
+
+    /// Searches across all of the user's chats, including tool outputs, newest matches first.
+    pub async fn search_chat_messages(
+        &self,
+        query: &str,
+        filter: &ChatSearchFilter,
+        limit: i64,
+    ) -> Result<Vec<ChatMessageHit>> {
+        self.store
+            .search_chat_messages(&self.key, query, filter, limit)
             .await
     }
 

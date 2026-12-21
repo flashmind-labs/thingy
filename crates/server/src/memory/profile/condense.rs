@@ -137,6 +137,7 @@ pub(super) async fn condense(
             scope: Some(Scope::User),
             at: None,
             kind: None,
+            refs: Vec::new(),
         };
 
         match user.remember(fact).await {

@@ -249,6 +249,7 @@ impl MemoryTool {
                     scope: None,
                     at: None,
                     kind: None,
+                    refs: Vec::new(),
                 };
                 ensure!(
                     user.replace_memory_because(&id, fact, Some("Added detail"))

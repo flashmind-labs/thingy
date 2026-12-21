@@ -21,6 +21,7 @@ fn row(id: &str, content: &str) -> MemoryRow {
         at: chrono::DateTime::UNIX_EPOCH,
         kind: crate::store::MemoryKind::Fact,
         merged_into: None,
+        refs: Vec::new(),
     }
 }
 

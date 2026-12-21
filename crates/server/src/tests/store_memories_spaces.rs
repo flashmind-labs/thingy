@@ -26,6 +26,7 @@ fn fact(content: &str) -> Fact<'_> {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     }
 }
 

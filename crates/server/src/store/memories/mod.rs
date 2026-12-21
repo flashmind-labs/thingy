@@ -21,8 +21,8 @@ mod history;
 pub use history::Superseded;
 
 use super::{
-    MEMORY_CATEGORIES, MemoryKind, MemoryRow, Origin, Store, UNFILED, Validity, format_date,
-    format_time, pg_text,
+    MEMORY_CATEGORIES, MemoryKind, MemoryRef, MemoryRow, Origin, Store, UNFILED, Validity,
+    format_date, format_time, merge_refs, pg_text,
 };
 use crate::memory::memories::embeddings::{Embedder, Embedders, EmbeddingModel, Thresholds};
 use crate::{
@@ -62,6 +62,8 @@ const AT: &str = "at";
 const KIND: &str = "kind";
 /// The id of the summary a log was merged into.
 const MERGED_INTO: &str = "merged_into";
+/// JSON array of `MemoryRef`s related to this memory.
+const REFS: &str = "refs";
 /// `Scope::stored`; missing for a memory about the user.
 const SCOPE: &str = "scope";
 /// How many close memories are read to find the closest in one scope.
@@ -86,6 +88,8 @@ pub struct Fact<'a> {
     pub at: Option<DateTime<Utc>>,
     /// `None` keeps the kind on update, or means a fact on create.
     pub kind: Option<MemoryKind>,
+    /// Related references to attach (or merge on update).
+    pub refs: Vec<MemoryRef>,
 }
 
 /// A memory found by a search, with its relevance in the model searched.
@@ -227,6 +231,7 @@ impl Store {
                 at: fact.at.unwrap_or_else(Utc::now),
                 kind,
                 merged_into: None,
+                refs: &fact.refs,
             };
             let content = pg_text(fact.content);
             let space = self.memory_space(user).await?;
@@ -316,7 +321,16 @@ impl Store {
                 row.valid = valid;
             }
             if let Some(origin) = fact.origin {
+                if let Some(previous) = row.origin.as_ref()
+                    && previous.reference != origin.reference
+                    && let Some(prev_ref) = previous.to_memory_ref(row.source)
+                {
+                    row.refs = merge_refs(&row.refs, &[prev_ref]);
+                }
                 row.origin = Some(origin);
+            }
+            if !fact.refs.is_empty() {
+                row.refs = merge_refs(&row.refs, &fact.refs);
             }
             if let Some(scope) = fact.scope {
                 row.scope = scope;

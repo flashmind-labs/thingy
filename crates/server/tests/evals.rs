@@ -653,6 +653,7 @@ async fn seed(user: &User, memory: &Memory, today: NaiveDate) {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     })
     .await
     .expect("the memory saves");

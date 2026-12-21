@@ -71,6 +71,7 @@ impl Watcher for MemoryWatcher {
                 ops,
                 MemorySource::Learned {},
                 &review.chat.to_string(),
+                &[],
                 &resolve,
             )
             .await;

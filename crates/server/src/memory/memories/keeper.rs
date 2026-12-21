@@ -8,7 +8,7 @@ use crate::{
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
-    store::{Fact, MemoryKind, Origin, Validity},
+    store::{Fact, MemoryKind, MemoryRef, Origin, Validity},
     tools,
 };
 use anyhow::{Result, anyhow};
@@ -36,18 +36,22 @@ Start with read_new, and read every page of it. Then store one memory per fact, 
 - plans, appointments and deadlines, with valid_until when they end
 - events and experiences they mention
 - decisions they made, and promises they or others made
-- every action Thingy took for them and its outcome (email sent to whom about what, event booked, files moved, purchase made)
-- information they looked up and then used
-- what Thingy did on their Mac that matters later: apps and pages opened, messages typed and sent, settings changed, files moved; not each click or look
+- actions Thingy took with a real outcome or lasting effect (email or message sent to whom about what, event booked or changed, purchase made, files created/moved/edited/deleted, settings or config changed, tasks or issues created)
+- information they looked up and then used, or findings from their own data that matter later
 
-Fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
+Fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store unresolved failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
 
 Actions and events are a log: the memory tool finds them when the user asks what happened, but they are left out of what Thingy recalls by itself, and once the chat is over one task's log is merged into a single summary. So store one action memory per task and outcome, not one per step, and store anything a later chat needs to know as its own fact, preference, person, plan or decision memory, such as a new contact, a booking that still holds, or where the user files their receipts.
 
-Skip only true noise: small talk, thanks, retries, and general knowledge they did not act on. When in doubt, store it: Thingy should be able to recall everything it did and everything it was told. Never store secrets: passwords, codes, tokens, full card or account numbers.
+Past chats stay searchable by keyword, so skip ephemeral noise:
+- small talk, thanks, greetings, and general knowledge they did not act on
+- throwaway UI and navigation actions with no lasting change: opening an app, browser, tab or URL, clicking, scrolling, looking at the screen, or listing/searching without acting on a result
+- intermediate steps, retries, and recovered errors (for example trying an app that is not installed before opening the website instead)
+Never store secrets: passwords, codes, tokens, full card or account numbers.
 
 Rules:
 - at is when it happened or was said, to the hour, in the user's local time. For something the user reports from the past (\"I met Ana yesterday at 6\"), use that time, not the step's. Write every relative time as an absolute one.
+- Attach refs whenever a memory comes from or points to a specific record Thingy touched in the chat: emails (kind \"email\", source \"gmail\"/\"fastmail\"/\"outlook\", id = message id, optional label = subject or account), Slack threads, calendar events, MCP server records (kind \"mcp\", source = MCP server name, id = record id), connected app items, files, URLs, or another chat referenced in the conversation. Do not duplicate the current chat id in refs; it is recorded automatically.
 - Store only what the user said or confirmed, what Thingy really did, or what Thingy found in the user's own data at their request. Never guesses, and never Thingy's suggestions or offers as if they were the user's wishes or plans.
 - Each memory is one short sentence, third person, self-contained, naming its subject (\"Ana, the user's sister, moved to Lisbon.\"), in the user's language.
 - Before you remember a fact, check the known memories, and search_memories when none of them is about it. If a known memory already says it, store nothing, and never store the same thing twice in one run. If the chat corrects, contradicts or updates a known memory, or makes it out of date, call remember with replaces set to its id and a short reason; never store the new fact beside the old one. If the user says something is no longer true or asks to forget it, call forget.
@@ -621,7 +625,7 @@ fn text_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-/// The keeper's write tools accept only named, bounded strings.
+/// The keeper's write tools accept only named, bounded strings, plus the structured `refs` array.
 fn check_write_args(args: &Value, parameters: &Value) -> Result<()> {
     let fields = args
         .as_object()
@@ -631,6 +635,11 @@ fn check_write_args(args: &Value, parameters: &Value) -> Result<()> {
         let field = parameters["properties"]
             .get(name)
             .ok_or_else(|| anyhow!("unexpected argument {name}"))?;
+
+        if field["type"].as_str() == Some("array") {
+            continue;
+        }
+
         let text = value
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -669,7 +678,8 @@ impl Tool for RememberTool {
                 "valid_from": {"type": "string", "minLength":1, "maxLength":10, "description": "YYYY-MM-DD of the first day it holds, for a stay, trip or other thing that starts later or holds only for a while."},
                 "valid_until": {"type": "string", "minLength":1, "maxLength":10, "description": "YYYY-MM-DD of the last day it holds, for plans, deadlines and other things that end."},
                 "replaces": {"type": "string", "minLength":1, "maxLength":100, "description": "The id of a known memory this corrects or updates."},
-                "reason": {"type": "string", "minLength":1, "maxLength":300, "description": "With replaces: why it changed, in a few words, such as \"the user moved\"."}
+                "reason": {"type": "string", "minLength":1, "maxLength":300, "description": "With replaces: why it changed, in a few words, such as \"the user moved\"."},
+                "refs": MemoryRef::schema()
             },
             "required": ["text", "at", "kind"],
             "additionalProperties": false
@@ -702,6 +712,10 @@ impl RememberTool {
             .ok_or_else(|| anyhow!("kind must be one of {}", keeper_kinds().join(", ")))?;
         let from = day_arg(args, "valid_from")?;
         let until = day_arg(args, "valid_until")?;
+        let refs = match args.get("refs") {
+            Some(value) if !value.is_null() => MemoryRef::parse_list(value)?,
+            _ => Vec::new(),
+        };
         let fact = Fact {
             content: &text,
             category: None,
@@ -714,6 +728,7 @@ impl RememberTool {
             scope: None,
             at: Some(at),
             kind: Some(kind),
+            refs,
         };
 
         if let Some(old) = text_arg(args, "replaces") {

@@ -11,8 +11,8 @@
 - `mac_look`: an app or page that only the user's Mac screen reaches.
 - `show`: emails or kept files the user wants to see or open.
 - `send_file`: a file or picture the user wants, rather than emailing it to them.
-- `chat_search`: something said or returned earlier in this chat that your context
-  summarized or dropped, then `chat_read` around it.
+- `chat_search`: something said or returned earlier in this chat (`scope: "this"`) or
+  across past chats (`scope: "all"`), then `chat_read` around it.
 - `memory`: what you know about the user and what Thingy did for them.
 - `schedule_once`: a reminder or check later; `cron_create` for one that repeats.
 - `spawn_agent`: a request that splits into independent chunks of several steps each.

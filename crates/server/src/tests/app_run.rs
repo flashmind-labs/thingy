@@ -196,6 +196,7 @@ async fn repeated_prompts_do_not_duplicate_recalled_memories() {
             scope: None,
             at: None,
             kind: None,
+            refs: Vec::new(),
         })
         .await
         .expect("memory saved");

@@ -13,8 +13,8 @@ use crate::{
     memory::starters::{Generator, background_paused},
     protocol::{EmbeddingSettings, MemorySource},
     store::{
-        Candidates, Fact, MAX_MEMORY_ROWS, MemoryRow, Moved, Origin, Scope, Scored, Superseded,
-        time_text,
+        Candidates, Fact, MAX_MEMORY_ROWS, MemoryRef, MemoryRow, Moved, Origin, Scope, Scored,
+        Superseded, merge_refs, time_text,
     },
 };
 use anyhow::{Result, ensure};
@@ -27,6 +27,13 @@ mod improvements;
 mod logs;
 mod observations;
 pub(crate) use logs::{Merge, Merged};
+
+/// Where a learned memory came from and what records it points to.
+struct LearnProvenance<'a> {
+    source: MemorySource,
+    origin: Origin,
+    refs: &'a [MemoryRef],
+}
 
 /// What automatic recall looks for, in which chat.
 pub(crate) struct Recall<'a> {
@@ -492,8 +499,15 @@ impl User {
                 .await?;
             let ops = parse_learn_ops(&answer)?;
             anyhow::Ok(
-                self.apply_all(&known, ops, reading.kind.source(), &reading.id, &|_| None)
-                    .await,
+                self.apply_all(
+                    &known,
+                    ops,
+                    reading.kind.source(),
+                    &reading.id,
+                    &reading.refs,
+                    &|_| None,
+                )
+                .await,
             )
         };
         let learned = settle(
@@ -517,6 +531,7 @@ impl User {
         ops: Vec<LearnOp>,
         source: MemorySource,
         reference: &str,
+        refs: &[MemoryRef],
         scope: &(dyn Fn(&LearnOp) -> Option<Scope> + Sync),
     ) -> Vec<Learned> {
         let facts: Vec<&str> = ops.iter().filter_map(LearnOp::fact).collect();
@@ -529,11 +544,15 @@ impl User {
             } else {
                 None
             };
-            let origin = op.origin(reference);
+            let provenance = LearnProvenance {
+                source,
+                origin: op.origin(reference),
+                refs,
+            };
             let scope = scope(&op);
 
             match self
-                .apply_learned(known, op, source, origin, category, scope)
+                .apply_learned(known, op, provenance, category, scope)
                 .await
             {
                 Ok(change) => learned.extend(change),
@@ -549,8 +568,7 @@ impl User {
         &self,
         known: &[Hit],
         op: LearnOp,
-        source: MemorySource,
-        origin: Origin,
+        provenance: LearnProvenance<'_>,
         category: Option<&str>,
         scope: Option<Scope>,
     ) -> Result<Option<Learned>> {
@@ -577,12 +595,13 @@ impl User {
         let fact = Fact {
             content,
             category,
-            source,
+            source: provenance.source,
             valid: op.validity(),
-            origin: Some(origin),
+            origin: Some(provenance.origin),
             scope,
             at: None,
             kind: None,
+            refs: provenance.refs.to_vec(),
         };
         // An update of a memory it was not shown is a new fact.
         if let Some(hit) = shown
@@ -797,6 +816,7 @@ impl User {
                                     scope: Some(row.scope.clone()),
                                     at: Some(row.at),
                                     kind: Some(row.kind),
+                                    refs: row.refs.clone(),
                                 },
                             )
                             .await?;
@@ -812,6 +832,7 @@ impl User {
                         scope: Some(row.scope.clone()),
                         at: None,
                         kind: None,
+                        refs: row.refs.clone(),
                     };
                     // No combined history, so deleting one split fact leaves no trace of it.
                     changed += usize::from(self.store.update_memory(&self.key, &id, fact).await?);
@@ -824,6 +845,20 @@ impl User {
                     changed += usize::from(self.store.retire_memory(&self.key, &id, &by).await?);
                 }
                 Step::Rewrite { keep, fact, drop } => {
+                    let mut combined_refs = Vec::new();
+                    for id in &drop {
+                        if let Some(dropped) = by_id.get(id.as_str()) {
+                            if let Some(origin_ref) = dropped
+                                .origin
+                                .as_ref()
+                                .and_then(|o| o.to_memory_ref(dropped.source))
+                            {
+                                combined_refs = merge_refs(&combined_refs, &[origin_ref]);
+                            }
+                            combined_refs = merge_refs(&combined_refs, &dropped.refs);
+                        }
+                    }
+
                     let fact = Fact {
                         content: &fact.content,
                         category: None,
@@ -833,6 +868,7 @@ impl User {
                         scope: None,
                         at: None,
                         kind: None,
+                        refs: combined_refs,
                     };
 
                     if !self.replace_memory(&keep, fact).await? {

@@ -8,7 +8,7 @@ use crate::{
     apps::feeds::mail::text,
     memory::memories::clip,
     memory::memories::{Reading, ReadingKind},
-    store::Feed,
+    store::{Feed, MemoryRef, MemoryRefKind},
 };
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration as Days, Utc};
@@ -171,11 +171,18 @@ impl Window {
             .iter()
             .map(|m| names.resolve(&m.text))
             .collect();
+        let id = self.id();
         Reading {
             kind: ReadingKind::Slack,
-            id: self.id(),
+            id: id.clone(),
             query: clip(&query.join("\n"), 300),
             text: self.render(names, LEARN_WINDOW_CHARS),
+            refs: vec![MemoryRef {
+                kind: MemoryRefKind::Slack,
+                id,
+                source: Some("slack".to_owned()),
+                label: None,
+            }],
         }
     }
 }

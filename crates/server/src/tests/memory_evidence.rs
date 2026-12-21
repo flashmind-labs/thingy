@@ -18,6 +18,7 @@ async fn evidence_queries_are_grounded_read_only_and_share_a_budget() {
             scope: None,
             at: None,
             kind: None,
+            refs: Vec::new(),
         })
         .await
         .unwrap();

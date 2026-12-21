@@ -1,11 +1,11 @@
 //! Reads the current chat as saved, with every message the context may have dropped, or
 //! another of the user's chats, such as the one a memory was learned in.
 
-use super::memory::{arg, reply};
+use super::memory::{arg, bound, opt_arg, reply};
 use crate::{
     account::user::User,
-    memory::memories::{clip, keeper::parse_at},
-    store::{StoredBody, StoredMessage},
+    memory::memories::{clip, keeper::parse_at, local_hour},
+    store::{ChatSearchFilter, StoredBody, StoredMessage},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -122,18 +122,56 @@ fn snippet(text: &str, lower: &str, at: usize) -> String {
     text.chars().skip(start).take(SNIPPET_CHARS).collect()
 }
 
+/// First match byte offset in `lower` for `query` (exact substring, or all whitespace terms).
+fn match_at(lower: &str, query: &str) -> Option<usize> {
+    if let Some(at) = lower.find(query) {
+        return Some(at);
+    }
+
+    let mut terms = query.split_whitespace();
+    let first = terms.next()?;
+    let mut earliest = lower.find(first)?;
+
+    for term in terms {
+        let at = lower.find(term)?;
+        earliest = earliest.min(at);
+    }
+
+    Some(earliest)
+}
+
+/// Snippet of `text` around the first term of `query` that appears in it.
+fn cross_chat_snippet(text: &str, query: &str) -> String {
+    let lower = text.to_lowercase();
+    let at = match_at(&lower, query)
+        .or_else(|| query.split_whitespace().find_map(|term| lower.find(term)))
+        .unwrap_or(0);
+    snippet(text, &lower, at)
+}
+
+/// Where `chat_search` looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "snake_case")]
+enum SearchScope {
+    This,
+    All,
+}
+
 #[async_trait]
 impl Tool for ChatSearchTool {
     fn name(&self) -> &str {
         "chat_search"
     }
     fn description(&self) -> &str {
-        "Search every saved message of this chat, tool output included, for a text, ignoring case. Your context may have summarized older turns or dropped old tool output; use this to find what was said or returned there. Then read around a match with chat_read. With chat, search another of the user's chats instead."
+        "Search saved chat messages and tool outputs by keyword, ignoring case. By default (`scope: \"this\"`), searches this chat (or another chat when `chat` is given); with `scope: \"all\"`, searches across all of the user's chats and returns each match's chat id, title, local hour (`at`), sender and snippet. Then read around a match with chat_read."
     }
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{
-            "query":{"type":"string","description":"The text to look for."},
-            "chat":{"type":"string","description":CHAT_ARG}
+            "query":{"type":"string","description":"Keywords or phrase to look for, ignoring case."},
+            "scope":{"type":"string","enum":["this","all"],"description":"\"this\" (default) searches this chat; \"all\" searches across all of the user's chats."},
+            "chat":{"type":"string","description":CHAT_ARG},
+            "from":{"type":"string","description":"Only messages from this local date or date and hour on, YYYY-MM-DD or YYYY-MM-DD HH."},
+            "to":{"type":"string","description":"Only messages up to and including this local date or date and hour."}
         },"required":["query"],"additionalProperties":false})
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
@@ -143,17 +181,77 @@ impl Tool for ChatSearchTool {
             return Ok(ToolResult::failure(ctx.tool_call_id, "The query is empty."));
         }
 
-        let messages = match messages(&self.user, self.chat, self.before, &ctx).await? {
+        let scope = match opt_arg(&ctx.args, "scope").map(str::trim) {
+            None | Some("") => SearchScope::This,
+            Some(text) => match text.parse::<SearchScope>() {
+                Ok(scope) => scope,
+                Err(_) => {
+                    return Ok(ToolResult::failure(
+                        ctx.tool_call_id,
+                        "scope must be \"this\" or \"all\".",
+                    ));
+                }
+            },
+        };
+        let has_chat = opt_arg(&ctx.args, "chat")
+            .map(str::trim)
+            .is_some_and(|chat| !chat.is_empty());
+
+        if scope == SearchScope::All && has_chat {
+            return Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                "Pass either chat or scope \"all\", not both.",
+            ));
+        }
+
+        let zone = self.user.zone().await;
+        let from = match bound(&ctx.args, "from", zone, false) {
+            Ok(from) => from,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
+        let to = match bound(&ctx.args, "to", zone, true) {
+            Ok(to) => to,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
+        let before = match (self.before, to) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+
+        if scope == SearchScope::All {
+            let filter = ChatSearchFilter { from, before };
+            let hits = self
+                .user
+                .search_chat_messages(&query, &filter, MAX_MATCHES as i64)
+                .await?;
+            let matches: Vec<Value> = hits
+                .into_iter()
+                .map(|hit| {
+                    json!({
+                        "chat": hit.chat,
+                        "title": hit.title,
+                        "at": local_hour(hit.sent_at, zone),
+                        "time": hit.sent_at.to_rfc3339(),
+                        "from": hit.from,
+                        "snippet": cross_chat_snippet(&hit.text, &query),
+                    })
+                })
+                .collect();
+            return reply(&ctx, json!({"matches": matches}));
+        }
+
+        let messages = match messages(&self.user, self.chat, before, &ctx).await? {
             Ok(messages) => messages,
             Err(failure) => return Ok(failure),
         };
         let matches: Vec<Value> = messages
             .iter()
             .enumerate()
+            .filter(|(_, message)| from.is_none_or(|start| message.sent_at >= start))
             .filter_map(|(index, message)| {
                 let line = line(message)?;
                 let lower = line.text.to_lowercase();
-                let at = lower.find(&query)?;
+                let at = match_at(&lower, &query)?;
                 Some(json!({
                     "index": index,
                     "time": message.sent_at.to_rfc3339(),

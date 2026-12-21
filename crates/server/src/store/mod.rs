@@ -3,7 +3,9 @@
 mod memory_rows;
 mod migrations;
 pub(crate) use memory_rows::{MEMORY_CATEGORIES, READ_PREFIX, UNFILED, kept_before};
-pub use memory_rows::{MemoryKind, MemoryRow, Origin, Validity};
+pub use memory_rows::{
+    MemoryKind, MemoryRef, MemoryRefKind, MemoryRow, Origin, Validity, merge_refs,
+};
 use migrations::{MIGRATIONS, migrate};
 
 use crate::memory::memories::embeddings::Embedders;
@@ -91,8 +93,8 @@ pub use profile::{ProfileNote, ProfileRead, StoredNote};
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{
-    DeletedTurn, FoundSession, Listing, QuietSession, RoutineTitle, SessionRef, StoredContext,
-    TurnsToDelete,
+    ChatMessageHit, ChatSearchFilter, DeletedTurn, FoundSession, Listing, QuietSession,
+    RoutineTitle, SessionRef, StoredContext, TurnsToDelete,
 };
 pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillPatch, SkillRow};
 pub use test_db::{TestDb, TestTurn, test_chat, test_steps, test_turn, test_turn_with};

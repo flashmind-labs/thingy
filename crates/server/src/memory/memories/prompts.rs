@@ -3,7 +3,7 @@
 use super::{Hit, curation::current, days};
 use crate::{
     protocol::MemorySource,
-    store::{MemoryRow, Scope},
+    store::{MemoryRef, MemoryRow, Scope},
 };
 use chrono::{NaiveDate, Utc};
 use std::fmt::Write;
@@ -62,6 +62,8 @@ pub struct Reading {
     pub query: String,
     /// What the learner reads, headed by what it is.
     pub text: String,
+    /// Structured references pointing back to this email or Slack thread.
+    pub refs: Vec<MemoryRef>,
 }
 
 pub(super) const EMAIL_INTRO: &str = "You keep the long-term memory of Thingy, a personal assistant app. \

@@ -1,9 +1,12 @@
 //! The metadata stored with a memory, and rows read from it.
 
 use super::{
-    super::{MemoryKind, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date, pg_text},
-    AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, MERGED_INTO, ORIGIN, QUOTE, SCOPE,
-    SOURCE, Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
+    super::{
+        MemoryKind, MemoryRef, MemoryRow, Origin, UNFILED, Validity, format_date, parse_date,
+        pg_text,
+    },
+    AT, CATEGORY, CORE, ENDED_KEPT_DAYS, KIND, MAX_QUOTE_CHARS, MERGED_INTO, ORIGIN, QUOTE, REFS,
+    SCOPE, SOURCE, Scope, Scored, UPDATED, USER, VALID_FROM, VALID_UNTIL,
 };
 use crate::{
     account::user::UserKey, memory::memories::embeddings::EmbeddingModel, protocol::MemorySource,
@@ -61,6 +64,7 @@ pub(super) struct Meta<'a> {
     pub(super) at: DateTime<Utc>,
     pub(super) kind: MemoryKind,
     pub(super) merged_into: Option<&'a str>,
+    pub(super) refs: &'a [MemoryRef],
 }
 
 impl<'a> Meta<'a> {
@@ -78,6 +82,7 @@ impl<'a> Meta<'a> {
             at: row.at,
             kind: row.kind,
             merged_into: row.merged_into.as_deref(),
+            refs: &row.refs,
         }
     }
 
@@ -110,6 +115,11 @@ impl<'a> Meta<'a> {
             if let Some(quote) = &origin.quote {
                 pairs.push((QUOTE, quote.chars().take(MAX_QUOTE_CHARS).collect()));
             }
+        }
+        if !self.refs.is_empty()
+            && let Ok(encoded) = serde_json::to_string(self.refs)
+        {
+            pairs.push((REFS, encoded));
         }
 
         for (_, value) in &mut pairs {
@@ -164,6 +174,10 @@ pub(super) fn row_from(id: String, content: String, meta: &[(String, String)]) -
             .and_then(|kind| kind.parse().ok())
             .unwrap_or_default(),
         merged_into: meta.get(MERGED_INTO).map(|id| id.to_string()),
+        refs: meta
+            .get(REFS)
+            .and_then(|encoded| serde_json::from_str::<Vec<MemoryRef>>(encoded).ok())
+            .unwrap_or_default(),
     }
 }
 

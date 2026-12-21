@@ -20,6 +20,7 @@ fn row(id: &str, text: &str) -> MemoryRow {
         at: chrono::DateTime::UNIX_EPOCH,
         kind: crate::store::MemoryKind::Fact,
         merged_into: None,
+        refs: Vec::new(),
     }
 }
 
@@ -90,4 +91,35 @@ fn restored_memory_keeps_its_place_in_the_history() {
     assert_eq!(chat.entries()[0].content(), "Earlier question");
     assert!(chat.entries()[1].content().contains("Maya manages"));
     assert_eq!(chat.entries()[2].content(), "Later question");
+}
+
+#[test]
+fn recalled_memory_includes_compact_refs() {
+    use crate::store::{MemoryRef, MemoryRefKind, Origin};
+
+    let chat_id = uuid::Uuid::new_v4();
+    let mut item = row("r1", "Acme sent the Q4 invoice.");
+    item.origin = Some(Origin {
+        reference: chat_id.to_string(),
+        quote: None,
+    });
+    item.refs = vec![
+        MemoryRef {
+            kind: MemoryRefKind::Email,
+            id: "msg-99".into(),
+            source: Some("gmail".into()),
+            label: Some("Q4 invoice".into()),
+        },
+        MemoryRef {
+            kind: MemoryRefKind::Mcp,
+            id: "ENG-12".into(),
+            source: Some("linear".into()),
+            label: None,
+        },
+    ];
+    let entries = select(vec![score(&item)], &[], Tz::UTC);
+    let text = entries[0].content();
+    assert!(text.contains(&format!("chat: {chat_id}")), "{text}");
+    assert!(text.contains("email(gmail): msg-99 [Q4 invoice]"), "{text}");
+    assert!(text.contains("mcp(linear): ENG-12"), "{text}");
 }

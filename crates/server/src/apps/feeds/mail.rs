@@ -6,7 +6,7 @@ use crate::{
     agent::decision::{Criteria, DecisionTool},
     app::App,
     memory::memories::{Reading, ReadingKind, clip},
-    store::{AttentionItem, Feed},
+    store::{AttentionItem, Feed, MemoryRef, MemoryRefKind},
 };
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration as Days, SecondsFormat, Utc};
@@ -145,12 +145,19 @@ impl Email {
     }
 
     /// The email as the memory learner reads it.
-    fn reading(&self) -> Reading {
+    fn reading(&self, provider: &str) -> Reading {
+        let label = self.subject.trim();
         Reading {
             kind: ReadingKind::Email,
             id: self.id.clone(),
             query: format!("{}\n{}", self.subject, clip(&self.body, 300)),
             text: format!("Email:\n{}", self.render(LEARN_EMAIL_CHARS)),
+            refs: vec![MemoryRef {
+                kind: MemoryRefKind::Email,
+                id: self.id.clone(),
+                source: Some(provider.to_owned()),
+                label: (!label.is_empty()).then(|| clip(label, 120)),
+            }],
         }
     }
 }
@@ -515,7 +522,10 @@ pub(crate) async fn sync(
         outcome.scored += 1;
         if worth_learning(probability) {
             outcome.passed += 1;
-            outcome.learned += user.learn_reading(generator, &email.reading()).await.len();
+            outcome.learned += user
+                .learn_reading(generator, &email.reading(mailbox.as_ref()))
+                .await
+                .len();
         }
         if scores.attention.is_some_and(|p| p >= ATTENTION_THRESHOLD) {
             outcome.flagged += 1;

@@ -52,6 +52,7 @@ async fn picked_languages_win_over_the_memory_until_set_back_to_automatic() {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     })
     .await
     .unwrap();

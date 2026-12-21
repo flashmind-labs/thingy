@@ -2,7 +2,7 @@ use crate::{
     account::user::User,
     memory::memories::{Hit, hit, keeper::parse_at},
     protocol::MemorySource,
-    store::{Fact, MEMORY_CATEGORIES, NodeRow, Origin, Scope, Validity, kept_before},
+    store::{Fact, MEMORY_CATEGORIES, MemoryRef, NodeRow, Origin, Scope, Validity, kept_before},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -223,6 +223,10 @@ pub(super) fn fact(args: &Value, source: MemorySource, origin: Option<Origin>) -
         from: date(args, "valid_from")?,
         until: date(args, "valid_until")?,
     };
+    let refs = match args.get("refs") {
+        Some(value) if !value.is_null() => MemoryRef::parse_list(value)?,
+        _ => Vec::new(),
+    };
     Ok(Fact {
         content: arg(args, "content")?,
         category: None,
@@ -232,6 +236,7 @@ pub(super) fn fact(args: &Value, source: MemorySource, origin: Option<Origin>) -
         scope: None,
         at: None,
         kind: None,
+        refs,
     })
 }
 
@@ -239,7 +244,8 @@ pub(super) fn fact_schema(required: &[&str], extra: Value) -> Value {
     let mut properties = json!({
         "content":{"type":"string","description":"One short self-contained sentence expressing one independently useful fact."},
         "valid_from":{"type":"string","description":"YYYY-MM-DD the fact starts holding, for temporary facts like a trip."},
-        "valid_until":{"type":"string","description":"YYYY-MM-DD of the last day the fact holds. Leave out for lasting facts."}
+        "valid_until":{"type":"string","description":"YYYY-MM-DD of the last day the fact holds. Leave out for lasting facts."},
+        "refs": MemoryRef::schema()
     });
 
     if let (Some(properties), Some(extra)) = (properties.as_object_mut(), extra.as_object()) {
@@ -267,10 +273,10 @@ impl Tool for MemoryTool {
                  from and to on that hour. Each result has an id, its kind (fact, preference, person, plan, \
                  event, action, decision), at (local date and hour it happened or was said), a source (user, \
                  or learned from a chat, email or slack), its last change date, days for temporary facts, a quote when known, the chat it came from \
-                 (chat_read with chat and at shows what was said) or email id when known, and a scope \
+                 (chat_read with chat and at shows what was said), email id when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope \
                  when it is about a machine, project or account. `store` remembers one short \
                  self-contained sentence for one independently useful fact, naming its subject; distinct \
-                 facts belong in separate memories. Identical text in the same scope is reused; \
+                 facts belong in separate memories. Pass `refs` when it points to a specific email, MCP record, file, URL or chat. Identical text in the same scope is reused; \
                  give valid_from/valid_until for facts that hold for a while, like \
                  a trip. Never store secrets. `update` replaces a memory's text by id with the full new \
                  sentence (days and scope stay unless given), `forget` deletes one by id, and `history` \
@@ -280,7 +286,7 @@ impl Tool for MemoryTool {
                 "The user's memories, read only. `recall` searches them by meaning, best first; an empty \
                  query lists the most recent; from and/or to (local YYYY-MM-DD or YYYY-MM-DD HH) keep only \
                  what happened then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
-                 for temporary facts, the chat or email id it came from when known, and a scope when it is about a machine, project or account. \
+                 for temporary facts, the chat or email id it came from when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope when it is about a machine, project or account. \
                  `history` lists a memory's earlier versions by id, newest first."
             }
         }
@@ -346,7 +352,12 @@ impl Tool for MemoryTool {
 }
 
 /// A `from` or `to` bound in the user's `zone`; a `to` date or hour counts whole.
-fn bound(args: &Value, name: &str, zone: Tz, end: bool) -> Result<Option<DateTime<Utc>>> {
+pub(super) fn bound(
+    args: &Value,
+    name: &str,
+    zone: Tz,
+    end: bool,
+) -> Result<Option<DateTime<Utc>>> {
     let Some(text) = opt_arg(args, name).map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
@@ -374,8 +385,14 @@ fn action(args: &Value) -> Result<Action> {
 impl MemoryTool {
     async fn store(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
         let names = ScopeNames::load(&self.user).await?;
-        let mut fact = fact(&ctx.args, MemorySource::User {}, Some(writer.origin()))?;
-        fact.scope = names.arg(&ctx.args)?;
+        let mut fact = match fact(&ctx.args, MemorySource::User {}, Some(writer.origin())) {
+            Ok(fact) => fact,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
+        fact.scope = match names.arg(&ctx.args) {
+            Ok(scope) => scope,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
         let content = fact.content;
         let remembered = self.user.remember(fact).await?;
         let change = if remembered.replaced {
@@ -477,8 +494,14 @@ impl MemoryTool {
 
     async fn update(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
         let names = ScopeNames::load(&self.user).await?;
-        let mut fact = fact(&ctx.args, MemorySource::User {}, Some(writer.origin()))?;
-        fact.scope = names.arg(&ctx.args)?;
+        let mut fact = match fact(&ctx.args, MemorySource::User {}, Some(writer.origin())) {
+            Ok(fact) => fact,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
+        fact.scope = match names.arg(&ctx.args) {
+            Ok(scope) => scope,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
         let content = fact.content;
         let updated = self.user.update_memory(arg(&ctx.args, "id")?, fact).await?;
         reply(ctx, json!({"updated": updated, "content": content}))

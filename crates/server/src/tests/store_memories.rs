@@ -27,6 +27,7 @@ async fn older_memories_get_their_creation_time_and_kind_once() {
                 scope: None,
                 at: None,
                 kind: None,
+                refs: Vec::new(),
             },
         )
         .await
@@ -83,6 +84,7 @@ async fn memories_with_nul_bytes_are_kept() {
         scope: None,
         at: None,
         kind: None,
+        refs: Vec::new(),
     };
     let id = store
         .add_memory(&user, fact("Reads\0binary files."))

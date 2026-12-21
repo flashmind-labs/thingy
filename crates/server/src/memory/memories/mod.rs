@@ -32,7 +32,7 @@ pub(crate) use needs::{MAX_SCOPES_PER_SWEEP, ScopeState, Signal, crowded_scopes,
 use crate::{
     app::App,
     protocol::MemorySource,
-    store::{MemoryKind, MemoryRow, Scope, Validity},
+    store::{MemoryKind, MemoryRef, MemoryRow, Scope, Validity},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -154,6 +154,8 @@ pub struct Hit {
     pub kind: MemoryKind,
     /// When it last changed, when known.
     pub changed: Option<DateTime<Utc>>,
+    /// Related chats, emails, MCP server records, apps, files and URLs.
+    pub refs: Vec<MemoryRef>,
 }
 
 impl Hit {
@@ -187,6 +189,10 @@ impl Hit {
 
         if let Some(email) = &self.email {
             value["email"] = json!(email);
+        }
+
+        if !self.refs.is_empty() {
+            value["refs"] = json!(self.refs);
         }
 
         if let Some(scope) = scope {
@@ -376,6 +382,7 @@ pub(crate) fn hit(row: MemoryRow) -> Hit {
         scope: row.scope,
         at: row.at,
         kind: row.kind,
+        refs: row.refs,
     }
 }
 

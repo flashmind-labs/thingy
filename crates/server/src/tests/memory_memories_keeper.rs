@@ -494,3 +494,73 @@ async fn keeper_refines_a_fact_and_can_replace_its_annotation() {
             .is_success()
     );
 }
+
+#[tokio::test]
+async fn keeper_stores_and_merges_refs_and_rejects_bad_refs() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let tools = keeper_tools(&user);
+    let remember = named(&tools, REMEMBER);
+
+    // Rejects unknown fields inside a ref item.
+    let bad = call(
+        remember,
+        json!({
+            "text": "Thingy filed the receipt.",
+            "at": "2026-12-16 10",
+            "kind": "action",
+            "refs": [{"kind": "email", "id": "m-1", "extra": "nope"}]
+        }),
+    )
+    .await;
+    assert!(!bad.is_success());
+
+    let stored = call(
+        remember,
+        json!({
+            "text": "Thingy emailed Acme about the invoice.",
+            "at": "2026-12-16 10",
+            "kind": "action",
+            "refs": [
+                {"kind": "email", "source": "fastmail", "id": "M900", "label": "work@example.com"},
+                {"kind": "mcp", "source": "fastmail", "id": "thread-7"}
+            ]
+        }),
+    )
+    .await;
+    assert!(stored.is_success(), "{}", stored.output());
+    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let replaced = call(
+        remember,
+        json!({
+            "text": "Thingy emailed Acme about the invoice and logged the ticket.",
+            "at": "2026-12-16 11",
+            "kind": "action",
+            "replaces": id,
+            "reason": "added ticket",
+            "refs": [
+                {"kind": "mcp", "source": "linear", "id": "OPS-9"}
+            ]
+        }),
+    )
+    .await;
+    assert!(replaced.is_success(), "{}", replaced.output());
+
+    let rows = user.memory_rows().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].refs.len(), 3, "{:?}", rows[0].refs);
+    assert!(rows[0].refs.iter().any(|r| {
+        r.kind == crate::store::MemoryRefKind::Email
+            && r.source.as_deref() == Some("fastmail")
+            && r.id == "M900"
+    }));
+    assert!(rows[0].refs.iter().any(|r| {
+        r.kind == crate::store::MemoryRefKind::Mcp
+            && r.source.as_deref() == Some("linear")
+            && r.id == "OPS-9"
+    }));
+}

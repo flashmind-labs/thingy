@@ -44,6 +44,25 @@ pub struct FoundSession {
     pub from_user: bool,
 }
 
+/// One matching message from a cross-chat search.
+#[derive(Debug, Clone)]
+pub struct ChatMessageHit {
+    pub chat: Uuid,
+    pub title: String,
+    pub sent_at: DateTime<Utc>,
+    pub from: String,
+    pub text: String,
+}
+
+/// Time bounds for searching across a user's chats.
+#[derive(Debug, Clone, Default)]
+pub struct ChatSearchFilter {
+    /// Only messages sent from this time on, inclusive.
+    pub from: Option<DateTime<Utc>>,
+    /// Only messages sent strictly before this time.
+    pub before: Option<DateTime<Utc>>,
+}
+
 /// One user's session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRef {
@@ -79,6 +98,16 @@ fn session_ref(row: &PgRow) -> Result<SessionRef> {
     Ok(SessionRef {
         user: row.try_get(0)?,
         id: row.try_get(1)?,
+    })
+}
+
+fn chat_message_hit(row: &PgRow) -> Result<ChatMessageHit> {
+    Ok(ChatMessageHit {
+        chat: row.try_get(0)?,
+        title: row.try_get(1)?,
+        sent_at: row.try_get(2)?,
+        from: row.try_get(3)?,
+        text: row.try_get(4)?,
     })
 }
 
@@ -258,6 +287,155 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// Up to `limit` newest matching messages across all of `user`'s session chats, including
+    /// tool outputs, capped at two hits per chat. Matches every whitespace-separated term in one
+    /// message first; for multi-term queries with no single-message match, falls back to chats
+    /// where every term appears in at least one message or tool output.
+    pub(crate) async fn search_chat_messages(
+        &self,
+        user: &UserKey,
+        query: &str,
+        filter: &ChatSearchFilter,
+        limit: i64,
+    ) -> Result<Vec<ChatMessageHit>> {
+        let patterns: Vec<String> = query
+            .split_whitespace()
+            .map(|term| format!("%{}%", like_pattern(term)))
+            .collect();
+        let Some((first, rest)) = patterns.split_first() else {
+            return Ok(Vec::new());
+        };
+
+        let rows = sqlx::query(&format!(
+            "WITH candidates AS (
+                 SELECT msg.id, msg.chat_id, msg.sent_at,
+                        CASE msg.role
+                            WHEN 'user' THEN 'user'
+                            WHEN 'scheduled' THEN 'routine'
+                            WHEN 'member' THEN 'member ' || COALESCE(msg.author_name, '')
+                            ELSE 'assistant'
+                        END AS sender,
+                        msg.content AS body
+                 FROM messages msg
+                 JOIN chats c ON c.id = msg.chat_id
+                 JOIN chat_members m ON m.chat_id = c.id
+                 WHERE m.user_id = $1 AND c.kind = 'session'
+                   AND msg.role IN ('user', 'assistant', 'scheduled', 'member', 'beep')
+                   AND ($4::timestamptz IS NULL OR msg.sent_at >= $4)
+                   AND ($5::timestamptz IS NULL OR msg.sent_at < $5)
+                   AND msg.content ILIKE $2 ESCAPE '\\'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM unnest($3::text[]) AS term(pat)
+                       WHERE NOT (msg.content ILIKE term.pat ESCAPE '\\')
+                   )
+                 UNION ALL
+                 SELECT msg.id, msg.chat_id, msg.sent_at,
+                        'tool ' || tc.name AS sender,
+                        tc.output AS body
+                 FROM messages msg
+                 JOIN tool_calls tc ON tc.message_id = msg.id
+                 JOIN chats c ON c.id = msg.chat_id
+                 JOIN chat_members m ON m.chat_id = c.id
+                 WHERE m.user_id = $1 AND c.kind = 'session'
+                   AND msg.role = 'tool'
+                   AND ($4::timestamptz IS NULL OR msg.sent_at >= $4)
+                   AND ($5::timestamptz IS NULL OR msg.sent_at < $5)
+                   AND (tc.output ILIKE $2 ESCAPE '\\' OR tc.name ILIKE $2 ESCAPE '\\')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM unnest($3::text[]) AS term(pat)
+                       WHERE NOT (tc.output ILIKE term.pat ESCAPE '\\' OR tc.name ILIKE term.pat ESCAPE '\\')
+                   )
+             ),
+             ranked AS (
+                 SELECT id, chat_id, sent_at, sender, body,
+                        row_number() OVER (PARTITION BY chat_id ORDER BY sent_at DESC, id DESC) AS per_chat
+                 FROM candidates
+             )
+             SELECT r.chat_id, {SESSION_TITLE} AS title, r.sent_at, r.sender, r.body
+             FROM ranked r
+             JOIN chats c ON c.id = r.chat_id
+             WHERE r.per_chat <= 2
+             ORDER BY r.sent_at DESC, r.id DESC
+             LIMIT $6"
+        ))
+        .bind(user.as_ref())
+        .bind(first)
+        .bind(rest)
+        .bind(filter.from)
+        .bind(filter.before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        if !rows.is_empty() || rest.is_empty() {
+            return rows.iter().map(chat_message_hit).collect();
+        }
+
+        // Fall back to chats where every term appears across messages or tool outputs in that chat.
+        let rows = sqlx::query(&format!(
+            "SELECT c.id, {SESSION_TITLE} AS title, matched.sent_at, matched.sender, matched.body
+             FROM chats c
+             JOIN chat_members m ON m.chat_id = c.id
+             CROSS JOIN LATERAL (
+                 SELECT hit.sent_at, hit.sender, hit.body
+                 FROM (
+                     SELECT DISTINCT ON (term.ordinality)
+                            term.ordinality, msg.id, msg.sent_at,
+                            CASE msg.role
+                                WHEN 'user' THEN 'user'
+                                WHEN 'scheduled' THEN 'routine'
+                                WHEN 'member' THEN 'member ' || COALESCE(msg.author_name, '')
+                                WHEN 'tool' THEN 'tool ' || COALESCE(tc.name, '')
+                                ELSE 'assistant'
+                            END AS sender,
+                            CASE msg.role
+                                WHEN 'tool' THEN COALESCE(tc.output, '')
+                                ELSE msg.content
+                            END AS body
+                     FROM unnest($2::text[]) WITH ORDINALITY AS term(pat, ordinality)
+                     JOIN messages msg ON msg.chat_id = c.id
+                     LEFT JOIN tool_calls tc ON tc.message_id = msg.id AND msg.role = 'tool'
+                     WHERE msg.role IN ('user', 'assistant', 'scheduled', 'member', 'beep', 'tool')
+                       AND ($3::timestamptz IS NULL OR msg.sent_at >= $3)
+                       AND ($4::timestamptz IS NULL OR msg.sent_at < $4)
+                       AND (
+                           (msg.role <> 'tool' AND msg.content ILIKE term.pat ESCAPE '\\')
+                           OR (msg.role = 'tool' AND (tc.output ILIKE term.pat ESCAPE '\\' OR tc.name ILIKE term.pat ESCAPE '\\'))
+                       )
+                     ORDER BY term.ordinality, msg.sent_at DESC, msg.id DESC
+                 ) hit
+                 ORDER BY hit.sent_at DESC, hit.id DESC
+                 LIMIT 1
+             ) matched
+             WHERE m.user_id = $1 AND c.kind = 'session'
+               AND (
+                   SELECT count(*) FROM unnest($2::text[]) AS term(pat)
+                   WHERE EXISTS (
+                       SELECT 1 FROM messages msg
+                       LEFT JOIN tool_calls tc ON tc.message_id = msg.id AND msg.role = 'tool'
+                       WHERE msg.chat_id = c.id
+                         AND msg.role IN ('user', 'assistant', 'scheduled', 'member', 'beep', 'tool')
+                         AND ($3::timestamptz IS NULL OR msg.sent_at >= $3)
+                         AND ($4::timestamptz IS NULL OR msg.sent_at < $4)
+                         AND (
+                             (msg.role <> 'tool' AND msg.content ILIKE term.pat ESCAPE '\\')
+                             OR (msg.role = 'tool' AND (tc.output ILIKE term.pat ESCAPE '\\' OR tc.name ILIKE term.pat ESCAPE '\\'))
+                         )
+                   )
+               ) = cardinality($2::text[])
+             ORDER BY matched.sent_at DESC, c.id
+             LIMIT $5"
+        ))
+        .bind(user.as_ref())
+        .bind(&patterns)
+        .bind(filter.from)
+        .bind(filter.before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(chat_message_hit).collect()
     }
 
     pub(crate) async fn rename_session(

@@ -16,6 +16,7 @@ fn row(id: usize, scope: &Scope) -> MemoryRow {
         at: chrono::DateTime::UNIX_EPOCH,
         kind: crate::store::MemoryKind::Fact,
         merged_into: None,
+        refs: Vec::new(),
     }
 }
 
