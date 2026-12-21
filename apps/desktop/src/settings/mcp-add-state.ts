@@ -349,10 +349,6 @@ export interface SuggestedApp {
 
 export const SUGGESTED_APPS: readonly SuggestedApp[] = [
   { slug: "composio", name: "Composio", description: "Gmail, Calendar, Slack, Drive and 100+ apps", url: "https://connect.composio.dev/mcp", iconUrl: "https://composio.dev/favicon.ico" },
-  { slug: "github", name: "GitHub", description: "Repositories, issues and pull requests", url: "https://api.githubcopilot.com/mcp/", iconUrl: null },
-  { slug: "linear", name: "Linear", description: "Issues, projects and cycles", url: "https://mcp.linear.app/mcp", iconUrl: "https://linear.app/favicon.ico" },
-  { slug: "notion", name: "Notion", description: "Pages and databases", url: "https://mcp.notion.com/mcp", iconUrl: "https://www.notion.so/images/favicon.ico" },
-  { slug: "stripe", name: "Stripe", description: "Payments, customers and subscriptions", url: "https://mcp.stripe.com", iconUrl: "https://stripe.com/favicon.ico" },
 ];
 
 function normalizedUrl(value: string): string | null {

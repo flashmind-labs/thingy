@@ -138,13 +138,12 @@ test("missing MCP icons fall back to the main site's favicon", () => {
 
 test("suggested apps hide already-added URLs and connect with OAuth", () => {
   assert.deepEqual(availableSuggestedApps(null), []);
-  assert.deepEqual(availableSuggestedApps([]).map(app => app.slug), SUGGESTED_APPS.map(app => app.slug));
+  assert.deepEqual(availableSuggestedApps([]).map(app => app.slug), ["composio"]);
 
   const added: McpServer[] = [
-    { id: "composio", name: "Composio", url: "https://connect.composio.dev/mcp/", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
-    { id: "github", name: "GitHub", url: "https://API.GITHUBCOPILOT.COM/mcp", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
+    { id: "composio", name: "Composio", url: "https://CONNECT.COMPOSIO.DEV/mcp/", connected: true, sign_in: true, tools: [], icon_url: null, transport: null, process: null },
   ];
-  assert.deepEqual(availableSuggestedApps(added).map(app => app.slug), ["linear", "notion", "stripe"]);
+  assert.deepEqual(availableSuggestedApps(added), []);
 
   const composio = SUGGESTED_APPS[0];
   assert.deepEqual(suggestedAppPayload(composio), {
