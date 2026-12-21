@@ -427,6 +427,13 @@ pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEven
         save_frame_later(window);
     }
 
+    if matches!(event, WindowEvent::Focused(true))
+        && let Some(shown) = window.app_handle().try_state::<super::Shown>()
+        && let Some(session) = shown.get(window.label()).session
+    {
+        crate::notices::notify::dismiss_session(window.app_handle(), &session);
+    }
+
     if let Some((shown, when)) = shown_after(event, || on_screen(window)) {
         tell(window.app_handle(), window.label(), shown, when);
     }

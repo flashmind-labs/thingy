@@ -43,6 +43,7 @@ pub(crate) async fn serve(
 fn route(app: &AppHandle, thingy: &Arc<Thingy>, voice: &Arc<Voice>, notice: Notice) {
     // Checked before `changed`, which a resolved question also sets.
     if let Some(query_id) = notice.resolved_question() {
+        notify::dismiss_session(app, &notice.session_id);
         let resolved = work::Resolved {
             session_id: notice.session_id.clone(),
             query_id: query_id.to_owned(),

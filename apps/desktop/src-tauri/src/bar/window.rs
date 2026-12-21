@@ -3,10 +3,11 @@
 
 use crate::{
     error::{CommandError, Result},
-    thingy::Service,
+    notices::notify,
+    thingy::{Service, Thingy},
     voice::avatar,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 pub(crate) const LABEL: &str = "bar";
@@ -55,6 +56,13 @@ fn show_with<R: Runtime>(app: &AppHandle<R>, view: Option<&str>, join_after: Dur
     let _ = bar.show();
     activate();
     let _ = bar.set_focus();
+
+    if let Some(thingy) = app.try_state::<Arc<Thingy>>()
+        && let Some(session) = thingy.session()
+    {
+        notify::dismiss_session(app, &session);
+    }
+
     let _ = app.emit_to(LABEL, "bar-shown", view);
     // The robot joins a bar already up.
     avatar::bar_opened(app, at, join_after);

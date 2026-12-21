@@ -3,7 +3,7 @@
 //! replies in one. The lists leave them out, and the bell in the command
 //! center's header lists them.
 
-use super::route;
+use super::{notify, route};
 use crate::{error::Result, thingy::Service, thingy::Thingy, voice::Voice};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
@@ -54,6 +54,10 @@ pub async fn alerts_list(thingy: Service<'_>) -> Result<Option<Vec<AlertView>>> 
 /// Marks alerts read, by `AlertView::session_id`.
 #[tauri::command]
 pub async fn alerts_read(app: AppHandle, thingy: Service<'_>, ids: Vec<Uuid>) -> Result<()> {
+    for id in &ids {
+        notify::dismiss_session(&app, &id.to_string());
+    }
+
     thingy.call(ReadAlerts { ids }).await?;
     refresh(&app).await;
     Ok(())
@@ -62,6 +66,10 @@ pub async fn alerts_read(app: AppHandle, thingy: Service<'_>, ids: Vec<Uuid>) ->
 /// Deletes alerts, by `AlertView::session_id`.
 #[tauri::command]
 pub async fn alerts_dismiss(app: AppHandle, thingy: Service<'_>, ids: Vec<Uuid>) -> Result<()> {
+    for id in &ids {
+        notify::dismiss_session(&app, &id.to_string());
+    }
+
     thingy.call(DismissAlerts { ids }).await?;
     refresh(&app).await;
     Ok(())

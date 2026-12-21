@@ -252,11 +252,13 @@ pub async fn pin_session(thingy: Service<'_>, id: String, pinned: bool) -> Resul
 
 #[tauri::command]
 pub async fn delete_session(
+    app: tauri::AppHandle,
     thingy: Service<'_>,
     shown: State<'_, Shown>,
     id: String,
 ) -> Result<()> {
     thingy.call(DeleteSession { id: id.clone() }).await?;
+    crate::notices::notify::dismiss_session(&app, &id);
 
     if let Ok(chat) = Uuid::parse_str(&id) {
         thingy.chats().forget(chat);

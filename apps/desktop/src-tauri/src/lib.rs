@@ -68,6 +68,13 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             // Only the bar is a popover; the other windows stay put. Live
             // mode goes on in the orb, so the microphone never runs unseen.
+            WindowEvent::Focused(true) if window.label() == bar::LABEL => {
+                if let Some(thingy) = window.app_handle().try_state::<Arc<Thingy>>()
+                    && let Some(session) = thingy.session()
+                {
+                    notices::notify::dismiss_session(window.app_handle(), &session);
+                }
+            }
             WindowEvent::Focused(false)
                 if window.label() == bar::LABEL && window.is_visible().unwrap_or(false) =>
             {

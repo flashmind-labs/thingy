@@ -103,6 +103,14 @@ pub(crate) fn remember_for<R: Runtime>(
 ) {
     let shown = window.state::<Shown>();
     let label = window.label();
+
+    if let Some(id) = session.as_deref()
+        && (window.is_focused().unwrap_or(false)
+            || (label == crate::bar::LABEL && window.is_visible().unwrap_or(false)))
+    {
+        crate::notices::notify::dismiss_session(window.app_handle(), id);
+    }
+
     remember_in(holder(label), thingy, &shown.window(label), session);
 }
 

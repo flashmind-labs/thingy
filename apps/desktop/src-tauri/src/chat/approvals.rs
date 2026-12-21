@@ -137,6 +137,7 @@ pub async fn answer_agent_approval(
 ) -> Result<()> {
     let thingy = app.state::<Arc<Thingy>>().inner().clone();
     thingy.approve(&session, query_id.clone(), decision).await?;
+    crate::notices::notify::dismiss_session(&app, &session);
 
     if let Err(e) = app.emit("approval-answered", ApprovalAnswered { session, query_id }) {
         log::warn!("telling the windows an approval was answered: {e}");
@@ -161,6 +162,7 @@ pub(crate) async fn answer_chat(
     let thingy = app.state::<Arc<Thingy>>().inner().clone();
     let voice = app.state::<Arc<Voice>>().inner().clone();
     let run = thingy.approve(&session, query_id.clone(), decision).await?;
+    crate::notices::notify::dismiss_session(app, &session);
     let answered = ApprovalAnswered {
         session: session.clone(),
         query_id: query_id.clone(),
