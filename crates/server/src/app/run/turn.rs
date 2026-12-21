@@ -156,19 +156,26 @@ impl App {
             return self.stopped_early(user, run, message, live).await;
         };
 
-        // The user's Mac, when one is linked now and they let the assistant use it. A
-        // routine's or an event's turn has nobody to allow it or to press Stop, so it never
-        // gets it.
-        let linked_mac = (!background)
+        // The user's Mac, when one is linked now and they let the assistant use it.
+        // External event wakes stay off the Mac; user-created routines may use Mac
+        // commands and files (not screen control) within the user's Mac access settings.
+        let linked_mac = message
+            .woken
+            .is_none()
             .then(|| self.mac_of(user.id()))
             .flatten()
             .filter(|mac| mac.access.any());
-        // Each group's tools come only with the user's leave: the screen's, and the
+        // Each group's tools come only with the user's leave: the screen's (only on
+        // interactive turns so background routines never take over the screen), and the
         // commands' and files'.
-        let screen = linked_mac
-            .as_ref()
-            .filter(|mac| mac.access.screen)
-            .map(|mac| mac.connection.clone());
+        let screen = (!background)
+            .then(|| {
+                linked_mac
+                    .as_ref()
+                    .filter(|mac| mac.access.screen)
+                    .map(|mac| mac.connection.clone())
+            })
+            .flatten();
         let commands = linked_mac
             .as_ref()
             .filter(|mac| mac.access.commands)
@@ -804,9 +811,16 @@ impl App {
 
         // The prompt says what the turn's tools offer, so it is set once they are all in. It
         // stays the same for the same tools, Mac access and languages, for caching.
+        let mac_offer = linked_mac.as_ref().map(|mac| {
+            let mut access = mac.access;
+            if background {
+                access.screen = false;
+            }
+            access
+        });
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
-            mac: linked_mac.as_ref().map(|mac| mac.access),
+            mac: mac_offer.filter(|access| access.any()),
             server: allow_builtin(BotTool::Shell) && server == tools::ServerAccess::Runs,
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
