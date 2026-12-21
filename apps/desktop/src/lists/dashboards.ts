@@ -1,0 +1,228 @@
+// Persistent dashboards cache, pane renderer, and live refresh wiring.
+import { flushSync } from "react-dom";
+import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
+import { S, windowHooks } from "../bar/core.ts";
+import { Channel, invoke } from "../ui/tauri.ts";
+import type { BarEvent } from "../chat/runs.ts";
+import {
+  dashboardUpdatePrompt,
+  removeDashboard,
+  upsertDashboard,
+  type Dashboard,
+  type DashboardChatTurn,
+} from "./dashboards-state.ts";
+
+let cache: Dashboard[] = [];
+const listeners: Array<() => void> = [];
+
+export function cachedDashboards(): readonly Dashboard[] {
+  return cache;
+}
+
+export function findCachedDashboard(id: string | null | undefined): Dashboard | null {
+  if (!id) return null;
+  return cache.find(item => item.id === id) ?? null;
+}
+
+export function onDashboardsChanged(fn: () => void) {
+  listeners.push(fn);
+}
+
+function notifyChanged() {
+  for (const fn of listeners) fn();
+}
+
+export async function loadDashboardsCache(): Promise<Dashboard[]> {
+  try {
+    cache = await invoke<Dashboard[]>("list_dashboards");
+  } catch (e) {
+    console.warn("loading dashboards:", e);
+  }
+  if (S.view === "dashboard" && S.dashboardId) {
+    const fresh = findCachedDashboard(S.dashboardId);
+    if (fresh && fresh.updated_at !== openDashboard?.updated_at) {
+      openDashboard = fresh;
+      drawDashboard();
+    }
+  }
+  return cache;
+}
+
+export async function refreshDashboards(): Promise<Dashboard[]> {
+  const rows = await loadDashboardsCache();
+  notifyChanged();
+  return rows;
+}
+
+export async function deleteDashboardById(id: string): Promise<boolean> {
+  await invoke("delete_dashboard", { id });
+  cache = removeDashboard(cache, id);
+  notifyChanged();
+  return true;
+}
+
+let slot: BarPageSlot | null = null;
+function dashboardPage() {
+  return slot ??= openBarPage(() => {
+    slot = null;
+    openDashboard = null;
+    openError = null;
+    drawerBusy = false;
+    drawerStatus = null;
+    drawerTurns = [];
+  });
+}
+
+let openDashboard: Dashboard | null = null;
+let openError: string | null = null;
+let openLoading = false;
+let drawerOpen = false;
+let drawerBusy = false;
+let drawerStatus: string | null = null;
+let drawerTurns: DashboardChatTurn[] = [];
+let turnCounter = 0;
+
+function stripHtml(html: string): string {
+  const el = document.createElement("div");
+  el.innerHTML = html;
+  return (el.textContent ?? "").trim();
+}
+
+export async function renderDashboard(id: string) {
+  S.view = "dashboard";
+  S.dashboardId = id;
+  openError = null;
+  drawerBusy = false;
+  drawerStatus = null;
+  drawerTurns = [];
+
+  const cached = findCachedDashboard(id);
+  openDashboard = cached;
+  openLoading = cached === null;
+  drawDashboard();
+
+  try {
+    const fresh = await invoke<Dashboard>("get_dashboard", { id });
+    if (S.view !== "dashboard" || S.dashboardId !== id) return;
+    openDashboard = fresh;
+    openLoading = false;
+    cache = upsertDashboard(cache, fresh);
+    notifyChanged();
+    drawDashboard();
+  } catch (e) {
+    if (S.view !== "dashboard" || S.dashboardId !== id) return;
+    openLoading = false;
+    if (!openDashboard) openError = String(e);
+    drawDashboard();
+  }
+}
+
+export async function refreshOpenDashboard() {
+  const id = S.dashboardId;
+  if (S.view !== "dashboard" || !id) return;
+  try {
+    const fresh = await invoke<Dashboard>("get_dashboard", { id });
+    if (S.view !== "dashboard" || S.dashboardId !== id) return;
+    openDashboard = fresh;
+    openError = null;
+    cache = upsertDashboard(cache, fresh);
+    notifyChanged();
+    drawDashboard();
+  } catch (e) {
+    if (S.view !== "dashboard" || S.dashboardId !== id) return;
+    openError = String(e);
+    drawDashboard();
+  }
+}
+
+async function sendFromDashboard(text: string) {
+  const board = openDashboard;
+  if (!board || drawerBusy) return;
+  const trimmed = text.trim();
+  if (!trimmed) return;
+
+  drawerOpen = true;
+  drawerBusy = true;
+  drawerStatus = "Thinking…";
+  const userTurnId = `u-${++turnCounter}`;
+  const replyTurnId = `a-${++turnCounter}`;
+  drawerTurns = [...drawerTurns, { id: userTurnId, role: "user", text: trimmed }];
+  drawDashboard();
+
+  const prompt = dashboardUpdatePrompt(board, trimmed);
+  const channel = new Channel<BarEvent>();
+  const segments = new Map<number, string>();
+  let latestReply = "";
+
+  channel.onmessage = ev => {
+    if (S.view !== "dashboard" || S.dashboardId !== board.id) return;
+    switch (ev.kind) {
+      case "tool_started":
+        drawerStatus = ev.description || `Running ${ev.name}…`;
+        drawDashboard();
+        break;
+      case "text": {
+        segments.set(ev.segment, stripHtml(ev.html));
+        latestReply = [...segments.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s).filter(Boolean).join("\n\n");
+        const withoutReply = drawerTurns.filter(t => t.id !== replyTurnId);
+        drawerTurns = latestReply ? [...withoutReply, { id: replyTurnId, role: "assistant", text: latestReply }] : withoutReply;
+        drawDashboard();
+        break;
+      }
+      case "error":
+        drawerStatus = ev.message;
+        drawDashboard();
+        break;
+      default:
+        break;
+    }
+  };
+
+  try {
+    await invoke("send_prompt", {
+      session: board.chat_id ?? null,
+      message: prompt,
+      images: [],
+      files: [],
+      thinking: null,
+      botId: null,
+      onEvent: channel,
+    });
+  } catch (e) {
+    drawerStatus = String(e);
+  } finally {
+    drawerBusy = false;
+    if (S.view === "dashboard" && S.dashboardId === board.id) {
+      drawerStatus = null;
+      await refreshOpenDashboard();
+      await loadDashboardsCache();
+      notifyChanged();
+      drawDashboard();
+    }
+  }
+}
+
+function drawDashboard() {
+  const page = dashboardPage();
+  flushSync(() => {
+    page.show({
+      view: "dashboard",
+      props: {
+        dashboard: openDashboard,
+        loading: openLoading,
+        error: openError,
+        drawerOpen,
+        drawerBusy,
+        drawerStatus,
+        drawerTurns,
+        onToggleDrawer: () => {
+          drawerOpen = !drawerOpen;
+          drawDashboard();
+        },
+        onAction: text => { void sendFromDashboard(text); },
+        onSend: text => { void sendFromDashboard(text); },
+        onOpenChat: chatId => { windowHooks?.openChat(chatId); },
+      },
+    });
+  });
+}

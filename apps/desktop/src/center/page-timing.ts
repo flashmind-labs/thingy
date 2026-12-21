@@ -5,6 +5,7 @@ import type { View } from "../bar/core.ts";
 export function pageName(target: PaneTarget | View): string {
   if (target === null) return "pane";
   if (typeof target === "string") return target;
+  if ("dashboard" in target) return "dashboard";
   return "chat";
 }
 

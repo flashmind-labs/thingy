@@ -19,6 +19,7 @@ import { renderRoutineEdit, renderRoutines, routineWhen, type Cron } from "../li
 import { renderSettings, settingsBack } from "../settings/settings.ts";
 import { renderSkills } from "../lists/skills.ts";
 import { renderBots } from "../lists/bots.ts";
+import { renderDashboard } from "../lists/dashboards.ts";
 import type { Status } from "./views.ts";
 import { invoke } from "../ui/tauri.ts";
 import { setPaneShown } from "../ui/active.ts";
@@ -31,7 +32,8 @@ export type PanePage = "chats" | "memories" | "routines" | "skills" | "bots"
 export type PaneTarget =
   | PanePage
   | null
-  | { chat: { session: string | null; botId?: string | null } };
+  | { chat: { session: string | null; botId?: string | null } }
+  | { dashboard: { id: string } };
 
 /// Pages the window opens in the pane by name.
 const VIEWS: Record<PanePage, () => unknown> = {
@@ -92,6 +94,9 @@ export const pane = {
         if (!id) return newChat(target.chat?.botId ?? null);
         if (id === S.session && S.view === "chat" && chatAsk.current) return backOn();
         return openSession(id);
+      }
+      if ("dashboard" in target) {
+        return renderDashboard(target.dashboard.id);
       }
     }
 

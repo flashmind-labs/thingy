@@ -96,6 +96,12 @@ and a card button can call \`@Set($picked, id)\` to focus the map on that pin.
 \`\`\`openui
 ${MAP_EXAMPLE}
 \`\`\`
+
+Persistent dashboards: when the user asks to create, save or update a dashboard (or keep an
+interactive view accessible anytime in the left panel), call \`save_dashboard\` with the OpenUI
+Lang \`source\` (no code fences), a short \`title\`, and optional \`description\`. Pass the
+dashboard's \`id\` to update an existing one in place; use \`list_dashboards\` to find saved
+ids and \`delete_dashboard\` to remove one.
 `;
 }
 

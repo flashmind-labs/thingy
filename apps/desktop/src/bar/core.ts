@@ -16,7 +16,7 @@ export const PANE = bar.dataset.mode === "window";
 export type View =
   | "chat" | "chats" | "joincode" | "joining"
   | "link" | "revoked" | "invite-phone" | "starting" | "settings" | "apps" | "appperms" | "mcp"
-  | "memories" | "routines" | "rnew" | "grants" | "skills" | "bots";
+  | "memories" | "routines" | "rnew" | "grants" | "skills" | "bots" | "dashboard";
 
 /// Whether this Mac is linked to an account.
 export type LinkState = "unlinked" | "linked" | "revoked";
@@ -56,6 +56,7 @@ export interface BarState {
 
   session: string | null;
   botId: string | null;
+  dashboardId: string | null;
   chats: ChatsState;
   /// The last chat list, drawn at once while a fresh one loads.
   cache: ChatRow[];
@@ -67,10 +68,11 @@ export interface PaneNow {
   view: View;
   session: string | null;
   botId: string | null;
+  dashboardId: string | null;
 }
 
 export function current(): PaneNow {
-  return { view: S.view, session: S.session, botId: S.botId };
+  return { view: S.view, session: S.session, botId: S.botId, dashboardId: S.dashboardId };
 }
 
 /// Told when the view or the open chat changes, for the window's sidebar.
@@ -95,6 +97,7 @@ export const S: BarState = new Proxy<BarState>({
   avatar: true,
   session: null,
   botId: null,
+  dashboardId: null,
   chats: { list: [], sel: 0, query: "" },
   cache: [],
   timer: undefined,
@@ -103,7 +106,7 @@ export const S: BarState = new Proxy<BarState>({
     const key = k as keyof BarState;
     const old = t[key];
     (t as unknown as Record<string, unknown>)[key] = v;
-    if ((key === "view" || key === "session" || key === "botId") && old !== v) changed();
+    if ((key === "view" || key === "session" || key === "botId" || key === "dashboardId") && old !== v) changed();
     return true;
   },
 });

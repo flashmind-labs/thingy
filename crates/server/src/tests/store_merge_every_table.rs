@@ -186,6 +186,8 @@ const BOTH: &[&str] = &[
      VALUES ('bot-{t}', $1, 'Bot {t}')",
     "INSERT INTO user_integrations (user_id, provider, secret, last4)
      VALUES ($1, 'composio', E'\\\\x01', '1234')",
+    "INSERT INTO dashboards (id, user_id, chat_id, title, source)
+     VALUES ('dash-{t}', $1, '{chat}', 'Board {t}', 'root = Stack([Heading(\"Hi\")])')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

@@ -4,6 +4,7 @@
 mod apps;
 mod bots;
 mod credentials;
+mod dashboards;
 mod events;
 mod feed_sync;
 mod keys;

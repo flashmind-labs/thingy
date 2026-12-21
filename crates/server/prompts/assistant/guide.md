@@ -10,6 +10,9 @@
   already have.
 - `mac_look`: an app or page that only the user's Mac screen reaches.
 - `show`: emails or kept files the user wants to see or open.
+- `save_dashboard`: save or update a persistent interactive dashboard in the user's desktop
+  left panel (load the `openui` skill first; use `list_dashboards` and `delete_dashboard` to
+  manage saved ones).
 - `send_file`: a file or picture the user wants, rather than emailing it to them.
 - Diagrams, drawings and 3D scenes: write a fenced `mermaid`, `svg` or `3d` block directly in
   your reply so the app renders it inline; never build an `.html` file or ASCII art instead.

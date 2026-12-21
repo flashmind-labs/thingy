@@ -282,4 +282,21 @@ ffi_structs! {
         pub created_at: String,
         pub updated_at: String,
     }
+
+    /// A persistent interactive OpenUI dashboard saved by a chat session.
+    pub struct Dashboard {
+        pub id: String,
+        pub title: String,
+        /// One-line summary shown under the title, empty when omitted.
+        #[serde(default)]
+        pub description: String,
+        /// The OpenUI Lang source rendered natively on the desktop.
+        pub source: String,
+        /// The chat that created or last updated this dashboard, when still present.
+        #[serde(default)]
+        pub chat_id: Option<String>,
+        /// RFC 3339 timestamps.
+        pub created_at: String,
+        pub updated_at: String,
+    }
 }

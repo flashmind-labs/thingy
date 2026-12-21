@@ -12,6 +12,7 @@ pub(crate) mod chat;
 pub(crate) mod command_secrets;
 mod connect;
 mod contacts;
+pub(crate) mod dashboards;
 pub(crate) mod described;
 pub(crate) mod devices;
 pub mod fetch;
@@ -109,6 +110,18 @@ pub fn registry(
             chat,
         }));
     }
+
+    let chat_id = run.session_id.parse().ok();
+    registry.register(Arc::new(dashboards::SaveDashboardTool {
+        user: user.clone(),
+        chat: chat_id,
+    }));
+    registry.register(Arc::new(dashboards::ListDashboardsTool {
+        user: user.clone(),
+    }));
+    registry.register(Arc::new(dashboards::DeleteDashboardTool {
+        user: user.clone(),
+    }));
 
     crate::routines::cron::register_tools(
         &mut registry,

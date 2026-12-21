@@ -105,6 +105,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("bots", &[]),
     // Per-user integration keys move with the account; target's key wins on clash.
     ("user_integrations", &["provider"]),
+    // Saved dashboards move with the account.
+    ("dashboards", &[]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.

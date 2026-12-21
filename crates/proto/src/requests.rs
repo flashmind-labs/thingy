@@ -1686,6 +1686,12 @@ requests! {
     /// Saves or clears the caller's own Composio Platform API key. Validates the key live
     /// against Composio before saving.
     498 SetComposioIntegration { api_key: Option<SecretText> } => Call<ComposioIntegration>
+    /// The caller's saved dashboards, most recently updated first.
+    499 ListDashboards {} => Call<Vec<Dashboard>>
+    /// One saved dashboard by id. `NotFound` when absent or not owned by the caller.
+    500 GetDashboard { id: String } => Call<Dashboard>
+    /// Deletes a saved dashboard owned by the caller.
+    501 DeleteDashboard { id: String } => Call<()>
 }
 
 #[cfg(test)]

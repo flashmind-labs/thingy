@@ -10,8 +10,11 @@ import { openReport } from "../report/report.ts";
 import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
-import { paneOn, chatList, drawSide, setPinned } from "./sidebar.ts";
+import { paneOn, chatList, drawSide, reloadGroup, setPinned } from "./sidebar.ts";
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
+import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
+import { deleteDashboardById, findCachedDashboard, refreshOpenDashboard } from "../lists/dashboards.ts";
+import { confirmSheet } from "../ui/menu.ts";
 import { showNotices } from "./notices.ts";
 
 const ROUTINES_TITLE: [string, string] = ["Routines", "What Thingy does on its own"];
@@ -55,6 +58,48 @@ export function paneTitle(): ViewHead {
       title: c?.title ?? (bot ? `New ${bot.name} chat` : "New chat"),
       sub,
       tools: tools.length ? tools : null,
+    };
+  }
+
+  if (on.view === "dashboard") {
+    const board = findCachedDashboard(on.dashboardId);
+    const updatedMs = board ? dashboardUpdatedMs(board) : null;
+    const updated = updatedMs ? `Updated ${formatAgo(updatedMs, "since")}` : "";
+    const sub = [board?.description ?? "", updated].filter(Boolean).join(" · ");
+    const linkedChat = board?.chat_id ?? null;
+    const tools = board ? [
+      linkedChat ? createElement("button", {
+        type: "button",
+        className: "dbtn quiet small",
+        key: "dash-chat",
+        onClick: () => { go({ chat: { session: linkedChat } }); },
+      }, "Open chat") : null,
+      createElement("button", {
+        type: "button",
+        className: "dbtn quiet small",
+        key: "dash-refresh",
+        onClick: () => { void refreshOpenDashboard(); },
+      }, "Refresh"),
+      createElement("button", {
+        type: "button",
+        className: "dbtn quiet small",
+        key: "dash-delete",
+        onClick: () => confirmSheet({
+          title: `Delete ${board.title}?`,
+          text: "The linked chat stays in your history.",
+          action: "Delete",
+          run: async () => {
+            await deleteDashboardById(board.id);
+            await reloadGroup("dashboards");
+            goHome();
+          },
+        }),
+      }, "Delete"),
+    ].filter(Boolean) : null;
+    return {
+      title: board?.title ?? "Dashboard",
+      sub,
+      tools: tools && tools.length ? tools : null,
     };
   }
 

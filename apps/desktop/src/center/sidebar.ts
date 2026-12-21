@@ -19,6 +19,8 @@ import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideF
 import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
 import { loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
+import type { Dashboard } from "../lists/dashboards-state.ts";
+import { deleteDashboardById, loadDashboardsCache, onDashboardsChanged } from "../lists/dashboards.ts";
 
 function registerSidebarGroup<T>(name: string, group: SidebarGroup<T>) {
   const slot: GroupSlot<T> = { ...group, items: null, loading: false, again: false };
@@ -58,8 +60,8 @@ export function sidebarChats(): string[] {
 }
 
 /// What the pane shows, for the sidebar's highlight.
-export function paneOn(): { view: View | null; session: string | null; botId: string | null } {
-  return currentLocation() ? pane.current() : { view: null, session: null, botId: null };
+export function paneOn(): { view: View | null; session: string | null; botId: string | null; dashboardId: string | null } {
+  return currentLocation() ? pane.current() : { view: null, session: null, botId: null, dashboardId: null };
 }
 
 export function drawSide() {
@@ -128,7 +130,7 @@ export function reloadChats() {
   runningReadVersion++;
   // A fetch that started before this change may miss it: the next one is new.
   chatFetch = null;
-  return Promise.all([reloadGroup("pinned"), reloadGroup("chats")]);
+  return Promise.all([reloadGroup("pinned"), reloadGroup("chats"), reloadGroup("dashboards")]);
 }
 
 /// Gives the pin button of chat `id` the focus again, unless focus has gone
@@ -197,6 +199,59 @@ registerSidebarGroup<ChatItem>("pinned", {
   render: chatReact,
   key: c => c.id,
 });
+
+function dashboardMenu(e: MouseEvent, d: Dashboard) {
+  const items = [
+    { label: "Open", on: () => { go({ dashboard: { id: d.id } }); } },
+    ...(d.chat_id ? [{ label: "Open linked chat", on: () => { go({ chat: { session: d.chat_id } }); } }] : []),
+    {
+      label: "Delete…",
+      warn: true,
+      on: () => confirmSheet({
+        title: `Delete ${d.title}?`,
+        text: "The linked chat stays in your history.",
+        action: "Delete",
+        run: async () => {
+          const wasOpen = paneOn().view === "dashboard" && paneOn().dashboardId === d.id;
+          await deleteDashboardById(d.id);
+          await reloadGroup("dashboards");
+          if (wasOpen) goHome();
+        },
+      }),
+    },
+  ];
+  openMenu(e, d.title, items);
+}
+
+function dashboardReact(d: Dashboard): ReactNode {
+  const on = paneOn();
+  const current = on.view === "dashboard" && on.dashboardId === d.id;
+  return createElement("button", {
+    type: "button",
+    className: "cc-si cc-dash",
+    "aria-label": d.title,
+    "aria-current": current ? "true" : undefined,
+    onClick: () => { go({ dashboard: { id: d.id } }); },
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); dashboardMenu(e.nativeEvent, d); },
+  },
+    createElement("span", { className: "sidebar-icon", style: { display: "contents" }, dangerouslySetInnerHTML: { __html: IC.board } }),
+    createElement("span", { className: "tt" }, d.title),
+  );
+}
+
+registerSidebarGroup<Dashboard>("dashboards", {
+  order: 2,
+  title: "Dashboards",
+  onTitle: null,
+  action: null,
+  // Hidden completely until the agent has created at least one dashboard.
+  empty: null,
+  load: async () => state.subscribed ? loadDashboardsCache() : [],
+  render: dashboardReact,
+  key: d => d.id,
+});
+
+onDashboardsChanged(() => { void reloadGroup("dashboards"); });
 
 registerSidebarGroup<ChatItem>("chats", {
   order: 3,
