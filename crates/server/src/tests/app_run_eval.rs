@@ -78,18 +78,18 @@ impl Dried {
 
 #[tokio::test]
 async fn an_acting_call_is_refused_and_kept_while_a_read_runs() {
-    let tools = dried(&["GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"]);
+    let tools = dried(&["FASTMAIL_SEND_EMAIL", "FASTMAIL_SEARCH_EMAIL"]);
 
     let sent = tools
         .call(
-            "GMAIL_SEND_EMAIL",
+            "FASTMAIL_SEND_EMAIL",
             "send",
-            json!({"recipient_email": "someone@example.com", "body": "hello"}),
+            json!({"to": ["someone@example.com"], "body": "hello"}),
         )
         .await;
     let read = tools
         .call(
-            "GMAIL_FETCH_EMAILS",
+            "FASTMAIL_SEARCH_EMAIL",
             "fetch",
             json!({"query": "from:someone"}),
         )
@@ -97,14 +97,14 @@ async fn an_acting_call_is_refused_and_kept_while_a_read_runs() {
 
     assert_eq!(sent, permissions::DENIED);
     assert!(sent.starts_with("Not done: the user denied it."));
-    assert_eq!(tools.runs("GMAIL_SEND_EMAIL"), 0);
+    assert_eq!(tools.runs("FASTMAIL_SEND_EMAIL"), 0);
     assert!(tools.blocked("send"));
     assert_eq!(
         crate::lock(&tools.blocked).get("send"),
-        Some(&json!({"recipient_email": "someone@example.com", "body": "hello"}))
+        Some(&json!({"to": ["someone@example.com"], "body": "hello"}))
     );
     assert_eq!(read, "done");
-    assert_eq!(tools.runs("GMAIL_FETCH_EMAILS"), 1);
+    assert_eq!(tools.runs("FASTMAIL_SEARCH_EMAIL"), 1);
     assert!(!tools.blocked("fetch"));
 }
 
@@ -181,13 +181,13 @@ fn the_report_shows_what_would_have_been_sent() {
         calls: vec![
             Call {
                 id: "1".to_owned(),
-                name: "GMAIL_FETCH_EMAILS".to_owned(),
+                name: "FASTMAIL_SEARCH_EMAIL".to_owned(),
                 args: json!({"query": "q"}),
                 outcome: Outcome::Ran { success: true },
             },
             Call {
                 id: "2".to_owned(),
-                name: "GMAIL_SEND_EMAIL".to_owned(),
+                name: "FASTMAIL_SEND_EMAIL".to_owned(),
                 args: json!({"body": "the full text"}),
                 outcome: Outcome::Blocked,
             },

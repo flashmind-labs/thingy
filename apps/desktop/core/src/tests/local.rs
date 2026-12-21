@@ -62,7 +62,6 @@ fn the_config_leaves_out_the_optional_keys_not_saved() {
     let config = config_with(&LocalKeys::new(SecretString::from("model-key")));
 
     assert_eq!(config["provider_key"].as_str(), Some("model-key"));
-    assert!(config.get("composio_key").is_none());
     assert!(config.get("firecrawl_key").is_none());
     assert!(config.get("elevenlabs_key").is_none());
 }
@@ -70,13 +69,11 @@ fn the_config_leaves_out_the_optional_keys_not_saved() {
 #[test]
 fn the_config_hands_the_server_the_optional_keys_saved() {
     let config = config_with(&LocalKeys {
-        composio: Some(SecretString::from("composio-key")),
         firecrawl: Some(SecretString::from(" firecrawl-key ")),
         elevenlabs: Some(SecretString::from("  ")),
         ..LocalKeys::new(SecretString::from("model-key"))
     });
 
-    assert_eq!(config["composio_key"].as_str(), Some("composio-key"));
     assert_eq!(config["firecrawl_key"].as_str(), Some("firecrawl-key"));
     assert!(config.get("elevenlabs_key").is_none());
 }
@@ -86,7 +83,7 @@ fn each_key_has_its_own_keychain_account_and_only_the_model_key_is_required() {
     use keychain::LocalKey;
 
     let accounts: Vec<&str> = LocalKey::optional().map(Into::<&str>::into).collect();
-    assert_eq!(accounts, ["composio", "firecrawl", "elevenlabs"]);
+    assert_eq!(accounts, ["firecrawl", "elevenlabs"]);
     assert_eq!(Into::<&str>::into(LocalKey::Openrouter), "openrouter");
     assert_eq!(
         serde_json::from_value::<LocalKey>(serde_json::json!("firecrawl")).expect("a key"),

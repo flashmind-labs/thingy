@@ -7,5 +7,5 @@ import { AppsOverview } from "../src/settings/overview-view.tsx";
 const noop = () => {};
 test("the bar's Apps overview keeps its loading and empty states", () => {
   assert.match(renderToStaticMarkup(createElement(AppsOverview, { apps: null, open: noop })), /dskel/);
-  assert.match(renderToStaticMarkup(createElement(AppsOverview, { apps: [], open: noop })), /Gmail, Calendar, Notion and more/);
+  assert.match(renderToStaticMarkup(createElement(AppsOverview, { apps: [], open: noop })), /Fastmail and MCP servers/);
 });

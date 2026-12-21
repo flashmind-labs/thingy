@@ -45,61 +45,20 @@ pub(super) struct Grantable {
 }
 
 /// Every tool a grant can name: mail senders whose arguments name the recipients.
-pub(super) const GRANTABLE: &[Grantable] = &[
-    Grantable {
-        tool: "GMAIL_REPLY_TO_THREAD",
-        recipients: &["recipient_email", "extra_recipients", "cc", "bcc"],
-        primary: &["recipient_email"],
-        pinnable: &["thread_id"],
-        required: &["thread_id"],
-        fixed: &[("user_id", Literal::Text("me"))],
-        free: &["message_body", "is_html", "include_signature"],
-        text: &["message_body"],
-        noun: "reply",
-    },
-    Grantable {
-        tool: "GMAIL_SEND_EMAIL",
-        recipients: &["recipient_email", "to", "extra_recipients", "cc", "bcc"],
-        primary: &["recipient_email", "to"],
-        pinnable: &[],
-        required: &[],
-        fixed: &[("user_id", Literal::Text("me"))],
-        free: &["subject", "body", "is_html", "include_signature"],
-        text: &["subject", "body"],
-        noun: "email",
-    },
-    Grantable {
-        tool: "OUTLOOK_SEND_EMAIL",
-        recipients: &["to", "cc_emails", "bcc_emails"],
-        primary: &["to"],
-        pinnable: &[],
-        required: &[],
-        fixed: &[("user_id", Literal::Text("me"))],
-        free: &[
-            "subject",
-            "body",
-            "is_html",
-            "to_name",
-            "save_to_sent_items",
-        ],
-        text: &["subject", "body"],
-        noun: "email",
-    },
-    Grantable {
-        tool: "FASTMAIL_SEND_EMAIL",
-        recipients: &["to", "cc", "bcc"],
-        primary: &["to"],
-        pinnable: &["mode", "emailId", "account"],
-        required: &[],
-        fixed: &[
-            ("mode", Literal::Text("new")),
-            ("replyAll", Literal::Flag(false)),
-        ],
-        free: &["subject", "body", "format"],
-        text: &["subject", "body"],
-        noun: "email",
-    },
-];
+pub(super) const GRANTABLE: &[Grantable] = &[Grantable {
+    tool: "FASTMAIL_SEND_EMAIL",
+    recipients: &["to", "cc", "bcc"],
+    primary: &["to"],
+    pinnable: &["mode", "emailId", "account"],
+    required: &[],
+    fixed: &[
+        ("mode", Literal::Text("new")),
+        ("replyAll", Literal::Flag(false)),
+    ],
+    free: &["subject", "body", "format"],
+    text: &["subject", "body"],
+    noun: "email",
+}];
 
 pub(super) fn grantable(tool: &ToolSlug) -> Option<&'static Grantable> {
     GRANTABLE.iter().find(|spec| spec.tool == tool.as_ref())

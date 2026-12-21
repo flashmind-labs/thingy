@@ -79,17 +79,17 @@ fn a_typed_password_is_hidden() {
 #[test]
 fn repeated_steps_fold_into_one_line() {
     let args: Vec<Value> = (0..22)
-        .map(|n| json!({"message_id": format!("m{n}"), "add_label_ids": ["Archive"]}))
+        .map(|n| json!({"id": format!("m{n}"), "addMailboxIds": ["Archive"]}))
         .collect();
     let calls: Vec<DoneCall<'_>> = args
         .iter()
-        .map(|args| done("GMAIL_ADD_LABEL_TO_EMAIL", args, "{\"successful\":true}"))
+        .map(|args| done("FASTMAIL_UPDATE_EMAIL", args, "{\"successful\":true}"))
         .collect();
     let log = log(&calls, madrid());
 
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(
-        log[0].starts_with("14:05 22 times, all done: Gmail"),
+        log[0].starts_with("14:05 22 times, all done: Fastmail"),
         "{log:?}"
     );
 }
@@ -98,7 +98,7 @@ fn repeated_steps_fold_into_one_line() {
 fn failures_say_why_and_noise_is_left_out() {
     let args = json!({"to": "ana@example.com", "subject": "Lunch"});
     let mut sent = done(
-        "GMAIL_SEND_EMAIL",
+        "FASTMAIL_SEND_EMAIL",
         &args,
         "{\"successful\":false,\"error\":\"quota\"}",
     );
@@ -108,7 +108,7 @@ fn failures_say_why_and_noise_is_left_out() {
     let log = log(&calls, madrid());
 
     assert_eq!(log.len(), 1, "{log:?}");
-    assert!(log[0].contains("Gmail"), "{log:?}");
+    assert!(log[0].contains("Fastmail"), "{log:?}");
     assert!(log[0].contains("failed:"), "{log:?}");
     assert!(log[0].contains("quota"), "{log:?}");
 }
@@ -155,7 +155,7 @@ fn secrets_are_redacted() {
 #[test]
 fn a_declined_call_says_the_user_did_not_allow_it() {
     let args = json!({"to": "ana@example.com"});
-    let mut sent = done("GMAIL_SEND_EMAIL", &args, DENIED);
+    let mut sent = done("FASTMAIL_SEND_EMAIL", &args, DENIED);
     sent.success = false;
     let log = log(&[sent], madrid());
 

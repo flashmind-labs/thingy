@@ -363,18 +363,18 @@ async fn an_ignore_is_logged_and_a_later_waits_for_the_next_wake() {
 
     // Lunch mail is ignored: logged, no chat.
     let payload = gmail_trigger(alice.external_id(), "m1", "Ana <ana@example.com>", "Lunch");
-    events::deliver(&h.app, &payload).await;
+    let message = normalize::TriggerMessage::try_from(&payload).unwrap();
+    let event = AppEvent::try_from(&message).unwrap();
+    events::submit(&h.app, alice.id(), event.clone()).await;
     let ids = events_in(alice, EventState::Triaged, 1).await;
     triaged(&h, alice).await;
     assert_eq!(
         verdict_of(alice, ids[0]).await,
         (Verdict::Ignore, None, false)
     );
-    // A trigger and a poll of the same email are one event.
-    let message = normalize::TriggerMessage::try_from(&payload).unwrap();
-    let again = AppEvent::try_from(&message).unwrap();
+    // The same email delivered again is deduplicated.
     assert_eq!(
-        events::accept(&h.app, alice, again).await.unwrap(),
+        events::accept(&h.app, alice, event).await.unwrap(),
         Accepted::Duplicate
     );
 
@@ -385,7 +385,8 @@ async fn an_ignore_is_logged_and_a_later_waits_for_the_next_wake() {
         "News <news@example.com>",
         "Newsletter: this week",
     );
-    events::deliver(&h.app, &payload).await;
+    let message = normalize::TriggerMessage::try_from(&payload).unwrap();
+    events::submit(&h.app, alice.id(), AppEvent::try_from(&message).unwrap()).await;
     let ids = events_in(alice, EventState::Triaged, 2).await;
     triaged(&h, alice).await;
     let newsletter = *ids.iter().max().unwrap();
@@ -426,7 +427,8 @@ async fn a_failed_triage_passes_on_only_urgent_looking_events() {
 
     // Mail the triage stub chokes on looks routine: logged and dropped.
     let payload = gmail_trigger(alice.external_id(), "m3", "Ana <ana@example.com>", "BROKEN");
-    events::deliver(&h.app, &payload).await;
+    let message = normalize::TriggerMessage::try_from(&payload).unwrap();
+    events::submit(&h.app, alice.id(), AppEvent::try_from(&message).unwrap()).await;
     let ids = events_in(alice, EventState::Triaged, 1).await;
     triaged(&h, alice).await;
     assert_eq!(
@@ -472,7 +474,8 @@ async fn limits_hold_triages_and_wakes_back() {
 
     // With no triage left this hour, new events stay pending.
     let payload = gmail_trigger(alice.external_id(), "m4", "Ana <ana@example.com>", "Lunch");
-    events::deliver(&h.app, &payload).await;
+    let message = normalize::TriggerMessage::try_from(&payload).unwrap();
+    events::submit(&h.app, alice.id(), AppEvent::try_from(&message).unwrap()).await;
     events_in(alice, EventState::Pending, 1).await;
     sleep(Duration::from_millis(300)).await;
     assert_eq!(

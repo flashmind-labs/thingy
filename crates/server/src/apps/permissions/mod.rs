@@ -68,14 +68,6 @@ impl Acts {
     }
 }
 
-/// Composio tags of tools that create or destroy, which ask even when listed as reads.
-const ACTING_HINTS: &[&str] = &["createHint", "destructiveHint"];
-
-/// Whether a Composio tool's tags say it creates or destroys something.
-pub(crate) fn hinted_to_act(tags: &[String]) -> bool {
-    tags.iter().any(|tag| ACTING_HINTS.contains(&tag.as_str()))
-}
-
 /// The project agent's own tools, gated by `crate::projects::gate` rather than `guard`, hence `Acts::Never`.
 /// `exec` and `process` are here so a reloaded project chat shows their card; [`lookup`] leaves them out.
 pub(crate) const PROJECT_APP: CatalogApp = CatalogApp {

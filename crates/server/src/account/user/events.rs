@@ -5,8 +5,8 @@ use crate::{
     protocol::Session,
     routines::events::{AppEvent, Topic},
     store::{
-        EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateChat,
-        UpdateChatSeed, UpdateDetail, UpdateRow,
+        EventRow, EventState, NewTriage, RecentEvent, TriageRow, UpdateChat, UpdateChatSeed,
+        UpdateDetail, UpdateRow,
     },
 };
 use anyhow::Result;
@@ -144,18 +144,6 @@ impl User {
 
     pub async fn set_event_topic(&self, topic: Topic, enabled: bool) -> Result<()> {
         self.store.set_event_topic(&self.key, topic, enabled).await
-    }
-
-    pub(crate) async fn event_triggers(&self) -> Result<Vec<TriggerRow>> {
-        self.store.event_triggers(&self.key).await
-    }
-
-    pub(crate) async fn save_event_trigger(&self, row: &TriggerRow) -> Result<()> {
-        self.store.save_event_trigger(&self.key, row).await
-    }
-
-    pub(crate) async fn delete_event_trigger(&self, row: &TriggerRow) -> Result<()> {
-        self.store.delete_event_trigger(&self.key, row).await
     }
 
     pub(crate) async fn polled_at(&self, source: &str) -> Result<Option<DateTime<Utc>>> {

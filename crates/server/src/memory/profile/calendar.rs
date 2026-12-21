@@ -20,8 +20,6 @@ const CALENDAR_AHEAD_DAYS: i64 = 183;
 const CALENDAR_PAGES: usize = 200;
 /// How much of the calendar one Fastmail search covers.
 const FASTMAIL_SPAN_DAYS: i64 = 90;
-/// Days in one Outlook calendar view; Graph refuses views over 1825 days.
-const OUTLOOK_SPAN_DAYS: i64 = 365;
 const CALENDAR_SYSTEM: &str = "You help a personal assistant app get to know its user. You get events \
 from the user's own calendar. A repeating event is listed once with how many times it happened and between \
 which days.";
@@ -47,8 +45,7 @@ pub(super) async fn read_calendar(
         before: Some(now + Days::days(CALENDAR_AHEAD_DAYS)),
     };
     let events = match calendar {
-        Calendar::Google => google_events(user, window).await?,
-        Calendar::Outlook => outlook_events(user, window).await?,
+        Calendar::Google | Calendar::Outlook => Vec::new(),
         Calendar::Fastmail => fastmail_events(user, window).await?,
     };
     let key = Source::Calendar(calendar).key();
@@ -150,83 +147,6 @@ fn calendar_counts(events: &[Event]) -> ProfileNote {
         let _ = write!(text, " Most frequent places: {}.", top(places));
     }
     ProfileNote { date: None, text }
-}
-
-async fn google_events(user: &User, window: Window) -> Result<Vec<Event>> {
-    let client = user
-        .composio_client()
-        .context("Composio is not configured")?;
-    let mut events = Vec::new();
-    let mut token: Option<String> = None;
-
-    for _ in 0..CALENDAR_PAGES {
-        let mut arguments = json!({
-            "calendarId": "primary",
-            "timeMin": rfc3339(window.after),
-            "timeMax": rfc3339(window.before.unwrap_or_else(Utc::now)),
-            "maxResults": 250,
-            "singleEvents": true,
-        });
-
-        if let Some(token) = &token {
-            arguments["pageToken"] = json!(token);
-        }
-
-        let response = client
-            .execute_tool("GOOGLECALENDAR_EVENTS_LIST", arguments)
-            .await?;
-        if response.successful == Some(false) {
-            bail!("Google Calendar listing failed");
-        }
-
-        events.extend(event_list(&response.data).iter().filter_map(parse_event));
-        token = find_string(&response.data, "nextPageToken");
-
-        if token.is_none() {
-            break;
-        }
-    }
-
-    Ok(events)
-}
-
-async fn outlook_events(user: &User, window: Window) -> Result<Vec<Event>> {
-    const TOP: usize = 100;
-    let client = user
-        .composio_client()
-        .context("Composio is not configured")?;
-    let mut events = Vec::new();
-
-    for span in spans(window, OUTLOOK_SPAN_DAYS) {
-        for page in 0..CALENDAR_PAGES {
-            // The calendar view expands repeating events into each time they happen.
-            let arguments = json!({
-                "start_datetime": rfc3339(span.after),
-                "end_datetime": rfc3339(span.before.unwrap_or_else(Utc::now)),
-                "top": TOP,
-                "skip": page * TOP,
-                "orderby": "start/dateTime asc",
-            });
-            let response = client
-                .execute_tool("OUTLOOK_GET_CALENDAR_VIEW", arguments)
-                .await?;
-            if response.successful == Some(false) {
-                bail!(
-                    "Outlook calendar listing failed: {}",
-                    response.error.as_deref().unwrap_or("no error given")
-                );
-            }
-
-            let listed = event_list(&response.data);
-            events.extend(listed.iter().filter_map(parse_event));
-
-            if listed.len() < TOP {
-                break;
-            }
-        }
-    }
-
-    Ok(events)
 }
 
 /// Reads Fastmail events a season at a time, since it refuses to expand repeats over long windows.

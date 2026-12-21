@@ -67,9 +67,7 @@ impl Tool for RequestGrantTool {
          is allowed and answers once. Each run of the routine may then make `per_run` calls \
          of `tool` without asking, only to `recipients` and only with the `exact` values; any \
          other call asks as usual. It ends when the routine ends, after `hours`, or when the \
-         user revokes it. Tools: GMAIL_REPLY_TO_THREAD (exact must pin thread_id), \
-         GMAIL_SEND_EMAIL, OUTLOOK_SEND_EMAIL, FASTMAIL_SEND_EMAIL (may pin mode, emailId, \
-         account)."
+         user revokes it. Tools: FASTMAIL_SEND_EMAIL (may pin mode, emailId, account)."
     }
 
     fn parameters(&self) -> Value {

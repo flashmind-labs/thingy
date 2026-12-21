@@ -82,6 +82,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         pinned: false,
         members: Vec::new(),
         apps_shared: true,
+        bot_id: None,
     }
 }
 

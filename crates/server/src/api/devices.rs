@@ -155,12 +155,10 @@ pub(super) async fn join_account(cx: Cx, JoinAccount { code }: JoinAccount) -> R
 
     let inviter = inviter(&cx, &code).await?;
     let target = cx.app.user_for(&inviter.account);
-    // The joiner's apps stay connected when the target has none of its own.
-    let (mine, theirs) = tokio::join!(cx.user.composio_connected(), target.composio_connected());
     let into = MergeInto {
         code: &link::join_code(&code).unwrap_or_default(),
         target: target.id(),
-        adopt_external_id: mine == Some(true) && theirs == Some(false),
+        adopt_external_id: false,
         credential_key: &cx.app.credential_key,
     };
 

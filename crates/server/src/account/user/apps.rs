@@ -1,133 +1,42 @@
-//! The app catalog as one user sees it: their Composio accounts and MCP servers.
+//! The app catalog as one user sees it: built-in OAuth MCP apps and custom MCP servers.
 
 use super::User;
 use crate::{
-    apps::permissions::{self, ToolSlug},
-    apps::{
-        CATALOG, Composio, TOOLS_TIMEOUT, catalog_app, connect_url, connected_slugs, custom_mcp,
-        internal, mcp_app,
-    },
+    apps::{CATALOG, catalog_app, custom_mcp, internal, mcp_app, permissions::ToolSlug},
     protocol::{ApiError, AppAccount, AppIntegration, AppKind, ConnectLink},
     store::Feed,
 };
 use anyhow::Result;
-use flashmind::{
-    tools::composio::{ComposioClient, make_composio_tool_wrappers},
-    types::Tool,
-};
-use secrecy::ExposeSecret;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use flashmind::types::Tool;
+use std::{collections::HashSet, sync::Arc};
 
-/// How long live mode waits for Composio to list the user's connected apps.
-const CONNECTED_WAIT: Duration = Duration::from_millis(1500);
-
-/// The Composio tools of a user's connected apps.
+/// Curated catalog tools for a user (empty now that apps connect via MCP).
 #[derive(Default)]
 pub struct AppTools {
     pub tools: Vec<Arc<dyn Tool>>,
-    /// Slugs whose Composio tags say they create or destroy something.
     pub(crate) hinted: HashSet<ToolSlug>,
 }
 
 impl User {
-    /// A Composio client acting for the user, if the server has a key.
-    pub fn composio_client(&self) -> Option<Arc<ComposioClient>> {
-        Some(self.client_for(self.composio.as_deref()?))
-    }
-
-    fn client_for(&self, composio: &Composio) -> Arc<ComposioClient> {
-        let key = composio.settings.key.expose_secret();
-        Arc::new(
-            ComposioClient::new(key.to_owned(), None, None)
-                .with_entity_id(self.external_id().to_owned()),
-        )
-    }
-
-    /// Agent tools for the user's connected Composio toolkits; a failing Composio gives none.
+    /// Curated non-MCP tools for the user (none; apps connect via MCP).
     pub async fn app_tools(&self) -> AppTools {
-        self.app_tools_for(None).await
+        AppTools::default()
     }
 
-    /// Agent tools for the user's connected Composio toolkits, optionally restricted to `allowed`.
-    pub async fn app_tools_for(&self, allowed: Option<&HashSet<String>>) -> AppTools {
-        if let Some(allowed) = allowed
-            && allowed.is_empty()
-        {
-            return AppTools::default();
-        }
-
-        let Some(composio) = self.composio.as_deref() else {
-            return AppTools::default();
-        };
-        let client = self.client_for(composio);
-        let fetch = async {
-            let connected = connected_slugs(&client, self.external_id()).await?;
-            let slugs: Vec<&str> = connected
-                .iter()
-                .filter(|slug| allowed.is_none_or(|set| set.contains(slug.as_str())))
-                .filter_map(|slug| catalog_app(slug))
-                .flat_map(|app| app.tools.iter().map(|tool| tool.slug))
-                .collect();
-
-            if slugs.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            composio.tools(&slugs).await
-        };
-
-        match tokio::time::timeout(TOOLS_TIMEOUT, fetch).await {
-            Ok(Ok(defs)) => AppTools {
-                hinted: defs
-                    .iter()
-                    .filter(|def| permissions::hinted_to_act(&def.tags))
-                    .map(|def| ToolSlug::new(&def.slug))
-                    .collect(),
-                tools: make_composio_tool_wrappers(&client, &defs),
-            },
-            Ok(Err(error)) => {
-                log::warn!("apps: unable to list Composio tools: {error:#}");
-                AppTools::default()
-            }
-            Err(_) => {
-                log::warn!("apps: listing Composio tools timed out");
-                AppTools::default()
-            }
-        }
+    /// Curated non-MCP tools restricted to `allowed` (none; apps connect via MCP).
+    pub async fn app_tools_for(&self, _allowed: Option<&HashSet<String>>) -> AppTools {
+        AppTools::default()
     }
 
-    /// Whether a Composio app is connected; `None` without Composio or an answer.
-    pub async fn composio_connected(&self) -> Option<bool> {
-        let client = self.composio_client()?;
-
-        match connected_slugs(&client, self.external_id()).await {
-            Ok(slugs) => Some(!slugs.is_empty()),
-            Err(error) => {
-                log::warn!("apps: unable to list connected accounts: {error:#}");
-                None
-            }
-        }
-    }
-
-    /// The user's connected feeds from Composio and MCP; an outage leaves its feeds out.
+    /// The user's connected feeds from MCP apps (e.g. Fastmail).
     pub async fn feeds(&self) -> Vec<Feed> {
-        let mut connected = HashSet::new();
-
-        if let Some(client) = self.composio_client() {
-            match connected_slugs(&client, self.external_id()).await {
-                Ok(slugs) => connected.extend(slugs),
-                Err(error) => log::warn!("apps: unable to list connected accounts: {error:#}"),
+        let connected = match self.mcp_connected().await {
+            Ok(servers) => servers,
+            Err(error) => {
+                log::warn!("apps: unable to list MCP servers: {error:#}");
+                HashSet::new()
             }
-        }
-
-        match self.mcp_connected().await {
-            Ok(servers) => connected.extend(servers),
-            Err(error) => log::warn!("apps: unable to list MCP servers: {error:#}"),
-        }
+        };
 
         Feed::ALL
             .into_iter()
@@ -135,35 +44,16 @@ impl User {
             .collect()
     }
 
-    /// The names of the apps and servers the user connected, such as
-    /// Fastmail, for live mode to send their work to them. Composio gets
-    /// `CONNECTED_WAIT` to answer; an outage leaves its apps out.
+    /// The names of the apps and custom MCP servers the user connected.
     pub async fn connected_app_names(&self) -> Vec<String> {
-        let composio = async {
-            let client = self.composio_client()?;
-
-            match tokio::time::timeout(CONNECTED_WAIT, connected_slugs(&client, self.external_id()))
-                .await
-            {
-                Ok(Ok(slugs)) => Some(slugs),
-                Ok(Err(error)) => {
-                    log::warn!("apps: unable to list connected accounts: {error:#}");
-                    None
-                }
-                Err(_) => {
-                    log::warn!("apps: listing connected accounts took too long");
-                    None
-                }
+        let (catalog_mcp, rows) = tokio::join!(self.mcp_connected(), self.mcp_servers());
+        let connected = match catalog_mcp {
+            Ok(servers) => servers,
+            Err(error) => {
+                log::warn!("apps: unable to list MCP servers: {error:#}");
+                HashSet::new()
             }
         };
-        let (composio, catalog_mcp, rows) =
-            tokio::join!(composio, self.mcp_connected(), self.mcp_servers());
-        let mut connected = composio.unwrap_or_default();
-
-        match catalog_mcp {
-            Ok(servers) => connected.extend(servers),
-            Err(error) => log::warn!("apps: unable to list MCP servers: {error:#}"),
-        }
 
         let mut names: Vec<String> = CATALOG
             .iter()
@@ -186,59 +76,34 @@ impl User {
 
     /// The app catalog with what the user connected.
     pub async fn apps(&self) -> Result<Vec<AppIntegration>, ApiError> {
-        // A Composio failure marks its apps unavailable instead of failing the list.
-        let (connected, logos) = match (&self.composio, self.composio_client()) {
-            (Some(composio), Some(client)) => {
-                let (connected, logos) = tokio::join!(
-                    connected_slugs(&client, self.external_id()),
-                    composio.logos()
-                );
-                let connected = connected
-                    .map_err(|error| {
-                        log::warn!("apps: unable to list connected accounts: {error:#}")
-                    })
-                    .ok();
-                (connected, logos)
-            }
-            _ => (None, HashMap::new()),
-        };
-        let composio = connected.is_some();
-        let connected = connected.unwrap_or_default();
         let connected_mcp = self
             .mcp_connected()
             .await
             .map_err(internal("list MCP servers"))?;
         Ok(CATALOG
             .iter()
-            .map(|app| {
-                let (configured, connected) = match app.kind {
-                    AppKind::Composio {} => (composio, connected.contains(app.slug)),
-                    AppKind::Fastmail {} => (true, connected_mcp.contains(app.slug)),
-                };
-                AppIntegration {
-                    slug: app.slug.to_owned(),
-                    name: app.name.to_owned(),
-                    description: app.description.to_owned(),
-                    logo_url: logos.get(app.slug).cloned(),
-                    connected,
-                    configured,
-                    kind: app.kind,
-                }
+            .map(|app| AppIntegration {
+                slug: app.slug.to_owned(),
+                name: app.name.to_owned(),
+                description: app.description.to_owned(),
+                logo_url: None,
+                connected: connected_mcp.contains(app.slug),
+                configured: true,
+                kind: app.kind,
             })
             .collect())
     }
 
-    /// A link that connects a Composio app to the user.
+    /// Legacy non-MCP app connection endpoint; apps now connect via MCP.
     pub async fn connect_app(&self, slug: &str) -> Result<ConnectLink, ApiError> {
-        let client = self.composio_app(slug)?;
-        let callback = self
-            .composio
-            .as_ref()
-            .and_then(|composio| composio.settings.callback_url.as_deref());
-        let url = connect_url(&client, self.external_id(), slug, callback)
-            .await
-            .map_err(internal("start OAuth"))?;
-        Ok(ConnectLink { url })
+        match catalog_app(slug) {
+            Some(app) if app.kind == (AppKind::Fastmail {}) => Err(ApiError::bad_request(
+                "Fastmail connects through StartAppAuth with a localhost redirect.",
+            )),
+            _ => Err(ApiError::bad_request(
+                "Connect external apps by adding them as custom MCP servers.",
+            )),
+        }
     }
 
     /// Starts OAuth for an MCP app, finished by `finish_app_auth`; `add` signs in another account.
@@ -302,45 +167,7 @@ impl User {
             };
         }
 
-        let user = self.external_id();
-        let client = self.composio_app(slug)?;
-        let accounts = client
-            .list_connected_accounts_for_user(Some(slug), Some(user))
-            .await
-            .map_err(internal("list connected accounts"))?;
-        let ids: Vec<String> = accounts
-            .into_iter()
-            .filter(|account| account.user_id.as_deref().is_none_or(|id| id == user))
-            .filter(|account| account.toolkit_slug().is_none_or(|s| s == slug))
-            .map(|account| account.id)
-            .collect();
-        if ids.is_empty() {
-            return Err(ApiError::NotFound {});
-        }
-
-        for id in ids {
-            client
-                .delete_connected_account(&id)
-                .await
-                .map_err(internal("delete connected account"))?;
-        }
-
-        Ok(())
-    }
-
-    /// The client for a Composio app the user may connect or disconnect.
-    fn composio_app(&self, slug: &str) -> Result<Arc<ComposioClient>, ApiError> {
-        let app = catalog_app(slug).ok_or_else(|| ApiError::bad_request("unknown app"))?;
-
-        if app.kind == (AppKind::Fastmail {}) {
-            return Err(ApiError::bad_request(
-                "Fastmail connects through StartAppAuth with a localhost redirect.",
-            ));
-        }
-
-        self.composio_client().ok_or_else(|| {
-            ApiError::bad_request("App connections are not configured on this server.")
-        })
+        Err(ApiError::bad_request("unknown app"))
     }
 
     /// Lets `allow` run without asking for the rest of `chat`.

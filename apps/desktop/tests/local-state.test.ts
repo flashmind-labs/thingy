@@ -26,15 +26,15 @@ test("the status says in a few words what it is doing", () => {
 });
 
 test("the saved optional keys read by name, and unknown names are dropped", () => {
-  const view = readLocalView({ available: true, mode: "this-mac", status: { state: "running" }, has_key: true, saved_keys: ["firecrawl", "openrouter", "composio", 7] });
-  assert.deepEqual(view?.savedKeys, ["firecrawl", "composio"]);
+  const view = readLocalView({ available: true, mode: "this-mac", status: { state: "running" }, has_key: true, saved_keys: ["firecrawl", "openrouter", "composio", "elevenlabs", 7] });
+  assert.deepEqual(view?.savedKeys, ["firecrawl", "elevenlabs"]);
 });
 
 test("each optional key says what it turns on", () => {
-  assert.deepEqual(OPTIONAL_KEYS.map(info => info.key), ["composio", "firecrawl", "elevenlabs"]);
+  assert.deepEqual(OPTIONAL_KEYS.map(info => info.key), ["firecrawl", "elevenlabs"]);
   assert.ok(OPTIONAL_KEYS.every(info => info.enables.length > 0 && info.label.endsWith("key")));
-  assert.match(OPTIONAL_KEYS[0].enables, /Connected apps/);
-  assert.match(OPTIONAL_KEYS[1].enables, /Web search/);
+  assert.match(OPTIONAL_KEYS[0].enables, /Web search/);
+  assert.match(OPTIONAL_KEYS[1].enables, /Live voice/);
 });
 
 test("an optional key's row saves what is typed and removes a saved key", () => {

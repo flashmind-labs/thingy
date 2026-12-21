@@ -12,7 +12,6 @@ use crate::{
 use anyhow::Result;
 use flashmind::{
     core::{Conversation, EntryKind},
-    tools::composio::ExecuteResponse,
     types::ToolCall,
 };
 use futures::{StreamExt, stream};
@@ -35,36 +34,17 @@ pub(crate) enum Risk {
 }
 
 /// The tools whose calls reach other people.
-pub(super) const SENDS: &[&str] = &[
-    "GMAIL_SEND_EMAIL",
-    "GMAIL_REPLY_TO_THREAD",
-    "OUTLOOK_SEND_EMAIL",
-    "OUTLOOK_REPLY_EMAIL",
-    "OUTLOOK_ACCEPT_EVENT",
-    "OUTLOOK_DECLINE_EVENT",
-    "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE",
-    "SLACK_SEND_MESSAGE",
-    "FASTMAIL_SEND_EMAIL",
-    "FASTMAIL_RSVP_EVENT",
-];
+pub(super) const SENDS: &[&str] = &["FASTMAIL_SEND_EMAIL", "FASTMAIL_RSVP_EVENT"];
 
 /// The tools whose calls delete.
 pub(super) const DELETES: &[&str] = &[
-    "GMAIL_MOVE_TO_TRASH",
-    "GOOGLECALENDAR_DELETE_EVENT",
-    "OUTLOOK_DELETE_CALENDAR_EVENT",
     "FASTMAIL_DELETE_EMAIL",
     "FASTMAIL_DELETE_EVENT",
     "FASTMAIL_DELETE_CONTACT",
 ];
 
-/// The tools that delete only when an argument names the bin or junk, such as Gmail's `TRASH` label.
-pub(super) const MOVES: &[&str] = &[
-    "GMAIL_BATCH_MODIFY_MESSAGES",
-    "OUTLOOK_MOVE_MESSAGE",
-    "OUTLOOK_BATCH_MOVE_MESSAGES",
-    "FASTMAIL_UPDATE_EMAIL",
-];
+/// The tools that delete only when an argument names the bin or junk.
+pub(super) const MOVES: &[&str] = &["FASTMAIL_UPDATE_EMAIL"];
 
 /// What a call of `tool` with `args` risks; `None` for a change the user can undo.
 pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk> {
@@ -371,83 +351,6 @@ pub(super) const LOOKUPS: &[Lookup] = &[
         tools: &["FASTMAIL_SEND_EMAIL"],
         read: "read_email",
         args: &[("emailId", "id")],
-    },
-    Lookup {
-        tools: &["GMAIL_MOVE_TO_TRASH"],
-        read: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
-        args: &[("message_id", "message_id")],
-    },
-    Lookup {
-        tools: &["GMAIL_BATCH_MODIFY_MESSAGES"],
-        read: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
-        args: &[("messageIds", "message_id")],
-    },
-    Lookup {
-        tools: &["GMAIL_REPLY_TO_THREAD"],
-        read: "GMAIL_FETCH_MESSAGE_BY_THREAD_ID",
-        args: &[("thread_id", "thread_id")],
-    },
-    Lookup {
-        tools: &["GOOGLECALENDAR_PATCH_EVENT", "GOOGLECALENDAR_DELETE_EVENT"],
-        read: "GOOGLECALENDAR_EVENTS_GET",
-        args: &[("event_id", "event_id"), ("calendar_id", "calendar_id")],
-    },
-    Lookup {
-        tools: &["OUTLOOK_REPLY_EMAIL", "OUTLOOK_MOVE_MESSAGE"],
-        read: "OUTLOOK_GET_MESSAGE",
-        args: &[("message_id", "message_id")],
-    },
-    Lookup {
-        tools: &["OUTLOOK_BATCH_MOVE_MESSAGES"],
-        read: "OUTLOOK_GET_MESSAGE",
-        args: &[("message_ids", "message_id")],
-    },
-    Lookup {
-        tools: &[
-            "OUTLOOK_ACCEPT_EVENT",
-            "OUTLOOK_DECLINE_EVENT",
-            "OUTLOOK_UPDATE_CALENDAR_EVENT",
-            "OUTLOOK_DELETE_CALENDAR_EVENT",
-        ],
-        read: "OUTLOOK_GET_EVENT",
-        args: &[("event_id", "event_id")],
-    },
-    Lookup {
-        tools: &["NOTION_UPDATE_PAGE"],
-        read: "NOTION_RETRIEVE_PAGE",
-        args: &[("page_id", "page_id")],
-    },
-    Lookup {
-        tools: &["NOTION_ADD_MULTIPLE_PAGE_CONTENT"],
-        read: "NOTION_RETRIEVE_PAGE",
-        args: &[("parent_block_id", "page_id")],
-    },
-    Lookup {
-        tools: &["ONE_DRIVE_MOVE_ITEM"],
-        read: "ONE_DRIVE_GET_ITEM",
-        args: &[("itemId", "item_id"), ("driveId", "drive_id")],
-    },
-    Lookup {
-        tools: &["ONE_DRIVE_CREATE_LINK"],
-        read: "ONE_DRIVE_GET_ITEM",
-        args: &[("item_id", "item_id"), ("drive_id", "drive_id")],
-    },
-    Lookup {
-        tools: &[
-            "GITHUB_MARK_A_THREAD_AS_READ",
-            "GITHUB_MARK_A_THREAD_AS_DONE",
-        ],
-        read: "GITHUB_GET_A_THREAD",
-        args: &[("thread_id", "thread_id")],
-    },
-    Lookup {
-        tools: &["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_UPDATE_AN_ISSUE"],
-        read: "GITHUB_GET_AN_ISSUE",
-        args: &[
-            ("owner", "owner"),
-            ("repo", "repo"),
-            ("issue_number", "issue_number"),
-        ],
     },
 ];
 
@@ -757,7 +660,7 @@ pub(super) fn read_args(lookup: &Lookup, args: &Value) -> Vec<Map<String, Value>
         .collect()
 }
 
-/// Calls `read` on Fastmail's MCP server for a lowercase name, else on Composio.
+/// Calls `read` on Fastmail's MCP server for a lowercase name.
 pub(crate) async fn read_record(
     user: &User,
     read: &str,
@@ -768,39 +671,7 @@ pub(crate) async fn read_record(
         return user.call_fastmail(account, read, Value::Object(args)).await;
     }
 
-    let client = user
-        .composio_client()
-        .ok_or_else(|| anyhow::anyhow!("Composio is not configured"))?;
-    let response = client.execute_tool(read, Value::Object(args)).await?;
-
-    if response.successful == Some(false) {
-        anyhow::bail!("{read} failed: {}", failure_reason(&response));
-    }
-
-    Ok(response.data)
-}
-
-/// Why a Composio call said it failed: the provider's status and message, and the log to look
-/// it up by. Errors name the record by its ID, not its content.
-pub(super) fn failure_reason(response: &ExecuteResponse) -> String {
-    const MAX_REASON_CHARS: usize = 300;
-    let status = response.data.get("status_code").and_then(Value::as_u64);
-    let message = response
-        .error
-        .as_deref()
-        .or_else(|| response.data.get("message").and_then(Value::as_str))
-        .unwrap_or("no reason given");
-    let mut reason = shorten(message.trim(), MAX_REASON_CHARS);
-
-    if let Some(status) = status {
-        reason = format!("status {status}: {reason}");
-    }
-
-    if let Some(log) = &response.log_id {
-        reason.push_str(&format!(" (log {log})"));
-    }
-
-    reason
+    anyhow::bail!("{read} is not supported without a connected MCP server")
 }
 
 /// The IDs `args` names, such as a message ID or a list of them.

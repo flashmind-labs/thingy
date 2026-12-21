@@ -22,7 +22,6 @@ use thingy_server::{
     agent::routing::Routed,
     api::{http, peer},
     app::{App, BackgroundModel, ServerTools, admin},
-    apps::ComposioSettings,
     config::{self, Config},
     memory::{memories, watchers::WatcherKind},
     protocol::{ModelUse, ReasoningLevel},
@@ -99,10 +98,6 @@ async fn main() -> Result<()> {
         .map(|key| SearchTool::new(key.clone()).map(Arc::new))
         .transpose()?;
     let decision = Some(Arc::new(DecisionTool::new(SecretString::from(key))?));
-    let composio = config.composio_key.as_deref().map(|key| ComposioSettings {
-        key: SecretString::from(key),
-        callback_url: config.composio_callback_url.clone(),
-    });
     let vision_model = config
         .vision_model
         .as_deref()
@@ -134,7 +129,6 @@ async fn main() -> Result<()> {
             search,
             firecrawl_key: config.firecrawl_key.as_deref().map(SecretString::from),
             decision,
-            composio,
             vision_model,
             transitous: Some(Arc::new(Transitous::new()?)),
             voice: config.voice.clone(),

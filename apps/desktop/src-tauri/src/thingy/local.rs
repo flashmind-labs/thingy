@@ -196,7 +196,6 @@ async fn saved_keys(provider: Option<SecretString>) -> Option<LocalKeys> {
         let provider = provider.or_else(|| load_key(LocalKey::Openrouter))?;
         Some(LocalKeys {
             provider,
-            composio: load_key(LocalKey::Composio),
             firecrawl: load_key(LocalKey::Firecrawl),
             elevenlabs: load_key(LocalKey::Elevenlabs),
         })

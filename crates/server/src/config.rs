@@ -86,13 +86,16 @@ pub struct Config {
     /// `openai/text-embedding-3-small` with only an `openai_key`.
     #[serde(default)]
     pub embedding_model: Option<String>,
-    pub composio_key: Option<String>,
+    /// Removed Composio API key, kept so old configs load.
+    #[serde(default, rename = "composio_key")]
+    _composio_key: Option<IgnoredAny>,
     /// Mistral key for live transcription.
     pub mistral_key: Option<SecretString>,
     /// ElevenLabs key for live transcription, used before Mistral when set.
     pub elevenlabs_key: Option<SecretString>,
-    /// Where Composio sends the browser after an app connects.
-    pub composio_callback_url: Option<String>,
+    /// Removed Composio OAuth callback URL, kept so old configs load.
+    #[serde(default, rename = "composio_callback_url")]
+    _composio_callback_url: Option<IgnoredAny>,
     /// Where the daily log files and the cron log go. Defaults to `logs`.
     pub log_dir: Option<PathBuf>,
     /// Unused, kept so old configs load.

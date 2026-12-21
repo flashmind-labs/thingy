@@ -678,15 +678,11 @@ async fn prompt_suggestions_fall_back_and_apps_list_without_composio() {
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
 
     let apps = c.call(&ListApps {}).await.unwrap();
-    assert_eq!(apps.len(), 11);
-    assert_eq!(apps[0].slug, "gmail");
-    assert_eq!(apps[10].kind, AppKind::Fastmail {});
-    assert!(apps.iter().all(|a| !a.connected));
-    // Composio needs a server key; Fastmail is connected per user with OAuth.
-    assert!(
-        apps.iter()
-            .all(|a| a.configured == (a.kind == AppKind::Fastmail {}))
-    );
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].slug, "fastmail");
+    assert_eq!(apps[0].kind, AppKind::Fastmail {});
+    assert!(!apps[0].connected);
+    assert!(apps[0].configured);
 
     let error = c
         .call(&StartAppAuth {

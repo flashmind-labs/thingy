@@ -73,8 +73,8 @@ fn fixture(approved: &[&str]) -> Fixture {
         }) as Arc<dyn Tool>
     };
     let tools = bound::wrap(vec![
-        tool("outlook_move_message", true),
-        tool("outlook_send_email", true),
+        tool("fastmail_archive_email", true),
+        tool("fastmail_send_email", true),
     ]);
     let mut registry = ToolRegistry::new();
 
@@ -107,7 +107,7 @@ fn call(id: &str, name: &str) -> ToolCall {
 
 fn moves(count: usize) -> Vec<ToolCall> {
     (0..count)
-        .map(|n| call(&format!("m{n}"), "outlook_move_message"))
+        .map(|n| call(&format!("m{n}"), "fastmail_archive_email"))
         .collect()
 }
 
@@ -145,9 +145,9 @@ async fn an_allowed_card_runs_every_move_it_listed_a_few_at_a_time_in_order() {
 async fn a_call_the_card_did_not_cover_asks_again_and_stops_later_batches() {
     // The send was not on the moves' card, and the serial tool comes after it.
     let open = vec![
-        call("a", "outlook_move_message"),
-        call("send", "outlook_send_email"),
-        call("b", "outlook_move_message"),
+        call("a", "fastmail_archive_email"),
+        call("send", "fastmail_send_email"),
+        call("b", "fastmail_archive_email"),
         call("after", "alone"),
     ];
     let fixture = fixture(&["a", "b"]);

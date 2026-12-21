@@ -178,8 +178,6 @@ struct ServerConfig<'a> {
     model: &'a str,
     provider_key: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    composio_key: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     firecrawl_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     elevenlabs_key: Option<&'a str>,
@@ -213,7 +211,6 @@ pub(super) fn config_text(
         ),
         model: MODEL,
         provider_key: settings.keys.provider.expose_secret(),
-        composio_key: exposed(settings.keys.composio.as_ref()),
         firecrawl_key: exposed(settings.keys.firecrawl.as_ref()),
         elevenlabs_key: exposed(settings.keys.elevenlabs.as_ref()),
         log_dir,

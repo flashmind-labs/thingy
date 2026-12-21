@@ -16,7 +16,7 @@ export type LocalStatus =
   | { state: "failed"; message: string; log: string[] };
 
 /// A key the server here can run without, by the name Rust gives it.
-export type OptionalKey = "composio" | "firecrawl" | "elevenlabs";
+export type OptionalKey = "firecrawl" | "elevenlabs";
 
 export interface LocalView {
   /// Whether this build carries the server.
@@ -38,7 +38,6 @@ export interface OptionalKeyInfo {
 
 /// The optional keys, in the order Settings lists them.
 export const OPTIONAL_KEYS: readonly OptionalKeyInfo[] = [
-  { key: "composio", label: "Composio key", enables: "Connected apps, such as Gmail and Calendar." },
   { key: "firecrawl", label: "Firecrawl key", enables: "Web search and reading web pages." },
   { key: "elevenlabs", label: "ElevenLabs key", enables: "Live voice: hearing you as you talk." },
 ];
@@ -89,7 +88,7 @@ export function optionalKeyRow(saved: boolean, typed: string): { placeholder: st
 }
 
 /// The connect screen's line about the optional keys.
-export const OPTIONAL_KEYS_NOTE = "Keys for connected apps, web search and live voice are optional: add them later in Settings.";
+export const OPTIONAL_KEYS_NOTE = "Keys for web search and live voice are optional: add them later in Settings.";
 
 /// The status as a dot and a few words.
 export function statusLine(status: LocalStatus): { dot: "ok" | "off" | "bad" | "busy"; text: string } {

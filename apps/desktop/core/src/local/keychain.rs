@@ -28,8 +28,6 @@ const NOT_FOUND: i32 = -25300;
 pub enum LocalKey {
     /// The model key, without which the server does not start.
     Openrouter,
-    /// Connected apps.
-    Composio,
     /// Web search and reading pages.
     Firecrawl,
     /// Live voice's hearing and speech.

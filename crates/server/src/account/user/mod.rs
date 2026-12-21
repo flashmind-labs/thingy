@@ -23,10 +23,7 @@ use crate::{
     agent::decision::DecisionTool,
     app::{App, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
-    apps::{
-        Composio,
-        mcp::{KEEP_ALIVE, McpSlot},
-    },
+    apps::mcp::{KEEP_ALIVE, McpSlot},
     memory::memories::{CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_SWEEP, LOG_SWEPT},
     memory::starters::Cached,
     memory::starters::background_paused,
@@ -77,7 +74,6 @@ pub struct User {
     store: Store,
     /// This user, for parts that must reach back without keeping it alive.
     pub(crate) me: Weak<User>,
-    pub(crate) composio: Option<Arc<Composio>>,
     /// Files memories under a category; without it they stay unfiled.
     decision: Option<Arc<DecisionTool>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
@@ -107,7 +103,6 @@ pub struct User {
 pub(crate) struct Shared {
     pub store: Store,
     pub notifications: broadcast::Sender<UserNotice>,
-    pub composio: Option<Arc<Composio>>,
     pub decision: Option<Arc<DecisionTool>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
 }
@@ -121,7 +116,6 @@ impl User {
             key: UserKey(account.id.clone()),
             store: shared.store.clone(),
             me: me.clone(),
-            composio: shared.composio.clone(),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),
@@ -147,7 +141,6 @@ impl User {
             &Shared {
                 store,
                 notifications,
-                composio: None,
                 decision: None,
                 desktops: Arc::default(),
             },

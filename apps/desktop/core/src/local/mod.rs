@@ -51,8 +51,6 @@ pub enum LocalStatus {
 #[derive(Clone)]
 pub struct LocalKeys {
     pub provider: SecretString,
-    /// Connected apps.
-    pub composio: Option<SecretString>,
     /// Web search and reading pages.
     pub firecrawl: Option<SecretString>,
     /// Live voice's hearing and speech.
@@ -64,7 +62,6 @@ impl LocalKeys {
     pub fn new(provider: SecretString) -> Self {
         Self {
             provider,
-            composio: None,
             firecrawl: None,
             elevenlabs: None,
         }

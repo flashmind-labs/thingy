@@ -46,8 +46,8 @@ impl LlmProvider for Fake {
 
         if task.ends_with("send") {
             call(
-                "GMAIL_SEND_EMAIL",
-                json!({"recipient_email": "a@example.com", "subject": "Hi", "body": "Hello"}),
+                "FASTMAIL_SEND_EMAIL",
+                json!({"to": ["a@example.com"], "subject": "Hi", "body": "Hello"}),
             )
         } else if task.ends_with("meet") {
             call("meet", json!({}))
@@ -168,7 +168,7 @@ async fn setup(meeting: usize) -> Setup {
     let sent = Arc::new(AtomicUsize::new(0));
     let toolkit = Toolkit {
         app_tools: vec![Arc::new(Fixed {
-            name: "GMAIL_SEND_EMAIL",
+            name: "FASTMAIL_SEND_EMAIL",
             output: "sent",
             ran: sent.clone(),
         })],

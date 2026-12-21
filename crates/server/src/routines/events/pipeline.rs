@@ -3,7 +3,7 @@
 use super::{
     AppEvent, EventApp,
     limit::{Limits, RateLimiter},
-    poll, realtime, triage, triggers,
+    poll, triage,
 };
 use crate::{
     account::user::User,
@@ -23,10 +23,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt::Write,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -102,8 +99,6 @@ pub struct Hub {
     /// Users with stored events waiting for a wake, and since when.
     pending: Mutex<HashMap<String, Instant>>,
     limiter: Mutex<RateLimiter>,
-    /// Set while the realtime channel is subscribed.
-    realtime: AtomicBool,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -116,7 +111,6 @@ impl Default for Hub {
             stop: CancellationToken::new(),
             pending: Mutex::default(),
             limiter: Mutex::new(RateLimiter::new(Settings::default().limits)),
-            realtime: AtomicBool::new(false),
             tasks: Mutex::default(),
         }
     }
@@ -130,18 +124,6 @@ impl Hub {
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
-    }
-
-    pub(crate) fn stopping(&self) -> &CancellationToken {
-        &self.stop
-    }
-
-    pub(crate) fn set_realtime(&self, up: bool) {
-        self.realtime.store(up, Ordering::Relaxed);
-    }
-
-    pub(crate) fn realtime_up(&self) -> bool {
-        self.realtime.load(Ordering::Relaxed)
     }
 
     /// Whether `user` may wake the main agent now, counting it if so.
@@ -179,23 +161,17 @@ impl Hub {
     }
 }
 
-/// Starts the worker, the sweep and, with Composio, the realtime channel. Only the first call counts.
+/// Starts the worker and the sweep. Only the first call counts.
 pub fn start(app: &Arc<App>, settings: Settings) {
     let hub = &app.events;
     let Some(receiver) = lock(&hub.receiver).take() else {
         return;
     };
     *lock(&hub.limiter) = RateLimiter::new(settings.limits);
-    let mut tasks = vec![
+    let tasks = vec![
         tokio::spawn(work(app.clone(), receiver, settings.clone())),
         tokio::spawn(sweep(app.clone(), settings.clone())),
     ];
-
-    if settings.poll
-        && let Some(composio) = app.composio()
-    {
-        tasks.push(tokio::spawn(realtime::run(app.clone(), composio.clone())));
-    }
 
     lock(&hub.tasks).extend(tasks);
 }
@@ -530,10 +506,6 @@ async fn sweep(app: Arc<App>, settings: Settings) {
 
 async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
     if settings.poll {
-        if let Err(error) = triggers::sync_user(user).await {
-            log::warn!("events: unable to set up triggers: {error:#}; user={user}");
-        }
-
         poll::poll_user(app, user).await;
     }
     // A triage that died, by a panic or a lost task, left its events here.
