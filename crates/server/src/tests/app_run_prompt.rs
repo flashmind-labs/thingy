@@ -268,3 +268,19 @@ fn saved_secrets_are_explained_only_when_run_command_takes_them() {
     assert!(offer(true).contains("Thingy's proxy"));
     assert!(!offer(false).contains("Thingy's proxy"));
 }
+
+#[test]
+fn inline_visual_instructions_and_3d_example_survive_tool_filtering() {
+    let prompt = render(&[], None);
+
+    for needle in [
+        "Diagrams, drawings and 3D scenes:",
+        "**Mermaid** (fenced `mermaid`):",
+        "**2D SVG drawing** (fenced `svg`):",
+        "**Interactive 3D scene** (fenced `3d`):",
+        "```3d",
+        "\"spin\": [240, 0, 0]",
+    ] {
+        assert!(prompt.contains(needle), "missing {needle}");
+    }
+}
