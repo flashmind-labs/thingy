@@ -7,9 +7,12 @@
 //! session is gone. It is never logged, stored or put in a turn: the model
 //! reads only that it was entered, and how long it was.
 
-use super::App;
-use crate::protocol::{
-    CommandSession, DeviceQuery, RunEvent, SecretAnswer, SecretAsk, SessionHost,
+use super::{App, Reach, UserNotice};
+use crate::{
+    apps::permissions,
+    protocol::{
+        CommandSession, DeviceQuery, Notice, RunEvent, SecretAnswer, SecretAsk, SessionHost,
+    },
 };
 use secrecy::SecretString;
 use std::{
@@ -170,6 +173,8 @@ impl App {
             query_id: &query_id,
         };
 
+        let body = secret_notice_body(prompt, &started.command);
+
         live.push(RunEvent::DeviceQuery {
             query_id: query_id.clone(),
             query: DeviceQuery::Secret {
@@ -180,6 +185,21 @@ impl App {
                     cwd: started.cwd,
                 },
             },
+        });
+        let _ = self.notifications.send(UserNotice {
+            user: owner.user.clone(),
+            notice: Notice {
+                title: "Secret needed".to_owned(),
+                body,
+                session_id: owner.chat.to_string(),
+                app: None,
+                approval: None,
+                changed: false,
+                group: false,
+                waiting: true,
+            },
+            desktop: None,
+            to: Reach::Everyone,
         });
 
         match timeout(wait, answered).await {
@@ -266,6 +286,24 @@ struct Asked<'a> {
 impl Drop for Asked<'_> {
     fn drop(&mut self) {
         lock(&self.terminals.asks).remove(self.query_id);
+    }
+}
+
+/// Longest command line carried in a secret prompt notification.
+const SECRET_COMMAND_CHARS: usize = 120;
+
+fn secret_notice_body(prompt: &str, command: &str) -> String {
+    let prompt = prompt.trim();
+    let command = command.trim();
+
+    match (prompt.is_empty(), command.is_empty()) {
+        (true, true) => "A command is waiting for a secret.".to_owned(),
+        (true, false) => permissions::shorten(command, SECRET_COMMAND_CHARS),
+        (false, true) => prompt.to_owned(),
+        (false, false) => format!(
+            "{prompt}\n{}",
+            permissions::shorten(command, SECRET_COMMAND_CHARS)
+        ),
     }
 }
 

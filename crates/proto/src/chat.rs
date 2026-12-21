@@ -602,6 +602,10 @@ ffi_structs! {
         /// still decodes notices.
         #[serde(default)]
         pub group: bool,
+        /// The turn is waiting on the user's input, such as a secret or a
+        /// choice. Defaults so apps from before it still decode notices.
+        #[serde(default)]
+        pub waiting: bool,
     }
 }
 
@@ -619,6 +623,7 @@ impl Notice {
             approval: Some(question),
             changed: true,
             group: false,
+            waiting: false,
         }
     }
 

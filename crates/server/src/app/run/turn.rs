@@ -487,6 +487,7 @@ impl App {
                 app: self.clone(),
                 user: user.id().to_owned(),
                 run_id: run.id.clone(),
+                session_id: run.session_id.clone(),
                 cards: message.draws.choices,
             }));
         }

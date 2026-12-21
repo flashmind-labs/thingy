@@ -24,6 +24,7 @@ fn notice(session: &str) -> Notice {
         approval: None,
         changed: false,
         group: false,
+        waiting: false,
     }
 }
 

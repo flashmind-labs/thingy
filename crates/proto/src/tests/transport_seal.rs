@@ -9,6 +9,7 @@ fn notice() -> Notice {
         approval: None,
         changed: false,
         group: false,
+        waiting: false,
     }
 }
 

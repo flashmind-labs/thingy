@@ -52,6 +52,7 @@ impl UserNotice {
                 approval: None,
                 changed: true,
                 group: false,
+                waiting: false,
             },
             desktop: None,
             to: Reach::Everyone,

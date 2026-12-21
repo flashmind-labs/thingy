@@ -33,6 +33,7 @@ impl LlmProvider for NoModel {
 
 const RUN: &str = "run-1";
 const USER: &str = "user-1";
+const SESSION: &str = "00000000-0000-0000-0000-000000000009";
 
 /// An app with a running turn `RUN` of `USER`.
 async fn app() -> (testing::Linked, Arc<LiveRun>) {
@@ -61,6 +62,7 @@ async fn ask(
         app: app.clone(),
         user: USER.to_owned(),
         run_id: RUN.to_owned(),
+        session_id: SESSION.to_owned(),
         cards: true,
     };
     let args = json!({
@@ -227,6 +229,7 @@ async fn an_app_without_cards_gets_the_question_as_text() {
         app: linked.app.clone(),
         user: USER.to_owned(),
         run_id: RUN.to_owned(),
+        session_id: SESSION.to_owned(),
         cards: false,
     };
     let cancel = CancellationToken::new();
@@ -239,4 +242,25 @@ async fn an_app_without_cards_gets_the_question_as_text() {
     assert!(result.is_success());
     assert!(result.output().contains("numbered list"));
     assert!(live.since(0).is_empty());
+}
+
+#[tokio::test]
+async fn asking_a_choice_sends_a_waiting_notification() {
+    let (linked, live) = app().await;
+    let app = &linked.app;
+    let mut notices = app.notifications.subscribe();
+    let (call, query) = ask(app, &live, false, CancellationToken::new()).await;
+
+    let sent = notices.try_recv().expect("a notification was sent");
+    assert_eq!(sent.user, USER);
+    assert_eq!(sent.to, Reach::Everyone);
+    assert_eq!(sent.notice.title, "Input needed");
+    assert_eq!(sent.notice.body, "Which account?");
+    assert_eq!(sent.notice.session_id, SESSION);
+    assert!(sent.notice.waiting);
+    assert!(sent.notice.approval.is_none());
+
+    let pick = ChoiceAnswer::Picked { options: vec![0] };
+    assert_eq!(app.answer_choice(USER, RUN, &query, pick), Ok(true));
+    call.await.expect("the call ends");
 }

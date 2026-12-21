@@ -11,6 +11,7 @@ fn notice(title: &str, changed: bool) -> Notice {
         approval: None,
         changed,
         group: false,
+        waiting: false,
     }
 }
 

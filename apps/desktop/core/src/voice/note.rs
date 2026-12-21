@@ -21,6 +21,7 @@ impl Voice {
         let choice = self.thingy.notice_voice();
         let fits = choice != NoticeVoice::Off
             && notice.approval.is_none()
+            && !notice.waiting
             && notice.app.is_none()
             && !(notice.title.trim().is_empty() && notice.body.trim().is_empty())
             && !self.shell.bar_open()

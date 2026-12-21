@@ -69,6 +69,7 @@ fn notice(title: &str, body: &str) -> Notice {
         approval: None,
         changed: false,
         group: false,
+        waiting: false,
     }
 }
 

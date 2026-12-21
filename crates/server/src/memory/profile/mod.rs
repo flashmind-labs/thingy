@@ -218,6 +218,7 @@ fn notify(user: &User, source: Source, summary: &Summary, learned: usize) {
             approval: None,
             changed: false,
             group: false,
+            waiting: false,
         },
         desktop: None,
         to: Reach::Everyone,

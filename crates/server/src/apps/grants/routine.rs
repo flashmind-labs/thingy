@@ -117,6 +117,7 @@ impl RoutineGrants {
                 approval: None,
                 changed: false,
                 group: false,
+                waiting: false,
             },
             desktop: None,
             to: Reach::Everyone,

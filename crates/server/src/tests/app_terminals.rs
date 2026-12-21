@@ -309,3 +309,61 @@ async fn a_card_for_a_session_that_is_not_running_is_refused() {
         .await;
     assert!(asked.is_err());
 }
+
+#[tokio::test]
+async fn asking_a_secret_sends_a_waiting_notification() {
+    let (_linked, live, place) = app().await;
+    let app = place.app.clone();
+    let started = place
+        .start(SessionHost::Server, &call("cat"))
+        .await
+        .expect("starts");
+    let session = CommandSession {
+        host: SessionHost::Server,
+        number: number(&started),
+    };
+    let mut events = live.subscribe(0);
+    let mut notices = app.notifications.subscribe();
+    let asking = {
+        let (app, owner) = (app.clone(), place.owner.clone());
+        tokio::spawn(async move {
+            app.ask_secret(
+                RUN,
+                &owner,
+                session,
+                "Your Telegram 2FA password",
+                Duration::from_secs(30),
+            )
+            .await
+        })
+    };
+    let query_id = loop {
+        if let RunEvent::DeviceQuery { query_id, .. } =
+            events.live.recv().await.expect("an event").event
+        {
+            break query_id;
+        }
+    };
+
+    let sent = notices.try_recv().expect("a notification was sent");
+    assert_eq!(sent.user, place.owner.user);
+    assert_eq!(sent.to, Reach::Everyone);
+    assert_eq!(sent.notice.title, "Secret needed");
+    assert_eq!(sent.notice.body, "Your Telegram 2FA password\ncat");
+    assert_eq!(sent.notice.session_id, place.owner.chat.to_string());
+    assert!(sent.notice.waiting);
+    assert!(sent.notice.approval.is_none());
+
+    assert_eq!(
+        app.answer_secret(
+            &place.owner.user,
+            RUN,
+            &query_id,
+            SecretAnswer::Cancelled {}
+        )
+        .await,
+        Ok(true)
+    );
+    assert_eq!(asking.await.expect("ends"), Ok(SecretOutcome::Cancelled));
+    app.terminals().server.stop_all(&place.owner);
+}

@@ -19,6 +19,7 @@ fn sample(session: &str, run: Option<&str>, group: bool) -> Notice {
         }),
         changed: false,
         group,
+        waiting: false,
     }
 }
 
@@ -70,4 +71,20 @@ fn approvals_ask_whoever_waits_on_them() {
     let mut resolved = sample(&id, Some(""), false);
     resolved.changed = true;
     assert_eq!(ask(&resolved), None);
+}
+
+#[test]
+fn waiting_input_notices_skip_alert_lookup_and_open_the_chat() {
+    let id = Uuid::new_v4();
+    let mut plain = sample(&id.to_string(), None, false);
+    assert!(may_be_alert(&plain));
+
+    plain.waiting = true;
+    assert!(!may_be_alert(&plain));
+    assert_eq!(ask(&plain), None);
+    assert_eq!(
+        click_target(&plain),
+        CenterTarget::Chat { session: Some(id) }
+    );
+    assert!(!may_be_alert(&sample(&id.to_string(), Some("run1"), false)));
 }

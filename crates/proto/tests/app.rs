@@ -236,6 +236,33 @@ mod chat {
         };
         assert_eq!(group.resolved_question(), None);
     }
+
+    #[test]
+    fn a_notice_without_waiting_decodes_false() {
+        #[derive(serde::Serialize)]
+        struct OlderNotice<'a> {
+            title: &'a str,
+            body: &'a str,
+            session_id: &'a str,
+            app: Option<&'a str>,
+            approval: Option<PendingApproval>,
+            changed: bool,
+            group: bool,
+        }
+        let wire = http::encode(&OlderNotice {
+            title: "Done",
+            body: "Ready",
+            session_id: "s1",
+            app: None,
+            approval: None,
+            changed: false,
+            group: false,
+        })
+        .expect("encodes");
+        let decoded: Notice = http::decode(&wire).expect("decodes");
+        assert!(!decoded.waiting);
+        assert_eq!(decoded.title, "Done");
+    }
 }
 
 mod agents {

@@ -77,6 +77,7 @@ impl App {
                 }),
                 changed: false,
                 group: false,
+                waiting: true,
             },
             desktop: None,
             to: Reach::Everyone,

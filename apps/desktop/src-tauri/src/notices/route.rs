@@ -13,8 +13,8 @@ use crate::{
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
+use thingy_desktop_core::notices::may_be_alert;
 use thingy_proto::Notice;
-use uuid::Uuid;
 
 /// Routes what the server pushes. It pushes notices to every key on the
 /// account; the first one this key gets means the phone linked it.
@@ -78,8 +78,9 @@ fn route(app: &AppHandle, thingy: &Arc<Thingy>, voice: &Arc<Voice>, notice: Noti
     }
     // A chat finished on its own may be an alert, which is a notification
     // and never a chat opening by itself: the server says. A question
-    // waiting on an approval is a chat's, and goes to every device as ever.
-    if notice.approval.is_none() && Uuid::parse_str(&notice.session_id).is_ok() {
+    // waiting on an approval or input is a chat's, and goes straight to
+    // its OS notification.
+    if may_be_alert(&notice) {
         tauri::async_runtime::spawn(alerts::arrived(
             app.clone(),
             thingy.clone(),

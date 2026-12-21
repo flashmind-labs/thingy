@@ -257,6 +257,7 @@ impl Harness {
                 approval: None,
                 changed: false,
                 group: false,
+                waiting: false,
             },
             desktop: None,
             to: Reach::Everyone,
@@ -1266,6 +1267,7 @@ async fn a_computer_gets_the_notice_meant_for_computers() {
         approval: None,
         changed: false,
         group: false,
+        waiting: false,
     };
     let key = "agent::ab12:claude:a3f9c1:build-box";
     h.app

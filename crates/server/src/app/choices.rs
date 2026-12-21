@@ -4,8 +4,11 @@
 //! (`AnswerChoice`) or from a message the user sends into the turn, which
 //! answers the card instead of steering the turn.
 
-use super::App;
-use crate::protocol::{ChoiceAnswer, ChoiceAsk, DeviceQuery, RunEvent};
+use super::{App, Reach, UserNotice};
+use crate::{
+    apps::permissions,
+    protocol::{ChoiceAnswer, ChoiceAsk, DeviceQuery, Notice, RunEvent},
+};
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -48,6 +51,9 @@ struct Pending {
     answer: oneshot::Sender<Chosen>,
 }
 
+/// Longest question carried in a choice prompt notification.
+const CHOICE_NOTICE_CHARS: usize = 240;
+
 impl App {
     /// Shows the user of run `run_id` the choice card `ask` and waits up to
     /// `wait` for the answer, or until `cancel` fires.
@@ -55,6 +61,7 @@ impl App {
         &self,
         user: &str,
         run_id: &str,
+        session_id: &str,
         ask: ChoiceAsk,
         wait: Duration,
         cancel: &CancellationToken,
@@ -64,6 +71,7 @@ impl App {
         };
         let query_id = Uuid::new_v4().to_string();
         let (answer, answered) = oneshot::channel();
+        let body = permissions::shorten(&ask.question, CHOICE_NOTICE_CHARS);
         lock(&self.choices.asks).insert(
             query_id.clone(),
             Pending {
@@ -82,6 +90,21 @@ impl App {
         live.push(RunEvent::DeviceQuery {
             query_id: query_id.clone(),
             query: DeviceQuery::Choice { ask },
+        });
+        let _ = self.notifications.send(UserNotice {
+            user: user.to_owned(),
+            notice: Notice {
+                title: "Input needed".to_owned(),
+                body,
+                session_id: session_id.to_owned(),
+                app: None,
+                approval: None,
+                changed: false,
+                group: false,
+                waiting: true,
+            },
+            desktop: None,
+            to: Reach::Everyone,
         });
 
         tokio::select! {

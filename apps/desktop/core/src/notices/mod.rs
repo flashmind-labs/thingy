@@ -57,6 +57,13 @@ pub fn alert_target(notice: &Notice) -> CenterTarget {
     CenterTarget::Notice { session }
 }
 
+/// Whether `notice` could be an alert the assistant raised on its own.
+/// Approvals and waiting-for-input prompts belong to a live chat and go
+/// straight to an OS notification without checking the alerts list.
+pub fn may_be_alert(notice: &Notice) -> bool {
+    notice.approval.is_none() && !notice.waiting && Uuid::parse_str(&notice.session_id).is_ok()
+}
+
 /// Whether `notice` is about one of `alerts`.
 pub fn is_alert(alerts: Option<&[AlertView]>, notice: &Notice) -> bool {
     alerts.is_some_and(|alerts| {

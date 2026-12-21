@@ -30,6 +30,7 @@ pub(crate) struct AskUserTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: String,
     pub(crate) run_id: String,
+    pub(crate) session_id: String,
     /// Whether the app shows choice cards; without them the model asks in
     /// its reply and the user answers by typing.
     pub(crate) cards: bool,
@@ -156,6 +157,7 @@ impl Tool for AskUserTool {
             self.app.ask_choice(
                 &self.user,
                 &self.run_id,
+                &self.session_id,
                 ask.clone(),
                 WAIT,
                 ctx.cancel_token(),

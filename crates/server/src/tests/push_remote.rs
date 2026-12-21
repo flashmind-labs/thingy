@@ -12,6 +12,7 @@ fn notice(body: String) -> Notice {
         approval: None,
         changed: false,
         group: false,
+        waiting: false,
     }
 }
 
