@@ -26,6 +26,7 @@ import { followSkin } from "../ui/skin.ts";
 import { openReport } from "../report/report.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { guardClicks } from "../ui/clickguard.ts";
+import { dialogOpen } from "../ui/parts.ts";
 import { AMBIENT_MS, ambient } from "../ui/active.ts";
 import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
@@ -55,6 +56,13 @@ document.addEventListener("keydown", e => {
     case "pane": return go(command.view);
   }
 });
+
+// A mouse's back (3) and forward (4) side buttons step like ⌘[ and ⌘]; the webview does not navigate itself.
+for (const type of ["mousedown", "mouseup"] as const) document.addEventListener(type, e => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  if (type === "mouseup" && !dialogOpen()) goHistory(e.button === 4);
+}, true);
 
 pane.connect({
   openSettings,

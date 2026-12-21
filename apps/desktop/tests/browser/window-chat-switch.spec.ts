@@ -115,6 +115,33 @@ test("Ctrl+Tab in the window's prompt goes to the next chat in the sidebar, wrap
   expect(await opened(page)).toEqual(["chat-4", "chat-9", "chat-0", "chat-9"]);
 });
 
+test("mouse side buttons go back and forward, and stay quiet behind dialogs", async ({ page }) => {
+  const side = (button: number) => page.evaluate(button =>
+    (["mousedown", "mouseup"] as const).map(type => {
+      const event = new MouseEvent(type, { button, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    }), button);
+
+  await openChat(page, "chat-2");
+  await command(page, "1");
+  await expect.poll(() => opened(page)).toEqual(["chat-2", "chat-0"]);
+
+  expect(await side(3)).toEqual([true, true]);
+  await expect.poll(() => opened(page)).toEqual(["chat-2", "chat-0", "chat-2"]);
+  await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 2");
+
+  expect(await side(4)).toEqual([true, true]);
+  await expect.poll(() => opened(page)).toEqual(["chat-2", "chat-0", "chat-2", "chat-0"]);
+  await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 0");
+
+  await page.getByRole("button", { name: /^Search/ }).click();
+  await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+  expect(await side(3)).toEqual([true, true]);
+  await page.waitForTimeout(100);
+  expect(await opened(page)).toEqual(["chat-2", "chat-0", "chat-2", "chat-0"]);
+});
+
 test("the sidebar's chat menu has no Open in window", async ({ page }) => {
   await openChat(page, "chat-2");
   await page.locator("#side .cc-chat").first().click({ button: "right" });
