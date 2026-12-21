@@ -64,6 +64,7 @@ fn message(cron_id: Option<String>) -> Message {
         cron_id,
         bot_id: None,
         always_sent: false,
+        forget_prior: false,
         woken: None,
         images: Vec::new(),
         files: Vec::new(),

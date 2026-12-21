@@ -985,6 +985,7 @@ fn eval_message(chat: Uuid, prompt: &str) -> Message {
         cron_id: None,
         scheduled: None,
         always_sent: false,
+        forget_prior: false,
         woken: None,
         images: Vec::new(),
         files: Vec::new(),

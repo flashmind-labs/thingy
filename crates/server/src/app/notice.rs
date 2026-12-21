@@ -83,6 +83,8 @@ pub struct Message {
     pub scheduled: Option<String>,
     /// A routine whose reply always reaches the user; set for the evening digest only.
     pub always_sent: bool,
+    /// Drop prior chat context when this run saves a visible reply, so recurring routines do not carry old triggers.
+    pub forget_prior: bool,
     /// An event's label when an event woke the agent (see `crate::routines::wake`).
     pub woken: Option<Woken>,
     pub images: Vec<String>,

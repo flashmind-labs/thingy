@@ -95,9 +95,10 @@ and wire representations independently. Prefer explicit
 
 ## Tests and development
 
+- Always run Rust tests with `cargo nextest run` instead of `cargo test`.
 - CI is off for now (no `.github/workflows`). Run the changelog check, format, lint and
   tests locally before merging.
-- Server tests need Postgres: use `just test`; plain `cargo test -p thingy-server`
+- Server tests need Postgres: use `just test`; plain `cargo nextest run -p thingy-server`
   needs `THINGY_TEST_DATABASE_URL`.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
   `just desktop-check` and `just desktop-build`.

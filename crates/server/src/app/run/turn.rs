@@ -1637,20 +1637,26 @@ impl App {
                 },
             });
         }
-        // A routine's turn joins the chat's context, unless it stayed silent.
-        let mut stored = chat_context.map(|mut chat_context| {
-            if !silent {
-                // Showing the turn drops the chat's waiting card, so its call is answered as not done
-                // rather than left open.
-                permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
-                conversation
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.timestamp >= turn_started)
-                    .for_each(|entry| chat_context.add(entry.clone()));
+        // A routine's turn replaces the chat's context when it forgets prior runs,
+        // joins it otherwise, and leaves it untouched when it stayed silent.
+        let mut stored = chat_context.and_then(|mut chat_context| {
+            if silent {
+                return Some(chat_context);
             }
 
-            chat_context
+            if message.forget_prior {
+                return None;
+            }
+
+            // Showing the turn drops the chat's waiting card, so its call is answered as not done
+            // rather than left open.
+            permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
+            conversation
+                .entries()
+                .iter()
+                .filter(|entry| entry.timestamp >= turn_started)
+                .for_each(|entry| chat_context.add(entry.clone()));
+            Some(chat_context)
         });
         // Keep facts in the saved context only while their stored values still
         // match. Compaction drops them so a later turn can recall them again.

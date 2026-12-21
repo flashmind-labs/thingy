@@ -103,6 +103,7 @@ fn message(session_id: Uuid) -> Message {
         cron_id: None,
         scheduled: None,
         always_sent: false,
+        forget_prior: false,
         woken: None,
         images: Vec::new(),
         files: Vec::new(),
@@ -1375,4 +1376,95 @@ async fn an_answer_and_a_message_at_once_close_the_call_once() {
         "the call has one result"
     );
     assert!(open_calls(&user, chat).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_recurring_routine_forgets_prior_chat_context() {
+    struct StaticReply;
+
+    #[async_trait]
+    impl LlmProvider for StaticReply {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let reply = if request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("DAY_TWO_EMAIL"))
+            {
+                "Day two digest"
+            } else {
+                "Day one digest"
+            };
+            Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(reply.into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(StaticReply);
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let cron_id = Uuid::new_v4().to_string();
+
+    for prompt in ["Unread: DAY_ONE_EMAIL", "Unread: DAY_TWO_EMAIL"] {
+        let msg = Message {
+            message: prompt.into(),
+            cron_id: Some(cron_id.clone()),
+            scheduled: Some("Evening digest".into()),
+            always_sent: true,
+            forget_prior: true,
+            ..message(chat)
+        };
+        finished(&app, app.submit(&user, msg).await.expect("submitted")).await;
+    }
+
+    let context = user
+        .context(chat)
+        .await
+        .expect("context read")
+        .expect("context exists");
+    let dumped = serde_json::to_string(&context.conversation).expect("serializes");
+    assert!(
+        dumped.contains("DAY_TWO_EMAIL"),
+        "keeps latest run: {dumped}"
+    );
+    assert!(
+        !dumped.contains("DAY_ONE_EMAIL"),
+        "forgets prior run: {dumped}"
+    );
+
+    let messages = user
+        .session_messages(chat)
+        .await
+        .expect("messages read")
+        .expect("chat belongs to alice");
+    let separators: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| match &m.body {
+            StoredBody::Scheduled { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(separators, ["Evening digest", "Evening digest"]);
 }

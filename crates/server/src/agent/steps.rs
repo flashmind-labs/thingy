@@ -215,21 +215,32 @@ pub fn routine_reply(entries: &[ConversationEntry], since: Option<DateTime<Utc>>
         .or_else(|| turn.iter().rev().find_map(said))
 }
 
-/// A routine's turn as the apps show it: [`routine_reply`] and the files it sent.
+/// A routine's turn as the apps show it: its scheduled separator, [`routine_reply`] and the files it sent.
 pub fn routine_notice(
     entries: &[ConversationEntry],
     since: Option<DateTime<Utc>>,
     steps: Steps,
 ) -> Steps {
+    let opener = steps
+        .steps
+        .iter()
+        .find(|step| matches!(step.body, StepBody::Scheduled { .. }))
+        .cloned();
     let sent = steps.steps.into_iter().filter(|step| {
         matches!(&step.body, StepBody::Tool { name, success: true, .. }
             if SENT_TOOLS.contains(&name.as_str()))
     });
+    let reply: Vec<Step> = routine_reply(entries, since)
+        .into_iter()
+        .chain(sent)
+        .collect();
+    let steps = if reply.is_empty() {
+        Vec::new()
+    } else {
+        opener.into_iter().chain(reply).collect()
+    };
     Steps {
-        steps: routine_reply(entries, since)
-            .into_iter()
-            .chain(sent)
-            .collect(),
+        steps,
         carried_reasoning: String::new(),
         thoughts: Vec::new(),
     }

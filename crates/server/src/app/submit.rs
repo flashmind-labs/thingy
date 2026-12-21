@@ -207,6 +207,7 @@ impl App {
                 cron_id: None,
                 scheduled: None,
                 always_sent: false,
+                forget_prior: false,
                 woken: None,
                 images: Vec::new(),
                 files: Vec::new(),

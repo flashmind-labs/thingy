@@ -41,7 +41,7 @@ export function TranscriptView({ store }: { store: StoreApi<TranscriptState> }) 
 const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
   const { turn } = view;
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
-    {view.system !== null && <div className="dsystem">{view.system}</div>}
+    {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
     {view.prompt !== null && <Prompt html={view.prompt} fresh={view.fresh} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}

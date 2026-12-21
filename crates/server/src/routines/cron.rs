@@ -253,6 +253,7 @@ pub(crate) async fn submit(
         cron_id: Some(job.id.to_string()),
         scheduled: Some(label.to_owned()),
         always_sent: always_sent(job),
+        forget_prior: !job.once,
         woken: None,
         images: Vec::new(),
         files: Vec::new(),

@@ -73,6 +73,16 @@ pub(super) async fn run_cron(cx: Cx, RunCron { id }: RunCron) -> Reply<String> {
     // A one-off reminder that ran early is done; leaving it would run it again.
     if job.once {
         cx.user.delete_cron(&id).await?;
+    } else if let Err(error) = cx
+        .app
+        .store
+        .record_cron_run(job.id, Some(chrono::Utc::now()))
+        .await
+    {
+        log::warn!(
+            "unable to record manual cron run time: {error:#}; job_id={}",
+            job.id
+        );
     }
 
     Ok(run.session_id)

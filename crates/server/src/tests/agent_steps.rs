@@ -197,6 +197,7 @@ fn a_routines_notice_shows_alone_after_the_turn_before() {
             tools,
             ..
         },
+        HistoryEntry::Scheduled { label, .. },
         HistoryEntry::Assistant {
             content: told,
             tools: none,
@@ -208,6 +209,7 @@ fn a_routines_notice_shows_alone_after_the_turn_before() {
     };
     assert_eq!(reply, "Here it is.");
     assert_eq!(tools.len(), 1);
+    assert_eq!(label, "Reply");
     assert_eq!(told, "Sam replied: lunch is on.");
     assert!(none.is_empty());
 }
@@ -264,9 +266,14 @@ fn a_routines_notice_is_what_it_told_the_user_with_what_it_sent() {
             steps(&routine, None, &failed, &HashMap::new()),
         );
         let history = history(&stored(notice.steps, 1));
-        let [HistoryEntry::Assistant { content, tools, .. }] = history.as_slice() else {
+        let [
+            HistoryEntry::Scheduled { label, .. },
+            HistoryEntry::Assistant { content, tools, .. },
+        ] = history.as_slice()
+        else {
             panic!("unexpected history: {history:?}");
         };
+        assert_eq!(label, "Reply");
         assert_eq!(content, "Sam replied: lunch is on.");
         let sent: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(sent, ["send_image"]);

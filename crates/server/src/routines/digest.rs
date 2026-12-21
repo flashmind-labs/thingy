@@ -50,6 +50,12 @@ fn routine(user_id: &str) -> CronJob {
     }
 }
 
+/// Unread lookback cutoff: the previous run, clamped to the last `WINDOW` and `now`.
+fn lookback_since(now: DateTime<Utc>, last_run: Option<DateTime<Utc>>) -> DateTime<Utc> {
+    let floor = now - WINDOW;
+    last_run.map_or(floor, |last| last.max(floor).min(now))
+}
+
 /// Whether `job` is a digest routine.
 pub(crate) fn is_digest(job: &CronJob) -> bool {
     job.metadata.get("kind").and_then(|v| v.as_str()) == Some(DIGEST_KIND)
@@ -89,7 +95,7 @@ pub(crate) async fn run(
     feeds::sync_now(app, user, &feeds).await;
 
     let flagged = user.attention_items(KEEP).await?;
-    let since = Utc::now() - WINDOW;
+    let since = lookback_since(Utc::now(), job.last_run);
     let mut report = Report::default();
     let mut handled = Vec::new();
 

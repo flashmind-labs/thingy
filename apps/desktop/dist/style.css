@@ -196,7 +196,8 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dmuted.dstopped { color: var(--err); gap: 10px }
 .dmuted.dsteered { align-self: flex-end; font-size: 11.5px; margin-top: -4px }
 /* A turn the server started, such as an agent reporting back or a routine. */
-.dsystem { align-self: center; text-align: center; font-size: 12px; line-height: 18px; color: var(--muted) }
+.dsystem { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 12px 0 4px; font-size: 11.5px; line-height: 16px; color: var(--muted) }
+.dsystem::before, .dsystem::after { content: ""; flex: 1; height: 1px; background: var(--border) }
 .dcodercard { flex: none }
 
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; user-select: none }
