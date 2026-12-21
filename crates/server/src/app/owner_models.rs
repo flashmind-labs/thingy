@@ -438,7 +438,6 @@ impl App {
 
         if let Some(model) = &model {
             self.check_listed(model).await?;
-            self.probe(model, user).await?;
         }
 
         let id = model.as_ref().map(ToString::to_string);
@@ -475,7 +474,7 @@ impl App {
 }
 
 impl App {
-    /// The owner tries `model` with a one-token request, as a pick would.
+    /// The owner tries `model` with a one-token request.
     pub async fn test_owner_model(&self, user: &User, model: &str) -> Result<ModelTest, ApiError> {
         if !self.is_owner(user).await? {
             return Err(ApiError::Unauthorized {});
@@ -500,14 +499,6 @@ impl App {
                 error: Some(error),
             },
         })
-    }
-
-    /// Refuses `model` when it fails a one-token request.
-    async fn probe(&self, model: &Model, user: &User) -> Result<(), ApiError> {
-        self.try_model(model, user)
-            .await
-            .map(drop)
-            .map_err(ApiError::bad_request)
     }
 
     /// Asks `model` for one token with one tool, routed as the assistant's turns are, so

@@ -25,7 +25,7 @@ interface ModelsViewProps {
   models: OwnerModels;
   /// OpenRouter's models that write text and call tools, sorted; null when the server does not list them.
   choices: ListedModel[] | null;
-  /// The pick the server is checking.
+  /// The pick the server is saving.
   busy: ModelNote | null;
   /// Why the server refused the last pick.
   error: ModelNote | null;
@@ -84,7 +84,7 @@ export function ModelsView(p: ModelsViewProps) {
               locked={p.busy !== null || !p.models.can_change} think={thinking => p.think(use, thinking)} /></Suspense>}
           </div>
           {p.models.can_change && <button type="button" className="dbtn quiet small" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
-          {p.busy?.use === use && <div className="dmuted djob-note" role="status">Checking {p.busy.text}…</div>}
+          {p.busy?.use === use && <div className="dmuted djob-note" role="status">Saving {p.busy.text}…</div>}
           {p.error?.use === use && <div className="derr djob-note" role="alert">{p.error.text}</div>}
           {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok djob-note" : "derr djob-note"} role="status">{testLine(testing.test)}</div>}
         </div>;
@@ -256,7 +256,7 @@ function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; cho
 /// context and speed on the right.
 function Row({ option }: { option: PickerOption }) {
   const row = option.kind === "default" ? { badge: option.model, name: option.label, id: option.model, price: "", meta: "" }
-    : option.kind === "typed" ? { badge: option.id, name: `Use ${option.id}`, id: "Not in the list: tried when picked", price: "", meta: "" }
+    : option.kind === "typed" ? { badge: option.id, name: `Use ${option.id}`, id: "Not in the list", price: "", meta: "" }
     : {
       badge: option.model.id, name: option.model.name, id: option.model.id, price: pricePair(option.model),
       meta: [formatContext(option.model.context_length), option.model.first_token_ms ? `~${seconds(option.model.first_token_ms)}` : ""].filter(Boolean).join(" · "),

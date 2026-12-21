@@ -259,7 +259,7 @@ fn a_failed_check_says_why_in_plain_words() {
 }
 
 #[tokio::test]
-async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
+async fn picking_a_model_saves_without_probing_while_test_checks_routing() {
     let db = TestDb::new().await.expect("a test database");
     let provider = Arc::new(Lists::default());
     let app = with_provider(db.store().await.expect("a store"), provider.clone());
@@ -273,24 +273,34 @@ async fn a_model_with_no_private_endpoint_is_refused_on_pick() {
             .any(|choice| choice.id == "openai/gpt-6.3-astra")
     );
 
-    let refused = app
-        .set_owner_model(&owner, ModelUse::Chat, Some("vendor/private"))
-        .await;
-    let Err(ApiError::BadRequest { message }) = refused else {
-        panic!("a model with no private endpoint was picked: {refused:?}");
-    };
-    assert!(message.contains("privacy settings"), "{message}");
-    assert!(app.owner_pick(TurnKind::Chat).is_none());
-
-    app.set_owner_model(&owner, ModelUse::Voice, Some("openai/gpt-6.3-astra"))
+    // Picking a listed model saves right away without calling the provider.
+    app.set_owner_model(&owner, ModelUse::Chat, Some("vendor/private"))
         .await
-        .expect("a model that answers");
-    assert_eq!(
-        app.model_for(TurnKind::Voice).name(),
-        "openai/gpt-6.3-astra"
+        .expect("a listed model saves without probing");
+    assert_eq!(app.model_for(TurnKind::Chat).name(), "vendor/private");
+    assert!(provider.routed.lock().expect("the routing lock").is_empty());
+
+    // Testing sends a one-token check with the server's private routing.
+    let failed = app
+        .test_owner_model(&owner, "vendor/private")
+        .await
+        .expect("a test");
+    assert!(!failed.ok);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("privacy settings")),
+        "{:?}",
+        failed.error
     );
 
-    // The checks go out with the server's private routing.
+    let ok = app
+        .test_owner_model(&owner, "openai/gpt-6.3-astra")
+        .await
+        .expect("a test");
+    assert!(ok.ok);
+
     let routed = provider.routed.lock().expect("the routing lock");
     assert_eq!(routed.len(), 2);
     assert!(
