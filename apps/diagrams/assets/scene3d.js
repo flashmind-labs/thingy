@@ -229,7 +229,7 @@
       el.textContent = spec.label.trim().slice(0, 60);
       labelsLayer.append(el);
       const offset = spec.labelOffset ? new T.Vector3(...vec3(spec.labelOffset)) : null;
-      state.labels.push({ obj, el, text: el.textContent, offset });
+      state.labels.push({ obj, el, text: el.textContent, offset, anchorOffset: null });
     }
 
     if (Array.isArray(spec.spin)) {
@@ -283,6 +283,25 @@
     const center = bounds.getCenter(new T.Vector3());
     const radius = Math.max(size.length() / 2, 0.5);
 
+    const objBox = new T.Box3();
+    const objSize = new T.Vector3();
+    const objCenter = new T.Vector3();
+    const objOrigin = new T.Vector3();
+    for (const item of state.labels) {
+      if (item.offset) continue;
+      objBox.setFromObject(item.obj);
+      if (objBox.isEmpty()) continue;
+      objBox.getSize(objSize);
+      objBox.getCenter(objCenter);
+      item.obj.getWorldPosition(objOrigin);
+      const lift = Math.min(Math.max(objSize.y * 0.18, radius * 0.03), radius * 0.1);
+      item.anchorOffset = new T.Vector3(
+        objCenter.x - objOrigin.x,
+        objBox.max.y - objOrigin.y + lift,
+        objCenter.z - objOrigin.z,
+      );
+    }
+
     if (spec.grid !== false) {
       const gridSize = Math.max(4, Math.ceil(radius * 4));
       const grid = new T.GridHelper(
@@ -308,12 +327,33 @@
     controls.enableDamping = false;
 
     const defaultTarget = spec.camera?.target ? new T.Vector3(...vec3(spec.camera.target)) : center.clone();
+    const viewDir = new T.Vector3(1, 0.72, 1.25).normalize();
+    const viewForward = viewDir.clone().negate();
+    const viewRight = new T.Vector3().crossVectors(viewForward, new T.Vector3(0, 1, 0)).normalize();
+    const viewUp = new T.Vector3().crossVectors(viewRight, viewForward).normalize();
+    const boxCorners = [bounds.min.x, bounds.max.x].flatMap(x =>
+      [bounds.min.y, bounds.max.y].flatMap(y =>
+        [bounds.min.z, bounds.max.z].map(z => new T.Vector3(x, y, z).sub(defaultTarget))));
+
     const reset = () => {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      if (w && h) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
       if (spec.camera?.position) {
         camera.position.set(...vec3(spec.camera.position));
       } else {
-        const dist = radius / Math.sin((fov * DEG) / 2) * 1.25;
-        camera.position.copy(defaultTarget).add(new T.Vector3(1, 0.72, 1.25).normalize().multiplyScalar(dist));
+        const tanV = Math.tan((fov * DEG) / 2);
+        const tanH = tanV * Math.max(camera.aspect, 0.5);
+        let dist = radius * 1.2;
+        for (const corner of boxCorners) {
+          const rx = Math.abs(corner.dot(viewRight));
+          const ry = Math.abs(corner.dot(viewUp));
+          const rz = corner.dot(viewDir);
+          dist = Math.max(dist, Math.max(ry / tanV, rx / tanH) * 1.28 + rz);
+        }
+        camera.position.copy(defaultTarget).addScaledVector(viewDir, dist);
       }
       controls.target.copy(defaultTarget);
       controls.update();
@@ -336,24 +376,155 @@
 
     const proj = new T.Vector3();
     const worldPos = new T.Vector3();
+    let lastFontSize = 0;
+    let lastMaxLabelW = 0;
     function updateLabels() {
       if (!state.labels.length) return;
       const w = stage.clientWidth, h = stage.clientHeight;
-      for (const item of state.labels) {
+      if (!w || !h) return;
+
+      const tanHalfFov = Math.tan((camera.fov * DEG) / 2);
+      const minDim = Math.min(w, h);
+      const maxLabelW = Math.round(clamp(w * 0.28, 96, 170));
+      const viewportFont = clamp(minDim * 0.031, 8.5, 11);
+      const visible = [];
+
+      for (let idx = 0; idx < state.labels.length; idx++) {
+        const item = state.labels[idx];
         item.obj.getWorldPosition(worldPos);
         if (item.offset) worldPos.add(item.offset);
+        else if (item.anchorOffset) worldPos.add(item.anchorOffset);
         proj.copy(worldPos).project(camera);
-        const visible = proj.z >= -1 && proj.z <= 1;
-        item.el.hidden = !visible;
-        if (visible) {
-          const x = (proj.x * 0.5 + 0.5) * w;
-          const y = (-proj.y * 0.5 + 0.5) * h;
-          item.el.style.left = `${x}px`;
-          item.el.style.top = `${y}px`;
-          item.screen = { x, y, visible: true };
-        } else {
-          item.screen = { x: 0, y: 0, visible: false };
+        const inView = proj.z >= -1 && proj.z <= 1;
+        item.el.hidden = !inView;
+        if (!inView) {
+          item.screen = { x: 0, y: 0, w: 0, h: 0, fontSize: 10, visible: false };
+          continue;
         }
+        visible.push({
+          item,
+          idx,
+          ax: (proj.x * 0.5 + 0.5) * w,
+          ay: (-proj.y * 0.5 + 0.5) * h,
+          dist: Math.max(camera.position.distanceTo(worldPos), 0.001),
+        });
+      }
+
+      if (!visible.length) return;
+
+      const targetDist = Math.max(camera.position.distanceTo(controls.target), 0.001);
+      const scenePx = (2 * radius) * h / (2 * targetDist * tanHalfFov);
+      const zoomFactor = clamp((scenePx / minDim) / 1.15, 0.78, 1.02);
+      const densityFactor = 1 - clamp((visible.length - 4) * 0.03, 0, 0.14);
+
+      let crowdFactor = 1;
+      if (visible.length >= 2) {
+        const nearest = visible.map((a, i) => {
+          let best = Infinity;
+          for (let j = 0; j < visible.length; j++) {
+            if (i === j) continue;
+            const d = Math.hypot(a.ax - visible[j].ax, a.ay - visible[j].ay);
+            if (d < best) best = d;
+          }
+          return best;
+        }).sort((a, b) => a - b);
+        const p25 = nearest[Math.floor((nearest.length - 1) * 0.25)];
+        crowdFactor = clamp(p25 / 65, 0.85, 1);
+      }
+
+      const fitFactor = Math.min(densityFactor, crowdFactor);
+      const fontSize = Math.round(clamp(viewportFont * zoomFactor * fitFactor, 8, 11) * 2) / 2;
+      if (fontSize !== lastFontSize || maxLabelW !== lastMaxLabelW) {
+        lastFontSize = fontSize;
+        lastMaxLabelW = maxLabelW;
+        for (const item of state.labels) {
+          item.el.style.fontSize = `${fontSize}px`;
+          item.el.style.maxWidth = `${maxLabelW}px`;
+        }
+      }
+
+      for (const entry of visible) {
+        entry.bw = entry.item.el.offsetWidth;
+        entry.bh = entry.item.el.offsetHeight;
+      }
+
+      // Place nearest labels first so foreground tags stay closest to their objects.
+      visible.sort((a, b) => (a.dist - b.dist) || (a.ay - b.ay) || (a.ax - b.ax) || (a.idx - b.idx));
+
+      const edge = 4, gap = 2;
+      const placed = [];
+      const overlaps = (cx, cy, bw, bh) => {
+        for (const p of placed) {
+          if (Math.abs(cx - p.x) < (bw + p.w) / 2 + gap && Math.abs(cy - p.y) < (bh + p.h) / 2 + gap) return true;
+        }
+        return false;
+      };
+      const overlapArea = (cx, cy, bw, bh) => {
+        let area = 0;
+        for (const p of placed) {
+          const ox = (bw + p.w) / 2 + gap - Math.abs(cx - p.x);
+          const oy = (bh + p.h) / 2 + gap - Math.abs(cy - p.y);
+          if (ox > 0 && oy > 0) area += ox * oy;
+        }
+        return area;
+      };
+
+      for (let i = 0; i < visible.length; i++) {
+        const entry = visible[i];
+        const minX = Math.min(w / 2, edge + entry.bw / 2);
+        const maxX = Math.max(w / 2, w - edge - entry.bw / 2);
+        const minY = Math.min(h / 2, edge + entry.bh / 2);
+        const maxY = Math.max(h / 2, h - edge - entry.bh / 2);
+        const baseX = clamp(entry.ax, minX, maxX);
+        const baseY = clamp(entry.ay, minY, maxY);
+
+        let bestX = baseX, bestY = baseY;
+        if (overlaps(baseX, baseY, entry.bw, entry.bh)) {
+          const stepY = Math.max(4, Math.round((entry.bh + gap) * 0.5));
+          const stepX = Math.max(16, Math.round(entry.bw * 0.45));
+          let bestScore = Infinity;
+          let foundClear = false;
+          const tryPoint = (rawX, rawY, penalty = 0) => {
+            const cx = clamp(rawX, minX, maxX);
+            const cy = clamp(rawY, minY, maxY);
+            const distSq = (cx - baseX) ** 2 + (cy - baseY) ** 2 + penalty;
+            if (!overlaps(cx, cy, entry.bw, entry.bh)) {
+              if (!foundClear || distSq < bestScore) {
+                foundClear = true;
+                bestScore = distSq;
+                bestX = cx;
+                bestY = cy;
+              }
+            } else if (!foundClear) {
+              const score = overlapArea(cx, cy, entry.bw, entry.bh) * 100 + distSq;
+              if (score < bestScore) {
+                bestScore = score;
+                bestX = cx;
+                bestY = cy;
+              }
+            }
+          };
+
+          // Prefer staying aligned vertically above or below the object before drifting sideways.
+          for (let step = 1; step <= 8 && !foundClear; step++) {
+            tryPoint(baseX, baseY - step * stepY);
+            tryPoint(baseX, baseY + step * stepY);
+          }
+          for (let ring = 1; ring <= 4 && !foundClear; ring++) {
+            const dx = stepX * ring;
+            const dy = stepY * ring;
+            tryPoint(baseX - dx, baseY - dy, 400);
+            tryPoint(baseX + dx, baseY - dy, 400);
+            tryPoint(baseX - dx, baseY + dy, 400);
+            tryPoint(baseX + dx, baseY + dy, 400);
+          }
+        }
+
+        placed.push({ x: bestX, y: bestY, w: entry.bw, h: entry.bh });
+        entry.item.el.style.left = `${bestX}px`;
+        entry.item.el.style.top = `${bestY}px`;
+        entry.item.el.style.zIndex = String(visible.length - i);
+        entry.item.screen = { x: bestX, y: bestY, w: entry.bw, h: entry.bh, fontSize, visible: true };
       }
     }
 
@@ -422,21 +593,37 @@
       ctx.drawImage(stageCanvas, 0, 0);
       if (state.labels.length && stage.clientWidth > 0) {
         const scale = out.width / stage.clientWidth;
-        ctx.font = `500 ${Math.round(11 * scale)}px system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (const item of state.labels) {
           if (!item.screen?.visible) continue;
+          const fontSize = (item.screen.fontSize || 10) * scale;
+          ctx.font = `500 ${Math.round(fontSize)}px system-ui, sans-serif`;
           const x = item.screen.x * scale, y = item.screen.y * scale;
-          const padX = 6 * scale, h = 18 * scale;
-          const w = ctx.measureText(item.text).width + padX * 2;
+          const padX = fontSize * 0.48;
+          const boxH = item.screen.h ? item.screen.h * scale : fontSize * 1.6;
+          const maxW = item.screen.w ? item.screen.w * scale : ctx.measureText(item.text).width + padX * 2;
+          const textMax = Math.max(0, maxW - padX * 2);
+          let labelText = item.text;
+          if (ctx.measureText(labelText).width > textMax + 1) {
+            while (labelText.length > 1 && ctx.measureText(`${labelText}…`).width > textMax) {
+              labelText = labelText.slice(0, -1);
+            }
+            labelText = `${labelText}…`;
+          }
+          const boxW = Math.min(maxW, ctx.measureText(labelText).width + padX * 2);
+          const rx = x - boxW / 2, ry = y - boxH / 2;
+          const r = Math.min(fontSize * 0.36, boxH / 2);
           ctx.fillStyle = colors.box;
           ctx.strokeStyle = colors.line;
           ctx.lineWidth = Math.max(1, scale);
-          ctx.fillRect(x - w / 2, y - h / 2, w, h);
-          ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") ctx.roundRect(rx, ry, boxW, boxH, r);
+          else ctx.rect(rx, ry, boxW, boxH);
+          ctx.fill();
+          ctx.stroke();
           ctx.fillStyle = colors.fg;
-          ctx.fillText(item.text, x, y);
+          ctx.fillText(labelText, x, y);
         }
       }
       return out.toDataURL("image/png").split(",")[1];
@@ -457,8 +644,8 @@
       labelsLayer.textContent = "";
     };
 
-    reset();
     resize();
+    reset();
     if (playing) request();
 
     return {

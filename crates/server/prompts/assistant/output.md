@@ -24,7 +24,8 @@ or 3D visual.
   degrees `[rx,ry,rz]`, `scale`, `color`, plus shape sizing (`size` `[w,h,d]` for `box`/`plane`,
   `radius`/`radiusTop`/`radiusBottom`/`height` for `sphere`/`cylinder`/`cone`/`capsule`,
   `radius`/`tube` for `torus`, `from`/`to` for `arrow`, `points`/`radius` for `line`/`tube`,
-  `children` for `group`), optional `opacity`, `metalness`, `roughness`, `label`, and motion
+  `children` for `group`), optional `opacity`, `metalness`, `roughness`, `label` (keep short,
+  1-3 words, on key parts only), and motion
   (`spin` `[vx,vy,vz]` deg/s, or `bob` `{axis, amplitude, speed}`).
 
 Example animated 3D block:

@@ -193,6 +193,81 @@ test('renders interactive 3D scene with controls, animation toggle, and PNG expo
   assert.equal(await page.locator('#code').isVisible(), true);
 });
 
+test('3D scene labels scale down in crowded or distant views and avoid overlapping', async t => {
+  const crowded = JSON.stringify({
+    title: 'Crowded pipeline',
+    objects: [
+      { type: 'box', position: [-2.4, 0.4, 0], size: [0.8, 0.8, 0.8], color: '#5b8fd9', label: 'Block A' },
+      { type: 'box', position: [-1.5, 0.4, 0], size: [0.8, 0.8, 0.8], color: '#5b8fd9', label: 'Block B' },
+      { type: 'box', position: [-0.6, 0.4, 0], size: [0.8, 0.8, 0.8], color: '#5b8fd9', label: 'Block C' },
+      { type: 'arrow', from: [-1.6, 0.1, 0.5], to: [0.2, 0.1, 0.5], color: '#b58b4c', label: 'Back-reference match' },
+      { type: 'box', position: [0.8, 0.5, 0], size: [1.1, 1.0, 1.0], color: '#3b9b7a', label: 'Tokens + match' },
+      { type: 'sphere', position: [0.8, 0.1, 0.8], radius: 0.2, color: '#c99a49', label: 'Repeated data' },
+      { type: 'box', position: [2.6, 0.5, 0], size: [1.2, 1.0, 1.0], color: '#9c6ade', label: 'Entropy encoded bitstream output with long description' },
+    ],
+  });
+  const sparse = JSON.stringify({
+    title: 'Sparse scene',
+    objects: [
+      { type: 'box', position: [-2, 0.5, 0], size: [1.2, 0.9, 0.8], color: '#3b9b7a', label: 'Battery' },
+      { type: 'cylinder', position: [1, 0.5, 0], radius: 0.5, height: 1.1, color: '#8fb3e8', label: 'Motor' },
+    ],
+  });
+  const distant = JSON.stringify({
+    ...JSON.parse(crowded),
+    camera: { position: [8, 7, 15], target: [0, 0.4, 0] },
+  });
+
+  const measure = async (spec, viewport, expanded = false) => {
+    const page = await browser.newPage({ viewport });
+    t.after(() => page.close());
+    await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
+    await page.goto(new URL('../assets/scene3d.html', import.meta.url).href);
+    await page.evaluate(input => window.renderScene3D(input), { source: spec, expanded });
+    await page.waitForFunction(() => window.messages.some(m => m.action === 'rendered'), { timeout: 10000 });
+    return page.evaluate(() => {
+      const stage = document.getElementById('stage').getBoundingClientRect();
+      return [...document.querySelectorAll('#labels .label')].map(el => {
+        const r = el.getBoundingClientRect();
+        return {
+          text: el.textContent,
+          fontSize: parseFloat(getComputedStyle(el).fontSize),
+          left: r.left - stage.left,
+          top: r.top - stage.top,
+          right: r.right - stage.left,
+          bottom: r.bottom - stage.top,
+          width: r.width,
+          stageWidth: stage.width,
+          stageHeight: stage.height,
+        };
+      });
+    });
+  };
+
+  const inlineCrowded = await measure(crowded, { width: 660, height: 400 }, false);
+  const inlineDistant = await measure(distant, { width: 660, height: 400 }, false);
+  const inlineSparse = await measure(sparse, { width: 660, height: 400 }, false);
+  const expandedCrowded = await measure(crowded, { width: 1000, height: 650 }, true);
+
+  assert.equal(inlineCrowded.length, 7);
+  assert.ok(inlineCrowded[0].fontSize < inlineSparse[0].fontSize, `expected crowded ${inlineCrowded[0].fontSize} < sparse ${inlineSparse[0].fontSize}`);
+  assert.ok(inlineDistant[0].fontSize <= inlineCrowded[0].fontSize, `expected distant ${inlineDistant[0].fontSize} <= inline ${inlineCrowded[0].fontSize}`);
+  assert.ok(inlineCrowded[0].fontSize < expandedCrowded[0].fontSize, `expected inline ${inlineCrowded[0].fontSize} < expanded ${expandedCrowded[0].fontSize}`);
+
+  for (const labels of [inlineCrowded, inlineDistant]) {
+    for (let i = 0; i < labels.length; i++) {
+      const a = labels[i];
+      assert.ok(a.left >= 0 && a.top >= 0 && a.right <= a.stageWidth + 1 && a.bottom <= a.stageHeight + 1, `label out of bounds: ${JSON.stringify(a)}`);
+      assert.ok(a.width <= 172, `expected clamped label width, got ${a.width} for ${a.text}`);
+      for (let j = i + 1; j < labels.length; j++) {
+        const b = labels[j];
+        const overlaps = a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        assert.equal(overlaps, false, `labels overlap: ${a.text} vs ${b.text}`);
+      }
+    }
+  }
+});
+
 test('invalid 3D scene falls back to source', async t => {
   for (const bad of ['{not json', '{}', JSON.stringify({ objects: [] })]) {
     const page = await scenePageFor(t, bad);
