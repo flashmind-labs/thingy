@@ -1692,6 +1692,13 @@ requests! {
     500 GetDashboard { id: String } => Call<Dashboard>
     /// Deletes a saved dashboard owned by the caller.
     501 DeleteDashboard { id: String } => Call<()>
+    /// Runs a strictly read-only tool for a live OpenUI `Query(...)` and returns its JSON
+    /// payload as a UTF-8 JSON string. Rejects acting or unknown tools with `BadRequest`.
+    502 QueryDashboardTool {
+        tool: String,
+        #[serde(default)]
+        arguments: String,
+    } => Call<String>
 }
 
 #[cfg(test)]

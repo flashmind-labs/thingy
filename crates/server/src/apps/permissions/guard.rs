@@ -113,6 +113,21 @@ pub(crate) fn app_call_acts(
     Some(acts.on(args))
 }
 
+/// Whether `tool` is strictly read-only for live dashboard queries: either a catalog app
+/// tool that never acts, or an added MCP/dynamic toolkit tool whose server explicitly marked
+/// it read-only. Acting, conditional (`WhenMoving`), Mac, and unknown tools return `false`.
+pub(crate) fn is_strictly_read_only(
+    tool: &str,
+    hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
+) -> bool {
+    match classify(tool, hinted) {
+        Some((ToolApp::Catalog(_), Acts::Never)) => true,
+        Some((app @ ToolApp::Added { .. }, _)) => reads_by_hint(&app, &ToolSlug::new(tool), said),
+        _ => false,
+    }
+}
+
 /// Puts the app tools under the user's rules; in a routine's run, `grants` may let an asking call through.
 /// An added server's tool that `said` calls read only is left as it is, like any read.
 pub(crate) fn guard(

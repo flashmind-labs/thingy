@@ -206,6 +206,7 @@ pub fn router() -> Router {
         .call(super::dashboards::list_dashboards)
         .call(super::dashboards::get_dashboard)
         .call(super::dashboards::delete_dashboard)
+        .call(super::dashboards::query_dashboard_tool)
         .call(list_grants)
         .call(revoke_grant)
         .call(findings::list_findings)

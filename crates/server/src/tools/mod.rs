@@ -12,6 +12,7 @@ pub(crate) mod chat;
 pub(crate) mod command_secrets;
 mod connect;
 mod contacts;
+pub(crate) mod dashboard_query;
 pub(crate) mod dashboards;
 pub(crate) mod described;
 pub(crate) mod devices;

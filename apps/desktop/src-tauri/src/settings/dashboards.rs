@@ -4,7 +4,9 @@ use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::Service,
 };
-use thingy_proto::{ApiError, Dashboard, DeleteDashboard, GetDashboard, ListDashboards};
+use thingy_proto::{
+    ApiError, Dashboard, DeleteDashboard, GetDashboard, ListDashboards, QueryDashboardTool,
+};
 
 /// Lists the user's saved dashboards; empty on servers older than dashboards support.
 #[tauri::command]
@@ -24,6 +26,15 @@ pub async fn get_dashboard(thingy: Service<'_>, id: String) -> Result<Dashboard>
 #[tauri::command]
 pub async fn delete_dashboard(thingy: Service<'_>, id: String) -> Result<()> {
     plain(thingy.call(DeleteDashboard { id }).await)
+}
+
+#[tauri::command]
+pub async fn query_dashboard_tool(
+    thingy: Service<'_>,
+    tool: String,
+    arguments: String,
+) -> Result<String> {
+    plain(thingy.call(QueryDashboardTool { tool, arguments }).await)
 }
 
 fn plain<T>(answer: Result<T>) -> Result<T> {

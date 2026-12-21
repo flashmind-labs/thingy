@@ -266,6 +266,7 @@ pub fn run() {
             settings::dashboards::list_dashboards,
             settings::dashboards::get_dashboard,
             settings::dashboards::delete_dashboard,
+            settings::dashboards::query_dashboard_tool,
             settings::grants::list_grants,
             settings::grants::revoke_grant,
             settings::memories::clear_memories,

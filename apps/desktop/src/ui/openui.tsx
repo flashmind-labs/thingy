@@ -118,6 +118,18 @@ export const OpenUiBlock = memo(function OpenUiBlock(props: BlockProps) {
 /// What the runtime made of the source it was last given.
 type Parsed = "unknown" | "drawn" | "empty";
 
+/// Runs live OpenUI `Query(...)` calls through the server's strictly read-only endpoint.
+const dashboardToolProvider = {
+  async callTool(request: { name: string; arguments?: Record<string, unknown> }) {
+    const raw = await invoke<string | null>("query_dashboard_tool", {
+      tool: request.name,
+      arguments: JSON.stringify(request.arguments ?? {}),
+    });
+    if (typeof raw !== "string") return { content: [] };
+    return { content: [{ type: "text", text: raw }] };
+  },
+};
+
 function LoadedBlock({ source, streaming, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
   const [parsed, setParsed] = useState<Parsed>("unknown");
@@ -146,6 +158,7 @@ function LoadedBlock({ source, streaming, onAction }: BlockProps) {
       response={source}
       library={thingyLibrary}
       isStreaming={streaming}
+      toolProvider={dashboardToolProvider}
       onAction={act}
       onParseResult={result => setParsed(result?.root || result?.rootExpression ? "drawn" : "empty")}
       onError={errors => setProblems(errors.map(error => error.message))}

@@ -19,3 +19,10 @@ pub(super) async fn get_dashboard(cx: Cx, GetDashboard { id }: GetDashboard) -> 
 pub(super) async fn delete_dashboard(cx: Cx, DeleteDashboard { id }: DeleteDashboard) -> Reply<()> {
     found(cx.user.delete_dashboard(id.trim()).await?)
 }
+
+pub(super) async fn query_dashboard_tool(
+    cx: Cx,
+    QueryDashboardTool { tool, arguments }: QueryDashboardTool,
+) -> Reply<String> {
+    crate::tools::dashboard_query::execute(&cx.user, &tool, &arguments).await
+}
