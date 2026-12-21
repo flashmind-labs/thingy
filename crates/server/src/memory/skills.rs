@@ -31,16 +31,60 @@ const TRANSCRIPT_MAX: usize = 40_000;
 const TOOL_CLIP: usize = 400;
 
 /// Starts the context's skill list, so a chat can tell whether it carries the current one.
-pub const INDEX_HEADER: &str = "Skills, how this user likes recurring tasks done. Before doing a task one covers, load it with `skill` view:";
+pub const INDEX_HEADER: &str =
+    "Skills you can load on demand with `skill` view before doing a task one covers:";
+
+/// A Thingy-controlled built-in skill hardcoded in the server. Built-in skills
+/// cannot be edited, disabled or removed by users or learned skill reviews.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltinSkill {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub body: &'static str,
+    /// Only listed when the user is on their computer in a live typed chat.
+    pub desktop_only: bool,
+}
+
+/// OpenUI native interface blocks (dashboards, maps, photo cards, charts, tables, forms).
+pub const BUILTIN_OPENUI: BuiltinSkill = BuiltinSkill {
+    name: "openui",
+    description: "Draw interactive native UI blocks in the desktop app: dashboards, maps with pins, photo cards, charts, tables, filters, and forms",
+    body: include_str!("../../prompts/interface-blocks.md"),
+    desktop_only: true,
+};
+
+/// Every Thingy-controlled built-in skill, in listing order.
+pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI];
+
+/// Looks up a built-in skill by name (case-insensitive).
+pub fn builtin(name: &str) -> Option<&'static BuiltinSkill> {
+    let name = name.trim();
+    BUILTINS
+        .iter()
+        .find(|skill| skill.name.eq_ignore_ascii_case(name))
+}
 
 const REVIEW_SYSTEM: &str = include_str!("../../prompts/skill_review.md");
 
-/// The skill list for the context, most recently used first; `None` when empty.
-pub fn index(header: &str, skills: &[SkillRow]) -> Option<String> {
+/// The skill list for the context: built-in skills first, then the user's
+/// enabled skills (most recently used first); `None` when empty.
+pub fn index(header: &str, skills: &[SkillRow], include_desktop_builtins: bool) -> Option<String> {
     let mut text = String::from(header);
     let mut any = false;
 
-    for skill in skills.iter().filter(|skill| skill.enabled).take(INDEX_MAX) {
+    for skill in BUILTINS
+        .iter()
+        .filter(|skill| !skill.desktop_only || include_desktop_builtins)
+    {
+        let _ = write!(text, "\n- {}: {}", skill.name, skill.description);
+        any = true;
+    }
+
+    for skill in skills
+        .iter()
+        .filter(|skill| skill.enabled && builtin(&skill.name).is_none())
+        .take(INDEX_MAX)
+    {
         let _ = write!(text, "\n- {}: {}", skill.name, skill.description);
         any = true;
     }
@@ -208,7 +252,7 @@ pub async fn review(
                 description,
                 body,
             } => {
-                if !valid(&name, &description, &body) {
+                if builtin(&name).is_some() || !valid(&name, &description, &body) {
                     continue;
                 }
 
@@ -227,6 +271,10 @@ pub async fn review(
                 description,
                 body,
             } => {
+                if builtin(&name).is_some() {
+                    continue;
+                }
+
                 let Some(skill) = skills
                     .iter()
                     .find(|skill| skill.name.eq_ignore_ascii_case(name.trim()))

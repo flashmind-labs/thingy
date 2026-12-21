@@ -118,11 +118,16 @@ impl App {
             None
         };
 
+        let desktop_ui = input.message.origin == (DeviceKind::Desktop {})
+            && input.message.scheduled.is_none()
+            && !input.message.spoken
+            && input.message.voice.is_none();
+
         let skills = match self.store.visible_skills(&user.skill_owner()).await {
-            Ok(owned) => skills::index(INDEX_HEADER, &owned),
+            Ok(owned) => skills::index(INDEX_HEADER, &owned, desktop_ui),
             Err(error) => {
                 log::warn!("unable to list skills: {error}; user={user}");
-                None
+                skills::index(INDEX_HEADER, &[], desktop_ui)
             }
         };
 

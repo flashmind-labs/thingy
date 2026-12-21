@@ -75,10 +75,12 @@ fn everything_on_explains_every_part() {
         "## Agents",
         "## Reminders and routines",
         "## Pictures",
-        "## Interface blocks",
     ] {
         assert!(prompt.contains(heading), "missing {heading}");
     }
+
+    // OpenUI instructions live in the built-in `openui` skill, not the base system prompt.
+    assert!(!prompt.contains("## Interface blocks"));
 
     assert!(prompt.contains("`ask_secret`"));
     assert!(prompt.contains("Homebrew"));
@@ -215,8 +217,8 @@ fn the_guide_drops_items_for_tools_not_offered() {
     assert!(!prompt.contains("- `web_search`"));
     // The item's second line goes with it.
     assert!(!prompt.contains("when a snippet is not enough"));
-    // Code in backticks is not a tool: the interface block components stay.
-    assert!(prompt.contains("- `Stack(children"));
+    // Non-tool inline code stays intact.
+    assert!(prompt.contains("fenced `mermaid`"));
 }
 
 /// Tool names that were renamed or merged away; nothing the model reads may name them.

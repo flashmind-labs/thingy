@@ -43,11 +43,12 @@ impl Tool for SkillTool {
         NAME
     }
     fn description(&self) -> &str {
-        "Skills: how the user likes a recurring task done. `view` loads one the context lists, by \
-             name: the steps and preferences to follow; load it before starting the task it covers. \
-             `create` saves a new one when the user asks to keep a way of doing something: a short \
-             name, a one-line description of when it applies, and the steps as the body. `update` \
-             rewrites an existing one by name with the full new body."
+        "Skills: built-in Thingy guides and how the user likes recurring tasks done. `view` loads \
+         any skill the context lists, by name: load it before starting a task it covers. `create` \
+         saves a new user skill when the user asks to keep a way of doing something: a short \
+         name, a one-line description of when it applies, and the steps as the body. `update` \
+         rewrites an existing user skill by name with the full new body. Built-in skills are \
+         read-only."
     }
     fn parameters(&self) -> Value {
         let properties = json!({
@@ -79,11 +80,48 @@ impl Tool for SkillTool {
         let name = arg(&ctx.args, "name")?.trim();
 
         match action {
+            Action::View | Action::Create | Action::Update => {
+                if let Some(result) = handle_builtin(&ctx, action, name) {
+                    return Ok(result);
+                }
+            }
+        }
+
+        match action {
             Action::View => self.view(&ctx, name).await,
             Action::Create => self.create(&ctx, name).await,
             Action::Update => self.update(&ctx, name).await,
         }
     }
+}
+
+/// Answers a `skill` call targeting a built-in Thingy skill without touching Postgres.
+fn handle_builtin(ctx: &ToolContext<'_>, action: Action, name: &str) -> Option<ToolResult> {
+    let builtin = skills::builtin(name)?;
+
+    Some(match action {
+        Action::View => ToolResult::success(
+            ctx.tool_call_id,
+            format!(
+                "# {}\n\n{}\n\n{}",
+                builtin.name, builtin.description, builtin.body
+            ),
+        ),
+        Action::Create => ToolResult::failure(
+            ctx.tool_call_id,
+            format!(
+                "Not saved: \"{}\" is a built-in Thingy skill and cannot be replaced.",
+                builtin.name
+            ),
+        ),
+        Action::Update => ToolResult::failure(
+            ctx.tool_call_id,
+            format!(
+                "Not updated: \"{}\" is a built-in Thingy skill and cannot be modified.",
+                builtin.name
+            ),
+        ),
+    })
 }
 
 /// The `action` of a call; a call without one views, as `skill_view` did.
@@ -193,3 +231,7 @@ fn limits() -> String {
         skills::BODY_MAX
     )
 }
+
+#[cfg(test)]
+#[path = "../tests/tools_skills.rs"]
+mod tests;

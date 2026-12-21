@@ -138,6 +138,12 @@ pub(super) async fn update_skill(cx: Cx, req: UpdateSkill) -> Reply<Skill> {
         .as_deref()
         .map(|name| skill_text(name, "name", skills::NAME_MAX))
         .transpose()?;
+
+    if name.is_some_and(|name| skills::builtin(name).is_some()) {
+        return Err(ApiError::Conflict {
+            message: "that name is reserved for a built-in skill".into(),
+        });
+    }
     let description = req
         .description
         .as_deref()

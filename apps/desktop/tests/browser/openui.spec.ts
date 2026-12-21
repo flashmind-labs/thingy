@@ -315,3 +315,61 @@ test("openui product rows show thumbnails, prices and badges, open links on clic
   await expect(ready.getByRole("button", { name: /Unsafe Item/ })).toHaveCount(0);
   await expect(ready).toContainText("Unsafe Item");
 });
+
+test("openui Image and Map components render photos and interactive pins synced with $state", async ({ page }) => {
+  const tileUrls: string[] = [];
+  await page.route("https://*.basemaps.cartocdn.com/**", route => {
+    tileUrls.push(route.request().url());
+    return route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG });
+  });
+  await page.route("https://cdn.example.test/good.png", route => route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG }));
+  await page.route("https://cdn.example.test/broken.png", route => route.fulfill({ status: 404, body: "" }));
+
+  await openReply(page, [
+    "root = Stack([head, map, pics, focus])",
+    '$picked = "a1"',
+    'places = [{id: "a1", name: "Albatera", detail: "84k EUR", lat: 38.179, lng: -0.869}, {id: "a2", name: "Torrevieja", detail: "138k EUR", lat: 37.978, lng: -0.682}]',
+    'head = Heading("Auctions", "Picked: " + $picked)',
+    'map = Map(@Each(places, "p", Pin(p.name, p.lat, p.lng, p.detail, "accent", p.id)), $picked, "Costa Blanca", 260)',
+    'pics = Grid([Image("https://cdn.example.test/good.png", "Facade", "Street view"), Image("https://cdn.example.test/broken.png", "Missing"), Image("javascript:alert(1)", "Unsafe")], 2)',
+    'focus = Button("Focus Albatera", @Set($picked, "a1"))',
+  ].join("\n"));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  const opened = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url));
+
+  // Valid image loads with caption; broken and unsafe images collapse away.
+  await expect(ready.locator(".oui-image")).toHaveCount(1);
+  await expect(ready.locator(".oui-image img")).toHaveClass(/on/);
+  await expect(ready.locator(".oui-image-cap")).toHaveText("Street view");
+
+  // Map mounts with both pins and initial $picked selected.
+  const albateraPin = ready.locator('.oui-map-pin[data-pin-id="a1"]');
+  const torreviejaPin = ready.locator('.oui-map-pin[data-pin-id="a2"]');
+  await expect(albateraPin).toHaveAttribute("aria-pressed", "true");
+  await expect(torreviejaPin).toHaveAttribute("aria-pressed", "false");
+  await expect(ready.locator(".oui-map-foot")).toContainText("Albatera");
+  await expect(ready.locator(".oui-map-foot")).toContainText("84k EUR");
+  await expect(ready).toContainText("Picked: a1");
+
+  // Clicking a pin updates the shared $picked state and footer immediately.
+  await torreviejaPin.click({ force: true });
+  await expect(torreviejaPin).toHaveAttribute("aria-pressed", "true");
+  await expect(albateraPin).toHaveAttribute("aria-pressed", "false");
+  await expect(ready).toContainText("Picked: a2");
+  await expect(ready.locator(".oui-map-foot")).toContainText("Torrevieja");
+
+  // External @Set($picked, ...) updates the selected pin back on the map.
+  await ready.getByRole("button", { name: "Focus Albatera" }).click();
+  await expect(albateraPin).toHaveAttribute("aria-pressed", "true");
+  await expect(ready).toContainText("Picked: a1");
+
+  // Open in Maps opens via the safe open_url bridge, never navigating the window.
+  await ready.getByRole("button", { name: "Open in Maps" }).click();
+  await expect.poll(opened).toEqual(["https://maps.apple.com/?ll=38.179000,-0.869000&q=Albatera"]);
+
+  // Switching to a light skin requests light basemap tiles.
+  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic-light"));
+  await expect.poll(() => tileUrls.some(url => url.includes("/rastertiles/voyager/"))).toBe(true);
+  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic"));
+});

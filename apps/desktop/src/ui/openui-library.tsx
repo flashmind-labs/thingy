@@ -3,9 +3,10 @@
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
 // `npm run openui-prompt` writes them where the server includes them.
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
+import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
 export { Renderer } from "@openuidev/react-lang";
 
@@ -151,6 +152,104 @@ const Text = defineComponent({
   description: "",
   props: z.object({ text: Scalar, tone: Tone.optional() }),
   component: ({ props }) => <p className={`oui-text${toneClass(props.tone)}`}>{props.text}</p>,
+});
+
+const ImageView = defineComponent({
+  name: "Image",
+  description: "Photo from an https URL; collapses if broken",
+  props: z.object({
+    url: z.string(),
+    alt: z.string().optional(),
+    caption: z.string().optional(),
+    height: z.number().optional(),
+  }),
+  component: ({ props }) => {
+    const href = safeWebUrl(props.url);
+    const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
+    useEffect(() => { setState("loading"); }, [href]);
+    if (!href || state === "broken") return null;
+    const height = props.height && props.height >= 80 && props.height <= 480 ? Math.round(props.height) : null;
+    const style: CSSProperties | undefined = height ? { height } : undefined;
+    return (
+      <figure className="oui-image">
+        <span className="oui-image-frame" style={style}>
+          <img
+            src={href}
+            alt={props.alt ?? props.caption ?? ""}
+            loading="lazy"
+            className={state === "shown" ? "on" : undefined}
+            onLoad={() => setState("shown")}
+            onError={() => setState("broken")}
+          />
+        </span>
+        {props.caption && <figcaption className="oui-image-cap">{props.caption}</figcaption>}
+      </figure>
+    );
+  },
+});
+
+const Pin = defineComponent({
+  name: "Pin",
+  description: "A map marker; clicking sets Map's selected binding to id (or label)",
+  props: z.object({
+    label: z.string(),
+    lat: z.number(),
+    lng: z.number(),
+    detail: z.string().optional(),
+    tone: Tone.optional(),
+    id: Scalar.optional(),
+  }),
+  component: () => null,
+});
+
+const MapView = defineComponent({
+  name: "Map",
+  description: "Interactive map of Pin markers; bind selected to a $variable to sync with cards",
+  props: z.object({
+    pins: z.array(Pin.ref),
+    selected: reactive(z.string().optional()),
+    title: z.string().optional(),
+    height: z.number().optional(),
+  }),
+  component: ({ props }) => {
+    const trigger = useTriggerAction();
+    const fallbackName = useId();
+    const field = useStateField(fallbackName, props.selected);
+    const selectedId = asText(field.value);
+    const height = props.height && props.height >= 180 && props.height <= 640 ? Math.round(props.height) : 280;
+
+    const pins = useMemo<MapPin[]>(() => props.pins.flatMap(({ props: pin }) => {
+      if (
+        typeof pin.lat !== "number" || typeof pin.lng !== "number"
+        || !Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)
+        || pin.lat < -90 || pin.lat > 90 || pin.lng < -180 || pin.lng > 180
+      ) {
+        return [];
+      }
+      const label = pin.label.trim();
+      if (!label) return [];
+      const id = pin.id !== undefined ? String(pin.id) : label;
+      return [{
+        id,
+        label,
+        lat: pin.lat,
+        lng: pin.lng,
+        detail: pin.detail?.trim() || null,
+        tone: pin.tone ?? null,
+      }];
+    }), [props.pins]);
+
+    return (
+      <OpenUiMap
+        pins={pins}
+        selectedId={selectedId}
+        title={props.title?.trim() || null}
+        height={height}
+        onSelect={id => field.setValue(id)}
+        onOpenUrl={(url, label) => void trigger(label, undefined, { type: "open_url", params: { url } })}
+      />
+    );
+  },
 });
 
 const Badge = defineComponent({
@@ -610,5 +709,5 @@ const Choice = defineComponent({
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
+  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

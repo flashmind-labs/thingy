@@ -22,3 +22,18 @@ fn reads_fenced_answers() {
     assert!(parse_ops("nothing to learn").is_err());
     assert!(parse_ops("} nothing to learn {").is_err());
 }
+
+#[test]
+fn builtin_openui_skill_is_listed_on_desktop_only_and_case_insensitive() {
+    let openui = builtin("OpenUI").expect("openui builtin exists");
+    assert_eq!(openui.name, "openui");
+    assert!(openui.body.contains("Map("));
+    assert!(openui.body.contains("Pin("));
+    assert!(openui.body.contains("Image("));
+    assert!(builtin("unknown-skill").is_none());
+
+    let desktop = index(INDEX_HEADER, &[], true).expect("desktop lists openui");
+    assert!(desktop.contains("- openui:"));
+
+    assert!(index(INDEX_HEADER, &[], false).is_none());
+}

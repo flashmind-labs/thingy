@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createParser } from "@openuidev/react-lang";
-import { CHOICE_EXAMPLE, EXAMPLE, INTERFACE_BLOCKS_FILE, interfaceBlocks } from "../scripts/openui-prompt.ts";
+import { CHOICE_EXAMPLE, EXAMPLE, INTERFACE_BLOCKS_FILE, MAP_EXAMPLE, interfaceBlocks } from "../scripts/openui-prompt.ts";
 import { formMessage, thingyLibrary } from "../src/ui/openui-library.tsx";
 
 const parser = createParser(thingyLibrary.toJSONSchema(), thingyLibrary.root);
@@ -14,8 +14,8 @@ test("the server's interface blocks prompt matches the component library", () =>
   assert.equal(readFileSync(INTERFACE_BLOCKS_FILE, "utf8"), interfaceBlocks(), "run `npm run openui-prompt` in apps/desktop");
 });
 
-test("the interface blocks prompt stays small", () => {
-  assert.ok(Buffer.byteLength(interfaceBlocks()) < 5200, `${Buffer.byteLength(interfaceBlocks())} bytes`);
+test("the interface blocks skill stays concise", () => {
+  assert.ok(Buffer.byteLength(interfaceBlocks()) < 8000, `${Buffer.byteLength(interfaceBlocks())} bytes`);
 });
 
 test("the prompt's example and the functions and actions it names parse without errors", () => {
@@ -30,7 +30,7 @@ test("the prompt's example and the functions and actions it names parse without 
     'reset = Button("Reset", Action([@Set($min, 0), @Reset($min), @OpenUrl("https://example.com"), @ToAssistant("Done")]))',
   ].join("\n");
 
-  for (const source of [EXAMPLE, CHOICE_EXAMPLE, taught]) {
+  for (const source of [EXAMPLE, CHOICE_EXAMPLE, MAP_EXAMPLE, taught]) {
     const result = parser.parse(source);
     assert.equal(result.root?.typeName, "Stack");
     assert.deepEqual(result.meta.errors, []);

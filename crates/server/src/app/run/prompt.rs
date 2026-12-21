@@ -38,8 +38,7 @@ struct Part {
     text: &'static str,
 }
 
-/// The parts in the order the prompt reads them. The last is generated from the desktop's
-/// component library (`npm run openui-prompt` in `apps/desktop`), so do not edit it by hand.
+/// The parts in the order the prompt reads them.
 const PARTS: &[Part] = &[
     Part {
         when: |offer| offer.bot.is_none(),
@@ -136,10 +135,6 @@ const PARTS: &[Part] = &[
     Part {
         when: |_| true,
         text: include_str!("../../../prompts/assistant/output.md"),
-    },
-    Part {
-        when: |_| true,
-        text: include_str!("../../../prompts/interface-blocks.md"),
     },
 ];
 

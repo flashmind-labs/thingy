@@ -117,6 +117,16 @@ impl Tool for InstallSkillTool {
             }
         };
 
+        if let Some(builtin) = crate::memory::skills::builtin(&skill.name) {
+            return Ok(ToolResult::failure(
+                id,
+                format!(
+                    "Not installed: \"{}\" is reserved for a built-in Thingy skill.",
+                    builtin.name
+                ),
+            ));
+        }
+
         let taken = self
             .store
             .visible_skills(&self.owner)

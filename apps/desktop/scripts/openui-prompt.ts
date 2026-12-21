@@ -32,6 +32,16 @@ export const CHOICE_EXAMPLE = [
   'c3 = Choice("h1", "Spam (4)", ["keep", "archive", "trash"], "trash")',
 ].join("\n");
 
+/// The prompt's example of an interactive map synced with photo cards, parsed in a test too.
+export const MAP_EXAMPLE = [
+  "root = Stack([head, map, cards])",
+  '$picked = "a1"',
+  'places = [{id: "a1", name: "Albatera", price: "84k EUR", lat: 38.179, lng: -0.869, img: "https://example.com/a1.jpg"}, {id: "a2", name: "Torrevieja", price: "138k EUR", lat: 37.978, lng: -0.682, img: "https://example.com/a2.jpg"}]',
+  'head = Heading("Saved places", "Selected: " + $picked)',
+  'map = Map(@Each(places, "p", Pin(p.name, p.lat, p.lng, p.price, "accent", p.id)), $picked, "Locations")',
+  'cards = Grid(@Each(places, "p", Card([Image(p.img, p.name), Heading(p.name, p.price), Button("Focus on map", @Set($picked, p.id))])), 2)',
+].join("\n");
+
 export function interfaceBlocks(): string {
   const components = Object.values(thingyLibrary.toSpec().components)
     .map(({ signature, description }) => description ? `- \`${signature}\`: ${description}` : `- \`${signature}\``)
@@ -77,6 +87,14 @@ suggestion as \`suggested\`. The form then sends a line per \`Tab\`, such as
 
 \`\`\`openui
 ${CHOICE_EXAMPLE}
+\`\`\`
+
+For locations, properties, trips or dashboards with photos and interactive maps, pair \`Map\` +
+\`Pin\` with \`Image\` cards bound to a shared \`$variable\`: clicking a pin updates \`$picked\`,
+and a card button can call \`@Set($picked, id)\` to focus the map on that pin.
+
+\`\`\`openui
+${MAP_EXAMPLE}
 \`\`\`
 `;
 }

@@ -20,6 +20,7 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Tab(label: string, children: any[])`
 - `Heading(title: string, subtitle?: string)`
 - `Text(text: string | number, tone?: Tone)`
+- `Image(url: string, alt?: string, caption?: string, height?: number)`: Photo from an https URL; collapses if broken
 - `Badge(text: string | number, tone?: Tone)`
 - `Callout(tone: Tone, text: string, title?: string)`: A notice
 - `Stat(label: string, value: string | number, detail?: string, tone?: Tone)`: One number; put several in a Grid
@@ -30,6 +31,8 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Table(columns: string[], rows: (string | number | Badge)[][])`
 - `BarChart(title: string, bars: Bar[])`
 - `Bar(label: string, value: number, after?: number | Tone, tone?: Tone)`: Bar(label, value, tone), or Bar(label, before, after, tone) to compare
+- `Map(pins: Pin[], selected?: $binding<string>, title?: string, height?: number)`: Interactive map of Pin markers; bind selected to a $variable to sync with cards
+- `Pin(label: string, lat: number, lng: number, detail?: string, tone?: Tone, id?: string | number)`: A map marker; clicking sets Map's selected binding to id (or label)
 - `Actions(buttons: (Button | Link)[])`: A row of buttons
 - `Button(label: string, action?: ActionExpression, variant?: "primary" | "secondary" | "quiet" | "danger")`: "primary" for the one you recommend
 - `Link(label: string, url: string)`: Opens a web page
@@ -77,4 +80,17 @@ form = Form("inbox", [Tabs([Tab("Work", [c1, c2]), Tab("Home", [c3])])], "Do it"
 c1 = Choice("w1", "Promos (9)", ["keep", "archive", "trash"], "archive")
 c2 = Choice("w2", "Receipts (5)", ["keep", "archive", "trash"], "keep")
 c3 = Choice("h1", "Spam (4)", ["keep", "archive", "trash"], "trash")
+```
+
+For locations, properties, trips or dashboards with photos and interactive maps, pair `Map` +
+`Pin` with `Image` cards bound to a shared `$variable`: clicking a pin updates `$picked`,
+and a card button can call `@Set($picked, id)` to focus the map on that pin.
+
+```openui
+root = Stack([head, map, cards])
+$picked = "a1"
+places = [{id: "a1", name: "Albatera", price: "84k EUR", lat: 38.179, lng: -0.869, img: "https://example.com/a1.jpg"}, {id: "a2", name: "Torrevieja", price: "138k EUR", lat: 37.978, lng: -0.682, img: "https://example.com/a2.jpg"}]
+head = Heading("Saved places", "Selected: " + $picked)
+map = Map(@Each(places, "p", Pin(p.name, p.lat, p.lng, p.price, "accent", p.id)), $picked, "Locations")
+cards = Grid(@Each(places, "p", Card([Image(p.img, p.name), Heading(p.name, p.price), Button("Focus on map", @Set($picked, p.id))])), 2)
 ```

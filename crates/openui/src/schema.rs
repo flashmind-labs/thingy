@@ -30,6 +30,7 @@ pub enum Component {
     Tab,
     Heading,
     Text,
+    Image,
     Badge,
     Callout,
     Stat,
@@ -38,9 +39,12 @@ pub enum Component {
     #[strum(serialize = "KV")]
     #[serde(rename = "KV")]
     Kv,
+    ProductRow,
     Table,
     BarChart,
     Bar,
+    Map,
+    Pin,
     Actions,
     Button,
     Link,
@@ -49,6 +53,7 @@ pub enum Component {
     TextArea,
     Select,
     Toggle,
+    Choice,
 }
 
 /// The component a block's entry must be when it has no `root` statement.
@@ -149,6 +154,12 @@ impl Component {
                 param("text", true, Shape::Scalar),
                 param("tone", false, TONE)
             ],
+            Image => params![
+                param("url", true, Shape::Str),
+                param("alt", false, Shape::Str),
+                param("caption", false, Shape::Str),
+                param("height", false, Shape::Num),
+            ],
             Callout => params![
                 param("tone", true, TONE),
                 param("text", true, Shape::Str),
@@ -163,11 +174,20 @@ impl Component {
             List => params![param(
                 "rows",
                 true,
-                Shape::List(&Shape::Components(&[Row, Kv]))
+                Shape::List(&Shape::Components(&[Row, Kv, ProductRow]))
             )],
             Row => params![
                 param("title", true, Shape::Str),
                 param("subtitle", false, Shape::Str),
+                param("badge", false, Shape::Scalar),
+                param("tone", false, TONE),
+            ],
+            ProductRow => params![
+                param("title", true, Shape::Str),
+                param("url", true, Shape::Str),
+                param("subtitle", false, Shape::Str),
+                param("price", false, Shape::Scalar),
+                param("image", false, Shape::Str),
                 param("badge", false, Shape::Scalar),
                 param("tone", false, TONE),
             ],
@@ -189,6 +209,20 @@ impl Component {
                 param("value", true, Shape::Num),
                 param("after", false, Shape::Union),
                 param("tone", false, TONE),
+            ],
+            Map => params![
+                param("pins", true, Shape::List(&Shape::Components(&[Pin]))),
+                binding("selected", Shape::Str),
+                param("title", false, Shape::Str),
+                param("height", false, Shape::Num),
+            ],
+            Pin => params![
+                param("label", true, Shape::Str),
+                param("lat", true, Shape::Num),
+                param("lng", true, Shape::Num),
+                param("detail", false, Shape::Str),
+                param("tone", false, TONE),
+                param("id", false, Shape::Scalar),
             ],
             Actions => params![param(
                 "buttons",
@@ -238,6 +272,13 @@ impl Component {
                 param("label", true, Shape::Str),
                 param("description", false, Shape::Str),
                 binding("on", Shape::Bool),
+            ],
+            Choice => params![
+                param("name", true, Shape::Str),
+                param("label", true, Shape::Str),
+                param("options", true, STR_LIST),
+                param("suggested", false, Shape::Str),
+                binding("value", Shape::Str),
             ],
         }
     }
