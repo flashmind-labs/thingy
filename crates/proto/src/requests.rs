@@ -1580,6 +1580,46 @@ requests! {
     484 SuggestCronName { id: String } => Call<String>
     /// Replace or remove a custom HTTP server's proxy.
     485 SetMcpProxy { id: String, proxy: Option<SecretText> } => Call<McpServer>
+    /// The server's public URL, local HTTP origin, and the caller's inbound webhooks.
+    486 ListWebhooks {} => Call<WebhooksState>
+    /// Creates a new inbound webhook for the caller.
+    487 CreateWebhook {
+        name: String,
+        #[serde(default)]
+        custom_domain: Option<String>,
+        #[serde(default)]
+        secret: Option<SecretText>,
+        #[serde(default)]
+        generate_secret: bool,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        chat_id: Option<String>,
+    } => Call<CreatedWebhook>
+    /// Updates an inbound webhook owned by the caller.
+    488 UpdateWebhook {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        custom_domain: Option<String>,
+        #[serde(default)]
+        clear_custom_domain: bool,
+        #[serde(default)]
+        secret: Option<SecretText>,
+        #[serde(default)]
+        clear_secret: bool,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        clear_prompt: bool,
+        #[serde(default)]
+        enabled: Option<bool>,
+    } => Call<WebhookInfo>
+    /// Deletes an inbound webhook owned by the caller.
+    489 DeleteWebhook { id: String } => Call<()>
+    /// Sets or clears the server's public base URL / custom domain.
+    490 SetPublicUrl { url: Option<String> } => Call<Option<String>>
 }
 
 #[cfg(test)]

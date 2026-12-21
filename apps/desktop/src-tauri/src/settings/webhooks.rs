@@ -1,0 +1,183 @@
+//! Inbound webhooks and server public URL in Settings: listing, creating,
+//! updating, deleting, and saving the server's public base URL.
+
+use crate::{
+    error::{DesktopError, Result, unknown_op},
+    thingy::Service,
+};
+use serde::Serialize;
+use thingy_desktop_core::thingy::epoch_ms;
+use thingy_proto::{
+    ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhooks, SecretText, SetPublicUrl,
+    UpdateWebhook, WebhookInfo, WebhooksState,
+};
+
+/// One inbound webhook as Settings lists it. Times are epoch milliseconds.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WebhookView {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub custom_domain: Option<String>,
+    pub has_secret: bool,
+    pub prompt: Option<String>,
+    pub chat_id: Option<String>,
+    pub enabled: bool,
+    pub last_triggered_at: Option<u64>,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+impl From<WebhookInfo> for WebhookView {
+    fn from(info: WebhookInfo) -> Self {
+        Self {
+            id: info.id,
+            name: info.name,
+            url: info.url,
+            custom_domain: info.custom_domain,
+            has_secret: info.has_secret,
+            prompt: info.prompt,
+            chat_id: info.chat_id,
+            enabled: info.enabled,
+            last_triggered_at: info.last_triggered_at.map(epoch_ms),
+            created_at: epoch_ms(info.created_at),
+            updated_at: epoch_ms(info.updated_at),
+        }
+    }
+}
+
+/// The server's public URL, local HTTP origin, and webhooks.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WebhooksStateView {
+    pub public_url: Option<String>,
+    pub http_listen: Option<String>,
+    pub webhooks: Vec<WebhookView>,
+}
+
+impl From<WebhooksState> for WebhooksStateView {
+    fn from(state: WebhooksState) -> Self {
+        Self {
+            public_url: state.public_url,
+            http_listen: state.http_listen,
+            webhooks: state.webhooks.into_iter().map(WebhookView::from).collect(),
+        }
+    }
+}
+
+/// Created webhook plus any generated secret (shown once).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct CreatedWebhookView {
+    pub webhook: WebhookView,
+    pub generated_secret: Option<String>,
+}
+
+impl From<CreatedWebhook> for CreatedWebhookView {
+    fn from(created: CreatedWebhook) -> Self {
+        Self {
+            webhook: WebhookView::from(created.webhook),
+            generated_secret: created.generated_secret,
+        }
+    }
+}
+
+/// Lists the server's public URL and the user's webhooks; `None` on servers
+/// from before webhooks support.
+#[tauri::command]
+pub async fn list_webhooks(thingy: Service<'_>) -> Result<Option<WebhooksStateView>> {
+    match thingy.call(ListWebhooks {}).await {
+        Ok(state) => Ok(Some(WebhooksStateView::from(state))),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[tauri::command]
+pub async fn create_webhook(
+    thingy: Service<'_>,
+    name: String,
+    custom_domain: Option<String>,
+    secret: Option<SecretText>,
+    generate_secret: bool,
+    prompt: Option<String>,
+) -> Result<CreatedWebhookView> {
+    let request = CreateWebhook {
+        name: name.trim().to_owned(),
+        custom_domain: tidy_text(custom_domain),
+        secret: secret.and_then(tidy_secret),
+        generate_secret,
+        prompt: tidy_text(prompt),
+        chat_id: None,
+    };
+
+    plain(thingy.call(request).await).map(CreatedWebhookView::from)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn update_webhook(
+    thingy: Service<'_>,
+    id: String,
+    name: Option<String>,
+    custom_domain: Option<String>,
+    clear_custom_domain: bool,
+    secret: Option<SecretText>,
+    clear_secret: bool,
+    prompt: Option<String>,
+    clear_prompt: bool,
+    enabled: Option<bool>,
+) -> Result<WebhookView> {
+    let request = UpdateWebhook {
+        id,
+        name: tidy_text(name),
+        custom_domain: tidy_text(custom_domain),
+        clear_custom_domain,
+        secret: secret.and_then(tidy_secret),
+        clear_secret,
+        prompt: tidy_text(prompt),
+        clear_prompt,
+        enabled,
+    };
+
+    plain(thingy.call(request).await).map(WebhookView::from)
+}
+
+#[tauri::command]
+pub async fn delete_webhook(thingy: Service<'_>, id: String) -> Result<()> {
+    plain(thingy.call(DeleteWebhook { id }).await)
+}
+
+#[tauri::command]
+pub async fn set_public_url(thingy: Service<'_>, url: Option<String>) -> Result<Option<String>> {
+    plain(
+        thingy
+            .call(SetPublicUrl {
+                url: tidy_text(url),
+            })
+            .await,
+    )
+}
+
+fn tidy_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+fn tidy_secret(value: SecretText) -> Option<SecretText> {
+    match value.expose().trim() {
+        "" => None,
+        text => Some(SecretText::new(text)),
+    }
+}
+
+fn plain<T>(answer: Result<T>) -> Result<T> {
+    match answer {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(
+            "That webhook is gone. It may have been deleted elsewhere.".into(),
+        )),
+        answer => answer,
+    }
+}

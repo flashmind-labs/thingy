@@ -59,9 +59,11 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ProviderPreferences, ReasoningLevel};
+use iroh::EndpointId;
 use secrecy::SecretString;
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::{Arc, Mutex, PoisonError, RwLock, atomic::AtomicBool},
     time::Duration,
 };
@@ -118,6 +120,12 @@ pub struct App {
     live_transcriptions: voice::LiveSlots,
     /// The realtime live engines set up here (`LiveTalk`).
     brains: Brains,
+    /// The server's public base URL / custom domain for inbound webhooks (DB overrides config).
+    public_url: RwLock<Option<String>>,
+    /// The local HTTP listen address, for setting up tunnels/proxies.
+    http_listen: Option<SocketAddr>,
+    /// The server's public endpoint ID, returned by `GET /server`.
+    server_id: Option<EndpointId>,
     /// Account events on their way to the agent (see `crate::routines::events`).
     pub events: crate::routines::events::Hub,
     /// Sub-agent runs: event triage, and the agents chat turns spawn.
@@ -174,6 +182,12 @@ pub struct ServerTools {
     pub background_models: Vec<BackgroundModel>,
     /// The OpenRouter key, for the balance the app shows; none shows no balance.
     pub openrouter_key: Option<SecretString>,
+    /// The server's public base URL / custom domain for inbound webhooks.
+    pub public_url: Option<String>,
+    /// The local HTTP listen address, for setting up tunnels/proxies.
+    pub http_listen: Option<SocketAddr>,
+    /// The server's public endpoint ID, returned by `GET /server`.
+    pub server_id: Option<EndpointId>,
 }
 
 /// The part of `ServerTools` a run registers itself.
@@ -277,6 +291,9 @@ impl App {
             memory_model,
             background_models,
             openrouter_key,
+            public_url,
+            http_listen,
+            server_id,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -328,6 +345,13 @@ impl App {
             realtime: realtime.unwrap_or_else(|| Arc::new(Unavailable)),
             live_transcriptions: voice::LiveSlots::default(),
             brains,
+            public_url: RwLock::new(
+                public_url
+                    .map(|url| url.trim().trim_end_matches('/').to_owned())
+                    .filter(|url| !url.is_empty()),
+            ),
+            http_listen,
+            server_id,
             events: crate::routines::events::Hub::default(),
             subagents,
             agents: agents::Agents::default(),
@@ -339,6 +363,51 @@ impl App {
             background_models,
             captures: Mutex::default(),
         })
+    }
+
+    /// The server's configured public base URL / custom domain, if any.
+    pub fn public_url(&self) -> Option<String> {
+        self.public_url
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Loads any saved `public_url` from `server_settings`, overriding `config.toml`.
+    pub async fn load_public_url(&self) -> Result<()> {
+        if let Some(saved) = self.store.public_url().await? {
+            let trimmed = saved.trim().trim_end_matches('/').to_owned();
+            if !trimmed.is_empty() {
+                *self
+                    .public_url
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(trimmed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Saves `url` as the server's public base URL in `server_settings` and updates live state.
+    pub async fn set_public_url(&self, url: Option<String>, by: &str) -> Result<()> {
+        let normalized = url
+            .map(|value| value.trim().trim_end_matches('/').to_owned())
+            .filter(|value| !value.is_empty());
+        self.store.set_public_url(normalized.as_deref(), by).await?;
+        *self
+            .public_url
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = normalized;
+        Ok(())
+    }
+
+    /// The local HTTP listen address, when known.
+    pub fn http_listen(&self) -> Option<SocketAddr> {
+        self.http_listen
+    }
+
+    /// The server's public endpoint ID (returned by `GET /server`), when known.
+    pub fn server_id(&self) -> Option<EndpointId> {
+        self.server_id
     }
 
     /// The signed in user with `id`.

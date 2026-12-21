@@ -11,6 +11,7 @@ const SETTINGS_PAGES = [
   ["models", "Models"],
   ["apps", "Apps"],
   ["secrets", "Secrets"],
+  ["webhooks", "Webhooks"],
 
   ["devices", "Thingy server"],
 ] as const;

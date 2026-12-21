@@ -36,6 +36,7 @@ mod sessions;
 mod settings;
 mod transcribe;
 mod updates;
+pub(crate) mod webhooks;
 
 type Reply<T> = Result<T, ApiError>;
 

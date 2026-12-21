@@ -29,6 +29,8 @@ pub enum EventApp {
     GoogleCalendar,
     #[strum(serialize = "github")]
     Github,
+    #[strum(serialize = "webhook")]
+    Webhook,
 }
 
 impl EventApp {
@@ -40,6 +42,7 @@ impl EventApp {
             EventApp::Fastmail => "Fastmail",
             EventApp::GoogleCalendar => "Google Calendar",
             EventApp::Github => "GitHub",
+            EventApp::Webhook => "Webhook",
         }
     }
 }
@@ -73,6 +76,8 @@ pub enum EventKind {
     /// Comments or reviews on something the user opened or commented on.
     ThreadActivity,
     GithubOther,
+    /// An inbound custom webhook delivery.
+    Webhook,
 }
 
 impl EventKind {
@@ -91,6 +96,7 @@ impl EventKind {
             EventKind::CiFailed => Topic::GithubCi,
             EventKind::ThreadActivity => Topic::GithubActivity,
             EventKind::GithubOther => Topic::GithubOther,
+            EventKind::Webhook => Topic::Webhooks,
         }
     }
 
@@ -104,6 +110,7 @@ impl EventKind {
                 | EventKind::CiFailed
                 | EventKind::CalendarSoon
                 | EventKind::CalendarCancelled
+                | EventKind::Webhook
         )
     }
 }
@@ -142,10 +149,12 @@ pub enum Topic {
     GithubActivity,
     #[strum(serialize = "github_other")]
     GithubOther,
+    #[strum(serialize = "webhooks")]
+    Webhooks,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 10] = [
+    pub const ALL: [Topic; 11] = [
         Topic::Mail,
         Topic::CalendarChanges,
         Topic::CalendarUpcoming,
@@ -156,6 +165,7 @@ impl Topic {
         Topic::GithubCi,
         Topic::GithubActivity,
         Topic::GithubOther,
+        Topic::Webhooks,
     ];
 
     /// Whether a user who never chose gets it.
@@ -179,6 +189,7 @@ impl Topic {
                 "Comments and reviews on GitHub threads the user opened or joined"
             }
             Topic::GithubOther => "Every other GitHub notification",
+            Topic::Webhooks => "Incoming custom webhooks",
         }
     }
 }
@@ -193,6 +204,8 @@ pub enum Source {
     Trigger,
     /// One of the server's own polls.
     Poll,
+    /// An inbound HTTP webhook delivery.
+    Webhook,
 }
 
 /// What makes two events the same happening, such as `gmail:<message id>`.

@@ -1,0 +1,452 @@
+//! Inbound HTTP webhook receiver (`POST /webhooks/{token}`).
+
+use crate::{
+    api::{Reply, router::Cx},
+    app::App,
+    memory::memories::clip,
+    protocol::{
+        ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhooks, SetPublicUrl,
+        UpdateWebhook as UpdateWebhookReq, WebhookInfo, WebhooksState,
+    },
+    routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, submit},
+    store::{NewWebhook, UpdateWebhook, WebhookRow},
+    tools::webhooks::validate_custom_domain,
+};
+use axum::{
+    Json,
+    body::Bytes,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use chrono::Utc;
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use std::{sync::Arc, time::SystemTime};
+use uuid::Uuid;
+
+/// Maximum accepted inbound webhook body (1 MiB).
+pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Maximum characters of payload preview kept in the event detail.
+const PREVIEW_CHARS: usize = 500;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Handles `POST /webhooks/{token}`.
+pub(crate) async fn receive(
+    app: Arc<App>,
+    token: String,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if body.len() > MAX_BODY_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "error": "webhook payload exceeds 1 MiB limit" })),
+        )
+            .into_response();
+    }
+
+    let webhook = match app.store.get_webhook_by_token(&token).await {
+        Ok(Some(row)) if row.enabled => row,
+        Ok(_) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "webhook not found" })),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            log::warn!("webhooks: lookup failed: {error:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "internal error" })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Some(secret) = webhook.secret.as_deref()
+        && !verify_secret(secret, &headers, &body)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid webhook signature or secret" })),
+        )
+            .into_response();
+    }
+
+    let delivery_id = delivery_id(&headers);
+    let event = build_event(&webhook, &delivery_id, &headers, &body);
+
+    if let Err(error) = app.store.touch_webhook_triggered(&webhook.id).await {
+        log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
+    }
+
+    submit(&app, &webhook.user_id, event).await;
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "accepted": true,
+            "delivery_id": delivery_id,
+        })),
+    )
+        .into_response()
+}
+
+/// Verifies `secret` against standard webhook headers:
+/// - `X-Hub-Signature-256: sha256=<hex>` or `X-Webhook-Signature: sha256=<hex>`
+/// - `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>`
+pub(crate) fn verify_secret(secret: &str, headers: &HeaderMap, body: &[u8]) -> bool {
+    if let Some(sig) = header_str(headers, "x-hub-signature-256")
+        .or_else(|| header_str(headers, "x-webhook-signature"))
+    {
+        return verify_hmac_sha256(secret, sig, body);
+    }
+
+    if let Some(given) = header_str(headers, "x-webhook-secret") {
+        return constant_time_eq(secret.as_bytes(), given.as_bytes());
+    }
+
+    if let Some(auth) = header_str(headers, header::AUTHORIZATION.as_str())
+        && let Some(token) = auth
+            .strip_prefix("Bearer ")
+            .or_else(|| auth.strip_prefix("bearer "))
+    {
+        return constant_time_eq(secret.as_bytes(), token.trim().as_bytes());
+    }
+
+    false
+}
+
+fn verify_hmac_sha256(secret: &str, header_value: &str, body: &[u8]) -> bool {
+    let hex_sig = header_value
+        .trim()
+        .strip_prefix("sha256=")
+        .unwrap_or(header_value.trim());
+
+    let Ok(expected) = hex::decode(hex_sig) else {
+        return false;
+    };
+
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(body);
+    mac.verify_slice(&expected).is_ok()
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+fn delivery_id(headers: &HeaderMap) -> String {
+    header_str(headers, "x-delivery-id")
+        .or_else(|| header_str(headers, "x-github-delivery"))
+        .or_else(|| header_str(headers, "x-request-id"))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+fn build_event(
+    webhook: &WebhookRow,
+    delivery_id: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> AppEvent {
+    let raw: Value = serde_json::from_slice(body).unwrap_or_else(|_| {
+        let text = String::from_utf8_lossy(body);
+        json!({ "text": text })
+    });
+
+    let event_type = header_str(headers, "x-github-event")
+        .or_else(|| header_str(headers, "x-webhook-event"))
+        .or_else(|| raw.get("event").and_then(Value::as_str))
+        .or_else(|| raw.get("type").and_then(Value::as_str));
+
+    let summary = match event_type {
+        Some(kind) => format!("Webhook {}: {}", webhook.name, kind),
+        None => format!("Webhook {}", webhook.name),
+    };
+
+    let preview = match &raw {
+        Value::String(text) => clip(text, PREVIEW_CHARS),
+        other => clip(&other.to_string(), PREVIEW_CHARS),
+    };
+
+    let detail = match webhook
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(prompt) => Some(format!("Instructions: {prompt}\nPayload: {preview}")),
+        None => Some(format!("Payload: {preview}")),
+    };
+
+    let mut ids = json!({
+        "webhook_id": webhook.id,
+        "webhook_name": webhook.name,
+        "delivery_id": delivery_id,
+    });
+    if let Some(chat_id) = &webhook.chat_id {
+        ids["chat_id"] = json!(chat_id);
+    }
+    if let Some(prompt) = &webhook.prompt {
+        ids["prompt"] = json!(prompt);
+    }
+
+    AppEvent {
+        app: EventApp::Webhook,
+        kind: EventKind::Webhook,
+        key: DedupeKey::new(&["webhook", &webhook.id, delivery_id]),
+        summary,
+        detail,
+        ids,
+        raw,
+        source: Source::Webhook,
+        occurred: Utc::now(),
+    }
+}
+
+/// Builds the full URL for a webhook, preferring its custom domain, then the
+/// server's configured `public_url`, and falling back to the relative path.
+pub(crate) fn webhook_url(
+    public_url: Option<&str>,
+    custom_domain: Option<&str>,
+    token: &str,
+) -> String {
+    let base = custom_domain
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or(public_url)
+        .map(|value| value.trim_end_matches('/'));
+
+    match base {
+        Some(base) => format!("{base}/webhooks/{token}"),
+        None => format!("/webhooks/{token}"),
+    }
+}
+
+fn webhook_info(row: WebhookRow, public_url: Option<&str>) -> WebhookInfo {
+    let url = webhook_url(public_url, row.custom_domain.as_deref(), &row.token);
+    WebhookInfo {
+        id: row.id,
+        name: row.name,
+        url,
+        custom_domain: row.custom_domain,
+        has_secret: row.secret.is_some(),
+        prompt: row.prompt,
+        chat_id: row.chat_id,
+        enabled: row.enabled,
+        last_triggered_at: row.last_triggered_at.map(SystemTime::from),
+        created_at: SystemTime::from(row.created_at),
+        updated_at: SystemTime::from(row.updated_at),
+    }
+}
+
+pub(super) async fn list_webhooks(cx: Cx, _: ListWebhooks) -> Reply<WebhooksState> {
+    let public_url = cx.app.public_url();
+    let rows = cx.app.store.list_webhooks(cx.user.id()).await?;
+    let webhooks = rows
+        .into_iter()
+        .map(|row| webhook_info(row, public_url.as_deref()))
+        .collect();
+
+    Ok(WebhooksState {
+        public_url,
+        http_listen: cx.app.http_listen().map(|addr| format!("http://{addr}")),
+        webhooks,
+    })
+}
+
+pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedWebhook> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(ApiError::bad_request(
+            "Webhook name must be 1 to 120 characters.",
+        ));
+    }
+
+    let custom_domain = match req
+        .custom_domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(validate_custom_domain(raw).map_err(ApiError::bad_request)?),
+        None => None,
+    };
+
+    let prompt = req
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(text) = prompt
+        && text.chars().count() > 2000
+    {
+        return Err(ApiError::bad_request(
+            "Webhook instructions must be at most 2000 characters.",
+        ));
+    }
+
+    let explicit_secret = req
+        .secret
+        .as_ref()
+        .map(|s| s.expose().trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let (secret, generated_secret) = match explicit_secret {
+        Some(value) => (Some(value), None),
+        None if req.generate_secret => {
+            let generated = format!("whsec_{}", Uuid::new_v4().simple());
+            (Some(generated.clone()), Some(generated))
+        }
+        None => (None, None),
+    };
+
+    let row = cx
+        .app
+        .store
+        .create_webhook(
+            cx.user.id(),
+            NewWebhook {
+                name,
+                secret: secret.as_deref(),
+                custom_domain: custom_domain.as_deref(),
+                prompt,
+                chat_id: req.chat_id.as_deref(),
+            },
+        )
+        .await?;
+
+    let public_url = cx.app.public_url();
+    Ok(CreatedWebhook {
+        webhook: webhook_info(row, public_url.as_deref()),
+        generated_secret,
+    })
+}
+
+pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<WebhookInfo> {
+    let name = match req.name.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 120 {
+                return Err(ApiError::bad_request(
+                    "Webhook name must be 1 to 120 characters.",
+                ));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+
+    let custom_domain = if req.clear_custom_domain {
+        Some(None)
+    } else if let Some(raw) = req.custom_domain.as_deref() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Some(None)
+        } else {
+            Some(Some(
+                validate_custom_domain(trimmed).map_err(ApiError::bad_request)?,
+            ))
+        }
+    } else {
+        None
+    };
+
+    let secret = if req.clear_secret {
+        Some(None)
+    } else if let Some(raw) = req.secret.as_ref() {
+        let trimmed = raw.expose().trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(Some(trimmed.to_owned()))
+        }
+    } else {
+        None
+    };
+
+    let prompt = if req.clear_prompt {
+        Some(None)
+    } else if let Some(raw) = req.prompt.as_deref() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Some(None)
+        } else if trimmed.chars().count() > 2000 {
+            return Err(ApiError::bad_request(
+                "Webhook instructions must be at most 2000 characters.",
+            ));
+        } else {
+            Some(Some(trimmed.to_owned()))
+        }
+    } else {
+        None
+    };
+
+    let updated = cx
+        .app
+        .store
+        .update_webhook(
+            cx.user.id(),
+            req.id.trim(),
+            UpdateWebhook {
+                name: name.as_deref(),
+                secret: secret.as_ref().map(|opt| opt.as_deref()),
+                custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
+                prompt: prompt.as_ref().map(|opt| opt.as_deref()),
+                chat_id: None,
+                enabled: req.enabled,
+            },
+        )
+        .await?;
+
+    let Some(row) = updated else {
+        return Err(ApiError::NotFound {});
+    };
+    let public_url = cx.app.public_url();
+    Ok(webhook_info(row, public_url.as_deref()))
+}
+
+pub(super) async fn delete_webhook(cx: Cx, DeleteWebhook { id }: DeleteWebhook) -> Reply<()> {
+    match cx.app.store.delete_webhook(cx.user.id(), id.trim()).await? {
+        true => Ok(()),
+        false => Err(ApiError::NotFound {}),
+    }
+}
+
+pub(super) async fn set_public_url(
+    cx: Cx,
+    SetPublicUrl { url }: SetPublicUrl,
+) -> Reply<Option<String>> {
+    let validated = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(validate_custom_domain(raw).map_err(ApiError::bad_request)?),
+        None => None,
+    };
+
+    cx.app
+        .set_public_url(validated.clone(), cx.user.id())
+        .await?;
+    Ok(validated)
+}
+
+#[cfg(test)]
+#[path = "../tests/api_webhooks.rs"]
+mod tests;

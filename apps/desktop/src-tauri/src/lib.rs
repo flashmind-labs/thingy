@@ -308,6 +308,11 @@ pub fn run() {
             settings::secrets::update_secret,
             settings::secrets::delete_secret,
             settings::secrets::forget_secret_allow,
+            settings::webhooks::list_webhooks,
+            settings::webhooks::create_webhook,
+            settings::webhooks::update_webhook,
+            settings::webhooks::delete_webhook,
+            settings::webhooks::set_public_url,
         ]))
         .build(context)
         .expect("the app failed to start")

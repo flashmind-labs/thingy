@@ -59,6 +59,7 @@ mod updates;
 mod usage;
 mod user_keys;
 mod watchers;
+mod webhooks;
 
 pub use actions::ActionRow;
 pub use alerts::AlertRow;
@@ -97,6 +98,7 @@ pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillPatch, SkillRow};
 pub use test_db::{TestDb, TestTurn, test_chat, test_steps, test_turn, test_turn_with};
 pub use updates::{Bumped, UpdateHub, start_pruning};
 pub use user_keys::{Account, AccountKey, LinkKey, LiveKey, NewKey, SignIn};
+pub use webhooks::{NewWebhook, UpdateWebhook, WebhookRow};
 
 /// Most connections one server process opens.
 const MAX_CONNECTIONS: u32 = 10;

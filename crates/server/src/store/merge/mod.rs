@@ -96,6 +96,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("user_logins", &[]),
     // Notices go with the account, so its devices resume where they were.
     ("app_notices", &[]),
+    // Inbound webhooks move with the account.
+    ("webhooks", &[]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.

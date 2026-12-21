@@ -80,6 +80,7 @@ pub async fn service(app: Arc<App>, key: &SecretKey, pulse: Pulse) -> Result<axu
         .route(SESSION_PATH, post(start_session))
         .route(EVENTS_PATH, get(events))
         .route("/v1/{name}", post(request))
+        .route("/webhooks/{token}", post(webhook))
         .with_state(Arc::new(service)))
 }
 
@@ -157,6 +158,18 @@ impl Local {
     pub fn iroh_addr(&self) -> Option<EndpointAddr> {
         self.iroh.as_ref().map(|router| router.endpoint().addr())
     }
+}
+
+async fn webhook(
+    State(service): State<Arc<Service>>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(_permit) = service.permit() else {
+        return busy();
+    };
+    api::webhooks::receive(service.app.clone(), token, headers, body).await
 }
 
 async fn server_info(State(service): State<Arc<Service>>) -> Response {

@@ -178,6 +178,8 @@ const BOTH: &[&str] = &[
      VALUES (gen_random_uuid(), $1, 'acme/app', 'e', 1, 'n', 'c', '/w')",
     "INSERT INTO token_usage (user_id, day, model, agent, calls)
      VALUES ($1, '2026-01-01', 'opus', 'thingy', 2)",
+    "INSERT INTO webhooks (id, user_id, name, token)
+     VALUES ('wh-{t}', $1, 'Deploy', 'tok-{t}')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

@@ -147,6 +147,9 @@ async fn main() -> Result<()> {
             memory_model: Some(config.memory_model.clone()),
             background_models: background_models(&config),
             openrouter_key: Some(SecretString::from(key)),
+            public_url: config.public_url.clone(),
+            http_listen: Some(config.http_listen()),
+            server_id: Some(secret_key.public()),
         },
         models,
     );
@@ -157,6 +160,7 @@ async fn main() -> Result<()> {
     // logged instead of dropped.
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
+    app.load_public_url().await?;
     app.start_users().await?;
     // Turns the last stop cut off carry on before the apps connect, so they
     // find them running.

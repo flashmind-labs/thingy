@@ -567,6 +567,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "approval arguments",
         include_str!("../../migrations/0128_approval_arguments.sql"),
     ),
+    (
+        129,
+        "webhooks",
+        include_str!("../../migrations/0129_webhooks.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

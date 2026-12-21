@@ -265,6 +265,43 @@ ffi_structs! {
         pub created_at: SystemTime,
     }
 
+    /// One configured inbound webhook, as Settings lists it (never its secret).
+    pub struct WebhookInfo {
+        pub id: String,
+        pub name: String,
+        /// Full resolved URL using `custom_domain`, server `public_url`, or relative `/webhooks/{token}`.
+        pub url: String,
+        #[serde(default)]
+        pub custom_domain: Option<String>,
+        #[serde(default)]
+        pub has_secret: bool,
+        #[serde(default)]
+        pub prompt: Option<String>,
+        #[serde(default)]
+        pub chat_id: Option<String>,
+        pub enabled: bool,
+        #[serde(default)]
+        pub last_triggered_at: Option<SystemTime>,
+        pub created_at: SystemTime,
+        pub updated_at: SystemTime,
+    }
+
+    /// The server's public URL, local HTTP origin, and the caller's webhooks.
+    pub struct WebhooksState {
+        #[serde(default)]
+        pub public_url: Option<String>,
+        #[serde(default)]
+        pub http_listen: Option<String>,
+        pub webhooks: Vec<WebhookInfo>,
+    }
+
+    /// Result of creating a webhook, with the generated secret once when requested.
+    pub struct CreatedWebhook {
+        pub webhook: WebhookInfo,
+        #[serde(default)]
+        pub generated_secret: Option<String>,
+    }
+
     /// Every model the server calls for the caller, by use case, and who
     /// served each over the last 24 hours.
     pub struct RoutedModels {

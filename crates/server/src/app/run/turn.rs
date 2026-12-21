@@ -361,6 +361,43 @@ impl App {
             }));
         }
 
+        // Inbound webhooks: listing and verifying are free; creating, updating,
+        // deleting and setting the server public URL ask every time and are
+        // unavailable on background or untrusted turns.
+        registry.register(Arc::new(tools::webhooks::ListWebhooksTool {
+            app: self.clone(),
+            user: user.clone(),
+        }));
+        registry.register(Arc::new(tools::webhooks::VerifyPublicUrlTool {
+            app: self.clone(),
+        }));
+        if !background {
+            registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
+                app: self.clone(),
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+            registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
+                app: self.clone(),
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+            registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
+                app: self.clone(),
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+            registry.register(Arc::new(tools::webhooks::SetPublicUrlTool {
+                app: self.clone(),
+                user: user.clone(),
+                approved: allowed_once.clone(),
+                untrusted,
+            }));
+        }
+
         // A question with answers to click waits for the user, so a turn nobody
         // watches never gets it.
         if !background {

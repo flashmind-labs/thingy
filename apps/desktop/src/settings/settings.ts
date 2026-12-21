@@ -14,6 +14,8 @@ import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-
 import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
 import { SecretsView } from "./secrets-view.tsx";
 import type { Secret } from "./secrets-state.ts";
+import { WebhooksView } from "./webhooks-view.tsx";
+import type { WebhooksState } from "./webhooks-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
@@ -135,7 +137,9 @@ export const SET: {
   embedding: EmbeddingSettings | null;
   /// The secrets the assistant's commands may use, without values; null until the server answered, or when it does not keep them.
   secrets: Secret[] | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null, secrets: null };
+  /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
+  webhooks: WebhooksState | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -217,6 +221,16 @@ function loadServerParts(alive: () => boolean) {
     .then(current => {
       if (!alive() || !current) return;
       // The page comes or goes with the answer.
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
+  webhooksRead.run(invoke<WebhooksState | null>("list_webhooks")).then(state => {
+    if (state === STALE) return false;
+    SET.webhooks = state;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
       if (SET.root) return drawSheet();
       redrawSettings();
     });
@@ -407,6 +421,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   if (SET.models) out.push(["models", sec("models", "Models")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
   if (SET.secrets) out.push(["secrets", sec("secrets", "Secrets")]);
+  if (SET.webhooks) out.push(["webhooks", sec("webhooks", "Webhooks")]);
   out.push(server);
   return out;
 }
@@ -432,7 +447,9 @@ function subEntries(page: SettingsPage): SettingsSub[] {
 
 /// A count beside a page in the left pane, such as connected apps.
 function navCount(page: SettingsPage) {
-  return (page === "apps" ? A.apps?.filter(app => app.connected).length : 0) ?? 0;
+  if (page === "apps") return A.apps?.filter(app => app.connected).length ?? 0;
+  if (page === "webhooks") return SET.webhooks?.webhooks.length ?? 0;
+  return 0;
 }
 const settingsPageLabel = pageLabel;
 
@@ -455,7 +472,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets";
+type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets" | "webhooks";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -517,6 +534,7 @@ function localView(kind: LocalView): ReactNode {
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
+    case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks }) : null;
 
   }
 }
@@ -621,6 +639,14 @@ function editSecrets(edit: (list: Secret[]) => Secret[]) {
   if (!SET.secrets) return;
   secretsRead.cancel();
   SET.secrets = edit(SET.secrets);
+  redrawSettings();
+}
+
+const webhooksRead = latest();
+function editWebhooks(edit: (state: WebhooksState) => WebhooksState) {
+  if (!SET.webhooks) return;
+  webhooksRead.cancel();
+  SET.webhooks = edit(SET.webhooks);
   redrawSettings();
 }
 

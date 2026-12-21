@@ -38,6 +38,7 @@ pub(crate) mod show;
 pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
+pub(crate) mod webhooks;
 
 pub(crate) use connect::ConnectAppTool;
 pub(crate) use described::{described, js_tool, time_tool};

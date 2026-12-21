@@ -24,6 +24,8 @@ chrono-tz = "0.10"
 flashmind = { git = "https://github.com/flashmind-labs/flashmind.git", default-features = false, features = ["core", "llm", "mcp", "composio", "cron", "js", "memory-postgres", "subagent", "mistral-realtime", "http-compression", "http2", "request-compression"] }
 futures = "0.3"
 hex = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
 serde_bytes = "0.11"
 rmp-serde = "1"
 # The apps' HTTP served on iroh streams as well.

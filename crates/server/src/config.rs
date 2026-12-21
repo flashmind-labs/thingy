@@ -38,6 +38,10 @@ pub struct Config {
     /// Where the apps' plain HTTP listens, for Cloudflare or another proxy in
     /// front that holds TLS: `127.0.0.1:SERVER_HTTP_PORT` unset.
     pub http_listen: Option<SocketAddr>,
+    /// The public base URL or custom domain that reaches this server's HTTP
+    /// listener, such as `https://hooks.example.com`, used to build inbound
+    /// webhook URLs.
+    pub public_url: Option<String>,
     /// Postgres connection string. Falls back to `DATABASE_URL`.
     pub database_url: Option<SecretString>,
     pub model: String,
