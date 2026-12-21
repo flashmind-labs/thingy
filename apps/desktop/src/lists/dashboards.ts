@@ -7,9 +7,11 @@ import type { BarEvent } from "../chat/runs.ts";
 import {
   dashboardUpdatePrompt,
   removeDashboard,
+  turnsFromHistory,
   upsertDashboard,
   type Dashboard,
   type DashboardChatTurn,
+  type LinkedHistoryTurn,
 } from "./dashboards-state.ts";
 
 let cache: Dashboard[] = [];
@@ -70,6 +72,8 @@ function dashboardPage() {
     drawerBusy = false;
     drawerStatus = null;
     drawerTurns = [];
+    activeRunId = null;
+    loadedChatId = null;
   });
 }
 
@@ -80,12 +84,22 @@ let drawerOpen = false;
 let drawerBusy = false;
 let drawerStatus: string | null = null;
 let drawerTurns: DashboardChatTurn[] = [];
+let activeRunId: string | null = null;
+let loadedChatId: string | null = null;
 let turnCounter = 0;
 
-function stripHtml(html: string): string {
-  const el = document.createElement("div");
-  el.innerHTML = html;
-  return (el.textContent ?? "").trim();
+async function hydrateLinkedChat(dashboardId: string, chatId: string | null) {
+  if (!chatId || loadedChatId === chatId) return;
+  loadedChatId = chatId;
+  try {
+    const history = await invoke<LinkedHistoryTurn[]>("open_session", { id: chatId });
+    if (S.view !== "dashboard" || S.dashboardId !== dashboardId) return;
+    if (!Array.isArray(history) || drawerBusy) return;
+    drawerTurns = turnsFromHistory(history);
+    drawDashboard();
+  } catch {
+    // A linked chat that was deleted or unavailable leaves the drawer empty.
+  }
 }
 
 export async function renderDashboard(id: string) {
@@ -95,11 +109,14 @@ export async function renderDashboard(id: string) {
   drawerBusy = false;
   drawerStatus = null;
   drawerTurns = [];
+  activeRunId = null;
+  loadedChatId = null;
 
   const cached = findCachedDashboard(id);
   openDashboard = cached;
   openLoading = cached === null;
   drawDashboard();
+  if (cached?.chat_id) void hydrateLinkedChat(id, cached.chat_id);
 
   try {
     const fresh = await invoke<Dashboard>("get_dashboard", { id });
@@ -109,6 +126,7 @@ export async function renderDashboard(id: string) {
     cache = upsertDashboard(cache, fresh);
     notifyChanged();
     drawDashboard();
+    if (fresh.chat_id) void hydrateLinkedChat(id, fresh.chat_id);
   } catch (e) {
     if (S.view !== "dashboard" || S.dashboardId !== id) return;
     openLoading = false;
@@ -135,6 +153,16 @@ export async function refreshOpenDashboard() {
   }
 }
 
+function stopDashboardRun() {
+  const runId = activeRunId;
+  if (!runId) return;
+  activeRunId = null;
+  drawerBusy = false;
+  drawerStatus = null;
+  drawDashboard();
+  void invoke("cancel_run", { runId }).catch(() => {});
+}
+
 async function sendFromDashboard(text: string) {
   const board = openDashboard;
   if (!board || drawerBusy) return;
@@ -144,6 +172,7 @@ async function sendFromDashboard(text: string) {
   drawerOpen = true;
   drawerBusy = true;
   drawerStatus = "Thinking…";
+  activeRunId = null;
   const userTurnId = `u-${++turnCounter}`;
   const replyTurnId = `a-${++turnCounter}`;
   drawerTurns = [...drawerTurns, { id: userTurnId, role: "user", text: trimmed }];
@@ -152,20 +181,27 @@ async function sendFromDashboard(text: string) {
   const prompt = dashboardUpdatePrompt(board, trimmed);
   const channel = new Channel<BarEvent>();
   const segments = new Map<number, string>();
-  let latestReply = "";
 
   channel.onmessage = ev => {
     if (S.view !== "dashboard" || S.dashboardId !== board.id) return;
     switch (ev.kind) {
+      case "started":
+        activeRunId = ev.run_id;
+        break;
       case "tool_started":
         drawerStatus = ev.description || `Running ${ev.name}…`;
         drawDashboard();
         break;
+      case "tool_result":
+        if (ev.name === "save_dashboard" && ev.success) {
+          void refreshOpenDashboard();
+        }
+        break;
       case "text": {
-        segments.set(ev.segment, stripHtml(ev.html));
-        latestReply = [...segments.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s).filter(Boolean).join("\n\n");
+        segments.set(ev.segment, ev.html);
+        const html = [...segments.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s).filter(Boolean).join("");
         const withoutReply = drawerTurns.filter(t => t.id !== replyTurnId);
-        drawerTurns = latestReply ? [...withoutReply, { id: replyTurnId, role: "assistant", text: latestReply }] : withoutReply;
+        drawerTurns = html ? [...withoutReply, { id: replyTurnId, role: "assistant", html }] : withoutReply;
         drawDashboard();
         break;
       }
@@ -191,6 +227,7 @@ async function sendFromDashboard(text: string) {
   } catch (e) {
     drawerStatus = String(e);
   } finally {
+    activeRunId = null;
     drawerBusy = false;
     if (S.view === "dashboard" && S.dashboardId === board.id) {
       drawerStatus = null;
@@ -221,6 +258,7 @@ function drawDashboard() {
         },
         onAction: text => { void sendFromDashboard(text); },
         onSend: text => { void sendFromDashboard(text); },
+        onStop: stopDashboardRun,
         onOpenChat: chatId => { windowHooks?.openChat(chatId); },
       },
     });

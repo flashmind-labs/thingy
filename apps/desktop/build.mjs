@@ -4,6 +4,7 @@ import * as esbuild from "esbuild";
 import { cpSync, readdirSync, rmSync } from "node:fs";
 
 cpSync(new URL("../diagrams/assets/", import.meta.url), new URL("dist/diagrams/", import.meta.url), { recursive: true });
+cpSync(new URL("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url), new URL("dist/maplibre-gl-worker.mjs", import.meta.url));
 
 // Chunks from earlier builds, named by their hash, would ship with the app.
 const dist = new URL("dist/", import.meta.url);

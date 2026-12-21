@@ -4,6 +4,8 @@ import {
   dashboardUpdatedMs,
   dashboardUpdatePrompt,
   removeDashboard,
+  stripDashboardPrefix,
+  turnsFromHistory,
   upsertDashboard,
   type Dashboard,
 } from "../src/lists/dashboards-state.ts";
@@ -41,4 +43,17 @@ test("upsertDashboard replaces existing entries and keeps newest updated first",
 
   const removed = removeDashboard(updated, "b1");
   assert.deepEqual(removed.map(b => b.id), ["b2"]);
+});
+
+test("turnsFromHistory strips dashboard prefixes and keeps assistant HTML", () => {
+  const turns = turnsFromHistory([
+    { role: "user", text: '[Dashboard "Auctions" (id: dash-1)]\nAdd a map' },
+    { role: "assistant", steps: [{ kind: "thinking" }, { kind: "text", html: "<p>Done.</p>" }] },
+    { role: "scheduled" },
+  ]);
+  assert.equal(stripDashboardPrefix('[Dashboard "A" (id: 1)]\nHello'), "Hello");
+  assert.deepEqual(turns, [
+    { id: "h-u-0", role: "user", text: "Add a map" },
+    { id: "h-a-1", role: "assistant", html: "<p>Done.</p>" },
+  ]);
 });

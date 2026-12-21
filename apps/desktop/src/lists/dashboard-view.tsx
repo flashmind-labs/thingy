@@ -1,7 +1,10 @@
-// Full-pane view for a persistent OpenUI dashboard with a collapsible linked-chat drawer.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+// Full-pane view for a persistent OpenUI dashboard with a docked linked-chat drawer
+// reusing Thingy's native ChatComposer.
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { OpenUiBlock } from "../ui/openui.tsx";
 import { Spinner } from "../ui/kit.tsx";
+import { ChatComposer } from "../chat/composer-view.tsx";
+import { PANE } from "../bar/core.ts";
 import type { Dashboard, DashboardChatTurn } from "./dashboards-state.ts";
 
 export interface DashboardViewProps {
@@ -15,6 +18,7 @@ export interface DashboardViewProps {
   onToggleDrawer(): void;
   onAction(text: string): void;
   onSend(text: string): void;
+  onStop(): void;
   onOpenChat(chatId: string): void;
 }
 
@@ -29,15 +33,24 @@ export function DashboardView({
   onToggleDrawer,
   onAction,
   onSend,
+  onStop,
   onOpenChat,
 }: DashboardViewProps) {
   const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const el = transcriptRef.current;
     if (el && drawerOpen) el.scrollTop = el.scrollHeight;
   }, [drawerOpen, drawerTurns, drawerStatus]);
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [draft]);
 
   if (loading && !dashboard) {
     return (
@@ -63,15 +76,14 @@ export function DashboardView({
     );
   }
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
+  const submit = () => {
     const text = draft.trim();
     if (!text || drawerBusy) return;
     setDraft("");
     onSend(text);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
@@ -79,6 +91,7 @@ export function DashboardView({
   };
 
   const linkedChatId = dashboard.chat_id;
+  const count = drawerTurns.length;
 
   return (
     <div className="dash-page" data-dashboard-id={dashboard.id}>
@@ -91,66 +104,77 @@ export function DashboardView({
         />
       </div>
 
-      <section className={`dash-drawer${drawerOpen ? " open" : ""}`} aria-label="Dashboard chat">
-        <div className="dash-drawer-bar">
-          <button
-            type="button"
-            className="dash-drawer-toggle"
-            aria-expanded={drawerOpen}
-            onClick={onToggleDrawer}
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d={drawerOpen ? "M3.5 6.5 8 11l4.5-4.5" : "M3.5 9.5 8 5l4.5 4.5"} strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>{drawerOpen ? "Hide chat" : "Chat"}</span>
-            {drawerBusy && <span className="dash-status"><Spinner dot /> {drawerStatus ?? "Updating…"}</span>}
-          </button>
-          {linkedChatId && (
+      <section className={`dash-dock${drawerOpen ? " open" : ""}`} aria-label="Dashboard chat">
+        <div className="dash-dock-in">
+          <div className="dash-dock-bar">
             <button
               type="button"
-              className="dbtn quiet small"
-              onClick={() => onOpenChat(linkedChatId)}
+              className="dash-dock-toggle"
+              aria-expanded={drawerOpen}
+              onClick={onToggleDrawer}
             >
-              Open full chat
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d={drawerOpen ? "M3.5 6.5 8 11l4.5-4.5" : "M3.5 9.5 8 5l4.5 4.5"} strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>{drawerOpen ? "Hide chat" : count > 0 ? `Chat (${count})` : "Chat"}</span>
             </button>
-          )}
-        </div>
 
-        {drawerOpen && (
-          <div className="dash-transcript" ref={transcriptRef}>
-            {drawerTurns.length === 0 && !drawerBusy ? (
-              <div className="dash-transcript-empty">
-                Ask to filter, add data, or redesign this dashboard in place.
-              </div>
-            ) : (
-              drawerTurns.map(turn => (
-                <div key={turn.id} className={`dash-msg ${turn.role}`}>
-                  <span className="dash-msg-role">{turn.role === "user" ? "You" : "Thingy"}</span>
-                  <div className="dash-msg-text">{turn.text}</div>
-                </div>
-              ))
+            {!drawerOpen && drawerBusy && drawerStatus && (
+              <span className="dash-status"><Spinner dot /> {drawerStatus}</span>
             )}
-            {drawerBusy && drawerStatus && (
-              <div className="dash-msg status"><Spinner dot /> {drawerStatus}</div>
+
+            {linkedChatId && (
+              <button
+                type="button"
+                className="dash-dock-link"
+                onClick={() => onOpenChat(linkedChatId)}
+              >
+                Open full chat
+              </button>
             )}
           </div>
-        )}
 
-        <form className="dash-compose" onSubmit={submit}>
-          <input
-            type="text"
-            className="dash-input"
-            value={draft}
+          {drawerOpen && (
+            <div className="dash-sheet">
+              <div className="dash-transcript" ref={transcriptRef}>
+                {drawerTurns.length === 0 && !drawerBusy ? (
+                  <div className="dash-transcript-empty">
+                    Ask to filter, add data, or redesign this dashboard in place.
+                  </div>
+                ) : (
+                  drawerTurns.map(turn =>
+                    turn.role === "user" ? (
+                      <div key={turn.id} className="ask dash-ask">{turn.text}</div>
+                    ) : (
+                      <div
+                        key={turn.id}
+                        className="dreplytext dash-reply"
+                        dangerouslySetInnerHTML={{ __html: turn.html }}
+                      />
+                    ),
+                  )
+                )}
+                {drawerBusy && drawerStatus && (
+                  <div className="dash-live"><Spinner dot /> {drawerStatus}</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <ChatComposer
+            running={drawerBusy}
             placeholder="Ask Thingy to update this dashboard…"
-            aria-label="Ask Thingy to update this dashboard"
-            disabled={drawerBusy}
-            onChange={event => setDraft(event.currentTarget.value)}
+            ariaLabel="Ask Thingy to update this dashboard"
+            showThinking={PANE}
+            textareaRef={inputRef}
+            value={draft}
+            onChange={setDraft}
             onKeyDown={onKeyDown}
+            sendDisabled={!draft.trim()}
+            onSend={submit}
+            onStop={onStop}
           />
-          <button type="submit" className="dbtn pri small" disabled={drawerBusy || !draft.trim()}>
-            {drawerBusy ? "Working…" : "Send"}
-          </button>
-        </form>
+        </div>
       </section>
     </div>
   );

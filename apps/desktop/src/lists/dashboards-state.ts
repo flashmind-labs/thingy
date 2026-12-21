@@ -11,10 +11,41 @@ export interface Dashboard {
 }
 
 /// One message shown inside the dashboard's collapsible linked-chat drawer.
-export interface DashboardChatTurn {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
+export type DashboardChatTurn =
+  | { id: string; role: "user"; text: string }
+  | { id: string; role: "assistant"; html: string };
+
+/// Minimal shape of a saved chat turn returned by `open_session`.
+export type LinkedHistoryTurn =
+  | { role: "user"; text: string }
+  | { role: "assistant"; steps: readonly { kind: string; html?: string }[] }
+  | { role: "scheduled" | "approval" };
+
+const DASHBOARD_PREFIX = /^\[Dashboard "[^"]*" \(id: [^\)]+\)\]\s*/;
+const MAX_DRAWER_TURNS = 20;
+
+/// Removes the internal `[Dashboard "..." (id: ...)]` prefix from a user message.
+export function stripDashboardPrefix(text: string): string {
+  return text.replace(DASHBOARD_PREFIX, "").trim();
+}
+
+/// Converts a linked chat's saved `open_session` turns into drawer messages.
+export function turnsFromHistory(history: readonly LinkedHistoryTurn[]): DashboardChatTurn[] {
+  const turns: DashboardChatTurn[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const item = history[i];
+    if (item.role === "user") {
+      const text = stripDashboardPrefix(item.text);
+      if (text) turns.push({ id: `h-u-${i}`, role: "user", text });
+    } else if (item.role === "assistant") {
+      const html = item.steps
+        .filter((step): step is { kind: "text"; html: string } => step.kind === "text" && typeof step.html === "string" && step.html.trim().length > 0)
+        .map(step => step.html)
+        .join("");
+      if (html) turns.push({ id: `h-a-${i}`, role: "assistant", html });
+    }
+  }
+  return turns.slice(-MAX_DRAWER_TURNS);
 }
 
 /// Parses an RFC 3339 timestamp to epoch milliseconds, or null when invalid.

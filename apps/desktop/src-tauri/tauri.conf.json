@@ -35,7 +35,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval' tauri://localhost/diagrams/renderer.js tauri://localhost/diagrams/mermaid.min.js tauri://localhost/diagrams/scene3d.js tauri://localhost/diagrams/scene3d.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://tiles.openfreemap.org; worker-src 'self' blob:; child-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' tauri://localhost/diagrams/renderer.js tauri://localhost/diagrams/mermaid.min.js tauri://localhost/diagrams/scene3d.js tauri://localhost/diagrams/scene3d.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:"
     }
   },
   "bundle": {

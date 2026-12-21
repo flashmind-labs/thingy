@@ -30,7 +30,10 @@ test("saved dashboards show in the left panel, render live OpenUI, and route dra
     status: linked,
     list_dashboards: [sampleDashboard],
     get_dashboard: sampleDashboard,
-    open_session: [],
+    open_session: [
+      { role: "user", text: '[Dashboard "Alicante Auctions" (id: dash-1)]\nShow Benidorm first', html: "", at: 1, images: [], model: "", thinking: "" },
+      { role: "assistant", at: 2, steps: [{ kind: "text", html: "<p>Updated the board.</p>" }], replies: [], model: "", cut_short: false, stopped: null },
+    ],
     session_agents: [],
     session_files: [],
     session_sources: [],
@@ -42,14 +45,20 @@ test("saved dashboards show in the left panel, render live OpenUI, and route dra
   const row = group.getByRole("button", { name: "Alicante Auctions" });
   await expect(row).toBeVisible();
 
-  // Clicking opens the dashboard full-pane with reactive OpenUI state.
+  // Clicking opens the dashboard full-pane with reactive OpenUI state and reuses .dinput.dgrow.
   await row.click();
   const board = page.locator('.dash-page[data-dashboard-id="dash-1"]');
   await expect(board).toBeVisible();
+  await expect(board.locator(".dinput.dgrow")).toBeVisible();
   await expect(board).toContainText("5 properties");
 
   await board.getByLabel("City").selectOption("Torrevieja");
   await expect(board).toContainText("2 properties in Torrevieja");
+
+  // Linked chat history is hydrated when opening the drawer.
+  await board.getByRole("button", { name: /Chat \(2\)/ }).click();
+  await expect(board.locator(".dash-transcript")).toContainText("Show Benidorm first");
+  await expect(board.locator(".dash-transcript")).toContainText("Updated the board.");
 
   // Sending a message in the bottom chat bar targets the linked chat with dashboard context.
   await board.getByLabel("Ask Thingy to update this dashboard").fill("Add Elche listings");

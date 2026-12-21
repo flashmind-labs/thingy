@@ -317,10 +317,14 @@ test("openui product rows show thumbnails, prices and badges, open links on clic
 });
 
 test("openui Image and Map components render photos and interactive pins synced with $state", async ({ page }) => {
-  const tileUrls: string[] = [];
-  await page.route("https://*.basemaps.cartocdn.com/**", route => {
-    tileUrls.push(route.request().url());
-    return route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG });
+  const styleUrls: string[] = [];
+  await page.route("https://tiles.openfreemap.org/**", route => {
+    styleUrls.push(route.request().url());
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ version: 8, sources: {}, layers: [] }),
+    });
   });
   await page.route("https://cdn.example.test/good.png", route => route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG }));
   await page.route("https://cdn.example.test/broken.png", route => route.fulfill({ status: 404, body: "" }));
@@ -368,8 +372,9 @@ test("openui Image and Map components render photos and interactive pins synced 
   await ready.getByRole("button", { name: "Open in Maps" }).click();
   await expect.poll(opened).toEqual(["https://maps.apple.com/?ll=38.179000,-0.869000&q=Albatera"]);
 
-  // Switching to a light skin requests light basemap tiles.
+  // Switching skins swaps between OpenFreeMap's dark and light Positron styles.
   await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic-light"));
-  await expect.poll(() => tileUrls.some(url => url.includes("/rastertiles/voyager/"))).toBe(true);
+  await expect.poll(() => styleUrls.some(url => url.includes("/styles/positron"))).toBe(true);
   await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic"));
+  await expect.poll(() => styleUrls.some(url => url.includes("/styles/dark"))).toBe(true);
 });

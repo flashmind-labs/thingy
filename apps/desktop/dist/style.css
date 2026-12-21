@@ -1985,7 +1985,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-text.tone-err, .oui-stat-detail.tone-err, .oui-kv-val.tone-err { color: var(--err) }
 .oui-text.tone-accent, .oui-stat-detail.tone-accent, .oui-kv-val.tone-accent { color: var(--accent) }
 .oui-text.tone-info, .oui-stat-detail.tone-info, .oui-kv-val.tone-info { color: var(--link) }
-.oui-badge { --tone: var(--muted); display: inline-flex; align-items: center; flex: none; white-space: nowrap; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--tone) 16%, transparent); font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--tone) }
+.oui-badge { --tone: var(--muted); display: inline-flex; align-items: center; align-self: flex-start; flex: none; white-space: nowrap; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--tone) 16%, transparent); font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--tone) }
 .oui-callout { --tone: var(--link); display: flex; flex-direction: column; gap: 2px; padding: 11px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--tone) 12%, var(--elev)); border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent); font-size: 13px; line-height: 1.45; color: var(--fg) }
 .oui-callout-title { font: 600 13.5px/1.3 var(--display); color: var(--tone) }
 :is(.oui-badge, .oui-callout, .oui-bar-curr).tone-ok { --tone: var(--ok) }
@@ -2070,7 +2070,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-tab { min-height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
 .oui-tab[aria-selected="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
 .oui-tab:focus-visible, .oui-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.oui-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
+.oui-link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 
 /* OpenUI Image and interactive Map components (ui/openui-library.tsx, ui/openui-map.tsx) */
 .oui-image { margin: 0; display: flex; flex-direction: column; gap: 6px }
@@ -2100,99 +2100,92 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-map-picked-detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .oui-map-open { flex: none; min-height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; cursor: pointer }
 
-/* Minimal Leaflet layout rules scoped inside .oui-map-canvas */
-.oui-map-canvas .leaflet-pane,
-.oui-map-canvas .leaflet-tile,
-.oui-map-canvas .leaflet-marker-icon,
-.oui-map-canvas .leaflet-tile-container { position: absolute; left: 0; top: 0 }
-.oui-map-canvas .leaflet-pane { z-index: 1 }
-.oui-map-canvas .leaflet-tile-pane { z-index: 1 }
-.oui-map-canvas .leaflet-overlay-pane { z-index: 2 }
-.oui-map-canvas .leaflet-marker-pane { z-index: 3 }
-.oui-map-canvas .leaflet-tile { filter: inherit; visibility: hidden; max-width: none !important; max-height: none !important }
-.oui-map-canvas .leaflet-tile-loaded { visibility: inherit }
-.oui-map-canvas .leaflet-zoom-animated { transform-origin: 0 0 }
-.oui-map-canvas .leaflet-zoom-anim .leaflet-zoom-animated { transition: transform 0.25s cubic-bezier(0, 0, 0.25, 1) }
-.oui-map-canvas .leaflet-zoom-anim .leaflet-tile,
-.oui-map-canvas .leaflet-pan-anim .leaflet-tile { transition: none }
-.oui-map-canvas .leaflet-zoom-anim .leaflet-zoom-hide { visibility: hidden }
-.oui-map-canvas.leaflet-grab { cursor: grab }
-.oui-map-canvas.leaflet-dragging,
-.oui-map-canvas.leaflet-dragging .leaflet-grab { cursor: grabbing }
-.oui-map-canvas .leaflet-map-pane svg,
-.oui-map-canvas .leaflet-map-pane canvas { pointer-events: none }
-.oui-map-canvas .oui-map-pin-wrap { background: none; border: 0; overflow: visible }
-.oui-map-pin { --tone: var(--accent); position: relative; transform: translate(-50%, -100%); display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)); background: color-mix(in srgb, var(--elev) 94%, transparent); color: var(--fg); font: 600 11.5px/1.2 var(--body); white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-card); transition: transform .12s var(--ease), background .12s var(--ease), border-color .12s var(--ease) }
-.oui-map-pin::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; transform: translateX(-50%) rotate(45deg); background: inherit; border-right: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)); border-bottom: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)) }
-.oui-map-pin:hover { transform: translate(-50%, -106%) scale(1.04) }
+/* Minimal MapLibre GL layout rules scoped inside .oui-map-canvas */
+.oui-map-canvas .maplibregl-map { position: relative; width: 100%; height: 100%; overflow: hidden; font: inherit }
+.oui-map-canvas .maplibregl-canvas-container { position: relative; width: 100%; height: 100% }
+.oui-map-canvas .maplibregl-canvas { position: absolute; inset: 0; outline: none }
+.oui-map-canvas .maplibregl-canvas-container.maplibregl-interactive { cursor: grab }
+.oui-map-canvas .maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing }
+.oui-map-canvas .maplibregl-marker { position: absolute; top: 0; left: 0; will-change: transform }
+.oui-map-canvas .maplibregl-control-container { display: none }
+.oui-map-fallback { position: absolute; inset: 0; z-index: 2; padding: 14px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; overflow: auto }
+.oui-map-pin { --tone: var(--accent); position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)); background: color-mix(in srgb, var(--elev) 94%, transparent); color: var(--fg); font: 600 11.5px/1.2 var(--body); white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-card); transition: transform .12s var(--ease), background .12s var(--ease), border-color .12s var(--ease) }
+.oui-map-pin:not(.static)::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; transform: translateX(-50%) rotate(45deg); background: inherit; border-right: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)); border-bottom: 1.5px solid color-mix(in srgb, var(--tone) 55%, var(--border-hi)) }
+.oui-map-pin:hover { transform: scale(1.04) }
 .oui-map-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .oui-map-pin-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); flex: none }
-.oui-map-pin-label { position: relative; z-index: 1; max-width: 150px; overflow: hidden; text-overflow: ellipsis }
+.oui-map-pin-label { position: relative; z-index: 1; max-width: 160px; overflow: hidden; text-overflow: ellipsis }
 .oui-map-pin.tone-ok { --tone: var(--ok) }
 .oui-map-pin.tone-warn { --tone: var(--warn) }
 .oui-map-pin.tone-err { --tone: var(--err) }
 .oui-map-pin.tone-accent { --tone: var(--accent) }
 .oui-map-pin.tone-muted { --tone: var(--muted) }
-.oui-map-pin.selected { transform: translate(-50%, -108%) scale(1.06); background: var(--tone); border-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)); color: var(--on-accent) }
-.oui-map-pin.selected::after { border-right-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)); border-bottom-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)) }
+.oui-map-pin.selected { transform: scale(1.06); background: var(--tone); border-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)); color: var(--on-accent) }
+.oui-map-pin.selected:not(.static)::after { border-right-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)); border-bottom-color: color-mix(in srgb, var(--on-accent) 45%, var(--tone)) }
 .oui-map-pin.selected .oui-map-pin-dot { background: var(--on-accent) }
 
-/* Persistent full-pane OpenUI dashboard + collapsible linked-chat drawer */
+/* Persistent full-pane OpenUI dashboard + docked linked-chat drawer */
 .dash-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
-.dash-canvas { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 20px 24px 24px }
-.dash-canvas > .oui-block { max-width: 1080px }
+.dash-canvas { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px 28px 32px; scrollbar-width: thin }
+.dash-canvas > .oui-block { max-width: 1040px; margin: 0 auto }
+.dash-canvas .oui-stack { gap: 14px }
+.dash-canvas .oui-grid { gap: 12px }
+.dash-canvas .oui-card { padding: 16px; box-shadow: var(--shadow-card) }
+.dash-canvas .oui-stat { box-shadow: var(--shadow-card) }
 .dash-state { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 32px; color: var(--muted); font-size: 13.5px }
 .dash-state.err { color: var(--err) }
-.dash-drawer { flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--surface) }
-.dash-drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 16px; border-bottom: 1px solid transparent }
-.dash-drawer.open .dash-drawer-bar { border-bottom-color: var(--border) }
-.dash-drawer-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 3px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer }
-.dash-drawer-toggle:hover { color: var(--fg); background: var(--hover) }
-.dash-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--fg) }
-.dash-transcript { max-height: 200px; overflow-y: auto; padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; background: var(--ink) }
-.dash-transcript-empty { font-size: 12.5px; color: var(--muted) }
-.dash-msg { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.45 }
-.dash-msg.user { align-self: flex-end; max-width: 80%; padding: 6px 10px; border-radius: 10px 10px 3px 10px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg) }
-.dash-msg.assistant { color: var(--fg) }
-.dash-msg.status { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
-.dash-msg-role { font-size: 11px; font-weight: 600; color: var(--muted) }
-.dash-msg.user .dash-msg-role { display: none }
-.dash-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
-.dash-compose { display: flex; align-items: center; gap: 8px; padding: 9px 16px 12px }
-.dash-input { flex: 1; min-width: 0; min-height: 34px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); color: var(--fg); font: 13.5px/1.4 var(--body); user-select: text }
-.dash-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--halo) }
-.dash-input::placeholder { color: var(--dim) }
+.dash-dock { flex: none; padding: 10px 28px 18px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 82%, transparent), var(--ink)) }
+.dash-dock-in { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px }
+.dash-dock-bar { display: flex; align-items: center; gap: 10px; padding: 0 2px }
+.dash-dock-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease }
+.dash-dock-toggle:hover { color: var(--fg); background: var(--surface); border-color: var(--border) }
+.dash-dock.open .dash-dock-toggle { color: var(--fg); background: var(--surface); border-color: var(--border) }
+.dash-dock-link { margin-left: auto; padding: 3px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; transition: color .15s ease, background-color .15s ease }
+.dash-dock-link:hover { color: var(--fg); background: var(--hover) }
+.dash-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
+.dash-sheet { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 88%, var(--ink)); box-shadow: var(--shadow-card); overflow: hidden }
+.dash-transcript { max-height: 260px; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; user-select: text; cursor: auto }
+.dash-transcript-empty { font-size: 12.5px; color: var(--muted); padding: 4px 2px }
+.dash-ask { font-size: 13.5px; line-height: 1.45 }
+.dash-reply { font-size: 13.5px; line-height: 1.5; color: var(--fg) }
+.dash-reply > :first-child { margin-top: 0 }
+.dash-reply > :last-child { margin-bottom: 0 }
+.dash-reply p { margin: 0 0 8px }
+.dash-reply ul, .dash-reply ol { margin: 0 0 8px; padding-left: 18px }
+.dash-reply a { color: var(--link) }
+.dash-live { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted) }
 
 /* The chat page in the window: the transcript above and the prompt as a card at the bottom,
    in one column up to 880px wide that starts where the title does, so a wide window leaves its
    spare room on the right instead of on both sides. The page's parts sit in wrappers that take
    no box, so these rules reach through them. Sizes sit on a 4px grid; movement is transform and
    opacity only. */
-.dbar[data-mode="window"][data-view="chat"] { --col-l: 24px; --col-r: max(24px, calc(100% - 24px - 880px)); --glide: cubic-bezier(.22, 1, .36, 1) }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) { --col-l: 24px; --col-r: max(24px, calc(100% - 24px - 880px)); --glide: cubic-bezier(.22, 1, .36, 1) }
 .dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 24px var(--col-r) 16px var(--col-l) }
 .dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 var(--col-r) 8px var(--col-l) }
 .dbar[data-mode="window"][data-view="chat"] .dlatest { left: calc(var(--col-l) + (100% - var(--col-l) - var(--col-r)) / 2) }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col-r) 24px var(--col-l); padding: 6px 6px 6px 8px; border: 1px solid var(--border);
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col-r) 24px var(--col-l); padding: 6px 6px 6px 8px; border: 1px solid var(--border);
   border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card);
   transition: border-color .3s var(--glide), box-shadow .3s var(--glide) }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
+.dbar[data-mode="window"][data-view="dashboard"] .dinput.dgrow { order: 0; margin: 0 }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
 /* While a reply runs, a light circles the window's prompt: a 1px ring masked to its border, the gradient
    behind it turning. It fades in over 600ms. The bar's prompt has no border, so no ring there. */
 .drim { display: none }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow > .drim { display: block; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; overflow: hidden;
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow > .drim { display: block; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; overflow: hidden;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   opacity: 0; transition: opacity 600ms var(--ease-out) }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow[data-busy] > .drim { opacity: .75 }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow[data-busy] > .drim { opacity: .75 }
 .drim::before { content: ""; position: absolute; left: 50%; top: 50%; width: 150%; aspect-ratio: 1; transform: translate(-50%, -50%);
   background: conic-gradient(transparent 0deg, color-mix(in srgb, var(--accent) 30%, transparent) 40deg, var(--accent) 80deg, transparent 120deg, transparent 360deg) }
 .dinput.dgrow[data-busy] > .drim::before { animation: drim 3.6s linear infinite }
 @keyframes drim { to { transform: translate(-50%, -50%) rotate(1turn) } }
 /* Reduce motion keeps the rim still and dimmer. */
-@media (prefers-reduced-motion: reduce) { .dbar[data-mode="window"][data-view="chat"] .dinput.dgrow[data-busy] > .drim { opacity: .35 } }
-.dbar[data-mode="window"][data-view="chat"] .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
-.dbar[data-mode="window"][data-view="chat"] .dinput .davatar { align-self: flex-end; width: 28px; height: 28px; margin-bottom: 2px }
-.dbar[data-mode="window"][data-view="chat"] .dinput #stopRun { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }
+@media (prefers-reduced-motion: reduce) { .dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow[data-busy] > .drim { opacity: .35 } }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput .davatar { align-self: flex-end; width: 28px; height: 28px; margin-bottom: 2px }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput :is(#stopRun, .dstop) { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }
 .dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col-r) 12px var(--col-l); padding: 0; border-top: 0; background: transparent; color: var(--dim) }
 .dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer }
 .dsend svg { width: 16px; height: 16px }

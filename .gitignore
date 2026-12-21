@@ -14,6 +14,7 @@ test-results*/
 .artifacts/
 /apps/desktop/playwright-report/
 /apps/desktop/dist/*.js
+/apps/desktop/dist/*.mjs
 /apps/desktop/src-tauri/gen/
 admin.sock
 
