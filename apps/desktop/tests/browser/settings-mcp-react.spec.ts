@@ -7,8 +7,8 @@ async function openServer(page: import("@playwright/test").Page, entry: typeof s
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [entry], list_mcp_tools: tools });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /Notes/ }).click();
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.locator("[data-mopen=notes]").click();
   await expect(settings.getByRole("switch", { name: "Use Search" })).toBeVisible();
   return settings;
 }
@@ -33,7 +33,7 @@ test("MCP tools update in place, turn on without a cap and remove", async ({ pag
   await expect(settings.getByText("Thingy stops using this server")).toBeVisible();
   await settings.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_mcp_server" && call.args.id === "notes"))).toBe(true);
-  await expect(settings.getByText("Your MCP servers")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Add custom app" })).toBeVisible();
 });
 
 test("late tool results do not replace a reopened server", async ({ page }) => {
@@ -43,8 +43,8 @@ test("late tool results do not replace a reopened server", async ({ page }) => {
   await settings.getByRole("switch", { name: "Use Search" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_mcp_tool"))).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(settings.getByText("Your MCP servers")).toBeVisible();
-  await settings.getByRole("button", { name: /Notes/ }).click();
+  await expect(settings.getByText("Connected", { exact: true })).toBeVisible();
+  await settings.locator("[data-mopen=notes]").click();
   const search = settings.getByRole("switch", { name: "Use Search" });
   await expect(search).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => window.__navigation.release("set_mcp_tool"));
@@ -58,11 +58,12 @@ test("a Connect that fails says so on the app's row", async ({ page }) => {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await page.evaluate(() => window.__navigation.rejectOnce("connect_app"));
-  await settings.getByRole("button", { name: "Connect", exact: true }).click();
+  const fastmailRow = settings.locator(".dappr", { hasText: "Fastmail" });
+  await fastmailRow.getByRole("button", { name: "Connect", exact: true }).click();
   // The list reloads after the failure, and the message stays.
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "list_apps").length)).toBeGreaterThan(1);
   await expect(settings.getByRole("alert")).toContainText("Fastmail did not connect");
-  await settings.getByRole("button", { name: "Connect", exact: true }).click();
+  await fastmailRow.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(settings.getByRole("alert")).toHaveCount(0);
 });
 
@@ -72,8 +73,8 @@ test("a server's tools are grouped by its hints and set to Allow or Ask", async 
   await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: both, app_tools: perms });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /Notes/ }).click();
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.locator("[data-mopen=notes]").click();
   await expect(settings.locator(".dsec", { hasText: "Runs without asking" })).toBeVisible();
   await expect(settings.locator("[data-tool=MCP_NOTES_SEARCH]").getByText("Allowed", { exact: true })).toBeVisible();
   await settings.getByRole("radiogroup", { name: "Write" }).getByRole("radio", { name: "Allow", exact: true }).click();
@@ -102,8 +103,8 @@ test("an HTTP server shows its sign-in by name and changes it", async ({ page })
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [headers], list_mcp_tools: tools });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /Notes/ }).click();
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.locator("[data-mopen=notes]").click();
   await expect(settings.getByText("Custom headers: X-API-Key")).toBeVisible();
   const rows = settings.locator(".dserver-setting");
   await expect(rows.filter({ hasText: server.name }).getByRole("button", { name: "Rename" })).toBeVisible();
@@ -126,8 +127,8 @@ test("a stdio server shows its command, variables, place and why it failed", asy
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [stdio], list_mcp_tools: tools });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /Notes/ }).click();
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.locator("[data-mopen=notes]").click();
   const connection = settings.locator(".dconn").filter({ hasText: "Runs on" });
   await expect(connection).toContainText("npx -y pkg");
   await expect(connection).toContainText("API_KEY, TEAM");

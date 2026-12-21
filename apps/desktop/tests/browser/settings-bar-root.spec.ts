@@ -39,10 +39,10 @@ test("bar Apps and MCP reuse the Settings root", async ({ page }) => {
   await expect(page.locator("#set-apps")).toBeVisible();
   await page.locator("#bar > [data-bar-page]").evaluate(node => Reflect.set(window, "settingsAppsRoot", node));
   await page.locator("#set-apps").getByRole("button", { name: "Manage…" }).click();
-  await expect(page.getByText("Your MCP servers")).toBeVisible();
-  await page.getByRole("button", { name: /Notes/ }).click();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await page.locator("[data-mopen=notes]").click();
   await expect(page.getByRole("switch", { name: "Use Search" })).toBeVisible();
   expect(await page.locator("#bar > [data-bar-page]").evaluate(node => node === Reflect.get(window, "settingsAppsRoot"))).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(page.getByText("Your MCP servers")).toBeVisible();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 });

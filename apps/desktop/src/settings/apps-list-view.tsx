@@ -131,19 +131,21 @@ function PairRows({ rows, title, what, placeholder, add, prefix, error, busy, ch
     <div><button type="button" className="dbtn quiet small" disabled={busy} onClick={() => change(addRow, true)}>{add}</button></div>
   </div>;
 }
-function ServersHeader({ servers, p }: { servers: McpServer[]; p: Props }) {
+function ConnectedHeader({ servers, p }: { servers: readonly McpServer[]; p: Props }) {
   const connected = servers.filter(server => server.connected), busy = connected.some(server => p.refresh.get(server.id)?.kind === "busy");
-  return <div className="dsec dsplit dservers"><span>Your MCP servers</span>{connected.length > 0 && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
+  return <div className="dsec dsplit dservers"><span>Connected</span>{connected.length > 0 && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
 }
 export function AppsListView(p: Props) {
-  const connected = (p.apps ?? []).filter(app => app.connected), more = (p.apps ?? []).filter(app => !app.connected);
+  const connectedApps = (p.apps ?? []).filter(app => app.connected), moreApps = (p.apps ?? []).filter(app => !app.connected);
+  const servers = p.servers ?? [];
+  const connectedServers = servers.filter(server => server.connected), disconnectedServers = servers.filter(server => !server.connected);
+  const hasConnected = connectedApps.length > 0 || servers.length > 0;
   const suggested = availableSuggestedApps(p.servers);
-  const availableCount = more.length + suggested.length;
+  const hasMore = moreApps.length > 0 || suggested.length > 0 || p.servers !== null;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {!!connected.length && <><div className="dsec">Connected</div>{connected.map(app => <AppRow key={app.slug} app={app} p={p} />)}</>}
-    {availableCount > 0 && <><div className="dsec">{connected.length ? "More apps" : "Available"}</div>{more.map(app => <AppRow key={app.slug} app={app} p={p} />)}{suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}</>}
+    {hasConnected && <><ConnectedHeader servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
+    {hasMore && <><div className="dsec">{hasConnected ? "More apps" : "Available"}</div>{moreApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}{p.servers && <>{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add custom app</button></div>}<div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div></>}</>}
     {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo"><Icon name="laptop" size={16} /></span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
-    {p.servers && <><ServersHeader servers={p.servers} p={p} />{p.servers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add MCP server</button></div>}<div className="dmuted dpad dblock">Tools a server marks as read only run without asking; the rest ask first.</div></>}
   </div>;
 }
 

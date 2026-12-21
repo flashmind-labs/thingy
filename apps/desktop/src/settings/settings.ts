@@ -19,7 +19,7 @@ import type { WebhooksState } from "./webhooks-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
-import { A, type App, appsIn, appsOut, type AppsView, loadApps, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
+import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
@@ -240,6 +240,10 @@ function loadServerParts(alive: () => boolean) {
     .then(() => {
       if (alive()) redrawSettings();
     });
+  invoke<McpServer[] | null>("list_mcp_servers").then(s => { if (s) A.servers = s; }, () => { A.servers ??= []; })
+    .then(() => {
+      if (alive()) redrawSettings();
+    });
 }
 
 /// Draws Settings again where it is shown, the sheet or the bar.
@@ -429,7 +433,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
 /// What a subpage is called in the breadcrumb and the left pane.
 function subLabel(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug ? THIS_MAC.name : A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
-  return A.servers?.find(s => s.id === sub.id)?.name ?? "MCP server";
+  return A.servers?.find(s => s.id === sub.id)?.name ?? "App";
 }
 
 /// Whether a remembered subpage still has something to show. Lists not
@@ -441,13 +445,20 @@ function subExists(sub: SettingsSub) {
 
 /// The subpages a page lists under it in the left pane, once picked.
 function subEntries(page: SettingsPage): SettingsSub[] {
-  if (page === "apps") return (A.apps ?? []).filter(a => a.connected).map(a => ({ kind: "app", id: a.slug }));
+  if (page === "apps") {
+    return [
+      ...(A.apps ?? []).filter(a => a.connected).map(a => ({ kind: "app" as const, id: a.slug })),
+      ...(A.servers ?? []).filter(s => s.connected).map(s => ({ kind: "mcp" as const, id: s.id })),
+    ];
+  }
   return [];
 }
 
 /// A count beside a page in the left pane, such as connected apps.
 function navCount(page: SettingsPage) {
-  if (page === "apps") return A.apps?.filter(app => app.connected).length ?? 0;
+  if (page === "apps") {
+    return (A.apps?.filter(app => app.connected).length ?? 0) + (A.servers?.filter(server => server.connected).length ?? 0);
+  }
   if (page === "webhooks") return SET.webhooks?.webhooks.length ?? 0;
   return 0;
 }
@@ -532,7 +543,7 @@ function localView(kind: LocalView): ReactNode {
       pickEmbedding: (model: string | null) => void changeEmbedding("set_embedding_model", { model }),
       retryEmbedding: () => void changeEmbedding("retry_embedding_move", {}),
     }) : null;
-    case "apps": return createElement(AppsOverview, { apps: A.apps, open: () => setAway("apps", renderApps) });
+    case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks }) : null;
 
