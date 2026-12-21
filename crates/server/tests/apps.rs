@@ -856,7 +856,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
         *h.provider.asked.lock().unwrap(),
         ["Worth it. Remind the user to drink tea."]
     );
-    // The chat keeps both turns, so a reply there knows what the routine said.
+    // Recurring routines forget prior turns so follow-ups only see the latest run.
     let context = user.context(session).await.unwrap().expect("a context");
     let asked: Vec<&str> = context
         .conversation
@@ -865,13 +865,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
         .filter(|entry| entry.is_user())
         .map(|entry| entry.content())
         .collect();
-    assert_eq!(
-        asked,
-        [
-            "Remember I prefer tea",
-            "Worth it. Remind the user to drink tea."
-        ]
-    );
+    assert_eq!(asked, ["Worth it. Remind the user to drink tea."]);
 }
 
 /// Waits until run `run_id` is over.
@@ -1009,6 +1003,7 @@ async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
     let [
         HistoryEntry::User { .. },
         HistoryEntry::Assistant { tools: turn, .. },
+        HistoryEntry::Scheduled { label, .. },
         HistoryEntry::Assistant {
             content: told,
             tools,
@@ -1019,6 +1014,7 @@ async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
         panic!("unexpected history: {history:?}");
     };
     assert_eq!(turn.len(), 1, "the user's turn keeps its tools");
+    assert_eq!(label, "Sam's reply");
     assert_eq!(told, "I remember your preference.");
     assert!(tools.is_empty());
     // It ended itself, so it never runs again.
