@@ -59,6 +59,7 @@ fn request(user: Option<&str>) -> CompletionRequest {
         tools: Vec::new(),
         max_tokens: None,
         reasoning: ReasoningLevel::Off,
+        reasoning_summary: None,
         sampling: SamplingParams::default(),
         modalities: Vec::new(),
         audio_config: None,

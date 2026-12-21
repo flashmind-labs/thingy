@@ -525,6 +525,7 @@ impl App {
             }],
             max_tokens: Some(1),
             reasoning: ReasoningLevel::Off,
+            reasoning_summary: None,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,

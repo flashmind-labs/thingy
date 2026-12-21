@@ -252,6 +252,7 @@ pub(crate) async fn pick(
         max_tokens: Some(MAX_TOKENS),
         // The fast models think a little whatever is asked; least is fastest.
         reasoning: ReasoningLevel::Low,
+        reasoning_summary: None,
         sampling: SamplingParams::default(),
         modalities: Vec::new(),
         audio_config: None,

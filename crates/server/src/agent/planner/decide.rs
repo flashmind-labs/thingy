@@ -93,6 +93,7 @@ impl Decider<'_> {
             tools: Vec::new(),
             max_tokens: Some(MAX_TOKENS),
             reasoning: ReasoningLevel::Off,
+            reasoning_summary: None,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,

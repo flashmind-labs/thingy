@@ -758,6 +758,7 @@ impl<'a> State<'a> {
             tools: Vec::new(),
             max_tokens: Some(MAX_REPLY_TOKENS),
             reasoning: brain.reasoning,
+            reasoning_summary: None,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,

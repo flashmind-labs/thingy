@@ -311,6 +311,7 @@ impl Generator<'_> {
             // a small budget thinking before writing any text.
             max_tokens: Some(max_tokens),
             reasoning: self.reasoning,
+            reasoning_summary: None,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,

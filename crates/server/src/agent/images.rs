@@ -212,6 +212,7 @@ impl Describer {
             tools: Vec::new(),
             max_tokens: Some(max_tokens),
             reasoning: ReasoningLevel::Off,
+            reasoning_summary: None,
             sampling: SamplingParams::default(),
             modalities: Vec::new(),
             audio_config: None,
