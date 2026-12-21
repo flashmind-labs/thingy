@@ -125,3 +125,70 @@ async fn a_name_the_model_cannot_make_is_a_conflict() {
     assert!(matches!(suggested, Err(ApiError::Conflict { .. })));
     assert_eq!(label(&alice, &id).await, "Mine");
 }
+
+#[tokio::test]
+async fn open_cron_chat_returns_one_dedicated_chat_per_routine() {
+    let (_db, app) = app("Plants").await;
+    let alice = cx(&app, "alice");
+    let bob = cx(&app, "bob");
+    let id = create_cron(
+        alice.clone(),
+        CreateCron {
+            label: "Evening digest".into(),
+            prompt: "Summarize unread mail".into(),
+            schedule: "0 18 * * *".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let crons = list_crons(alice.clone(), ListCrons {}).await.unwrap();
+    let expected_chat = crons[0].chat_id.clone().expect("routine has a chat_id");
+
+    let opened = open_cron_chat(alice.clone(), OpenCronChat { id: id.clone() })
+        .await
+        .unwrap();
+    assert_eq!(opened, expected_chat);
+
+    // The opened chat exists immediately with the routine's title and empty history.
+    let chat_uuid: uuid::Uuid = opened.parse().unwrap();
+    let history = alice.user.session_messages(chat_uuid).await.unwrap();
+    assert_eq!(history, Some(Vec::new()));
+    let sessions = alice.user.sessions().await.unwrap();
+    let session = sessions
+        .iter()
+        .find(|s| s.id == opened)
+        .expect("session listed");
+    assert_eq!(session.title, "Evening digest");
+
+    // Reopening returns the same chat; another user or unknown id gets NotFound.
+    let again = open_cron_chat(alice.clone(), OpenCronChat { id: id.clone() })
+        .await
+        .unwrap();
+    assert_eq!(again, opened);
+    assert!(matches!(
+        open_cron_chat(bob, OpenCronChat { id: id.clone() }).await,
+        Err(ApiError::NotFound {})
+    ));
+    assert!(matches!(
+        open_cron_chat(
+            alice.clone(),
+            OpenCronChat {
+                id: "missing".into()
+            }
+        )
+        .await,
+        Err(ApiError::NotFound {})
+    ));
+
+    // Deleting the chat and opening the routine again recreates the same dedicated chat.
+    assert!(alice.user.delete_session(chat_uuid).await.unwrap());
+    let recreated = open_cron_chat(alice.clone(), OpenCronChat { id })
+        .await
+        .unwrap();
+    assert_eq!(recreated, opened);
+    assert_eq!(
+        alice.user.session_messages(chat_uuid).await.unwrap(),
+        Some(Vec::new())
+    );
+}

@@ -233,7 +233,7 @@ async fn a_routines_chat_is_named_after_it_and_not_retitled() {
 }
 
 #[tokio::test]
-async fn a_chat_that_sets_up_routines_takes_the_last_ones_name_and_follows_renames() {
+async fn a_routines_dedicated_chat_takes_its_name_and_follows_renames() {
     use crate::routines::cron::ThingyCronStore;
     use flashmind::cron::{CronRegistry, JobSchedule};
     use std::sync::Arc;
@@ -241,14 +241,10 @@ async fn a_chat_that_sets_up_routines_takes_the_last_ones_name_and_follows_renam
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let alice = UserKey::for_test("alice");
-    let talk = chat(&store, "talk").await;
-    let registry = CronRegistry::new(Arc::new(ThingyCronStore::in_chat(
-        store.clone(),
-        talk.clone(),
-    )));
-    let metadata = json!({"user_id": "alice", "session_id": talk.id.to_string()});
+    let registry = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "alice")));
+    let metadata = json!({"user_id": "alice"});
 
-    // The assistant names no routine: it is named from its task.
+    // The assistant names no routine: it is named from its task, and gets its own chat.
     let first = registry
         .create_with_metadata(
             JobSchedule::Cron("0 9 * * *".to_owned()),
@@ -258,11 +254,6 @@ async fn a_chat_that_sets_up_routines_takes_the_last_ones_name_and_follows_renam
         )
         .await
         .unwrap();
-    assert_eq!(
-        title(&store, &talk).await,
-        "Water the plants on the balcony and the"
-    );
-
     let second = registry
         .create_with_metadata(
             JobSchedule::Cron("0 18 * * 5".to_owned()),
@@ -272,39 +263,48 @@ async fn a_chat_that_sets_up_routines_takes_the_last_ones_name_and_follows_renam
         )
         .await
         .unwrap();
-    assert_eq!(title(&store, &talk).await, "Remind me to call mum");
 
-    // Editing the first one names the chat after it again.
-    let mut edited = registry.get(first.id).await.unwrap().unwrap();
-    edited.enabled = false;
-    registry.update(&edited).await.unwrap();
-    let first_label = "Water the plants on the balcony and the";
-    assert_eq!(title(&store, &talk).await, first_label);
+    let first_chat = SessionRef {
+        user: "alice".into(),
+        id: store
+            .open_cron_chat(&alice, &first.id.to_string())
+            .await
+            .unwrap()
+            .unwrap(),
+    };
+    let second_chat = SessionRef {
+        user: "alice".into(),
+        id: store
+            .open_cron_chat(&alice, &second.id.to_string())
+            .await
+            .unwrap()
+            .unwrap(),
+    };
+    assert_ne!(first_chat.id, second_chat.id);
+    assert_eq!(
+        title(&store, &first_chat).await,
+        "Water the plants on the balcony and the"
+    );
+    assert_eq!(title(&store, &second_chat).await, "Remind me to call mum");
 
-    // Renamed in the Routines list, the chat follows; a rename of the other one changes nothing.
+    // Renamed in the Routines list, only that routine's chat follows.
     assert!(
         store
             .update_cron(&alice, &first.id.to_string(), None, Some("Plants"), None)
             .await
             .unwrap()
     );
-    assert_eq!(title(&store, &talk).await, "Plants");
-    assert!(
-        store
-            .update_cron(&alice, &second.id.to_string(), None, Some("Mum"), None)
-            .await
-            .unwrap()
-    );
-    assert_eq!(title(&store, &talk).await, "Plants");
+    assert_eq!(title(&store, &first_chat).await, "Plants");
+    assert_eq!(title(&store, &second_chat).await, "Remind me to call mum");
 
     // Its chat stays named after it from the idle retitle.
-    set_updated(&store, talk.id, "15 minutes").await;
+    set_updated(&store, first_chat.id, "15 minutes").await;
     assert!(
         !store
             .sessions_to_title(IDLE_BEFORE_RETITLE)
             .await
             .unwrap()
-            .contains(&talk)
+            .contains(&first_chat)
     );
 }
 
@@ -410,28 +410,33 @@ async fn a_routine_the_assistant_sets_up_is_named_by_the_model_and_its_chat_foll
 
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
-    let talk = chat(&store, "talk").await;
-    let registry = CronRegistry::new(Arc::new(ThingyCronStore::in_chat(
-        store.clone(),
-        talk.clone(),
-    )));
-    let metadata = json!({"user_id": "alice", "session_id": talk.id.to_string()});
+    let alice = UserKey::for_test("alice");
+    let registry = CronRegistry::new(Arc::new(ThingyCronStore::for_user(store.clone(), "alice")));
     let job = registry
         .create_with_metadata(
             JobSchedule::Cron("0 9 * * *".to_owned()),
             "Water the plants on the balcony and the kitchen window sill".to_owned(),
             false,
-            metadata,
+            json!({"user_id": "alice"}),
         )
         .await
         .unwrap();
+    let own = SessionRef {
+        user: "alice".into(),
+        id: store
+            .open_cron_chat(&alice, &job.id.to_string())
+            .await
+            .unwrap()
+            .unwrap(),
+    };
     let cut = "Water the plants on the balcony and the";
     assert_eq!(routine_label(&store, job.id).await, cut);
+    assert_eq!(title(&store, &own).await, cut);
 
     assert_eq!(name_routines(&store, Some("**Balcony plants.**")).await, 1);
     assert_eq!(routine_label(&store, job.id).await, "Balcony plants");
     assert_eq!(routine_source(&store, job.id).await, "generated");
-    assert_eq!(title(&store, &talk).await, "Balcony plants");
+    assert_eq!(title(&store, &own).await, "Balcony plants");
 
     // Named once: a run or a pause keeps the name and asks no model.
     let mut paused = registry.get(job.id).await.unwrap().unwrap();
@@ -447,7 +452,7 @@ async fn a_routine_the_assistant_sets_up_is_named_by_the_model_and_its_chat_foll
     assert_eq!(routine_label(&store, job.id).await, "Balcony plants");
     assert_eq!(name_routines(&store, Some("Call mum")).await, 1);
     assert_eq!(routine_label(&store, job.id).await, "Call mum");
-    assert_eq!(title(&store, &talk).await, "Call mum");
+    assert_eq!(title(&store, &own).await, "Call mum");
 }
 
 #[tokio::test]

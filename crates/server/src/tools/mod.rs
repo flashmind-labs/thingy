@@ -108,13 +108,7 @@ pub fn registry(
         }));
     }
 
-    crate::routines::cron::register_tools(
-        &mut registry,
-        app.store.clone(),
-        user.id(),
-        &run.session_id,
-        timezone,
-    );
+    crate::routines::cron::register_tools(&mut registry, app.store.clone(), user.clone(), timezone);
     registry.register(Arc::new(location::GetLocationTool { user: user.clone() }));
     registry.register(Arc::new(products::ShowProductsTool));
 
@@ -128,7 +122,6 @@ pub fn registry(
         registry.register(Arc::new(places::PlaceTool {
             user: user.clone(),
             kind,
-            chat: run.session_id.parse().ok(),
         }));
     }
 

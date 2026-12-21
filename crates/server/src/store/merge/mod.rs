@@ -132,6 +132,7 @@ const OWN: &[&str] = &[
     "locations",
     "places",
     "crons",
+    "cron_runs",
     "grants",
     "instructions_versions",
     "flsh_settings",

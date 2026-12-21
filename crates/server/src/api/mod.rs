@@ -15,10 +15,7 @@ pub mod http;
 pub mod peer;
 pub mod router;
 
-use crate::{api::router::Cx, protocol::*};
-use chrono::{DateTime, Utc};
-use chrono_tz::{Tz, UTC};
-use flashmind::cron::{CronSchedule, JobSchedule};
+use crate::{api::router::Cx, protocol::*, routines::cron::next_run};
 use uuid::Uuid;
 
 mod alerts;
@@ -56,20 +53,6 @@ fn found(found: bool) -> Reply<()> {
     } else {
         Err(ApiError::NotFound {})
     }
-}
-
-/// When `schedule` next fires, reading a cron expression in `tz_name`.
-fn next_run(schedule: &JobSchedule, tz_name: &str) -> Option<DateTime<Utc>> {
-    let expression = match schedule {
-        JobSchedule::Once(at) => return Some(*at),
-        JobSchedule::Cron(expression) => expression,
-        JobSchedule::OnWake { .. } => return None,
-    };
-    let tz: Tz = tz_name.parse().unwrap_or(UTC);
-    CronSchedule::parse(expression)
-        .ok()?
-        .next_after_in_tz(&Utc::now(), tz)
-        .map(|t| t.with_timezone(&Utc))
 }
 
 #[cfg(test)]

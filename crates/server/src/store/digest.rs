@@ -34,14 +34,15 @@ impl Store {
 
         let label = job.metadata["label"].as_str().unwrap_or_default();
         sqlx::query(
-            "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once, kind)
-             VALUES ($1, $2, $3, $4, $5, TRUE, FALSE, $6)",
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once, chat_id, kind)
+             VALUES ($1, $2, $3, $4, $5, TRUE, FALSE, $6, $7)",
         )
         .bind(user.as_ref())
         .bind(job.id.to_string())
         .bind(label)
         .bind(&job.task)
         .bind(encode_schedule(&job.schedule))
+        .bind(uuid::Uuid::new_v4())
         .bind(DIGEST_KIND)
         .execute(&mut *tx)
         .await?;

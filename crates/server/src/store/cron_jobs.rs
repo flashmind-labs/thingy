@@ -112,6 +112,7 @@ impl Store {
         let id = job.id.to_string();
         let mut tx = self.pool.begin().await?;
         let (label, source) = label(job);
+        let chat_id = meta_chat(job, "session_id").unwrap_or_else(Uuid::new_v4);
         // A typed label is saved as the job carries it. Any other label read back with the
         // job is not written over the stored one, which a generated name may have replaced
         // since. A new task needs a new name, unless the user typed it.
@@ -127,7 +128,7 @@ impl Store {
                  label_tried_at=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
                      THEN NULL ELSE crons.label_tried_at END,
                  prompt=$4, schedule=$5, enabled=$6, run_once=$7, last_run_at=$9,
-                 chat_id=COALESCE($10, crons.chat_id)",
+                 chat_id=COALESCE(crons.chat_id, $10)",
         )
         .bind(user)
         .bind(&id)
@@ -138,7 +139,7 @@ impl Store {
         .bind(job.once)
         .bind(job.created_at)
         .bind(job.last_run)
-        .bind(meta_chat(job, "session_id"))
+        .bind(chat_id)
         .bind(meta(job, "kind").unwrap_or(PROMPT_KIND))
         .bind(source.as_ref())
         .execute(&mut *tx)

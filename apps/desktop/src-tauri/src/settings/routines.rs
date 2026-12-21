@@ -2,7 +2,8 @@
 
 use crate::{error::Result, thingy::Service};
 use thingy_proto::{
-    CreateCron, Cron, DeleteCron, ListCrons, RunCron, SuggestCronName, ToggleCron, UpdateCron,
+    CreateCron, Cron, DeleteCron, ListCrons, OpenCronChat, RunCron, SuggestCronName, ToggleCron,
+    UpdateCron,
 };
 
 #[tauri::command]
@@ -52,6 +53,12 @@ pub async fn update_cron(
 #[tauri::command]
 pub async fn delete_cron(thingy: Service<'_>, id: String) -> Result<()> {
     thingy.call(DeleteCron { id }).await
+}
+
+/// Opens routine `id`'s dedicated chat, creating it if needed, and returns its session id.
+#[tauri::command]
+pub async fn open_cron_chat(thingy: Service<'_>, id: String) -> Result<String> {
+    thingy.call(OpenCronChat { id }).await
 }
 
 /// Runs routine `id` now and returns the session it runs in.

@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { $$, S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
-import { openSession } from "../chat/history.ts";
+import { openRecent } from "../chat/chat.ts";
 import { arrowKey, clampSel, confirmKey, dayMonth, type ListState, loadList } from "./memories.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -23,10 +23,11 @@ export interface Cron {
   run_once: boolean;
   last_run_at: string | null;
   next_run_at: string | null;
+  chat_id: string | null;
 }
 
 type RoutineMode = "list" | "actions" | "delete";
-export type RoutineAction = RoutineMode | "new" | "grants" | "edit" | "toggle" | "delete-yes" | "run";
+export type RoutineAction = RoutineMode | "new" | "grants" | "open" | "edit" | "toggle" | "delete-yes" | "run";
 
 export const R: ListState<Cron> & { mode: RoutineMode } = { list: [], sel: 0, mode: "list", error: "", loaded: false };
 
@@ -119,6 +120,7 @@ export async function loadRoutines() {
   // The header's Grants count; a failure leaves it out.
   invoke<Grant[]>("list_grants").then(list => { GR.list = list; GR.loaded = true; if (S.view === "routines") drawRoutines(); }).catch(() => {});
   await loadList(R, "list_crons");
+  R.list = R.list.map(c => ({ ...c, chat_id: c.chat_id ?? null }));
   if (S.view === "routines") drawRoutines();
 }
 
@@ -130,7 +132,7 @@ export function drawRoutines() {
   const on = R.list.filter(c => c.enabled).length, off = R.list.length - on;
   const sum = !R.loaded ? "" : !R.list.length ? "Nothing scheduled" : [on && `${on} on`, off && `${off} paused`].filter(Boolean).join(", ");
   const keys = R.loaded && !R.list.length ? [["⌘N", "new routine"], ["esc", "back"]] : R.mode === "actions"
-    ? [["⌘E", "edit"], ["tab", "hide actions"], ["esc", "back"]] : [["↑↓", "move"], ["space", "on or off"], ["tab", "actions"], ["⌘N", "new routine"], ["⌘G", "grants"], ["esc", "back"]];
+    ? [["⌘E", "edit"], ["tab", "hide actions"], ["esc", "back"]] : [["↑↓", "move"], [ICON.ret, "open chat"], ["space", "on or off"], ["tab", "actions"], ["⌘N", "new routine"], ["⌘G", "grants"], ["esc", "back"]];
   const root = routinePage();
   flushSync(() => root.show({ view: "routines", props: { list: R.list, selected: R.sel, mode: R.mode, loaded: R.loaded, error: R.error, summary: sum, grants: GR.list.length, hints: hintModel(keys),
     act: routineAct, pick: pickRoutine, menu: routineMenu } }));
@@ -142,6 +144,7 @@ function routineMenu(e: MouseEvent, index: number) {
   const c = R.list[R.sel];
   if (!c) return;
   openMenu(e, c.label, [
+    { label: "Open chat", on: () => void routineAction("open") },
     { label: "Run now", on: () => void routineAction("run") },
     { label: "Edit", on: () => void routineAction("edit") },
     { label: c.enabled ? "Pause" : "Resume", on: () => void routineAction("toggle") },
@@ -164,11 +167,11 @@ function routineAct(a: RoutineAction, index: number | null) {
   void routineAction(a);
 }
 
-/// A click on a row shows its actions.
+/// A click on a row opens the routine's dedicated chat.
 function pickRoutine(index: number) {
+  if (R.mode === "delete") return;
   R.sel = index;
-  R.mode = "actions";
-  drawRoutines();
+  void routineAction("open");
 }
 
 export async function routineAction(a: RoutineAction) {
@@ -191,9 +194,14 @@ export async function routineAction(a: RoutineAction) {
     } else if (a === "delete-yes") {
       await invoke("delete_cron", { id: c.id });
       R.list = R.list.filter(x => x.id !== c.id);
+    } else if (a === "open") {
+      const session = await invoke<string>("open_cron_chat", { id: c.id });
+      c.chat_id = session;
+      return openRecent(session);
     } else if (a === "run") {
       const session = await invoke<string>("run_cron", { id: c.id });
-      return openSession(session);
+      c.chat_id = session;
+      return openRecent(session);
     }
 
     R.error = "";
@@ -211,7 +219,10 @@ export function routineKeys(e: KeyboardEvent, cmd: boolean) {
   if (e.key === "Tab" && R.list.length) { e.preventDefault(); return routineAction(R.mode === "actions" ? "list" : "actions"); }
   if (e.key === " " && R.mode === "list" && R.list.length) { e.preventDefault(); return routineAction("toggle"); }
   if (cmd && e.key === "Backspace" && R.list.length) { e.preventDefault(); return routineAction("delete"); }
-  if (e.key === "Enter" && R.mode === "actions") { e.preventDefault(); return routineAction("run"); }
+  if (e.key === "Enter" && R.list.length) {
+    e.preventDefault();
+    return routineAction(R.mode === "actions" ? "run" : "open");
+  }
 }
 
 /// The schedule the form describes, or "" when it is not complete.

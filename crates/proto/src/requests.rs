@@ -1620,6 +1620,10 @@ requests! {
     489 DeleteWebhook { id: String } => Call<()>
     /// Sets or clears the server's public base URL / custom domain.
     490 SetPublicUrl { url: Option<String> } => Call<Option<String>>
+    /// Opens the dedicated chat of routine `id`, creating the chat if needed,
+    /// and returns its session id. `NotFound` when the caller has no such
+    /// routine. Servers from before it do not answer it.
+    491 OpenCronChat { id: String } => Call<String>
 }
 
 #[cfg(test)]

@@ -97,18 +97,16 @@ impl App {
         let answer = message.answer.as_ref();
         // The model runs on the context, which may be compacted. The apps
         // read the turn's steps, saved as messages when it ends.
-        let mut conversation = user
-            .context(chat)
-            .await?
-            .map_or_else(Conversation::new, |context| context.conversation);
+        let stored_context = user.context(chat).await?;
+        let had_context = stored_context.is_some();
+        let mut conversation =
+            stored_context.map_or_else(Conversation::new, |context| context.conversation);
         drop_follow_ups(&mut conversation);
         // A routine runs without the chat's history; its turn joins the context once it ends.
         let chat_context = (is_cron && answer.is_none())
             .then(|| mem::replace(&mut conversation, Conversation::new()));
-        // A routine's chat that holds nothing yet was made for this run.
-        let fresh_chat = chat_context
-            .as_ref()
-            .is_some_and(|context| context.entries().is_empty());
+        // A routine's chat that had no saved session yet was made for this run.
+        let fresh_chat = is_cron && answer.is_none() && !had_context;
 
         let prompt = Prompt {
             message: &message.message,
@@ -1226,7 +1224,8 @@ impl App {
         // A routine that found nothing to say and did nothing leaves no
         // trace in the chat.
         let quiet = is_cron && status == RunStatus::Completed && !notify.load(Ordering::SeqCst);
-        let silent = quiet && used.is_empty();
+        let used_grant = !used.is_empty();
+        let silent = quiet && !used_grant;
         // A routine that told the user something shows only what it told
         // them, which is also the notice: not a sign-off written after it.
         let notice_only = is_cron && status == RunStatus::Completed;
@@ -1570,6 +1569,21 @@ impl App {
             thoughts: &saved.thoughts,
         };
         let finished = user.finish(run, Some(turn), status).await?;
+
+        if is_cron {
+            let notified = status == RunStatus::Completed && (!quiet || used_grant);
+            let note = cron_run_note(status, quiet, used_grant, told, &reply, parked.as_ref());
+
+            if let Err(error) = user
+                .record_cron_run_finish(&run.id, status.as_ref(), notified, &note)
+                .await
+            {
+                log::warn!(
+                    "unable to record cron run finish: {error:#}; run_id={}",
+                    run.id
+                );
+            }
+        }
         // A chat turn a restart cut off is picked up once when the server is
         // back; a pick-up cut off again is not.
         if status == RunStatus::Interrupted
@@ -1759,6 +1773,22 @@ impl App {
             };
             user.finish(run, Some(turn), status).await?
         };
+
+        if message.cron_id.is_some()
+            && let Err(error) = user
+                .record_cron_run_finish(
+                    &run.id,
+                    status.as_ref(),
+                    false,
+                    gave_up(status).unwrap_or(status.as_ref()),
+                )
+                .await
+        {
+            log::warn!(
+                "unable to record early stopped cron run: {error:#}; run_id={}",
+                run.id
+            );
+        }
 
         live.push(RunEvent::RunFinished {
             status: status.as_ref().to_owned(),
@@ -2013,4 +2043,41 @@ pub(super) async fn saved_memories(
             Vec::new()
         }
     }
+}
+
+/// How many characters of a routine run's outcome `cron_runs.note` keeps.
+const CRON_RUN_NOTE_CHARS: usize = 240;
+
+/// Short single-line summary of how a routine run ended, for `cron_list` debugging.
+fn cron_run_note(
+    status: RunStatus,
+    quiet: bool,
+    used_grant: bool,
+    told: &str,
+    reply: &str,
+    parked: Option<&Parked>,
+) -> String {
+    let raw = match status {
+        RunStatus::Waiting => match parked {
+            Some(parked) => {
+                return format!(
+                    "Waiting for approval: {}: {}",
+                    parked.approval.app, parked.approval.action
+                );
+            }
+            None => "Waiting for approval",
+        },
+        RunStatus::Completed if !quiet => told,
+        RunStatus::Completed if used_grant => "Ran granted action",
+        RunStatus::Completed => reply,
+        other => gave_up(other).unwrap_or_else(|| Into::<&'static str>::into(other)),
+    };
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clipped: String = line.chars().take(CRON_RUN_NOTE_CHARS).collect();
+    clipped.trim_end().to_owned()
 }

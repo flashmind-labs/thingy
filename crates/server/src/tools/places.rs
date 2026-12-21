@@ -9,7 +9,6 @@ use chrono::{TimeDelta, Utc};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use uuid::Uuid;
 
 /// How old the phone's location may be for "I'm here" to mean it.
 const FRESH_MINUTES: i64 = 15;
@@ -33,8 +32,6 @@ impl PlaceToolKind {
 pub(crate) struct PlaceTool {
     pub user: Arc<User>,
     pub kind: PlaceToolKind,
-    /// The chat the run is in, where a routine made here replies.
-    pub chat: Option<Uuid>,
 }
 
 fn place_json(place: &SavedPlace, here: Option<&Location>) -> Value {
@@ -280,7 +277,7 @@ impl PlaceTool {
                 place: place.id,
                 repeat,
             },
-            chat: self.chat,
+            chat: None,
         };
         let id = match self.user.create_place_routine(&routine).await {
             Ok(id) => id,

@@ -48,3 +48,22 @@ test("grant icon returns after cancelling revoke", async ({ page }) => {
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(icon.locator("svg")).toHaveCount(1);
 });
+
+test("clicking a routine row opens its dedicated chat", async ({ page }) => {
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_crons: routines.slice(0, 2),
+    list_grants: [],
+    open_cron_chat: "chat-routine-0",
+    open_session: [],
+  });
+  await page.goto("https://app.test/index.html");
+  await expect(page.locator("#bar")).toBeVisible();
+  const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, loader: { ".svg": "text" }, write: false, platform: "browser", format: "iife" });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => Reflect.get(window, "openTestRoutines")());
+  const list = page.getByRole("listbox", { name: "Routines" });
+  await list.getByRole("option").first().click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_cron_chat").map(call => call.args))).toEqual([{ id: "routine-0" }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").map(call => call.args))).toEqual([{ id: "chat-routine-0" }]);
+});

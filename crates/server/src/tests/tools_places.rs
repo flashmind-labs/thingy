@@ -6,7 +6,6 @@ async fn call(user: &Arc<User>, kind: PlaceToolKind, args: Value) -> ToolResult 
     let tool = PlaceTool {
         user: user.clone(),
         kind,
-        chat: None,
     };
     let cancel = CancellationToken::new();
     tool.execute(ToolContext::new("call", args, None, &cancel))

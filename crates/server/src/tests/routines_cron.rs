@@ -47,8 +47,9 @@ async fn a_reminder_from_the_tools_wakes_the_scheduler() {
 async fn no_tool_that_sets_up_routines_is_left() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
+    let user = User::for_test(store.clone(), "user");
     let mut registry = ToolRegistry::new();
-    register_tools(&mut registry, store, "user", "session", None);
+    register_tools(&mut registry, store, user, None);
     assert!(registry.contains("cron_create"));
     remove_changing_tools(&mut registry);
 
@@ -63,14 +64,9 @@ async fn no_tool_that_sets_up_routines_is_left() {
 async fn a_local_reminder_time_is_read_in_the_users_timezone() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("store opens");
+    let user = User::for_test(store.clone(), "user");
     let mut registry = ToolRegistry::new();
-    register_tools(
-        &mut registry,
-        store,
-        "user",
-        "session",
-        Some("Asia/Singapore"),
-    );
+    register_tools(&mut registry, store, user, Some("Asia/Singapore"));
     let tool = registry
         .get("schedule_once")
         .expect("schedule_once registered");
@@ -224,4 +220,84 @@ async fn a_routine_ends_itself_and_no_other() {
         .expect("tool runs");
     let theirs_left = store.cron_job(theirs.id, None).await.expect("job loads");
     assert!(theirs_left.is_some());
+}
+
+#[tokio::test]
+async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store opens");
+    let user = User::for_test(store.clone(), "user");
+    user.set_timezone("Europe/Madrid")
+        .await
+        .expect("timezone saved");
+    let mut registry = ToolRegistry::new();
+    register_tools(
+        &mut registry,
+        store.clone(),
+        user.clone(),
+        Some("Europe/Madrid"),
+    );
+
+    let cancel = CancellationToken::new();
+    let create = registry.get("cron_create").expect("cron_create registered");
+    let first = create
+        .execute(ToolContext::new(
+            "c1",
+            json!({"schedule": "0 8 * * *", "task": "Check morning mail"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("first create runs");
+    assert!(first.is_success(), "{}", first.output());
+    let second = create
+        .execute(ToolContext::new(
+            "c2",
+            json!({"schedule": "0 18 * * *", "task": "Check evening mail"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("second create runs");
+    assert!(second.is_success(), "{}", second.output());
+
+    let crons = user.list_crons().await.expect("crons load");
+    assert_eq!(crons.len(), 2);
+    let first_chat = crons[0].chat_id.as_deref().expect("first has chat_id");
+    let second_chat = crons[1].chat_id.as_deref().expect("second has chat_id");
+    assert_ne!(first_chat, second_chat);
+
+    let target = crons
+        .iter()
+        .find(|c| c.prompt == "Check morning mail")
+        .expect("morning routine found");
+    user.record_cron_run_start(&target.id, "run-1")
+        .await
+        .expect("start recorded");
+    user.record_cron_run_finish("run-1", "completed", false, "No urgent emails found.")
+        .await
+        .expect("finish recorded");
+
+    let list = registry.get("cron_list").expect("cron_list registered");
+    let listed = list
+        .execute(ToolContext::new("c3", json!({}), None, &cancel))
+        .await
+        .expect("cron_list runs");
+    assert!(listed.is_success(), "{}", listed.output());
+    let body: Value = serde_json::from_str(&listed.output()).expect("valid JSON");
+    assert_eq!(body["timezone"], "Europe/Madrid");
+
+    let routines = body["routines"].as_array().expect("routines array");
+    let found = routines
+        .iter()
+        .find(|r| r["id"] == target.id)
+        .expect("routine in cron_list");
+    assert_eq!(found["chat_id"], target.chat_id.as_deref().unwrap());
+    assert!(found["next_run_at"].as_str().is_some());
+    let runs = found["recent_runs"].as_array().expect("recent_runs array");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["status"], "completed");
+    assert_eq!(runs[0]["notified"], false);
+    assert_eq!(runs[0]["note"], "No urgent emails found.");
+    assert!(runs[0]["finished_at"].as_str().is_some());
 }

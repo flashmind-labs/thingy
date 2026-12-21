@@ -2,7 +2,8 @@
 
 use super::{
     crons::{
-        create_cron, delete_cron, list_crons, run_cron, suggest_cron_name, toggle_cron, update_cron,
+        create_cron, delete_cron, list_crons, open_cron_chat, run_cron, suggest_cron_name,
+        toggle_cron, update_cron,
     },
     devices::{
         invite_device, join_account, link_device, list_devices, peek_invite, register_device,
@@ -80,6 +81,7 @@ pub fn router() -> Router {
         .call(delete_cron)
         .call(update_cron)
         .call(run_cron)
+        .call(open_cron_chat)
         .call(suggest_cron_name)
         .call(register_device)
         .call(unregister_device)

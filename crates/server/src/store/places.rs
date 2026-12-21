@@ -389,6 +389,7 @@ impl Store {
         }
 
         let id = Uuid::new_v4();
+        let chat = routine.chat.unwrap_or_else(Uuid::new_v4);
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -399,7 +400,7 @@ impl Store {
         .bind(task)
         .bind(routine.trigger.to_string())
         .bind(routine.trigger.repeat == PlaceRepeat::Once)
-        .bind(routine.chat)
+        .bind(chat)
         .execute(&self.pool)
         .await?;
         Ok(id)

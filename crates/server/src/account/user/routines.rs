@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     protocol::Cron,
-    store::{GrantRow, NewGrant},
+    store::{CronRun, GrantRow, NewGrant},
 };
 use anyhow::Result;
 use flashmind::cron::CronJob;
@@ -48,6 +48,36 @@ impl User {
     /// Deletes a job; `false` when the user has no such job.
     pub async fn delete_cron(&self, id: &str) -> Result<bool> {
         self.store.delete_cron(&self.key, id).await
+    }
+
+    /// Opens a routine's dedicated chat, creating it if needed, and returns its id.
+    pub async fn open_cron_chat(&self, id: &str) -> Result<Option<Uuid>> {
+        self.store.open_cron_chat(&self.key, id).await
+    }
+
+    /// Records that a routine run started.
+    pub(crate) async fn record_cron_run_start(&self, cron_id: &str, run_id: &str) -> Result<()> {
+        self.store
+            .record_cron_run_start(&self.key, cron_id, run_id)
+            .await
+    }
+
+    /// Records how a routine run finished.
+    pub(crate) async fn record_cron_run_finish(
+        &self,
+        run_id: &str,
+        status: &str,
+        notified: bool,
+        note: &str,
+    ) -> Result<()> {
+        self.store
+            .record_cron_run_finish(run_id, status, notified, note)
+            .await
+    }
+
+    /// Up to `per_routine` most recent runs for each of the user's routines, newest first.
+    pub(crate) async fn recent_cron_runs(&self, per_routine: i64) -> Result<Vec<CronRun>> {
+        self.store.recent_cron_runs(&self.key, per_routine).await
     }
 
     /// Saves a grant the user approved and returns its id.

@@ -109,6 +109,8 @@ const BOTH: &[&str] = &[
      VALUES ('secret-{t}', $1, 'GITHUB_TOKEN', ARRAY['api.github.com'], decode('00', 'hex'))",
     "INSERT INTO crons (user_id, id, label, prompt, schedule)
      VALUES ($1, 'cron-{t}', '', '', '0 9 * * *')",
+    "INSERT INTO cron_runs (id, user_id, cron_id, status)
+     VALUES ('crun-{t}', $1, 'cron-{t}', 'completed')",
     "INSERT INTO devices (user_id, device_id, fcm_token, endpoint_id)
      VALUES ($1, 'phone', 'tok-{t}', 'e-{t}')",
     "INSERT INTO event_polls (user_id, source, polled_at) VALUES ($1, 'github', now())",

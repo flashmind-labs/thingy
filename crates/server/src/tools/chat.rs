@@ -24,8 +24,7 @@ const DEFAULT_COUNT: usize = 20;
 const MAX_COUNT: usize = 50;
 
 /// The `chat` argument, which reads another of the user's chats.
-const CHAT_ARG: &str =
-    "Another chat of the user's to read, by the id a memory gives. Defaults to this chat.";
+const CHAT_ARG: &str = "Another chat of the user's to read, by the id a memory or cron_list gives. Defaults to this chat.";
 
 /// Searches the current chat, or another of the user's, for a text.
 pub(crate) struct ChatSearchTool {

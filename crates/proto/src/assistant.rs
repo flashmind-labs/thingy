@@ -250,5 +250,8 @@ ffi_structs! {
         pub run_once: bool,
         pub last_run_at: Option<String>,
         pub next_run_at: Option<String>,
+        /// The routine's dedicated chat, when assigned.
+        #[serde(default)]
+        pub chat_id: Option<String>,
     }
 }

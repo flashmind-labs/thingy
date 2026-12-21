@@ -66,6 +66,15 @@ pub(super) async fn run_cron(cx: Cx, RunCron { id }: RunCron) -> Reply<String> {
     Ok(run.session_id)
 }
 
+pub(super) async fn open_cron_chat(cx: Cx, OpenCronChat { id }: OpenCronChat) -> Reply<String> {
+    let chat = cx
+        .user
+        .open_cron_chat(&id)
+        .await?
+        .ok_or(ApiError::NotFound {})?;
+    Ok(chat.to_string())
+}
+
 pub(super) async fn suggest_cron_name(
     cx: Cx,
     SuggestCronName { id }: SuggestCronName,

@@ -127,6 +127,7 @@ impl App {
                     Ok(chat) => Some(Charge::turn(chat, &run.id)),
                     Err(_) => None,
                 };
+                let is_cron = message.cron_id.is_some();
                 let respond = app.respond(&user, &run, message, &live);
                 let turn = async move {
                     match charge {
@@ -140,6 +141,22 @@ impl App {
 
                     if let Err(error) = user.finish(&run, None, RunStatus::Failed).await {
                         log::error!("unable to persist failure: {error}; run_id={}", run.id);
+                    }
+
+                    if is_cron
+                        && let Err(err) = user
+                            .record_cron_run_finish(
+                                &run.id,
+                                RunStatus::Failed.as_ref(),
+                                false,
+                                "Run failed before completion",
+                            )
+                            .await
+                    {
+                        log::warn!(
+                            "unable to record failed cron run: {err:#}; run_id={}",
+                            run.id
+                        );
                     }
 
                     live.push(RunEvent::RunFinished {

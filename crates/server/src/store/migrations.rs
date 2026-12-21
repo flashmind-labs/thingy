@@ -572,6 +572,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "webhooks",
         include_str!("../../migrations/0129_webhooks.sql"),
     ),
+    (
+        130,
+        "routine chats",
+        include_str!("../../migrations/0130_routine_chats.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

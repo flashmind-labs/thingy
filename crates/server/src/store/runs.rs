@@ -124,6 +124,13 @@ impl Store {
         )
         .fetch_all(&mut *tx)
         .await?;
+        sqlx::query(
+            "UPDATE cron_runs SET status='interrupted', finished_at=now(),
+                 note=CASE WHEN note = '' THEN 'Interrupted by server restart' ELSE note END
+             WHERE status='running'",
+        )
+        .execute(&mut *tx)
+        .await?;
         // Their turns were never saved, so the prompts shown meanwhile go too.
         let mut bumped = Vec::new();
 

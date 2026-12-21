@@ -1,12 +1,14 @@
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use chrono_tz::{Tz, UTC};
 use flashmind::{
     core::CancellationToken,
     cron::{
-        CronCreateTool, CronDeleteTool, CronEditTool, CronHandler, CronJob, CronListTool, CronLog,
-        CronRegistry, CronRunner, CronStore, ScheduleOnceTool, TimezoneResolver,
+        CronCreateTool, CronDeleteTool, CronEditTool, CronHandler, CronJob, CronLog, CronRegistry,
+        CronRunner, CronSchedule, CronStore, JobSchedule, ScheduleOnceTool, TimezoneResolver,
     },
     types::{
         ToolRegistry,
@@ -21,7 +23,7 @@ use crate::{
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
     routines::digest,
-    store::{CreateRun, RoutineTitle, SessionRef, Store},
+    store::{CreateRun, RoutineTitle, SessionRef, Store, decode_schedule},
     tools,
 };
 
@@ -29,8 +31,6 @@ use crate::{
 pub struct ThingyCronStore {
     store: Store,
     user: Option<String>,
-    /// The chat the assistant writes from, named after the routine it last set up or changed.
-    chat: Option<SessionRef>,
 }
 
 impl ThingyCronStore {
@@ -38,16 +38,6 @@ impl ThingyCronStore {
         Self {
             store,
             user: Some(user.to_owned()),
-            chat: None,
-        }
-    }
-
-    /// One user's jobs, as the assistant changes them from `chat`.
-    pub fn in_chat(store: Store, chat: SessionRef) -> Self {
-        Self {
-            store,
-            user: Some(chat.user.clone()),
-            chat: Some(chat),
         }
     }
 }
@@ -65,20 +55,6 @@ impl CronStore for ThingyCronStore {
     async fn upsert(&self, job: &CronJob) -> Result<()> {
         self.store.upsert_cron_job(job).await?;
         self.store.notify_crons_changed();
-
-        // The job is saved either way; only the chat's title is left as it was.
-        if let Some(chat) = &self.chat
-            && let Err(error) = self
-                .store
-                .title_from_routine(chat, job.id, RoutineTitle::Always)
-                .await
-        {
-            log::warn!(
-                "unable to name the chat after its routine: {error}; job_id={}",
-                job.id
-            );
-        }
-
         Ok(())
     }
 
@@ -299,6 +275,16 @@ pub(crate) async fn submit(
 
     match result {
         Ok(CreateRun::Created(run)) => {
+            if let Err(error) = user
+                .record_cron_run_start(&job.id.to_string(), &run.id)
+                .await
+            {
+                log::warn!(
+                    "unable to record cron run start: {error}; job_id={}",
+                    job.id
+                );
+            }
+
             // A chat about a routine is named after it, unless another routine already names it.
             let session = SessionRef {
                 user: user.id().to_owned(),
@@ -457,35 +443,126 @@ pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
         .with_timezone_resolver(tz)
 }
 
+/// When `schedule` next fires, reading a cron expression in `tz_name`.
+pub(crate) fn next_run(schedule: &JobSchedule, tz_name: &str) -> Option<DateTime<Utc>> {
+    let expression = match schedule {
+        JobSchedule::Once(at) => return Some(*at),
+        JobSchedule::Cron(expression) => expression,
+        JobSchedule::OnWake { .. } => return None,
+    };
+    let tz: Tz = tz_name.parse().unwrap_or(UTC);
+    CronSchedule::parse(expression)
+        .ok()?
+        .next_after_in_tz(&Utc::now(), tz)
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// How many recent runs `cron_list` returns for each routine.
+const LIST_RECENT_RUNS: i64 = 5;
+
+/// Lists the user's routines with schedule details, dedicated `chat_id`, and recent run history.
+struct ThingyCronListTool {
+    user: Arc<User>,
+}
+
+#[async_trait]
+impl Tool for ThingyCronListTool {
+    fn name(&self) -> &str {
+        "cron_list"
+    }
+
+    fn description(&self) -> &str {
+        "List the user's scheduled routines with their IDs, names, schedules, enabled state, \
+         dedicated chat_id, last_run_at, next_run_at, recent_runs (status, whether the user was \
+         notified, and a short note), and tasks. Use chat_read or chat_search with chat set to a \
+         routine's chat_id to inspect its past messages and tool calls."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let timezone = self
+            .user
+            .get_timezone()
+            .await
+            .unwrap_or_else(|_| "UTC".to_owned());
+        let crons = self.user.list_crons().await?;
+        let runs = self.user.recent_cron_runs(LIST_RECENT_RUNS).await?;
+        let mut by_cron: HashMap<String, Vec<Value>> = HashMap::new();
+
+        for run in runs {
+            by_cron.entry(run.cron_id).or_default().push(json!({
+                "started_at": run.started_at.to_rfc3339(),
+                "finished_at": run.finished_at.map(|t| t.to_rfc3339()),
+                "status": run.status,
+                "notified": run.notified,
+                "note": run.note,
+            }));
+        }
+
+        let routines: Vec<Value> = crons
+            .into_iter()
+            .map(|cron| {
+                let next_run_at = next_run(&decode_schedule(cron.schedule.clone()), &timezone)
+                    .map(|t| t.to_rfc3339());
+                let recent_runs = by_cron.remove(&cron.id).unwrap_or_default();
+                json!({
+                    "id": cron.id,
+                    "label": cron.label,
+                    "schedule": cron.schedule,
+                    "enabled": cron.enabled,
+                    "run_once": cron.run_once,
+                    "chat_id": cron.chat_id,
+                    "last_run_at": cron.last_run_at,
+                    "next_run_at": next_run_at,
+                    "task": cron.prompt,
+                    "recent_runs": recent_runs,
+                })
+            })
+            .collect();
+
+        Ok(ToolResult::success(
+            ctx.tool_call_id,
+            json!({
+                "timezone": timezone,
+                "routines": routines,
+            })
+            .to_string(),
+        ))
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Listing routines".to_owned()
+    }
+}
+
 /// `cron_create`, saying that its task is a note a later run reads alone.
 const CRON_CREATE: &str = "Create a repeating routine. The schedule is a POSIX 5-field cron \
-     expression (minute hour day_of_month month day_of_week) in the user's time zone. Each run \
-     starts fresh and sees only the task, so write it as a complete note to yourself: what to \
-     do, what to tell the user and when to stay quiet.";
+     expression (minute hour day_of_month month day_of_week) in the user's time zone. Each \
+     routine runs in its own dedicated chat, starts fresh and sees only the task, so write it \
+     as a complete note to yourself: what to do, what to tell the user and when to stay quiet.";
 /// `schedule_once`, likewise.
 const SCHEDULE_ONCE: &str = "Schedule a one-time task, such as a reminder, at a date and time. \
-     A time without an offset is the user's local time; give an offset for a time elsewhere. The \
-     run starts fresh and sees only the task, so write it as a complete note to yourself.";
+     A time without an offset is the user's local time; give an offset for a time elsewhere. \
+     The run uses its own dedicated chat, starts fresh and sees only the task, so write it as \
+     a complete note to yourself.";
 
 pub fn register_tools(
     registry: &mut ToolRegistry,
     store: Store,
-    user: &str,
-    session_id: &str,
+    user: Arc<User>,
     timezone: Option<&str>,
 ) {
-    let cron_store = Arc::new(match session_id.parse() {
-        Ok(id) => ThingyCronStore::in_chat(
-            store,
-            SessionRef {
-                user: user.to_owned(),
-                id,
-            },
-        ),
-        Err(_) => ThingyCronStore::for_user(store, user),
-    });
+    let user_id = user.id().to_owned();
+    let cron_store = Arc::new(ThingyCronStore::for_user(store, &user_id));
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
-    let user_meta = json!({"user_id": user, "session_id": session_id});
+    let user_meta = json!({"user_id": user_id});
 
     registry.register(tools::described(
         Arc::new(CronCreateTool::with_metadata(
@@ -494,7 +571,7 @@ pub fn register_tools(
         )),
         CRON_CREATE,
     ));
-    registry.register(Arc::new(CronListTool::new(cron_registry.clone())));
+    registry.register(Arc::new(ThingyCronListTool { user }));
     registry.register(Arc::new(CronEditTool::new(cron_registry.clone())));
     registry.register(Arc::new(CronDeleteTool::new(cron_registry.clone())));
     // schedule_once reads a datetime without an offset in this timezone; the
@@ -502,7 +579,7 @@ pub fn register_tools(
     registry.register(tools::described(
         Arc::new(ScheduleOnceTool::with_metadata(
             cron_registry,
-            json!({"user_id": user, "session_id": session_id, "timezone": timezone}),
+            json!({"user_id": user_id, "timezone": timezone}),
         )),
         SCHEDULE_ONCE,
     ));

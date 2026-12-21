@@ -1,6 +1,13 @@
 //! The user's routines as the phone lists and edits them.
 
-use super::{Store, cron_jobs::task_label, format_time, sessions::follow_routine_label};
+use super::{
+    Store,
+    chats::{SessionChat, ensure_session},
+    cron_jobs::task_label,
+    format_time, pg_text,
+    sessions::follow_routine_label,
+    updates::{Readers, UpdateOp, log_chat},
+};
 use crate::{
     account::user::UserKey,
     protocol::Cron,
@@ -8,10 +15,26 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
+use flashmind::core::Conversation;
 use sqlx::Row;
 use std::time::Duration;
 use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
+
+/// How many recorded runs are kept per routine for inspection.
+const MAX_CRON_RUNS: i64 = 20;
+
+/// One recorded run of a routine, kept even when the run stayed quiet or failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CronRun {
+    pub id: String,
+    pub cron_id: String,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub status: String,
+    pub notified: bool,
+    pub note: String,
+}
 
 /// Where a routine's name came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, AsRefStr, EnumString)]
@@ -82,7 +105,7 @@ fn place_once(schedule: &str) -> Option<bool> {
 impl Store {
     pub(crate) async fn list_crons(&self, user: &UserKey) -> Result<Vec<Cron>> {
         let rows = sqlx::query(
-            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at
+            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id
              FROM crons WHERE user_id=$1 AND group_id IS NULL ORDER BY created_at DESC LIMIT 100",
         )
         .bind(user.as_ref())
@@ -100,6 +123,7 @@ impl Store {
                     run_once: r.try_get(6)?,
                     last_run_at: r.try_get::<Option<DateTime<Utc>>, _>(7)?.map(format_time),
                     next_run_at: None,
+                    chat_id: r.try_get::<Option<Uuid>, _>(8)?.map(|id| id.to_string()),
                 })
             })
             .collect()
@@ -129,9 +153,10 @@ impl Store {
         check_schedule(schedule)?;
         self.check_place_schedule(user, schedule).await?;
         let id = Uuid::new_v4().to_string();
+        let chat_id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, label_source)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(user.as_ref())
         .bind(&id)
@@ -139,6 +164,7 @@ impl Store {
         .bind(prompt)
         .bind(schedule)
         .bind(place_once(schedule).unwrap_or(false))
+        .bind(chat_id)
         .bind(source.as_ref())
         .execute(&self.pool)
         .await?;
@@ -307,6 +333,195 @@ impl Store {
                 .rows_affected();
         self.notify_crons_changed();
         Ok(deleted > 0)
+    }
+
+    /// Opens routine `id`'s dedicated chat, creating the chat row if needed, and returns its id.
+    /// Returns `None` when the user has no such routine.
+    pub(crate) async fn open_cron_chat(&self, user: &UserKey, id: &str) -> Result<Option<Uuid>> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT label, chat_id FROM crons
+             WHERE user_id=$1 AND id=$2 AND group_id IS NULL FOR UPDATE",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        let label: String = row.try_get(0)?;
+        let stored_chat: Option<Uuid> = row.try_get(1)?;
+        let mut chat = stored_chat.unwrap_or_else(Uuid::new_v4);
+        let mut chat_changed = stored_chat.is_none();
+
+        let mut session = ensure_session(&mut tx, user.as_ref(), chat).await?;
+
+        if session == SessionChat::Taken {
+            chat = Uuid::new_v4();
+            chat_changed = true;
+            session = ensure_session(&mut tx, user.as_ref(), chat).await?;
+
+            if session != SessionChat::New {
+                bail!("a fresh chat id was already taken");
+            }
+        }
+
+        if chat_changed {
+            sqlx::query("UPDATE crons SET chat_id=$3 WHERE user_id=$1 AND id=$2")
+                .bind(user.as_ref())
+                .bind(id)
+                .bind(chat)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        sqlx::query(
+            "INSERT INTO sessions (chat_id, context) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(chat)
+        .bind(serde_json::to_string(&Conversation::new())?)
+        .execute(&mut *tx)
+        .await?;
+
+        let titled = if !label.is_empty() {
+            sqlx::query(
+                "UPDATE chats SET title = $2, title_routine = $3, titled_at = now()
+                 WHERE id = $1 AND kind = 'session' AND NOT title_manual
+                   AND ($4 OR title_routine IS NULL)
+                   AND (title IS DISTINCT FROM $2 OR title_routine IS DISTINCT FROM $3)",
+            )
+            .bind(chat)
+            .bind(&label)
+            .bind(id)
+            .bind(session == SessionChat::New)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0
+        } else {
+            false
+        };
+
+        let bumped = if session == SessionChat::New || titled {
+            log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?
+        } else {
+            Vec::new()
+        };
+
+        tx.commit().await?;
+        self.announce(&bumped);
+
+        if chat_changed {
+            self.notify_crons_changed();
+        }
+
+        Ok(Some(chat))
+    }
+
+    /// Records that a routine run started, pruning older rows beyond `MAX_CRON_RUNS`.
+    /// Silently does nothing when the routine was deleted before the run began.
+    pub(crate) async fn record_cron_run_start(
+        &self,
+        user: &UserKey,
+        cron_id: &str,
+        run_id: &str,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let inserted = sqlx::query(
+            "INSERT INTO cron_runs (id, user_id, cron_id, status)
+             SELECT $1, user_id, id, 'running'
+             FROM crons
+             WHERE user_id = $2 AND id = $3
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(run_id)
+        .bind(user.as_ref())
+        .bind(cron_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        if inserted > 0 {
+            sqlx::query(
+                "DELETE FROM cron_runs
+                 WHERE user_id = $1 AND cron_id = $2 AND id NOT IN (
+                     SELECT id FROM cron_runs
+                     WHERE user_id = $1 AND cron_id = $2
+                     ORDER BY started_at DESC, id DESC
+                     LIMIT $3
+                 )",
+            )
+            .bind(user.as_ref())
+            .bind(cron_id)
+            .bind(MAX_CRON_RUNS)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Records how a routine run ended, whether it notified the user, and a short note.
+    pub(crate) async fn record_cron_run_finish(
+        &self,
+        run_id: &str,
+        status: &str,
+        notified: bool,
+        note: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE cron_runs
+             SET finished_at = now(), status = $2, notified = $3, note = $4
+             WHERE id = $1",
+        )
+        .bind(run_id)
+        .bind(status)
+        .bind(notified)
+        .bind(pg_text(note))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Up to `per_routine` most recent runs for each of `user`'s routines, newest first.
+    pub(crate) async fn recent_cron_runs(
+        &self,
+        user: &UserKey,
+        per_routine: i64,
+    ) -> Result<Vec<CronRun>> {
+        let rows = sqlx::query(
+            "SELECT id, cron_id, started_at, finished_at, status, notified, note
+             FROM (
+                 SELECT id, cron_id, started_at, finished_at, status, notified, note,
+                        row_number() OVER (
+                            PARTITION BY cron_id ORDER BY started_at DESC, id DESC
+                        ) AS rn
+                 FROM cron_runs
+                 WHERE user_id = $1
+             ) ranked
+             WHERE rn <= $2
+             ORDER BY cron_id, started_at DESC, id DESC",
+        )
+        .bind(user.as_ref())
+        .bind(per_routine)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(CronRun {
+                    id: r.try_get(0)?,
+                    cron_id: r.try_get(1)?,
+                    started_at: r.try_get(2)?,
+                    finished_at: r.try_get(3)?,
+                    status: r.try_get(4)?,
+                    notified: r.try_get(5)?,
+                    note: r.try_get(6)?,
+                })
+            })
+            .collect()
     }
 }
 

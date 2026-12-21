@@ -18,7 +18,7 @@ test("routine list and editor retain their interactive elements across updates",
   Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const host = dom.window.document.getElementById("root"); assert.ok(host);
   const root = createRoot(host);
-  const routine: Cron = { id: "one", label: "Morning", prompt: "Summarise", schedule: "0 8 * * *", enabled: true, created_at: "", run_once: false, last_run_at: null, next_run_at: null };
+  const routine: Cron = { id: "one", label: "Morning", prompt: "Summarise", schedule: "0 8 * * *", enabled: true, created_at: "", run_once: false, last_run_at: null, next_run_at: null, chat_id: null };
   const list = (rows: Cron[]) => createElement(RoutinesList, { list: rows, selected: 0, mode: "list", loaded: true, error: "", summary: "1 on", grants: 0, hints: { items: [], link: null, avatar: null, live: null }, act() {}, pick() {}, menu() {} });
   const form: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", error: "", busy: false, suggest: { kind: "idle" }, labelKey: 0 };
   const editor = () => createElement(RoutineEditor, { form, hints: { items: [], link: null, avatar: null, live: null }, input: (key, value) => { form[key] = value; }, repeat() {}, day() {}, suggest() {}, go() {}, cancel() {} });

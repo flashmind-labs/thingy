@@ -277,6 +277,7 @@ pub fn run() {
             settings::routines::create_cron,
             settings::routines::delete_cron,
             settings::routines::list_crons,
+            settings::routines::open_cron_chat,
             settings::routines::run_cron,
             settings::routines::suggest_cron_name,
             settings::routines::toggle_cron,
