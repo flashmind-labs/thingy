@@ -80,6 +80,15 @@ function escapeAtRoot() {
   windowHooks?.escapeAtRoot();
 }
 
+/// Opens the main Thingy window from the quick bar, landing on the open chat if one is showing.
+function openThingy() {
+  if (S.link === "linked" && S.view === "chat" && S.session) {
+    return toWindow({ chat: { session: S.session } });
+  }
+
+  return invoke("open_center").catch(() => {});
+}
+
 export function chatsKeys(e: KeyboardEvent, cmd: boolean) {
   const { list, mode } = S.chats, c = list[S.chats.sel];
   const key = e.key.toLowerCase();
@@ -196,6 +205,10 @@ document.addEventListener("keydown", e => {
   if ($("#viewer")) return viewerKeys(e, cmd);
   if (LV.on && liveKeys(e, cmd)) return;
   if (cmd && e.key === "/") { e.preventDefault(); return toggleShortcuts(); }
+  if (!PANE && cmd && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === "o") {
+    e.preventDefault();
+    return openThingy();
+  }
   if (e.key === "Escape" && LV.on) { e.preventDefault(); return invoke("cancel_live").catch(() => {}); }
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); if (!back()) escapeAtRoot(); return; }
   if (S.view === "link" || S.view === "revoked") return;

@@ -62,7 +62,7 @@ fn menu(app: &AppHandle, thingy: &Thingy) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, id, title, enabled, keys)?)
     };
     let separator = || menu.append(&PredefinedMenuItem::separator(app)?);
-    item("open-center", "Open Thingy", true, None)?;
+    item("open-center", "Open Thingy", true, Some("CmdOrCtrl+o"))?;
     item("open-bar", "Quick chat", true, None)?;
     // A menu shortcut cannot show a double tap, so it gets a line of its own.
     let shortcut = if cfg!(target_os = "windows") {

@@ -35,3 +35,8 @@ test("the quick bar's voice note shows only where live mode can run", () => {
   assert.ok(note({ server: true, live: true }));
   assert.ok(!note({ server: true, live: false }));
 });
+
+test("the quick bar lists ⌘O to open Thingy", () => {
+  const quick = visibleShortcuts({ server: false, live: false }).find(s => s.title === "Quick bar");
+  assert.deepEqual(quick?.rows, [{ keys: "⌘O", does: "Open Thingy" }]);
+});
