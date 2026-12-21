@@ -7,6 +7,7 @@ use crossterm::{
     style::{Print, PrintStyledContent, Stylize},
     terminal::{self, Clear, ClearType},
 };
+use flashmind::types::ReasoningLevel;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{
@@ -90,8 +91,9 @@ impl<W: Write> View<W> {
                 prompt,
                 chat,
                 history,
+                thinking,
                 models,
-            } => Some(header(prompt, chat, history, models)),
+            } => Some(header(prompt, chat, history, *thinking, models)),
             EvalEvent::Result { model, id, .. } if self.mode == Mode::Plain => {
                 self.board.apply(event.clone(), now);
                 let line = self.board.run(model).and_then(|run| {
@@ -420,13 +422,25 @@ impl Board {
 }
 
 /// The input, shown once at the top.
-fn header(prompt: &str, chat: &str, history: &str, models: &[String]) -> Vec<Line> {
-    vec![
+fn header(
+    prompt: &str,
+    chat: &str,
+    history: &str,
+    thinking: Option<ReasoningLevel>,
+    models: &[String],
+) -> Vec<Line> {
+    let mut lines = vec![
         Line::new(Tone::Bold, format!("Prompt: {prompt}")),
         Line::new(Tone::Plain, format!("Chat:   {chat}, from {history}")),
         Line::new(Tone::Plain, format!("Models: {}", models.join(", "))),
-        Line::new(Tone::Plain, ""),
-    ]
+    ];
+
+    if let Some(thinking) = thinking {
+        lines.push(Line::new(Tone::Plain, format!("Thinking: {thinking}")));
+    }
+
+    lines.push(Line::new(Tone::Plain, ""));
+    lines
 }
 
 /// One call: how it went, its name and short arguments.

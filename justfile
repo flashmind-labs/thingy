@@ -127,7 +127,7 @@ test: test-db
     THINGY_TEST_DATABASE_URL={{test_db_url}} cargo test -p thingy-server
 
 # Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
-# Add --fresh or --before-message TEXT, --max-calls N (25 by default) and --sequential.
+# Add --fresh or --before-message TEXT, --thinking LEVEL, --max-calls N and --sequential.
 # Shows the runs live on a terminal; the report goes to the file.
 # Compare models on one prompt in a chat, acting on nothing: just eval-models .dev/evals/x.md --user ID --chat ID --prompt "..." --models a,b
 [positional-arguments]

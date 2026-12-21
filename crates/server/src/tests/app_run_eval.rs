@@ -171,6 +171,7 @@ fn the_report_shows_what_would_have_been_sent() {
         chat: "chat".to_owned(),
         prompt: "ask them".to_owned(),
         models: vec!["openrouter:vendor/model".to_owned()],
+        thinking: Some(ReasoningLevel::High),
         fresh: true,
         before_message: None,
         max_calls: Some(25),
@@ -196,8 +197,9 @@ fn the_report_shows_what_would_have_been_sent() {
         ..ModelRun::default()
     };
 
-    let report = report(&request, &History::Fresh, &[run]);
+    let report = report(&request, &History::Fresh, ReasoningLevel::High, &[run]);
 
+    assert!(report.contains("- Thinking: high"));
     assert!(report.contains("| openrouter:vendor/model | replied | 2 | 1 |"));
     assert!(report.contains("### Would have sent"));
     assert!(report.contains("\"body\": \"the full text\""));

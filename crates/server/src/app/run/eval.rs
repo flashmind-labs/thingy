@@ -32,7 +32,7 @@ use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, CancellationToken, Conversation, ConversationEntry},
     types::{
-        AgentEvent, AgentInput, Model, ToolRegistry,
+        AgentEvent, AgentInput, Model, ReasoningLevel, ToolRegistry,
         tool::{Tool, ToolContext, ToolResult},
     },
 };
@@ -338,10 +338,12 @@ impl App {
                 said,
             }),
         };
+        let thinking = request.thinking.unwrap_or(self.llm.reasoning);
         let _ = events.send(EvalEvent::Started {
             prompt: request.prompt.clone(),
             chat: request.chat.clone(),
             history: history_label(&history),
+            thinking: Some(thinking),
             models: models.iter().map(Model::to_string).collect(),
         });
         let started = Instant::now();
@@ -379,7 +381,7 @@ impl App {
             started.elapsed().as_secs()
         );
 
-        Ok(report(request, &history, &runs))
+        Ok(report(request, &history, thinking, &runs))
     }
 
     /// The chat's history the runs start from, never saved back, and what they may see.
@@ -517,11 +519,12 @@ impl App {
         )
         .await;
 
+        let thinking = request.thinking.unwrap_or(self.llm.reasoning);
         let mut llm = self
             .llm
             .with_model(model.clone())
             .with_user(user.id())
-            .with_reasoning(self.llm.reasoning);
+            .with_reasoning(thinking);
         if let Some(routing) = self.models.routing(model) {
             llm.provider_preferences = Some(routing.clone());
         }
@@ -1020,12 +1023,18 @@ fn short(text: &str, max: usize) -> String {
 }
 
 /// The Markdown report: a table of all runs, then each run's calls and reply.
-pub(crate) fn report(request: &EvalModels, history: &History, runs: &[ModelRun]) -> String {
+pub(crate) fn report(
+    request: &EvalModels,
+    history: &History,
+    thinking: ReasoningLevel,
+    runs: &[ModelRun],
+) -> String {
     let mut out = String::new();
     let start = history_label(history);
     let _ = writeln!(out, "# Model eval\n");
     let _ = writeln!(out, "- Prompt: {}", request.prompt);
     let _ = writeln!(out, "- Chat: {}, from {start}", request.chat);
+    let _ = writeln!(out, "- Thinking: {thinking}");
     match request.max_calls {
         Some(max) => {
             let _ = writeln!(

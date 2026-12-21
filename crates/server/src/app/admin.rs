@@ -18,6 +18,7 @@ const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-mem
 /// The admin command that runs an [`EvalModels`].
 pub const EVAL_MODELS: &str = "eval-models";
 use anyhow::{Context, Result};
+use flashmind::types::ReasoningLevel;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,6 +110,9 @@ pub struct EvalModels {
     pub prompt: String,
     /// Models as the config names them, such as `openrouter:vendor/model`.
     pub models: Vec<String>,
+    /// Thinking level; uses the server's configured default when omitted.
+    #[serde(default)]
+    pub thinking: Option<ReasoningLevel>,
     /// Start with no history.
     #[serde(default)]
     pub fresh: bool,
@@ -133,6 +137,8 @@ pub enum EvalEvent {
         chat: String,
         /// Where the history starts, in words.
         history: String,
+        #[serde(default)]
+        thinking: Option<ReasoningLevel>,
         models: Vec<String>,
     },
     Thinking {

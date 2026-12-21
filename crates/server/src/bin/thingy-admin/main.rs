@@ -6,7 +6,11 @@
 mod view;
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::Parser;
+use clap::{
+    Parser,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
+use flashmind::types::ReasoningLevel;
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, IsTerminal, Read, Write},
@@ -38,6 +42,9 @@ struct EvalArgs {
     /// Comma-separated, such as openrouter:vendor/a,openrouter:vendor/b.
     #[arg(long, value_delimiter = ',', required = true)]
     models: Vec<String>,
+    /// Thinking level; uses the server's configured default when left out.
+    #[arg(long, value_parser = parse_thinking())]
+    thinking: Option<ReasoningLevel>,
     /// Start with no history instead of the chat's.
     #[arg(long, conflicts_with = "before_message")]
     fresh: bool,
@@ -77,6 +84,7 @@ fn eval(eval: EvalArgs) -> Result<()> {
         chat: eval.chat,
         prompt: eval.prompt,
         models: eval.models,
+        thinking: eval.thinking,
         fresh: eval.fresh,
         before_message: eval.before_message,
         max_calls: eval.max_calls,
@@ -150,6 +158,12 @@ fn read_lines(stream: UnixStream) -> mpsc::Receiver<io::Result<String>> {
     lines
 }
 
+const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn parse_thinking() -> impl TypedValueParser<Value = ReasoningLevel> {
+    PossibleValuesParser::new(THINKING_LEVELS).try_map(|value| value.parse::<ReasoningLevel>())
+}
+
 /// Sends `line` to the admin socket and returns the connection to read the reply from.
 fn send(line: &str) -> Result<UnixStream> {
     let socket = env::var("THINGY_ADMIN_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET.to_owned());
@@ -158,3 +172,7 @@ fn send(line: &str) -> Result<UnixStream> {
     writeln!(stream, "{line}")?;
     Ok(stream)
 }
+
+#[cfg(test)]
+#[path = "../../tests/bin_admin_main.rs"]
+mod tests;

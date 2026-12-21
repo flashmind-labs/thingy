@@ -6,6 +6,7 @@ fn started(models: &[&str]) -> EvalEvent {
         prompt: "Find the invoice".to_owned(),
         chat: "chat-1".to_owned(),
         history: "the chat's history".to_owned(),
+        thinking: Some(ReasoningLevel::High),
         models: models.iter().map(|model| (*model).to_owned()).collect(),
     }
 }
@@ -183,6 +184,7 @@ fn plain_output_has_no_terminal_codes() {
     let text = String::from_utf8(out).unwrap();
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(!text.contains("hmm"), "{text}");
+    assert!(text.contains("Thinking: high"), "{text}");
     assert!(
         text.contains("[a] NOT DONE mail_send {\"to\":\"x\"}"),
         "{text}"
