@@ -99,3 +99,21 @@ test("a secret lists the hosts it is always allowed on, and Remove takes one bac
   await expect(always).toHaveCount(0);
   expect(await calls(page, "forget_secret_allow")).toEqual([{ name: "EXAMPLE_TOKEN", host: "api.example.com" }]);
 });
+
+test("narrow settings keeps navigation and a secret draft through a system theme change", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openDesktop(page, { ...base, list_secrets: [] });
+  const sheet = await openSecrets(page);
+  await page.setViewportSize({ width: 480, height: 720 });
+  await expect(sheet.getByRole("navigation", { name: "Settings pages" })).toBeVisible();
+
+  const hosts = sheet.getByLabel("Allowed hosts");
+  await hosts.fill("api.example.com");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "classic-light");
+  await expect(hosts).toBeFocused();
+  await expect(hosts).toHaveValue("api.example.com");
+  expect(await sheet.locator(".dset-page").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await sheet.getByRole("button", { name: "Close settings" }).click();
+  await expect(sheet).toHaveCount(0);
+});

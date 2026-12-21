@@ -276,7 +276,7 @@ const pageHost = createRef<HTMLDivElement>();
 
 /// The sheet's frame, which Settings renders its content in. The window
 /// hands it over (sheet.ts), so the bar never loads the window's modules.
-export interface SettingsSheetOwner { show(sheet: HTMLElement, content: ReactNode): void }
+export interface SettingsSheetOwner { close(): void; show(sheet: HTMLElement, content: ReactNode): void }
 let sheetOwner: SettingsSheetOwner | null = null;
 export function connectSettingsSheet(owner: SettingsSheetOwner) { sheetOwner = owner; }
 
@@ -290,6 +290,7 @@ function showSheet(sheet: HTMLElement, content: ReactNode) {
 function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPath, version: string) {
   const openPage = (page: SettingsPage) => goTo(selectPage(page));
   showSheet(sheet, createElement(SettingsShell, {
+    close: () => sheetOwner?.close(),
     navigation: createElement(SettingsNavigation, { pages, path, version, subs: subEntries, pageName: settingsPageLabel, subName: subLabel, count: navCount, openPage, openSub: (sub: SettingsSub) => goTo(openSub(sub)) }),
     breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage }),
     children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,

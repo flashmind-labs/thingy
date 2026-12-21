@@ -93,7 +93,7 @@ export function finish(id: string | null, turn: Turn) {
 
   turnState(turn).folded = foldsWhenDone(turnState(turn));
   drawWork(turn);
-  replyActs(turn);
+  replyActs(turn, turnState(turn).ended);
   if (turnState(turn).user) loadTurnAgent(id, turn);
   if (id) void loadArguments(id, turn);
   const e = live.get(id);
@@ -186,7 +186,7 @@ export function follow(id: string | null, first: Turn) {
     // Cut short by the message sent into it: its steps stay as they showed.
     turnState(was).folded = false;
     drawWork(was);
-    replyActs(was);
+    replyActs(was, turnState(was).ended);
 
     turnState(next).user = true;
     turnState(next).begun = Date.now();

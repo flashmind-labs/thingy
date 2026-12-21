@@ -72,5 +72,6 @@ function trapTab(e: KeyboardEvent, sheet: HTMLElement) {
 }
 
 connectSettingsSheet({
+  close: closeSettings,
   show: (_sheet, content) => { const open = settingsOpen; if (open) flushSync(() => open.render(content)); },
 });

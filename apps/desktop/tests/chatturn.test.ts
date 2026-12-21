@@ -19,7 +19,7 @@ const SESSION = "00000000-0000-4000-8000-000000000001";
 const PROMPT = "Will it rain tomorrow?";
 const prompt: HistoryTurn = { role: "user", text: PROMPT, html: `<p>${PROMPT}</p>`, at: 1, images: [], model: "", thinking: "" };
 const answered: HistoryTurn = {
-  role: "assistant",
+  role: "assistant", at: 2,
   steps: [{ kind: "tool", name: "show_cards", label: "Showing the forecast", success: true, route: null, shown: null, file: null, images: [], products: null, cards: '<div class="dprods"><div class="dprod">Forecast</div></div>', chart: null, choice: null, agent: null, output: "", arguments: null }, { kind: "text", html: "<p>No rain tomorrow, 21 degrees.</p>" }],
   replies: ["And the weekend?", "What about Paris?"],
   model: "",

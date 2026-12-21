@@ -90,6 +90,7 @@ test("transcript updates keep the React-owned user prompt through later events",
     };
   });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.clock.setFixedTime(new Date("2026-03-04T11:10:00Z"));
   await page.locator("#ask").fill("Original question");
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "promptEvents"))).toBe("function");
@@ -104,6 +105,13 @@ test("transcript updates keep the React-owned user prompt through later events",
   await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "text", segment: 0, html: "<p>Reply</p>" }));
   await expect(page.locator(".dcoderen.agent")).toContainText("Reply");
   await expect(prompt).toContainText("Transcribed question");
+  const times = page.locator("#body time.dmessage-time");
+  await expect(times).toHaveCount(1);
+  await expect(times.first()).toHaveAttribute("datetime", "2026-03-04T11:10:00.000Z");
+  await page.clock.setFixedTime(new Date("2026-03-04T11:11:00Z"));
+  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "finished", status: "completed" }));
+  await expect(times).toHaveCount(2);
+  await expect(times.last()).toHaveAttribute("datetime", "2026-03-04T11:11:00.000Z");
 });
 
 test("history refresh keeps a selected user prompt while answers update", async ({ page }) => {
@@ -238,4 +246,23 @@ test("reply copy reports success and failure without replacing its focused butto
   await expect(button).toBeEnabled();
   await expect(button).toBeFocused();
   await expect(page.locator("body > textarea")).toHaveCount(0);
+});
+
+test("Simple shows separate local prompt and reply times and updates them on sync", async ({ page }) => {
+  const at = await page.evaluate(() => new Date(2026, 4, 8, 9, 3).getTime());
+  const user = { role: "user", text: "Check progress", at, images: [], model: "", thinking: "" };
+  const reply = { role: "assistant", at: at + 120000, steps: [{ kind: "text", html: "<p>All done.</p>" }], replies: [], model: "" };
+  await openDesktop(page, { open_session: [user, reply], session_agents: [], session_files: [], session_sources: [] }, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  const stamps = page.locator("#body time.dmessage-time");
+  await expect(stamps).toHaveText(["09:03", "09:05"]);
+  await expect(stamps.last()).toHaveAttribute("datetime", new Date(reply.at).toISOString());
+  await expect(stamps.last()).toHaveCSS("opacity", "1");
+  await expect(stamps.last().locator("..")).toHaveCSS("opacity", "1");
+
+  await page.evaluate(history => {
+    window.__navigation.respond("open_session", history);
+    window.__navigation.emit("sessions-changed", "chat-example");
+  }, [user, { ...reply, at: at + 180000 }]);
+  await expect(stamps).toHaveText(["09:03", "09:06"]);
 });

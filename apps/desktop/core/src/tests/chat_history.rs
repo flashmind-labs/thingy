@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn with_labels_prefers_the_live_description() {
     let turns = vec![Turn::Assistant {
+        at: None,
         steps: vec![
             ReplyStep::Tool(Box::new(tool_step(
                 "memory",
@@ -178,6 +179,7 @@ fn details_blank_secrets_and_stay_short() {
 #[test]
 fn with_arguments_fills_the_calls_the_server_kept() {
     let turns = vec![Turn::Assistant {
+        at: None,
         steps: vec![
             ReplyStep::Tool(Box::new(tool_step("web_search", "c1", "[]", true))),
             ReplyStep::Tool(Box::new(tool_step("web_search", "c2", "[]", true))),
@@ -256,4 +258,19 @@ fn an_ask_user_result_redraws_its_card_answered() {
     );
     assert!(tool_step(ASK_USER, "c1", picked, false).choice.is_none());
     assert!(tool_step("web_search", "c1", picked, true).choice.is_none());
+}
+
+#[test]
+fn history_keeps_the_reply_time() {
+    let entry = HistoryEntry::Assistant {
+        content: "Done.".into(),
+        timestamp: 1234,
+        tools: Vec::new(),
+        memory_score: None,
+        reasoning: String::new(),
+        model: String::new(),
+    };
+
+    let reply = turn(entry, &mut Pictures::new(Ok(Vec::new())));
+    assert!(matches!(reply, Turn::Assistant { at: Some(1234), .. }));
 }

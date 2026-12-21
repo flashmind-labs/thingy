@@ -77,6 +77,8 @@ pub enum Turn {
     },
     /// What Thingy did in one turn, step by step in order.
     Assistant {
+        /// When the last reply text was sent, in milliseconds. Tool-only turns have none.
+        at: Option<i64>,
         steps: Vec<ReplyStep>,
         replies: Vec<String>,
         /// The model that wrote it, empty when the server did not say.
@@ -685,6 +687,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
         },
         HistoryEntry::Assistant {
             content,
+            timestamp,
             tools,
             model,
             reasoning,
@@ -713,6 +716,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             let mut steps = steps;
             let stopped = take_stopped(&mut steps);
             Turn::Assistant {
+                at: (!content.trim().is_empty()).then_some(timestamp),
                 cut_short,
                 stopped,
                 steps,

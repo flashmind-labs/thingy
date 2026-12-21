@@ -44,7 +44,7 @@ export function newTurn(question: string, images?: PicRef[], files?: AskFile[]) 
 /// A turn for `question` at the end of chat body `owner`, which need not be on screen.
 export function turnIn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
   const turn = makeTurn(owner, question, images, files);
-  if (question) setView(turn, { fresh: true });
+  if (question) setView(turn, { fresh: true, at: Date.now() });
   appendTurn(turn);
   if (question) void drawPrompt(turn, question);
   return turn;
@@ -144,7 +144,7 @@ export function drawWork(turn: Turn) {
   const work: WorkView = {
     key,
     // A turn that ended having done nothing, such as one a second prompt sent into the run cut at once, has nothing to head, as when read back.
-    heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: data.begun, ms, stats: "", turn: null, opened: false }) : null,
+    heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: null, ms, stats: "", turn: null, opened: false }) : null,
     blocks,
     live: running ? liveLine(steps, data.holdups, data.begun) : null,
     running,

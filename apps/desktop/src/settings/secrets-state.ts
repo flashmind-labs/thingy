@@ -57,7 +57,7 @@ export interface UpdateRequest {
 export type Checked<T> = { kind: "send"; request: T } | { kind: "unchanged" } | { kind: "invalid"; error: SecretError };
 
 export const NAME_HINT = "Capital letters, digits and _, starting with a letter.";
-export const HOSTS_HINT = "Comma or newline separated, such as api.github.com, *.github.com";
+export const HOSTS_HINT = "Separate hosts with commas or new lines. Use *.example.com for subdomains.";
 
 /// An environment variable name as the server takes it: `GITHUB_TOKEN`.
 const NAME_SHAPE = /^[A-Z][A-Z0-9_]*$/;

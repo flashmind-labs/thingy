@@ -1,6 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { replyHtml } from "./turn-steps-state.ts";
-import { dropFrom, setView, type Turn } from "./transcript.ts";
+import { dropFrom, setView, viewOf, type Turn } from "./transcript.ts";
 import { askText, newTurn } from "./turns.ts";
 import { scrollDown } from "./chat.ts";
 import { follow, runTurn, startRun } from "./runs.ts";
@@ -18,11 +18,10 @@ export function stoppedRow(turn: Turn, said = "Stopped") {
   setView(turn, { stopped: { message: said, retry: turnState(turn).user ? () => void rerun(turn) : null } });
 }
 
-/// Copy under a finished reply, then the agent that answered it when there
-/// was one.
-export function replyActs(turn: Turn) {
+/// Keep the reply time when the agent name arrives after the text.
+export function replyActs(turn: Turn, at: number | null = null) {
   const copy = !!replyText(replyHtml(turnState(turn).steps)), agent = turnState(turn).agent ?? null;
-  setView(turn, { actions: copy || agent ? { copy, agent } : null });
+  setView(turn, { actions: copy || agent ? { copy, agent, at: copy ? at ?? viewOf(turn).actions?.at ?? null : null } : null });
 }
 
 /// The words of a reply's markup, as the reader sees them.

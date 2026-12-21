@@ -401,13 +401,49 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dtoggle span.dtag { flex: none; display: inline-block; line-height: 15px }
 .dgroup { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px }
 .dmodels-intro { display: block; margin-bottom: 4px }
-.dsecrets { display: grid; gap: 8px }
+.dsecrets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
+.dsecrets .dcard.dsecret { padding: 16px 18px; font-family: inherit }
+.dsecrets .dsecret .head { flex-wrap: wrap; padding: 0 }
+.dsecrets .dsecret .head > svg { color: var(--accent) }
+.dsecrets .dsecret .head .tt { flex: 1 1 130px; min-width: 0 }
+.dsecret-actions { display: flex; gap: 8px }
+.dsecret-actions .dbtn.small { min-height: 28px }
+.dsecret-actions .dbtn.warn { background: transparent; border-color: transparent }
+.dsecret-actions .dbtn.warn:hover { background: var(--hover) }
+.dsecrets .dsecret .kv { padding: 14px 0 0; grid-template-columns: auto minmax(0, 1fr) }
+.dsecrets .dsecret .kv .dmono { font-size: 12.5px }
+.dsecrets .dsecret :is(.dmcp, .acts) { padding: 14px 0 0 }
+.dsecrets .dsecret .acts .dmuted { overflow-wrap: anywhere }
 .dcard.dsecret { user-select: text }
-.dcard.dsecret .dsecret-note { padding: 8px 12px 0; font-size: 12.5px }
+.dcard.dsecret .dsecret-note { padding: 8px 0 0; font-size: 12.5px }
 .dcard.dsecret .acts .dmuted { align-self: center; font-size: 12.5px }
-.dform.dsecret-add { padding: 0; gap: 10px }
+.dsecret-intro { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px }
+.dsecret-intro p { margin: 0; max-width: 46ch; text-wrap: balance; font-size: 14px; color: var(--secondary, var(--muted)); line-height: 1.55 }
+.dsecret-intro svg { width: 168px; flex: none; color: var(--accent); background: radial-gradient(circle, color-mix(in srgb, var(--accent) 20%, transparent) 1px, transparent 1px) center / 10px 10px }
+.dform.dsecret-add { padding: clamp(16px, 2vw, 24px); gap: 18px; grid-template-columns: minmax(0, 1fr) }
+.dsecrets + .dsecret-add { margin-top: 22px }
+#set-secrets .dfield { gap: 6px; grid-template-columns: minmax(0, 1fr); font-size: 13px; font-weight: 550; color: var(--fg) }
+#set-secrets .dfield small { font-weight: 400; line-height: 17px }
+.dsecret-input { position: relative; display: flex }
+.dsecret-input > svg { position: absolute; left: 12px; top: 12px; color: var(--muted); pointer-events: none }
+.dsecret-input:focus-within svg { color: var(--accent) }
+.dfield .dsecret-input :is(input,textarea) {
+  padding: 9px 12px 9px 37px; width: 100%; min-width: 0; min-height: 40px; background: var(--ink);
+  border-color: color-mix(in srgb, var(--fg) 16%, transparent); border-radius: 9px; font-size: 13.5px; font-weight: 400
+}
+.dfield .dsecret-input .dmono { font-family: var(--mono); font-size: 13px }
+.dsecret-input :is(input,textarea)::placeholder { color: var(--muted) }
+.dfield:not(.err) .dsecret-input :is(input,textarea):focus { border-color: var(--accent) }
+.dfield.err .dsecret-input :is(input,textarea) { border-color: var(--err) }
+.dsecret-footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; padding-top: 18px; border-top: 1px solid var(--line, var(--border)) }
+.dsecret-footer small { display: flex; align-items: center; gap: 6px; color: var(--secondary, var(--muted)); font-size: 12px }
+.dsecret-footer .dbtn.pri { padding: 9px 15px; font-size: 13px; margin-left: auto }
+@media (max-width: 760px) {
+  .dsecret-intro { padding-top: 8px }
+  .dsecret-intro svg { display: none }
+}
 .dcard.dsecret .head .tt { display: grid; gap: 2px }
-.dcard.dsecret .dsecret-always { display: grid; gap: 4px; padding: 8px 12px 0; font-size: 12.5px }
+.dcard.dsecret .dsecret-always { display: grid; gap: 4px; margin-top: 12px; border-top: 1px solid var(--line, var(--border)); padding-top: 12px; font-size: 12.5px }
 .dcard.dsecret .dsecret-always .dline { justify-content: space-between; gap: 8px }
 .dcard.dsecret .dsecret-always .dmono { overflow-wrap: anywhere }
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
@@ -668,7 +704,10 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dsaved.bad { background: var(--err) }
 
 /* Under a finished reply: Copy, and the agent that answered. */
+.dmessage-time { font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--muted); user-select: none }
+.turn > .dmessage-time { align-self: flex-end; margin: -6px 3px 0 0 }
 .dreplyacts { display: flex; margin: -4px 0 0 -6px }
+.dreplyacts:has(.dmessage-time) { margin-left: 0; align-items: center; gap: 6px }
 /* Prompts queued during a reply, above the hints; each sends once the reply before it finishes. */
 /* Background work: a strip above the field while agents or jobs run; it opens to list them. */
 .dcopy { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 3px 6px; border-radius: var(--radius-sm) }
@@ -1569,14 +1608,50 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dbtn.dico { width: 26px; min-height: 24px; padding: 0; justify-content: center }
 
 /* Settings, Appearance: the skins as swatches, dark then light. */
-.dskins { display: grid; gap: 6px; margin-bottom: 12px }
-.dskins small { font-size: 12px; color: var(--muted) }
-.dskins > div { display: flex; flex-wrap: wrap; gap: 6px }
-.dskin { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 13px; cursor: pointer }
-.dskin i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid color-mix(in srgb, var(--muted) 50%, transparent) }
-.dskin:hover { color: var(--fg) }
-.dskin[aria-pressed="true"] { background: var(--elev); color: var(--fg); border-color: var(--accent) }
-.dskin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dappearance {
+  --line: color-mix(in srgb, var(--fg) 14%, transparent);
+  --secondary: color-mix(in srgb, var(--muted) 78%, var(--fg));
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px
+}
+.dappearance h3, .dsecret-add h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
+.dappearance p { margin: 4px 0 0; font-size: 12.5px; line-height: 18px; color: var(--secondary) }
+.dappearance button {
+  display: flex; align-items: center; gap: 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--fg); font-size: 12.5px; cursor: pointer; text-align: left
+}
+.dappearance button:hover { border-color: var(--muted) }
+.dappearance button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); box-shadow: inset 0 0 0 1px var(--accent) }
+.dappearance button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dappearance button > svg, .dthemes button > span:last-child svg { flex: none; margin-left: auto; color: color-mix(in srgb, var(--accent) 80%, var(--fg)) }
+.dthemes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px }
+.dthemes button { flex-direction: column; align-items: stretch; padding: 5px 5px 9px; font-weight: 550; border-radius: 12px }
+.dthemes button > span:last-child { padding: 0 6px; display: flex; align-items: center; gap: 3px }
+.dpreview { position: relative; overflow: hidden; border-radius: 7px; height: clamp(56px, 8vw, 88px) }
+.dpreview > span { position: absolute; inset: 0; display: flex; justify-content: center; align-items: end }
+.dpreview .light { background: linear-gradient(120deg, #c9e8dd, #e0eceb); color: #242025 }
+.dpreview .dark { background: linear-gradient(120deg, #31594b, #393e42); color: #fff }
+.dpreview .light + .dark { clip-path: polygon(55% 0, 100% 0, 100% 100%, 45% 100%) }
+.dpreview svg { height: 100%; max-width: 100% }
+.dpreview::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #0001 }
+.dpalettes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 7px; margin-top: 12px }
+.dpalettes button { padding: 8px 10px; min-height: 39px }
+.dpalette {
+  flex: none; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px #8885;
+  background: conic-gradient(from 45deg, var(--accent) 25%, var(--fg) 25% 50%, var(--surface) 50%)
+}
+.ddetail { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 20px }
+.ddetail [role="group"] { display: flex; background: var(--line); padding: 3px; border-radius: 10px }
+.ddetail button { background: none; border: none; padding: 6px 12px; border-radius: 7px; color: var(--secondary) }
+.ddetail button:hover { color: var(--fg) }
+.ddetail button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px #0002 }
+@media (max-width: 520px) {
+  .dthemes { gap: 5px }
+  .dthemes button { font-size: 11px }
+  .dthemes button > span:last-child { padding: 0 2px }
+  .dpreview svg { height: auto }
+  .dpalettes { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+
 
 /* Pieces shared by the views built from HTML strings. */
 .dline { display: flex; align-items: center; gap: 8px }
@@ -2116,12 +2191,14 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface { display: block; position: absolute; left: 0; top: 0; width: 28px; height: 28px; max-width: none; border-radius: 50%;
   pointer-events: none; user-select: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcard .acts kbd { display: none }
-/* A reply's tools stay out of the way until the turn is pointed at, in the gap before the next turn, 10px under the text. */
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { height: 0; margin-top: -2px; opacity: 0; transition: opacity .3s var(--glide) }
+/* Keep the time visible while the reply actions appear on hover or focus. */
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { margin-top: -2px }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts:not(:has(.dmessage-time)) { height: 0 }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts > :not(.dmessage-time) { opacity: 0; transition: opacity .2s var(--glide) }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts .dcopy { align-self: flex-start; padding: 2px 6px }
 /* After sources or follow-up suggestions, Copy keeps its own row a little below the chips. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] :is(.dsources, .dreplies) + .dreplyacts { height: auto; margin-top: 2px }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts { opacity: 1 }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts > :not(.dmessage-time) { opacity: 1 }
 /* The composer's thinking picker: a chip by the mic, its menu above it. */
 .dthinkpick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
 .dthinkpick:hover, .dthinkpick[aria-expanded="true"] { color: var(--fg); background: var(--elev) }

@@ -205,25 +205,49 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 /* Adding machines and projects: the empty groups' rows, the + buttons. */
 .cc-foot > button { margin-left: auto; min-height: 22px; padding: 0 5px; display: grid; place-items: center }
 
-/* Settings, a sheet over the window, as in the mock: the pages on the left,
-   only the picked one on the right, under its breadcrumb. */
-.cc-set-scrim { position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--shade) 45%, transparent); display: flex; align-items: center; justify-content: center }
-.cc-set { width: min(1040px, 92%); height: min(720px, 88%); display: grid; grid-template-columns: 218px minmax(0, 1fr); border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: 0 20px 60px color-mix(in srgb, var(--shade) 50%, transparent); overflow: hidden; outline: 0 }
-.cc-set .dset-nav { padding: 14px 8px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: color-mix(in srgb, var(--fg) 1.2%, transparent); scrollbar-width: thin }
-.cc-set .dset-nav > b { padding: 0 10px; font-size: 15px; font-weight: 600 }
-.cc-set .dset-nav > b { margin-bottom: 10px }
-.cc-set .dset-nav > small.dset-ver { margin-top: auto; padding: 10px 10px 0; font-size: 11.5px; color: var(--muted) }
-.cc-set .dset-pages { display: flex; flex-direction: column; gap: 2px }
-.cc-set .dset-pages .cc-si { padding: 6px 10px }
-.cc-set .dset-pages .cc-si.sub { padding: 4px 10px 4px 24px; font-size: 12.5px; color: var(--muted) }
-.cc-set .dset-pages .cc-si.sub[aria-current="true"] { color: var(--fg) }
+/* Desktop settings */
+.cc-set-scrim {
+  position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--shade) 45%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px)
+}
+.cc-set {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Rubik, var(--body);
+  --gutter: clamp(20px, 3.6vw, 46px);
+  --line: color-mix(in srgb, var(--fg) 12%, transparent);
+  --secondary: color-mix(in srgb, var(--muted) 78%, var(--fg));
+  width: min(1040px, 94%); height: min(720px, 91%); display: grid; grid-template-columns: 220px minmax(0, 1fr);
+  border-radius: 18px; border: 1px solid var(--line); background: color-mix(in srgb, var(--ink) 70%, var(--surface));
+  box-shadow: 0 24px 80px color-mix(in srgb, var(--shade) 40%, transparent); overflow: hidden; outline: 0
+}
+.cc-set .dset-nav {
+  padding: 28px 14px 20px; border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  overflow-y: auto; background: color-mix(in srgb, var(--surface) 75%, var(--ink)); scrollbar-width: thin
+}
+.dset-nav > b { padding: 0 12px 24px; font-size: 19px; line-height: 28px; letter-spacing: -.035em; font-weight: 620 }
+.dset-ver { margin-top: auto; padding: 24px 12px 0; font-size: 11.5px; color: var(--muted); display: flex; gap: 8px; align-items: center }
+.dset-pages { display: flex; flex-direction: column; gap: 3px }
+.dset-pages button {
+  display: flex; align-items: center; gap: 11px; border: 0; border-radius: 9px; background: transparent;
+  min-height: 38px; padding: 7px 12px; font-size: 13.5px; color: var(--secondary); cursor: pointer
+}
+.dset-pages button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dset-pages button > svg { flex: none; stroke-width: 1.8 }
+.dset-pages button > small { margin-left: auto; background: var(--line); padding: 1px 6px; border-radius: 6px; font-size: 11px }
+.dset-pages .sub { padding-left: 41px; font-size: 12.5px; min-height: 30px }
+.dset-pages [data-goto="appearance"]:has(+ button) { margin-bottom: 23px; position: relative }
+.dset-pages [data-goto="appearance"]:has(+ button)::after { content: ""; position: absolute; inset: auto 12px -14px; height: 1px; background: var(--line) }
+.dset-pages button:hover, .dset-close:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg) }
+.dset-pages button[aria-current="true"] { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--fg); font-weight: 600 }
+.dset-pages button[aria-current="true"] svg { color: color-mix(in srgb, var(--accent) 78%, var(--fg)) }
+.cc-set :is(.dset-nav button, .dset-close, .dbtn, .dswitch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .cc-set .dset-body { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-.cc-set .dset-body > .cc-skel { margin: 14px 24px }
-.cc-set .dset-top { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 24px 12px; border-bottom: 1px solid var(--border) }
-.cc-set .dset-top .tt { display: grid }
-.cc-set .dset-top b { font-size: 15px; font-weight: 600 }
-.cc-set .dset-top small { font-size: 12px; color: var(--muted) }
-.cc-set .dset-top kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: auto; flex: none }
+.cc-set .dset-body > .cc-skel { margin: 14px var(--gutter) }
+.dset-top { flex: none; display: flex; align-items: center; gap: 10px; padding: 26px 24px 0 var(--gutter) }
+.dset-top b { font-size: 25px; letter-spacing: -.04em; font-weight: 620 }
+.dset-close {
+  margin-left: auto; flex: none; display: grid; place-items: center; width: 30px; height: 30px; background: transparent;
+  border: 1px solid var(--line); border-radius: 50%; color: var(--secondary); cursor: pointer
+}
 .cc-set .dset-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap }
 .cc-set .dset-crumbs > svg { flex: none; color: var(--dim) }
 .cc-set .dset-crumb { all: unset; cursor: pointer; font-size: 15px; color: var(--muted) }
@@ -231,10 +255,35 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-set .dset-back { all: unset; cursor: pointer; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); border: 1px solid var(--border); color: var(--muted) }
 .cc-set .dset-back:hover, .cc-set .dset-back:focus-visible { color: var(--fg) }
 .cc-set .dset-crumbs b { overflow: hidden; text-overflow: ellipsis }
-.cc-set .dset-page { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 24px; scrollbar-width: thin; display: flex; flex-direction: column }
-.cc-set .dset-page > section { max-width: 780px }
+.cc-set .dset-page { flex: 1; min-height: 0; overflow: auto; padding: 24px var(--gutter) 32px; scrollbar-width: thin; display: flex; flex-direction: column }
+.cc-set .dset-page > section { max-width: 780px; flex: none }
+.cc-set .dset-page:has(> [data-sec="secrets"]) { padding-top: 4px }
+.cc-set .dset-group, .cc-set .dset-box, .cc-set .dcard.dsecret, .cc-set .dsecret-add {
+  background: var(--surface); border-radius: 14px; border: 1px solid var(--line)
+}
+.cc-set .dset-group { padding: 18px 20px; margin-bottom: 16px; grid-template-columns: minmax(0, 1fr) }
+.cc-set :is(.dset-gh, .dsec-title) { text-transform: none; color: var(--fg); font-size: 15px; line-height: 21px; letter-spacing: -.02em; margin-bottom: 14px }
+.cc-set .dset-group > .dtoggle + .dtoggle { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px }
+.cc-set .dtoggle > span > small { font-size: 12.5px; color: var(--secondary); margin-top: 2px }
+.cc-set .dswitch { width: 34px; height: 20px; border-radius: 20px; cursor: pointer }
+.cc-set .dswitch::after { width: 16px; height: 16px }
+.cc-set .dswitch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent) }
+.cc-set .dbtn { border-radius: 8px; cursor: pointer }
+.cc-set .dbtn:not(.small, .dico) { min-height: 32px }
+.cc-set .dfield :is(input, select, textarea):focus { box-shadow: var(--halo) }
+@media (prefers-reduced-motion: no-preference) {
+  .dset-pages button, .dset-close, .dappearance button { transition: color .14s, background-color .14s, border-color .14s }
+  .cc-set .dset-page > section { animation: settings-in .18s var(--ease-out) }
+  @keyframes settings-in { from { opacity: .35 } }
+}
 /* The breadcrumb names the page, so its section title does not repeat it. */
 .cc-set .dset-page > section > .dsec.flat:first-child { display: none }
+.cc-set #alist > .dsec { padding: 18px 0 8px; font-size: 15px; letter-spacing: -.02em; text-transform: none; color: var(--fg) }
+.cc-set #alist > .dsec:first-child { padding-top: 0 }
+.cc-set #alist > .dappr { padding: 10px 12px; margin-bottom: 4px; background: var(--surface); border-radius: 10px; border: 1px solid var(--line) }
+.cc-set #alist > .dappr.on:hover { background: var(--elev) }
+.cc-set #alist > .dappr .dbtn.pri { background: var(--ink); color: var(--fg); border-color: var(--line); box-shadow: none }
+.cc-set #alist > .dappr .dbtn.pri:hover { border-color: var(--accent) }
 .cc-set .dset-host > .cc-view { padding: 0; overflow: visible }
 .cc-set .dset-host > .dhead { padding: 0 0 12px; border-bottom: 0 }
 .cc-set .dset-host > .dlist { padding: 0; overflow: visible }
@@ -271,7 +320,21 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .dset-rm-row b { font-size: 13px; font-weight: 500 }
 .dset-rm-row small { font-size: 12px; color: var(--muted) }
 .cc-set section { scroll-margin-top: 4px }
-@media (max-width: 560px) { .cc-set { grid-template-columns: minmax(0, 1fr) } .cc-set .dset-nav { display: none } }
+@media (max-width: 850px) {
+  .cc-set { grid-template-columns: 185px minmax(0, 1fr); --gutter: 20px }
+  .cc-set .dset-nav { padding-inline: 8px }
+}
+@media (max-width: 680px) {
+  .cc-set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); --gutter: 14px }
+  .cc-set .dset-nav { border: 0; border-bottom: 1px solid var(--line); padding: 8px; overflow-x: auto }
+  .dset-nav > b, .dset-ver, .dset-pages [data-goto="appearance"]::after { display: none }
+  .dset-pages { flex-direction: row }
+  .dset-pages button, .dset-pages .sub { flex: none; padding: 6px 9px; gap: 6px }
+  .dset-pages [data-goto="appearance"]:has(+ button) { margin-bottom: 0 }
+  .dset-top { padding: 14px var(--gutter) 0 }
+  .dset-top b { font-size: 21px }
+  .cc-set .dset-page { padding-block: 14px }
+}
 
 /* Home, as the mock's Balanced Home: a title and a count over each section. */
 .cc-sec h4 .n { margin-left: 6px; color: var(--muted); font-weight: 500; letter-spacing: 0; text-transform: none }

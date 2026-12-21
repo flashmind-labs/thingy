@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { invoke } from "../ui/tauri.ts";
+import { Icon, type IconName } from "../ui/icons.tsx";
 import { Spinner } from "../ui/kit.tsx";
 import {
   HOSTS_HINT, NAME_HINT, checkAdd, checkEdit, hostsText, refusal, withSaved, without, withoutAlways,
@@ -16,12 +17,30 @@ const EMPTY_ADD: AddDraft = { name: "", value: "", hosts: "" };
 /// the server, and never shown or kept here.
 export function SecretsView({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
   return <>
-    <div className="dmuted dmodels-intro">Commands the assistant runs can use these by name. The assistant never sees the values; Thingy sends them only to the hosts you allow.</div>
-    <h3 className="dsec-title">Your secrets</h3>
-    {secrets.length
-      ? <div className="dsecrets">{secrets.map(secret => <SecretCard key={secret.name} secret={secret} update={update} />)}</div>
-      : <div className="dmuted">No secrets yet.</div>}
-    <h3 className="dsec-title">Add a secret</h3>
+    <div className="dsecret-intro">
+      <p>Commands can use secrets by name. The assistant never sees the values.</p>
+      <svg viewBox="0 0 168 90" aria-hidden="true">
+        <g stroke="currentColor" strokeLinejoin="round" strokeWidth="1.5">
+          <g transform="rotate(10 96 40)">
+            <rect x="57" y="12" width="82" height="48" rx="9" fill="var(--surface)" />
+            <rect x="57" y="12" width="82" height="48" rx="9" fill="currentColor" opacity=".17" />
+            <path d="M58 25h80" />
+          </g>
+          <g transform="rotate(-9 76 52)">
+            <rect x="31" y="32" width="93" height="46" rx="9" fill="var(--ink)" />
+            <rect x="31" y="29" width="93" height="46" rx="9" fill="currentColor" />
+            <path d="M46 49v-3a5 5 0 0 1 10 0v3" stroke="var(--on-accent)" fill="none" strokeWidth="2" />
+            <rect x="43" y="49" width="16" height="12" rx="3" fill="var(--on-accent)" stroke="none" />
+            {[72, 84, 96, 108].map(x => <circle key={x} cx={x} cy="52" r="2.6" fill="var(--on-accent)" stroke="none" />)}
+          </g>
+          <path d="M29 12v12m-6-6h12m109 44v8m-4-4h8" strokeLinecap="round" />
+        </g>
+      </svg>
+    </div>
+    {secrets.length > 0 && <>
+      <h3 className="dsec-title">Your secrets</h3>
+      <div className="dsecrets">{secrets.map(secret => <SecretCard key={secret.name} secret={secret} update={update} />)}</div>
+    </>}
     <AddForm secrets={secrets} update={update} />
   </>;
 }
@@ -48,12 +67,13 @@ function AddForm({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
   };
 
   return <form className="dform dsecret-add" aria-label="Add a secret" onSubmit={e => { e.preventDefault(); void add(); }}>
+    <h3>Add a secret</h3>
     <Field label="Name" hint={NAME_HINT} field="name" error={error}>
       <input id="secret-name" className="dmono" maxLength={200} placeholder="GITHUB_TOKEN" autoComplete="off" spellCheck={false} autoCapitalize="characters" disabled={busy}
         value={draft.name} onChange={e => { const name = e.currentTarget.value; setDraft(d => ({ ...d, name })); }} />
     </Field>
-    <Field label="Value" hint="Write-only: Thingy never shows it again." field="value" error={error}>
-      <input id="secret-value" type="password" maxLength={16384} placeholder="Paste the value" autoComplete="off" spellCheck={false} disabled={busy}
+    <Field label="Value" hint="You won’t be able to view this value after saving." field="value" error={error}>
+      <input id="secret-value" type="password" maxLength={16384} placeholder="Paste secret value" autoComplete="off" spellCheck={false} disabled={busy}
         value={draft.value} onChange={e => { const value = e.currentTarget.value; setDraft(d => ({ ...d, value })); }} />
     </Field>
     <Field label="Allowed hosts" hint={HOSTS_HINT} field="hosts" error={error}>
@@ -61,7 +81,11 @@ function AddForm({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
         value={draft.hosts} onChange={e => { const hosts = e.currentTarget.value; setDraft(d => ({ ...d, hosts })); }} />
     </Field>
     {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
-    <div className="dline">{busy ? <span className="dmuted"><Spinner /> Saving…</span> : <button type="submit" className="dbtn pri">Add secret</button>}</div>
+    <div className="dsecret-footer">
+      <small><Icon name="shield" size={15} />Sent only to allowed hosts</small>
+      {busy ? <span className="dmuted"><Spinner /> Saving…</span>
+        : <button type="submit" className="dbtn pri"><Icon name="plus" size={16} />Add secret</button>}
+    </div>
   </form>;
 }
 
@@ -101,19 +125,22 @@ function SecretCard({ secret, update }: { secret: Secret; update: ListEdit }) {
   };
 
   return <div className="dcard dsecret" role="group" aria-label={secret.name}>
-    <div className="head"><span className="tt"><b className="dmono">{secret.name}</b><small>Updated {updatedOn(secret.updated_at)}</small></span></div>
+    <div className="head">
+      <Icon name="key" size={20} />
+      <span className="tt"><b className="dmono">{secret.name}</b><small>Updated {updatedOn(secret.updated_at)}</small></span>
+      {mode.kind === "view" && <div className="dsecret-actions">
+        <button type="button" className="dbtn small" onClick={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })}><Icon name="edit" />{secret.unreadable ? "Enter again" : "Edit"}</button>
+        <button type="button" className="dbtn warn small" onClick={() => { setError(null); setMode({ kind: "delete" }); }}><Icon name="remove" />Delete</button>
+      </div>}
+    </div>
     <div className="kv"><span>Hosts</span><span className="dmono">{hostsText(secret.hosts)}</span></div>
     {secret.always.length > 0 && <AlwaysList secret={secret} update={update} />}
     {secret.unreadable && <div className="derr dsecret-note" role="status">Thingy can no longer read this value. Enter it again.</div>}
     {mode.kind === "edit" && <EditForm secret={secret} draft={mode.draft} busy={busy} error={error}
       change={draft => setMode({ kind: "edit", draft })} save={() => void save(mode.draft)} cancel={close} />}
     {mode.kind !== "edit" && error?.field === "form" && <div className="derr dsecret-note" role="alert">{error.message}</div>}
-    {mode.kind === "view" && <div className="acts">
-      <button type="button" className="dbtn small" onClick={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })}>{secret.unreadable ? "Enter again" : "Edit"}</button>
-      <button type="button" className="dbtn warn small" onClick={() => { setError(null); setMode({ kind: "delete" }); }}>Delete</button>
-    </div>}
     {mode.kind === "delete" && <div className="acts">
-      <span className="dmuted">Commands lose {secret.name} for good.</span>
+      <span className="dmuted">Delete {secret.name}? Commands will lose access permanently.</span>
       {busy ? <span className="dmuted"><Spinner /> Deleting…</span> : <>
         <button type="button" className="dbtn quiet small" onClick={close}>Cancel</button>
         <button type="button" className="dbtn warn small" onClick={() => void remove()}>Delete</button>
@@ -160,7 +187,7 @@ function EditForm(p: { secret: Secret; draft: EditDraft; busy: boolean; error: S
         value={draft.hosts} onChange={e => p.change({ ...draft, hosts: e.currentTarget.value })} />
     </Field>
     <Field label="New value" hint={p.secret.unreadable ? "Enter the value again." : "Leave empty to keep the saved value."} field="value" error={p.error}>
-      <input id={`${id}-value`} type="password" maxLength={16384} placeholder={p.secret.unreadable ? "Paste the value" : "Unchanged"} autoComplete="off" spellCheck={false} disabled={p.busy}
+      <input id={`${id}-value`} type="password" maxLength={16384} placeholder={p.secret.unreadable ? "Paste secret value" : "Unchanged"} autoComplete="off" spellCheck={false} disabled={p.busy}
         value={draft.value} onChange={e => p.change({ ...draft, value: e.currentTarget.value })} />
     </Field>
     {p.error?.field === "form" && <div className="derr" role="alert">{p.error.message}</div>}
@@ -171,10 +198,16 @@ function EditForm(p: { secret: Secret; draft: EditDraft; busy: boolean; error: S
   </form>;
 }
 
+const fieldIcons: Record<SecretField, IconName> = { name: "key", value: "lock", hosts: "globe" };
+
 /// A labelled input with its hint, or the mistake on it in the hint's place.
 function Field({ label, hint, field, error, children }: { label: string; hint: string; field: SecretField; error: SecretError | null; children: ReactNode }) {
   const wrong = error?.field === field ? error.message : null;
-  return <label className={`dfield${wrong === null ? "" : " err"}`}><span>{label}</span>{children}<small className="note" role={wrong === null ? undefined : "alert"}>{wrong ?? hint}</small></label>;
+  return <label className={`dfield${wrong === null ? "" : " err"}`}>
+    <span>{label}</span>
+    <span className="dsecret-input"><Icon name={fieldIcons[field]} size={16} />{children}</span>
+    <small className="note" role={wrong === null ? undefined : "alert"}>{wrong ?? hint}</small>
+  </label>;
 }
 
 /// "3 Dec 2026".

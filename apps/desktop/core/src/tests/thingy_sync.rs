@@ -460,3 +460,25 @@ fn a_turn_a_restart_cut_off_says_why_under_it_instead_of_in_its_text() {
     assert_eq!(steps_of(assistant[0]), ["tool mac_run_command"]);
     assert_eq!(steps_of(assistant[1]), ["text <p>Half done.</p>"]);
 }
+
+#[test]
+fn the_reply_time_comes_from_the_last_text_before_follow_up_suggestions() {
+    let messages = [
+        user(1, "Check"),
+        in_turn(1, reply(2, "Checking.")),
+        in_turn(1, reply(3, "Done.")),
+        in_turn(1, tool(4, history::SUGGEST_REPLIES, "{}")),
+        user(5, "Check again"),
+        in_turn(5, tool(6, "lookup", "{}")),
+    ];
+
+    assert!(matches!(
+        turns(&messages).as_slice(),
+        [
+            Turn::User { at: 1000, .. },
+            Turn::Assistant { at: Some(3000), .. },
+            Turn::User { at: 5000, .. },
+            Turn::Assistant { at: None, .. },
+        ]
+    ));
+}

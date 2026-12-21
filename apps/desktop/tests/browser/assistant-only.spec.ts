@@ -36,6 +36,7 @@ test("with no account the window opens on signing in", async ({ page }) => {
 });
 
 test("Motion opens chats and respects reduced motion", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("thingy.skin", "motion-dark"));
   await openDesktop(page, { ...chat, status: signedIn, settings, list_sessions: chats });
   await expect(page.locator("html")).toHaveAttribute("data-skin", "motion-dark");
   const side = page.locator("#side");

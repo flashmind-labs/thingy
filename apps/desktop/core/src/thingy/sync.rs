@@ -423,6 +423,10 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 });
             }
             MessageBody::Assistant { content } => {
+                if !content.trim().is_empty() {
+                    open.reply_at = Some(message.timestamp);
+                }
+
                 open.think_before(message.id);
                 open.steps.push(ReplyStep::Text {
                     html: markdown::to_html(content),
@@ -467,6 +471,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
 struct OpenTurn {
     /// The message that opened the turn, `None` for steps outside any turn.
     id: Option<i64>,
+    reply_at: Option<i64>,
     steps: Vec<ReplyStep>,
     /// The turn's thinking not placed yet, each before the message it names.
     thoughts: Vec<TurnThought>,
@@ -521,6 +526,7 @@ impl OpenTurn {
 
         if !turn.steps.is_empty() || !turn.replies.is_empty() || stopped.is_some() {
             out.push(Turn::Assistant {
+                at: turn.reply_at,
                 cut_short,
                 stopped,
                 steps: turn.steps,

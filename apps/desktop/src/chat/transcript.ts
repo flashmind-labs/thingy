@@ -48,7 +48,7 @@ export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; r
 /// heading heads the first box and the live line ends the last.
 export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; running: boolean; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
 export type Source = WebSource & { site: string };
-export interface ReplyActions { copy: boolean; agent: string | null }
+export interface ReplyActions { at: number | null; copy: boolean; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; arguments: string; once: boolean; answer: (decision: Decision) => void }
 /// A command asking for a secret: its card while it asks, then what became
 /// of it. The secret itself is never part of the view.
@@ -72,7 +72,7 @@ export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem
 /// a part out.
 export interface TurnView {
   turn: Turn;
-  /// When the server wrote the prompt, for `data-at`.
+  /// When the prompt was sent. The saved time replaces the local one on sync.
   at: number | null;
   /// The line of a turn the server started, such as a routine's.
   system: string | null;

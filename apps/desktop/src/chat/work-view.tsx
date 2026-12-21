@@ -10,8 +10,7 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
-import { thoughtLabel } from "./turn-format.ts";
-import { KIND_ICONS } from "./turn-format.ts";
+import { clock, KIND_ICONS, thoughtLabel } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
@@ -47,6 +46,7 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
+    {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow value={view.work} />}
     {view.sent && <SentBox sent={view.sent} />}
     {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} /></div>}
@@ -59,6 +59,13 @@ const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
     {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
     {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} /></div>}
   </div>;
+});
+
+const MessageTime = memo(function MessageTime({ at }: { at: number }) {
+  const date = new Date(at);
+  if (at <= 0 || !Number.isFinite(date.getTime())) return null;
+
+  return <time className="dmessage-time" dateTime={date.toISOString()} title={date.toLocaleString()}>{clock(at)}</time>;
 });
 
 /// What a box shows while the user selects text in it: the value from
@@ -336,7 +343,11 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);
   };
   const label = copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy";
-  return <>{value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}{value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}</>;
+  return <>
+    {value.at !== null && <MessageTime at={value.at} />}
+    {value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}
+    {value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}
+  </>;
 });
 const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>

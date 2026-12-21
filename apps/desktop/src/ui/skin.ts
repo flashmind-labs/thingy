@@ -6,48 +6,47 @@
 import { type Appearance, UNSET, clampWidth, importChange, readAppearance, readDetail } from "./appearance-state.ts";
 import { invoke, listen } from "./tauri.ts";
 
-export interface Skin {
-  id: string;
-  name: string;
-  /// A color that stands for it in the picker.
-  swatch: string;
-  light?: boolean;
-}
+export const MODES = [
+  { id: "system", name: "System" },
+  { id: "classic-light", name: "Classic light" },
+  { id: "classic", name: "Classic dark" },
+] as const;
 
-export const SKINS: readonly Skin[] = [
-  { id: "motion-dark", name: "Motion dark", swatch: "#28252b" },
-  { id: "motion", name: "Motion light", swatch: "#ff90e8", light: true },
-  { id: "flashmind", name: "Flashmind", swatch: "#0d161e" },
-  { id: "linear", name: "Linear", swatch: "#151617" },
-  { id: "classic", name: "Classic", swatch: "#1a2a23" },
-  { id: "quiet", name: "Quiet", swatch: "#161b18" },
-  { id: "github", name: "GitHub dark", swatch: "#161b22" },
-  { id: "zed", name: "Zed", swatch: "#2f343e" },
-  { id: "tokyo", name: "Tokyo Night", swatch: "#1f2335" },
-  { id: "mocha", name: "Catppuccin Mocha", swatch: "#313244" },
-  { id: "nord", name: "Nord", swatch: "#3b4252" },
-  { id: "gruvbox", name: "Gruvbox", swatch: "#3c3836" },
-  { id: "rosepine", name: "Rose Pine", swatch: "#26233a" },
-  { id: "geist", name: "Geist", swatch: "#000" },
-  { id: "mono", name: "High contrast", swatch: "#000" },
-  { id: "paper", name: "Light", swatch: "#f3f3f1", light: true },
-  { id: "solarized", name: "Solarized", swatch: "#eee8d5", light: true },
-  { id: "macos", name: "macOS", swatch: "#e9e7ea", light: true },
-  { id: "warm", name: "Warm", swatch: "#f3efe8", light: true },
-];
+export const PALETTES = [
+  { id: "motion", name: "Motion light" },
+  { id: "motion-dark", name: "Motion dark" },
+  { id: "flashmind", name: "Flashmind" },
+  { id: "linear", name: "Linear" },
+  { id: "quiet", name: "Quiet" },
+  { id: "github", name: "GitHub dark" },
+  { id: "zed", name: "Zed" },
+  { id: "tokyo", name: "Tokyo Night" },
+  { id: "mocha", name: "Catppuccin Mocha" },
+  { id: "nord", name: "Nord" },
+  { id: "gruvbox", name: "Gruvbox" },
+  { id: "rosepine", name: "Rose Pine" },
+  { id: "geist", name: "Geist" },
+  { id: "mono", name: "High contrast" },
+  { id: "paper", name: "Light" },
+  { id: "solarized", name: "Solarized" },
+  { id: "macos", name: "macOS" },
+  { id: "warm", name: "Warm" },
+] as const;
 
-export const DEFAULT_SKIN = "motion-dark";
+type SkinId = (typeof MODES | typeof PALETTES)[number]["id"];
+const SKINS = [...MODES, ...PALETTES];
+const darkMode = "(prefers-color-scheme: dark)";
 const KEY = "thingy.skin";
 
 const DETAIL = "thingy.detail";
 const SIDE_WIDTH = "thingy.sideWidth";
 
 /// The picked skin's id, the default when none or an unknown one is kept.
-export function skinId(): string {
-  return knownSkin(stored(KEY)) ?? DEFAULT_SKIN;
+export function skinId(): SkinId {
+  return knownSkin(stored(KEY)) ?? "system";
 }
 
-function knownSkin(id: string | null): string | null {
+function knownSkin(id: string | null): SkinId | null {
   return SKINS.find(s => s.id === id)?.id ?? null;
 }
 
@@ -65,16 +64,26 @@ export function setDetailed(on: boolean) {
 /// Listeners notified when the active skin changes.
 export const skinChanged = new Set<() => void>();
 
+const preferences = new Set<() => void>();
+
+export function subscribeAppearance(listener: () => void) {
+  preferences.add(listener);
+  return () => { preferences.delete(listener); };
+}
+
 function apply() {
-  const next = skinId();
+  const picked = skinId();
+  const next = picked === "system" ? (matchMedia(darkMode).matches ? "classic" : "classic-light") : picked;
+
   const changed = document.documentElement.dataset.skin !== next;
   document.documentElement.dataset.skin = next;
   document.documentElement.dataset.detail = detailed() ? "full" : "simple";
+  for (const listener of preferences) listener();
   if (changed) for (const listener of skinChanged) listener();
 }
 
 /// Picks skin `id` for every window.
-export function setSkin(id: string) {
+export function setSkin(id: SkinId) {
   save({ ...UNSET, skin: id });
 }
 
@@ -91,6 +100,9 @@ export function setSideWidth(width: number) {
 /// Draws this window in the picked skin, and follows picks made in others.
 export function followSkin() {
   apply();
+  matchMedia(darkMode).addEventListener("change", () => {
+    if (skinId() === "system") apply();
+  });
   addEventListener("storage", e => { if (e.key === KEY || e.key === DETAIL) apply(); });
   void listen<unknown>("appearance", e => { const saved = readAppearance(e.payload); if (saved) keep(saved); }).catch(() => {});
   void loadSaved();
