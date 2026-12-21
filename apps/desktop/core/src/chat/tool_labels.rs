@@ -6,6 +6,8 @@
 use serde_json::Value;
 
 const MEMORY: &str = "memory";
+const SKILL: &str = "skill";
+const HABIT: &str = "habit";
 const BACKGROUND: &str = "background";
 
 /// A key the result of `tool` has for one action, and the label the server
@@ -47,6 +49,10 @@ pub fn action_label(name: &str, output: &str) -> Option<&'static str> {
         };
     }
 
+    if let Some(label) = markdown_action_label(name, output) {
+        return Some(label);
+    }
+
     let value: Value = serde_json::from_str(output).ok()?;
 
     if let Value::Array(items) = &value {
@@ -66,6 +72,60 @@ pub fn action_label(name: &str, output: &str) -> Option<&'static str> {
         .iter()
         .find(|marked| marked.tool == name && value.get(marked.key).is_some())
         .map(|marked| marked.label)
+}
+
+fn markdown_action_label(name: &str, output: &str) -> Option<&'static str> {
+    match name {
+        MEMORY => {
+            if output == "No matching memories." {
+                Some("Recalling memories")
+            } else if output == "No earlier versions." {
+                Some("Checking a memory's history")
+            } else if output.starts_with("- [") {
+                Some(if output.contains("replaced: ") {
+                    "Checking a memory's history"
+                } else {
+                    "Recalling memories"
+                })
+            } else if output.starts_with("Stored memory ") {
+                Some("Remembering")
+            } else if output.starts_with("Updated memory ") {
+                Some("Updating a memory")
+            } else if output.starts_with("Forgot memory ") {
+                Some("Forgetting a memory")
+            } else {
+                None
+            }
+        }
+        SKILL => {
+            if output.starts_with("# ") {
+                Some("Loading a skill")
+            } else if output.starts_with("Created skill ") {
+                Some("Saving a skill")
+            } else if output.starts_with("Updated skill ") {
+                Some("Updating a skill")
+            } else {
+                None
+            }
+        }
+        HABIT => {
+            if output.starts_with("Created habit ") {
+                Some("Creating a habit")
+            } else if output.starts_with("Logged habit ") {
+                Some("Logging a habit")
+            } else if output.starts_with("Archived habit ") {
+                Some("Deleting a habit")
+            } else if output == "No habits tracked."
+                || output.starts_with("Habits:\n")
+                || output.starts_with("### Habit: ")
+            {
+                Some("Checking habits")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

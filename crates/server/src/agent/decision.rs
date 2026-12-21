@@ -367,10 +367,50 @@ impl Tool for DecisionTool {
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         Ok(match self.decide(&ctx.args).await {
-            Ok(output) => ToolResult::success(ctx.tool_call_id, output.to_string()),
+            Ok(output) => ToolResult::success(ctx.tool_call_id, format_answers(&output)),
             Err(error) => ToolResult::failure(ctx.tool_call_id, error),
         })
     }
+}
+
+fn format_answers(output: &Value) -> String {
+    let Some(answers) = output.get("answers").and_then(Value::as_object) else {
+        return output.to_string();
+    };
+
+    if answers.is_empty() {
+        return "No answers.".to_owned();
+    }
+
+    answers
+        .iter()
+        .map(|(id, value)| format!("- {id}: {}", format_answer_value(value)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_answer_value(value: &Value) -> String {
+    let Some(map) = value.as_object() else {
+        return value.to_string();
+    };
+
+    if map.len() == 1
+        && let Some((key, val)) = map.iter().next()
+    {
+        return match (key.as_str(), val) {
+            ("choice", Value::String(choice)) => choice.clone(),
+            (_, Value::String(text)) => format!("{key}={text}"),
+            _ => format!("{key}={val}"),
+        };
+    }
+
+    map.iter()
+        .map(|(key, val)| match val {
+            Value::String(text) => format!("{key}={text}"),
+            _ => format!("{key}={val}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

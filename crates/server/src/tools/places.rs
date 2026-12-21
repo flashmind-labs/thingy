@@ -34,19 +34,30 @@ pub(crate) struct PlaceTool {
     pub kind: PlaceToolKind,
 }
 
-fn place_json(place: &SavedPlace, here: Option<&Location>) -> Value {
-    json!({
-        "id": place.id,
-        "name": place.name,
-        "address": place.address,
-        "radius_m": place.radius,
-        "latitude": place.latitude,
-        "longitude": place.longitude,
-        "here_now": place.inside,
-        "last_here_at": place.last_here_at,
-        "routines": place.routines,
-        "distance_m": here.map(|fix| places::distance_to(place, fix).round()),
-    })
+fn format_place(place: &SavedPlace, here: Option<&Location>) -> String {
+    let mut parts = vec![
+        format!("{:.6}, {:.6}", place.latitude, place.longitude),
+        format!("radius: {}m", place.radius),
+        format!("here_now: {}", place.inside),
+        format!("routines: {}", place.routines),
+    ];
+
+    if let Some(address) = place.address.as_deref().filter(|a| !a.is_empty()) {
+        parts.insert(0, address.to_owned());
+    }
+
+    if let Some(fix) = here {
+        parts.push(format!(
+            "distance: {}m",
+            places::distance_to(place, fix).round() as i64
+        ));
+    }
+
+    if let Some(last) = &place.last_here_at {
+        parts.push(format!("last_here: {last}"));
+    }
+
+    format!("- {} (`{}`): {}", place.name, place.id, parts.join(" | "))
 }
 
 #[async_trait]
@@ -123,11 +134,16 @@ impl Tool for PlaceTool {
             PlaceToolKind::List => {
                 let here = self.user.get_location().await?;
                 let places = self.user.list_places().await?;
-                let places: Vec<_> = places
-                    .iter()
-                    .map(|place| place_json(place, here.as_ref()))
-                    .collect();
-                json!({ "places": places })
+
+                if places.is_empty() {
+                    "No saved places.".to_owned()
+                } else {
+                    places
+                        .iter()
+                        .map(|place| format_place(place, here.as_ref()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
             }
             PlaceToolKind::Delete => {
                 let Some(name) = text(&ctx.args, "name") else {
@@ -138,20 +154,23 @@ impl Tool for PlaceTool {
                 };
                 self.user.delete_place(place.id).await?;
                 self.user.changed("");
-                json!({"deleted": place.name, "routines_deleted": place.routines})
+                format!(
+                    "Deleted place {} ({} routines deleted).",
+                    place.name, place.routines
+                )
             }
             PlaceToolKind::Routine => match self.routine(&ctx.args).await? {
                 Ok(output) => output,
                 Err(message) => return Ok(ToolResult::failure(id, message)),
             },
         };
-        Ok(ToolResult::success(id, output.to_string()))
+        Ok(ToolResult::success(id, output))
     }
 }
 
 impl PlaceTool {
     /// Saves a place; the inner error is a message for the model.
-    async fn save(&self, args: &Value) -> anyhow::Result<Result<Value, String>> {
+    async fn save(&self, args: &Value) -> anyhow::Result<Result<String, String>> {
         let Some(name) = text(args, "name") else {
             return Ok(Err("name is required".into()));
         };
@@ -208,16 +227,12 @@ impl PlaceTool {
             .filter(|(p, distance)| *distance <= f64::from(p.radius.max(radius)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let (Some((other, distance)), false) = (nearby, new_place) {
-            return Ok(Ok(json!({
-                "saved": false,
-                "nearby": other.name,
-                "distance_m": distance.round(),
-                "next": format!(
-                    "Ask the user whether to move {0} here (place_save with name \"{0}\"), \
-                     save a new place anyway (new_place true), or leave it.",
-                    other.name
-                ),
-            })));
+            return Ok(Ok(format!(
+                "Not saved: nearby place {} is {}m away. Ask the user whether to move {0} here \
+                 (place_save with name \"{0}\"), save a new place anyway (new_place true), or leave it.",
+                other.name,
+                distance.round() as i64,
+            )));
         }
 
         let address = text(args, "address").or(match given {
@@ -240,15 +255,15 @@ impl PlaceTool {
             Err(error) => return Ok(Err(error.to_string())),
         };
         self.user.changed("");
-        Ok(Ok(json!({
-            "saved": true,
-            "moved": moved,
-            "place": place_json(&place, here.as_ref()),
-        })))
+        let verb = if moved { "Moved" } else { "Saved" };
+        Ok(Ok(format!(
+            "{verb} place:\n{}",
+            format_place(&place, here.as_ref())
+        )))
     }
 
     /// Creates a place routine; the inner error is a message for the model.
-    async fn routine(&self, args: &Value) -> anyhow::Result<Result<Value, String>> {
+    async fn routine(&self, args: &Value) -> anyhow::Result<Result<String, String>> {
         let (Some(name), Some(when), Some(label), Some(task)) = (
             text(args, "place"),
             text(args, "when"),
@@ -283,14 +298,12 @@ impl PlaceTool {
             Ok(id) => id,
             Err(error) => return Ok(Err(error.to_string())),
         };
-        Ok(Ok(json!({
-            "created": true,
-            "id": id,
-            "label": label,
-            "place": place.name,
-            "when": event.as_ref(),
-            "repeat": repeat.as_ref(),
-        })))
+        Ok(Ok(format!(
+            "Created place routine \"{label}\" (`{id}`): {} {} ({}).",
+            event.as_ref(),
+            place.name,
+            repeat.as_ref(),
+        )))
     }
 }
 

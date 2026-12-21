@@ -74,21 +74,26 @@ async fn recall_keeps_to_the_hours_asked_for() {
     )
     .await;
     assert!(found.is_success(), "{}", found.output());
-    let found: Value = serde_json::from_str(&found.output()).unwrap();
-    let found = found.as_array().unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0]["content"], "Thingy booked a table at Lume.");
-    assert_eq!(found[0]["at"], "2026-12-15 15:00");
-    assert_eq!(found[0]["kind"], "action");
+    let output = found.output();
+    assert!(
+        output.contains("Thingy booked a table at Lume."),
+        "{output}"
+    );
+    assert!(output.contains("2026-12-15 15:00"), "{output}");
+    assert!(output.contains("action"), "{output}");
+    assert!(!output.contains("lunch with Ana"), "{output}");
 
     let day = call(
         reader.as_ref(),
         json!({"action": "recall", "query": "lunch Ana", "from": "2026-12-15", "to": "2026-12-15"}),
     )
     .await;
-    let day: Value = serde_json::from_str(&day.output()).unwrap();
-    assert_eq!(day.as_array().unwrap().len(), 2);
-    assert_eq!(day[0]["content"], "The user had lunch with Ana.");
+    let day = day.output();
+    let ana = day.find("The user had lunch with Ana.").expect("Ana hit");
+    let lume = day
+        .find("Thingy booked a table at Lume.")
+        .expect("Lume hit");
+    assert!(ana < lume, "query match comes first: {day}");
 }
 
 #[tokio::test]
@@ -107,9 +112,9 @@ async fn recall_names_the_chat_a_memory_came_from() {
     .await;
     assert!(stored.is_success(), "{}", stored.output());
     let recalled = call(memory.as_ref(), json!({"action": "recall", "query": ""})).await;
-    let recalled: Value = serde_json::from_str(&recalled.output()).unwrap();
-    assert_eq!(recalled[0]["chat"], json!(chat));
-    assert!(recalled[0].get("email").is_none());
+    let recalled = recalled.output();
+    assert!(recalled.contains(&format!("chat: {chat}")), "{recalled}");
+    assert!(!recalled.contains("email:"), "{recalled}");
 }
 
 #[tokio::test]
@@ -195,9 +200,11 @@ async fn stores_merges_and_recalls_structured_refs() {
     )
     .await;
     assert!(stored.is_success(), "{}", stored.output());
-    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"]
-        .as_str()
-        .unwrap()
+    let stored_out = stored.output();
+    let id = stored_out
+        .strip_prefix("Stored memory ")
+        .and_then(|rest| rest.split(':').next())
+        .expect("stored memory id")
         .to_owned();
 
     // Updating from a second chat merges new refs and keeps the first chat as a ref.
@@ -221,24 +228,16 @@ async fn stores_merges_and_recalls_structured_refs() {
 
     let recalled = call(mem_b.as_ref(), json!({"action": "recall", "query": ""})).await;
     assert!(recalled.is_success(), "{}", recalled.output());
-    let recalled: Value = serde_json::from_str(&recalled.output()).unwrap();
-    assert_eq!(recalled[0]["chat"], json!(chat_b));
-    let refs = recalled[0]["refs"].as_array().unwrap();
-    assert_eq!(refs.len(), 4, "{refs:?}");
-    assert!(refs.iter().any(|r| r["kind"] == "email"
-        && r["source"] == "gmail"
-        && r["id"] == "msg-123"
-        && r["label"] == "Q4 Invoice"));
+    let recalled = recalled.output();
+    assert!(recalled.contains(&format!("chat: {chat_b}")), "{recalled}");
     assert!(
-        refs.iter()
-            .any(|r| r["kind"] == "mcp" && r["source"] == "linear" && r["id"] == "ENG-42")
+        recalled.contains("email(gmail): msg-123 [Q4 Invoice]"),
+        "{recalled}"
     );
+    assert!(recalled.contains("mcp(linear): ENG-42"), "{recalled}");
+    assert!(recalled.contains(&format!("chat: {chat_a}")), "{recalled}");
     assert!(
-        refs.iter()
-            .any(|r| r["kind"] == "chat" && r["id"] == chat_a.to_string())
-    );
-    assert!(
-        refs.iter()
-            .any(|r| r["kind"] == "file" && r["source"] == "mac" && r["id"] == "/tmp/receipt.pdf")
+        recalled.contains("file(mac): /tmp/receipt.pdf"),
+        "{recalled}"
     );
 }

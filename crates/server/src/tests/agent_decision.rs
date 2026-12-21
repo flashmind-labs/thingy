@@ -71,6 +71,9 @@ async fn returns_answers_from_jev() {
     assert_eq!(output["answers"]["team"]["choice"], "billing");
     assert_eq!(output["answers"]["needs_reply"]["p"], 0.93);
     assert!(output.get("usage").is_none());
+    let md = format_answers(&output);
+    assert!(md.contains("- needs_reply: p=0.93"), "{md}");
+    assert!(md.contains("- team: billing"), "{md}");
 }
 
 #[tokio::test]

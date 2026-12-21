@@ -502,46 +502,87 @@ impl Tool for ThingyCronListTool {
             .unwrap_or_else(|_| "UTC".to_owned());
         let crons = self.user.list_crons().await?;
         let runs = self.user.recent_cron_runs(LIST_RECENT_RUNS).await?;
-        let mut by_cron: HashMap<String, Vec<Value>> = HashMap::new();
+        let mut by_cron: HashMap<String, Vec<_>> = HashMap::new();
 
         for run in runs {
-            by_cron.entry(run.cron_id).or_default().push(json!({
-                "started_at": run.started_at.to_rfc3339(),
-                "finished_at": run.finished_at.map(|t| t.to_rfc3339()),
-                "status": run.status,
-                "notified": run.notified,
-                "note": run.note,
-            }));
+            by_cron.entry(run.cron_id.clone()).or_default().push(run);
         }
 
-        let routines: Vec<Value> = crons
-            .into_iter()
-            .map(|cron| {
-                let next_run_at = next_run(&decode_schedule(cron.schedule.clone()), &timezone)
-                    .map(|t| t.to_rfc3339());
-                let recent_runs = by_cron.remove(&cron.id).unwrap_or_default();
-                json!({
-                    "id": cron.id,
-                    "label": cron.label,
-                    "schedule": cron.schedule,
-                    "enabled": cron.enabled,
-                    "run_once": cron.run_once,
-                    "chat_id": cron.chat_id,
-                    "last_run_at": cron.last_run_at,
-                    "next_run_at": next_run_at,
-                    "task": cron.prompt,
-                    "recent_runs": recent_runs,
-                })
-            })
-            .collect();
+        if crons.is_empty() {
+            return Ok(ToolResult::success(
+                ctx.tool_call_id,
+                format!("Timezone: {timezone}\n\nNo scheduled routines."),
+            ));
+        }
+
+        let mut sections = Vec::with_capacity(crons.len());
+
+        for cron in crons {
+            let next_run_at = next_run(&decode_schedule(cron.schedule.clone()), &timezone)
+                .map(|t| t.to_rfc3339());
+            let recent_runs = by_cron.remove(&cron.id).unwrap_or_default();
+            let title = if cron.label.trim().is_empty() {
+                cron.id.as_str()
+            } else {
+                cron.label.as_str()
+            };
+            let mut lines = vec![format!("### {title} (`{}`)", cron.id)];
+
+            let mut meta = vec![
+                format!("schedule: `{}`", cron.schedule),
+                format!("enabled: {}", cron.enabled),
+            ];
+
+            if cron.run_once {
+                meta.push("run_once: true".to_owned());
+            }
+
+            if let Some(chat_id) = &cron.chat_id {
+                meta.push(format!("chat_id: `{chat_id}`"));
+            }
+
+            lines.push(format!("- {}", meta.join(" | ")));
+
+            let mut timing = Vec::new();
+            if let Some(last) = &cron.last_run_at {
+                timing.push(format!("last_run: {last}"));
+            }
+            if let Some(next) = &next_run_at {
+                timing.push(format!("next_run: {next}"));
+            }
+            if !timing.is_empty() {
+                lines.push(format!("- {}", timing.join(" | ")));
+            }
+
+            lines.push(format!("- task: {}", cron.prompt));
+
+            if !recent_runs.is_empty() {
+                lines.push("- recent_runs:".to_owned());
+                for run in recent_runs {
+                    let mut details = vec![run.status];
+                    details.push(format!("notified: {}", run.notified));
+                    if let Some(finished) = run.finished_at {
+                        details.push(format!("finished: {}", finished.to_rfc3339()));
+                    }
+                    let note = if run.note.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", run.note)
+                    };
+                    lines.push(format!(
+                        "  - {} ({}){note}",
+                        run.started_at.to_rfc3339(),
+                        details.join(", ")
+                    ));
+                }
+            }
+
+            sections.push(lines.join("\n"));
+        }
 
         Ok(ToolResult::success(
             ctx.tool_call_id,
-            json!({
-                "timezone": timezone,
-                "routines": routines,
-            })
-            .to_string(),
+            format!("Timezone: {timezone}\n\n{}", sections.join("\n\n")),
         ))
     }
 

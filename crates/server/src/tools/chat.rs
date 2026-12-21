@@ -224,27 +224,33 @@ impl Tool for ChatSearchTool {
                 .user
                 .search_chat_messages(&query, &filter, MAX_MATCHES as i64)
                 .await?;
-            let matches: Vec<Value> = hits
+
+            if hits.is_empty() {
+                return reply(&ctx, "No matches.");
+            }
+
+            let lines: Vec<String> = hits
                 .into_iter()
                 .map(|hit| {
-                    json!({
-                        "chat": hit.chat,
-                        "title": hit.title,
-                        "at": local_hour(hit.sent_at, zone),
-                        "time": hit.sent_at.to_rfc3339(),
-                        "from": hit.from,
-                        "snippet": cross_chat_snippet(&hit.text, &query),
-                    })
+                    format!(
+                        "- chat: {} | {} | {} ({}) | {}: {}",
+                        hit.chat,
+                        hit.title,
+                        local_hour(hit.sent_at, zone),
+                        hit.sent_at.to_rfc3339(),
+                        hit.from,
+                        cross_chat_snippet(&hit.text, &query),
+                    )
                 })
                 .collect();
-            return reply(&ctx, json!({"matches": matches}));
+            return reply(&ctx, lines.join("\n"));
         }
 
         let messages = match messages(&self.user, self.chat, before, &ctx).await? {
             Ok(messages) => messages,
             Err(failure) => return Ok(failure),
         };
-        let matches: Vec<Value> = messages
+        let matches: Vec<String> = messages
             .iter()
             .enumerate()
             .filter(|(_, message)| from.is_none_or(|start| message.sent_at >= start))
@@ -252,18 +258,28 @@ impl Tool for ChatSearchTool {
                 let line = line(message)?;
                 let lower = line.text.to_lowercase();
                 let at = match_at(&lower, &query)?;
-                Some(json!({
-                    "index": index,
-                    "time": message.sent_at.to_rfc3339(),
-                    "from": line.from,
-                    "snippet": snippet(line.text, &lower, at),
-                }))
+                Some(format!(
+                    "- #{index} ({}) {}: {}",
+                    message.sent_at.to_rfc3339(),
+                    line.from,
+                    snippet(line.text, &lower, at),
+                ))
             })
             .take(MAX_MATCHES)
             .collect();
+
+        if matches.is_empty() {
+            return reply(&ctx, format!("No matches in {} messages.", messages.len()));
+        }
+
         reply(
             &ctx,
-            json!({"messages": messages.len(), "matches": matches}),
+            format!(
+                "{} matches in {} messages:\n{}",
+                matches.len(),
+                messages.len(),
+                matches.join("\n")
+            ),
         )
     }
 }
@@ -309,22 +325,37 @@ impl Tool for ChatReadTool {
                 .unwrap_or_else(|| messages.len().saturating_sub(count)),
             None => ctx.args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize,
         };
-        let read: Vec<Value> = messages
+        let read: Vec<String> = messages
             .iter()
             .enumerate()
             .skip(start)
             .take(count)
             .filter_map(|(index, message)| {
                 let line = line(message)?;
-                Some(json!({
-                    "index": index,
-                    "time": message.sent_at.to_rfc3339(),
-                    "from": line.from,
-                    "text": clip(line.text, MAX_READ_CHARS),
-                }))
+                Some(format!(
+                    "### #{index} {} ({})\n{}",
+                    line.from,
+                    message.sent_at.to_rfc3339(),
+                    clip(line.text, MAX_READ_CHARS),
+                ))
             })
             .collect();
-        reply(&ctx, json!({"messages": messages.len(), "read": read}))
+
+        if read.is_empty() {
+            return reply(
+                &ctx,
+                format!("No messages in range (total {}).", messages.len()),
+            );
+        }
+
+        reply(
+            &ctx,
+            format!(
+                "{} messages total:\n\n{}",
+                messages.len(),
+                read.join("\n\n")
+            ),
+        )
     }
 }
 

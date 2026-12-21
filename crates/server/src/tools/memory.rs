@@ -255,8 +255,8 @@ pub(super) fn fact_schema(required: &[&str], extra: Value) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 
-pub(super) fn reply(ctx: &ToolContext<'_>, output: Value) -> Result<ToolResult> {
-    Ok(ToolResult::success(ctx.tool_call_id, output.to_string()))
+pub(super) fn reply(ctx: &ToolContext<'_>, output: impl Into<String>) -> Result<ToolResult> {
+    Ok(ToolResult::success(ctx.tool_call_id, output.into()))
 }
 
 #[async_trait]
@@ -343,8 +343,14 @@ impl Tool for MemoryTool {
             Action::Update => self.update(&ctx, self.writer(action)?).await,
             Action::Forget => {
                 self.writer(action)?;
-                let forgotten = self.user.forget(arg(&ctx.args, "id")?).await?;
-                reply(&ctx, json!({"forgotten": forgotten}))
+                let id = arg(&ctx.args, "id")?;
+                let forgotten = self.user.forget(id).await?;
+                let text = if forgotten {
+                    format!("Forgot memory {id}.")
+                } else {
+                    format!("No memory found with id {id}.")
+                };
+                reply(&ctx, text)
             }
             Action::History => self.history(&ctx).await,
         }
@@ -395,16 +401,13 @@ impl MemoryTool {
         };
         let content = fact.content;
         let remembered = self.user.remember(fact).await?;
-        let change = if remembered.replaced {
-            "updated"
+        let verb = if remembered.replaced {
+            "Updated"
         } else {
-            "stored"
+            "Stored"
         };
         // The content lets the chat show what was remembered.
-        reply(
-            ctx,
-            json!({change: true, "id": remembered.id, "content": content}),
-        )
+        reply(ctx, format!("{verb} memory {}: {content}", remembered.id))
     }
 
     async fn recall(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
@@ -422,12 +425,7 @@ impl MemoryTool {
         if from.is_some() || to.is_some() {
             let mut hits = self.recall_between(query, scope, from, to).await?;
             hits.retain(|h| kept_before(h.changed, self.before));
-            return reply(
-                ctx,
-                hits.iter()
-                    .map(|h| h.to_json(names.name(&h.scope).as_deref(), zone))
-                    .collect(),
-            );
+            return reply(ctx, format_hits(&hits, &names, zone));
         }
 
         let mut hits = self
@@ -449,12 +447,7 @@ impl MemoryTool {
 
         hits.retain(|h| kept_before(h.changed, self.before));
 
-        reply(
-            ctx,
-            hits.iter()
-                .map(|h| h.to_json(names.name(&h.scope).as_deref(), zone))
-                .collect(),
-        )
+        reply(ctx, format_hits(&hits, &names, zone))
     }
 
     /// Memories from `from..to`, those matching `query` first, then the newest.
@@ -503,31 +496,44 @@ impl MemoryTool {
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
         let content = fact.content;
-        let updated = self.user.update_memory(arg(&ctx.args, "id")?, fact).await?;
-        reply(ctx, json!({"updated": updated, "content": content}))
+        let id = arg(&ctx.args, "id")?;
+        let updated = self.user.update_memory(id, fact).await?;
+        let text = if updated {
+            format!("Updated memory {id}: {content}")
+        } else {
+            format!("No memory found with id {id}.")
+        };
+        reply(ctx, text)
     }
 
     async fn history(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
         let history = self.user.memory_history(arg(&ctx.args, "id")?).await?;
         let zone = self.user.zone().await;
-        reply(
-            ctx,
-            history
-                .into_iter()
-                .filter(|old| kept_before(old.row.changed_at(), self.before))
-                .map(|old| {
-                    let mut value = hit(old.row).to_json(None, zone);
-                    value["replaced"] = json!(old.superseded_at);
-
-                    if let Some(reason) = old.forgotten {
-                        value["forgotten"] = json!(reason);
-                    }
-
-                    value
-                })
-                .collect(),
-        )
+        let lines: Vec<String> = history
+            .into_iter()
+            .filter(|old| kept_before(old.row.changed_at(), self.before))
+            .map(|old| {
+                hit(old.row).history_markdown(zone, &old.superseded_at, old.forgotten.as_deref())
+            })
+            .collect();
+        let text = if lines.is_empty() {
+            "No earlier versions.".to_owned()
+        } else {
+            lines.join("\n")
+        };
+        reply(ctx, text)
     }
+}
+
+fn format_hits(hits: &[Hit], names: &ScopeNames, zone: Tz) -> String {
+    if hits.is_empty() {
+        return "No matching memories.".to_owned();
+    }
+
+    hits.iter()
+        .map(|hit| hit.to_markdown(names.name(&hit.scope).as_deref(), zone))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

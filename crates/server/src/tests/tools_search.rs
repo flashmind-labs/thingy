@@ -8,29 +8,30 @@ fn results_are_bounded_and_unsafe_links_removed() {
             {"url":"https://example.org/","description":"é".repeat(2000)},
             {"url":"https://example.com/"}]}});
     let output = normalize(&data, 1).unwrap();
-    assert_eq!(output["results"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        output["results"][0]["description"]
-            .as_str()
-            .unwrap()
-            .chars()
-            .count(),
-        1000
+    assert_eq!(output.results.len(), 1);
+    assert_eq!(output.results[0].description.chars().count(), 1000);
+    assert!(
+        output
+            .to_markdown()
+            .contains("[https://example.org/](https://example.org/)")
     );
-    assert_eq!(
-        normalize(&data, 10).unwrap()["results"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(normalize(&data, 10).unwrap().results.len(), 2);
     let with_images = json!({"success":true,"data":{"web":[],"images":[
             {"imageUrl":"http://example.org/a.png"},
             {"imageUrl":"https://example.org/b.png","title":"B","url":"https://example.org/"}]}});
-    let images = normalize(&with_images, 3).unwrap()["images"].clone();
+    let images_out = normalize(&with_images, 3).unwrap();
     assert_eq!(
-        images,
-        json!([{"image_url":"https://example.org/b.png","title":"B","page":"https://example.org/"}])
+        images_out.images,
+        Some(vec![SearchImage {
+            image_url: "https://example.org/b.png".to_owned(),
+            title: "B".to_owned(),
+            page: Some("https://example.org/".to_owned()),
+        }])
+    );
+    assert!(
+        images_out
+            .to_markdown()
+            .contains("- [B](https://example.org/b.png) (page: https://example.org/)")
     );
     assert!(
         !normalize(&json!({"success":false,"error":"secret"}), 3)

@@ -83,7 +83,7 @@ impl Tool for HabitTool {
                 }
 
                 match self.user.create_habit(name, frequency).await {
-                    Ok(_id) => json!({"created": true, "name": name, "frequency": frequency}),
+                    Ok(_id) => format!("Created habit \"{name}\" ({frequency})."),
                     Err(e) if is_duplicate(&e) => {
                         return Ok(ToolResult::failure(
                             ctx.tool_call_id,
@@ -106,7 +106,7 @@ impl Tool for HabitTool {
                 }
 
                 match self.user.log_habit(habit, value, note).await {
-                    Ok(()) => json!({"logged": true, "habit": habit, "value": value}),
+                    Ok(()) => format!("Logged habit \"{habit}\" ({value})."),
                     Err(e) => {
                         return Ok(ToolResult::failure(ctx.tool_call_id, e.to_string()));
                     }
@@ -117,10 +117,16 @@ impl Tool for HabitTool {
                 let days = ctx.args.get("days").and_then(Value::as_i64).unwrap_or(7);
 
                 match habit {
-                    Some(name) => self.user.habit_status(name, days).await?,
+                    Some(name) => {
+                        let status = self.user.habit_status(name, days).await?;
+                        if let Some(error) = status.get("error").and_then(Value::as_str) {
+                            return Ok(ToolResult::failure(ctx.tool_call_id, error.to_owned()));
+                        }
+                        format_habit_status(&status)
+                    }
                     None => {
                         let habits = self.user.list_habits().await?;
-                        json!({"habits": habits})
+                        format_habit_list(&habits)
                     }
                 }
             }
@@ -135,11 +141,91 @@ impl Tool for HabitTool {
                 }
 
                 let archived = self.user.archive_habit(habit).await?;
-                json!({"archived": archived, "habit": habit})
+                if archived {
+                    format!("Archived habit \"{habit}\".")
+                } else {
+                    format!("No habit named \"{habit}\".")
+                }
             }
         };
-        Ok(ToolResult::success(ctx.tool_call_id, output.to_string()))
+        Ok(ToolResult::success(ctx.tool_call_id, output))
     }
+}
+
+fn format_habit_list(habits: &[Value]) -> String {
+    if habits.is_empty() {
+        return "No habits tracked.".to_owned();
+    }
+
+    let lines: Vec<String> = habits
+        .iter()
+        .map(|h| {
+            let name = h.get("name").and_then(Value::as_str).unwrap_or("");
+            let freq = h.get("frequency").and_then(Value::as_str).unwrap_or("");
+            let streak = h.get("current_streak").and_then(Value::as_i64).unwrap_or(0);
+            let logs = h.get("total_logs").and_then(Value::as_i64).unwrap_or(0);
+            let created = h.get("created_at").and_then(Value::as_str).unwrap_or("");
+            format!(
+                "- {name} ({freq}) | streak: {streak} | total_logs: {logs} | created: {created}"
+            )
+        })
+        .collect();
+    format!("Habits:\n{}", lines.join("\n"))
+}
+
+fn format_habit_status(status: &Value) -> String {
+    let name = status.get("name").and_then(Value::as_str).unwrap_or("");
+    let freq = status
+        .get("frequency")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let created = status
+        .get("created_at")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let days = status
+        .get("days_queried")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let logged = status
+        .get("logged_days")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rate = status
+        .get("completion_rate")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let streak = status
+        .get("current_streak")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
+    let mut lines = vec![
+        format!("### Habit: {name} ({freq})"),
+        format!(
+            "- streak: {streak} | logged: {logged}/{days} days ({:.0}%) | created: {created}",
+            rate * 100.0
+        ),
+    ];
+
+    if let Some(logs) = status.get("logs").and_then(Value::as_array)
+        && !logs.is_empty()
+    {
+        lines.push("- logs:".to_owned());
+        for log in logs {
+            let date = log.get("date").and_then(Value::as_str).unwrap_or("");
+            let total = log.get("total").and_then(Value::as_f64).unwrap_or(0.0);
+            let notes = log
+                .get("notes")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default();
+            lines.push(format!("  - {date}: {total}{notes}"));
+        }
+    }
+
+    lines.join("\n")
 }
 
 #[cfg(test)]

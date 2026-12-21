@@ -102,19 +102,38 @@ fn default_builtins() -> Vec<String> {
         .collect()
 }
 
-fn format_bot(bot: &BotRow) -> Value {
-    json!({
-        "id": bot.id,
-        "name": bot.name,
-        "description": bot.description,
-        "instructions": bot.instructions,
-        "avatar_color": bot.avatar_color,
-        "model": bot.model,
-        "apps": bot.apps,
-        "mcp_servers": bot.mcp_servers,
-        "builtin_tools": bot.builtin_tools,
-        "enabled": bot.enabled,
-    })
+fn format_bot(bot: &BotRow) -> String {
+    let mut lines = vec![format!("### {} (`{}`)", bot.name, bot.id)];
+
+    if !bot.description.trim().is_empty() {
+        lines.push(bot.description.trim().to_owned());
+    }
+
+    let mut meta = vec![format!("enabled: {}", bot.enabled)];
+
+    if let Some(model) = &bot.model {
+        meta.push(format!("model: {model}"));
+    }
+
+    if !bot.avatar_color.trim().is_empty() {
+        meta.push(format!("avatar_color: {}", bot.avatar_color));
+    }
+
+    if !bot.apps.is_empty() {
+        meta.push(format!("apps: {}", bot.apps.join(", ")));
+    }
+
+    if !bot.mcp_servers.is_empty() {
+        meta.push(format!("mcp_servers: {}", bot.mcp_servers.join(", ")));
+    }
+
+    if !bot.builtin_tools.is_empty() {
+        meta.push(format!("builtin_tools: {}", bot.builtin_tools.join(", ")));
+    }
+
+    lines.push(format!("- {}", meta.join(" | ")));
+    lines.push(format!("Instructions:\n{}", bot.instructions));
+    lines.join("\n")
 }
 
 fn validate_model(app: &App, model: Option<&str>) -> std::result::Result<Option<String>, String> {
@@ -167,11 +186,12 @@ impl Tool for ListBotsTool {
         }
 
         let bots = self.user.list_bots().await?;
-        let items: Vec<Value> = bots.iter().map(format_bot).collect();
-        Ok(ToolResult::success(
-            ctx.tool_call_id,
-            json!({ "bots": items }).to_string(),
-        ))
+        let text = if bots.is_empty() {
+            "No custom bots.".to_owned()
+        } else {
+            bots.iter().map(format_bot).collect::<Vec<_>>().join("\n\n")
+        };
+        Ok(ToolResult::success(ctx.tool_call_id, text))
     }
 }
 
@@ -281,7 +301,7 @@ impl Tool for CreateBotTool {
 
         Ok(ToolResult::success(
             ctx.tool_call_id,
-            format_bot(&created).to_string(),
+            format!("Created bot:\n\n{}", format_bot(&created)),
         ))
     }
 }
@@ -386,7 +406,7 @@ impl Tool for UpdateBotTool {
 
         Ok(ToolResult::success(
             ctx.tool_call_id,
-            format_bot(&updated).to_string(),
+            format!("Updated bot:\n\n{}", format_bot(&updated)),
         ))
     }
 }
@@ -444,7 +464,7 @@ impl Tool for DeleteBotTool {
         self.user.delete_bot(&existing.id).await?;
         Ok(ToolResult::success(
             ctx.tool_call_id,
-            json!({ "deleted": existing.id, "name": existing.name }).to_string(),
+            format!("Deleted bot {} (`{}`).", existing.name, existing.id),
         ))
     }
 }

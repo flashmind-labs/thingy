@@ -98,10 +98,17 @@ fn action(args: &Value) -> Result<Action> {
 impl SkillTool {
     async fn view(&self, ctx: &ToolContext<'_>, name: &str) -> Result<ToolResult> {
         match self.store.use_skill(&self.owner, name).await? {
-            Some(skill) => reply(
-                ctx,
-                json!({"name": skill.name, "description": skill.description, "body": skill.body}),
-            ),
+            Some(skill) => {
+                let text = if skill.description.trim().is_empty() {
+                    format!("# {}\n\n{}", skill.name, skill.body)
+                } else {
+                    format!(
+                        "# {}\n\n{}\n\n{}",
+                        skill.name, skill.description, skill.body
+                    )
+                };
+                reply(ctx, text)
+            }
             None => Ok(ToolResult::failure(
                 ctx.tool_call_id,
                 format!("No skill called \"{name}\"."),
@@ -125,7 +132,7 @@ impl SkillTool {
         };
 
         match self.store.create_skill(&self.owner, skill).await? {
-            Some(id) => reply(ctx, json!({"created": true, "id": id, "name": name})),
+            Some(id) => reply(ctx, format!("Created skill \"{name}\" ({id}).")),
             None => Ok(ToolResult::failure(
                 ctx.tool_call_id,
                 format!(
@@ -168,7 +175,7 @@ impl SkillTool {
             .learn_skill_change(&self.owner, skill.id, patch)
             .await?
         {
-            Some(changed) => reply(ctx, json!({"updated": true, "name": changed.name})),
+            Some(changed) => reply(ctx, format!("Updated skill \"{}\".", changed.name)),
             None => Ok(ToolResult::failure(
                 ctx.tool_call_id,
                 format!("No skill called \"{name}\"."),

@@ -159,47 +159,89 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// What a `memory` recall returns for this memory, its time in `zone`.
-    pub fn to_json(&self, scope: Option<&str>, zone: Tz) -> Value {
-        let mut value = json!({
-            "id": self.id,
-            "content": self.content,
-            "kind": self.kind.as_ref(),
-            "at": local_hour(self.at, zone),
-            "category": self.category,
-            "source": self.source.as_ref(),
-            "updated": self.date,
-        });
+    /// What a `memory` recall returns for this memory as Markdown, its time in `zone`.
+    pub fn to_markdown(&self, scope: Option<&str>, zone: Tz) -> String {
+        self.format_markdown(scope, zone, None, None)
+    }
 
-        if let Some(from) = self.valid.from {
-            value["valid_from"] = json!(from.to_string());
+    /// What a `memory` history entry returns as Markdown, with when it was replaced.
+    pub fn history_markdown(&self, zone: Tz, replaced: &str, forgotten: Option<&str>) -> String {
+        self.format_markdown(None, zone, Some(replaced), forgotten)
+    }
+
+    fn format_markdown(
+        &self,
+        scope: Option<&str>,
+        zone: Tz,
+        replaced: Option<&str>,
+        forgotten: Option<&str>,
+    ) -> String {
+        let at = local_hour(self.at, zone);
+        let mut head = format!(
+            "- [{}] ({}, {}, {}, {}",
+            self.id,
+            self.kind.as_ref(),
+            self.category,
+            at,
+            self.source.as_ref()
+        );
+
+        if at.get(..10) != Some(self.date.as_str()) {
+            head.push_str(", updated ");
+            head.push_str(&self.date);
         }
 
-        if let Some(until) = self.valid.until {
-            value["valid_until"] = json!(until.to_string());
+        head.push_str(") ");
+        head.push_str(&self.content);
+
+        let mut meta = Vec::new();
+
+        if let Some(scope) = scope {
+            meta.push(format!("scope: {scope}"));
         }
 
-        if let Some(quote) = &self.quote {
-            value["quote"] = json!(quote);
+        match (self.valid.from, self.valid.until) {
+            (Some(from), Some(until)) => meta.push(format!("valid: {from}..{until}")),
+            (Some(from), None) => meta.push(format!("valid_from: {from}")),
+            (None, Some(until)) => meta.push(format!("valid_until: {until}")),
+            (None, None) => {}
         }
 
         if let Some(chat) = self.chat {
-            value["chat"] = json!(chat);
+            meta.push(format!("chat: {chat}"));
         }
 
         if let Some(email) = &self.email {
-            value["email"] = json!(email);
+            meta.push(format!("email: {email}"));
         }
 
         if !self.refs.is_empty() {
-            value["refs"] = json!(self.refs);
+            let refs = self
+                .refs
+                .iter()
+                .map(MemoryRef::compact)
+                .collect::<Vec<_>>()
+                .join(", ");
+            meta.push(format!("refs: {refs}"));
         }
 
-        if let Some(scope) = scope {
-            value["scope"] = json!(scope);
+        if let Some(quote) = &self.quote {
+            meta.push(format!("quote: \"{quote}\""));
         }
 
-        value
+        if let Some(replaced) = replaced {
+            meta.push(format!("replaced: {replaced}"));
+        }
+
+        if let Some(reason) = forgotten {
+            meta.push(format!("forgotten: {reason}"));
+        }
+
+        if meta.is_empty() {
+            head
+        } else {
+            format!("{head}\n  {}", meta.join(" | "))
+        }
     }
 }
 
@@ -325,11 +367,10 @@ impl Learned {
     /// Matches what the memory tools return.
     pub fn output(&self) -> String {
         match self.change {
-            Change::Stored => json!({"stored": true, "id": self.id, "content": self.content}),
-            Change::Updated => json!({"updated": true, "id": self.id, "content": self.content}),
-            Change::Forgotten => json!({"forgotten": true, "content": self.content}),
+            Change::Stored => format!("Stored memory {}: {}", self.id, self.content),
+            Change::Updated => format!("Updated memory {}: {}", self.id, self.content),
+            Change::Forgotten => format!("Forgot memory {}: {}", self.id, self.content),
         }
-        .to_string()
     }
 }
 

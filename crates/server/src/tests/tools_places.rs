@@ -45,10 +45,10 @@ async fn im_at_the_gym_saves_where_the_phone_is() {
     near.latitude += 40.0 / 111_195.0;
     user.update_location(&near).await.unwrap();
     let asked = call(&user, PlaceToolKind::Save, json!({"name": "Climbing"})).await;
-    let output: Value = serde_json::from_str(&asked.output()).unwrap();
-    assert_eq!(output["saved"], false);
-    assert_eq!(output["nearby"], "Gym");
-    assert_eq!(output["distance_m"], 40.0);
+    let asked_out = asked.output();
+    assert!(asked_out.contains("Not saved:"), "{asked_out}");
+    assert!(asked_out.contains("Gym"), "{asked_out}");
+    assert!(asked_out.contains("40m"), "{asked_out}");
     let forced = call(
         &user,
         PlaceToolKind::Save,
@@ -77,9 +77,9 @@ async fn im_at_the_gym_saves_where_the_phone_is() {
     );
 
     let listed = call(&user, PlaceToolKind::List, json!({})).await;
-    let output: Value = serde_json::from_str(&listed.output()).unwrap();
-    assert_eq!(output["places"][1]["name"], "Gym");
-    assert_eq!(output["places"][1]["routines"], 1);
+    let listed_out = listed.output();
+    assert!(listed_out.contains("- Gym (`"), "{listed_out}");
+    assert!(listed_out.contains("routines: 1"), "{listed_out}");
 
     let deleted = call(&user, PlaceToolKind::Delete, json!({"name": "Gym"})).await;
     assert!(deleted.is_success());

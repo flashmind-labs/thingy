@@ -21,17 +21,17 @@ impl Tool for GetLocationTool {
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
         let output = match self.user.get_location().await? {
-            Some(loc) => json!({
-                "latitude": loc.latitude,
-                "longitude": loc.longitude,
-                "accuracy": loc.accuracy,
-                "timezone": loc.timezone,
-                "updated_at": loc.updated_at,
-            }),
-            None => json!({
-                "message": "Location data will be available when the user enables it on their device"
-            }),
+            Some(loc) => format!(
+                "Location: {}, {} (accuracy: {}m, timezone: {}, updated: {})",
+                loc.latitude,
+                loc.longitude,
+                loc.accuracy,
+                loc.timezone,
+                loc.updated_at.to_rfc3339(),
+            ),
+            None => "Location data will be available when the user enables it on their device."
+                .to_owned(),
         };
-        Ok(ToolResult::success(ctx.tool_call_id, output.to_string()))
+        Ok(ToolResult::success(ctx.tool_call_id, output))
     }
 }

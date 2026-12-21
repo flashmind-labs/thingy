@@ -328,22 +328,22 @@ async fn each_routine_gets_its_own_chat_and_cron_list_reports_recent_runs() {
         .await
         .expect("cron_list runs");
     assert!(listed.is_success(), "{}", listed.output());
-    let body: Value = serde_json::from_str(&listed.output()).expect("valid JSON");
-    assert_eq!(body["timezone"], "Europe/Madrid");
-
-    let routines = body["routines"].as_array().expect("routines array");
-    let found = routines
-        .iter()
-        .find(|r| r["id"] == target.id)
-        .expect("routine in cron_list");
-    assert_eq!(found["chat_id"], target.chat_id.as_deref().unwrap());
-    assert!(found["next_run_at"].as_str().is_some());
-    let runs = found["recent_runs"].as_array().expect("recent_runs array");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["status"], "completed");
-    assert_eq!(runs[0]["notified"], false);
-    assert_eq!(runs[0]["note"], "No urgent emails found.");
-    assert!(runs[0]["finished_at"].as_str().is_some());
+    let output = listed.output();
+    assert!(output.starts_with("Timezone: Europe/Madrid"), "{output}");
+    assert!(output.contains(&format!("(`{}`)", target.id)), "{output}");
+    assert!(
+        output.contains(&format!(
+            "chat_id: `{}`",
+            target.chat_id.as_deref().unwrap()
+        )),
+        "{output}"
+    );
+    assert!(output.contains("next_run: "), "{output}");
+    assert!(
+        output.contains("completed, notified: false, finished: "),
+        "{output}"
+    );
+    assert!(output.contains("No urgent emails found."), "{output}");
 }
 
 #[tokio::test]

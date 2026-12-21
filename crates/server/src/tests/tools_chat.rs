@@ -235,31 +235,23 @@ async fn searches_across_all_chats_including_tool_outputs_and_respects_bounds() 
     // Finds a match in another chat and never leaks another user's chat.
     let kyoto = call(&search, json!({"query": "Kyoto", "scope": "all"})).await;
     assert!(kyoto.is_success(), "{}", kyoto.output());
-    let kyoto: Value = serde_json::from_str(&kyoto.output()).unwrap();
-    let matches = kyoto["matches"].as_array().unwrap();
-    assert!(!matches.is_empty(), "{kyoto}");
-    assert!(matches.iter().all(|m| m["chat"] == json!(trip)));
-    assert!(
-        matches
-            .iter()
-            .all(|m| !m["snippet"].as_str().unwrap().contains("Bob"))
-    );
+    let kyoto = kyoto.output();
+    assert!(kyoto.contains(&format!("chat: {trip}")), "{kyoto}");
+    assert!(!kyoto.contains("Bob"), "{kyoto}");
 
     // Finds tool call outputs across chats.
     let tool_hit = call(&search, json!({"query": "INV-9042", "scope": "all"})).await;
     assert!(tool_hit.is_success(), "{}", tool_hit.output());
-    let tool_hit: Value = serde_json::from_str(&tool_hit.output()).unwrap();
-    assert_eq!(tool_hit["matches"][0]["chat"], json!(invoices));
-    assert_eq!(
-        tool_hit["matches"][0]["from"],
-        json!("tool GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID")
+    let tool_hit = tool_hit.output();
+    assert!(
+        tool_hit.contains(&format!("chat: {invoices}")),
+        "{tool_hit}"
     );
     assert!(
-        tool_hit["matches"][0]["snippet"]
-            .as_str()
-            .unwrap()
-            .contains("INV-9042")
+        tool_hit.contains("tool GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"),
+        "{tool_hit}"
     );
+    assert!(tool_hit.contains("INV-9042"), "{tool_hit}");
 
     // Multi-term fallback matches terms split across turns in the same chat.
     let multi = call(
@@ -268,8 +260,11 @@ async fn searches_across_all_chats_including_tool_outputs_and_respects_bounds() 
     )
     .await;
     assert!(multi.is_success(), "{}", multi.output());
-    let multi: Value = serde_json::from_str(&multi.output()).unwrap();
-    assert_eq!(multi["matches"][0]["chat"], json!(trip));
+    assert!(
+        multi.output().contains(&format!("chat: {trip}")),
+        "{}",
+        multi.output()
+    );
 
     // Respects `from`/`to` bounds and eval's `before` bound.
     let bounded = ChatSearchTool {
@@ -279,6 +274,5 @@ async fn searches_across_all_chats_including_tool_outputs_and_respects_bounds() 
     };
     let hidden = call(&bounded, json!({"query": "INV-9042", "scope": "all"})).await;
     assert!(hidden.is_success(), "{}", hidden.output());
-    let hidden: Value = serde_json::from_str(&hidden.output()).unwrap();
-    assert!(hidden["matches"].as_array().unwrap().is_empty(), "{hidden}");
+    assert_eq!(hidden.output(), "No matches.");
 }

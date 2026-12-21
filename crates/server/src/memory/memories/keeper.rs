@@ -688,14 +688,14 @@ impl Tool for RememberTool {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         match self.remember(&ctx.args).await {
-            Ok(output) => Ok(ToolResult::success(ctx.tool_call_id, output.to_string())),
+            Ok(output) => Ok(ToolResult::success(ctx.tool_call_id, output)),
             Err(error) => Ok(ToolResult::failure(ctx.tool_call_id, format!("{error:#}"))),
         }
     }
 }
 
 impl RememberTool {
-    async fn remember(&self, args: &Value) -> Result<Value> {
+    async fn remember(&self, args: &Value) -> Result<String> {
         check_write_args(args, &self.parameters())?;
         let ledger = &self.0;
         // A secret the model copied by mistake is blanked out before it is kept.
@@ -739,7 +739,7 @@ impl RememberTool {
                 .replace_memory_because(old, fact.clone(), reason)
                 .await?
             {
-                return Ok(json!({"replaced": true, "id": old}));
+                return Ok(format!("Replaced memory {old}."));
             }
 
             return Err(anyhow!(
@@ -750,43 +750,45 @@ impl RememberTool {
         // The same thing done again is a new record, at its own hour.
         if kind.is_record() {
             let id = ledger.user.add_memory(fact).await?;
-            return Ok(json!({"stored": true, "id": id}));
+            return Ok(format!("Stored memory {id}."));
         }
 
         if let Some(known) = ledger.user.known_memory(&fact).await? {
-            return Ok(json!({
-                "stored": false,
-                "already_known": {"id": known.id, "text": known.content},
-                "note": "Nearly the same memory is known. If yours corrects or updates it, call remember again with replaces set to its id; otherwise there is nothing to store."
-            }));
+            return Ok(format!(
+                "Not stored: already known as [{}] {}.\n\
+                 Nearly the same memory is known. If yours corrects or updates it, call remember \
+                 again with replaces set to its id; otherwise there is nothing to store.",
+                known.id, known.content
+            ));
         }
 
         let remembered = ledger.user.remember(fact).await?;
 
         if remembered.replaced {
-            return Ok(json!({"already_known": true, "id": remembered.id}));
+            return Ok(format!("Already known: {}.", remembered.id));
         }
 
-        let related: Vec<Value> = ledger
+        let related: Vec<String> = ledger
             .user
             .close_memories(&text, Cut::Related, MAX_RELATED + 1)
             .await?
             .into_iter()
             .filter(|hit| hit.id != remembered.id)
             .take(MAX_RELATED)
-            .map(|hit| json!({"id": hit.id, "text": hit.content}))
+            .map(|hit| format!("- [{}] {}", hit.id, hit.content))
             .collect();
 
         if related.is_empty() {
-            return Ok(json!({"stored": true, "id": remembered.id}));
+            return Ok(format!("Stored memory {}.", remembered.id));
         }
 
-        Ok(json!({
-            "stored": true,
-            "id": remembered.id,
-            "related": related,
-            "note": "If one of these says the same thing, forget the one you just stored. If what you stored makes one of them untrue or out of date, forget that one, naming why."
-        }))
+        Ok(format!(
+            "Stored memory {}.\n\nRelated:\n{}\n\n\
+             If one of these says the same thing, forget the one you just stored. If what you \
+             stored makes one of them untrue or out of date, forget that one, naming why.",
+            remembered.id,
+            related.join("\n")
+        ))
     }
 }
 

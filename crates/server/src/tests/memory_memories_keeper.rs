@@ -102,6 +102,15 @@ fn at_reads_the_local_hour() {
     assert!(parse_at("yesterday", madrid()).is_err());
 }
 
+fn stored_id(result: &ToolResult) -> String {
+    let output = result.output();
+    output
+        .strip_prefix("Stored memory ")
+        .and_then(|rest| rest.split(['.', '\n']).next())
+        .unwrap_or_else(|| panic!("expected stored memory id in: {output}"))
+        .to_owned()
+}
+
 #[tokio::test]
 async fn remembers_replaces_and_forgets_keeping_history() {
     let db = TestDb::new().await.expect("test database");
@@ -115,10 +124,7 @@ async fn remembers_replaces_and_forgets_keeping_history() {
     )
     .await;
     assert!(stored.is_success(), "{}", stored.output());
-    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = stored_id(&stored);
     let row = user.memory_rows().await.unwrap().remove(0);
     assert_eq!(row.kind, MemoryKind::Person);
     assert_eq!(
@@ -362,43 +368,39 @@ async fn a_near_copy_is_known_and_a_stay_replaces_where_the_user_is() {
     let user = User::for_test(db.store().await.expect("store"), "alice");
     let tools = keeper_tools(&user);
     let remember = named(&tools, REMEMBER);
-    let id_of = |result: &ToolResult| {
-        serde_json::from_str::<Value>(&result.output()).unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-
     let home = call(
         remember,
         json!({"text": "The user lives at 4 Elm Street in Oslo.", "at": "2026-12-15 18", "kind": "fact"}),
     )
     .await;
-    let home = id_of(&home);
+    let home = stored_id(&home);
     let again = call(
         remember,
         json!({"text": "The user lives in Oslo at 4 Elm Street.", "at": "2026-12-16 10", "kind": "fact"}),
     )
     .await;
-    let again: Value = serde_json::from_str(&again.output()).unwrap();
-    assert_eq!(again["stored"], false, "{again}");
-    assert_eq!(again["already_known"]["id"], home.as_str());
+    let again = again.output();
+    assert!(
+        again.starts_with("Not stored: already known as ["),
+        "{again}"
+    );
+    assert!(again.contains(&format!("[{home}]")), "{again}");
 
     let away = call(
         remember,
         json!({"text": "The user is not living in Europe now.", "at": "2026-12-16 10", "kind": "fact"}),
     )
     .await;
-    let away = id_of(&away);
+    let away = stored_id(&away);
     let rome = call(
         remember,
         json!({"text": "The user is in Europe now: Rome.", "at": "2026-12-18 10", "kind": "fact",
                "valid_from": "2026-12-18", "valid_until": "2027-01-09"}),
     )
     .await;
-    let rome: Value = serde_json::from_str(&rome.output()).unwrap();
-    assert_eq!(rome["related"][0]["id"], away.as_str(), "{rome}");
-    let rome_id = rome["id"].as_str().unwrap().to_owned();
+    let rome_out = rome.output();
+    assert!(rome_out.contains(&format!("- [{away}]")), "{rome_out}");
+    let rome_id = stored_id(&rome);
     let forget = named(&tools, FORGET);
     let forgotten = call(forget, json!({"id": rome_id, "reason": "stored again"})).await;
     assert!(forgotten.is_success());
@@ -449,7 +451,7 @@ async fn keeper_refines_a_fact_and_can_replace_its_annotation() {
         json!({"text":"Ana is a designer.", "at":"2026-12-15 18", "kind":"person"}),
     )
     .await;
-    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"].clone();
+    let id = json!(stored_id(&stored));
     let key = json!({"id":id});
 
     let others = keeper_tools(&User::for_test(store, "bob"));
@@ -529,10 +531,7 @@ async fn keeper_stores_and_merges_refs_and_rejects_bad_refs() {
     )
     .await;
     assert!(stored.is_success(), "{}", stored.output());
-    let id = serde_json::from_str::<Value>(&stored.output()).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = stored_id(&stored);
 
     let replaced = call(
         remember,
