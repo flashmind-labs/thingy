@@ -6,13 +6,62 @@ import { ZOOMED } from "../ui/zoom-state.ts";
 // ---------- Size ----------
 
 /// Floating over the bar, so they take no height of their own.
-export const FLOATING = new Set(["latest", "map", "keys", "viewer", "saved"]);
-/// How tall the bar gets while a picture is open, within the screen.
+export const FLOATING = new Set(["latest", "map", "keys", "viewer", "saved", "switcher", "quoteChip", "ddrop"]);
+/// How tall the bar gets while a picture or reader is open, within the screen.
 export const VIEWER_HEIGHT = 560;
 export const scrolls = (el: Element) => el.classList.contains("dbody") || el.classList.contains("dlist") || el.classList.contains("dkeys") || el.classList.contains("agc-wrap");
+const parsePx = (value: string) => parseFloat(value) || 0;
+
+function isFloating(el: HTMLElement): boolean {
+  if (FLOATING.has(el.id)) return true;
+
+  const { position } = window.getComputedStyle(el);
+  return position === "absolute" || position === "fixed";
+}
+
+/// How tall a scrollable or flex-growing box needs to be for its content,
+/// independent of any extra height it stretched to inside the `100vh` bar.
+function contentHeight(el: HTMLElement): number {
+  const style = window.getComputedStyle(el);
+  if (style.display === "none") return 0;
+
+  const padTop = parsePx(style.paddingTop);
+  const padBottom = parsePx(style.paddingBottom);
+  const borderTop = parsePx(style.borderTopWidth);
+  const borderBottom = parsePx(style.borderBottomWidth);
+  const top = el.getBoundingClientRect().top;
+  let bottom = 0;
+  let hasChild = false;
+
+  for (const child of boxes(el)) {
+    if (isFloating(child)) continue;
+
+    const childStyle = window.getComputedStyle(child);
+    if (childStyle.display === "none") continue;
+
+    hasChild = true;
+    const edge = child.getBoundingClientRect().bottom - top + el.scrollTop + parsePx(childStyle.marginBottom);
+    if (edge > bottom) bottom = edge;
+  }
+
+  if (!hasChild) {
+    return el.textContent?.trim() ? el.scrollHeight : padTop + padBottom + borderTop + borderBottom;
+  }
+
+  return Math.max(padTop + borderTop, bottom) + padBottom + borderBottom;
+}
+
 /// How tall `el` is with all of its content, scrolled or not.
-const tall = (el: HTMLElement) => scrolls(el) ? el.scrollHeight : el.offsetHeight;
-export const natural = (el: Element) => ([...el.children] as HTMLElement[]).reduce((n, c) => n + tall(c), 0);
+const tall = (el: HTMLElement) => {
+  const style = window.getComputedStyle(el);
+  if (style.display === "none") return 0;
+
+  return scrolls(el) || parsePx(style.flexGrow) > 0
+    ? contentHeight(el)
+    : el.getBoundingClientRect().height;
+};
+
+export const natural = (el: Element) => boxes(el).reduce((n, c) => isFloating(c) ? n : n + tall(c), 0);
 let fitFrame = 0, barHeight = 0;
 /// Display-contents wrappers have no box; their children contribute instead.
 /// `wrappers` collects the wrappers passed through.
@@ -40,10 +89,12 @@ export function fit() {
 
 function resize() {
   let height = 2;
-  for (const el of boxes(bar)) if (!FLOATING.has(el.id)) height += tall(el);
-  if ($("#viewer")) height = Math.max(height, VIEWER_HEIGHT);
-  const keys = $("#keys");
-  if (keys) height = Math.max(height, natural(keys) + 2);
+  for (const el of boxes(bar)) if (!isFloating(el)) height += tall(el);
+  if ($("#viewer") || $(".dreader")) height = Math.max(height, VIEWER_HEIGHT);
+  for (const sheet of bar.querySelectorAll<HTMLElement>("#keys, .lsheet")) {
+    height = Math.max(height, natural(sheet) + 2);
+  }
+  height = Math.ceil(height - 0.01);
   if (height === barHeight) return;
   barHeight = height;
   invoke("resize_bar", { height }).catch(() => {});
