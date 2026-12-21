@@ -459,6 +459,9 @@ impl App {
             registry.register(Arc::new(tools::webhooks::VerifyPublicUrlTool {
                 app: self.clone(),
             }));
+            registry.register(Arc::new(tools::app_triggers::ListAppTriggersTool {
+                user: user.clone(),
+            }));
             if !background {
                 registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
                     app: self.clone(),
@@ -474,6 +477,16 @@ impl App {
                 }));
                 registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
                     app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::app_triggers::CreateAppTriggerTool {
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::app_triggers::DeleteAppTriggerTool {
                     user: user.clone(),
                     approved: allowed_once.clone(),
                     untrusted,

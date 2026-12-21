@@ -275,6 +275,28 @@ async fn public_url_verify_save_and_inbound_webhook_delivery() {
         .unwrap();
     assert_eq!(ok.status(), reqwest::StatusCode::ACCEPTED);
 
+    // Valid Composio-style Standard Webhooks signature (raw secret bytes) -> 202 Accepted.
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+    let msg_id = "msg_composio_1";
+    let ts = "1735000000";
+    let mut std_mac = Hmac::<Sha256>::new_from_slice(b"whsec_live").unwrap();
+    std_mac.update(msg_id.as_bytes());
+    std_mac.update(b".");
+    std_mac.update(ts.as_bytes());
+    std_mac.update(b".");
+    std_mac.update(payload);
+    let std_sig = format!("v1,{}", BASE64.encode(std_mac.finalize().into_bytes()));
+    let composio_ok = client
+        .post(&endpoint)
+        .header("webhook-id", msg_id)
+        .header("webhook-timestamp", ts)
+        .header("webhook-signature", std_sig)
+        .body(payload.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(composio_ok.status(), reqwest::StatusCode::ACCEPTED);
+
     // Unknown token -> 404.
     let missing = client
         .post(format!("{}/webhooks/does-not-exist", local.url()))

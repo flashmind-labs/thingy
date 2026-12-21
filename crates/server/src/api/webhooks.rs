@@ -174,7 +174,9 @@ pub(crate) fn verify_secret(secret: &str, headers: &HeaderMap, body: &[u8]) -> b
     false
 }
 
-/// Verifies Standard Webhooks / Svix HMAC-SHA256 (`v1,<base64>` over `<id>.<timestamp>.<body>`).
+/// Verifies Standard Webhooks / Svix / Composio HMAC-SHA256 (`v1,<base64>` over
+/// `<id>.<timestamp>.<body>`). Checks both raw secret bytes (used by Composio) and
+/// base64-decoded bytes after stripping `whsec_` (used by Svix / Standard Webhooks).
 fn verify_standard_webhook(
     secret: &str,
     msg_id: &str,
@@ -182,27 +184,31 @@ fn verify_standard_webhook(
     header_value: &str,
     body: &[u8],
 ) -> bool {
-    let key_bytes = match secret.strip_prefix("whsec_") {
-        Some(rest) => BASE64
-            .decode(rest)
-            .unwrap_or_else(|_| secret.as_bytes().to_vec()),
-        None => secret.as_bytes().to_vec(),
-    };
-    let Ok(mut mac) = HmacSha256::new_from_slice(&key_bytes) else {
-        return false;
-    };
-    mac.update(msg_id.as_bytes());
-    mac.update(b".");
-    mac.update(timestamp.as_bytes());
-    mac.update(b".");
-    mac.update(body);
-    let expected = mac.finalize().into_bytes();
+    let mut keys: Vec<Vec<u8>> = vec![secret.as_bytes().to_vec()];
+    if let Some(rest) = secret.strip_prefix("whsec_")
+        && let Ok(decoded) = BASE64.decode(rest)
+        && decoded != keys[0]
+    {
+        keys.push(decoded);
+    }
 
-    header_value.split_whitespace().any(|entry| {
-        entry
-            .strip_prefix("v1,")
-            .and_then(|b64| BASE64.decode(b64).ok())
-            .is_some_and(|given| constant_time_eq(&expected, &given))
+    keys.iter().any(|key_bytes| {
+        let Ok(mut mac) = HmacSha256::new_from_slice(key_bytes) else {
+            return false;
+        };
+        mac.update(msg_id.as_bytes());
+        mac.update(b".");
+        mac.update(timestamp.as_bytes());
+        mac.update(b".");
+        mac.update(body);
+        let expected = mac.finalize().into_bytes();
+
+        header_value.split_whitespace().any(|entry| {
+            entry
+                .strip_prefix("v1,")
+                .and_then(|b64| BASE64.decode(b64).ok())
+                .is_some_and(|given| constant_time_eq(&expected, &given))
+        })
     })
 }
 
@@ -240,7 +246,8 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 fn delivery_id(headers: &HeaderMap) -> String {
-    header_str(headers, "x-delivery-id")
+    header_str(headers, "webhook-id")
+        .or_else(|| header_str(headers, "x-delivery-id"))
         .or_else(|| header_str(headers, "x-github-delivery"))
         .or_else(|| header_str(headers, "x-request-id"))
         .map(str::trim)

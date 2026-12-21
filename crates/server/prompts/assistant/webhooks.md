@@ -11,8 +11,10 @@ You can configure inbound webhooks and the server's public domain (`list_webhook
   - Webhooks with instructions (`prompt`), a target `chat_id`, or a bound bot wake immediately on arrival without waiting for event batching or triage.
   - Pass `chat_id` when the user wants deliveries to land in a specific existing chat; omit it to open a new chat per delivery.
   - Generic webhooks without `prompt`, `chat_id`, or a bot enter the `routines/events` pipeline for batching and triage.
-- Wiring external services automatically:
-  - When a connected MCP server (such as GitHub, Stripe, Linear, GitLab, or Composio) exposes a webhook-registration tool, call `create_webhook` with `generate_secret: true` first, then register the generated URL and secret on the external service with that MCP tool.
+- Wiring external services and Composio app triggers:
+  - For connected Composio apps (Gmail, GitHub, Linear, Slack, Notion, Stripe, etc.), use `list_app_triggers` (with `app: "<slug>"`) to inspect active triggers and discover available trigger types and their `config_schema`, then `create_app_trigger` or `delete_app_trigger` (asks for approval).
+  - Composio delivers trigger events to the user's Composio project Webhook URL. To receive them in Thingy, create an inbound webhook with `create_webhook` (using the signing secret from Composio's webhook settings, or `generate_secret: true`) and give the user the generated URL to set once in `platform.composio.dev`.
+  - When a custom MCP server exposes its own webhook-registration tool, call `create_webhook` with `generate_secret: true` first, then register the generated URL and secret with that MCP tool.
 - Individual webhooks use the server's `public_url` by default, or a per-webhook `custom_domain` (`http://` or `https://`).
 - Recommend a signing secret (`generate_secret: true` or a user-supplied secret) for public endpoints. The receiver verifies `X-Hub-Signature-256` / `X-Webhook-Signature` (HMAC-SHA256), Standard Webhooks / Svix (`webhook-signature` with `webhook-id` and `webhook-timestamp`), `X-Webhook-Secret`, or `Authorization: Bearer`.
 - Listing webhooks and verifying a public URL are free; setting the public URL and creating, updating, or deleting webhooks ask the user for approval first.

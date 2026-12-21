@@ -1,6 +1,7 @@
 //! The tools the agent calls, one file per tool or family; `route` and `search` reach outside.
 
 mod alarm;
+pub(crate) mod app_triggers;
 pub(crate) mod args;
 pub(crate) mod ask_user;
 pub(crate) mod blocked;
