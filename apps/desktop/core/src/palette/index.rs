@@ -115,6 +115,9 @@ pub struct Entry {
     pub id: String,
     pub title: String,
     pub detail: String,
+    /// When a chat's turns last changed, in milliseconds since the Unix epoch.
+    /// `None` for every other kind.
+    pub updated_at: Option<i64>,
     /// The lowercase texts it is found by.
     pub keys: Vec<String>,
 }
@@ -132,6 +135,7 @@ impl Entry {
             id,
             title,
             detail,
+            updated_at: None,
             keys: keys.iter().map(|key| key.to_lowercase()).collect(),
         }
     }
@@ -169,7 +173,10 @@ fn setting_entry(title: String, section: SettingsSection) -> Entry {
 
 fn chat_entry(session: &Session) -> Entry {
     let (id, title) = (session.id.clone(), session.title.clone());
-    Entry::new(HitKind::Chat, id, title, String::new(), &[&session.title])
+    Entry {
+        updated_at: Some(session.updated_at),
+        ..Entry::new(HitKind::Chat, id, title, String::new(), &[&session.title])
+    }
 }
 
 /// A chat whose messages hold what was typed, with the snippet that does.
@@ -177,7 +184,10 @@ fn text_entry(found: SessionMatch) -> Entry {
     let SessionMatch {
         session, snippet, ..
     } = found;
-    Entry::new(HitKind::Chat, session.id, session.title, snippet, &[])
+    Entry {
+        updated_at: Some(session.updated_at),
+        ..Entry::new(HitKind::Chat, session.id, session.title, snippet, &[])
+    }
 }
 
 /// The index of `lists`.

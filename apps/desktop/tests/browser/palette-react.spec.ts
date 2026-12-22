@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 test("palette search keeps its field and selected result across index refreshes", async ({ page }) => {
-  const routine = (id: string, title: string) => ({ kind: "routine", id, title, detail: "Daily", keys: [title.toLowerCase()] });
+  const routine = (id: string, title: string) => ({ kind: "routine", id, title, detail: "Daily", updated_at: null, keys: [title.toLowerCase()] });
   const index = { actions: [], settings: [], chats: [], memories: [], routines: [routine("one", "Example one"), routine("two", "Example two")] };
   await openDesktop(page, { center_palette_index: index, center_find_text: [] });
   await page.getByRole("button", { name: /^Search/ }).click();
@@ -22,4 +22,19 @@ test("palette search keeps its field and selected result across index refreshes"
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Search/ })).toBeFocused();
+});
+
+test("palette search shows when each chat was last active", async ({ page }) => {
+  const now = Date.now();
+  const chat = (id: string, title: string, detail: string, updated_at: number) => ({ kind: "chat", id, title, detail, updated_at, keys: detail ? [] : [title.toLowerCase()] });
+  const index = { actions: [], settings: [], chats: [chat("one", "Phone options", "", now - 5 * 60000)], memories: [], routines: [] };
+  await openDesktop(page, { center_palette_index: index, center_find_text: [chat("two", "Family tree", "...a phone call with a long excerpt that has to be cut short to leave room for the time at the end of the row...", now - 12 * 60000)] });
+  await page.getByRole("button", { name: /^Search/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await dialog.getByRole("combobox").fill("phone");
+  const options = dialog.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await expect(options.nth(0).locator(".w")).toHaveText("5 min ago");
+  await expect(options.nth(1).locator(".w")).toHaveText("12 min ago");
+  await dialog.screenshot({ path: "test-results/palette-chat-time.png" });
 });

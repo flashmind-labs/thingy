@@ -11,6 +11,8 @@ export interface Entry {
   title: string;
   detail: string;
   snippet?: string;
+  /// When a chat was last active, in ms since the epoch; null for the rest.
+  updated_at: number | null;
   /// The lowercase texts it is found by.
   keys: string[];
 }

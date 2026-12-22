@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { rank, type Entry, type HitKind, type PaletteIndex } from "../src/center/palette-rank.ts";
 
 function entry(kind: HitKind, title: string, id = title, detail = ""): Entry {
-  return { kind, id, title, detail, keys: [title.toLowerCase()] };
+  return { kind, id, title, detail, updated_at: null, keys: [title.toLowerCase()] };
 }
 
 function index(lists: Partial<PaletteIndex> = {}): PaletteIndex {

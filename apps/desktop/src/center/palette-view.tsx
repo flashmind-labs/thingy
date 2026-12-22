@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Hit } from "./palette-rank.ts";
+import { formatAgo } from "../ui/format.ts";
 import { useDialogRef } from "../ui/parts.ts";
 
 function Marked({ text, query }: { text: string; query: string }) {
@@ -29,7 +30,7 @@ export function PaletteView({ input, hits, selected, query, subscribed, searchIc
     <div className="res" role="listbox" id="pal-list">{hits.map((hit, i) => {
       const title = group(hit, query), previous = i ? group(hits[i - 1], query) : null;
       const detail = hit.detail && hit.kind !== "memory" && hit.kind !== "action" ? hit.detail : null;
-      const side = hit.detail && hit.kind === "memory" ? hit.detail : null;
+      const side = hit.updated_at !== null ? formatAgo(hit.updated_at, "chat") : hit.kind === "memory" ? hit.detail : null;
       const multi = query.trim().split(/\s+/u).length > 1;
       return <Fragment key={`${hit.kind}:${hit.id}`}>{title !== previous && <h5>{title}</h5>}<button ref={i === selected ? active : null} type="button" className="it" tabIndex={-1} role="option" aria-selected={i === selected} id={`pal-opt-${i}`} onMouseMove={e => { if (e.movementX || e.movementY) hover(i); }} onClick={() => choose(hit)}>
         <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: icon(hit) }} />

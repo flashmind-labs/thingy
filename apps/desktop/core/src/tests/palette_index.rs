@@ -57,4 +57,8 @@ fn chats_list_newest_first() {
     };
     let index = build_index(&lists);
     assert_eq!(titles(&index.chats), ["new", "old"]);
+    // Each carries when it was last active; nothing else does.
+    let times: Vec<_> = index.chats.iter().map(|e| e.updated_at).collect();
+    assert_eq!(times, [Some(5), Some(1)]);
+    assert!(index.settings.iter().all(|e| e.updated_at.is_none()));
 }
