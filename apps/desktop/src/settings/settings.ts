@@ -312,7 +312,7 @@ function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPa
   const openPage = (page: SettingsPage) => goTo(selectPage(page));
   showSheet(sheet, createElement(SettingsShell, {
     close: () => sheetOwner?.close(),
-    navigation: createElement(SettingsNavigation, { pages, path, version, subs: subEntries, pageName: settingsPageLabel, subName: subLabel, count: navCount, openPage, openSub: (sub: SettingsSub) => goTo(openSub(sub)) }),
+    navigation: createElement(SettingsNavigation, { pages, path, version, pageName: settingsPageLabel, count: navCount, openPage }),
     breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage }),
     children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
   }));
@@ -463,17 +463,6 @@ function subLabel(sub: SettingsSub) {
 function subExists(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug || !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
   return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
-}
-
-/// The subpages a page lists under it in the left pane, once picked.
-function subEntries(page: SettingsPage): SettingsSub[] {
-  if (page === "apps") {
-    return [
-      ...(A.apps ?? []).filter(a => a.connected).map(a => ({ kind: "app" as const, id: a.slug })),
-      ...(A.servers ?? []).filter(s => s.connected).map(s => ({ kind: "mcp" as const, id: s.id })),
-    ];
-  }
-  return [];
 }
 
 /// A count beside a page in the left pane, such as connected apps.
@@ -792,7 +781,7 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto", "sub"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

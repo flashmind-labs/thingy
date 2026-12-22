@@ -233,7 +233,6 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .dset-pages button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dset-pages button > svg { flex: none; stroke-width: 1.8 }
 .dset-pages button > small { margin-left: auto; background: var(--line); padding: 1px 6px; border-radius: 6px; font-size: 11px }
-.dset-pages .sub { padding-left: 41px; font-size: 12.5px; min-height: 30px }
 .dset-pages [data-goto="appearance"]:has(+ button) { margin-bottom: 23px; position: relative }
 .dset-pages [data-goto="appearance"]:has(+ button)::after { content: ""; position: absolute; inset: auto 12px -14px; height: 1px; background: var(--line) }
 .dset-pages button:hover, .dset-close:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg) }
@@ -329,7 +328,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
   .cc-set .dset-nav { border: 0; border-bottom: 1px solid var(--line); padding: 8px; overflow-x: auto }
   .dset-nav > b, .dset-ver, .dset-pages [data-goto="appearance"]::after { display: none }
   .dset-pages { flex-direction: row }
-  .dset-pages button, .dset-pages .sub { flex: none; padding: 6px 9px; gap: 6px }
+  .dset-pages button { flex: none; padding: 6px 9px; gap: 6px }
   .dset-pages [data-goto="appearance"]:has(+ button) { margin-bottom: 0 }
   .dset-top { padding: 14px var(--gutter) 0 }
   .dset-top b { font-size: 21px }

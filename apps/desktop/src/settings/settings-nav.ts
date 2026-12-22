@@ -128,23 +128,3 @@ export function crumbs(path: SettingsPath, subLabel: (sub: SettingsSub) => strin
   const page = pageLabel(path.page);
   return path.sub ? [page, subLabel(path.sub)] : [page];
 }
-
-/// One entry of the left pane: a page, or a subpage nested under it.
-interface NavEntry {
-  page: SettingsPage;
-  sub: SettingsSub | null;
-  /// The entry open in the right pane.
-  current: boolean;
-}
-
-/// The left pane: each page shown, and under the page picked the subpages
-/// `subs` lists for it, such as each connected app under Apps.
-export function navEntries(shown: readonly SettingsPage[], path: SettingsPath, subs: (page: SettingsPage) => readonly SettingsSub[]): NavEntry[] {
-  return shown.flatMap(page => {
-    const here = path.page === page;
-    const own: NavEntry = { page, sub: null, current: here && !path.sub };
-    if (!here) return [own];
-    const kids = subs(page).map(sub => ({ page, sub, current: !!path.sub && path.sub.kind === sub.kind && path.sub.id === sub.id }));
-    return [own, ...kids];
-  });
-}

@@ -1,12 +1,12 @@
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { type ReactNode, type Ref } from "react";
-import { navEntries, subKey, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
+import { type SettingsPage, type SettingsPath } from "./settings-nav.ts";
 
 interface NavigationProps {
   pages: SettingsPage[]; path: SettingsPath; version: string;
-  subs(page: SettingsPage): SettingsSub[]; pageName(page: SettingsPage): string; subName(sub: SettingsSub): string; count(page: SettingsPage): number;
-  openPage(page: SettingsPage): void; openSub(sub: SettingsSub): void;
+  pageName(page: SettingsPage): string; count(page: SettingsPage): number;
+  openPage(page: SettingsPage): void;
 }
 const pageIcons: Record<SettingsPage, IconName> = {
   general: "gear", computer: "laptop", privacy: "shield", voice: "microphone", appearance: "contrast",
@@ -18,17 +18,11 @@ function revealCurrent(button: HTMLButtonElement | null) {
 }
 
 export function SettingsNavigation(p: NavigationProps) {
-  const entries = navEntries(p.pages, p.path, p.subs);
-
   return <>
     <b>Settings</b>
     <div className="dset-pages">
-      {entries.map(({ page, sub, current }) => {
-        if (sub) return <button className="sub" key={subKey(sub)} data-sub={subKey(sub)}
-          ref={current ? revealCurrent : null} aria-current={current || undefined} onClick={() => p.openSub(sub)}>
-          <span>{p.subName(sub)}</span>
-        </button>;
-
+      {p.pages.map(page => {
+        const current = p.path.page === page;
         const count = p.count(page);
 
         return <button key={page} data-goto={page} ref={current ? revealCurrent : null} aria-current={current || undefined} onClick={() => p.openPage(page)}>

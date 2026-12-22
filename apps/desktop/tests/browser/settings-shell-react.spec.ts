@@ -20,8 +20,11 @@ test("Settings navigation survives refresh, supports subpages and cleans up", as
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length)).toBeGreaterThan(1);
   expect(await apps.evaluate(el => el === Reflect.get(window, "settingsNavButton") && document.activeElement === el)).toBe(true);
   expect(await nav.evaluate(el => el.scrollTop)).toBe(35);
-  await nav.getByRole("button", { name: "Fastmail", exact: true }).click();
+  await expect(nav.getByRole("button", { name: "Fastmail" })).toHaveCount(0);
+  await settings.locator('.dset-body [data-open="fastmail"]').click();
   await expect(settings.getByRole("button", { name: "Back to Apps" })).toBeVisible();
+  await expect(apps).toHaveAttribute("aria-current", "true");
+  await expect(nav.getByRole("button", { name: "Fastmail" })).toHaveCount(0);
   await settings.getByRole("button", { name: "Back to Apps" }).click();
   await expect(apps).toHaveAttribute("aria-current", "true");
   await page.keyboard.press("Escape");
@@ -36,7 +39,7 @@ test("Escape returns from a nested page before closing Settings", async ({ page 
   const nav = settings.getByRole("navigation", { name: "Settings pages" });
   const apps = nav.getByRole("button", { name: /^Apps/ });
   await apps.click();
-  await nav.getByRole("button", { name: "Fastmail", exact: true }).click();
+  await settings.locator('.dset-body [data-open="fastmail"]').click();
   await expect(settings.getByRole("button", { name: "Back to Apps" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toBeVisible();
