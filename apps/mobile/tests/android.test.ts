@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,6 +22,12 @@ for (const application of [
     const main = join(project, "src-tauri/gen/android/app/src/main");
     mkdirSync(main, { recursive: true });
     const manifest = join(main, "AndroidManifest.xml");
+    // On macOS the script also draws the launcher icons.
+    mkdirSync(join(project, "src-tauri/icons"), { recursive: true });
+    cpSync(
+      "src-tauri/icons/icon.png",
+      join(project, "src-tauri/icons/icon.png"),
+    );
     writeFileSync(
       manifest,
       "<manifest>\n    " + application + "</application>\n</manifest>\n",

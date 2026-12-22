@@ -214,45 +214,153 @@ for (const browser of [chromium, webkit]) {
         await page.locator(".chat-row").getByText("Row 0").click();
         await page.getByText("row0", { exact: true }).waitFor();
       }
-      // A waiting approval does not keep its chat out of the cache.
-      const kept = () =>
+      /// What the app keeps in IndexedDB, under `database`.
+      const keys = (database: string, store: string) =>
+        page.evaluate(
+          ([database, store]) =>
+            new Promise<string[]>((done) => {
+              const request = indexedDB.open(database!);
+              request.onsuccess = () => {
+                const all = request.result
+                  .transaction(store!)
+                  .objectStore(store!)
+                  .getAllKeys();
+                all.onsuccess = () => {
+                  request.result.close();
+                  done(all.result.map(String));
+                };
+              };
+            }),
+          [database, store] as const,
+        );
+      const kept = () => keys("chat-history-v1", "snapshots");
+      const drafts = async () =>
+        (await keys("keyval-store", "keyval")).filter((k) =>
+          k.startsWith("thread-v1/"),
+        );
+      async function until(check: () => Promise<boolean>) {
+        for (let i = 0; i < 100; i++) {
+          if (await check()) return;
+          await page.waitForTimeout(50);
+        }
+        assert.fail("the store did not change");
+      }
+      /// Puts `entries` in the chat store, over what it holds.
+      const seed = (entries: [string, unknown][], clear = false) =>
+        page.evaluate(
+          ([entries, clear]) =>
+            new Promise<void>((done) => {
+              const request = indexedDB.open("chat-history-v1");
+              request.onsuccess = () => {
+                const transaction = request.result.transaction(
+                  "snapshots",
+                  "readwrite",
+                );
+                const store = transaction.objectStore("snapshots");
+                if (clear) store.clear();
+                for (const [key, value] of entries) store.put(value, key);
+                transaction.oncomplete = () => {
+                  request.result.close();
+                  done();
+                };
+              };
+            }),
+          [entries, clear] as const,
+        );
+      const index = () =>
         page.evaluate(
           () =>
             new Promise<string[]>((done) => {
               const request = indexedDB.open("chat-history-v1");
               request.onsuccess = () => {
-                const all = request.result
+                const got = request.result
                   .transaction("snapshots")
                   .objectStore("snapshots")
-                  .getAllKeys();
-                all.onsuccess = () => done(all.result.map(String));
+                  .get("index");
+                got.onsuccess = () => {
+                  request.result.close();
+                  done(got.result.rows.map((row: { id: string }) => row.id));
+                };
               };
             }),
         );
-      await page.evaluate(() => localStorage.setItem("mode", "waiting"));
-      await page.reload();
-      await page.getByRole("button", { name: "Chats", exact: true }).click();
-      await page.locator(".chat-row").getByText("Other chat").click();
-      await page.getByText("Send the report", { exact: true }).waitFor();
-      await page.waitForTimeout(200);
-      assert.ok((await kept()).includes("chat/b"));
+      async function show(mode: string) {
+        await page.evaluate((m) => localStorage.setItem("mode", m), mode);
+        await page.reload();
+        await page.getByRole("button", { name: "Chats", exact: true }).click();
+      }
+      async function openOther(text: string) {
+        await page.locator(".chat-row").getByText("Other chat").click();
+        await page.getByText(text, { exact: true }).waitFor();
+      }
+      const approval = page.getByRole("button", { name: /Allow/ }).first();
+
+      // A waiting approval does not keep its chat out of the cache, and
+      // shows again after a restart. A chat the server still has stays.
+      for (let i = 0; i < 2; i++) {
+        await show("waiting");
+        await openOther("Send the report");
+        await approval.waitFor();
+        await until(async () => (await kept()).includes("chat/b"));
+      }
+      assert.ok((await kept()).includes("chat/a"));
       // A snapshot of a chat the server no longer has goes.
-      await page.evaluate(() => localStorage.setItem("mode", "deleted"));
-      await page.reload();
-      await page.getByRole("button", { name: "Chats", exact: true }).click();
-      await page.locator(".chat-row").getByText("Other chat").waitFor();
-      await page.waitForTimeout(200);
-      assert.ok(!(await kept()).includes("chat/a"));
-      // A removed device keeps no chats.
+      await show("deleted");
+      await until(async () => !(await kept()).includes("chat/a"));
+
+      // What an earlier version kept under one key moves to one per chat.
+      const chat = {
+        id: "b",
+        title: "Other chat",
+        updated_at: 123,
+        pinned: false,
+        bot_id: null,
+      };
+      const legacy = {
+        messages: [[true, "From before", 1, []]],
+        scheduled: [],
+        pending: null,
+      };
+      const rows = [{ chat, turns: [], legacy, more: false }];
+      await seed([["recent", { scope: "test", rows }]], true);
+      await show("offline");
+      await openOther("From before");
+      assert.ok((await kept()).includes("chat/b"));
+      assert.ok(!(await kept()).includes("recent"));
+
+      // The 51st chat, and one past 8 MB, push the oldest out.
+      const full = Array.from({ length: 50 }, (_, i) => ({
+        id: "x" + i,
+        size: 1,
+      }));
+      await seed([["index", { scope: "test", rows: full }]]);
+      await show("waiting");
+      await openOther("Send the report");
+      await until(async () => (await index())[0] === "b");
+      assert.equal((await index()).length, 50);
+      assert.ok(!(await index()).includes("x49"));
+
+      const big = { id: "big", size: 8 * 1024 * 1024 };
+      await seed([["index", { scope: "test", rows: [big] }]]);
+      await show("waiting");
+      await openOther("Send the report");
+      await until(async () => (await index()).join() === "b");
+
+      // Another account sees none of it.
+      await show("other");
+      await page.getByPlaceholder("Search chats").waitFor();
+      assert.equal(await page.locator(".chat-row").count(), 0);
+
+      // A removed device keeps no chats and no drafts.
+      await show("waiting");
+      await openOther("Send the report");
+      await page.locator("textarea").fill("Half written");
+      await until(async () => (await drafts()).length > 0);
       await page.evaluate(() => localStorage.setItem("mode", "removed"));
       await page.reload();
       await page.getByText("This device was removed").waitFor();
       assert.deepEqual(await kept(), []);
-      await page.evaluate(() => localStorage.setItem("mode", "other"));
-      await page.reload();
-      await page.getByRole("button", { name: "Chats", exact: true }).click();
-      await page.getByPlaceholder("Search chats").waitFor();
-      assert.equal(await page.locator(".chat-row").count(), 0);
+      assert.deepEqual(await drafts(), []);
     },
   );
 }

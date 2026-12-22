@@ -471,6 +471,10 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
 
+    // Windows keeps the app's data folder to its user already.
+    #[cfg(not(unix))]
+    let _ = dir;
+
     Ok(())
 }
 
