@@ -5,7 +5,7 @@ use super::{
     Store,
     user_keys::{insert_account, new_account},
 };
-use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn};
+use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn, voice::SpeechPick};
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use iroh::EndpointId;
@@ -18,6 +18,10 @@ const OWNER: &str = "owner";
 const PUBLIC_URL: &str = "public_url";
 /// The `server_settings` key that holds the owner's picked decision model id.
 const DECISION_MODEL: &str = "decision_model";
+/// The `server_settings` keys that hold the owner's voice input model, speech model and its voice.
+const VOICE_INPUT_MODEL: &str = "voice_input_model";
+const SPEECH_MODEL: &str = "speech_model";
+const SPEECH_VOICE: &str = "speech_voice";
 /// The `server_settings` key for the stable ChatGPT OAuth `ext_agent_host_id` URN.
 const CHATGPT_HOST_ID: &str = "chatgpt_host_id";
 /// The `server_settings` key for the sealed ChatGPT OAuth credentials JSON.
@@ -185,6 +189,33 @@ impl Store {
     /// Picks `model` for decision calls, by account `by`; `None` restores the server default.
     pub(crate) async fn set_decision_model(&self, model: Option<&str>, by: &str) -> Result<()> {
         self.set_owner_setting(DECISION_MODEL, model, by).await
+    }
+
+    /// The voice input model the owner picked, as `VoiceInput` writes it.
+    pub(crate) async fn voice_input_model(&self) -> Result<Option<String>> {
+        self.owner_setting(VOICE_INPUT_MODEL).await
+    }
+
+    /// Picks the voice input model, by account `by`; `None` forgets the pick.
+    pub(crate) async fn set_voice_input_model(&self, model: Option<&str>, by: &str) -> Result<()> {
+        self.set_owner_setting(VOICE_INPUT_MODEL, model, by).await
+    }
+
+    /// The speech model the owner picked, with its voice.
+    pub(crate) async fn speech_pick(&self) -> Result<Option<SpeechPick>> {
+        let model = self.owner_setting(SPEECH_MODEL).await?;
+        let voice = self.owner_setting(SPEECH_VOICE).await?;
+        Ok(model
+            .zip(voice)
+            .map(|(model, voice)| SpeechPick { model, voice }))
+    }
+
+    /// Picks the speech model and its voice, by account `by`; `None` forgets the pick.
+    pub(crate) async fn set_speech_pick(&self, pick: Option<&SpeechPick>, by: &str) -> Result<()> {
+        self.set_owner_setting(SPEECH_VOICE, pick.map(|pick| pick.voice.as_str()), by)
+            .await?;
+        self.set_owner_setting(SPEECH_MODEL, pick.map(|pick| pick.model.as_str()), by)
+            .await
     }
 
     /// Stable `urn:uuid:<uuid>` host id for ChatGPT dynamic client registration,

@@ -380,6 +380,7 @@ impl App {
                 ));
                 runtime.multi.set_chatgpt(Some(tokens));
                 self.catalog.clear().await;
+                self.voice_catalog.clear().await;
                 self.refresh_chatgpt_default_model().await;
                 log::info!("owner connected ChatGPT plan usage; user={user}");
                 Ok(self.provider_auth_status(user).await?)
@@ -455,6 +456,7 @@ impl App {
                 runtime.multi.set_chatgpt(None);
                 runtime.set_chatgpt_default_model(None);
                 self.catalog.clear().await;
+                self.voice_catalog.clear().await;
                 log::info!("owner disconnected ChatGPT plan usage; user={user}");
                 Ok(self.provider_auth_status(user).await?)
             }
@@ -550,6 +552,7 @@ impl App {
         }
 
         self.catalog.clear().await;
+        self.voice_catalog.clear().await;
         Ok(())
     }
 

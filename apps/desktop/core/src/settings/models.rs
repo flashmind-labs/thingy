@@ -9,16 +9,19 @@ use std::collections::HashMap;
 use std::time::Duration;
 use thingy_proto::{
     ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, GetCredits, GetOwnerModels,
-    GetProviderAuth, GetServerKeys, GetUsageDetails, ListOwnerModelChoices, ModelProviderAuth,
-    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel,
-    SecretText, ServerKeysStatus, ServerServiceKey, SetJobThinking, SetOwnerModel, SetServerKey,
-    StartProviderAuth, TestOwnerModel, UsageDetails,
+    GetProviderAuth, GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices,
+    ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
+    ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey, SetJobThinking,
+    SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth, TestOwnerModel, UsageDetails,
+    VoiceJob, VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 use uuid::Uuid;
 
+/// What a voice says when it is tried in Settings.
+const VOICE_SAMPLE: &str = "Hi, I'm Thingy. This is how I sound.";
 const OAUTH_CALLBACK_PATH: &str = "/auth/callback";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -101,6 +104,46 @@ impl Thingy {
                 "Only the assistant's owner can test its models.".to_owned(),
             )),
             answer => answer,
+        }
+    }
+
+    /// What hears the user and what reads aloud; `None` from a server too old to say.
+    pub async fn voice_models(&self) -> Result<Option<VoiceModels>> {
+        known(self.call(GetVoiceModels {}).await)
+    }
+
+    /// Picks `model` for `job`, and for speech one of its voices; `None` goes
+    /// back to the server's own. A refused model says why in plain words.
+    pub async fn set_voice_model(
+        &self,
+        job: VoiceJob,
+        model: Option<String>,
+        voice: Option<String>,
+    ) -> Result<VoiceModels> {
+        match self.call(SetVoiceModel { job, model, voice }).await {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can change its models.".to_owned(),
+            )),
+            answer => answer,
+        }
+    }
+
+    /// A line in the voice picked now, as MP3.
+    pub async fn voice_sample(&self) -> Result<Vec<u8>> {
+        let text = VOICE_SAMPLE.to_owned();
+
+        match self.call(Say { text }).await {
+            Ok(note) => Ok(note.audio.data),
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Internal {})) => Err(DesktopError::BadRequest(
+                "This voice did not answer. Try another one.".to_owned(),
+            )),
+            Err(error) => Err(error),
         }
     }
 

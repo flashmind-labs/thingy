@@ -9,7 +9,7 @@ use crate::{
         ApiError, Dictate, Dictation, MAX_TRANSCRIBE_BYTES, TRANSCRIBE_RATE, Transcribe,
         Transcription,
     },
-    voice::stt::{Heard, Languages, Session, SttError},
+    voice::stt::{FRAME_SAMPLES, Heard, Languages, Session, SttError, is_loud},
 };
 use serde_bytes::ByteBuf;
 use std::time::Duration;
@@ -22,14 +22,6 @@ const IDLE: Duration = Duration::from_secs(30);
 /// How long a live transcription takes audio. Then it ends with its words,
 /// as at `MAX_TRANSCRIBE_BYTES`, and live mode opens the next one at once.
 const MAX_LENGTH: Duration = Duration::from_secs(6 * 60);
-/// The RMS level of a frame that holds sound, such as speech, rather than
-/// a quiet room: about -40 dBFS. A Bluetooth headset can keep speech under
-/// -30 dBFS, and a quiet room sits near -60 dBFS.
-const LOUD_RMS: f64 = 300.0;
-/// The samples whose level is judged together, 20 ms. A chunk from the app
-/// holds about 170 ms, and a short word with quiet around it in the same
-/// chunk averaged below `LOUD_RMS`, so its words were dropped.
-const FRAME_SAMPLES: usize = TRANSCRIBE_RATE as usize / 50;
 /// How much loud audio a transcription needs before its words count, a
 /// fifth of a second: less is a quiet room, where a provider can hear words
 /// that nobody said.
@@ -293,22 +285,9 @@ fn note_first(passed_any: &mut bool, started: Instant, text: &str) {
 fn loud_bytes(samples: &[[u8; 2]]) -> usize {
     samples
         .chunks(FRAME_SAMPLES)
-        .filter(|frame| rms(frame) >= LOUD_RMS)
+        .filter(|frame| is_loud(frame))
         .map(|frame| frame.len() * 2)
         .sum()
-}
-
-/// The RMS level of 16-bit little-endian samples.
-fn rms(samples: &[[u8; 2]]) -> f64 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-
-    let sum: f64 = samples
-        .iter()
-        .map(|s| f64::from(i16::from_le_bytes(*s)).powi(2))
-        .sum();
-    (sum / samples.len() as f64).sqrt()
 }
 
 #[cfg(test)]

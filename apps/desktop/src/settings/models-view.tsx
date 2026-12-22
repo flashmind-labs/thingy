@@ -1,14 +1,15 @@
 import { ProviderAccounts } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Icon } from "../ui/icons.tsx";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { HostsPerModel } from "./providers-view.tsx";
 import { lastHost, type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
 import { invoke } from "../ui/tauri.ts";
-import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
+import { Badge } from "./model-badge.tsx";
+import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
+import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -58,6 +59,12 @@ interface ModelsViewProps {
   pickEmbedding(model: string | null): void;
   /// Starts a failed move again.
   retryEmbedding(): void;
+  /// What hears the user and what reads aloud; null when the server has no such setting.
+  voiceModels: VoiceModels | null;
+  /// The voice pick the server is saving, or why it refused the last.
+  voiceSaving: VoiceSaving;
+  /// Picks a voice model; null goes back to the server's own.
+  pickVoiceModel(job: VoiceJob, model: string | null, voice: string | null): void;
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
@@ -116,6 +123,7 @@ export function ModelsView(p: ModelsViewProps) {
           {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok djob-note" : "derr djob-note"} role="status">{testLine(testing.test)}</div>}
         </div>;
       })}
+      {p.voiceModels && <VoiceModelRows models={p.voiceModels} saving={p.voiceSaving} pick={p.pickVoiceModel} />}
       {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
     </div></div>
     {routed && routed.uses.length > 0 && <HostsPerModel routed={routed} />}
@@ -333,13 +341,6 @@ function CompactChoice(p: { label: string; field: string; choices: readonly numb
     </div>
     {error && <div className="derr" role="alert" id={errorId}>{error}</div>}
   </>;
-}
-
-/// The maker's logo, or a plain model mark for a maker without one.
-function Badge(p: { id: string }) {
-  const logo = makerLogo(p.id);
-  if (!logo) return <span className="dvendor" aria-hidden="true"><Icon name="paneModel" /></span>;
-  return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
 }
 
 /// The model picker: the shared searchable dropdown over the models one kind of turn may run on.

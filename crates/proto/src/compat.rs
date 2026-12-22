@@ -104,6 +104,8 @@ sample_values! {
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Unknown]
+    VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
+    VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
     ImprovementStatus => [ImprovementStatus::Queued, ImprovementStatus::Running, ImprovementStatus::Pausing,
         ImprovementStatus::Paused, ImprovementStatus::Completed, ImprovementStatus::Failed, ImprovementStatus::Unknown]

@@ -172,13 +172,13 @@ pub(super) async fn elevenlabs_speaks_in_place_of_the_provider_when_set() {
     assert!(provider.asked().is_empty());
     assert_eq!(
         elevenlabs.asked(),
-        vec!["speech:eleven_flash_v2_5:JBFqnCBsd6RMkjVDRZzb:mp3:Done."]
+        vec!["speech:eleven_v4_turbo:JBFqnCBsd6RMkjVDRZzb:mp3:Done."]
     );
 
     let plain = Voice::new(provider.clone(), None, VoiceConfig::default());
     plain.say("u1", "Done.").await.expect("spoken");
     assert_eq!(
         provider.asked(),
-        vec!["speech:x-ai/grok-voice-tts-1.0:rex:mp3:Done."]
+        vec!["speech:elevenlabs/eleven-v4-turbo:george:mp3:Done."]
     );
 }

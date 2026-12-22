@@ -32,6 +32,7 @@ pub(crate) mod terminals;
 pub(crate) mod testing;
 mod vault;
 mod voice;
+mod voice_models;
 
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
@@ -123,7 +124,10 @@ pub struct App {
     /// Set once the server stops taking prompts, to let running turns end.
     draining: AtomicBool,
     /// Speaks voice notes and transcribes spoken replies.
-    voice: Voice,
+    voice: Arc<Voice>,
+    /// The owner's pick of what hears them, over the server's own.
+    voice_input_pick: RwLock<Option<voice_models::VoiceInput>>,
+    voice_catalog: voice_models::VoiceCatalog,
     /// Transcribes speech live, for `Transcribe`.
     realtime: RwLock<Arc<dyn RealtimeStt>>,
     /// Live transcriptions running at once, server-wide.
@@ -360,7 +364,9 @@ impl App {
             desktops,
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
-            voice,
+            voice: Arc::new(voice),
+            voice_input_pick: RwLock::default(),
+            voice_catalog: voice_models::VoiceCatalog::default(),
             realtime: RwLock::new(realtime.unwrap_or_else(|| Arc::new(Unavailable))),
             live_transcriptions: voice::LiveSlots::default(),
             brains,
@@ -397,14 +403,6 @@ impl App {
     pub(crate) fn firecrawl_key(&self) -> Option<SecretString> {
         self.tools
             .firecrawl_key
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The server's live speech-to-text backend.
-    pub(crate) fn realtime_stt(&self) -> Arc<dyn RealtimeStt> {
-        self.realtime
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()

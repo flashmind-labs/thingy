@@ -60,11 +60,14 @@ Keep the names and the one thing the user may want to act on, and drop details a
 When the message asks the user something or offers to do something, end with that question. \
 Write in the language of the message, and answer with the voice note only.";
 
+/// George, one of the voices every ElevenLabs account has.
+pub(crate) const GEORGE: &str = "JBFqnCBsd6RMkjVDRZzb";
+
 /// The models voice notes use, from the server config's `[voice]` table.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct VoiceConfig {
-    /// Speaks notes, such as `openrouter:x-ai/grok-voice-tts-1.0`.
+    /// Speaks notes, such as `openrouter:elevenlabs/eleven-v4-turbo`.
     pub speech_model: Model,
     /// One of the speech model's voices.
     pub voice: String,
@@ -108,16 +111,15 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            speech_model: openrouter("x-ai/grok-voice-tts-1.0"),
-            voice: "rex".to_owned(),
-            transcription_model: openrouter("mistralai/voxtral-small-transcribe-3-0"),
+            speech_model: openrouter("elevenlabs/eleven-v4-turbo"),
+            voice: "george".to_owned(),
+            transcription_model: openrouter("elevenlabs/scribe-v3"),
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
             elevenlabs_realtime_model: "scribe_v3_live".to_owned(),
             elevenlabs_silence_secs: super::stt::ELEVENLABS_SILENCE_SECS,
-            elevenlabs_speech_model: "eleven_flash_v2_5".to_owned(),
-            // George, one of the voices every ElevenLabs account has.
-            elevenlabs_voice: "JBFqnCBsd6RMkjVDRZzb".to_owned(),
+            elevenlabs_speech_model: "eleven_v4_turbo".to_owned(),
+            elevenlabs_voice: GEORGE.to_owned(),
             turn_model: openrouter("deepseek/deepseek-v4.1-flash-1214"),
             turn_thinking: ReasoningLevel::Low,
             planner_thinking: ReasoningLevel::Off,
@@ -156,6 +158,27 @@ pub enum VoiceError {
     Provider,
 }
 
+/// A speech model the owner picked, an OpenRouter id, and one of its voices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeechPick {
+    pub model: String,
+    pub voice: String,
+}
+
+/// The models the owner picked to speak and to transcribe recordings.
+#[derive(Debug, Default)]
+struct VoicePicks {
+    speech: Option<SpeechPick>,
+    recordings: Option<String>,
+}
+
+/// What speaks now.
+struct Speaking {
+    provider: Arc<dyn LlmProvider>,
+    model: String,
+    voice: String,
+}
+
 /// Speaks and transcribes through the provider, a bounded number of calls at a time.
 pub struct Voice {
     pub(super) provider: Arc<dyn LlmProvider>,
@@ -164,6 +187,8 @@ pub struct Voice {
     /// ElevenLabs, which speaks in place of `provider` when set.
     pub(super) speaker: RwLock<Option<Arc<dyn LlmProvider>>>,
     pub(super) config: VoiceConfig,
+    /// The owner's picks, over every model the config names.
+    picks: RwLock<VoicePicks>,
     pub(super) permits: Semaphore,
     /// When each user's recent calls were made, oldest first.
     pub(super) calls: Mutex<HashMap<String, VecDeque<Instant>>>,
@@ -217,6 +242,7 @@ impl Voice {
             mistral: RwLock::new(mistral),
             speaker: RwLock::new(None),
             config,
+            picks: RwLock::default(),
             permits: Semaphore::new(MAX_CALLS),
             calls: Mutex::default(),
             live_calls: Mutex::default(),
@@ -241,6 +267,38 @@ impl Voice {
         *self.mistral.write().unwrap_or_else(PoisonError::into_inner) = mistral;
     }
 
+    /// Speaks with `pick` through OpenRouter, whatever keys the server has.
+    pub fn set_speech_pick(&self, pick: Option<SpeechPick>) {
+        self.picks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .speech = pick;
+    }
+
+    pub fn speech_pick(&self) -> Option<SpeechPick> {
+        self.picks
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .speech
+            .clone()
+    }
+
+    /// Whether ElevenLabs speaks with the server's own key when nothing is picked.
+    pub fn has_speaker(&self) -> bool {
+        self.speaker
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Transcribes recordings with `model`, an OpenRouter id, whatever keys the server has.
+    pub fn set_recordings_pick(&self, model: Option<String>) {
+        self.picks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recordings = model;
+    }
+
     pub fn config(&self) -> &VoiceConfig {
         &self.config
     }
@@ -248,51 +306,72 @@ impl Voice {
     /// `text` spoken, as MP3.
     pub async fn speak(&self, user: &str, text: &str) -> Result<Vec<u8>, VoiceError> {
         count(&self.calls, user, RATE_CALLS)?;
-        self.synthesize(text).await
+        self.synthesize(self.speaking(), text).await
     }
 
     /// A live mode line as MP3; cached lines count against nothing.
     pub async fn say(&self, user: &str, text: &str) -> Result<Arc<Vec<u8>>, VoiceError> {
+        let speaking = self.speaking();
+        // The same words in another voice are another line.
+        let line = format!("{}\n{}\n{text}", speaking.model, speaking.voice);
         let cached = self
             .said
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(text);
+            .get(&line);
         if let Some(audio) = cached {
             return Ok(audio);
         }
 
         count(&self.live_calls, user, LIVE_CALLS)?;
-        let audio = Arc::new(self.synthesize(text).await?);
+        let audio = Arc::new(self.synthesize(speaking, text).await?);
         self.said
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .put(text, audio.clone());
+            .put(&line, audio.clone());
         Ok(audio)
     }
 
-    pub(super) async fn synthesize(&self, text: &str) -> Result<Vec<u8>, VoiceError> {
+    /// The owner's pick, else ElevenLabs with the server's key, else the config's model.
+    fn speaking(&self) -> Speaking {
+        if let Some(pick) = self.speech_pick() {
+            return Speaking {
+                provider: self.provider.clone(),
+                model: pick.model,
+                voice: pick.voice,
+            };
+        }
+
         let speaker = self
             .speaker
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let (provider, model, voice) = match &speaker {
-            Some(speaker) => (
-                speaker,
-                self.config.elevenlabs_speech_model.as_str(),
-                &self.config.elevenlabs_voice,
-            ),
-            None => (
-                &self.provider,
-                self.config.speech_model.capability_name(),
-                &self.config.voice,
-            ),
-        };
+
+        match speaker {
+            Some(provider) => Speaking {
+                provider,
+                model: self.config.elevenlabs_speech_model.clone(),
+                voice: self.config.elevenlabs_voice.clone(),
+            },
+            None => Speaking {
+                provider: self.provider.clone(),
+                model: self.config.speech_model.capability_name().to_owned(),
+                voice: self.config.voice.clone(),
+            },
+        }
+    }
+
+    async fn synthesize(&self, speaking: Speaking, text: &str) -> Result<Vec<u8>, VoiceError> {
+        let Speaking {
+            provider,
+            model,
+            voice,
+        } = speaking;
         let request = TtsRequest {
-            model: model.to_owned(),
+            model,
             input: text.to_owned(),
-            voice: voice.clone(),
+            voice,
             response_format: AudioFormat::Mp3,
         };
         let _permit = self.permit().await?;
@@ -338,24 +417,56 @@ impl Voice {
     pub async fn transcribe(&self, user: &str, audio: &Upload) -> Result<String, VoiceError> {
         let media_type = voice_type(audio)?;
         count(&self.calls, user, RATE_CALLS)?;
+        let picked = self
+            .picks
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recordings
+            .clone();
         let mistral = self
             .mistral
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let (provider, model) = match &mistral {
-            Some(mistral) => (mistral, self.config.mistral_transcription_model.as_str()),
-            None => (
-                &self.provider,
-                self.config.transcription_model.capability_name(),
+        let (provider, model) = match (picked, mistral) {
+            (Some(model), _) => (self.provider.clone(), model),
+            (None, Some(mistral)) => (mistral, self.config.mistral_transcription_model.clone()),
+            (None, None) => (
+                self.provider.clone(),
+                self.config.transcription_model.capability_name().to_owned(),
             ),
         };
         let request = SttRequest {
-            model: model.to_owned(),
+            model,
             audio: audio.data.clone(),
             media_type: media_type.to_owned(),
             language: None,
         };
+        self.recognize(provider.as_ref(), request).await
+    }
+
+    /// What was said in `wav`, a phrase of a dictation, as `model` on OpenRouter hears it.
+    /// Dictation has its own limits, so it counts against none here.
+    pub async fn hear(
+        &self,
+        model: &str,
+        wav: Vec<u8>,
+        language: Option<&str>,
+    ) -> Result<String, VoiceError> {
+        let request = SttRequest {
+            model: model.to_owned(),
+            audio: wav,
+            media_type: "audio/wav".to_owned(),
+            language: language.map(str::to_owned),
+        };
+        self.recognize(self.provider.as_ref(), request).await
+    }
+
+    async fn recognize(
+        &self,
+        provider: &dyn LlmProvider,
+        request: SttRequest,
+    ) -> Result<String, VoiceError> {
         let _permit = self.permit().await?;
         let mut stream = provider.transcribe(request);
         let mut text = String::new();

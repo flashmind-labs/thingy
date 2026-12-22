@@ -117,6 +117,19 @@ pub(super) async fn set_owner_model(
         .await
 }
 
+/// The models that hear and speak for the assistant, and those the owner may pick.
+pub(super) async fn get_voice_models(cx: Cx, _: GetVoiceModels) -> Reply<VoiceModels> {
+    Ok(cx.app.voice_models(&cx.user).await?)
+}
+
+/// The owner picks what hears them, or what speaks and its voice.
+pub(super) async fn set_voice_model(
+    cx: Cx,
+    SetVoiceModel { job, model, voice }: SetVoiceModel,
+) -> Reply<VoiceModels> {
+    cx.app.set_voice_model(&cx.user, job, model, voice).await
+}
+
 /// The owner picks how long a job thinks.
 pub(super) async fn set_job_thinking(
     cx: Cx,

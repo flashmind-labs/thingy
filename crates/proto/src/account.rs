@@ -849,6 +849,86 @@ wire_structs! {
         pub can_change: bool,
         pub keys: Vec<ServerServiceKeyStatus>,
     }
+
+    /// The models that hear and speak for the assistant.
+    pub struct VoiceModels {
+        /// Only the assistant's owner may pick them.
+        pub can_change: bool,
+        /// Turns speech into words: dictation, live mode and voice messages.
+        pub input: VoiceModelSetting,
+        /// Reads notices and live replies aloud.
+        pub speech: VoiceModelSetting,
+        /// The models for `input`, the recommended ones first.
+        pub input_choices: Vec<VoiceModelChoice>,
+        /// The models for `speech`, the recommended ones first.
+        pub speech_choices: Vec<VoiceModelChoice>,
+    }
+
+    /// The model one voice job runs on.
+    pub struct VoiceModelSetting {
+        /// The id of the model it runs on now; empty when the server has none.
+        pub model: String,
+        /// Its name, such as `Vendor: Model`.
+        pub name: String,
+        /// The name of the server's own model, used with no pick.
+        pub default_name: String,
+        /// Whether the owner picked it.
+        pub picked: bool,
+        /// The voice it speaks with; `None` for `VoiceJob::Input`.
+        #[serde(default)]
+        pub voice: Option<String>,
+    }
+
+    /// One voice model, as the picker lists it.
+    pub struct VoiceModelChoice {
+        /// What `SetVoiceModel` takes: an OpenRouter id or a live one.
+        pub id: String,
+        pub name: String,
+        /// Shows words as they are said, rather than after each pause.
+        pub live: bool,
+        pub suggested: bool,
+        /// How many languages it knows; `None` when its maker does not say.
+        #[serde(default)]
+        pub languages: Option<u32>,
+        /// Its maker says "over" or "+", so there may be more than `languages`.
+        #[serde(default)]
+        pub more_languages: bool,
+        /// The day it came out, else the day OpenRouter listed it, as Unix seconds.
+        #[serde(default)]
+        pub released: Option<i64>,
+        /// The voices it speaks with; empty for `VoiceJob::Input`.
+        #[serde(default)]
+        pub voices: Vec<String>,
+        /// Why it cannot be picked now; `None` when it can.
+        #[serde(default)]
+        pub blocked: Option<VoiceModelBlock>,
+    }
+}
+
+/// What a voice model does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceJob {
+    /// Turns speech into words.
+    Input,
+    /// Reads text aloud.
+    Speech,
+    /// A job this side does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a voice model cannot be picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceModelBlock {
+    /// The privacy settings of the server's OpenRouter account leave it no host.
+    Privacy,
+    /// It needs its maker's API key on the server.
+    Key,
+    /// A reason this app does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Optional server API keys managed in Settings > Models.

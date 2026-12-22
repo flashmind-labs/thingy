@@ -33,6 +33,10 @@ export interface ComboProps<T> {
   /// A heading drawn above the option at `index`; null for none.
   heading(options: readonly T[], index: number, query: string): string | null;
   pick(option: T): ComboAfterPick;
+  /// Controls between the search box and the options; none when left out.
+  toolbar?: ReactNode;
+  /// An option that is shown and cannot be picked; every one can when left out.
+  disabled?(option: T): boolean;
 }
 
 /// A searchable dropdown: the current choice, and on open a search box over the
@@ -55,6 +59,7 @@ export function Combo<T>(p: ComboProps<T>) {
     if (refocus) button.current?.focus();
   };
   const choose = (option: T) => {
+    if (p.disabled?.(option)) return;
     if (p.pick(option) === "close") close(true);
   };
   const show = (text: string) => {
@@ -110,13 +115,14 @@ export function Combo<T>(p: ComboProps<T>) {
       <input type="text" role="combobox" autoFocus aria-label={p.searchLabel} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={options[active] !== undefined ? `${listId}-${active}` : undefined} placeholder={p.placeholder} autoComplete="off" spellCheck={false}
         value={query} onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} onKeyDown={keys} />
+      {p.toolbar}
       <div className="dcombo-list" role="listbox" id={listId} ref={list} aria-label={p.listLabel} aria-multiselectable={p.multiple || undefined}>
         {options.map((option, index) => {
           const heading = p.heading(options, index, query);
-          const selected = p.selected(option);
+          const selected = p.selected(option), disabled = p.disabled?.(option) ?? false;
           return <div key={p.optionKey(option)} role="presentation">
             {heading && <div className="dcombo-group" role="presentation">{heading}</div>}
-            <div id={`${listId}-${index}`} data-index={index} role="option" aria-selected={selected} className={`dcombo-row${index === active ? " on" : ""}`}
+            <div id={`${listId}-${index}`} data-index={index} role="option" aria-selected={selected} aria-disabled={disabled || undefined} className={`dcombo-row${index === active ? " on" : ""}`}
               onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => { setActive(index); choose(option); }}>
               <span className="dcombo-check">{selected && <Icon name="check" size={12} />}</span>
               {p.row(option)}

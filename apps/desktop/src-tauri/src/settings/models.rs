@@ -11,7 +11,7 @@ use thingy_proto::{
     ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
     ProviderRouting, ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels,
     ServerKeysStatus, ServerServiceKey, SetCompactionSettings, SetEmbeddingModel,
-    SetProviderRouting, UsageDetails,
+    SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
 };
 use uuid::Uuid;
 
@@ -229,4 +229,27 @@ pub async fn set_server_key(
     api_key: Option<String>,
 ) -> Result<ServerKeysStatus> {
     thingy.set_server_key(service, api_key).await
+}
+
+/// What hears the user and what reads aloud; `None` from an older server.
+#[tauri::command]
+pub async fn voice_models(thingy: Service<'_>) -> Result<Option<VoiceModels>> {
+    thingy.voice_models().await
+}
+
+/// Picks a voice model on the server; `None` goes back to the server's own.
+#[tauri::command]
+pub async fn set_voice_model(
+    thingy: Service<'_>,
+    job: VoiceJob,
+    model: Option<String>,
+    voice: Option<String>,
+) -> Result<VoiceModels> {
+    thingy.set_voice_model(job, model, voice).await
+}
+
+/// A line in the voice picked now, as MP3.
+#[tauri::command]
+pub async fn voice_sample(thingy: Service<'_>) -> Result<Vec<u8>> {
+    thingy.voice_sample().await
 }

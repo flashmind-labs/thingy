@@ -66,6 +66,14 @@ impl OpenRouterCredits {
         }
     }
 
+    /// The server's OpenRouter key, if it has one.
+    pub(super) fn key(&self) -> Option<SecretString> {
+        self.key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// Updates the OpenRouter API key live and drops any cached balance.
     pub(super) async fn set_key(&self, key: Option<SecretString>) {
         *self.key.write().unwrap_or_else(PoisonError::into_inner) = key;

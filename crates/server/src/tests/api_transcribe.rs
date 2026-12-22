@@ -77,12 +77,12 @@ fn a_click_in_silence_is_not_loud_but_speech_is() {
         |values: &[i16]| -> Vec<[u8; 2]> { values.iter().map(|v| v.to_le_bytes()).collect() };
     let mut click = vec![0i16; 2730];
     click[0] = 7168;
-    assert!(rms(&samples(&click)) < LOUD_RMS);
+    assert!(!is_loud(&samples(&click)));
     let speech: Vec<i16> = (0..2730)
         .map(|i| if i % 2 == 0 { 3000 } else { -3000 })
         .collect();
-    assert!(rms(&samples(&speech)) >= LOUD_RMS);
-    assert_eq!(rms(&[]), 0.0);
+    assert!(is_loud(&samples(&speech)));
+    assert!(!is_loud(&[]));
 }
 
 /// A session that hears each chunk as the next of `lines`, as settled words.
@@ -235,7 +235,7 @@ async fn a_short_soft_word_comes_through() {
     // around it pulled every chunk under the bar, so it was dropped.
     let chunk = half_spoken(400);
     let samples = chunk.as_chunks::<2>().0;
-    assert!(rms(samples) < LOUD_RMS);
+    assert!(!is_loud(samples));
     let said = Said::default();
     let speech = vec![chunk.clone(), chunk.clone(), chunk];
     let session = hearing_at_end(&["Thingy"]);

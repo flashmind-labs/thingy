@@ -4,6 +4,8 @@ import { createElement, createRef, type ReactNode, type ReactElement } from "rea
 import { flushSync } from "react-dom";
 import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
+import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
+import type { VoiceSaving } from "./voice-models-view.tsx";
 import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
@@ -136,6 +138,8 @@ export const SET: {
   providerAuth: ProviderAuthStatus | null;
   /// Configurable server API keys; null until loaded or on older servers.
   serverKeys: ServerKeysStatus | null;
+  /// What hears the user and what reads aloud; null until loaded or on older servers.
+  voiceModels: VoiceModels | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
@@ -146,7 +150,7 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -223,6 +227,7 @@ function loadServerParts(alive: () => boolean) {
     SET.serverKeys = k;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
+  readVoiceModels(alive);
   speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
     if (l !== STALE) SET.speaking = l;
   }, e => { console.warn(e); })
@@ -556,6 +561,7 @@ function localView(kind: LocalView): ReactNode {
       providerAuth: SET.providerAuth, providerAuthBusy, providerAuthError,
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
+      voiceModels: SET.voiceModels, voiceSaving, pickVoiceModel: (job: VoiceJob, model: string | null, voice: string | null) => void pickVoiceModel(job, model, voice),
       serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
       setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
     }) : null;
@@ -722,6 +728,28 @@ async function testModel(use: ModelUse) {
   redrawSettings();
 }
 
+// A pick makes a read before or during it stale.
+let voiceSaving: VoiceSaving = { state: "idle" };
+const voiceModelsRead = latest();
+function readVoiceModels(alive: () => boolean) {
+  voiceModelsRead.run(invoke<VoiceModels | null>("voice_models")).then(models => {
+    if (models !== STALE) SET.voiceModels = models;
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+}
+
+async function pickVoiceModel(job: VoiceJob, model: string | null, voice: string | null) {
+  if (voiceSaving.state === "saving") return;
+  voiceSaving = { state: "saving", job };
+  voiceModelsRead.cancel();
+  redrawSettings();
+  try {
+    SET.voiceModels = await invoke<VoiceModels>("set_voice_model", { job, model, voice });
+    voiceSaving = { state: "idle" };
+  } catch (error) { voiceSaving = { state: "refused", job, error: String(error) }; }
+  redrawSettings();
+}
+
 let providerAuthBusy: ModelProviderAuth | null = null, providerAuthError: string | null = null;
 async function runProviderAuth(command: "connect_provider_auth" | "disconnect_provider_auth", provider: ModelProviderAuth) {
   if (providerAuthBusy !== null) return;
@@ -746,6 +774,7 @@ async function runProviderAuth(command: "connect_provider_auth" | "disconnect_pr
     }
     if (embedding) SET.embedding = embedding;
     refreshChatModels();
+    readVoiceModels(setShown);
     window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
   } catch (error) {
     providerAuthError = String(error);
@@ -769,6 +798,7 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
     ]);
     if (embedding) SET.embedding = embedding;
     if (auth) { SET.providerAuth = auth; syncProviderAuth(auth); }
+    readVoiceModels(setShown);
     window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
     return true;
   } catch (error) {

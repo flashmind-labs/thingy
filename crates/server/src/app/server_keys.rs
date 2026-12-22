@@ -390,30 +390,17 @@ impl App {
             }
             ServerServiceKey::ElevenLabs => {
                 let elevenlabs = self.server_keys.key(ServerServiceKey::ElevenLabs);
-                let mistral_key = self.server_keys.key(ServerServiceKey::Mistral);
-                let mistral = mistral_key.map(|k| Arc::new(MistralProvider::new(k)));
                 let speaker = build_speaker(elevenlabs.as_ref())?;
                 self.voice.set_speaker(speaker);
-                let realtime =
-                    build_realtime(elevenlabs.as_ref(), mistral.as_ref(), self.voice.config());
-                *self
-                    .realtime
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner) = realtime;
+                self.rebuild_realtime();
                 self.elevenlabs_credits.set_key(elevenlabs).await;
             }
             ServerServiceKey::Mistral => {
-                let elevenlabs = self.server_keys.key(ServerServiceKey::ElevenLabs);
                 let mistral_key = self.server_keys.key(ServerServiceKey::Mistral);
                 let mistral = mistral_key.map(|k| Arc::new(MistralProvider::new(k)));
                 self.voice
-                    .set_mistral(mistral.clone().map(|m| m as Arc<dyn LlmProvider>));
-                let realtime =
-                    build_realtime(elevenlabs.as_ref(), mistral.as_ref(), self.voice.config());
-                *self
-                    .realtime
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner) = realtime;
+                    .set_mistral(mistral.map(|m| m as Arc<dyn LlmProvider>));
+                self.rebuild_realtime();
             }
             ServerServiceKey::OpenAi => {
                 let openai = self

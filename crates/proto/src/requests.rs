@@ -1791,6 +1791,16 @@ requests! {
     /// Takes back the message `id` sent with `SteerRunWith`, as `DropSteer`
     /// does one sent with `SteerRun`.
     517 DropSteerWith { run_id: String, id: Uuid } => Call<bool>
+    /// The models that hear and speak for the assistant, and every one the
+    /// owner may pick.
+    518 GetVoiceModels {} => Call<VoiceModels>
+    /// Picks `model`, and for `VoiceJob::Speech` one of its `voice`s; no
+    /// `model` goes back to the server's own. Owner only.
+    519 SetVoiceModel {
+        job: VoiceJob,
+        model: Option<String>,
+        voice: Option<String>,
+    } => Call<VoiceModels>
 }
 
 #[cfg(test)]

@@ -2,21 +2,32 @@
 
 use futures::future::BoxFuture;
 use std::time::Duration;
+use thingy_proto::TRANSCRIBE_RATE;
 use thiserror::Error;
 use tokio::sync::mpsc::{Receiver, Sender};
 use whatlang::{Lang, Script};
 
 mod elevenlabs;
 mod mistral;
+mod recorded;
 
 pub use elevenlabs::{ElevenLabsStt, SILENCE_SECS as ELEVENLABS_SILENCE_SECS};
 pub use mistral::MistralStt;
+pub use recorded::RecordedStt;
 
 /// Audio chunks waiting for the provider, a few seconds' worth.
 pub const AUDIO_QUEUE: usize = 64;
 /// Words waiting for the client.
 pub const HEARD_QUEUE: usize = 64;
 
+/// The RMS level of a frame that holds sound, such as speech, rather than
+/// a quiet room: about -40 dBFS. A Bluetooth headset can keep speech under
+/// -30 dBFS, and a quiet room sits near -60 dBFS.
+const LOUD_RMS: f64 = 300.0;
+/// The samples whose level is judged together, 20 ms. A chunk from the app
+/// holds about 170 ms, and a short word with quiet around it in the same
+/// chunk averaged below `LOUD_RMS`, so its words were dropped.
+pub const FRAME_SAMPLES: usize = TRANSCRIBE_RATE as usize / 50;
 /// What a live transcription heard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
@@ -174,6 +185,24 @@ fn whole_word(text: &str, at: usize, len: usize) -> bool {
     let before = text[..at].chars().next_back();
     let after = text[at + len..].chars().next();
     !before.is_some_and(char::is_alphabetic) && !after.is_some_and(char::is_alphabetic)
+}
+
+/// Whether `frame`, 16-bit little-endian samples, holds sound rather than a quiet room.
+pub fn is_loud(frame: &[[u8; 2]]) -> bool {
+    rms(frame) >= LOUD_RMS
+}
+
+/// The RMS level of 16-bit little-endian samples.
+fn rms(samples: &[[u8; 2]]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+
+    let sum: f64 = samples
+        .iter()
+        .map(|s| f64::from(i16::from_le_bytes(*s)).powi(2))
+        .sum();
+    (sum / samples.len() as f64).sqrt()
 }
 
 /// One live transcription: send 16 kHz mono 16-bit LE PCM into `audio`, drop it to end.

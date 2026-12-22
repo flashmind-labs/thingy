@@ -473,6 +473,9 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dcombo-list { max-height: 320px; min-height: 0; overflow-y: auto; padding: 4px 0 }
 .dcombo-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; cursor: pointer }
 .dcombo-row.on { background: var(--surface) }
+.dcombo-row[aria-disabled="true"] { opacity: .5; cursor: default }
+.dcombo-panel:has(.dcombo-sort) { grid-template-rows: auto auto minmax(0, 1fr) }
+.dcombo-sort { padding: 8px 10px; border-bottom: 1px solid var(--border) }
 .dcombo-check { width: 14px; flex: none; display: inline-flex; color: var(--accent) }
 .dcombo-name { flex: 1; min-width: 0; display: grid; line-height: 17px }
 .dcombo-name b { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -581,6 +584,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .djob .dcombo { grid-column: 2; min-width: 0 }
 .djob .dcombo-field { width: 100% }
 .djob > .djob-pick { grid-column: 2; width: 100% }
+.djob > .djob-pick.dvoice-pick { grid-column: 3; min-width: 0 }
 .djob .dthinkpick { grid-column: 3; justify-self: stretch; justify-content: flex-start }
 .djob > .dbtn { grid-column: 4; justify-self: start }
 .djob-note { grid-column: 1 / -1 }
@@ -596,7 +600,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dkey-edit .dinput-sm { flex: 1 1 220px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12.5px; outline: 0 }
 .dkey-edit .dinput-sm:focus { border-color: var(--accent) }
 .dproviders .djob-note { padding: 8px 12px; border-top: 1px solid var(--border) }
-@container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob > .djob-pick { grid-column: 1 / -1; grid-row: 2 } }
+@container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob > .djob-pick { grid-column: 1 / -1; grid-row: 2 } .djob > .djob-pick.dvoice-pick { grid-column: 2; grid-row: 2 } }
 .dhosts { display: grid; gap: 12px }
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }
 .dcard-head { display: flex; width: 100%; gap: 12px; align-items: center; padding: 14px 16px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer }

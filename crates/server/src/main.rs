@@ -286,6 +286,7 @@ async fn main() -> Result<()> {
     // logged instead of dropped.
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
+    app.load_voice_models().await?;
     app.refresh_chatgpt_default_model().await;
     app.load_public_url().await?;
     app.start_users().await?;
