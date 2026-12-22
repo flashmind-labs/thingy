@@ -406,3 +406,169 @@ async fn schedule_once_defaults_to_current_chat_and_supports_new_chat() {
     );
     assert!(separate_cron.chat_id.is_some());
 }
+
+fn utc(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s)
+        .expect("valid rfc3339")
+        .with_timezone(&Utc)
+}
+
+#[test]
+fn missed_fire_catches_up_within_grace_window_and_skips_stale_or_fresh() {
+    let madrid: Tz = "Europe/Madrid".parse().expect("valid tz");
+    let daily = CronSchedule::parse("0 9 * * *").expect("daily cron");
+
+    // Timezone switched from UTC to Europe/Madrid between 09:00 and 10:00 CET:
+    // yesterday ran at 09:00 UTC, today's 09:00 CET (08:00 UTC) was missed 30 min ago.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-21T09:00:00Z"),
+            utc("2026-12-22T08:30:00Z"),
+        ),
+        Some(utc("2026-12-22T08:00:00Z"))
+    );
+
+    // Too close to the scheduled fire (< 60s): leave it to CronRunner.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-21T08:00:00Z"),
+            utc("2026-12-22T08:00:30Z"),
+        ),
+        None
+    );
+
+    // Already ran after today's fire: nothing missed.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-22T08:00:01Z"),
+            utc("2026-12-22T09:30:00Z"),
+        ),
+        None
+    );
+
+    // Past the 6h grace window (09:00 CET checked at 23:00 CET): skip until tomorrow.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-21T08:00:00Z"),
+            utc("2026-12-22T22:00:00Z"),
+        ),
+        None
+    );
+
+    // Multiple missed days: catches up once when the most recent fire is within 6h.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-18T08:00:00Z"),
+            utc("2026-12-22T10:00:00Z"),
+        ),
+        Some(utc("2026-12-22T08:00:00Z"))
+    );
+
+    // Frequent routine (every 2h): grace is capped at half the period (1h).
+    let every_two_hours = CronSchedule::parse("0 */2 * * *").expect("2h cron");
+    assert_eq!(
+        missed_fire(
+            &every_two_hours,
+            UTC,
+            utc("2026-12-22T08:00:00Z"),
+            utc("2026-12-22T10:40:00Z"),
+        ),
+        Some(utc("2026-12-22T10:00:00Z"))
+    );
+    assert_eq!(
+        missed_fire(
+            &every_two_hours,
+            UTC,
+            utc("2026-12-22T08:00:00Z"),
+            utc("2026-12-22T11:30:00Z"),
+        ),
+        None
+    );
+
+    // Created or resumed after today's fire: never catches up earlier fires.
+    assert_eq!(
+        missed_fire(
+            &daily,
+            madrid,
+            utc("2026-12-22T09:30:00Z"),
+            utc("2026-12-22T09:35:00Z"),
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn resuming_or_editing_schedule_advances_armed_at_but_renaming_does_not() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store opens");
+    let user = User::for_test(store.clone(), "alice");
+    let id = user
+        .create_cron("Daily check", "0 9 * * *", "Check status")
+        .await
+        .expect("cron created");
+
+    // Backdate created_at and armed_at to yesterday.
+    let yesterday = Utc::now() - TimeDelta::hours(24);
+    sqlx::query("UPDATE crons SET created_at = $2, armed_at = $2 WHERE id = $1")
+        .bind(&id)
+        .bind(yesterday)
+        .execute(store.pool())
+        .await
+        .expect("backdated");
+
+    // Renaming leaves armed_at untouched.
+    user.update_cron_with_bot(&id, None, Some("Renamed check"), None, None)
+        .await
+        .expect("renamed");
+    let armed = store
+        .armed_recurring_cron_jobs()
+        .await
+        .expect("armed jobs loaded");
+    assert_eq!(armed.len(), 1);
+    assert!((armed[0].armed_at - yesterday).num_seconds().abs() < 2);
+
+    // Pausing then resuming bumps armed_at to now so skipped fires are ignored.
+    assert_eq!(user.toggle_cron(&id).await.expect("paused"), Some(false));
+    assert!(
+        store
+            .armed_recurring_cron_jobs()
+            .await
+            .expect("armed jobs loaded")
+            .is_empty()
+    );
+    let before_resume = Utc::now() - TimeDelta::seconds(1);
+    assert_eq!(user.toggle_cron(&id).await.expect("resumed"), Some(true));
+    let armed = store
+        .armed_recurring_cron_jobs()
+        .await
+        .expect("armed jobs loaded");
+    assert_eq!(armed.len(), 1);
+    assert!(armed[0].armed_at >= before_resume);
+
+    // Backdate again, then change schedule: armed_at advances.
+    sqlx::query("UPDATE crons SET armed_at = $2 WHERE id = $1")
+        .bind(&id)
+        .bind(yesterday)
+        .execute(store.pool())
+        .await
+        .expect("backdated again");
+    let before_edit = Utc::now() - TimeDelta::seconds(1);
+    user.update_cron_with_bot(&id, None, None, Some("0 10 * * *"), None)
+        .await
+        .expect("schedule updated");
+    let armed = store
+        .armed_recurring_cron_jobs()
+        .await
+        .expect("armed jobs loaded");
+    assert!(armed[0].armed_at >= before_edit);
+}

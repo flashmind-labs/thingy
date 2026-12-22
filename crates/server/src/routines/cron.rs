@@ -2,7 +2,7 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use chrono_tz::{Tz, UTC};
 use flashmind::{
     core::CancellationToken,
@@ -23,7 +23,7 @@ use crate::{
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
     routines::digest,
-    store::{CreateRun, RoutineTitle, SessionRef, Store, decode_schedule},
+    store::{ArmedCronJob, CreateRun, RoutineTitle, SessionRef, Store, decode_schedule},
 };
 
 /// Cron jobs kept in the `crons` table, all of them or one user's.
@@ -422,6 +422,129 @@ impl TimezoneResolver for ThingyTimezoneResolver {
     }
 }
 
+/// Minimum delay past a scheduled fire before catch-up treats it as missed,
+/// so catch-up never races an on-time fire from `CronRunner`.
+const MIN_CATCHUP_LAG: TimeDelta = TimeDelta::seconds(60);
+
+/// Maximum age of a missed recurring fire that catch-up will still run.
+const MAX_CATCHUP_GRACE: TimeDelta = TimeDelta::hours(6);
+
+/// Returns the most recent missed fire of `schedule` in `tz` if one occurred
+/// strictly after `since` and falls within `[MIN_CATCHUP_LAG, min(MAX_CATCHUP_GRACE, period / 2)]`.
+fn missed_fire(
+    schedule: &CronSchedule,
+    tz: Tz,
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if since >= now {
+        return None;
+    }
+
+    let window_start = now - MAX_CATCHUP_GRACE - TimeDelta::seconds(1);
+    let mut cursor = since.max(window_start);
+    let mut latest = None;
+    let mut following = None;
+
+    while let Some(next) = schedule.next_after_in_tz(&cursor, tz) {
+        if next <= cursor {
+            break;
+        }
+
+        if next <= now {
+            latest = Some(next);
+            cursor = next;
+        } else {
+            following = Some(next);
+            break;
+        }
+    }
+
+    let missed = latest?;
+    let lag = now - missed;
+
+    if lag < MIN_CATCHUP_LAG {
+        return None;
+    }
+
+    let max_age = match following {
+        Some(next) => MAX_CATCHUP_GRACE.min((next - missed) / 2),
+        None => MAX_CATCHUP_GRACE,
+    };
+
+    (lag <= max_age).then_some(missed)
+}
+
+/// Starts any enabled recurring routine whose most recent scheduled fire was
+/// missed within the catch-up grace window (e.g. across a restart or timezone change).
+pub(crate) async fn catch_up_missed(app: &Arc<App>, now: DateTime<Utc>) -> usize {
+    let jobs = match app.store.armed_recurring_cron_jobs().await {
+        Ok(jobs) => jobs,
+        Err(error) => {
+            log::warn!("unable to load cron jobs for misfire catch-up: {error:#}");
+            return 0;
+        }
+    };
+
+    let mut started = 0;
+
+    for ArmedCronJob { job, armed_at } in jobs {
+        let JobSchedule::Cron(expr) = &job.schedule else {
+            continue;
+        };
+        let Ok(schedule) = CronSchedule::parse(expr) else {
+            continue;
+        };
+        let Some(user_id) = job.metadata.get("user_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(user) = app.user(user_id) else {
+            continue;
+        };
+        let tz = user
+            .get_timezone()
+            .await
+            .ok()
+            .and_then(|name| name.parse::<Tz>().ok())
+            .unwrap_or(UTC);
+        let since = job
+            .last_run
+            .map_or(job.created_at, |last| last.max(job.created_at))
+            .max(armed_at);
+        let Some(missed) = missed_fire(&schedule, tz, since, now) else {
+            continue;
+        };
+
+        log::info!(
+            "catching up missed cron run; job_id={} missed={} tz={tz}",
+            job.id,
+            missed
+        );
+
+        match run_job(app, &user, &job, WhenBusy::GiveUp).await {
+            Ok(Some(_)) => {
+                started += 1;
+
+                if let Err(error) = app.store.record_cron_run(job.id, Some(now)).await {
+                    log::warn!(
+                        "unable to record catch-up cron run time: {error:#}; job_id={}",
+                        job.id
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!(
+                    "unable to start catch-up cron run: {error:#}; job_id={}",
+                    job.id
+                );
+            }
+        }
+    }
+
+    started
+}
+
 pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
     let store = Arc::new(SchedulerStore {
         store: app.store.clone(),
@@ -436,13 +559,23 @@ pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
     let tz = Arc::new(ThingyTimezoneResolver { app: app.clone() });
 
     // The agent's tools and the API write through their own stores, whose
-    // registries the runner never hears from. Pass their writes on to it.
+    // registries the runner never hears from. Pass their writes on to it,
+    // and catch up any recurring routine missed across a restart or timezone change.
     let changed = app.store.crons_changed();
     let reload = registry.notify();
+    let catchup_app = app.clone();
+    let catchup_cancel = cancel.clone();
     tokio::spawn(async move {
+        catch_up_missed(&catchup_app, Utc::now()).await;
+
         loop {
-            changed.notified().await;
-            reload.notify_one();
+            tokio::select! {
+                () = changed.notified() => {
+                    reload.notify_one();
+                    catch_up_missed(&catchup_app, Utc::now()).await;
+                }
+                () = catchup_cancel.cancelled() => break,
+            }
         }
     });
 

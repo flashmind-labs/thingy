@@ -255,6 +255,9 @@ impl Store {
                  run_once=CASE WHEN $6 IS NOT NULL THEN $6
                      WHEN $3 IS NOT NULL AND place_id IS NOT NULL THEN FALSE
                      ELSE run_once END,
+                 armed_at=CASE WHEN (NOT enabled AND COALESCE($1, enabled))
+                     OR ($3 IS NOT NULL AND schedule IS DISTINCT FROM $3)
+                     THEN now() ELSE armed_at END,
                  bot_id=CASE WHEN $7 THEN $8 ELSE bot_id END
              WHERE user_id=$4 AND id=$5 AND group_id IS NULL
                AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR $7)",
@@ -401,7 +404,11 @@ impl Store {
 
     pub(crate) async fn toggle_cron(&self, user: &UserKey, id: &str) -> Result<Option<bool>> {
         let new_enabled = sqlx::query_scalar(
-            "UPDATE crons SET enabled = NOT enabled WHERE user_id=$1 AND id=$2 AND group_id IS NULL RETURNING enabled",
+            "UPDATE crons
+             SET enabled = NOT enabled,
+                 armed_at = CASE WHEN NOT enabled THEN now() ELSE armed_at END
+             WHERE user_id=$1 AND id=$2 AND group_id IS NULL
+             RETURNING enabled",
         )
         .bind(user.as_ref())
         .bind(id)

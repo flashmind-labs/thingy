@@ -1682,3 +1682,112 @@ async fn a_routine_run_on_an_existing_chat_shows_live_and_records_its_result_in_
         "does not inject raw routine prompt into chat context: {seen}"
     );
 }
+
+#[tokio::test]
+async fn catch_up_missed_runs_once_and_skips_paused_then_resumed_routines() {
+    struct StaticReply;
+
+    #[async_trait]
+    impl LlmProvider for StaticReply {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+            Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta("Checked.".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(StaticReply);
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store.clone(),
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    user.set_timezone("Europe/Madrid")
+        .await
+        .expect("timezone saved");
+
+    let missed_id = user
+        .create_cron("Morning check", "0 9 * * *", "Check docs")
+        .await
+        .expect("missed cron created");
+    let resumed_id = user
+        .create_cron("Resumed check", "0 9 * * *", "Check mail")
+        .await
+        .expect("resumed cron created");
+
+    let yesterday_utc_nine = chrono::DateTime::parse_from_rfc3339("2026-12-21T09:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let today_nine_thirty_cet = chrono::DateTime::parse_from_rfc3339("2026-12-22T08:30:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let today_nine_twenty_cet = chrono::DateTime::parse_from_rfc3339("2026-12-22T08:20:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+
+    sqlx::query("UPDATE crons SET created_at = $2, last_run_at = $2, armed_at = $2 WHERE id = $1")
+        .bind(&missed_id)
+        .bind(yesterday_utc_nine)
+        .execute(store.pool())
+        .await
+        .expect("missed cron backdated");
+
+    // Simulate a routine that missed 09:00 CET while paused and was resumed at 09:20 CET.
+    sqlx::query("UPDATE crons SET created_at = $2, last_run_at = $2, armed_at = $3 WHERE id = $1")
+        .bind(&resumed_id)
+        .bind(yesterday_utc_nine)
+        .bind(today_nine_twenty_cet)
+        .execute(store.pool())
+        .await
+        .expect("resumed cron backdated");
+
+    let started = crate::routines::cron::catch_up_missed(&app, today_nine_thirty_cet).await;
+    assert_eq!(started, 1);
+
+    let missed_uuid: Uuid = missed_id.parse().unwrap();
+    let resumed_uuid: Uuid = resumed_id.parse().unwrap();
+    assert_eq!(
+        store
+            .cron_job(missed_uuid, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_run,
+        Some(today_nine_thirty_cet)
+    );
+    assert_eq!(
+        store
+            .cron_job(resumed_uuid, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_run,
+        Some(yesterday_utc_nine)
+    );
+
+    // A second sweep right after must not fire the caught-up routine again.
+    let again = crate::routines::cron::catch_up_missed(
+        &app,
+        today_nine_thirty_cet + chrono::TimeDelta::minutes(5),
+    )
+    .await;
+    assert_eq!(again, 0);
+}

@@ -598,6 +598,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "user profile",
         include_str!("../../migrations/0135_user_profile.sql"),
     ),
+    (
+        136,
+        "cron armed at",
+        include_str!("../../migrations/0136_cron_armed_at.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

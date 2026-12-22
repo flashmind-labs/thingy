@@ -76,7 +76,7 @@ pub use bots::{BotRow, BotTool, NewBot, UpdateBot};
 pub use credentials::{
     AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
 };
-pub(crate) use cron_jobs::decode_schedule;
+pub(crate) use cron_jobs::{ArmedCronJob, decode_schedule};
 pub(crate) use crons::{CronRun, LabelSource, RoutineName, UnnamedRoutine};
 pub use dashboards::{DashboardRow, SaveDashboard};
 pub use devices::{PushDevice, PushService, PushToken};

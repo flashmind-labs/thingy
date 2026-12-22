@@ -12,6 +12,13 @@ use uuid::Uuid;
 pub(super) const COLUMNS: &str = "id, user_id, label, prompt, schedule, enabled, run_once, created_at, \
     last_run_at, chat_id::text AS session_id, kind, bot_id";
 
+/// A recurring cron job together with when its active schedule was last armed.
+#[derive(Debug, Clone)]
+pub(crate) struct ArmedCronJob {
+    pub job: CronJob,
+    pub armed_at: DateTime<Utc>,
+}
+
 /// A routine that wakes the agent with its prompt; the other kind is [`crate::routines::digest::DIGEST_KIND`].
 const PROMPT_KIND: &str = "prompt";
 
@@ -94,6 +101,25 @@ impl Store {
         rows.iter().map(job_from).collect()
     }
 
+    /// Enabled recurring scheduled jobs with their `armed_at` watermark, for misfire catch-up.
+    pub(crate) async fn armed_recurring_cron_jobs(&self) -> Result<Vec<ArmedCronJob>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {COLUMNS}, armed_at FROM crons
+             WHERE enabled AND NOT run_once AND group_id IS NULL AND place_id IS NULL
+             ORDER BY created_at DESC LIMIT 500"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(ArmedCronJob {
+                    job: job_from(row)?,
+                    armed_at: row.try_get("armed_at")?,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) async fn cron_job(&self, id: Uuid, user: Option<&str>) -> Result<Option<CronJob>> {
         let row = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM crons
@@ -120,8 +146,8 @@ impl Store {
         let bot_id = meta(job, "bot_id");
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, enabled, run_once,
-                 created_at, last_run_at, chat_id, kind, label_source, bot_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                 created_at, last_run_at, chat_id, kind, label_source, bot_id, armed_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $8)
              ON CONFLICT (user_id, id) DO UPDATE SET
                  label=CASE WHEN crons.label = '' OR (crons.label_source = 'typed' AND $12 = 'typed')
                      THEN $3 ELSE crons.label END,
@@ -130,6 +156,8 @@ impl Store {
                  label_tried_at=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
                      THEN NULL ELSE crons.label_tried_at END,
                  prompt=$4, schedule=$5, enabled=$6, run_once=$7, last_run_at=$9,
+                 armed_at=CASE WHEN (NOT crons.enabled AND $6) OR crons.schedule IS DISTINCT FROM $5
+                     THEN now() ELSE crons.armed_at END,
                  chat_id=COALESCE(crons.chat_id, $10),
                  bot_id=COALESCE($13, crons.bot_id)",
         )
