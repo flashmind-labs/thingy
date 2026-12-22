@@ -265,6 +265,59 @@ async fn profile_entries_people_and_curation_state_round_trip() {
     assert!(ctx.contains("Key people:"));
     assert!(ctx.contains("Ana (Wife)"));
 
+    // Remapping a merged entity updates both direct entity_id and target_entity_id relations.
+    let merged_office = Uuid::new_v4();
+    let remapped = store
+        .remap_person_entity(&key, office_entity, merged_office)
+        .await
+        .unwrap();
+    assert_eq!(remapped, 1);
+    let ana_after = store
+        .get_person_profile(&key, person.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ana_after.relations[0].target_entity_id, Some(merged_office));
+
+    let dup_entity = Uuid::new_v4();
+    let dup_person = store
+        .upsert_person_profile(
+            &key,
+            NewPersonProfile {
+                id: None,
+                entity_id: Some(dup_entity),
+                name: "Ana Duplicate",
+                relation: "Wife",
+                summary: "",
+                aliases: &[],
+                facts: &[],
+                relations: &[],
+                memory_ids: &[],
+                source: ProfileSource::Curated,
+            },
+        )
+        .await
+        .unwrap();
+    // Target entity (wife_entity) already belongs to `person`, so `dup_person` clears its entity_id
+    // instead of violating the unique index.
+    assert_eq!(
+        store
+            .remap_person_entity(&key, dup_entity, wife_entity)
+            .await
+            .unwrap(),
+        1
+    );
+    let dup_after = store
+        .get_person_profile(&key, dup_person.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(dup_after.entity_id, None);
+    store
+        .delete_person_profile(&key, dup_person.id)
+        .await
+        .unwrap();
+
     // Deleting a user entry removes it cleanly.
     assert!(
         alice

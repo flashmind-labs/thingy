@@ -17,7 +17,7 @@ use uuid::Uuid;
 mod evidence;
 mod tools;
 pub(crate) use evidence::lookups;
-pub(crate) use tools::{batch_tools, keeper_tools};
+pub(crate) use tools::{batch_tools, keeper_tools, relation_tools};
 
 const MAX_ENTITY: usize = 160;
 const MAX_ALIASES: usize = 3;
@@ -153,6 +153,12 @@ impl Observation {
 
     fn entities(&self) -> impl Iterator<Item = &Entity<Uuid>> {
         self.subject.iter().chain(&self.object)
+    }
+
+    pub(crate) fn entity_refs(&self) -> Vec<(Uuid, String, String)> {
+        self.entities()
+            .map(|entity| (entity.id, entity.kind.to_string(), entity.name.clone()))
+            .collect()
     }
 
     pub(crate) fn ids(&self) -> Vec<Uuid> {

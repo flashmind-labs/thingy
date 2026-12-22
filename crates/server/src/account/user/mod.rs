@@ -307,6 +307,10 @@ impl User {
         self.stopped.cancel();
     }
 
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.is_cancelled()
+    }
+
     /// Claims `feed` for one sync, or `None` while another sync has it.
     pub(crate) fn claim_feed(&self, feed: Feed) -> Option<FeedClaim<'_>> {
         let inserted = self

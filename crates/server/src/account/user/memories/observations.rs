@@ -71,7 +71,13 @@ impl User {
     }
 
     pub(crate) async fn merge_entities(&self, source: Uuid, target: Uuid) -> Result<bool> {
-        self.store.merge_entities(&self.key, source, target).await
+        let merged = self.store.merge_entities(&self.key, source, target).await?;
+
+        if merged {
+            self.remap_person_entity(source, target).await?;
+        }
+
+        Ok(merged)
     }
 
     pub(crate) async fn index_observations(&self, app: &App) -> Result<usize> {
@@ -133,15 +139,24 @@ impl User {
         Batch::new(rows, known)
     }
 
-    pub(crate) async fn apply_observation(&self, batch: &Batch) -> Result<()> {
+    pub(crate) async fn apply_observation(
+        &self,
+        batch: &Batch,
+    ) -> Result<Vec<(Uuid, String, String)>> {
+        let edits = batch.take_edits();
+        let entities: Vec<(Uuid, String, String)> = edits
+            .iter()
+            .filter_map(|(_, item)| item.as_ref())
+            .flat_map(Observation::entity_refs)
+            .collect();
         let saved = self
             .store
-            .save_observations(&self.key, batch.take_edits(), ObservationWrite::Replace)
+            .save_observations(&self.key, edits, ObservationWrite::Replace)
             .await?;
         ensure!(
             saved.len() == 1,
             "memory changed or disappeared, inspect it again"
         );
-        Ok(())
+        Ok(entities)
     }
 }

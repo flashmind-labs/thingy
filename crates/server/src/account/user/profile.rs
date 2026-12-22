@@ -62,6 +62,12 @@ impl User {
         self.store.delete_person_profile(&self.key, id).await
     }
 
+    pub(crate) async fn remap_person_entity(&self, source: Uuid, target: Uuid) -> Result<usize> {
+        self.store
+            .remap_person_entity(&self.key, source, target)
+            .await
+    }
+
     pub(crate) async fn profile_curation_state(&self) -> Result<ProfileCurationState> {
         self.store.profile_curation_state(&self.key).await
     }

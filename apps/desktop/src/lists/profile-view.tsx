@@ -70,10 +70,16 @@ export function ProfileView(p: ProfileViewProps) {
           </button>
         </div>
         <div className="pf-head-right">
-          <small className="dmuted">{curating ? "Curating profile…" : lastCurated}</small>
-          <button type="button" className="dbtn small" disabled={p.busy || curating || !p.loaded} onClick={p.onCurate}>
+          <small className="dmuted">{curating ? "Analyzing memories & profile…" : lastCurated}</small>
+          <button
+            type="button"
+            className="dbtn small"
+            title="Index memory relations, merge duplicates, and update your profile and people"
+            disabled={p.busy || curating || !p.loaded}
+            onClick={p.onCurate}
+          >
             <Icon name="sync" size={13} />
-            {curating ? "Curating…" : "Curate"}
+            {curating ? "Analyzing…" : "Analyze & organize"}
           </button>
         </div>
       </div>

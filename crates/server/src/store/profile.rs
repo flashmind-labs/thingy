@@ -515,6 +515,81 @@ impl Store {
         row.as_ref().map(person_from).transpose()
     }
 
+    /// Rewrites references to a merged graph entity (`source` -> `target`) across `person_profiles`.
+    pub(crate) async fn remap_person_entity(
+        &self,
+        user: &UserKey,
+        source: Uuid,
+        target: Uuid,
+    ) -> Result<usize> {
+        if source == target {
+            return Ok(0);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let mut touched = 0usize;
+
+        let target_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM person_profiles WHERE user_id=$1 AND entity_id=$2)",
+        )
+        .bind(user.as_ref())
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let new_entity = if target_exists { None } else { Some(target) };
+        let primary = sqlx::query(
+            "UPDATE person_profiles
+             SET entity_id=$3, updated_at=now()
+             WHERE user_id=$1 AND entity_id=$2",
+        )
+        .bind(user.as_ref())
+        .bind(source)
+        .bind(new_entity)
+        .execute(&mut *tx)
+        .await?;
+        touched += usize::try_from(primary.rows_affected()).unwrap_or(0);
+
+        let rows = sqlx::query(
+            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+             FROM person_profiles
+             WHERE user_id=$1
+             FOR UPDATE",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for row in &rows {
+            let mut person = person_from(row)?;
+            let mut changed = false;
+
+            for rel in &mut person.relations {
+                if rel.target_entity_id == Some(source) {
+                    rel.target_entity_id = Some(target);
+                    changed = true;
+                }
+            }
+
+            if changed {
+                sqlx::query(
+                    "UPDATE person_profiles
+                     SET relations=$3, updated_at=now()
+                     WHERE user_id=$1 AND id=$2",
+                )
+                .bind(user.as_ref())
+                .bind(person.id)
+                .bind(Json(&person.relations))
+                .execute(&mut *tx)
+                .await?;
+                touched += 1;
+            }
+        }
+
+        tx.commit().await?;
+        Ok(touched)
+    }
+
     pub(crate) async fn profile_curation_state(
         &self,
         user: &UserKey,

@@ -52,6 +52,16 @@ pub(crate) fn keeper_tools(user: &Arc<User>) -> Vec<Arc<dyn Tool>> {
     )
 }
 
+pub(crate) fn relation_tools(user: &Arc<User>) -> Vec<Arc<dyn Tool>> {
+    tools(
+        Access::Keeper {
+            user: user.clone(),
+            inspected: Mutex::default(),
+        },
+        &[Operation::Inspect, Operation::Observe, Operation::Relate],
+    )
+}
+
 pub(crate) fn batch_tools(batch: Arc<Batch>) -> Vec<Arc<dyn Tool>> {
     tools(
         Access::Batch(batch),
@@ -261,7 +271,10 @@ impl MemoryTool {
         };
 
         match self.access.as_ref() {
-            Access::Batch(batch) => batch.edit(&id, item)?,
+            Access::Batch(batch) => {
+                batch.edit(&id, item)?;
+                Ok("Recorded.".into())
+            }
             Access::Keeper { user, inspected } => {
                 let batch = {
                     let mut open = lock(inspected);
@@ -270,10 +283,18 @@ impl MemoryTool {
                         .edit(&id, item)?;
                     open.remove(&id).context("inspect this memory first")?
                 };
-                user.apply_observation(&batch).await?;
+                let entities = user.apply_observation(&batch).await?;
+
+                if entities.is_empty() {
+                    Ok("Recorded.".into())
+                } else {
+                    let list: Vec<String> = entities
+                        .into_iter()
+                        .map(|(eid, kind, name)| format!("{name} [kind={kind}, id={eid}]"))
+                        .collect();
+                    Ok(format!("Recorded. Entities: {}", list.join(", ")))
+                }
             }
         }
-
-        Ok("Recorded.".into())
     }
 }
