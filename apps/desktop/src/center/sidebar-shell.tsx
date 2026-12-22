@@ -104,7 +104,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
           <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2.5 7.5L6 4l3.5 3.5" />
           </svg>
-          <span>Newer chats above</span>
+          <span>Newer chats</span>
         </button>
       )}
       <div className="cc-chat-scroll" ref={list}>{children}</div>

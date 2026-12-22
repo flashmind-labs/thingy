@@ -100,3 +100,33 @@ test("Chats shows ten rows and ticks independently", async ({ page }) => {
   await expect(rows.nth(11)).not.toBeInViewport();
   expect(await scrollTop(page)).toBe(0);
 });
+
+test("slow mouse notches on a Mac glide the chats forward, and the way back up moves nothing", async ({ page }, info) => {
+  test.skip(info.project.name === "Windows", "macOS sends 4 px notches");
+  await openDesktop(page, { status: linked, list_sessions: chats.map(chat => ({ ...chat, pinned: false })) });
+  const panel = page.locator("#side .cc-chat-scroll");
+  const rows = panel.locator(".cc-chat");
+  await expect(rows).toHaveCount(chats.length);
+  const before = await panel.boundingBox();
+  const row = await panel.evaluate(el => { const tops = [...el.querySelectorAll(".cc-si")].map(item => item.getBoundingClientRect().top); return (tops[1] ?? 0) - (tops[0] ?? 0); });
+  await panel.hover();
+
+  const seen = await panel.evaluateHandle(el => {
+    const tops: number[] = [];
+    const sample = () => { tops.push(el.scrollTop); requestAnimationFrame(sample); };
+    requestAnimationFrame(sample);
+    return tops;
+  });
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 4);
+  await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBeCloseTo(row * 3, 0);
+  expect(await seen.evaluate(tops => tops.every((top, i) => i === 0 || top >= (tops[i - 1] ?? 0)))).toBe(true);
+
+  const back = page.getByRole("button", { name: "Scroll to latest chats" });
+  await expect(back).toBeVisible();
+  expect(await panel.boundingBox()).toEqual(before);
+  await page.screenshot({ path: info.outputPath("scrolled.png"), clip: { x: 0, y: 0, width: 320, height: 700 } });
+
+  await back.click();
+  await expect(back).toBeHidden();
+  expect(await panel.evaluate(el => el.scrollTop)).toBeLessThan(1);
+});

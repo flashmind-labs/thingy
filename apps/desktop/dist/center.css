@@ -8,9 +8,8 @@ html, body.cbody { background: var(--ink) }
 .cc-comp input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--accent); padding: 0; user-select: text }
 .cc-comp input::placeholder { color: var(--dim) }
 .cc-side { display: flex; flex-direction: column; padding: 10px 8px 0; min-width: 0; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 55%, transparent); overflow: hidden; min-height: 0 }
-.cc-side-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-bottom: 10px; overflow-y: auto; scrollbar-width: none; scroll-snap-type: y proximity }
-.cc-side-list .cc-si { scroll-snap-align: start }
-.cc-chat-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; overflow-y: auto; scrollbar-width: none; scroll-snap-type: y proximity }
+.cc-side-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-bottom: 10px; overflow-y: auto; scrollbar-width: none }
+.cc-chat-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; overflow-y: auto; scrollbar-width: none }
 .cc-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px }
 .cc-brand b { font-family: var(--display); font-weight: 800; font-size: 18px; letter-spacing: -0.03em }
 .cc-mark { display: flex; align-items: center; gap: 9px; min-width: 0 }
@@ -165,8 +164,9 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-chat-scroll-wrap[data-top="away"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%) }
 .cc-chat-scroll-wrap[data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%) }
 .cc-chat-scroll-wrap[data-top="away"][data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 16px), transparent 100%) }
-.cc-scroll-top { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; padding: 3px 8px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); color: var(--muted); font: inherit; font-size: 11px; line-height: 15px; cursor: pointer }
-.cc-scroll-top:hover, .cc-scroll-top:focus-visible { color: var(--fg); border-color: var(--muted) }
+/* On the Chats heading's line, left of its add button, so showing it never moves the list. */
+.cc-scroll-top { position: absolute; right: 32px; bottom: calc(100% + 2px); display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer }
+.cc-scroll-top:hover, .cc-scroll-top:focus-visible { color: var(--fg); background: var(--elev) }
 
 /* Sidebar Bots group with nested bot chats. */
 .cc-bot-block { display: grid; gap: 1px; min-width: 0 }
