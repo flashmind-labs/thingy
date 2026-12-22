@@ -29,6 +29,17 @@ fn a_spawned_agent_shows_its_task_end_and_calls_with_the_files_it_sent() {
     assert_eq!(agent.task, "Sort the inbox");
     assert_eq!(agent.state, AgentState::Done);
     assert_eq!(agent.summary, "Moved 3.");
+    // An older server names no title, model or time.
+    assert_eq!((agent.title, agent.model, agent.ms), (None, None, None));
+    let named = r#"{"type":"agent","task":"Sort","title":"Sort mail","model":"a/b","ms":1200,"status":"done"}"#;
+    let named = tool_step(SPAWN_AGENT, "a2", named, true)
+        .agent
+        .expect("an agent");
+    assert_eq!(named.title.as_deref(), Some("Sort mail"));
+    assert_eq!(
+        (named.model.as_deref(), named.ms),
+        (Some("a/b"), Some(1200))
+    );
     assert_eq!(agent.steps.len(), 3);
     assert_eq!(agent.steps[1].label.as_deref(), Some("Sending Pass.pdf"));
     assert_eq!(

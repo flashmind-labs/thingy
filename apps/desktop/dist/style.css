@@ -1269,7 +1269,8 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dteam button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .dteam-head { display: flex; align-items: center; gap: 8px; padding-right: 8px }
 .dteam .dteam-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px }
-.dteam-fold span { color: var(--dim); font-variant-numeric: tabular-nums }
+.dteam-fold b, .dteam-fold span { white-space: nowrap }
+.dteam-fold span:not(.cv) { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-variant-numeric: tabular-nums }
 .dteam .cv { display: grid; place-items: center; color: var(--dim); transition: transform .2s var(--ease) }
 .dteam .cv svg { width: 12px; height: 12px }
 .dteam-fold .cv { margin-left: auto }
@@ -1290,6 +1291,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dteam-open .cv { grid-column: 4; grid-row: 1 / 3 }
 /* Stop sits on the second line, under the model and the time. */
 .dteam-row > .dteam-stop { position: absolute; top: 26px; right: 30px; font-size: 12px }
+.dteam-row:has(> .dteam-stop) .now { padding-right: 44px }
 .dteam-body { padding: 0 12px 10px 38px }
 .dteam-body .task { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted); white-space: pre-wrap }
 .dteam-body .sum { margin-top: 6px; color: var(--muted); white-space: pre-wrap }

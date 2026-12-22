@@ -473,7 +473,7 @@ const AgentsCard = memo(function AgentsCard({ steps }: { steps: readonly WorkSte
 /// task, its calls and its report.
 const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
   const [open, setOpen] = useState(false);
-  const line = nowLine(step.state, agent.summary, agent.steps);
+  const line = nowLine(step.state, agent.summary, agent.steps.map(call => ({ state: call.state, label: [call.verb, call.target].filter(Boolean).join(" ") })));
   const count = stepCount(agent.steps.length);
   return <div className={`dteam-row${open ? " open" : ""}`}>
     <button className="dteam-open" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>

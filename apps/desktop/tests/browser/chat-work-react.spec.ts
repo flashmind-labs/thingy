@@ -207,6 +207,26 @@ test("agents show as one card with their model, and stop from it", async ({ page
   await expect(card.getByRole("button", { name: "Stop all" })).toBeVisible();
   await card.locator(".dteam-open").first().click();
   await expect(card.locator(".task")).toContainText("Use official terms");
+  await page.emulateMedia({ colorScheme: "dark" });
   await card.screenshot({ path: "test-results/agents.png" });
+  expect(await pageErrors(page)).toEqual([]);
+});
+
+for (const [name, width] of [["wide", 900], ["narrow", 420]] as const) test(`agents read back from an older server, ${name}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 700 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  // No title, model or time: what a server from before them kept.
+  const step = (task: string, state: string, summary: string) => ({ kind: "tool", name: "spawn_agent", label: null, success: state === "done", route: null, file: null, images: [], products: null, cards: null, chart: null, output: "", arguments: null, agent: { task, state, summary, steps: [] } });
+  const long = "Compare every card with no foreign exchange fee across all of the banks in the list, using official terms";
+  const turn = (steps: unknown[]) => [{ role: "user", text: "Compare", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [...steps, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
+  const history = [...turn([step(long, "done", long), step("Check terms", "done", "No fee.")]), ...turn([step(long, "failed", `The agent failed: ${long}.`), step("Check terms", "stopped", "")])];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const cards = page.locator(".dteam");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator(".dteam-row")).toHaveCount(0);
+  await expect(cards.last().locator(".dteam-row")).toHaveCount(2);
+  await page.screenshot({ path: `test-results/agents-${name}.png` });
   expect(await pageErrors(page)).toEqual([]);
 });

@@ -61,8 +61,9 @@ export function savedCall(x: ToolStep): Step | null {
 
 /// What the chat shows of an agent the server kept.
 export function agentRun(agent: SpawnedAgent): AgentRun {
+  // Copies kept from before agents had these carry no key at all.
   const title = agent.title ?? agent.task.split("\n")[0];
-  return { title, task: agent.task, model: agent.model, ms: agent.ms, began: null, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
+  return { title, task: agent.task, model: agent.model ?? null, ms: agent.ms ?? null, began: null, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
 }
 
 /// The state of an agent's step: one still running when kept did not finish.
