@@ -20,7 +20,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use thingy_proto::{
-    ActiveRun, AnswerApproval, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
+    ActiveRun, AnswerApproval, ApiError, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
     Run, RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
@@ -469,11 +469,16 @@ impl Thingy {
     /// turn after it. A prompt the server never kept is just sent. Pictures
     /// and files sent with it are not resent.
     pub async fn rerun(&self, session: String, prompt: Retried, sink: RunSink<'_>) -> Result<()> {
-        let entries = self
+        let entries = match self
             .call(GetSession {
                 id: session.clone(),
             })
-            .await?;
+            .await
+        {
+            Ok(entries) => entries,
+            Err(DesktopError::Api(ApiError::NotFound {})) => Vec::new(),
+            Err(e) => return Err(e),
+        };
         let Some(timestamp) = retried_at(entries, &prompt) else {
             self.post(
                 chat_id(Some(&session)),

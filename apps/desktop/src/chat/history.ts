@@ -14,7 +14,7 @@ import { answerHtml } from "./turnrows.ts";
 import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
-import { replyActs, stoppedRow } from "./rerun.ts";
+import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
@@ -403,6 +403,14 @@ function mergeTurn(old: Turn, fresh: Turn) {
   // The server's copy may not have the reply yet: what shows stays.
   if (!turnState(fresh).done && !next.approval) return;
 
+  if (turnState(fresh).user !== null) turnState(old).user = turnState(fresh).user;
+  const retryable = Boolean(turnState(old).user);
+  const stopped = next.stopped
+    ? (was.stopped && was.stopped.message === next.stopped.message && Boolean(was.stopped.retry) === retryable
+      ? was.stopped
+      : stoppedView(old, next.stopped.message))
+    : was.stopped;
+
   setView(old, {
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
@@ -413,11 +421,10 @@ function mergeTurn(old: Turn, fresh: Turn) {
     approval: next.approval,
     answered: next.answered ?? was.answered,
     error: next.error ?? was.error,
-    stopped: next.stopped ?? was.stopped,
+    stopped,
     replies: next.replies && was.replies && JSON.stringify(next.replies.list) === JSON.stringify(was.replies.list) ? was.replies : next.replies,
   });
 
-  if (turnState(fresh).user !== null) turnState(old).user = turnState(fresh).user;
   if (!turnState(fresh).done) return;
   turnState(old).done = true;
   turnState(old).steps = mergeSteps(turnState(old).steps, turnState(fresh).steps);

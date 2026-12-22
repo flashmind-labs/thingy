@@ -110,6 +110,17 @@ async function steerInto(id: string, runId: string, text: string) {
   if (!q.held) sendQueued(id);
 }
 
+/// Releases prompts sent into run `runId` that the reply has not taken yet,
+/// when the user stops it. Unlike `takeBackSending`, they stay kept so once
+/// the server answers `ended` they go out as the next message.
+export function releaseSending(id: string | null, runId: string | null) {
+  if (!id || !runId) return;
+  for (const flight of inFlight) {
+    if (flight.id !== id || flight.runId !== runId || flight.takeBack !== "keep") continue;
+    void invoke("drop_steer", { runId: flight.runId, message: flight.text }).catch(() => {});
+  }
+}
+
 /// Takes back the open chat's prompt at `index` of `sending`, which went into
 /// the reply and waits for it; `edit` puts it back in the field. The server
 /// drops it unless the reply took it already: its own answer then says what

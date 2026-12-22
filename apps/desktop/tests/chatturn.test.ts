@@ -1,11 +1,11 @@
-import { answers, bar, removed, runFrames } from "./chat-dom-env.ts";
+import { answers, bar, calls, removed, runFrames } from "./chat-dom-env.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { turnState } from "../src/chat/turn-state.ts";
 import { askText, newTurn } from "../src/chat/turns.ts";
 import { turnElement, turnsOf, type Turn } from "../src/chat/transcript.ts";
 import { body } from "../src/chat/chat.ts";
-import { follow, startRun } from "../src/chat/runs.ts";
+import { follow, startRun, stop } from "../src/chat/runs.ts";
 import type { BarEvent } from "../src/chat/runs.ts";
 import { S } from "../src/bar/core.ts";
 import { heard } from "../src/bar/live.ts";
@@ -186,6 +186,40 @@ test("a live transcription creates its prompt before existing work", () => {
   const prompt = el(turn).querySelector(".dcoderen.user");
   assert.equal(prompt?.textContent, "YouSpoken prompt");
   assert.ok(prompt && el(turn).querySelector(".tools") && !!(prompt.compareDocumentPosition(el(turn).querySelector(".tools")!) & Node.DOCUMENT_POSITION_FOLLOWING));
+});
+
+test("retry drops the stopped turn and later turns after a history refresh", async () => {
+  for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
+  S.view = "chat";
+  S.session = SESSION;
+  bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
+
+  const turn = newTurn(PROMPT);
+  turnState(turn).user = true;
+  startRun(SESSION, turn, "run-1");
+  stop();
+  const stopped: HistoryTurn = { role: "assistant", at: 2, steps: [], replies: [], model: "", cut_short: true, stopped: "stopped" };
+  const followUp: HistoryTurn = { ...prompt, text: "Later prompt", html: "<p>Later prompt</p>", at: 3 };
+  answers.open_session = [prompt, stopped, followUp];
+  await refreshSession(SESSION);
+  assert.equal(turnsOf(body()!).length, 2);
+
+  calls.length = 0;
+  answers.rerun_prompt = new Promise(() => {});
+  const retry = el(turn).querySelector<HTMLButtonElement>('button[data-act="retry"]');
+  assert.ok(retry, "stopped turn shows Retry");
+  retry.click();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const turns = turnsOf(body()!);
+  assert.equal(turns.length, 1, "the stopped turn and later turns were dropped");
+  assert.equal(askText(turns[0]), PROMPT);
+  assert.equal(body()!.querySelector(".dstopped"), null, "no old stopped row stays on screen");
+  const rerunCall = calls.find(call => call.cmd === "rerun_prompt");
+  assert.equal((rerunCall?.args as { at?: number; text?: string })?.at, 1);
+  assert.equal((rerunCall?.args as { at?: number; text?: string })?.text, PROMPT);
+  stop();
+  delete answers.rerun_prompt;
 });
 
 // A live turn left in the page would keep its clock ticking.

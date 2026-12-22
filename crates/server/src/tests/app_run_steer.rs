@@ -677,3 +677,47 @@ async fn a_message_taken_back_during_the_tool_calls_never_reaches_the_model() {
         "{kept:?}"
     );
 }
+
+#[tokio::test]
+async fn cancelling_a_run_answers_waiting_steers_ended() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let provider = Arc::new(Lister {
+        started: started.clone(),
+        go: go.clone(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let CreateRun::Created(run) = app.submit(&user, message(chat)).await.expect("submitted") else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    let _ = timeout(Duration::from_secs(30), started.acquire())
+        .await
+        .expect("the model starts");
+
+    let waiting = live.steer(STEERED.into());
+    app.cancel(&run.id).await;
+    assert_eq!(
+        timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the waiting steer settled")
+            .expect("answered"),
+        Steered::Ended {}
+    );
+    go.add_permits(1);
+}

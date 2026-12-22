@@ -289,6 +289,7 @@ impl App {
     /// Stops the run and returns once it is saved, so the next message can follow at once.
     pub async fn cancel(&self, id: &str) {
         if let Some(live) = self.live(id).await {
+            live.close_steering();
             live.cancel.cancel();
             let _ = timeout(STOPPING_WAIT, live.done.cancelled()).await;
         }
@@ -331,6 +332,7 @@ impl App {
         self.subagents.stop();
 
         for live in self.runs.lock().await.values() {
+            live.close_steering();
             live.cancel.cancel();
         }
 

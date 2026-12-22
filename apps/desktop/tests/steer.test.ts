@@ -134,6 +134,27 @@ test("stopping by hand sends the whole queue at once", async () => {
   assert.deepEqual(sent(), ["for four\n\nnear the office"]);
 });
 
+test("stopping by hand releases a prompt waiting to steer and sends it next", async () => {
+  running("Build the binary");
+  calls.length = 0;
+  const steer = await sentInto("sec then");
+  assert.match(sendingRow("sec then")?.textContent ?? "", /at the reply's next step/);
+
+  answers.drop_steer = "dropped";
+  stop();
+  await settle();
+  assert.deepEqual(calls.find(call => call.cmd === "cancel_run")?.args, { runId: "run-1" });
+  assert.deepEqual(calls.find(call => call.cmd === "drop_steer")?.args, { runId: "run-1", message: "sec then" });
+  assert.doesNotMatch(sendingRow("sec then")?.textContent ?? "", /at the reply's next step/);
+
+  await steer.answer("ended");
+  await settle();
+  assert.deepEqual(sent(), ["sec then"]);
+  assert.equal(queued.has(SESSION), false);
+  delete answers.steer_run;
+  delete answers.drop_steer;
+});
+
 test("a stopped reply keeps what it showed: its steps, open, and its text", async () => {
   const { turn, emit } = running("Check the weather");
   emit({ kind: "reasoning", delta: "Looking it up" });

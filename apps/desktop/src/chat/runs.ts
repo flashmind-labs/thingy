@@ -29,7 +29,7 @@ import { liveCard } from "./shown-state.ts";
 import { refreshBots } from "../lists/bots.ts";
 import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
-import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
+import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { deniesCard, route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
@@ -477,6 +477,7 @@ export function stop() {
     .catch(() => {})
     .finally(() => { if (stopping.get(id) === stopped) stopping.delete(id); });
   stopping.set(id, stopped);
+  releaseSending(id, run.id);
   stoppedRow(turn);
   finish(id, turn);
 }

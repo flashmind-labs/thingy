@@ -1,6 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { replyHtml } from "./turn-steps-state.ts";
-import { dropFrom, setView, viewOf, type Turn } from "./transcript.ts";
+import { dropFrom, setView, viewOf, type StoppedView, type Turn } from "./transcript.ts";
 import { askText, newTurn } from "./turns.ts";
 import { scrollDown } from "./chat.ts";
 import { follow, runTurn, startRun } from "./runs.ts";
@@ -12,11 +12,16 @@ import { thinkingToSend } from "./thinking.ts";
 
 // ---------- Reply actions ----------
 
+/// The stopped row view for `turn`, bound to `turn` itself so Retry drops it.
+export function stoppedView(turn: Turn, said = "Stopped"): StoppedView {
+  return { message: said, retry: turnState(turn).user ? () => void rerun(turn) : null };
+}
+
 /// "Stopped" under a reply the user or another device stopped, or `said`
 /// for one a server restart cut off, with Retry, which sends the prompt
 /// again, for a prompt sent from this chat.
 export function stoppedRow(turn: Turn, said = "Stopped") {
-  setView(turn, { stopped: { message: said, retry: turnState(turn).user ? () => void rerun(turn) : null } });
+  setView(turn, { stopped: stoppedView(turn, said) });
 }
 
 /// Keep the reply time when the agent name arrives after the text.
