@@ -18,6 +18,7 @@ import {
   Pin,
   Trash2,
   Settings2,
+  Archive,
   X,
   SquarePen,
   Pencil,
@@ -36,6 +37,8 @@ export type Chat = {
   pinned: boolean;
   updated_at: number;
   bot_id: string | null;
+  /** Closed: left out of the list, found by searching. */
+  archived: boolean;
 };
 
 export function Drawer({
@@ -326,7 +329,7 @@ export function Sidebar(p: Actions) {
     ...p.chats.filter(
       (c) => !snippets.has(c.id) && c.title.toLowerCase().includes(term),
     ),
-  ];
+  ].filter((c) => term || !c.archived);
   const pinned = filtered.filter((c) => c.pinned);
   const history = filtered
     .filter((c) => !c.pinned)
@@ -536,7 +539,7 @@ function ChatMenu({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  async function apply(action: "rename" | "pin" | "delete") {
+  async function apply(action: "rename" | "pin" | "archive" | "delete") {
     if (saving || busy) return;
     save(true);
     try {
@@ -544,11 +547,13 @@ function ChatMenu({
         await invoke("delete_chat", { request: { id: chat.id } });
         await deleted(chat.id);
       } else {
-        const patch =
-          action === "pin" ? { pinned: !chat.pinned } : { title: title.trim() };
-        await invoke(action === "pin" ? "pin_chat" : "rename_chat", {
-          request: { id: chat.id, ...patch },
-        });
+        const [command, patch] =
+          action === "pin"
+            ? ["pin_chat", { pinned: !chat.pinned }]
+            : action === "archive"
+              ? ["archive_chat", { archived: !chat.archived }]
+              : ["rename_chat", { title: title.trim() }];
+        await invoke(command, { request: { id: chat.id, ...patch } });
         changed({ ...chat, ...patch });
       }
       close();
@@ -581,6 +586,10 @@ function ChatMenu({
             <button disabled={saving} onClick={() => void apply("pin")}>
               <Pin size={18} />
               {chat.pinned ? "Unpin" : "Pin"}
+            </button>
+            <button disabled={saving} onClick={() => void apply("archive")}>
+              <Archive size={18} />
+              {chat.archived ? "Restore" : "Archive"}
             </button>
             <button
               className="danger"
@@ -704,6 +713,7 @@ function ChatRow({
           <span>{chat.title || "Untitled"}</span>
           {snippet && <small className="search-snippet">{snippet}</small>}
           {bot && <small>{bot.name}</small>}
+          {chat.archived && <small>Archived</small>}
           {activity && <small className="run-state">{activity}</small>}
         </span>
         {chat.updated_at > 0 && (

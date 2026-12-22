@@ -34,6 +34,7 @@ const chatRow = z.object({
   pinned: z.boolean(),
   updated_at: z.number(),
   bot_id: z.string().nullable(),
+  archived: z.boolean().default(false),
 });
 const snapshotRow = z.object({
   chat: chatRow,

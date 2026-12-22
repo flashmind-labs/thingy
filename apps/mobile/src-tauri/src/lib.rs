@@ -18,12 +18,12 @@ use std::{
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
 use thingy_proto::{
-    ApiError, AppIntegration, Bot, Call, Chat, CreateBot, CreateCron, Cron, DeleteBot,
-    DeleteSession, GetEvents, GetSession, HistoryEntry, InviteDevice, ListApps, ListBots,
-    ListChats, ListCrons, ListMcpServers, ListMemories, ListSkills, ListWebhooks, McpServer,
-    Memory, OpenCronChat, PinSession, Platform, PromptSuggestions, RenameSession, RunEvent,
-    Session, Skill, SuggestPrompts, SyncSession, TurnRevision, UpdateBot, UpdateCron, UpdateMemory,
-    UpdateSkill, UpdateWebhook, WebhooksState,
+    ApiError, AppIntegration, ArchiveSession, Bot, Call, Chat, CreateBot, CreateCron, Cron,
+    DeleteBot, DeleteSession, GetEvents, GetSession, HistoryEntry, InviteDevice, ListApps,
+    ListBots, ListChats, ListCrons, ListMcpServers, ListMemories, ListSkills, ListWebhooks,
+    McpServer, Memory, OpenCronChat, PinSession, Platform, PromptSuggestions, RenameSession,
+    RunEvent, Session, Skill, SuggestPrompts, SyncSession, TurnRevision, UpdateBot, UpdateCron,
+    UpdateMemory, UpdateSkill, UpdateWebhook, WebhooksState,
     client::{Client, refusal},
     http::Refusal,
     link::{SignIn, pairing_uri, read_sign_in},
@@ -717,6 +717,19 @@ async fn pin_chat(phone: State<'_, Phone>, request: PinSession) -> tauri::Result
 }
 
 #[tauri::command]
+async fn archive_chat(phone: State<'_, Phone>, request: ArchiveSession) -> tauri::Result<()> {
+    match phone.current()?.call(&request).await {
+        Err(e)
+            if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::BadRequest { message })
+            if message.starts_with("unknown op") || message.ends_with(" is not a request")) =>
+        {
+            Err(anyhow::anyhow!("Update your Thingy server to archive chats.").into())
+        }
+        answer => Ok(answer?),
+    }
+}
+
+#[tauri::command]
 async fn delete_chat(phone: State<'_, Phone>, request: DeleteSession) -> tauri::Result<()> {
     Ok(phone.current()?.call(&request).await?)
 }
@@ -872,6 +885,7 @@ pub fn run() {
             update_bot,
             delete_bot,
             pin_chat,
+            archive_chat,
             delete_chat,
             rename_chat,
             update_memory,

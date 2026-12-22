@@ -395,6 +395,7 @@ function App() {
         title: bot?.name ?? "Thingy",
         bot_id: bot?.id ?? null,
         pinned: false,
+        archived: false,
         updated_at: 0,
       },
       true,
@@ -462,6 +463,7 @@ function App() {
               title,
               bot_id: null,
               pinned: false,
+              archived: false,
               updated_at: id ? Date.now() : 0,
             };
             await open(next, !id);
@@ -617,6 +619,7 @@ function App() {
                       title: item.title,
                       updated_at: item.at,
                       pinned: false,
+                      archived: false,
                       bot_id: null,
                     };
                   await open(next);

@@ -327,7 +327,14 @@ export function Settings(
     );
   }
   function openThread(id: string, title: string, bot_id: string | null) {
-    return p.open({ id, title, bot_id, pinned: false, updated_at: 0 });
+    return p.open({
+      id,
+      title,
+      bot_id,
+      pinned: false,
+      archived: false,
+      updated_at: 0,
+    });
   }
   if (editor)
     return (
