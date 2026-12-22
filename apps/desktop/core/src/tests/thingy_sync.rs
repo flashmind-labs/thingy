@@ -550,8 +550,17 @@ fn an_archived_chat_stays_in_the_copy_and_an_older_copy_is_read_again() {
     reopened.set_archived(id, false);
     assert!(!reopened.sessions().unwrap()[0].archived);
 
-    // A copy written before archiving has no version: the log is read from the start.
-    fs::write(dir.join("index.json"), r#"{"last":3,"chats":[]}"#).unwrap();
-    assert_eq!(Chats::load(dir.clone()).last(), 0);
+    // A copy written before archiving has no version. It still shows, and the
+    // first page of the log read from the start replaces it, so a chat
+    // deleted meanwhile goes.
+    let index = dir.join("index.json");
+    let saved = fs::read_to_string(&index).unwrap();
+    fs::write(&index, saved.replace(r#""version":1,"#, "")).unwrap();
+    let older = Chats::load(dir.clone());
+    assert_eq!(older.last(), 0);
+    assert_eq!(older.sessions().unwrap().len(), 1);
+    older.apply(page(5, Vec::new()));
+    assert!(older.sessions().unwrap().is_empty());
+    assert_eq!(Chats::load(dir.clone()).last(), 5);
     reopened.clear();
 }

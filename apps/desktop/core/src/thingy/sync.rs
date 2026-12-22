@@ -58,6 +58,9 @@ pub struct ToolDetails {
 struct Synced {
     /// The copy is worth showing: it was read from disk or caught up once.
     ready: bool,
+    /// Read from a copy before `INDEX_VERSION`: shown until the first page,
+    /// which replaces it as after a reset.
+    outdated: bool,
     last: i64,
     chats: HashMap<Uuid, ChatInfo>,
     messages: HashMap<Uuid, BTreeMap<i64, ChatMessage>>,
@@ -114,11 +117,8 @@ impl Chats {
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
         if let Some(index) = index {
             synced.ready = index.ready;
-            synced.last = if index.version < INDEX_VERSION {
-                0
-            } else {
-                index.last
-            };
+            synced.outdated = index.version < INDEX_VERSION;
+            synced.last = if synced.outdated { 0 } else { index.last };
             synced.alerts = index.alerts.into_iter().collect();
 
             for chat in index.chats {
@@ -169,7 +169,7 @@ impl Chats {
         let mut touched = HashSet::new();
         let mut gone = HashSet::new();
 
-        if page.reset {
+        if page.reset || mem::take(&mut synced.outdated) {
             for (id, chat) in synced.chats.drain() {
                 changed.note(&chat);
                 gone.insert(id);
@@ -264,7 +264,7 @@ impl Chats {
         }
 
         let index = Index {
-            version: INDEX_VERSION,
+            version: if synced.outdated { 0 } else { INDEX_VERSION },
             last: synced.last,
             chats: synced.chats.values().cloned().collect(),
             alerts: synced.alerts.iter().copied().collect(),
