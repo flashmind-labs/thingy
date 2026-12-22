@@ -23,8 +23,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Maximum saved dashboards per user.
-pub const MAX_DASHBOARDS: i64 = 50;
 pub const MAX_TITLE_CHARS: usize = 80;
 pub const MAX_DESCRIPTION_CHARS: usize = 200;
 pub const MAX_SOURCE_BYTES: usize = 64_000;
@@ -357,10 +355,7 @@ impl Store {
             .unwrap_or_default();
         let id = match &existing {
             Some(row) => row.id.clone(),
-            None => {
-                self.check_dashboard_room(user).await?;
-                Uuid::new_v4().to_string()
-            }
+            None => Uuid::new_v4().to_string(),
         };
         let source = self.keep_source(&id, format, save.source).await?;
         let source = match format {
@@ -409,19 +404,6 @@ impl Store {
                 Err(error.into())
             }
         }
-    }
-
-    async fn check_dashboard_room(&self, user: &UserKey) -> Result<()> {
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM dashboards WHERE user_id = $1")
-            .bind(user.as_ref())
-            .fetch_one(&self.pool)
-            .await?;
-
-        if count >= MAX_DASHBOARDS {
-            bail!("you can keep at most {MAX_DASHBOARDS} dashboards; delete one first");
-        }
-
-        Ok(())
     }
 
     /// Checks `source`, or without one the file in the folder of `id`, and keeps it there.
