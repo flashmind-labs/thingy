@@ -3,13 +3,13 @@
 use super::{Reply, owned_run};
 use crate::{
     agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES},
-    agent::live::Subscription,
+    agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
     app::{Answer, Draws, Message, openrouter_model},
     protocol::*,
     store::CreateRun,
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -215,36 +215,53 @@ pub(super) async fn cancel_run(cx: Cx, CancelRun { id }: CancelRun) -> Reply<()>
 /// Sends a message into a running run; answers once the run takes it, or
 /// `Ended` when it ended first.
 pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) -> Reply<Steered> {
-    if message.trim().is_empty() || message.len() > 32768 {
+    steer(&cx, &run_id, message.into()).await
+}
+
+/// `steer_run` for a message with pictures and files.
+pub(super) async fn steer_run_with(cx: Cx, req: SteerRunWith) -> Reply<Steered> {
+    check_images(&req.images)?;
+    check_files(&req.files)?;
+    let message = SteerMessage {
+        id: Some(req.id),
+        text: req.message,
+        images: req.images,
+        files: req.files,
+    };
+    steer(&cx, &req.run_id, message).await
+}
+
+async fn steer(cx: &Cx, run_id: &str, message: SteerMessage) -> Reply<Steered> {
+    if message.text.trim().is_empty() || message.text.len() > 32768 {
         return Err(ApiError::bad_request("message must be 1-32768 bytes"));
     }
 
-    owned_run(&cx, &run_id).await?;
-    let Some(live) = cx.app.live(&run_id).await else {
+    let Some(live) = owned_live(cx, run_id).await? else {
         return Ok(Steered::Ended {});
     };
 
-    // A message sent while a choice card waits is the user's answer to it.
-    if cx
-        .app
-        .answer_choice_with_message(cx.user.id(), &run_id, &message)
-    {
-        return Ok(Steered::Taken {});
-    }
-
-    // A message sent while an agent's card waits denies it and goes into the turn.
-    let taken = cx.app.steer_denying(cx.user.id(), &run_id, &live, message);
-    Ok(taken.await.unwrap_or(Steered::Ended {}))
+    Ok(cx.app.steer(cx.user.id(), run_id, &live, message).await)
 }
 
 /// Takes back a message sent into a running run before the run takes it.
 pub(super) async fn drop_steer(cx: Cx, DropSteer { run_id, message }: DropSteer) -> Reply<bool> {
-    owned_run(&cx, &run_id).await?;
-    let Some(live) = cx.app.live(&run_id).await else {
-        return Ok(false);
-    };
+    let live = owned_live(&cx, &run_id).await?;
+    Ok(live.is_some_and(|live| live.drop_steer(SteerRef::Text(&message))))
+}
 
-    Ok(live.drop_steer(&message))
+/// `drop_steer` for a message sent with `SteerRunWith`.
+pub(super) async fn drop_steer_with(
+    cx: Cx,
+    DropSteerWith { run_id, id }: DropSteerWith,
+) -> Reply<bool> {
+    let live = owned_live(&cx, &run_id).await?;
+    Ok(live.is_some_and(|live| live.drop_steer(SteerRef::Id(id))))
+}
+
+/// The feed of the caller's run `run_id`, `None` once it ended.
+async fn owned_live(cx: &Cx, run_id: &str) -> Reply<Option<Arc<LiveRun>>> {
+    owned_run(cx, run_id).await?;
+    Ok(cx.app.live(run_id).await)
 }
 
 /// Stops one agent a running run spawned; the run goes on.

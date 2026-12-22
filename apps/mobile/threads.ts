@@ -63,13 +63,27 @@ export function canSteer(t: Thread, attached: boolean) {
       running: !!t.progress,
       runId: !!t.runId,
       approval: !!t.question,
-      steerable: !!t.steer && !t.question,
+      steerable: t.steer && !t.question ? "all" : "none",
       attached,
     }) === "steer"
   );
 }
 
 export type Attachment = { name: string; mime: string; data: string };
+
+/// `attachments` as the app's commands take them: images as data URIs, other
+/// files as their bytes in base64.
+function uploadsOf(attachments: Attachment[]) {
+  return {
+    images: attachments
+      .filter((a) => a.mime.startsWith("image/"))
+      .map((a) => a.data),
+    files: attachments
+      .filter((a) => !a.mime.startsWith("image/"))
+      .map((a) => ({ ...a, data: a.data.slice(a.data.indexOf(",") + 1) })),
+  };
+}
+
 export type Asset = { id: string; mime: string; name: string };
 type Approval = Omit<
   import("../desktop/src/chat/approvals.ts").Asking,
@@ -525,13 +539,22 @@ export function useThreads(
       const run_id = t.runId;
       if (!run_id || pending || !canSteer(t, false)) return;
       const next = t.outbox.find((p) => p !== attached);
-      if (!next || next.attempted || next.files.length) return;
+      if (!next || next.attempted) return;
       t.steering = next.request_id;
       next.attempted = true;
       void persist(t);
-      pending = invoke<boolean>("steer_run", {
-        request: { run_id, message: next.message },
-      })
+      pending = (
+        next.files.length
+          ? invoke<boolean>("steer_run_with", {
+              runId: run_id,
+              id: next.request_id,
+              message: next.message,
+              ...uploadsOf(next.files),
+            })
+          : invoke<boolean>("steer_run", {
+              request: { run_id, message: next.message },
+            })
+      )
         .then((taken) => {
           if (!taken) {
             next.attempted = false;
@@ -608,15 +631,7 @@ export function useThreads(
           resume,
           model: prompt?.model ?? null,
           thinking: prompt?.thinking ?? null,
-          images: files
-            .filter((a) => a.mime.startsWith("image/"))
-            .map((a) => a.data),
-          files: files
-            .filter((a) => !a.mime.startsWith("image/"))
-            .map((a) => ({
-              ...a,
-              data: a.data.slice(a.data.indexOf(",") + 1),
-            })),
+          ...uploadsOf(files),
         },
         delta,
       });

@@ -20,15 +20,26 @@ export interface QueuedPrompt {
 
 export const textPrompt = (text: string): QueuedPrompt => ({ text, pics: [], files: [] });
 
-/// Whether `prompt` has pictures or files, which cannot go into a running reply.
+/// Whether `prompt` has pictures or files.
 export const carries = (prompt: QueuedPrompt) => prompt.pics.length + prompt.files.length > 0;
+
+/// The words `prompt` is sent with: pictures or files alone ask what they are.
+export function promptText({ text, pics, files }: QueuedPrompt) {
+  return text || (pics.length + files.length > 1 ? "What are these?" : "What is this?");
+}
+
+/// What the server takes into a running reply: any prompt, only words from an
+/// older one, or nothing from one older still.
+export type Steerable = "all" | "text" | "none";
+
+export const goesIn = (steerable: Steerable, attached: boolean) => steerable === "all" || steerable === "text" && !attached;
 
 /// A chat's prompts typed during its reply. `sending` went into the reply
 /// and wait for the server to take them; `list` waits for the reply to end.
 /// `held` keeps `list` after a reply that failed, until the user sends it.
 export interface ChatQueue {
   list: QueuedPrompt[];
-  sending: string[];
+  sending: QueuedPrompt[];
   held: boolean;
 }
 
@@ -48,13 +59,12 @@ export interface Reply {
   /// An approval card waits: the chat's, with no reply running, or that of
   /// an agent of the running reply.
   approval: boolean;
-  /// The server takes prompts sent into a reply.
-  steerable: boolean;
+  steerable: Steerable;
 }
 
 export interface Busy extends Reply {
   /// Pictures or files go with the prompt, or with one queued before it that
-  /// it must not overtake; only a prompt of its own takes them.
+  /// it must not overtake.
   attached: boolean;
 }
 
@@ -63,7 +73,7 @@ export interface Busy extends Reply {
 /// agent's card) it goes into the reply. Either way it denies the card.
 export function route(busy: Busy): Route {
   if (!busy.running) return "send";
-  if (busy.runId && busy.steerable && !busy.attached) return "steer";
+  if (busy.runId && goesIn(busy.steerable, busy.attached)) return "steer";
   return "queue";
 }
 
@@ -76,26 +86,30 @@ export const DENIED_BY_MESSAGE = "Denied: you sent a new message";
 export const deniesCard = (busy: Busy, to: Route) => busy.approval && to !== "queue";
 
 /// What happens to a chat's queued prompts as its reply changes: they go into
-/// a reply that runs (again) with a known id, up to the first with pictures
-/// or files, out as the next message once nothing runs or waits, or they wait.
+/// a reply that runs (again) with a known id, as far as it takes them, out as the next message once nothing runs or waits, or they wait.
 /// A failed reply's held queue waits for the user.
 export type Drain = "steer" | "send" | "wait";
 
 export function drain(q: ChatQueue, reply: Reply): Drain {
   if (!q.list.length || q.held) return "wait";
-  if (reply.running) return reply.runId && reply.steerable && !carries(q.list[0]) ? "steer" : "wait";
+  if (reply.running) return reply.runId && goesIn(reply.steerable, carries(q.list[0])) ? "steer" : "wait";
   if (reply.approval || q.sending.length) return "wait";
   return "send";
 }
 
-/// Whether prompts with pictures or files wait in `q` for the reply to end,
-/// so one typed now waits behind them. A held queue waits for the user.
-export const attachmentsWait = (q: ChatQueue | undefined) => !!q && !q.held && q.list.some(carries);
+/// Whether prompts with pictures or files wait in `q` for the reply to end, as
+/// the server does not take them into it, so one typed now waits behind them.
+/// A held queue waits for the user.
+export const attachmentsWait = (q: ChatQueue | undefined, steerable: Steerable) =>
+  steerable !== "all" && !!q && !q.held && q.list.some(carries);
 
-/// Takes the prompts before the first with pictures or files off `list`.
-export function takeTexts(list: QueuedPrompt[]) {
+/// Takes what goes into the running reply next off `list`, as one message:
+/// as many prompts as one carries, or those before the first with pictures or
+/// files for a server that takes only words.
+export function takeSteer(list: QueuedPrompt[], steerable: Steerable, limits: MessageLimits): QueuedPrompt {
+  if (steerable === "all") return takeMessage(list, limits);
   const end = list.findIndex(carries);
-  return list.splice(0, end < 0 ? list.length : end);
+  return joinQueued(list.splice(0, end < 0 ? list.length : end));
 }
 
 /// The most pictures and files one message carries, and the most bytes its

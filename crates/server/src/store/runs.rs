@@ -5,7 +5,7 @@ use super::{
     alerts::clear_alert,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
     messages::{
-        Role, Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
+        Role, Step, StepBody, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
         latest_turn, patch_turn,
     },
     pg_text,
@@ -47,7 +47,7 @@ pub struct FinishedTurn<'a> {
 }
 
 /// What `Store::finish` saved of a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedTurn {
     /// The session's new `updated_at`.
     pub updated_at: DateTime<Utc>,
@@ -55,6 +55,8 @@ pub struct SavedTurn {
     pub opened: Option<i64>,
     /// The message that opened the steps' turn: `opened`, or the carried-on turn.
     pub turn: Option<i64>,
+    /// Every message of the user the steps saved, by when it was sent.
+    pub prompts: Vec<(DateTime<Utc>, i64)>,
 }
 
 /// How an agent run ended.
@@ -596,6 +598,13 @@ impl Store {
                 .zip(&ids)
                 .find(|(step, _)| step.body.opens_turn())
                 .map(|(_, id)| *id);
+            let prompts = turn
+                .steps
+                .iter()
+                .zip(&ids)
+                .filter(|(step, _)| matches!(step.body, StepBody::User { .. }))
+                .map(|(step, id)| (step.sent_at, *id))
+                .collect();
             let thought = add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
@@ -621,6 +630,7 @@ impl Store {
                 updated_at,
                 opened,
                 turn: opened.or(carried),
+                prompts,
             });
         }
 

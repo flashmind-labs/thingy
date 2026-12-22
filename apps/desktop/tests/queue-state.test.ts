@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachmentsWait, deniesCard, drain, joinQueued, route, settle, stillTakingBack, takeMessage, takeTexts, textPrompt, type ChatQueue, type QueuedPrompt } from "../src/chat/queue-state.ts";
+import { attachmentsWait, deniesCard, drain, joinQueued, route, settle, stillTakingBack, takeMessage, takeSteer, textPrompt, type Busy, type ChatQueue, type QueuedPrompt, type Reply } from "../src/chat/queue-state.ts";
 
 const pictures = (text: string, ...pics: string[]): QueuedPrompt => ({ text, pics, files: [] });
-const idle = { running: false, runId: false, approval: false, attached: false, steerable: true };
+const idle: Busy = { running: false, runId: false, approval: false, attached: false, steerable: "all" };
 
 test("a prompt typed during a reply goes into it when the server takes that", () => {
   assert.equal(route(idle), "send");
   assert.equal(route({ ...idle, running: true, runId: true }), "steer");
   // Before the run says its id, and with an older server, it waits.
   assert.equal(route({ ...idle, running: true }), "queue");
-  assert.equal(route({ ...idle, running: true, runId: true, steerable: false }), "queue");
+  assert.equal(route({ ...idle, running: true, runId: true, steerable: "none" }), "queue");
 });
 
 test("a prompt typed while an approval card waits denies it and goes out at once", () => {
@@ -24,7 +24,8 @@ test("a prompt typed while an approval card waits denies it and goes out at once
   assert.equal(route(agent), "steer");
   assert.equal(deniesCard(agent, route(agent)), true);
   // One that has to wait in the queue leaves the card to answer.
-  const waits = { ...agent, attached: true };
+  assert.equal(route({ ...agent, attached: true }), "steer");
+  const waits: Busy = { ...agent, attached: true, steerable: "text" };
   assert.equal(route(waits), "queue");
   assert.equal(deniesCard(waits, route(waits)), false);
   // With no card, nothing is denied.
@@ -60,7 +61,7 @@ test("a prompt taken back before the reply read it is gone, or back in the field
 });
 
 const queue = (list: (string | QueuedPrompt)[], over: Partial<ChatQueue> = {}): ChatQueue => ({ list: list.map(prompt => typeof prompt === "string" ? textPrompt(prompt) : prompt), sending: [], held: false, ...over });
-const reply = { running: false, runId: false, approval: false, steerable: true };
+const reply: Reply = { running: false, runId: false, approval: false, steerable: "all" };
 
 test("a prompt queued before an approval card showed goes into the run the answer resumes", () => {
   const q = queue(["and the other mail too"]);
@@ -77,33 +78,44 @@ test("a prompt the reply did not take tries again when the run carries on", () =
   q.list.push(textPrompt("also archive it"));
   assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
   // An older server waits for the end of the reply instead.
-  assert.equal(drain(q, { ...reply, running: true, runId: true, steerable: false }), "wait");
+  assert.equal(drain(q, { ...reply, running: true, runId: true, steerable: "none" }), "wait");
 });
 
 test("the queue goes out as the next message once the run really ended", () => {
   assert.equal(drain(queue(["one", "two"]), reply), "send");
-  assert.equal(drain(queue(["one"], { sending: ["two"] }), reply), "wait");
+  assert.equal(drain(queue(["one"], { sending: [textPrompt("two")] }), reply), "wait");
   // A reply that failed holds it until the user sends it.
   assert.equal(drain(queue(["one"], { held: true }), reply), "wait");
   assert.equal(drain(queue(["one"], { held: true }), { ...reply, running: true, runId: true }), "wait");
   assert.equal(drain(queue([]), reply), "wait");
 });
 
-test("a prompt with pictures or files waits for the reply to end", () => {
-  assert.equal(route({ ...idle, running: true, runId: true, attached: true }), "queue");
+test("a prompt with pictures or files goes into the reply, or waits for its end with an older server", () => {
+  const running: Busy = { ...idle, running: true, runId: true, attached: true };
+  assert.equal(route(running), "steer");
+  assert.equal(route({ ...running, steerable: "text" }), "queue");
+  assert.equal(route({ ...running, steerable: "none" }), "queue");
 });
 
-test("queued pictures never go into a reply, and the prompts after them keep their order", () => {
-  const running = { ...reply, running: true, runId: true };
+test("queued pictures go into a reply with the words around them", () => {
+  const q = queue(["first", pictures("look", "a"), "last"]), limits = { attachments: 8, bytes: 10 };
+  assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
+  assert.equal(attachmentsWait(q, "all"), false);
+  assert.deepEqual(takeSteer(q.list, "all", limits), pictures("first\n\nlook\n\nlast", "a"));
+  assert.deepEqual(q.list, []);
+});
+
+test("for a server that takes only words, queued pictures wait and the prompts after them keep their order", () => {
+  const running: Reply = { ...reply, running: true, runId: true, steerable: "text" }, limits = { attachments: 8, bytes: 10 };
   const q = queue(["first", pictures("look", "a"), "last"]);
-  assert.equal(attachmentsWait(q), true);
+  assert.equal(attachmentsWait(q, "text"), true);
   assert.equal(drain(q, running), "steer");
-  assert.deepEqual(takeTexts(q.list), [textPrompt("first")]);
+  assert.deepEqual(takeSteer(q.list, "text", limits), textPrompt("first"));
   assert.equal(drain(q, running), "wait");
   assert.equal(drain(q, reply), "send");
   // A held queue waits for the user, so it holds nothing typed later back.
-  assert.equal(attachmentsWait({ ...q, held: true }), false);
-  assert.equal(attachmentsWait(queue(["only words"])), false);
+  assert.equal(attachmentsWait({ ...q, held: true }, "text"), false);
+  assert.equal(attachmentsWait(queue(["only words"]), "text"), false);
 });
 
 test("a queue with more than one message carries goes out over several", () => {

@@ -1,8 +1,8 @@
-use super::Phone;
+use super::{Attachment, Phone, uploads};
 use tauri::State;
 use thingy_proto::{
     AnswerApproval, AnswerChoice, AnswerSecret, ApiError, ApprovalDecision, Call, ChoiceAnswer,
-    QueryDashboardTool, SecretAnswer, SecretText, SteerRun, Steered,
+    QueryDashboardTool, SecretAnswer, SecretText, SteerRun, SteerRunWith, Steered,
 };
 use uuid::Uuid;
 
@@ -53,12 +53,37 @@ actions! {
 
 #[tauri::command]
 pub(super) async fn steer_run(phone: State<'_, Phone>, request: SteerRun) -> tauri::Result<bool> {
-    match phone.current()?.call(&request).await {
+    steered(phone.current()?.call(&request).await)
+}
+
+/// `steer_run` for a message with images and files.
+#[tauri::command]
+pub(super) async fn steer_run_with(
+    phone: State<'_, Phone>,
+    run_id: String,
+    id: Uuid,
+    message: String,
+    images: Vec<String>,
+    files: Vec<Attachment>,
+) -> tauri::Result<bool> {
+    let request = SteerRunWith {
+        run_id,
+        id,
+        message,
+        images,
+        files: uploads(files)?,
+    };
+    steered(phone.current()?.call(&request).await)
+}
+
+/// Whether the reply took the message; a server too old to take one did not.
+fn steered(answer: anyhow::Result<Steered>) -> tauri::Result<bool> {
+    match answer {
         Ok(Steered::Taken {}) => Ok(true),
         Ok(Steered::Ended {}) => Ok(false),
         Err(e)
             if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::BadRequest { message })
-            if message.starts_with("unknown op") || message == "SteerRun is not a request") =>
+            if message.starts_with("unknown op") || message.ends_with(" is not a request")) =>
         {
             Ok(false)
         }

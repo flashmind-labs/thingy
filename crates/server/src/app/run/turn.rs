@@ -13,20 +13,20 @@ use super::{
         memory_context,
     },
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS,
-    TOOL_IDLE_TIMEOUT, failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover,
-    register_web_tools,
-    steer::{self, Pass},
+    TOOL_IDLE_TIMEOUT,
+    attached::{self, Reader, Reading},
+    failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover, register_web_tools,
+    steer::{self, Pass, Taken},
 };
 use crate::account::user::Recall;
 use crate::agent::metering::{ForJob, for_job};
 use crate::app::{TurnKind, terminals::ChatKey};
 use crate::{
     account::user::User,
-    agent::attachments::{self, Handed},
     agent::compaction,
     agent::followups,
     agent::gates,
-    agent::images,
+    agent::images::{self, Described},
     agent::live::LiveRun,
     agent::sources::ReplySources,
     agent::steps::{self, TurnsByTime},
@@ -54,7 +54,7 @@ use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry, EntryKind},
     types::{
-        AgentEvent, AgentInput, ContentPart, ToolCall, ToolRegistry,
+        AgentEvent, AgentInput, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
     },
 };
@@ -935,51 +935,19 @@ impl App {
 
         // Images are described alongside the run. A model that sees images gets them now, with
         // descriptions replacing them once saved; one that does not waits for the descriptions.
-        let attached: Vec<ContentPart> = message
-            .images
-            .iter()
-            .filter_map(|uri| images::parse_data_uri(uri))
-            .collect();
-        let sees_images = !attached.is_empty() && self.provider.capabilities(&model).await.images;
-        let mut describing = (!attached.is_empty())
-            .then(|| self.describer(user, &model, sees_images))
-            .flatten()
-            .map(|describer| {
-                let attached = attached.clone();
-                let message = message.message.clone();
-                tokio::spawn(async move { describer.describe_all(&attached, &message).await })
-            });
-        let mut parts = if sees_images {
-            images::labelled(&attached)
-        } else {
-            let mut descriptions = match describing.take() {
-                Some(task) => {
-                    let abort = task.abort_handle();
-                    let Some(described) = cancel.run_until_cancelled(task).await else {
-                        abort.abort();
-                        return self.stopped_early(user, run, message, live).await;
-                    };
-                    described.unwrap_or_default()
-                }
-                None => Vec::new(),
-            };
-            descriptions.resize(attached.len(), None);
-            images::described(&descriptions)
+        let reader = Reader {
+            app: self,
+            user,
+            model: &model,
         };
-
-        if !message.files.is_empty() {
-            let handed: Vec<Handed> = message
-                .files
-                .iter()
-                .map(|file| Handed {
-                    name: &file.name,
-                    mime: &file.mime,
-                    data: &file.data,
-                })
-                .collect();
-            parts.extend(attachments::parts(&handed));
-        }
-
+        let reading = reader.read(&message.message, &message.images, &message.files);
+        let Some(Reading {
+            mut parts,
+            describing,
+        }) = cancel.run_until_cancelled(reading).await
+        else {
+            return self.stopped_early(user, run, message, live).await;
+        };
         parts.extend(linked_page);
 
         let mut recalled = if allow_builtin(BotTool::Memory) {
@@ -1027,7 +995,7 @@ impl App {
         // The reply the memory extractor reads once the run completes.
         let mut reply = String::new();
         // What the user sent into the run while it ran, in order.
-        let mut steered: Vec<String> = Vec::new();
+        let mut steered: Vec<Taken> = Vec::new();
         // Prompt size of the last model call, which decides later compaction.
         let mut prompt_tokens = 0;
         let mut was_compacted = false;
@@ -1076,6 +1044,7 @@ impl App {
                         live,
                         &shelf,
                         turn_started,
+                        Some(reader),
                     );
                     tokio::pin!(stream);
 
@@ -1528,17 +1497,21 @@ impl App {
         // A stopped turn keeps its pictures rather than wait for their descriptions.
         let stopped = matches!(status, RunStatus::Cancelled | RunStatus::Interrupted);
 
-        if let Some(task) = describing.take_if(|_| stopped) {
-            task.abort();
-        }
+        let opener = describing.map(|task| (Described::Opener(turn_started), task));
+        let sent = steered.iter_mut().filter_map(|taken| {
+            let task = taken.describing.take()?;
+            Some((Described::Sent(taken.at), task))
+        });
 
-        if let Some(task) = describing {
+        for (of, task) in opener.into_iter().chain(sent) {
+            if stopped {
+                continue;
+            }
+
             match task.await {
-                Ok(descriptions) => images::replace_with_descriptions(
-                    &mut conversation,
-                    turn_started,
-                    &descriptions,
-                ),
+                Ok(descriptions) => {
+                    images::replace_with_descriptions(&mut conversation, of, &descriptions)
+                }
                 Err(error) => {
                     log::warn!("image description task failed: {error}; run_id={}", run.id)
                 }
@@ -1743,11 +1716,9 @@ impl App {
                 run.id
             );
         }
-        // The pictures stay with the message they came with, so every device
-        // shows them after the model only keeps their descriptions.
-        let opened = finished.and_then(|saved| saved.opened);
+        let opened = finished.as_ref().and_then(|saved| saved.opened);
 
-        if let Some(turn) = finished.and_then(|saved| saved.turn)
+        if let Some(turn) = finished.as_ref().and_then(|saved| saved.turn)
             && let Some(sources) = &sources
         {
             match user.save_sources(chat, turn, sources).await {
@@ -1759,25 +1730,27 @@ impl App {
             }
         }
 
-        if let Some(opened) = opened
-            && !message.images.is_empty()
-        {
+        if let Some(message_id) = opened {
             let of = PicturesOf {
                 chat,
-                message: opened,
+                message: message_id,
             };
+            attached::keep(user, run, of, &message.images, &message.files).await;
+        }
 
-            match user
-                .save_pictures(of, &images::pictures(&message.images))
-                .await
-            {
-                Ok(_) => user.changed(&run.session_id),
-                Err(error) => log::warn!(
-                    "unable to keep the turn's pictures: {error}; run_id={}",
-                    run.id
-                ),
+        // Each message sent into the turn keeps its own.
+        for taken in &steered {
+            let saved = finished.iter().flat_map(|saved| &saved.prompts);
+
+            if let Some((_, message_id)) = saved.into_iter().find(|(at, _)| *at == taken.at) {
+                let of = PicturesOf {
+                    chat,
+                    message: *message_id,
+                };
+                attached::keep(user, run, of, &taken.images, &taken.files).await;
             }
         }
+
         // A held reply's recording is not kept: spoken turns are text.
         if let Some(opened) = opened
             && message.is_spoken()
@@ -1796,22 +1769,6 @@ impl App {
             }
         }
 
-        if let Some(opened) = opened
-            && !message.files.is_empty()
-        {
-            let of = PicturesOf {
-                chat,
-                message: opened,
-            };
-
-            match user.save_attachments(of, &message.files).await {
-                Ok(()) => user.changed(&run.session_id),
-                Err(error) => log::warn!(
-                    "unable to keep the turn's files: {error:#}; run_id={}",
-                    run.id
-                ),
-            }
-        }
         // A routine's turns were written once, not asked, so they teach no skill.
         if status == RunStatus::Completed && !background {
             let calls = crate::memory::skills::tool_calls(
@@ -2050,9 +2007,9 @@ fn resumed_batches(registry: &ToolRegistry, open: Vec<ToolCall>) -> Vec<Vec<Tool
 }
 
 /// What the user asked in a turn: its message, then each one sent into it.
-fn asked_with(message: &str, steered: &[String]) -> String {
+fn asked_with(message: &str, steered: &[Taken]) -> String {
     std::iter::once(message)
-        .chain(steered.iter().map(String::as_str))
+        .chain(steered.iter().map(|taken| taken.text.as_str()))
         .collect::<Vec<_>>()
         .join("\n\n")
 }

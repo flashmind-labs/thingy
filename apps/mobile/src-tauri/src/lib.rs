@@ -758,6 +758,7 @@ pub fn run() {
             actions::search_sessions,
             actions::delete_turns_from,
             actions::steer_run,
+            actions::steer_run_with,
             providers::connect_fastmail,
             actions::alerts_list,
             actions::alerts_read,

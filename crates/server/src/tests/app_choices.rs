@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::{
-    agent::live::LiveRun,
+    agent::live::{LiveRun, SteerMessage},
     app::{ServerTools, testing},
+    protocol::Steered,
     tools::ask_user::{Answered, AskUserTool},
 };
 use async_trait::async_trait;
@@ -263,4 +264,37 @@ async fn asking_a_choice_sends_a_waiting_notification() {
     let pick = ChoiceAnswer::Picked { options: vec![0] };
     assert_eq!(app.answer_choice(USER, RUN, &query, pick), Ok(true));
     call.await.expect("the call ends");
+}
+
+#[tokio::test]
+async fn a_message_with_pictures_answers_the_card_and_goes_into_the_turn_too() {
+    let (linked, live) = app().await;
+    let app = &linked.app;
+    live.open_steering();
+
+    let (call, _query) = ask(app, &live, false, CancellationToken::new()).await;
+    let words = app.steer(USER, RUN, &live, "the work one".into()).await;
+    assert_eq!(words, Steered::Taken {});
+    assert!(!live.has_steers(), "words alone are the card's answer");
+    call.await.expect("the call ends");
+
+    let (call, _query) = ask(app, &live, false, CancellationToken::new()).await;
+    let message = SteerMessage {
+        images: vec!["data:image/png;base64,AAAA".into()],
+        ..SteerMessage::from("this one")
+    };
+    let (sent, taken) = tokio::join!(app.steer(USER, RUN, &live, message), async {
+        let result = answered(&call.await.expect("the call ends"));
+        assert_eq!(result.typed.as_deref(), Some("this one"));
+        live.take_steers()
+            .into_iter()
+            .map(|steer| {
+                let images = steer.message.images.len();
+                steer.taken();
+                images
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(sent, Steered::Taken {});
+    assert_eq!(taken, [1], "the turn reads the picture");
 }

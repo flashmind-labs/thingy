@@ -7,7 +7,8 @@ use feeds::{ack_notice, get_updates, health, stock_chart, suggest_prompts};
 pub use routes::router;
 use runs::{
     active_run, answer_approval, answer_choice, answer_secret, cancel_run, chat, device_result,
-    drop_steer, get_events, get_run, list_active_runs, speak_notice, steer_run, stop_agent,
+    drop_steer, drop_steer_with, get_events, get_run, list_active_runs, speak_notice, steer_run,
+    steer_run_with, stop_agent,
 };
 
 mod auth;

@@ -9,12 +9,13 @@ use crate::{
 };
 use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
+use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
-    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DropSteer,
+    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DropSteer, DropSteerWith,
     GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
     GetShownCard, ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard, SentFiles,
-    Session, SessionMatch, ShownCard, SteerRun, Steered, StockChart, StopAgent, TurnAgent,
-    TurnSources,
+    Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
+    TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -160,7 +161,32 @@ pub enum Steer {
 /// Sends `message` into run `run_id`, answering once the run takes it.
 #[tauri::command]
 pub async fn steer_run(thingy: Service<'_>, run_id: String, message: String) -> Result<Steer> {
-    match thingy.call(SteerRun { run_id, message }).await {
+    steered(thingy.call(SteerRun { run_id, message }).await)
+}
+
+/// Sends `message` with its images and files into run `run_id`, as
+/// `steer_run` does; `steer_id` names it for `drop_steer_with`.
+#[tauri::command]
+pub async fn steer_run_with(
+    thingy: Service<'_>,
+    run_id: String,
+    steer_id: Uuid,
+    message: String,
+    images: Vec<DataImage>,
+    files: Vec<FileUpload>,
+) -> Result<Steer> {
+    let request = SteerRunWith {
+        run_id,
+        id: steer_id,
+        message,
+        images: image_uris(images)?,
+        files: uploads(files)?,
+    };
+    steered(thingy.call(request).await)
+}
+
+fn steered(answer: Result<Steered>) -> Result<Steer> {
+    match answer {
         Ok(Steered::Taken {}) => Ok(Steer::Taken),
         Ok(Steered::Ended {}) => Ok(Steer::Ended),
         Err(e) if unknown_op(&e) => Ok(Steer::Unsupported),
@@ -183,7 +209,25 @@ pub enum TakeBack {
 /// Takes back `message`, sent into run `run_id`, before the run takes it.
 #[tauri::command]
 pub async fn drop_steer(thingy: Service<'_>, run_id: String, message: String) -> Result<TakeBack> {
-    match thingy.call(DropSteer { run_id, message }).await {
+    dropped(thingy.call(DropSteer { run_id, message }).await)
+}
+
+/// Takes back the message `steer_run_with` sent as `steer_id`.
+#[tauri::command]
+pub async fn drop_steer_with(
+    thingy: Service<'_>,
+    run_id: String,
+    steer_id: Uuid,
+) -> Result<TakeBack> {
+    let request = DropSteerWith {
+        run_id,
+        id: steer_id,
+    };
+    dropped(thingy.call(request).await)
+}
+
+fn dropped(answer: Result<bool>) -> Result<TakeBack> {
+    match answer {
         Ok(true) => Ok(TakeBack::Dropped),
         Ok(false) => Ok(TakeBack::Missed),
         Err(e) if unknown_op(&e) => Ok(TakeBack::Unsupported),

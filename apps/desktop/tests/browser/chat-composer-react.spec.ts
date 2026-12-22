@@ -148,12 +148,13 @@ test("go on typed while a paused reply runs lets it go on instead of queueing", 
   expect(await page.evaluate(() => Reflect.get(window, "goOnSaid"))).toEqual(["go on", "And then the next one"]);
 });
 
-test("images and files sent during a reply wait in the queue with their words", async ({ page }) => {
+test("with an older server, images and files sent during a reply wait in the queue with their words", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => {
     const invoke = window.__TAURI__.core.invoke, prompts: unknown[] = [];
     Reflect.set(window, "prompts", prompts);
     window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "steer_run_with") return "unsupported" as T;
       if (command !== "send_prompt") return invoke<T>(command, args);
       const channel = args?.onEvent;
       prompts.push({ message: args?.message, images: Array.isArray(args?.images) ? args.images.length : 0, files: Array.isArray(args?.files) ? args.files.length : 0 });
@@ -201,6 +202,49 @@ test("images and files sent during a reply wait in the queue with their words", 
   await emit({ kind: "finished", status: "completed" });
   await expect(page.locator("#queue .it")).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Reflect.get(window, "prompts"))).toEqual([{ message: "Find flights", images: 0, files: 0 }, { message: "This fare is cheaper", images: 1, files: 1 }]);
+});
+
+test("an image sent into a reply shows as sending with its words, then in the chat", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "steer_run_with") return new Promise<T>(resolve => { Reflect.set(window, "takeIt", () => resolve("taken" as T)); });
+      if (command !== "send_prompt") return invoke<T>(command, args);
+      const channel = args?.onEvent;
+      Reflect.set(window, "turnEvent", (event: unknown) => { if (channel && typeof channel === "object" && "onmessage" in channel && typeof channel.onmessage === "function") channel.onmessage(event); });
+      return new Promise<T>(() => {});
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  const ask = page.locator("#ask");
+  await ask.fill("Find flights");
+  await ask.press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "turnEvent"))).toBe("function");
+  await page.evaluate(() => Reflect.get(window, "turnEvent")({ kind: "started", run_id: "run-1" }));
+
+  await ask.fill("This fare is cheaper");
+  await ask.evaluate(async el => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 40;
+    const png = await new Promise<Blob>(done => canvas.toBlob(blob => done(blob!)));
+    const data = new DataTransfer();
+    data.items.add(new File([png], "fare.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: data }));
+  });
+  await expect(page.locator("#thumbs .dthumb")).toHaveCount(1);
+  await expect(page.locator("#bar .dhints")).toContainText("send to the reply");
+  await ask.press("Enter");
+
+  const row = page.locator("#queue .it.sending").filter({ hasText: "This fare is cheaper" });
+  await expect(row.getByRole("img", { name: "Image 1" })).toBeVisible();
+  await expect(page.locator("#thumbs")).toHaveCount(0);
+
+  await page.evaluate(() => Reflect.get(window, "takeIt")());
+  await expect(page.locator("#queue .it")).toHaveCount(0);
+  await expect(page.locator("#body .dpics img")).toHaveCount(1);
+  await expect(page.locator("#body")).toContainText("Sent during the reply");
+  await expect(page.locator("#stopRun")).toBeVisible();
 });
 
 test("attachment updates keep the chat draft and focus", async ({ page }) => {

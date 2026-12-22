@@ -7,6 +7,8 @@ pub type Result<T, E = DesktopError> = std::result::Result<T, E>;
 
 /// What an old server answers a request it does not know.
 const UNKNOWN_OP: &str = "unknown op";
+/// How a server says so for a request it is asked for by name.
+const NOT_A_REQUEST: &str = " is not a request";
 
 /// An error a command hands the bar, which shows its text.
 #[derive(Debug, thiserror::Error)]
@@ -43,7 +45,8 @@ impl Serialize for DesktopError {
 
 /// The server did not know the request.
 pub fn unknown_op(e: &DesktopError) -> bool {
-    matches!(e, DesktopError::Api(ApiError::BadRequest { message }) if message.starts_with(UNKNOWN_OP))
+    matches!(e, DesktopError::Api(ApiError::BadRequest { message })
+        if message.starts_with(UNKNOWN_OP) || message.ends_with(NOT_A_REQUEST))
 }
 
 /// `None` from a server too old to know the request.
@@ -76,3 +79,7 @@ pub fn section<T>(what: &str, result: Result<T>) -> Option<T> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/error.rs"]
+mod tests;

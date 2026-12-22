@@ -2,9 +2,9 @@
 // once, which reads it after the tool calls running now. One typed before the
 // run says its id waits in the queue and goes into the run as soon as it
 // starts; one the server does not take waits for the next run, and the queue
-// goes out as one message once the reply ends. One with pictures or files
-// always waits for that, and so do the ones typed after it. A prompt typed while an
-// approval card waits is not queued: it denies the card and goes out. One
+// goes out as one message once the reply ends. A server that takes only words
+// leaves one with pictures or files to wait for that, and the ones typed after
+// it too. A prompt typed while an approval card waits is not queued: it denies the card and goes out. One
 // queued before the card showed waits for its answer.
 import { chatAsk } from "./chat-shell.tsx";
 import { here, live, queued, S } from "../bar/core.ts";
@@ -15,14 +15,14 @@ import { sendPrompt, steered, stop } from "./runs.ts";
 import { MESSAGE_LIMITS, reattach } from "./attach.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { notice } from "./media.ts";
-import { carries, drain, joinQueued, settle, stillTakingBack, takeMessage, takeTexts, textPrompt, type ChatQueue, type DropOutcome, type QueuedPrompt, type SteerOutcome, type TakeBack } from "./queue-state.ts";
+import { carries, drain, goesIn, promptText, settle, stillTakingBack, takeMessage, takeSteer, type ChatQueue, type DropOutcome, type QueuedPrompt, type Steerable, type SteerOutcome, type TakeBack } from "./queue-state.ts";
 
-/// Whether the server takes prompts sent into a reply; an older one does not,
-/// and then prompts wait in the queue for the reply to end. Asked again once
-/// the app links to a server again, which may be another one.
-let steerable = true;
+/// What the server takes into a running reply; prompts it does not take wait in
+/// the queue for the reply to end. Asked again once the app links to a server
+/// again, which may be another one.
+let steerable: Steerable = "all";
 export const canSteer = () => steerable;
-for (const name of ["link-state", "reconnected"]) void listen(name, () => { steerable = true; });
+for (const name of ["link-state", "reconnected"]) void listen(name, () => { steerable = "all"; });
 
 /// Empties the prompt, or sets it to `text`, and sizes it to match.
 export function setAsk(text: string) {
@@ -55,58 +55,83 @@ export function enqueue(prompt: QueuedPrompt) {
   refreshHints();
 }
 
-/// Sends `text` into the open chat's running reply. It shows as sending
+/// Sends `prompt` into the open chat's running reply. It shows as sending
 /// until the reply takes it, then as the user's message before the rest of
 /// the reply. One the reply does not take goes in the queue.
-export async function steer(text: string) {
+export async function steer(prompt: QueuedPrompt) {
   const id = S.session, runId = here()?.run?.id;
-  if (!id || !runId || !steerable) return enqueue(textPrompt(text));
+  if (!id || !runId || !goesIn(steerable, carries(prompt))) return enqueue(prompt);
   setAsk("");
-  await steerInto(id, runId, text);
+  await steerInto(id, runId, prompt);
 }
 
 /// Sends what waits in chat `id`'s queue into its run `runId`, which just
 /// started: the run an answered approval resumed, or one whose id was not
 /// known yet. Each run start is one more try for prompts an earlier run did
-/// not take, up to the first with pictures or files; a held queue waits for
-/// the user.
+/// not take, one message at a time; a held queue waits for the user.
 export function steerQueued(id: string | null, runId: string) {
   const q = queued.get(id);
   if (!id || !q || drain(q, { running: true, runId: true, approval: false, steerable }) !== "steer") return;
-  void steerInto(id, runId, joinQueued(takeTexts(q.list)).text);
+  void steerInto(id, runId, takeSteer(q.list, steerable, MESSAGE_LIMITS));
 }
 
 /// A prompt sent into run `runId` of chat `id` that the server has not
 /// answered yet, as `sending` lists it, and what the user asked of it.
-interface InFlight { id: string; runId: string; text: string; takeBack: TakeBack }
+interface InFlight { id: string; runId: string; prompt: QueuedPrompt; takeBack: TakeBack; steerId: string }
 const inFlight: InFlight[] = [];
 
-async function steerInto(id: string, runId: string, text: string) {
-  const flight: InFlight = { id, runId, text, takeBack: "keep" };
+/// Asks the server to put the prompt in its reply, and answers once it is.
+async function sendInto({ runId, prompt, steerId }: InFlight): Promise<SteerOutcome> {
+  const message = promptText(prompt);
+  const files = prompt.files.map(({ name, mime, data }) => ({ name, mime, data }));
+  const asked: Promise<unknown> = carries(prompt)
+    ? invoke("steer_run_with", { runId, steerId, message, images: prompt.pics, files })
+    : invoke("steer_run", { runId, message });
+  const answer = await asked.catch(() => "failed");
+  return answer === "taken" || answer === "ended" || answer === "unsupported" ? answer : "failed";
+}
+
+/// Asks the server to drop the prompt before its reply takes it.
+async function dropFrom({ runId, prompt, steerId }: InFlight): Promise<DropOutcome> {
+  const asked: Promise<unknown> = carries(prompt)
+    ? invoke("drop_steer_with", { runId, steerId })
+    : invoke("drop_steer", { runId, message: promptText(prompt) });
+  const answer = await asked.catch(() => "failed");
+  return answer === "dropped" || answer === "missed" || answer === "unsupported" ? answer : "failed";
+}
+
+async function steerInto(id: string, runId: string, prompt: QueuedPrompt) {
+  const flight: InFlight = { id, runId, prompt, takeBack: "keep", steerId: crypto.randomUUID() };
   inFlight.push(flight);
-  queueOf(id).sending.push(text);
+  queueOf(id).sending.push(prompt);
   if (id === S.session) { drawQueue(); refreshHints(); }
 
-  const answer: unknown = await invoke("steer_run", { runId, message: text }).catch(() => "failed");
-  const outcome: SteerOutcome = answer === "taken" || answer === "ended" || answer === "unsupported" ? answer : "failed";
+  const outcome = await sendInto(flight);
   inFlight.splice(inFlight.indexOf(flight), 1);
-  const q = queueOf(id), at = q.sending.indexOf(text);
+  const q = queueOf(id), at = q.sending.indexOf(prompt);
   if (at >= 0) q.sending.splice(at, 1);
-  if (outcome === "unsupported") steerable = false;
+  if (outcome === "unsupported") steerable = carries(prompt) && steerable !== "none" ? "text" : "none";
 
   // A reply that took it shows it in the transcript, or the chat's history
   // does once the reply is no longer drawn here; one that did not leaves it
   // to go into the next run or out with the queue, unless the user took it
   // back.
   const settled = settle(outcome, flight.takeBack);
-  if (settled === "shown") steered(id, runId, text);
+  if (settled === "shown") steered(id, runId, prompt);
   if (settled === "shown" && flight.takeBack !== "keep") notice("It already went into the reply");
-  if (settled === "requeued") q.list.push(textPrompt(text));
-  if (settled === "edited" && id === S.session) editText(text);
-  // The chat is no longer open: it waits in its queue, held, for the user to edit.
-  if (settled === "edited" && id !== S.session) { q.list.push(textPrompt(text)); q.held = true; }
+  if (settled === "requeued") q.list.push(prompt);
+
+  if (settled === "edited") {
+    if (id === S.session && reattach(prompt)) editText(prompt.text);
+    // The chat is no longer open, or its field holds too much to add this: it
+    // waits in its queue, held, for the user to edit.
+    else { q.list.push(prompt); q.held = true; }
+  }
+
   tidy(id);
   if (id === S.session) { drawQueue(); refreshHints(); }
+  // What one message could not carry goes in after it.
+  if (settled === "shown" && live.get(id)?.run?.id === runId) steerQueued(id, runId);
   // The reply ended while this waited: the queue goes now.
   if (!q.held) sendQueued(id);
 }
@@ -117,8 +142,7 @@ async function steerInto(id: string, runId: string, text: string) {
 export function releaseSending(id: string | null, runId: string | null) {
   if (!id || !runId) return;
   for (const flight of inFlight) {
-    if (flight.id !== id || flight.runId !== runId || flight.takeBack !== "keep") continue;
-    void invoke("drop_steer", { runId: flight.runId, message: flight.text }).catch(() => {});
+    if (flight.id === id && flight.runId === runId && flight.takeBack === "keep") void dropFrom(flight);
   }
 }
 
@@ -127,13 +151,12 @@ export function releaseSending(id: string | null, runId: string | null) {
 /// drops it unless the reply took it already: its own answer then says what
 /// became of it.
 export async function takeBackSending(index: number, edit: boolean) {
-  const id = S.session, text = queued.get(id)?.sending[index];
-  const flight = inFlight.find(item => item.id === id && item.text === text && item.takeBack === "keep");
+  const id = S.session, prompt = queued.get(id)?.sending[index];
+  const flight = inFlight.find(item => item.id === id && item.prompt === prompt && item.takeBack === "keep");
   if (!flight) return;
   flight.takeBack = edit ? "edit" : "remove";
 
-  const answer: unknown = await invoke("drop_steer", { runId: flight.runId, message: flight.text }).catch(() => "failed");
-  const outcome: DropOutcome = answer === "dropped" || answer === "missed" || answer === "unsupported" ? answer : "failed";
+  const outcome = await dropFrom(flight);
   if (stillTakingBack(outcome)) return;
   flight.takeBack = "keep";
   notice(outcome === "unsupported" ? "This server cannot take back a message sent into the reply" : "Could not take the message back", { bad: true });
@@ -159,16 +182,16 @@ export function sendQueued(id: string | null) {
 }
 
 /// Sends the queued prompt at `index` now: into the running reply, else
-/// with the rest of the queue as one message. One with pictures or files, or
-/// a server that cannot take it into the reply, stops the reply first.
+/// with the rest of the queue as one message. A server that cannot take it
+/// into the reply stops the reply first.
 export function sendNow(index: number) {
   const id = S.session, q = queued.get(id);
   const [prompt] = q?.list.splice(index, 1) ?? [];
   if (!q || !prompt) return;
 
-  if (here()?.run?.id && steerable && !carries(prompt)) {
+  if (here()?.run?.id && goesIn(steerable, carries(prompt))) {
     tidy(id);
-    void steer(prompt.text);
+    void steer(prompt);
     return;
   }
 
@@ -178,21 +201,13 @@ export function sendNow(index: number) {
   sendQueued(id);
 }
 
-/// Sends the whole queue now, as one message: into the running reply, or, with
-/// pictures or files in it, as a prompt once nothing runs.
+/// Sends the whole queue now, as one message: into the running reply, or as a
+/// prompt once nothing runs when the server cannot take all of it into one.
 export function sendAllNow() {
-  const id = S.session, q = queued.get(id);
+  const id = S.session, q = queued.get(id), runId = here()?.run?.id;
   if (!q?.list.length) return;
-
-  if (here()?.run?.id && steerable && !q.list.some(carries)) {
-    const { text } = joinQueued(q.list);
-    q.list = [];
-    tidy(id);
-    void steer(text);
-    return;
-  }
-
   q.held = false;
+  if (runId && goesIn(steerable, q.list.some(carries))) return steerQueued(id, runId);
   stop();
   sendQueued(id);
 }
@@ -222,7 +237,7 @@ export function popQueued() {
   if (q?.list.length) return takeBackQueued(q.list.length - 1, true);
 
   const flight = inFlight.findLast(item => item.id === S.session && item.takeBack === "keep");
-  const at = flight ? q?.sending.lastIndexOf(flight.text) ?? -1 : -1;
+  const at = flight ? q?.sending.lastIndexOf(flight.prompt) ?? -1 : -1;
   if (at < 0) return false;
   void takeBackSending(at, true);
   return true;

@@ -45,7 +45,7 @@ fn swaps_described_images_and_keeps_failed_ones() {
     ));
     let descriptions = [Some("receipt, 4 EUR".into()), None, Some("menu".into())];
 
-    replace_with_descriptions(&mut conversation, started, &descriptions);
+    replace_with_descriptions(&mut conversation, Described::Opener(started), &descriptions);
 
     let EntryKind::User {
         parts: Some(parts), ..
@@ -75,7 +75,11 @@ fn files_sent_with_images_stay() {
     parts.push(file.clone());
     conversation.add(ConversationEntry::user_with_parts("what is this?", parts));
 
-    replace_with_descriptions(&mut conversation, started, &[Some("a cat".into())]);
+    replace_with_descriptions(
+        &mut conversation,
+        Described::Opener(started),
+        &[Some("a cat".into())],
+    );
 
     let EntryKind::User {
         parts: Some(parts), ..

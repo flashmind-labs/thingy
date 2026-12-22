@@ -291,7 +291,7 @@ impl App {
             self.capture_memories(user, capture);
         }
 
-        if let Some(opened) = finished.and_then(|saved| saved.opened) {
+        if let Some(opened) = finished.as_ref().and_then(|saved| saved.opened) {
             let of = PicturesOf {
                 chat,
                 message: opened,
@@ -350,17 +350,19 @@ impl Show for LiveShow<'_> {
     }
 
     fn steered(&self) -> bool {
-        self.0.has_steers()
+        self.0.has_texts()
     }
 
     fn take_steers(&self) -> Vec<String> {
+        // One with pictures or files waits for the full turn, or goes back to
+        // the app as this one ends.
         self.0
-            .take_steers()
+            .take_texts()
             .into_iter()
             .map(|steer| {
-                let message = steer.message.clone();
+                let text = steer.message.text.clone();
                 steer.taken();
-                message
+                text
             })
             .collect()
     }

@@ -28,7 +28,7 @@ import { refreshBots } from "../lists/bots.ts";
 import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
-import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "./queue-state.ts";
+import { attachmentsWait, carries, deniesCard, promptText, route, type QueuedPrompt } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
@@ -135,19 +135,19 @@ const followed = (turn: Turn) => turn.body.isConnected && turn.body === body() &
 
 /// What moves a following run on to a new turn for a prompt the user sent
 /// into it, by the turn the run draws into now.
-const steerers = new WeakMap<Turn, (text: string) => void>();
+const steerers = new WeakMap<Turn, (prompt: QueuedPrompt) => void>();
 /// The turn a run moved on to from each turn it drew into before.
 const movedTo = new WeakMap<Turn, Turn>();
 /// Every turn a run drew into, oldest first, by each of them.
 const runTurns = new WeakMap<Turn, Turn[]>();
 
 /// The turn run `runId` of chat `id` draws into now, ended where it stands,
-/// and a new turn for `text`, sent into it, that the rest of the run draws
+/// and a new turn for `prompt`, sent into it, that the rest of the run draws
 /// into. False when the run is no longer followed here.
-export function steered(id: string | null, runId: string, text: string) {
+export function steered(id: string | null, runId: string, prompt: QueuedPrompt) {
   const run = live.get(id)?.run, move = run?.id === runId ? steerers.get(run.turn) : null;
   if (!move) return false;
-  move(text);
+  move(prompt);
   return true;
 }
 
@@ -184,9 +184,9 @@ export function follow(id: string | null, first: Turn) {
     if (followed(turn)) keepDown();
   };
   const later = () => { frame ||= requestAnimationFrame(flush); };
-  const moveOn = (text: string) => {
+  const moveOn = (prompt: QueuedPrompt) => {
     flush();
-    const was = turn, next = turnIn(was.body, text);
+    const was = turn, next = turnIn(was.body, promptText(prompt), prompt.pics.map(url => ({ url })), [...prompt.files]);
     turnState(was).done = true;
     turnState(was).ended = Date.now();
     endThought(was);
@@ -374,16 +374,16 @@ export async function send(message: string) {
   if (busy?.run && !withAttachments && answerWithText(message)) return setAsk("");
   const approval = !!busy?.approval;
   // Words that deny a card do not wait behind queued pictures.
-  const behind = !approval && attachmentsWait(queued.get(S.session));
+  const behind = !approval && attachmentsWait(queued.get(S.session), canSteer());
   const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval, attached: withAttachments || behind, steerable: canSteer() };
 
   const to = route(typed);
   // Sent instead of answering the card, it denies it; the server denies its calls as it takes it.
   if (deniesCard(typed, to)) deniedByMessage(S.session);
-  if (to === "steer") return steer(prompt.text);
 
   attached.pics = [];
   attached.files = [];
+  if (to === "steer") return steer(prompt);
   if (to === "queue") return enqueue(prompt);
 
   setAsk("");
@@ -391,8 +391,8 @@ export async function send(message: string) {
 }
 
 /// Sends `prompt` as the open chat's next message, or a new chat's first.
-export async function sendPrompt({ text, pics, files }: QueuedPrompt) {
-  const message = text || (pics.length + files.length > 1 ? "What are these?" : "What is this?");
+export async function sendPrompt(prompt: QueuedPrompt) {
+  const message = promptText(prompt), { pics, files } = prompt;
   // The chat has begun: the prompt asks for a follow-up.
   const began = S.session === null;
   const id = S.session ??= newId();

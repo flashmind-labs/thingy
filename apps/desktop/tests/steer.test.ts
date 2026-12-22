@@ -335,36 +335,99 @@ const lastSent = () => {
   return { message, images };
 };
 
-test("pictures sent during a reply wait with their words and go out once it ends", async () => {
-  const { emit } = running("Find flights");
-  assert.equal(canSteer(), true, "words alone would go into the reply");
-  calls.length = 0;
+const FARE = { name: "rules.txt", mime: "text/plain", size: 6, data: "cnVsZXM=" };
+
+/// Sends `text` into the reply with a picture and a file.
+async function sendFare(text: string) {
   attached.pics = ["data:fares"];
-  await send("Dubai to London is cheaper");
+  attached.files = [FARE];
+  void send(text);
+  await settle();
+}
+
+const steers = () => calls.filter(call => call.cmd === "steer_run_with").map(call => call.args as { steerId: string });
+
+test("pictures and files go into the reply with their words and show there", async () => {
+  const { turn, emit } = running("Find flights");
+  answers.steer_run_with = "taken";
+  calls.length = 0;
+  await sendFare("Dubai to London is cheaper");
   assert.deepEqual(attached.pics, [], "the prompt is free for the next one");
+  assert.partialDeepStrictEqual(steers(), [{ runId: "run-1", message: "Dubai to London is cheaper", images: ["data:fares"], files: [{ name: "rules.txt", mime: "text/plain", data: "cnVsZXM=" }] }]);
+  assert.equal(turnState(turn).stopped, false);
+  assert.deepEqual(sent(), []);
+
+  const next = turnsOf(body()!).at(-1)!;
+  assert.notEqual(next, turn);
+  assert.equal(viewOf(next).steered, true);
+  assert.deepEqual(viewOf(next).pictures, [{ url: "data:fares" }]);
+  assert.equal(viewOf(next).files?.[0].name, "rules.txt");
+  assert.equal(queued.has(SESSION), false);
+  emit({ kind: "finished", status: "completed" });
+  delete answers.steer_run_with;
+});
+
+test("a picture taken back before the reply reads it returns to the prompt, by its own id", async () => {
+  const { emit } = running("Find flights");
+  const taking: ((value: string) => void)[] = [];
+  Object.defineProperty(answers, "steer_run_with", { configurable: true, enumerable: true, get: () => new Promise<string>(resolve => taking.push(resolve)) });
+  answers.drop_steer_with = "dropped";
+  calls.length = 0;
+  await sendFare("");
+  await sendFare("");
+  assert.equal(bar.querySelectorAll("#queue .it.sending .qpic").length, 2);
+
+  assert.equal(popQueued(), true, "Up with an empty field takes the last one back");
+  await settle();
+  assert.deepEqual(calls.find(call => call.cmd === "drop_steer_with")?.args, { runId: "run-1", steerId: steers()[1].steerId });
+  taking[1]("ended");
+  await settle();
+  assert.deepEqual(attached.pics, ["data:fares"]);
+  assert.deepEqual(attached.files, [FARE]);
+  assert.equal(bar.querySelectorAll("#queue .it.sending").length, 1, "the other one still waits");
+
+  attached.pics = [];
+  attached.files = [];
+  taking[0]("taken");
+  await settle();
+  emit({ kind: "finished", status: "completed" });
+  delete answers.steer_run_with;
+  delete answers.drop_steer_with;
+});
+
+// From here on: an older server is remembered for the rest of the run of the app.
+test("a server that takes only words leaves pictures to the end of the reply", async () => {
+  const { emit } = running("Find flights");
+  answers.steer_run_with = "unsupported";
+  calls.length = 0;
+  await sendFare("Dubai to London is cheaper");
+  assert.equal(canSteer(), "text", "words still go into the reply");
   assert.equal(bar.querySelector("#queue .qpic")?.getAttribute("src"), "data:fares");
-  // Words typed after it do not overtake it.
+  // Words typed after it do not overtake it, and the next picture is not asked about.
   await send("Use that one");
+  attached.pics = ["data:other"];
+  await send("Or this");
+  assert.equal(steers().length, 1);
   assert.equal(calls.some(call => call.cmd === "steer_run" || call.cmd === "send_prompt"), false);
 
   // What is typed and attached as the queue goes out stays in the prompt.
-  const ask = bar.querySelector("#ask") as unknown as HTMLTextAreaElement;
-  ask.value = "Also";
+  ask().value = "Also";
   attached.pics = ["data:draft"];
   emit({ kind: "finished", status: "completed" });
   await later();
   await settle();
-  assert.deepEqual(lastSent(), { message: "Dubai to London is cheaper\n\nUse that one", images: ["data:fares"] });
-  assert.equal(ask.value, "Also");
+  assert.deepEqual(lastSent(), { message: "Dubai to London is cheaper\n\nUse that one\n\nOr this", images: ["data:fares", "data:other"] });
+  assert.equal(ask().value, "Also");
   assert.deepEqual(attached.pics, ["data:draft"]);
   assert.equal(queued.has(SESSION), false);
   attached.pics = [];
-  ask.value = "";
+  ask().value = "";
+  delete answers.steer_run_with;
 });
 
-test("sending a queued picture now stops the reply and sends it", async () => {
+test("sending a queued picture now stops a reply that takes only words", async () => {
   const { turn } = running("Find flights");
-  assert.equal(canSteer(), true, "words alone would go into the reply");
+  assert.equal(canSteer(), "text");
   calls.length = 0;
   attached.pics = ["data:fares"];
   await send("");
@@ -372,13 +435,12 @@ test("sending a queued picture now stops the reply and sends it", async () => {
   await later();
   await settle();
   assert.equal(turnState(turn).stopped, true);
-  assert.equal(calls.some(call => call.cmd === "steer_run"), false);
+  assert.equal(calls.some(call => call.cmd === "steer_run" || call.cmd === "steer_run_with"), false);
   assert.deepEqual(lastSent(), { message: "What is this?", images: ["data:fares"] });
   assert.equal(sent().length, 1);
   assert.equal(queued.has(SESSION), false);
 });
 
-// Last: an older server is remembered for the rest of the run of the app.
 test("with an older server, prompts wait in the queue and go out as one", async () => {
   const { emit } = running("Find a flight");
   answers.steer_run = "unsupported";

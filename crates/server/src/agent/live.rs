@@ -1,6 +1,6 @@
 //! Event feed of a running run, kept in memory only while it is active.
 
-use crate::protocol::{Event, RunEvent, Steered};
+use crate::protocol::{Event, RunEvent, Steered, Upload};
 use flashmind::core::CancellationToken;
 use std::{
     collections::{HashMap, VecDeque},
@@ -8,6 +8,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::{broadcast, oneshot};
+use uuid::Uuid;
 
 pub struct LiveRun {
     pub cancel: CancellationToken,
@@ -26,13 +27,61 @@ struct Steering {
     waiting: VecDeque<Steer>,
 }
 
+/// A message the user sends into a running turn.
+#[derive(Default)]
+pub struct SteerMessage {
+    /// The app's name for it, to take it back by; older apps take a message
+    /// back by its text.
+    pub id: Option<Uuid>,
+    pub text: String,
+    /// `data:image/...;base64,` URIs.
+    pub images: Vec<String>,
+    pub files: Vec<Upload>,
+}
+
+impl SteerMessage {
+    /// Whether pictures or files come with it.
+    pub fn carries(&self) -> bool {
+        !self.images.is_empty() || !self.files.is_empty()
+    }
+}
+
+impl From<String> for SteerMessage {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for SteerMessage {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+/// How an app names a waiting message it takes back.
+#[derive(Debug, Clone, Copy)]
+pub enum SteerRef<'a> {
+    Text(&'a str),
+    Id(Uuid),
+}
+
 /// A message sent into a running turn, answered once the run takes it.
 pub struct Steer {
-    pub message: String,
+    pub message: SteerMessage,
     answer: oneshot::Sender<Steered>,
 }
 
 impl Steer {
+    fn is(&self, wanted: SteerRef<'_>) -> bool {
+        match wanted {
+            SteerRef::Text(text) => !self.message.carries() && self.message.text == text,
+            SteerRef::Id(id) => self.message.id == Some(id),
+        }
+    }
+
     /// Tells the sender the model will read it on its next step.
     pub fn taken(self) {
         let _ = self.answer.send(Steered::Taken {});
@@ -64,7 +113,7 @@ impl LiveRun {
     /// Hands `message` to the running turn. The answer comes once the turn
     /// takes it before its next model step, or `Ended` when the run does not
     /// take messages or ends first.
-    pub fn steer(&self, message: String) -> oneshot::Receiver<Steered> {
+    pub fn steer(&self, message: SteerMessage) -> oneshot::Receiver<Steered> {
         let (answer, taken) = oneshot::channel();
         let steer = Steer { message, answer };
         let mut steering = self.steering();
@@ -97,16 +146,40 @@ impl LiveRun {
             .collect()
     }
 
-    /// Takes back the oldest waiting message that reads `message`, answering
-    /// its sender `Ended`. False when none waits: the run took it already,
-    /// or ended.
-    pub fn drop_steer(&self, message: &str) -> bool {
-        let dropped = {
-            let mut steering = self.steering();
-            let at = steering
+    /// The waiting messages up to the first with pictures or files, for a
+    /// loop that reads only text; the others stay for the one that reads them.
+    pub fn take_texts(&self) -> Vec<Steer> {
+        let mut steering = self.steering();
+        if !steering.open {
+            return Vec::new();
+        }
+        steering.waiting.retain(|steer| !steer.answer.is_closed());
+        let end = steering
+            .waiting
+            .iter()
+            .position(|steer| steer.message.carries())
+            .unwrap_or(steering.waiting.len());
+        steering.waiting.drain(..end).collect()
+    }
+
+    /// Whether `take_texts` has a message to take.
+    pub fn has_texts(&self) -> bool {
+        let steering = self.steering();
+        steering.open
+            && steering
                 .waiting
                 .iter()
-                .position(|steer| steer.message == message);
+                .find(|steer| !steer.answer.is_closed())
+                .is_some_and(|steer| !steer.message.carries())
+    }
+
+    /// Takes back the oldest waiting message that is `wanted`, answering its
+    /// sender `Ended`. False when none waits: the run took it already, or
+    /// ended.
+    pub fn drop_steer(&self, wanted: SteerRef<'_>) -> bool {
+        let dropped = {
+            let mut steering = self.steering();
+            let at = steering.waiting.iter().position(|steer| steer.is(wanted));
             at.and_then(|at| steering.waiting.remove(at))
         };
 

@@ -4,9 +4,10 @@
 //! messages go in where the run pauses before a model request: after the
 //! tool calls running now finish, or when the model would end the turn.
 
-use crate::{agent::live::LiveRun, apps::shelf::Shelf};
+use super::attached::{Describing, Reader, Reading};
+use crate::{agent::live::LiveRun, apps::shelf::Shelf, protocol::Upload};
 use anyhow::anyhow;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use flashmind::{
     core::{
         Agent, AgentRun, CancellationToken, Checkpoint, Conversation, ConversationEntry, EntryKind,
@@ -15,13 +16,14 @@ use flashmind::{
     types::{AgentEvent, AgentInput, TurnUsage},
 };
 use futures::Stream;
+use std::mem;
 
 /// What the loop streams.
 pub(super) enum Pass {
     Agent(AgentEvent),
     /// Messages the user sent during the run, oldest first, now in the
     /// conversation before the model's next request.
-    Steered(Vec<String>),
+    Steered(Vec<Taken>),
     /// The agent summarizes older messages now, before it goes on; nothing
     /// streams until it is done.
     Compacting,
@@ -29,6 +31,16 @@ pub(super) enum Pass {
     /// on: after a model response is recorded, before its tools run, and
     /// after a tool round.
     Checkpoint(Snapshot),
+}
+
+/// A message the user sent during the run, as the conversation took it.
+pub(super) struct Taken {
+    pub(super) text: String,
+    /// Its entry's time, which no other message shares.
+    pub(super) at: DateTime<Utc>,
+    pub(super) images: Vec<String>,
+    pub(super) files: Vec<Upload>,
+    pub(super) describing: Option<Describing>,
 }
 
 /// What a turn has added to the conversation at a pause.
@@ -126,7 +138,12 @@ pub(super) fn recovery_compacts(event: &AgentEvent) -> bool {
 /// Runs the agent on `conversation` from `input`, like `Agent::start`, and
 /// adds each message sent into `live` as a user message at the next pause.
 /// Tools loaded from `shelf` join the agent's before its next request. At
-/// each checkpoint it streams the entries from `since` on.
+/// each checkpoint it streams the entries from `since` on. `reader` reads the
+/// pictures and files of those messages; a run nobody sends any to has none.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's parts, each borrowed for the stream's life"
+)]
 pub(super) fn run<'a>(
     agent: &'a mut Agent,
     conversation: &'a mut Conversation,
@@ -135,6 +152,7 @@ pub(super) fn run<'a>(
     live: &'a LiveRun,
     shelf: &'a Shelf,
     since: DateTime<Utc>,
+    reader: Option<Reader<'a>>,
 ) -> impl Stream<Item = Pass> + 'a {
     let cancel = cancel.child_token();
 
@@ -169,14 +187,14 @@ pub(super) fn run<'a>(
                         agent.tools_mut().register(tool);
                     }
 
-                    if let Some(taken) = take(live, conversation) {
+                    if let Some(taken) = take(live, conversation, reader.as_ref()).await {
                         yield Pass::Steered(taken);
                         yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
                     }
                 }
                 // The model would end here: a message sent meanwhile keeps the turn going.
                 Ok(RunBoundary::Settling) => {
-                    if let Some(taken) = take(live, conversation) {
+                    if let Some(taken) = take(live, conversation, reader.as_ref()).await {
                         run.continue_turn();
                         yield Pass::Steered(taken);
                     }
@@ -240,19 +258,47 @@ pub(super) fn run<'a>(
 }
 
 /// Adds the messages waiting in `live` to `conversation`, each as a user
-/// message, and tells their senders. `None` when none wait.
-fn take(live: &LiveRun, conversation: &mut Conversation) -> Option<Vec<String>> {
+/// message with its pictures and files, and tells their senders. `None` when
+/// none wait. Stopped before it is done, the senders it has not told learn
+/// that the run ended.
+async fn take(
+    live: &LiveRun,
+    conversation: &mut Conversation,
+    reader: Option<&Reader<'_>>,
+) -> Option<Vec<Taken>> {
     let steers = live.take_steers();
 
     if steers.is_empty() {
         return None;
     }
 
-    let mut taken = Vec::with_capacity(steers.len());
+    let mut taken: Vec<Taken> = Vec::with_capacity(steers.len());
 
-    for steer in steers {
-        conversation.add(ConversationEntry::user(steer.message.clone()));
-        taken.push(steer.message.clone());
+    for mut steer in steers {
+        let message = mem::take(&mut steer.message);
+        let reading = match reader {
+            Some(reader) => {
+                reader
+                    .read(&message.text, &message.images, &message.files)
+                    .await
+            }
+            None => Reading::default(),
+        };
+        let mut entry = ConversationEntry::user_with_parts(message.text.clone(), reading.parts);
+
+        // The chat tells its messages apart by the millisecond.
+        if let Some(last) = taken.last() {
+            entry.timestamp = entry.timestamp.max(last.at + TimeDelta::milliseconds(1));
+        }
+
+        taken.push(Taken {
+            text: message.text,
+            at: entry.timestamp,
+            images: message.images,
+            files: message.files,
+            describing: reading.describing,
+        });
+        conversation.add(entry);
         steer.taken();
     }
 

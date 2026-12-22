@@ -451,7 +451,7 @@ async fn a_message_sent_while_agents_ask_denies_every_card_and_goes_into_the_tur
     };
     let mut taken = setup
         .app
-        .steer_denying(&user, "run-1", &setup.live, "never mind".to_owned());
+        .steer_denying(&user, "run-1", &setup.live, "never mind".into());
     let (one, two) = timeout(WAIT, running)
         .await
         .expect("both calls end without an answer on a card");
@@ -476,7 +476,7 @@ async fn a_message_sent_while_agents_ask_denies_every_card_and_goes_into_the_tur
     assert!(futures::poll!(&mut taken).is_pending());
     let steers = setup.live.take_steers();
     assert_eq!(steers.len(), 1);
-    assert_eq!(steers[0].message, "never mind");
+    assert_eq!(steers[0].message.text, "never mind");
 }
 
 #[tokio::test]
@@ -507,7 +507,7 @@ async fn an_answer_and_a_message_at_once_settle_an_agents_call_once() {
         let user = user.clone();
         std::thread::spawn(move || {
             start.wait();
-            drop(app.steer_denying(&user, "run-1", &live, "never mind".to_owned()));
+            drop(app.steer_denying(&user, "run-1", &live, "never mind".into()));
         })
     };
     let allowed = allowing.join().expect("the answer goes");

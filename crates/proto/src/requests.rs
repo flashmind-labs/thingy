@@ -1776,6 +1776,21 @@ requests! {
     /// The latest page of turns before an exclusive opener id. Send known
     /// revisions to omit unchanged bodies. The returned list replaces the page.
     515 SyncSession { id: Uuid, before: Option<i64>, known: Vec<TurnRevision> } => Call<SessionPage>
+    /// `SteerRun` for a message with `images` and `files`, as `Chat` takes
+    /// them: the model reads them with it, and the chat keeps them with it.
+    /// `id`, which the app picks, names the message for `DropSteerWith`.
+    /// `message` may not be empty. Servers from before it do not answer it,
+    /// and the app sends the message as a prompt once the run ends.
+    516 SteerRunWith {
+        run_id: String,
+        id: Uuid,
+        message: String,
+        images: Vec<String>,
+        files: Vec<Upload>,
+    } => Call<Steered>
+    /// Takes back the message `id` sent with `SteerRunWith`, as `DropSteer`
+    /// does one sent with `SteerRun`.
+    517 DropSteerWith { run_id: String, id: Uuid } => Call<bool>
 }
 
 #[cfg(test)]

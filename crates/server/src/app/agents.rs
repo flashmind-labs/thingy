@@ -12,7 +12,7 @@ use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
     agent::{
-        live::LiveRun,
+        live::{LiveRun, SteerMessage},
         steps::MAX_TOOL_OUTPUT,
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
@@ -117,6 +117,27 @@ impl App {
         Some(waiting.run)
     }
 
+    /// Sends `message` into run `run_id` of `user`, which `live` follows, and answers once the
+    /// run takes it, or `Ended` when it ended first. A card that waits for the user settles: a
+    /// choice takes the message as its answer, an agent's call is denied.
+    pub(crate) async fn steer(
+        &self,
+        user: &str,
+        run_id: &str,
+        live: &LiveRun,
+        message: SteerMessage,
+    ) -> Steered {
+        // The choice card takes only words, so pictures and files go into the turn as well.
+        let answered = self.answer_choice_with_message(user, run_id, &message.text);
+
+        if answered && !message.carries() {
+            return Steered::Taken {};
+        }
+
+        let taken = self.steer_denying(user, run_id, live, message);
+        taken.await.unwrap_or(Steered::Ended {})
+    }
+
     /// Sends `message` into run `run_id` of `user`, which `live` follows, and denies every
     /// agent call of the run that waits for the user, in one step: an answer on a card that
     /// comes at the same time finds its call either answered or still waiting, never both.
@@ -126,7 +147,7 @@ impl App {
         user: &str,
         run_id: &str,
         live: &LiveRun,
-        message: String,
+        message: SteerMessage,
     ) -> oneshot::Receiver<Steered> {
         let (taken, denied) = {
             let mut asks = lock(&self.agents.asks);

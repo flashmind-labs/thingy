@@ -670,10 +670,16 @@ for (const browser of [chromium, webkit])
     },
   );
 
-for (const browser of [chromium, webkit])
+for (const [browser, withFile] of [
+  [chromium, false],
+  [chromium, true],
+  [webkit, false],
+  [webkit, true],
+] as const)
   test(
     browser.name() +
-      " searches messages, retries a stopped turn and steers its new reply",
+      " searches messages, retries a stopped turn and steers its new reply" +
+      (withFile ? " with a file" : ""),
     async (t) => {
       const instance = await browser.launch();
       t.after(() => instance.close());
@@ -720,6 +726,9 @@ for (const browser of [chromium, webkit])
                   run_id: string;
                   message: string;
                 };
+                runId: string;
+                images: string[];
+                files: { name: string; data: string }[];
                 message: string;
                 delta: { onmessage: (event: unknown) => void };
               },
@@ -765,12 +774,23 @@ for (const browser of [chromium, webkit])
                     finish = resolve;
                   });
                   return "completed";
-                case "steer_run":
+                case "steer_run_with":
+                case "steer_run": {
+                  const [run, message] =
+                    cmd === "steer_run"
+                      ? [args.request.run_id, args.request.message]
+                      : [args.runId, args.message];
+                  const file = cmd === "steer_run" ? "" : "blue.txt Ymx1ZQ==";
+                  const sent = (args.files ?? [])
+                    .map((f) => f.name + " " + f.data)
+                    .join();
                   if (
-                    args.request.run_id !== "live" ||
-                    args.request.message !== "Only blue"
+                    run !== "live" ||
+                    message !== "Only blue" ||
+                    sent !== file
                   )
                     throw Error("Wrong steer");
+                  Object.assign(window, { steeredWith: cmd });
                   messages = [
                     [true, prompt, 30, []],
                     [false, "Checking", 40, []],
@@ -779,6 +799,7 @@ for (const browser of [chromium, webkit])
                   ];
                   finish?.();
                   return true;
+                }
                 default:
                   return [];
               }
@@ -805,8 +826,20 @@ for (const browser of [chromium, webkit])
       await page
         .getByRole("textbox", { name: "Message", exact: true })
         .fill("Only blue");
+      if (withFile) {
+        await page.locator('input[type="file"]').first().setInputFiles({
+          name: "blue.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("blue"),
+        });
+        await page.getByRole("button", { name: /blue\.txt/ }).waitFor();
+      }
       await page.getByRole("button", { name: "Send into reply" }).click();
       await page.getByText("Blue kettle", { exact: true }).waitFor();
+      assert.equal(
+        await page.evaluate(() => Reflect.get(window, "steeredWith")),
+        withFile ? "steer_run_with" : "steer_run",
+      );
       assert.equal(
         await page
           .locator(".thread")

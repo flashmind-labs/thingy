@@ -244,17 +244,29 @@ impl Describer {
     }
 }
 
-/// Replaces the turn's images with their descriptions, keeping images whose description failed.
+/// The user message whose images `replace_with_descriptions` describes.
+#[derive(Debug, Clone, Copy)]
+pub enum Described {
+    /// The one that opened the turn started then.
+    Opener(DateTime<Utc>),
+    /// The one sent into the turn at exactly that time.
+    Sent(DateTime<Utc>),
+}
+
+/// Replaces the images of message `of` with their descriptions, keeping images whose description
+/// failed.
 pub fn replace_with_descriptions(
     conversation: &mut Conversation,
-    turn_started: DateTime<Utc>,
+    of: Described,
     descriptions: &[Option<String>],
 ) {
-    let Some(entry) = conversation
-        .entries_mut()
-        .iter_mut()
-        .find(|entry| entry.timestamp >= turn_started && entry.is_user())
-    else {
+    let Some(entry) = conversation.entries_mut().iter_mut().find(|entry| {
+        entry.is_user()
+            && match of {
+                Described::Opener(started) => entry.timestamp >= started,
+                Described::Sent(at) => entry.timestamp == at,
+            }
+    }) else {
         return;
     };
     let EntryKind::User {
