@@ -113,7 +113,8 @@ export function mountChatRoutines() {
         confirmId = null;
       } else {
         toggle(false);
-        await invoke<string>("run_cron", { id: routine.id });
+        const target = await invoke<string>("run_cron", { id: routine.id });
+        if (target === session) void pane.watchRun(target, routine.label);
         void load();
       }
     } catch (e) {

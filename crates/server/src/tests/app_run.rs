@@ -1533,3 +1533,152 @@ async fn a_recurring_routine_forgets_prior_chat_context() {
         .collect();
     assert_eq!(separators, ["Evening digest", "Evening digest"]);
 }
+
+#[tokio::test]
+async fn a_routine_run_on_an_existing_chat_shows_live_and_records_its_result_in_context() {
+    struct GatedProvider {
+        gate: Arc<Semaphore>,
+        seen_followup: Arc<Mutex<Option<String>>>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for GatedProvider {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let is_routine = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("INTERNAL_ROUTINE_NOTE"));
+            let is_followup = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("FOLLOWUP_QUESTION"));
+            let gate = self.gate.clone();
+
+            if is_followup {
+                let joined = request
+                    .messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n---\n");
+                *self.seen_followup.lock().unwrap() = Some(joined);
+            }
+
+            Box::pin(async_stream::stream! {
+                if is_routine {
+                    let _permit = gate.acquire().await;
+                    yield Ok(StreamEvent::ContentDelta("Build deployed cleanly.".into()));
+                } else if is_followup {
+                    yield Ok(StreamEvent::ContentDelta("All good.".into()));
+                } else {
+                    yield Ok(StreamEvent::ContentDelta("Tracking the deploy.".into()));
+                }
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let gate = Arc::new(Semaphore::new(0));
+    let seen_followup = Arc::new(Mutex::new(None));
+    let provider = Arc::new(GatedProvider {
+        gate: gate.clone(),
+        seen_followup: seen_followup.clone(),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+
+    // Establish an existing user conversation in the chat.
+    let initial = Message {
+        message: "Watch the nightly deploy".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, initial).await.expect("submitted")).await;
+
+    // Start a repeating routine attached to the same chat while the LLM is gated.
+    let mut notices = app.notifications.subscribe();
+    let routine = Message {
+        message: "INTERNAL_ROUTINE_NOTE: check deploy status".into(),
+        cron_id: Some(Uuid::new_v4().to_string()),
+        scheduled: Some("Deploy watch".into()),
+        always_sent: true,
+        forget_prior: true,
+        ..message(chat)
+    };
+    let created = app.submit(&user, routine).await.expect("routine submitted");
+
+    // Immediately while running: active_run carries the label, messages already
+    // include the scheduled separator, and a changed notice went out.
+    let active = user
+        .active_run(chat)
+        .await
+        .expect("active_run")
+        .expect("routine run is active");
+    assert_eq!(active.scheduled.as_deref(), Some("Deploy watch"));
+
+    let mid_messages = user
+        .session_messages(chat)
+        .await
+        .expect("messages")
+        .expect("chat exists");
+    assert!(matches!(
+        mid_messages.last().map(|m| &m.body),
+        Some(StoredBody::Scheduled { label, .. }) if label == "Deploy watch"
+    ));
+
+    let notice = timeout(Duration::from_secs(2), notices.recv())
+        .await
+        .expect("notice arrives")
+        .expect("notice received");
+    assert!(notice.notice.changed);
+    assert_eq!(notice.notice.session_id, chat.to_string());
+
+    // Release the routine and let it finish.
+    gate.add_permits(1);
+    finished(&app, created).await;
+
+    // Follow-up user turn sees the prior conversation AND the clean routine result summary.
+    let followup = Message {
+        message: "FOLLOWUP_QUESTION: send an update".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, followup).await.expect("followup")).await;
+
+    let seen = seen_followup
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("followup reached model");
+    assert!(
+        seen.contains("Watch the nightly deploy"),
+        "keeps prior conversation: {seen}"
+    );
+    assert!(
+        seen.contains("Routine run (Deploy watch), the result:\nBuild deployed cleanly."),
+        "includes routine result note: {seen}"
+    );
+    assert!(
+        !seen.contains("INTERNAL_ROUTINE_NOTE"),
+        "does not inject raw routine prompt into chat context: {seen}"
+    );
+}

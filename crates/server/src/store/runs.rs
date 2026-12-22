@@ -5,8 +5,8 @@ use super::{
     alerts::clear_alert,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
     messages::{
-        Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps, latest_turn,
-        patch_turn,
+        Role, Step, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
+        latest_turn, patch_turn,
     },
     pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
@@ -112,7 +112,24 @@ fn run(row: &PgRow) -> Result<Run> {
         id: row.try_get(0)?,
         session_id: row.try_get::<Uuid, _>(1)?.to_string(),
         status: row.try_get(2)?,
+        scheduled: None,
     })
+}
+
+fn run_with_scheduled(row: &PgRow) -> Result<Run> {
+    Ok(Run {
+        id: row.try_get(0)?,
+        session_id: row.try_get::<Uuid, _>(1)?.to_string(),
+        status: row.try_get(2)?,
+        scheduled: row.try_get(3)?,
+    })
+}
+
+/// The temporary opening row a run shows in the chat while it runs, until `finish` replaces it.
+enum RunOpener<'a> {
+    None,
+    Prompt(&'a str),
+    Scheduled(&'a str),
 }
 
 impl Store {
@@ -136,7 +153,8 @@ impl Store {
 
         for row in rows {
             if let Some(prompt) = row.try_get::<Option<i64>, _>(1)? {
-                bumped.extend(drop_prompt(&mut tx, row.try_get(0)?, prompt).await?);
+                let dropped = drop_prompt(&mut tx, row.try_get(0)?, prompt).await?;
+                bumped.extend(dropped.bumped);
             }
         }
 
@@ -191,7 +209,7 @@ impl Store {
     pub(crate) async fn stranded(&self) -> Result<Vec<Stranded>> {
         let rows = sqlx::query(
             "SELECT r.id, r.chat_id, r.status, r.user_id, r.checkpoint, m.content, m.sent_at
-             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
+             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id AND m.role = 'user'
              WHERE r.status = 'running' ORDER BY r.seq",
         )
         .fetch_all(&self.pool)
@@ -234,26 +252,28 @@ impl Store {
     /// The run going on in session `chat`, if any.
     pub(crate) async fn active_run(&self, user: &UserKey, chat: Uuid) -> Result<Option<Run>> {
         let row = sqlx::query(
-            "SELECT id, chat_id, status FROM runs
-             WHERE user_id = $1 AND chat_id = $2 AND status = 'running'",
+            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
+             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
+             WHERE r.user_id = $1 AND r.chat_id = $2 AND r.status = 'running'",
         )
         .bind(user.as_ref())
         .bind(chat)
         .fetch_optional(&self.pool)
         .await?;
-        row.as_ref().map(run).transpose()
+        row.as_ref().map(run_with_scheduled).transpose()
     }
 
     /// The runs going on in any of `user`'s sessions, oldest first.
     pub(crate) async fn active_runs(&self, user: &UserKey) -> Result<Vec<Run>> {
         let rows = sqlx::query(
-            "SELECT id, chat_id, status FROM runs
-             WHERE user_id = $1 AND status = 'running' ORDER BY seq",
+            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
+             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
+             WHERE r.user_id = $1 AND r.status = 'running' ORDER BY r.seq",
         )
         .bind(user.as_ref())
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(run).collect()
+        rows.iter().map(run_with_scheduled).collect()
     }
 
     /// Starts a run in session `chat`, creating it on first run; conflict if not the user's or busy.
@@ -264,7 +284,7 @@ impl Store {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, false, None)
+        self.start_run(user, chat, request, message, RunOpener::None, None)
             .await
     }
 
@@ -277,7 +297,7 @@ impl Store {
         message: &str,
         bot_id: Option<&str>,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, false, bot_id)
+        self.start_run(user, chat, request, message, RunOpener::None, bot_id)
             .await
     }
 
@@ -291,8 +311,15 @@ impl Store {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, true, None)
-            .await
+        self.start_run(
+            user,
+            chat,
+            request,
+            message,
+            RunOpener::Prompt(message),
+            None,
+        )
+        .await
     }
 
     /// Starts a prompt run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
@@ -304,8 +331,36 @@ impl Store {
         message: &str,
         bot_id: Option<&str>,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, true, bot_id)
-            .await
+        self.start_run(
+            user,
+            chat,
+            request,
+            message,
+            RunOpener::Prompt(message),
+            bot_id,
+        )
+        .await
+    }
+
+    /// Starts a routine run in session `chat`, showing its separator in the chat right away.
+    pub(crate) async fn create_scheduled_run_for_bot(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+        label: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.start_run(
+            user,
+            chat,
+            request,
+            message,
+            RunOpener::Scheduled(label),
+            bot_id,
+        )
+        .await
     }
 
     async fn start_run(
@@ -314,7 +369,7 @@ impl Store {
         chat: Uuid,
         request: &str,
         message: &str,
-        shown: bool,
+        opener: RunOpener<'_>,
         bot_id: Option<&str>,
     ) -> Result<CreateRun> {
         let user = user.as_ref();
@@ -376,6 +431,10 @@ impl Store {
             id: Uuid::new_v4().to_string(),
             session_id: chat.to_string(),
             status: "running".into(),
+            scheduled: match opener {
+                RunOpener::Scheduled(label) => Some(label.to_owned()),
+                RunOpener::None | RunOpener::Prompt(_) => None,
+            },
         };
         // A concurrent run for the same request or session wins the race
         // through the unique indexes; this one then reports what it lost to.
@@ -398,9 +457,17 @@ impl Store {
         } else {
             Vec::new()
         };
-        // Every device shows the prompt until the turn replaces it.
-        if inserted == 1 && shown {
-            bumped.extend(show_prompt(&mut tx, user, &run, message).await?);
+        // Every device shows the prompt or routine separator until the turn replaces it.
+        if inserted == 1 {
+            match opener {
+                RunOpener::None => {}
+                RunOpener::Prompt(text) => {
+                    bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
+                }
+                RunOpener::Scheduled(label) => {
+                    bumped.extend(show_opener(&mut tx, None, &run, Role::Scheduled, label).await?);
+                }
+            }
         }
         // A reply in an alert makes it a normal chat.
         if inserted == 1 && session == SessionChat::Owned {
@@ -450,12 +517,16 @@ impl Store {
     }
 
     pub(crate) async fn run(&self, user: &UserKey, id: &str) -> Result<Option<Run>> {
-        let row = sqlx::query("SELECT id, chat_id, status FROM runs WHERE user_id=$1 AND id=$2")
-            .bind(user.as_ref())
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.as_ref().map(run).transpose()
+        let row = sqlx::query(
+            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
+             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
+             WHERE r.user_id = $1 AND r.id = $2",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(run_with_scheduled).transpose()
     }
 
     /// Ends `run` with `status`, saving `turn` if any; `None` when nothing was saved.
@@ -478,10 +549,14 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?
                 .flatten();
-        if let Some(prompt) = prompt {
-            bumped.extend(drop_prompt(&mut tx, chat, prompt).await?);
+        let mut was_user_prompt = false;
 
-            if turn.is_none() {
+        if let Some(prompt) = prompt {
+            let dropped = drop_prompt(&mut tx, chat, prompt).await?;
+            bumped.extend(dropped.bumped);
+            was_user_prompt = dropped.was_user;
+
+            if turn.is_none() && was_user_prompt {
                 touch(&mut tx, chat).await?;
             }
         }
@@ -531,7 +606,7 @@ impl Store {
             }
             // A turn that shows nothing, like a quiet routine's, leaves the
             // chat where it was in the list.
-            if !turn.steps.is_empty() || prompt.is_some() {
+            if !turn.steps.is_empty() || was_user_prompt {
                 touch(&mut tx, chat).await?;
             }
 
@@ -577,22 +652,25 @@ impl Store {
     }
 }
 
-/// Adds prompt `message` of just-created `run` to its chat and logs it.
-async fn show_prompt(
+/// Adds the opening message (user prompt or routine separator) of just-created `run`
+/// to its chat and logs it.
+async fn show_opener(
     tx: &mut PgConnection,
-    user: &str,
+    author: Option<&str>,
     run: &Run,
-    message: &str,
+    role: Role,
+    content: &str,
 ) -> Result<Vec<Bumped>> {
     let chat = Uuid::parse_str(&run.session_id)?;
     let id: i64 = sqlx::query_scalar(
         "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
          INSERT INTO messages (id, chat_id, role, turn_id, author_id, content, sent_at)
-         SELECT id, $1, 'user', id, $2, $3, now() FROM next RETURNING id",
+         SELECT id, $1, $2::message_role, id, $3, $4, now() FROM next RETURNING id",
     )
     .bind(chat)
-    .bind(user)
-    .bind(pg_text(message))
+    .bind(role.as_ref())
+    .bind(author)
+    .bind(pg_text(content))
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("UPDATE runs SET prompt_id = $1 WHERE id = $2")
@@ -600,15 +678,35 @@ async fn show_prompt(
         .bind(&run.id)
         .execute(&mut *tx)
         .await?;
-    touch(tx, chat).await?;
+
+    if role == Role::User {
+        touch(tx, chat).await?;
+    }
+
     log_messages(tx, chat, &[id], UpdateOp::Message, Readers::Members).await
 }
 
-/// Deletes the prompt message `prompt` of `chat` and logs it gone.
-async fn drop_prompt(tx: &mut PgConnection, chat: Uuid, prompt: i64) -> Result<Vec<Bumped>> {
-    let gone: Vec<i64> = sqlx::query_scalar("DELETE FROM messages WHERE id = $1 RETURNING id")
+struct DroppedOpener {
+    bumped: Vec<Bumped>,
+    was_user: bool,
+}
+
+/// Deletes the opening message `prompt` of `chat` and logs it gone.
+async fn drop_prompt(tx: &mut PgConnection, chat: Uuid, prompt: i64) -> Result<DroppedOpener> {
+    let rows = sqlx::query("DELETE FROM messages WHERE id = $1 RETURNING id, role::text")
         .bind(prompt)
         .fetch_all(&mut *tx)
         .await?;
-    log_messages(tx, chat, &gone, UpdateOp::Deleted, Readers::Members).await
+    let mut gone = Vec::with_capacity(rows.len());
+    let mut was_user = false;
+
+    for row in rows {
+        gone.push(row.try_get::<i64, _>(0)?);
+        if row.try_get::<String, _>(1)? == Role::User.as_ref() {
+            was_user = true;
+        }
+    }
+
+    let bumped = log_messages(tx, chat, &gone, UpdateOp::Deleted, Readers::Members).await?;
+    Ok(DroppedOpener { bumped, was_user })
 }

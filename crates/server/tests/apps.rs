@@ -861,7 +861,8 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
         *h.provider.asked.lock().unwrap(),
         ["Worth it. Remind the user to drink tea."]
     );
-    // Recurring routines forget prior turns so follow-ups only see the latest run.
+    // A routine running in an existing chat keeps the prior user conversation
+    // and appends a summary of its result to the chat context.
     let context = user.context(session).await.unwrap().expect("a context");
     let asked: Vec<&str> = context
         .conversation
@@ -870,7 +871,17 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
         .filter(|entry| entry.is_user())
         .map(|entry| entry.content())
         .collect();
-    assert_eq!(asked, ["Worth it. Remind the user to drink tea."]);
+    assert_eq!(asked, ["Remember I prefer tea"]);
+    assert!(
+        context
+            .conversation
+            .entries()
+            .iter()
+            .any(|entry| entry.is_system_message()
+                && entry.content().contains("Routine run (Tea), the result:")),
+        "routine result note missing from chat context: {:?}",
+        context.conversation.entries()
+    );
 }
 
 /// Waits until run `run_id` is over.

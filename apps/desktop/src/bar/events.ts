@@ -46,7 +46,11 @@ export const listIdle = () => S.view !== "chats" || (!S.chats.query && S.chats.m
 // While the bar is hidden a change only marks these; each runs once when it shows.
 const reloadChats = ambient(() => { if (listIdle()) loadChats(""); }, 0, paneShown);
 listen<string | null>("sessions-changed", e => {
-  if (S.view === "chat" && !here()?.run && e.payload && e.payload === S.session) refreshSession(S.session).then(() => watchRun(e.payload));
+  if (S.view === "chat" && e.payload && e.payload === S.session) {
+    const current = here();
+    if (current?.run) current.refreshAfter = true;
+    else refreshSession(S.session).then(() => watchRun(e.payload));
+  }
   reloadChats();
 });
 

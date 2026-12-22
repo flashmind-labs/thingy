@@ -394,3 +394,72 @@ async fn the_memory_watermark_only_moves_forward_and_only_for_members() {
     store.init_memory_watermark(&fresh, at(9)).await.unwrap();
     assert_eq!(store.memory_watermark(&fresh).await.unwrap(), Some(at(9)));
 }
+
+#[tokio::test]
+async fn a_scheduled_run_shows_its_separator_while_running_and_gives_way_on_finish() {
+    use crate::store::{
+        CreateRun, FinishedTurn, RunStatus, StoredBody, TestDb, TurnRecord, test_chat,
+    };
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let chat = test_chat("routine-live");
+
+    let CreateRun::Created(run) = store
+        .create_scheduled_run_for_bot(&alice, chat, "req-1", "Check inbox", "Morning check", None)
+        .await
+        .unwrap()
+    else {
+        panic!("the scheduled run was not created");
+    };
+
+    assert_eq!(run.scheduled.as_deref(), Some("Morning check"));
+    assert_eq!(
+        store.active_run(&alice, chat).await.unwrap(),
+        Some(run.clone())
+    );
+    assert_eq!(
+        store.active_runs(&alice).await.unwrap(),
+        std::slice::from_ref(&run)
+    );
+
+    let messages = store.chat_messages(chat).await.unwrap();
+    assert_eq!(messages.len(), 1);
+    assert!(matches!(
+        &messages[0].body,
+        StoredBody::Scheduled { label, .. } if label == "Morning check"
+    ));
+
+    // A stranded scheduled opener is not mistaken for a user prompt on recovery.
+    let stranded = store.stranded().await.unwrap();
+    assert_eq!(stranded.len(), 1);
+    assert!(stranded[0].prompt.is_none());
+
+    // Finishing silently removes the temporary scheduled opener.
+    let empty = Conversation::new();
+    let quiet = FinishedTurn {
+        context: &empty,
+        prompt_tokens: None,
+        steps: &[],
+        stands_alone: true,
+        carried: TurnRecord::default(),
+        thoughts: &[],
+    };
+    store
+        .finish(&alice, &run, Some(quiet), RunStatus::Completed)
+        .await
+        .unwrap();
+    assert!(store.chat_messages(chat).await.unwrap().is_empty());
+    assert_eq!(store.active_run(&alice, chat).await.unwrap(), None);
+
+    // Recovery after a restart also drops a running scheduled opener.
+    let chat2 = test_chat("routine-recover");
+    store
+        .create_scheduled_run_for_bot(&alice, chat2, "req-2", "Check status", "Status", None)
+        .await
+        .unwrap();
+    assert_eq!(store.chat_messages(chat2).await.unwrap().len(), 1);
+    store.recover().await.unwrap();
+    assert!(store.chat_messages(chat2).await.unwrap().is_empty());
+}

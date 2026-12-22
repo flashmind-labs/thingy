@@ -438,6 +438,9 @@ ffi_structs! {
         pub id: String,
         pub session_id: String,
         pub status: String,
+        /// The routine's label when a routine started this run, empty when it has none.
+        #[serde(default)]
+        pub scheduled: Option<String>,
     }
 
     pub struct Session {

@@ -71,6 +71,15 @@ impl App {
                 message.bot_id.as_deref(),
             )
             .await?
+        } else if let Some(label) = message.scheduled.as_deref() {
+            user.create_scheduled_run_for_bot(
+                message.session_id,
+                &message.request(),
+                &message.message,
+                label,
+                message.bot_id.as_deref(),
+            )
+            .await?
         } else {
             user.create_run_for_bot(
                 message.session_id,

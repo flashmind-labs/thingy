@@ -364,8 +364,14 @@ function mergeInto(b: ChatBody, drawn: Turn[]) {
     } else order.push(fresh);
   }
 
-  // Keep a live turn until the server includes it in its history.
-  for (const turn of shown) if (!used.has(turn) && turnState(turn).messageAt === null) order.push(turn);
+  // Keep a live turn (or a finished user prompt not yet in history) until the
+  // server includes it. A finished scheduled turn absent from history was
+  // silent or removed, so it is dropped.
+  for (const turn of shown) {
+    if (!used.has(turn) && turnState(turn).messageAt === null && (!turnState(turn).done || turnState(turn).user === true)) {
+      order.push(turn);
+    }
+  }
 
   placeTurns(b, order);
 

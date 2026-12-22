@@ -7,7 +7,7 @@ import { attached, attachError, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
-import { agentRun, agentState, loadTurnAgent, sourceRow } from "./history.ts";
+import { agentRun, agentState, loadTurnAgent, refreshSession, sourceRow } from "./history.ts";
 import type { SpawnedAgent, WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
@@ -101,11 +101,13 @@ export function finish(id: string | null, turn: Turn) {
   if (turnState(turn).user) loadTurnAgent(id, turn);
   if (id) void loadArguments(id, turn);
   const e = live.get(id);
+  const shouldRefresh = !!e?.refreshAfter;
   // A card an agent of the turn showed goes with the turn.
   if (e) dropAgentCard(id, e);
 
   if (e?.run?.turn === turn) {
     e.run = null;
+    e.refreshAfter = false;
     if (!e.approval) forgetChat(id);
   }
   retireFinished(turn.body);
@@ -114,6 +116,9 @@ export function finish(id: string | null, turn: Turn) {
   changed();
   if (id === S.session) refreshHints();
   else if (S.view === "chats") S.chats.mode === "list" ? loadChats(S.chats.query) : drawChats();
+  if (shouldRefresh && id && id === S.session && S.view === "chat" && !live.get(id)?.approval && !turnState(turn).stopped) {
+    void refreshSession(id).then(() => watchRun(id));
+  }
   const q = queued.get(id);
 
   if (q) {
@@ -410,18 +415,31 @@ export async function send(message: string) {
 // Chats whose run, started on another device, the bar is looking up or following.
 export const watching = new Set<string>();
 
-/// Follows the open chat's run when another device started it, drawing it
-/// as it streams like one sent from here.
-export async function watchRun(id: string | null) {
+/// Active run info returned by the desktop `active_run` command.
+export interface ActiveRunInfo {
+  id: string;
+  scheduled: string | null;
+}
+
+/// Follows the open chat's run when another device or a routine started it,
+/// drawing it as it streams like one sent from here.
+export async function watchRun(id: string | null, scheduledHint: string | null = null) {
   if (!id || live.has(id) || watching.has(id)) return;
   watching.add(id);
 
   try {
-    const runId = await invoke<string | null>("active_run", { session: id }).catch(() => null);
-    if (!runId || live.has(id) || S.session !== id || S.view !== "chat") return;
+    const active = await invoke<ActiveRunInfo | null>("active_run", { session: id }).catch(() => null);
+    if (!active || live.has(id) || S.session !== id || S.view !== "chat") return;
+    const runId = active.id;
+    const scheduled = active.scheduled ?? scheduledHint;
     // The prompt or a turn's line is already drawn from the server's copy, waiting for its reply.
     const last = turnsOf(body()!).at(-1);
-    const turn = last && !turnState(last).done && (turnState(last).user || viewOf(last).system !== null) ? last : newTurn("");
+    const reuse = last && !turnState(last).done && (turnState(last).user || viewOf(last).system !== null);
+    const turn = reuse ? last : newTurn("");
+    if (scheduled !== null && viewOf(turn).system === null) {
+      setView(turn, { system: scheduled || "Routine" });
+      turnState(turn).user = false;
+    }
     startRun(id, turn, runId);
     refreshHints();
     scrollDown();

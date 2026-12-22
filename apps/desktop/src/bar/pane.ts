@@ -5,7 +5,7 @@ import "./events.ts";
 import { renderApps } from "../settings/apps.ts";
 import { body, focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { grow } from "../chat/ask-height.ts";
-import { send } from "../chat/runs.ts";
+import { send, watchRun } from "../chat/runs.ts";
 import { renderChats, rows, type SessionSummary } from "../chat/chats.ts";
 import { changeListeners, type ChatRow, connectWindow, current, live, type PaneNow, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
@@ -148,6 +148,10 @@ export const pane = {
   /// The chats a reply streams into here.
   running(): string[] {
     return [...live].filter(([id, e]) => id && e.run).map(([id]) => id!);
+  },
+  /// Follows the open chat's active run if one is running.
+  watchRun(session: string, scheduled?: string | null) {
+    return watchRun(session, scheduled ?? null);
   },
   /// The chats with a run going on, started from any device; empty from a
   /// server too old to say.

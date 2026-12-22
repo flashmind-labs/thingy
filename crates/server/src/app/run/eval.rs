@@ -642,6 +642,7 @@ impl App {
             id: format!("eval-{}", Uuid::new_v4()),
             session_id: chat.to_string(),
             status: "running".to_owned(),
+            scheduled: None,
         };
         let timezone = user.get_timezone().await.ok();
         let mut registry = tools::registry(

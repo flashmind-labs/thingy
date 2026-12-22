@@ -22,7 +22,7 @@ use std::{mem, time::Duration};
 use thingy_proto::{
     ActiveRun, AnswerApproval, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
     DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
-    RunEvent, Upload, WebSource, agent_of_step, client::Replies,
+    Run, RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
 use thingy_proto::{
     AnswerChoice, AnswerSecret, ChoiceAnswer, ChoiceOption, CommandSession, SecretAnswer,
@@ -577,8 +577,13 @@ impl Thingy {
 
     /// The run going on in `session`, started here or on another device.
     pub async fn active_run(&self, session: &str) -> Result<Option<String>> {
+        Ok(self.active_run_info(session).await?.map(|run| run.id))
+    }
+
+    /// The run going on in `session`, including its routine label when scheduled.
+    pub async fn active_run_info(&self, session: &str) -> Result<Option<Run>> {
         let session_id = session_uuid(session)?;
-        Ok(self.call(ActiveRun { session_id }).await?.map(|run| run.id))
+        self.call(ActiveRun { session_id }).await
     }
 
     /// Streams run `run_id` from its start, for a chat that another device

@@ -52,7 +52,7 @@ use crate::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
-    core::{Agent, Conversation, ConversationEntry},
+    core::{Agent, Conversation, ConversationEntry, EntryKind},
     types::{
         AgentEvent, AgentInput, ContentPart, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
@@ -1608,6 +1608,20 @@ impl App {
         }
         // What grants let through comes first, so the reply after it reads
         // in order.
+        let routine_output = {
+            let mut parts: Vec<&str> = used
+                .iter()
+                .map(|item| item.text.trim())
+                .filter(|text| !text.is_empty())
+                .collect();
+            let told = told.trim();
+
+            if !told.is_empty() {
+                parts.push(told);
+            }
+
+            parts.join("\n\n")
+        };
         let shift = used.len();
         saved.steps.splice(
             0..0,
@@ -1638,20 +1652,34 @@ impl App {
                 },
             });
         }
-        // A routine's turn replaces the chat's context when it forgets prior runs,
-        // joins it otherwise, and leaves it untouched when it stayed silent.
+        // A routine running in a chat with prior user conversation keeps that
+        // conversation and appends a summary of its result (or its raw entries
+        // while parked for approval so the open call can be resumed). A
+        // standalone routine chat replaces its context when it forgets prior
+        // runs, and leaves it untouched when it stayed silent.
         let mut stored = chat_context.and_then(|mut chat_context| {
             if silent {
                 return Some(chat_context);
             }
 
-            if message.forget_prior {
+            let prior_chat = has_prior_conversation(&chat_context);
+
+            if !prior_chat && message.forget_prior {
                 return None;
             }
 
             // Showing the turn drops the chat's waiting card, so its call is answered as not done
             // rather than left open.
             permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
+
+            if prior_chat && parked.is_none() {
+                chat_context.add(ConversationEntry::system_message(routine_context_note(
+                    message.scheduled.as_deref(),
+                    &routine_output,
+                )));
+                return Some(chat_context);
+            }
+
             conversation
                 .entries()
                 .iter()
@@ -2172,6 +2200,48 @@ pub(super) async fn saved_memories(
             memory_context::discard_saved(conversation);
             Vec::new()
         }
+    }
+}
+
+/// Whether `context` holds prior user conversation rather than only standalone routine runs.
+fn has_prior_conversation(context: &Conversation) -> bool {
+    let mut scheduled = false;
+
+    for entry in context.entries() {
+        match &entry.kind {
+            EntryKind::Developer { content, tag, .. } => {
+                if tag.as_deref() == Some("summary") {
+                    return true;
+                }
+
+                scheduled = cron::scheduled_label(content).is_some()
+                    || wake::woken_label(content).is_some();
+            }
+            EntryKind::User { content, .. } => {
+                let was_scheduled =
+                    mem::take(&mut scheduled) || cron::legacy_scheduled_label(content).is_some();
+
+                if !was_scheduled {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    false
+}
+
+/// Summary note appended to an existing chat's model context after a routine runs in it.
+fn routine_context_note(label: Option<&str>, result: &str) -> String {
+    let label = label.map(str::trim).filter(|label| !label.is_empty());
+    let result = result.trim();
+
+    match (label, result.is_empty()) {
+        (Some(label), false) => format!("Routine run ({label}), the result:\n{result}"),
+        (Some(label), true) => format!("Routine run ({label}) completed with no text output."),
+        (None, false) => format!("Routine run, the result:\n{result}"),
+        (None, true) => "Routine run completed with no text output.".to_owned(),
     }
 }
 

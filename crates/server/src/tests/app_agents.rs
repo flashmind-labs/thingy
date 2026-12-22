@@ -193,6 +193,7 @@ async fn setup(meeting: usize) -> Setup {
             id: "run-1".to_owned(),
             session_id: Uuid::new_v4().to_string(),
             status: "running".to_owned(),
+            scheduled: None,
         },
         chat: Uuid::new_v4(),
         live: live.clone(),

@@ -63,6 +63,27 @@ impl User {
         Ok(created)
     }
 
+    /// Starts a routine run in `session`, showing its separator on every device at once.
+    pub async fn create_scheduled_run_for_bot(
+        &self,
+        session: Uuid,
+        request: &str,
+        message: &str,
+        label: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        let created = self
+            .store
+            .create_scheduled_run_for_bot(&self.key, session, request, message, label, bot_id)
+            .await?;
+
+        if let CreateRun::Created(run) = &created {
+            self.changed(&run.session_id);
+        }
+
+        Ok(created)
+    }
+
     /// Saves what running `run` has added to its chat so far.
     pub(crate) async fn save_checkpoint(&self, run: &Run, checkpoint: &str) -> Result<()> {
         self.store.save_checkpoint(&self.key, run, checkpoint).await

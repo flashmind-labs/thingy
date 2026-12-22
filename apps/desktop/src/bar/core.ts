@@ -131,6 +131,8 @@ export interface LiveEntry {
   run: LiveRun | null;
   approval: PendingApproval | null;
   body: ChatBody | null;
+  /// `sessions-changed` arrived while this run streamed; refresh once it ends.
+  refreshAfter?: boolean;
 }
 
 // Chats with a run streaming or an approval waiting, by session id. Each keeps

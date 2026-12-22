@@ -91,9 +91,22 @@ pub fn prompt_markup(text: String) -> String {
     markdown::prompt_html(&text)
 }
 
+/// The run going on in a chat, with the routine label when a routine started it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ActiveRunInfo {
+    pub id: String,
+    pub scheduled: Option<String>,
+}
+
 #[tauri::command]
-pub async fn active_run(thingy: Service<'_>, session: String) -> Result<Option<String>> {
-    thingy.active_run(&session).await
+pub async fn active_run(thingy: Service<'_>, session: String) -> Result<Option<ActiveRunInfo>> {
+    Ok(thingy
+        .active_run_info(&session)
+        .await?
+        .map(|run| ActiveRunInfo {
+            id: run.id,
+            scheduled: run.scheduled,
+        }))
 }
 
 /// The chats with a run going on, started here or on another device, by
