@@ -19,7 +19,7 @@ export default defineConfig({
         if (
           source === "../ui/tauri.ts" &&
           importer &&
-          ["/settings/providers-view.tsx", "/settings/secrets-view.tsx"].some(
+          ["/settings/providers-view.tsx", "/settings/secrets-view.tsx", "/settings/model-badge.tsx"].some(
             (view) => importer.endsWith(view),
           )
         )

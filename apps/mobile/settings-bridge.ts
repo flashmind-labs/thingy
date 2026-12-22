@@ -8,6 +8,8 @@ const commands = {
   update_secret: "save_secret",
   delete_secret: "remove_secret",
   forget_secret_allow: "forget_secret_allow",
+  // The phone app has no such command yet, so a maker without a bundled logo keeps the plain mark.
+  maker_icon: "maker_icon",
 };
 export function invoke<T>(
   command: keyof typeof commands,
