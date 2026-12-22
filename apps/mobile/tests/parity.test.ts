@@ -234,7 +234,7 @@ for (const browser of [chromium, webkit])
           .locator(".dmodel-think")
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       );
-      await page.getByRole("option", { name: /Sample model/ }).click();
+      await page.getByRole("option", { name: /Sample Model/ }).click();
       assert.doesNotMatch(await model.innerText(), /\.svg/);
       await page.setViewportSize({ width: 850, height: 800 });
       await model.click();
@@ -254,7 +254,7 @@ for (const browser of [chromium, webkit])
         .getByText("History for Beta", { exact: true })
         .first()
         .waitFor();
-      assert.doesNotMatch(await model.innerText(), /Sample model/);
+      assert.doesNotMatch(await model.innerText(), /Sample Model/);
       await composer.fill("Other draft");
       await page.evaluate(() => window.dispatchEvent(new Event("fail")));
       await row("Alpha").getByText("Check message").waitFor();
@@ -273,7 +273,7 @@ for (const browser of [chromium, webkit])
         .first()
         .waitFor();
       assert.equal(await composer.inputValue(), "Second draft");
-      assert.match(await model.innerText(), /Sample model/);
+      assert.match(await model.innerText(), /Sample Model/);
       assert.match(await model.innerText(), /High/i);
       await page.getByRole("button", { name: "Retry", exact: true }).click();
       await page.locator(".queued").waitFor({ state: "detached" });
