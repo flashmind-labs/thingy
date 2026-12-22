@@ -6,7 +6,8 @@ use super::App;
 use crate::{
     AsyncMutex,
     account::user::User,
-    protocol::{AccountSpend, Credits, UsageDetails},
+    agent::auth::chatgpt,
+    protocol::{AccountSpend, ChatGptPlanSummary, Credits, ElevenLabsCredits, UsageDetails},
 };
 use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -24,6 +25,9 @@ const FRESH_FOR: Duration = Duration::from_secs(20);
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
+const ELEVENLABS_API: &str = "https://api.elevenlabs.io";
+/// How long an ElevenLabs subscription reading is kept before re-reading.
+const ELEVENLABS_FRESH_FOR: Duration = Duration::from_secs(60);
 
 /// The server's OpenRouter balance, read through its key.
 pub(super) struct OpenRouterCredits {
@@ -184,6 +188,8 @@ fn unknown() -> Credits {
         remaining: None,
         used: None,
         total: None,
+        elevenlabs: None,
+        chatgpt: None,
     }
 }
 
@@ -218,6 +224,8 @@ impl From<&AccountCredits> for Credits {
             remaining: Some(account.total_credits - account.total_usage),
             used: Some(account.total_usage),
             total: Some(account.total_credits),
+            elevenlabs: None,
+            chatgpt: None,
         }
     }
 }
@@ -243,14 +251,169 @@ impl From<&KeyInfo> for Credits {
             remaining: key.limit_remaining,
             used: key.usage,
             total: key.limit,
+            elevenlabs: None,
+            chatgpt: None,
         }
     }
 }
 
+/// The server's ElevenLabs subscription character balance, read via `xi-api-key`.
+pub(super) struct ElevenLabsCreditsReader {
+    key: RwLock<Option<SecretString>>,
+    client: OnceLock<Client>,
+    api: String,
+    read: AsyncMutex<Option<ElevenLabsReading>>,
+}
+
+struct ElevenLabsReading {
+    at: Instant,
+    credits: Option<ElevenLabsCredits>,
+}
+
+#[derive(Deserialize)]
+struct ElevenLabsSubscription {
+    #[serde(default)]
+    tier: Option<String>,
+    character_count: u64,
+    character_limit: u64,
+    #[serde(default)]
+    next_character_count_reset_unix: Option<i64>,
+}
+
+impl ElevenLabsCreditsReader {
+    pub(super) fn new(key: Option<SecretString>) -> Self {
+        Self::at(key, ELEVENLABS_API)
+    }
+
+    pub(super) fn at(key: Option<SecretString>, api: &str) -> Self {
+        Self {
+            key: RwLock::new(key),
+            client: OnceLock::new(),
+            api: api.trim_end_matches('/').to_owned(),
+            read: AsyncMutex::default(),
+        }
+    }
+
+    pub(super) async fn set_key(&self, key: Option<SecretString>) {
+        *self.key.write().unwrap_or_else(PoisonError::into_inner) = key;
+        *self.read.lock().await = None;
+    }
+
+    pub(super) async fn get(&self) -> Option<ElevenLabsCredits> {
+        let key = self
+            .key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let mut read = self.read.lock().await;
+
+        if let Some(reading) = read.as_ref()
+            && reading.at.elapsed() < ELEVENLABS_FRESH_FOR
+        {
+            return reading.credits.clone();
+        }
+
+        let credits = match self.fetch(&key).await {
+            ElevenLabsFetch::Known(credits) => Some(credits),
+            ElevenLabsFetch::NotPermitted => None,
+            ElevenLabsFetch::Failed => read.as_ref().and_then(|reading| reading.credits.clone()),
+        };
+        *read = Some(ElevenLabsReading {
+            at: Instant::now(),
+            credits: credits.clone(),
+        });
+        credits
+    }
+
+    async fn fetch(&self, key: &SecretString) -> ElevenLabsFetch {
+        let client = self.client.get_or_init(|| {
+            Client::builder()
+                .timeout(TIMEOUT)
+                .build()
+                .unwrap_or_default()
+        });
+        let reply = match client
+            .get(format!("{}/v1/user/subscription", self.api))
+            .header("xi-api-key", key.expose_secret())
+            .send()
+            .await
+        {
+            Ok(reply) => reply,
+            Err(error) => {
+                log::info!("could not read ElevenLabs subscription: {error}");
+                return ElevenLabsFetch::Failed;
+            }
+        };
+
+        match reply.status() {
+            status if status.is_success() => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                log::debug!("ElevenLabs key cannot read subscription balance");
+                return ElevenLabsFetch::NotPermitted;
+            }
+            status => {
+                log::info!("ElevenLabs subscription answered with {status}");
+                return ElevenLabsFetch::Failed;
+            }
+        }
+
+        let parsed: ElevenLabsSubscription = match reply.json().await {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                log::info!("could not parse ElevenLabs subscription: {error}");
+                return ElevenLabsFetch::Failed;
+            }
+        };
+
+        ElevenLabsFetch::Known(ElevenLabsCredits {
+            used: parsed.character_count,
+            limit: parsed.character_limit,
+            resets_at: parsed
+                .next_character_count_reset_unix
+                .and_then(|secs| u64::try_from(secs).ok()),
+            tier: parsed.tier,
+        })
+    }
+}
+
+enum ElevenLabsFetch {
+    Known(ElevenLabsCredits),
+    NotPermitted,
+    Failed,
+}
+
 impl App {
-    /// What is left of the server's OpenRouter balance.
-    pub async fn credits(&self) -> Credits {
-        self.credits.get().await
+    /// What is left of the server's OpenRouter balance, ElevenLabs character
+    /// allowance, and connected ChatGPT plan summary.
+    pub async fn credits(&self, user: &User) -> Credits {
+        let (mut credits, elevenlabs) =
+            tokio::join!(self.credits.get(), self.elevenlabs_credits.get());
+        credits.elevenlabs = elevenlabs;
+
+        if let Some(tokens) = self
+            .provider_auth
+            .as_ref()
+            .and_then(|runtime| runtime.multi.chatgpt_tokens())
+        {
+            let account = tokens.snapshot().await;
+            let usage = self
+                .store
+                .chatgpt_usage_summary(user.id())
+                .await
+                .unwrap_or_default();
+            credits.chatgpt = Some(ChatGptPlanSummary {
+                connected: true,
+                email: account.email,
+                plan: account.plan_type,
+                usage_url: chatgpt::USAGE_URL.to_owned(),
+                tokens_today: usage.tokens_today,
+                tokens_week: usage.tokens_week,
+                calls_today: usage.calls_today,
+                calls_week: usage.calls_week,
+            });
+        }
+
+        credits
     }
 
     /// What the server's OpenRouter key spent, and what `user`'s chat

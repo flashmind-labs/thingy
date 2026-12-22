@@ -1765,6 +1765,14 @@ requests! {
     512 DisconnectProviderAuth {
         provider: ModelProviderAuth,
     } => Call<ProviderAuthStatus>
+    /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+    513 GetServerKeys {} => Call<ServerKeysStatus>
+    /// Saves or clears a configurable server API key and activates it live. Owner only.
+    514 SetServerKey {
+        service: ServerServiceKey,
+        #[serde(default)]
+        api_key: Option<SecretText>,
+    } => Call<ServerKeysStatus>
 }
 
 #[cfg(test)]

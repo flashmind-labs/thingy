@@ -174,6 +174,68 @@ async fn the_key_says_what_it_spent_today_this_week_and_this_month() {
     assert_eq!((known.spend.today, known.spend.total), (None, Some(4.0)));
 }
 
+#[tokio::test]
+async fn elevenlabs_credits_reads_caches_and_hot_swaps_key() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let asked_srv = asked.clone();
+    let app = Router::new().route(
+        "/v1/user/subscription",
+        get(move |headers: axum::http::HeaderMap| {
+            let asked = asked_srv.clone();
+            async move {
+                asked.fetch_add(1, Ordering::SeqCst);
+                let key = headers
+                    .get("xi-api-key")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                if key == "xi-good" {
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "tier": "creator",
+                            "character_count": 66300,
+                            "character_limit": 100000,
+                            "next_character_count_reset_unix": 1_800_000_000
+                        })),
+                    )
+                } else {
+                    (StatusCode::UNAUTHORIZED, Json(json!({})))
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let reader = ElevenLabsCreditsReader::at(None, &format!("http://{addr}"));
+    assert_eq!(reader.get().await, None);
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+    reader.set_key(Some(SecretString::from("xi-good"))).await;
+    let first = reader.get().await.expect("elevenlabs credits");
+    assert_eq!(first.used, 66300);
+    assert_eq!(first.limit, 100000);
+    assert_eq!(first.resets_at, Some(1_800_000_000));
+    assert_eq!(first.tier.as_deref(), Some("creator"));
+    assert_eq!(reader.get().await, Some(first));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // Replacing with an unauthorized key invalidates cache and returns None.
+    reader.set_key(Some(SecretString::from("xi-bad"))).await;
+    assert_eq!(reader.get().await, None);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+    // Clearing the key returns None without calling the API.
+    reader.set_key(None).await;
+    assert_eq!(reader.get().await, None);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    srv.abort();
+}
+
 mod details {
     use super::*;
     use crate::{

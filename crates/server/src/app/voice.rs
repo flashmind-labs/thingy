@@ -213,7 +213,10 @@ impl App {
         languages: Languages,
     ) -> Result<LiveTranscription, SttError> {
         let slot = self.live_transcriptions.take(user).ok_or(SttError::Busy)?;
-        let session = self.realtime.open_for(pause, languages.clone()).await?;
+        let session = self
+            .realtime_stt()
+            .open_for(pause, languages.clone())
+            .await?;
         Ok(LiveTranscription {
             session,
             languages,

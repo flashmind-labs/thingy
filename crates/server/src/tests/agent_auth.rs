@@ -589,6 +589,213 @@ async fn app_provider_auth_enforces_owner_and_hot_swaps_openrouter() {
     srv.abort();
 }
 
+#[tokio::test]
+async fn openrouter_config_can_disconnect_and_reauth_via_oauth_and_server_keys_override_config() {
+    let Ok(db) = TestDb::new().await else {
+        return;
+    };
+    let store = db
+        .store_with(Embedders::empty())
+        .await
+        .expect("store opens without embedders");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let app_http = Router::new().route(
+        "/keys",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(body["code"], "or-code-override");
+            Json(json!({ "key": "sk-or-v1-oauth-override" }))
+        }),
+    );
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app_http).await;
+    });
+
+    let multi = Arc::new(MultiProvider::default());
+    let cfg_provider: Arc<dyn LlmProvider> = Arc::new(
+        flashmind::llm::openrouter::OpenRouterProvider::new("sk-or-config".to_owned()),
+    );
+    multi.set_openrouter(Some(cfg_provider));
+
+    let runtime = Arc::new(
+        crate::app::ProviderAuthRuntime::with_openrouter_state(
+            multi.clone(),
+            true,
+            crate::protocol::OpenRouterAuthSource::Config,
+            Some(SecretString::from("sk-or-config")),
+            Default::default(),
+            None,
+            crate::memory::memories::embeddings::EmbedderConfig::default(),
+            None,
+        )
+        .with_test_endpoints(
+            Endpoints::default(),
+            format!("{base}/auth"),
+            format!("{base}/keys"),
+        ),
+    );
+    let owner_key = iroh::SecretKey::from_bytes(&[9u8; 32]).public();
+    store
+        .claim_instance("owner-cfg", &owner_key)
+        .await
+        .expect("claim owner");
+    let llm =
+        flashmind::types::AgentLlmConfig::new("openrouter:openai/gpt-6.3-astra".parse().unwrap());
+    let server_keys = Arc::new(crate::app::ServerKeysRuntime::from_config(
+        &crate::app::ConfigServiceKeys {
+            firecrawl: Some(SecretString::from("fc-from-config")),
+            elevenlabs: None,
+            mistral: None,
+            openai: None,
+        },
+    ));
+    let app = crate::app::App::new(
+        store.clone(),
+        multi.clone(),
+        llm.clone(),
+        crate::app::ServerTools {
+            provider_auth: Some(runtime),
+            server_keys: Some(server_keys),
+            firecrawl_key: Some(SecretString::from("fc-from-config")),
+            ..Default::default()
+        },
+        crate::agent::models::ModelChoices::resolve(multi.as_ref(), llm.model, Vec::new()).await,
+    );
+
+    let owner = crate::account::user::User::for_test(store.clone(), "owner-cfg");
+    let guest = crate::account::user::User::for_test(store.clone(), "guest-cfg");
+
+    // OpenRouter starts connected from config.toml and can now be disconnected by owner.
+    let status = app.provider_auth_status(&owner).await.expect("status");
+    assert!(status.openrouter_connected);
+    assert_eq!(
+        status.openrouter_source,
+        crate::protocol::OpenRouterAuthSource::Config
+    );
+
+    let disconnected = app
+        .disconnect_provider_auth(&owner, crate::protocol::ModelProviderAuth::OpenRouter)
+        .await
+        .expect("disconnect config openrouter");
+    assert!(!disconnected.openrouter_connected);
+    assert_eq!(
+        disconnected.openrouter_source,
+        crate::protocol::OpenRouterAuthSource::None
+    );
+    assert!(store.openrouter_config_disabled().await.expect("flag"));
+    assert!(!multi.has_openrouter());
+
+    // Owner re-authenticates OpenRouter via OAuth; server holds the new key and clears the disabled flag.
+    let started = app
+        .start_provider_auth(
+            &owner,
+            crate::protocol::ModelProviderAuth::OpenRouter,
+            "http://127.0.0.1:45123/auth/callback",
+        )
+        .await
+        .expect("start");
+    let reconnected = app
+        .finish_provider_auth(
+            &owner,
+            crate::protocol::ModelProviderAuth::OpenRouter,
+            "or-code-override",
+            &started.state,
+            None,
+        )
+        .await
+        .expect("finish");
+    assert!(reconnected.openrouter_connected);
+    assert_eq!(
+        reconnected.openrouter_source,
+        crate::protocol::OpenRouterAuthSource::Oauth
+    );
+    assert!(!store.openrouter_config_disabled().await.expect("flag"));
+    assert!(multi.has_openrouter());
+
+    // Server keys: non-owner cannot mutate.
+    assert!(matches!(
+        app.set_server_key(
+            &guest,
+            crate::protocol::ServerServiceKey::Firecrawl,
+            Some(SecretString::from("fc-guest"))
+        )
+        .await,
+        Err(crate::protocol::ApiError::Unauthorized {})
+    ));
+
+    // Firecrawl starts from config.toml, owner replaces it, then disconnects it (persisting override).
+    let keys0 = app.server_keys_status(&owner).await.expect("keys0");
+    assert!(keys0.can_change);
+    let fc0 = keys0
+        .keys
+        .iter()
+        .find(|k| k.service == crate::protocol::ServerServiceKey::Firecrawl)
+        .expect("firecrawl status");
+    assert!(fc0.configured);
+    assert_eq!(fc0.source, crate::protocol::ServerKeySource::Config);
+
+    let keys1 = app
+        .set_server_key(
+            &owner,
+            crate::protocol::ServerServiceKey::Firecrawl,
+            Some(SecretString::from("fc-saved")),
+        )
+        .await
+        .expect("save firecrawl");
+    let fc1 = keys1
+        .keys
+        .iter()
+        .find(|k| k.service == crate::protocol::ServerServiceKey::Firecrawl)
+        .expect("firecrawl saved");
+    assert!(fc1.configured);
+    assert_eq!(fc1.source, crate::protocol::ServerKeySource::Saved);
+    assert!(
+        store
+            .server_key_sealed(crate::protocol::ServerServiceKey::Firecrawl)
+            .await
+            .expect("sealed")
+            .is_some()
+    );
+
+    let keys2 = app
+        .set_server_key(&owner, crate::protocol::ServerServiceKey::Firecrawl, None)
+        .await
+        .expect("disconnect firecrawl");
+    let fc2 = keys2
+        .keys
+        .iter()
+        .find(|k| k.service == crate::protocol::ServerServiceKey::Firecrawl)
+        .expect("firecrawl cleared");
+    assert!(!fc2.configured);
+    assert_eq!(fc2.source, crate::protocol::ServerKeySource::None);
+    assert!(
+        store
+            .server_key_config_disabled(crate::protocol::ServerServiceKey::Firecrawl)
+            .await
+            .expect("disabled")
+    );
+
+    // ElevenLabs key can be added live and cleared cleanly.
+    let keys3 = app
+        .set_server_key(
+            &owner,
+            crate::protocol::ServerServiceKey::ElevenLabs,
+            Some(SecretString::from("xi-live-key")),
+        )
+        .await
+        .expect("save elevenlabs");
+    let el3 = keys3
+        .keys
+        .iter()
+        .find(|k| k.service == crate::protocol::ServerServiceKey::ElevenLabs)
+        .expect("elevenlabs saved");
+    assert!(el3.configured);
+    assert_eq!(el3.source, crate::protocol::ServerKeySource::Saved);
+
+    srv.abort();
+}
+
 /// Generates an ephemeral 2048-bit RSA keypair via `openssl` for RS256 JWKS tests.
 fn generate_test_rsa_key() -> (Vec<u8>, Vec<u8>) {
     use std::io::Write;

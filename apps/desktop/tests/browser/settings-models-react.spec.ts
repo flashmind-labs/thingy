@@ -322,3 +322,69 @@ test("a stopped move says why and offers Retry or switching back", async ({ page
   await expect(sheet.locator("#embeddingMove")).toHaveCount(0);
   await expect(sheet.getByRole("combobox", { name: "Memory search model" })).toHaveValue(gemini.id);
 });
+
+test("owner can disconnect config-managed OpenRouter and manage service API keys", async ({ page }) => {
+  const providerAuth = {
+    can_change: true,
+    needs_setup: false,
+    chatgpt_connected: false,
+    chatgpt_email: null,
+    chatgpt_plan: null,
+    chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+    openrouter_connected: true,
+    openrouter_source: "config",
+    embeddings_enabled: true,
+  };
+  const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
+  const serverKeys = {
+    can_change: true,
+    keys: [
+      { service: "firecrawl", configured: true, source: "config" },
+      { service: "eleven_labs", configured: false, source: "none" },
+      { service: "mistral", configured: false, source: "none" },
+      { service: "open_ai", configured: false, source: "none" },
+    ],
+  };
+  const savedKeys = {
+    can_change: true,
+    keys: [
+      { service: "firecrawl", configured: true, source: "config" },
+      { service: "eleven_labs", configured: true, source: "saved" },
+      { service: "mistral", configured: false, source: "none" },
+      { service: "open_ai", configured: false, source: "none" },
+    ],
+  };
+  await openDesktop(page, {
+    status: linked,
+    settings,
+    list_devices: { devices: [], server: "answered" },
+    owner_models: owner,
+    owner_model_choices: choices,
+    provider_auth: providerAuth,
+    disconnect_provider_auth: disconnectedAuth,
+    server_keys: serverKeys,
+    set_server_key: savedKeys,
+  });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+
+  // OpenRouter from config.toml now shows a Disconnect button.
+  const orRow = sheet.locator(".dprovider", { hasText: "OpenRouter" });
+  await expect(orRow).toContainText("Connected via server config");
+  await orRow.getByRole("button", { name: "Disconnect" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "disconnect_provider_auth").map(c => c.args),
+  )).toEqual([{ provider: "open_router" }]);
+  await expect(orRow.getByRole("button", { name: "Connect with OpenRouter" })).toBeVisible();
+
+  // Service API keys section lets the owner add ElevenLabs key live.
+  const elRow = sheet.locator(".dprovider", { hasText: "ElevenLabs" });
+  await elRow.getByRole("button", { name: "Add key" }).click();
+  await elRow.getByLabel("ElevenLabs API key").fill("xi-secret-test");
+  await elRow.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
+  )).toEqual([{ service: "eleven_labs", apiKey: "xi-secret-test" }]);
+  await expect(elRow).toContainText("Saved on server");
+});

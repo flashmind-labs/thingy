@@ -36,10 +36,12 @@ const OAUTH_HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Runtime handles for live OAuth connect/disconnect on [`App`].
 pub struct ProviderAuthRuntime {
     pub multi: Arc<MultiProvider>,
-    pub openrouter_from_config: bool,
+    pub openrouter_config_present: bool,
+    openrouter_source: RwLock<OpenRouterAuthSource>,
+    openrouter_key: RwLock<Option<SecretString>>,
     pub openrouter_routing: ProviderPreferences,
     pub server_endpoint_id: Option<EndpointId>,
-    pub embedder_config: EmbedderConfig,
+    pub embedder_config: RwLock<EmbedderConfig>,
     pub decision_default_model: Option<String>,
     pub chatgpt_endpoints: chatgpt::Endpoints,
     pub openrouter_authorize_url: String,
@@ -52,7 +54,37 @@ pub struct ProviderAuthRuntime {
 impl ProviderAuthRuntime {
     pub fn new(
         multi: Arc<MultiProvider>,
-        openrouter_from_config: bool,
+        openrouter_config_present: bool,
+        openrouter_routing: ProviderPreferences,
+        server_endpoint_id: Option<EndpointId>,
+        embedder_config: EmbedderConfig,
+        decision_default_model: Option<String>,
+    ) -> Self {
+        let initial_source = if !multi.has_openrouter() {
+            OpenRouterAuthSource::None
+        } else if openrouter_config_present {
+            OpenRouterAuthSource::Config
+        } else {
+            OpenRouterAuthSource::Oauth
+        };
+        Self::with_openrouter_state(
+            multi,
+            openrouter_config_present,
+            initial_source,
+            None,
+            openrouter_routing,
+            server_endpoint_id,
+            embedder_config,
+            decision_default_model,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_openrouter_state(
+        multi: Arc<MultiProvider>,
+        openrouter_config_present: bool,
+        openrouter_source: OpenRouterAuthSource,
+        openrouter_key: Option<SecretString>,
         openrouter_routing: ProviderPreferences,
         server_endpoint_id: Option<EndpointId>,
         embedder_config: EmbedderConfig,
@@ -64,10 +96,12 @@ impl ProviderAuthRuntime {
             .unwrap_or_default();
         Self {
             multi,
-            openrouter_from_config,
+            openrouter_config_present,
+            openrouter_source: RwLock::new(openrouter_source),
+            openrouter_key: RwLock::new(openrouter_key),
             openrouter_routing,
             server_endpoint_id,
-            embedder_config,
+            embedder_config: RwLock::new(embedder_config),
             decision_default_model,
             chatgpt_endpoints: chatgpt::Endpoints::default(),
             openrouter_authorize_url: openrouter::AUTHORIZE_URL.to_owned(),
@@ -175,10 +209,11 @@ impl App {
         let openrouter_connected = runtime.multi.has_openrouter();
         let openrouter_source = if !openrouter_connected {
             OpenRouterAuthSource::None
-        } else if runtime.openrouter_from_config {
-            OpenRouterAuthSource::Config
         } else {
-            OpenRouterAuthSource::Oauth
+            *runtime
+                .openrouter_source
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
         };
 
         Ok(ProviderAuthStatus {
@@ -361,6 +396,17 @@ impl App {
 
                 openrouter::save_key(&self.store, &self.credential_key, &api_key, user.id())
                     .await?;
+                self.store
+                    .set_openrouter_config_disabled(false, user.id())
+                    .await?;
+                *runtime
+                    .openrouter_source
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = OpenRouterAuthSource::Oauth;
+                *runtime
+                    .openrouter_key
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(api_key.clone());
                 self.apply_openrouter_key(runtime, Some(api_key)).await?;
                 log::info!("owner connected OpenRouter via OAuth; user={user}");
                 Ok(self.provider_auth_status(user).await?)
@@ -413,15 +459,23 @@ impl App {
                 Ok(self.provider_auth_status(user).await?)
             }
             ModelProviderAuth::OpenRouter => {
-                if runtime.openrouter_from_config {
-                    return Err(ApiError::bad_request(
-                        "OpenRouter is configured via provider_key in config.toml. Remove it from config.toml to disconnect.",
-                    ));
+                openrouter::clear_key(&self.store, user.id()).await?;
+                if runtime.openrouter_config_present {
+                    self.store
+                        .set_openrouter_config_disabled(true, user.id())
+                        .await?;
                 }
 
-                openrouter::clear_key(&self.store, user.id()).await?;
+                *runtime
+                    .openrouter_source
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = OpenRouterAuthSource::None;
+                *runtime
+                    .openrouter_key
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
                 self.apply_openrouter_key(runtime, None).await?;
-                log::info!("owner disconnected OpenRouter OAuth; user={user}");
+                log::info!("owner disconnected OpenRouter; user={user}");
                 Ok(self.provider_auth_status(user).await?)
             }
             ModelProviderAuth::Unknown => Err(ApiError::bad_request("unknown model provider")),
@@ -468,8 +522,13 @@ impl App {
             .write()
             .unwrap_or_else(PoisonError::into_inner) = new_decision;
 
+        let embedder_config = runtime
+            .embedder_config
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let embedders = Embedders::from_settings(
-            &runtime.embedder_config,
+            &embedder_config,
             api_key.as_ref().map(|k| k.expose_secret()),
         )?;
         let embedders_enabled = !embedders.is_empty();
@@ -491,6 +550,47 @@ impl App {
         }
 
         self.catalog.clear().await;
+        Ok(())
+    }
+
+    /// Updates the direct OpenAI embedding key live and rebuilds memory embedders.
+    pub(super) async fn apply_openai_embedder_key(&self, openai_key: Option<String>) -> Result<()> {
+        let Some(runtime) = &self.provider_auth else {
+            return Ok(());
+        };
+
+        let config = {
+            let mut guard = runtime
+                .embedder_config
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.openai_key = openai_key;
+            guard.clone()
+        };
+        let openrouter_key = runtime
+            .openrouter_key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let embedders =
+            Embedders::from_settings(&config, openrouter_key.as_ref().map(|k| k.expose_secret()))?;
+        let embedders_enabled = !embedders.is_empty();
+        self.store.set_embedders(embedders).await?;
+
+        if embedders_enabled {
+            for user in self.users() {
+                let _ = user.reconcile_memory_space().await;
+                let user_clone = user.clone();
+                tokio::spawn(async move {
+                    while let Ok(count) = user_clone.heal_memory_vectors(64).await {
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+
         Ok(())
     }
 

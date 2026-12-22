@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asOf, balance, dollars, pillLabel, spentLine } from "../src/center/credits-state.ts";
+import {
+  asOf,
+  balance,
+  charactersLeft,
+  charactersUsed,
+  chatGptPlanLabel,
+  dollars,
+  elevenLabsTitle,
+  pillLabel,
+  resetName,
+  spentLine,
+  usagePillState,
+} from "../src/center/credits-state.ts";
 
 test("the pill shows whole dollars and the popover cents", () => {
   const shown = balance({ remaining: 622.318, used: 377.682, total: 1000 });
@@ -100,4 +112,30 @@ test("the last 24 hours list each model with its calls, live and background call
   assert.deepEqual(sections.map(s => s.title), ["Last 24 hours"]);
   assert.deepEqual(sections[0]?.rows[0], { label: "ds/flash", value: "40 calls", aside: null });
   assert.deepEqual(sections[0]?.rows.at(-1), { label: "2 more models", value: "4 calls", aside: null });
+});
+
+test("usagePillState combines OpenRouter, ElevenLabs and ChatGPT cleanly", () => {
+  const el = { used: 66_300, limit: 100_000, resets_at: 1_800_000_000, tier: "creator" };
+  const cg = { connected: true, plan: "pro", email: "user@example.com", tokens_today: 1200, tokens_week: 5400, calls_today: 2, calls_week: 9, usage_url: "https://chatgpt.com/settings/usage" };
+
+  assert.equal(charactersUsed(el), 66);
+  assert.equal(charactersLeft(el), "33.7K");
+  assert.equal(chatGptPlanLabel("pro"), "ChatGPT Pro");
+  assert.equal(chatGptPlanLabel(null), "ChatGPT");
+  assert.equal(resetName(1_800_000_000, (1_800_000_000 - 3 * 3600 - 20 * 60) * 1000), "in 3h 20m");
+  assert.match(elevenLabsTitle(el, (1_800_000_000 - 2 * 86_400) * 1000), /ElevenLabs: 33,700 of 100,000 characters left · resets in 2d/);
+
+  const orOnly = usagePillState({ remaining: 23.4, used: 10, total: 33.4 });
+  assert.equal(orOnly.visible, true);
+  assert.equal(orOnly.ariaLabel, "OpenRouter credits: $23.40 left");
+  assert.equal(orOnly.dialogLabel, "OpenRouter credits");
+
+  const combined = usagePillState({ remaining: 23.4, used: 10, total: 33.4, elevenlabs: el, chatgpt: cg });
+  assert.equal(combined.visible, true);
+  assert.equal(combined.ariaLabel, "OpenRouter credits: $23.40 left · ElevenLabs: 33.7K left");
+  assert.equal(combined.dialogLabel, "Usage and credits");
+
+  const chatGptOnly = usagePillState({ remaining: null, used: null, total: null, chatgpt: cg });
+  assert.equal(chatGptOnly.visible, true);
+  assert.equal(chatGptOnly.ariaLabel, "ChatGPT Pro");
 });

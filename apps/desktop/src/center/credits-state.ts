@@ -1,12 +1,35 @@
-// What the header's balance pill shows of the assistant's OpenRouter credits
-// (GetCredits), written as Beep writes them: whole dollars in the pill, cents
-// in its popover.
+// What the header's balance pill shows of the assistant's OpenRouter credits,
+// ElevenLabs character quota, and connected ChatGPT plan (GetCredits), written
+// as Beep writes them: whole dollars and compact counts in the pill, full
+// details in its popover.
+
+/// ElevenLabs subscription character quota.
+export interface ElevenLabsCredits {
+  used: number;
+  limit: number;
+  resets_at: number | null;
+  tier: string | null;
+}
+
+/// Connected ChatGPT plan and Thingy-tracked token usage.
+export interface ChatGptPlanSummary {
+  connected?: boolean;
+  plan: string | null;
+  email: string | null;
+  tokens_today: number;
+  tokens_week: number;
+  calls_today: number;
+  calls_week: number;
+  usage_url: string;
+}
 
 /// The server's answer: each amount in USD, null when it cannot say.
 export interface Credits {
   remaining: number | null;
   used: number | null;
   total: number | null;
+  elevenlabs?: ElevenLabsCredits | null;
+  chatgpt?: ChatGptPlanSummary | null;
 }
 
 /// The pill hides without a balance: no key on the server, a server too old
@@ -15,7 +38,34 @@ export type Balance =
   | { kind: "hidden" }
   | { kind: "shown"; short: string; remaining: string; used: string | null; total: string | null };
 
+export type ShownBalance = Extract<Balance, { kind: "shown" }>;
+
+/// Combined top-bar usage state across OpenRouter, ElevenLabs, and ChatGPT.
+export interface UsagePillState {
+  openrouter: ShownBalance | null;
+  elevenlabs: ElevenLabsCredits | null;
+  chatgpt: ChatGptPlanSummary | null;
+  visible: boolean;
+  ariaLabel: string;
+  dialogLabel: string;
+}
+
 export const HIDDEN: Balance = { kind: "hidden" };
+export const EMPTY_PILL: UsagePillState = {
+  openrouter: null,
+  elevenlabs: null,
+  chatgpt: null,
+  visible: false,
+  ariaLabel: "",
+  dialogLabel: "Usage and credits",
+};
+
+/// Above this much used, a quota bar turns amber (matching Beep).
+export const WARN_USED = 70;
+
+const HOUR_MIN = 60;
+const DAY_MIN = 24 * HOUR_MIN;
+const COMPACT = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 
 /// How often the pill reads again while the window shows, besides after each turn.
 export const REFRESH_MS = 5 * 60_000;
@@ -28,6 +78,68 @@ export function balance(credits: Credits | null): Balance {
   if (!credits || remaining === null) return HIDDEN;
   const used = amount(credits.used), total = amount(credits.total);
   return { kind: "shown", short: dollars(remaining, 0), remaining: dollars(remaining, 2), used: used === null ? null : dollars(used, 2), total: total === null ? null : dollars(total, 2) };
+}
+
+/// Normalizes a server `Credits` response into the header pill's view state.
+export function usagePillState(credits: Credits | null): UsagePillState {
+  if (!credits) return EMPTY_PILL;
+  const shown = balance(credits);
+  const openrouter = shown.kind === "shown" ? shown : null;
+  const elevenlabs = validElevenLabs(credits.elevenlabs ?? null);
+  const chatgpt = credits.chatgpt ?? null;
+  const visible = openrouter !== null || elevenlabs !== null || chatgpt !== null;
+  if (!visible) return EMPTY_PILL;
+
+  const parts: string[] = [];
+  if (openrouter) parts.push(pillLabel(openrouter));
+  if (elevenlabs) parts.push(`ElevenLabs: ${charactersLeft(elevenlabs)} left`);
+  if (!openrouter && !elevenlabs && chatgpt) parts.push(chatGptPlanLabel(chatgpt.plan));
+
+  const dialogLabel = openrouter && !elevenlabs && !chatgpt ? "OpenRouter credits" : "Usage and credits";
+  return { openrouter, elevenlabs, chatgpt, visible, ariaLabel: parts.join(" · "), dialogLabel };
+}
+
+function validElevenLabs(value: ElevenLabsCredits | null): ElevenLabsCredits | null {
+  if (!value) return null;
+  if (!Number.isFinite(value.used) || !Number.isFinite(value.limit)) return null;
+  if (value.limit <= 0) return null;
+  return value;
+}
+
+/// Share of ElevenLabs characters used, 0 to 100, rounded.
+export function charactersUsed(el: ElevenLabsCredits): number {
+  return el.limit > 0
+    ? Math.round(Math.min(100, Math.max(0, (el.used / el.limit) * 100)))
+    : 0;
+}
+
+/// ElevenLabs characters left, compact like Beep: "33.7K".
+export function charactersLeft(el: ElevenLabsCredits): string {
+  return COMPACT.format(Math.max(0, el.limit - el.used));
+}
+
+/// "in 12d 3h" or "in 45m", from Unix seconds.
+export function resetName(atUnixSec: number, nowMs: number): string {
+  const min = Math.max(1, Math.ceil((atUnixSec * 1000 - nowMs) / 60_000));
+  const days = Math.floor(min / DAY_MIN);
+  const hours = Math.floor((min % DAY_MIN) / HOUR_MIN);
+  const mins = min % HOUR_MIN;
+  const parts: [number, string][] = days > 0 ? [[days, "d"], [hours, "h"]] : hours > 0 ? [[hours, "h"], [mins, "m"]] : [[mins, "m"]];
+  return `in ${parts.filter(([n]) => n > 0).map(([n, unit]) => `${n}${unit}`).join(" ")}`;
+}
+
+/// "ElevenLabs: 33,700 of 100,000 characters left · resets in 12d".
+export function elevenLabsTitle(el: ElevenLabsCredits, nowMs: number): string {
+  const left = Math.max(0, el.limit - el.used).toLocaleString("en");
+  const reset = el.resets_at !== null ? ` · resets ${resetName(el.resets_at, nowMs)}` : "";
+  return `ElevenLabs: ${left} of ${el.limit.toLocaleString("en")} characters left${reset}`;
+}
+
+/// "ChatGPT Pro" for `pro`, "ChatGPT" when plan is unknown.
+export function chatGptPlanLabel(plan: string | null): string {
+  if (!plan) return "ChatGPT";
+  const word = plan.replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  return `ChatGPT ${word}`;
 }
 
 /// "$622" or "$622.32", rounded half away from zero; never "-$0".

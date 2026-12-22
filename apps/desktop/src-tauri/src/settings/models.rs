@@ -10,7 +10,8 @@ use thingy_proto::{
     GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ListRoutedModels, ModelEndpoint,
     ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
     ProviderRouting, ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels,
-    SetCompactionSettings, SetEmbeddingModel, SetProviderRouting, UsageDetails,
+    ServerKeysStatus, ServerServiceKey, SetCompactionSettings, SetEmbeddingModel,
+    SetProviderRouting, UsageDetails,
 };
 use uuid::Uuid;
 
@@ -212,4 +213,20 @@ pub async fn disconnect_provider_auth(
     provider: ModelProviderAuth,
 ) -> Result<ProviderAuthStatus> {
     thingy.disconnect_provider_auth(provider).await
+}
+
+/// Status of configurable server API keys; `None` from an older server.
+#[tauri::command]
+pub async fn server_keys(thingy: Service<'_>) -> Result<Option<ServerKeysStatus>> {
+    thingy.server_keys().await
+}
+
+/// Saves or clears a configurable server API key on the server.
+#[tauri::command]
+pub async fn set_server_key(
+    thingy: Service<'_>,
+    service: ServerServiceKey,
+    api_key: Option<String>,
+) -> Result<ServerKeysStatus> {
+    thingy.set_server_key(service, api_key).await
 }

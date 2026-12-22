@@ -8,7 +8,8 @@ test("the header shows what is left of the OpenRouter credits, with cents when o
   const errors = pageErrors(page);
   await openDesktop(page, { credits });
   const pill = page.getByRole("button", { name: "OpenRouter credits: $622.32 left" });
-  await expect(pill).toHaveText("OpenRouter $622 left");
+  await expect(pill).toHaveText("$622 left");
+  await expect(pill.locator(".cr-mk svg")).toHaveCount(1);
   // It sits at the right end of the header, left of the bell.
   const [pillBox, bellBox] = await Promise.all([pill.boundingBox(), page.locator(".nt-bell").boundingBox()]);
   expect(pillBox && bellBox && pillBox.x + pillBox.width <= bellBox.x).toBe(true);
@@ -49,4 +50,45 @@ test("a finished turn reads the balance again", async ({ page }) => {
   await expect(page.locator(".cr-pill b")).toHaveText("$622");
   await page.evaluate(() => { window.__navigation.respond("credits", { remaining: 600.2, used: 399.8, total: 1000 }); window.__navigation.emit("sessions-changed", ""); });
   await expect(page.locator(".cr-pill b")).toHaveText("$600", { timeout: 10_000 });
+});
+
+test("the header shows ElevenLabs characters left with icons and ChatGPT plan info in the popover", async ({ page }) => {
+  const combined = {
+    remaining: 23.4,
+    used: 76.6,
+    total: 100,
+    elevenlabs: {
+      used: 66_300,
+      limit: 100_000,
+      resets_at: Math.floor(Date.now() / 1000) + 5 * 86_400,
+      tier: "creator",
+    },
+    chatgpt: {
+      connected: true,
+      plan: "pro",
+      email: "person@example.com",
+      tokens_today: 4200,
+      tokens_week: 18_500,
+      calls_today: 3,
+      calls_week: 12,
+      usage_url: "https://chatgpt.com/settings/usage",
+    },
+  };
+  await openDesktop(page, { credits: combined });
+  const pill = page.locator(".cr-pill");
+  await expect(pill).toContainText("$23 left");
+  await expect(pill).toContainText("33.7K left");
+  await expect(pill.locator(".cr-mk svg")).toHaveCount(2);
+
+  await pill.click();
+  const pop = page.getByRole("dialog", { name: "Usage and credits" });
+  await expect(pop).toContainText("ElevenLabs · Creator");
+  await expect(pop).toContainText("66% used");
+  await expect(pop).toContainText("ChatGPT Pro");
+  await expect(pop).toContainText("person@example.com");
+  await expect(pop).toContainText("4.2k tokens · 3 calls");
+  await pop.getByRole("button", { name: "Manage ChatGPT usage" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "open_url").map(c => c.args),
+  )).toEqual([{ url: "https://chatgpt.com/settings/usage" }]);
 });

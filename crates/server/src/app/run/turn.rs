@@ -687,8 +687,8 @@ impl App {
                 )),
             ];
 
-            if let Some(search) = &self.tools.search {
-                plain.push(search.clone());
+            if let Some(search) = self.search() {
+                plain.push(search);
             }
 
             if server == tools::ServerAccess::Runs {
@@ -715,9 +715,7 @@ impl App {
                 said: said.clone(),
                 plain,
                 firecrawl: self
-                    .tools
-                    .firecrawl_key
-                    .as_ref()
+                    .firecrawl_key()
                     .map(|key| (key.expose_secret().to_owned(), desktop_linked)),
             }
         });
@@ -2073,11 +2071,11 @@ impl App {
         chat: Uuid,
         desktop_linked: bool,
     ) {
-        if let Some(search) = &self.tools.search {
-            registry.register(search.clone());
+        if let Some(search) = self.search() {
+            registry.register(search);
         }
 
-        if let Some(key) = &self.tools.firecrawl_key {
+        if let Some(key) = self.firecrawl_key() {
             register_web_tools(registry, key.expose_secret(), desktop_linked);
         }
 

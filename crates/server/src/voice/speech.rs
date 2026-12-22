@@ -12,7 +12,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 use thiserror::Error;
@@ -160,9 +160,9 @@ pub enum VoiceError {
 pub struct Voice {
     pub(super) provider: Arc<dyn LlmProvider>,
     /// Mistral, which transcribes in place of `provider` when set.
-    pub(super) mistral: Option<Arc<dyn LlmProvider>>,
+    pub(super) mistral: RwLock<Option<Arc<dyn LlmProvider>>>,
     /// ElevenLabs, which speaks in place of `provider` when set.
-    pub(super) speaker: Option<Arc<dyn LlmProvider>>,
+    pub(super) speaker: RwLock<Option<Arc<dyn LlmProvider>>>,
     pub(super) config: VoiceConfig,
     pub(super) permits: Semaphore,
     /// When each user's recent calls were made, oldest first.
@@ -214,8 +214,8 @@ impl Voice {
     ) -> Self {
         Self {
             provider,
-            mistral,
-            speaker: None,
+            mistral: RwLock::new(mistral),
+            speaker: RwLock::new(None),
             config,
             permits: Semaphore::new(MAX_CALLS),
             calls: Mutex::default(),
@@ -226,9 +226,19 @@ impl Voice {
 
     /// Speaks through ElevenLabs, with `elevenlabs_speech_model` and
     /// `elevenlabs_voice`, instead of the provider's `speech_model`.
-    pub fn speaking_with(mut self, elevenlabs: Arc<dyn LlmProvider>) -> Self {
-        self.speaker = Some(elevenlabs);
+    pub fn speaking_with(self, elevenlabs: Arc<dyn LlmProvider>) -> Self {
+        self.set_speaker(Some(elevenlabs));
         self
+    }
+
+    /// Hot-swaps the ElevenLabs speaker provider at runtime.
+    pub fn set_speaker(&self, speaker: Option<Arc<dyn LlmProvider>>) {
+        *self.speaker.write().unwrap_or_else(PoisonError::into_inner) = speaker;
+    }
+
+    /// Hot-swaps the Mistral transcription provider at runtime.
+    pub fn set_mistral(&self, mistral: Option<Arc<dyn LlmProvider>>) {
+        *self.mistral.write().unwrap_or_else(PoisonError::into_inner) = mistral;
     }
 
     pub fn config(&self) -> &VoiceConfig {
@@ -262,7 +272,12 @@ impl Voice {
     }
 
     pub(super) async fn synthesize(&self, text: &str) -> Result<Vec<u8>, VoiceError> {
-        let (provider, model, voice) = match &self.speaker {
+        let speaker = self
+            .speaker
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (provider, model, voice) = match &speaker {
             Some(speaker) => (
                 speaker,
                 self.config.elevenlabs_speech_model.as_str(),
@@ -323,7 +338,12 @@ impl Voice {
     pub async fn transcribe(&self, user: &str, audio: &Upload) -> Result<String, VoiceError> {
         let media_type = voice_type(audio)?;
         count(&self.calls, user, RATE_CALLS)?;
-        let (provider, model) = match &self.mistral {
+        let mistral = self
+            .mistral
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (provider, model) = match &mistral {
             Some(mistral) => (mistral, self.config.mistral_transcription_model.as_str()),
             None => (
                 &self.provider,

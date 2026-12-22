@@ -77,9 +77,10 @@ pub(super) async fn get_owner_models(cx: Cx, _: GetOwnerModels) -> Reply<OwnerMo
     Ok(cx.app.owner_models(&cx.user).await?)
 }
 
-/// What is left of the server's OpenRouter balance.
+/// What is left of the server's OpenRouter balance, ElevenLabs allowance,
+/// and connected ChatGPT plan summary.
 pub(super) async fn get_credits(cx: Cx, _: GetCredits) -> Reply<Credits> {
-    Ok(cx.app.credits().await)
+    Ok(cx.app.credits(&cx.user).await)
 }
 
 /// What the server's OpenRouter key spent, and the caller's chat's usage.
@@ -163,6 +164,20 @@ pub(super) async fn disconnect_provider_auth(
     DisconnectProviderAuth { provider }: DisconnectProviderAuth,
 ) -> Reply<ProviderAuthStatus> {
     cx.app.disconnect_provider_auth(&cx.user, provider).await
+}
+
+/// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+pub(super) async fn get_server_keys(cx: Cx, _: GetServerKeys) -> Reply<ServerKeysStatus> {
+    Ok(cx.app.server_keys_status(&cx.user).await?)
+}
+
+/// Saves or clears a configurable server API key and activates it live.
+pub(super) async fn set_server_key(
+    cx: Cx,
+    SetServerKey { service, api_key }: SetServerKey,
+) -> Reply<ServerKeysStatus> {
+    let secret = api_key.map(|text| SecretString::from(text.expose().to_owned()));
+    cx.app.set_server_key(&cx.user, service, secret).await
 }
 
 /// The languages the caller speaks to Thingy.

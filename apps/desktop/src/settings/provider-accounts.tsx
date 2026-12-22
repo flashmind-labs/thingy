@@ -43,9 +43,7 @@ export function ProviderAccounts(p: {
         </div>
         {s.can_change && <div className="dprovider-actions">
           {s.openrouter_connected
-            ? (s.openrouter_source === "oauth"
-              ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
-              : <span className="dmuted">Managed in config.toml</span>)
+            ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
             : <button type="button" className="dbtn small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
         </div>}
       </div>

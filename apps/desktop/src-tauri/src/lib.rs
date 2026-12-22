@@ -325,6 +325,8 @@ pub fn run() {
             settings::models::provider_auth,
             settings::models::connect_provider_auth,
             settings::models::disconnect_provider_auth,
+            settings::models::server_keys,
+            settings::models::set_server_key,
             settings::secrets::list_secrets,
             settings::secrets::add_secret,
             settings::secrets::update_secret,

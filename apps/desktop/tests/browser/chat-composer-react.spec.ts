@@ -332,3 +332,56 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
 });
+
+test("model picker left provider rail switches between ChatGPT and OpenRouter models", async ({ page }) => {
+  const owner = {
+    can_change: true,
+    chat: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: "low", default_thinking: "low" },
+    voice: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: null, default_thinking: "low" },
+    background: null,
+    suggested: ["openai:gpt-6.2-sol", "openai/gpt-6.3-astra"],
+    jobs: [],
+  };
+  const choices = {
+    models: [
+      { id: "openai:gpt-6.2-sol", name: "ChatGPT: GPT-6.2 Sol", context_length: 272_000, input_price: null, output_price: null, images: true, audio: false, suggested: true, first_token_ms: null, reasoning: true },
+      { id: "openai/gpt-6.3-astra", name: "OpenAI: GPT-6.3 Astra", context_length: 400_000, input_price: 1.25, output_price: 10, images: true, audio: false, suggested: true, first_token_ms: 400, reasoning: true },
+    ],
+    decision_models: [],
+  };
+  const provider_auth = {
+    can_change: true,
+    needs_setup: false,
+    chatgpt_connected: true,
+    chatgpt_email: "person@example.com",
+    chatgpt_plan: "pro",
+    chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+    openrouter_connected: true,
+    openrouter_source: "oauth",
+    embeddings_enabled: true,
+  };
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: owner,
+    owner_model_choices: choices,
+    provider_auth,
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
+
+  const modelBtn = page.locator("#modelAsk");
+  await modelBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
+  const rail = dialog.getByRole("group", { name: "Provider" });
+  await expect(rail.getByRole("button", { name: "OpenRouter" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByRole("option", { name: /GPT 6\.2 Sol/ })).toHaveCount(0);
+
+  await rail.getByRole("button", { name: "ChatGPT" }).click();
+  await expect(rail.getByRole("button", { name: "ChatGPT" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByRole("option", { name: /GPT 6\.2 Sol/ })).toBeVisible();
+  await dialog.getByRole("option", { name: /GPT 6\.2 Sol/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.2 Sol, Thinking: Low (default)");
+});

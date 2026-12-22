@@ -1,19 +1,38 @@
-// The composer's Beep-style combined model and thinking picker: one compact pill
-// opening a two-column popover with searchable single-line models on the left
-// and thinking levels on the right.
+// The composer's Beep-style combined provider, model and thinking picker: one
+// compact pill opening a three-column popover with providers on the left,
+// searchable single-line models in the middle and thinking levels on the right.
 
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { Icon } from "../ui/icons.tsx";
+import { Icon, providerMark } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
-import { isChatGptModel, type ProviderAuthStatus, makerLogo, type ListedModel } from "../settings/models-state.ts";
-import { chatModelHeading, chatModelRowKey, chatModelRows, chatModelRowValue, chatModelTooltip, modelPillView, placeModelPicker, shortModelName, type ChatModelRow, type PickerPlacement } from "./model-state.ts";
+import { type ProviderAuthStatus, makerLogo, type ListedModel } from "../settings/models-state.ts";
+import {
+  chatModelHeading,
+  chatModelRowKey,
+  chatModelRows,
+  chatModelRowValue,
+  chatModelTooltip,
+  initialPickerProvider,
+  modelPillView,
+  placeModelPicker,
+  providerRailItems,
+  shortModelName,
+  type ChatModelRow,
+  type ModelPickerProvider,
+  type PickerPlacement,
+} from "./model-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 function Badge({ id }: { id: string }) {
   const logo = makerLogo(id);
   if (!logo) return <span className="dvendor" aria-hidden="true"><Icon name="paneModel" /></span>;
   return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
+}
+
+function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
+  const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");
+  return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
 }
 
 function Check() {
@@ -29,7 +48,7 @@ interface Lit {
   readonly by: "keys" | "pointer";
 }
 
-const DEFAULT_WIDTH = 540;
+const DEFAULT_WIDTH = 680;
 const DEFAULT_HEIGHT = 360;
 
 export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, thinkingOverride, setModelPick, setPick, providerAuth, openUsage }: {
@@ -45,6 +64,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [provider, setProvider] = useState<ModelPickerProvider>("open_router");
   const [lit, setLit] = useState<Lit | null>(null);
   const [place, setPlace] = useState<PickerPlacement | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -59,11 +79,14 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   const activeListed = all.find(model => model.id === activeId) ?? bare(activeId);
   const defaultListed = all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? "");
 
+  const rail = providerRailItems(providerAuth, all);
+  const activeProviderLabel = rail.find(item => item.id === provider)?.label ?? "Model";
+
   const activeThinking = thinkingOverride ?? settingsThinking;
   const isDefaultThinking = thinkingOverride === null;
   const reasons = activeListed.reasoning !== false;
 
-  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query) : { rows: [] as readonly ChatModelRow[], more: 0 };
+  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query, provider) : { rows: [] as readonly ChatModelRow[], more: 0 };
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 
@@ -81,6 +104,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   };
 
   const openWith = (initialQuery: string) => {
+    setProvider(initialPickerProvider(activeId, rail));
     setQuery(initialQuery);
     setLit(null);
     setPlace(null);
@@ -113,7 +137,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, rows.length]);
+  }, [open, provider, rows.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -133,8 +157,6 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     list.current?.querySelector<HTMLElement>(`[data-index="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
   }, [highlight, lit, open]);
 
-
-
   const isSelectedRow = (row: ChatModelRow): boolean => {
     if (row.thinking !== null) return false;
     switch (row.kind) {
@@ -152,6 +174,12 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   const pickThinkingLevel = (level: ThinkingLevel | null) => {
     setPick(level);
+  };
+
+  const selectProvider = (next: ModelPickerProvider) => {
+    setProvider(next);
+    setLit(null);
+    search.current?.focus();
   };
 
   const move = (index: number) => {
@@ -243,11 +271,26 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       ref={dialog}
       className="dmodel-pick"
       role="dialog"
-      aria-label="Model and thinking"
+      aria-label="Provider, model and thinking"
       style={dialogStyle}
       data-keeps-escape=""
       onKeyDown={onDialogKeyDown}
     >
+      <div className="dmodel-rail" role="group" aria-label="Provider">
+        {rail.map(item => <button
+          key={item.id}
+          type="button"
+          data-provider={item.id}
+          aria-pressed={item.id === provider}
+          title={item.enabled ? item.label : `${item.label} (not connected)`}
+          disabled={!item.enabled}
+          onClick={() => selectProvider(item.id)}
+        >
+          <ProviderBadge provider={item.id} />
+          <span className="dmodel-rname">{item.label}</span>
+        </button>)}
+      </div>
+
       <div className="dmodel-list">
         <div className="dmodel-find">
           <input
@@ -260,7 +303,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={highlight >= 0 ? `${listId}-${highlight}` : undefined}
-            placeholder="Search models…"
+            placeholder={`Search ${activeProviderLabel} models…`}
             autoComplete="off"
             spellCheck={false}
             value={query}
@@ -271,7 +314,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
         <div className="dmodel-rows" role="listbox" id={listId} ref={list} aria-label="Model for this turn">
           {rows.map((row, index) => {
             const key = chatModelRowKey(row);
-            const heading = chatModelHeading(rows, index, query);
+            const heading = chatModelHeading(rows, index, query, provider);
             const active = isSelectedRow(row);
             const hi = index === highlight;
             const badgeId = row.kind === "default" ? row.model : row.kind === "listed" ? row.model.id : row.id;
@@ -299,8 +342,14 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
               </button>
             </Fragment>;
           })}
-          {!rows.length && <p className="dmodel-none" role="status">No model matches. Type vendor/model or openai:&lt;model&gt; to use it anyway.</p>}
-          {(isChatGptModel(activeId) || providerAuth?.chatgpt_connected) && <p className="dmodel-none">Using ChatGPT plan · <button type="button" className="dlink" onClick={() => openUsage(providerAuth?.chatgpt_usage_url ?? "https://chatgpt.com/settings/usage")}>Manage usage</button></p>}
+          {!rows.length && <p className="dmodel-none" role="status">
+            {provider === "chat_gpt"
+              ? "No ChatGPT model matches. Type openai:<model> to use it anyway."
+              : "No OpenRouter model matches. Type vendor/model to use it anyway."}
+          </p>}
+          {provider === "chat_gpt" && providerAuth?.chatgpt_connected && <p className="dmodel-none">
+            Using ChatGPT plan · <button type="button" className="dlink" onClick={() => openUsage(providerAuth.chatgpt_usage_url)}>Manage usage</button>
+          </p>}
           {more > 0 && <p className="dmodel-none" role="status">{more} more: keep typing to narrow.</p>}
         </div>
       </div>

@@ -1425,8 +1425,19 @@ main.cwin > .settings-nav {
   height: 42px;
 }
 .chat-options .dmodel-pick {
-  grid-template-columns: minmax(0, 1fr) clamp(100px, 28vw, 160px);
+  grid-template-columns: 44px minmax(0, 1fr) clamp(96px, 26vw, 150px);
   --pick-foot: 0px;
+}
+.chat-options .dmodel-rail {
+  padding: 8px 4px;
+}
+.chat-options .dmodel-rail button {
+  justify-content: center;
+  min-height: 44px;
+  padding: 0;
+}
+.chat-options .dmodel-rail .dmodel-rname {
+  display: none;
 }
 .chat-options .dmodel-foot {
   display: none;

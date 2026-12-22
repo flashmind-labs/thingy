@@ -34,14 +34,14 @@ use super::{
         disconnect_app, disconnect_provider_auth, finish_app_auth, finish_mcp_auth,
         finish_provider_auth, get_agents, get_app_permissions, get_app_tools,
         get_compaction_settings, get_composio_integration, get_credits, get_email_attachment,
-        get_models, get_owner_models, get_provider_auth, get_provider_routing,
+        get_models, get_owner_models, get_provider_auth, get_provider_routing, get_server_keys,
         get_speaking_languages, get_usage_details, list_app_accounts, list_apps, list_mcp_servers,
         list_mcp_tools, list_model_endpoints, list_owner_model_choices, list_routed_models,
         read_email, remove_app_account, remove_mcp_server, rename_mcp_server, search_apps,
         set_agents, set_app_permissions, set_auto_model, set_compaction_settings,
         set_composio_integration, set_job_thinking, set_mcp_auth, set_mcp_proxy, set_mcp_tool,
-        set_model, set_owner_model, set_provider_routing, set_speaking_languages, set_thinking,
-        start_app_auth, start_provider_auth, test_owner_model,
+        set_model, set_owner_model, set_provider_routing, set_server_key, set_speaking_languages,
+        set_thinking, start_app_auth, start_provider_auth, test_owner_model,
     },
     *,
 };
@@ -121,6 +121,8 @@ pub fn router() -> Router {
         .call(start_provider_auth)
         .call(finish_provider_auth)
         .call(disconnect_provider_auth)
+        .call(get_server_keys)
+        .call(set_server_key)
         .call(get_credits)
         .call(get_usage_details)
         .call(get_context_usage)

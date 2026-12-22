@@ -154,9 +154,9 @@ ffi_structs! {
         pub default_thinking: Option<ReasoningLevel>,
     }
 
-    /// What is left of the server's OpenRouter balance, in USD. Each amount
-    /// is `None` when the server cannot read it, such as with no OpenRouter
-    /// key: the app then shows no balance.
+    /// What is left of the server's OpenRouter balance (in USD), ElevenLabs
+    /// character allowance, and connected ChatGPT plan summary. Each amount is
+    /// `None` when the server cannot read it, such as with no configured key.
     pub struct Credits {
         /// Left to spend: the account's credits less its usage, or what is
         /// left of the key's own limit when the account cannot be read.
@@ -168,6 +168,44 @@ ffi_structs! {
         /// Bought so far, or the key's limit.
         #[serde(default)]
         pub total: Option<f64>,
+        /// What is left of the server's ElevenLabs subscription characters, when configured.
+        #[serde(default)]
+        pub elevenlabs: Option<ElevenLabsCredits>,
+        /// Connected ChatGPT plan info and Thingy's tracked token usage, when connected.
+        #[serde(default)]
+        pub chatgpt: Option<ChatGptPlanSummary>,
+    }
+
+    /// What is left of the server's ElevenLabs subscription characters.
+    pub struct ElevenLabsCredits {
+        /// Characters used in the current billing window.
+        pub used: u64,
+        /// Total character allowance for the current billing window.
+        pub limit: u64,
+        /// Unix epoch seconds when the character allowance next resets.
+        #[serde(default)]
+        pub resets_at: Option<u64>,
+        /// Subscription tier name, such as `starter` or `creator`.
+        #[serde(default)]
+        pub tier: Option<String>,
+    }
+
+    /// Connected ChatGPT plan metadata and Thingy's tracked token usage.
+    pub struct ChatGptPlanSummary {
+        pub connected: bool,
+        #[serde(default)]
+        pub email: Option<String>,
+        #[serde(default)]
+        pub plan: Option<String>,
+        pub usage_url: String,
+        #[serde(default)]
+        pub tokens_today: u64,
+        #[serde(default)]
+        pub tokens_week: u64,
+        #[serde(default)]
+        pub calls_today: u32,
+        #[serde(default)]
+        pub calls_week: u32,
     }
 
     /// How full a chat's context is, in tokens: what its last prompt took of
@@ -795,4 +833,67 @@ wire_structs! {
         pub auth_url: String,
         pub state: String,
     }
+
+    /// Status of one configurable server API key (never contains the secret).
+    pub struct ServerServiceKeyStatus {
+        pub service: ServerServiceKey,
+        pub configured: bool,
+        pub source: ServerKeySource,
+        /// Last four characters of the active key, when configured.
+        #[serde(default)]
+        pub last4: Option<String>,
+    }
+
+    /// Configurable server API keys and whether the caller may change them.
+    pub struct ServerKeysStatus {
+        pub can_change: bool,
+        pub keys: Vec<ServerServiceKeyStatus>,
+    }
+}
+
+/// Optional server API keys managed in Settings > Models.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ServerServiceKey {
+    Firecrawl,
+    ElevenLabs,
+    Mistral,
+    OpenAi,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a configurable server API key came from.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ServerKeySource {
+    None,
+    Saved,
+    Config,
+    #[serde(other)]
+    Unknown,
 }

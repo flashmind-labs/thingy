@@ -7,7 +7,7 @@ import { ServerView } from "./server-view.tsx";
 import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import { settingOf, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus } from "./models-state.ts";
+import { settingOf, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
@@ -134,6 +134,8 @@ export const SET: {
   decisionChoices: ListedModel[] | null;
   /// Connected status of ChatGPT plan usage and OpenRouter; null until loaded or on older servers.
   providerAuth: ProviderAuthStatus | null;
+  /// Configurable server API keys; null until loaded or on older servers.
+  serverKeys: ServerKeysStatus | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
@@ -144,7 +146,7 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -215,6 +217,10 @@ function loadServerParts(alive: () => boolean) {
   invoke<ProviderAuthStatus | null>("provider_auth").then(a => {
     SET.providerAuth = a;
     syncProviderAuth(a);
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  invoke<ServerKeysStatus | null>("server_keys").then(k => {
+    SET.serverKeys = k;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
@@ -561,6 +567,8 @@ function localView(kind: LocalView): ReactNode {
       providerAuth: SET.providerAuth, providerAuthBusy, providerAuthError,
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
+      serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
+      setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
@@ -749,10 +757,36 @@ async function runProviderAuth(command: "connect_provider_auth" | "disconnect_pr
     }
     if (embedding) SET.embedding = embedding;
     refreshChatModels();
+    window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
   } catch (error) {
     providerAuthError = String(error);
   } finally {
     providerAuthBusy = null;
+    redrawSettings();
+  }
+}
+
+let serverKeyBusy: ServerServiceKey | null = null, serverKeyError: string | null = null;
+async function saveServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean> {
+  if (serverKeyBusy !== null) return false;
+  serverKeyBusy = service;
+  serverKeyError = null;
+  redrawSettings();
+  try {
+    SET.serverKeys = await invoke<ServerKeysStatus>("set_server_key", { service, apiKey });
+    const [embedding, auth] = await Promise.all([
+      invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
+      invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
+    ]);
+    if (embedding) SET.embedding = embedding;
+    if (auth) { SET.providerAuth = auth; syncProviderAuth(auth); }
+    window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
+    return true;
+  } catch (error) {
+    serverKeyError = String(error);
+    return false;
+  } finally {
+    serverKeyBusy = null;
     redrawSettings();
   }
 }

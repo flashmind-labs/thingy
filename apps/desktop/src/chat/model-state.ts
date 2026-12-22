@@ -2,8 +2,40 @@
 // combined model and thinking picker in the composer.
 
 import { z } from "zod/v4";
-import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel } from "../settings/models-state.ts";
+import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
+
+/// Model provider shown in the model picker's left rail.
+export type ModelPickerProvider = "chat_gpt" | "open_router";
+
+/// One entry in the model picker's left provider rail.
+export interface ProviderRailItem {
+  readonly id: ModelPickerProvider;
+  readonly label: string;
+  readonly enabled: boolean;
+}
+
+/// Which provider serves `id`.
+export function providerOfModel(id: string): ModelPickerProvider {
+  return isChatGptModel(id) ? "chat_gpt" : "open_router";
+}
+
+/// Providers shown in the model picker's left rail, enabled when connected or present in `models`.
+export function providerRailItems(providerAuth: ProviderAuthStatus | null, models: readonly ListedModel[]): readonly ProviderRailItem[] {
+  const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
+  const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected : models.some(model => !isChatGptModel(model.id));
+  return [
+    { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt },
+    { id: "open_router", label: "OpenRouter", enabled: hasOpenRouter },
+  ];
+}
+
+/// Picks which provider rail tab to highlight when opening the model picker.
+export function initialPickerProvider(activeId: string, rail: readonly ProviderRailItem[]): ModelPickerProvider {
+  const active = providerOfModel(activeId);
+  if (rail.some(item => item.id === active && item.enabled)) return active;
+  return rail.find(item => item.enabled)?.id ?? active;
+}
 
 /// Per-chat model overrides, and the one picked for a new chat before its first turn.
 export interface ModelPicks {
@@ -235,12 +267,20 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
 /// Builds the Beep-style single-line rows for `query`: `Default` with the Settings
 /// model right-aligned, then listed models (suggested first), plus a thinking-level
 /// reading (e.g. `sonnet high`) when a search word names a thinking level, and a typed
-/// `vendor/model` fallback when not listed.
-export function chatModelRows(models: readonly ListedModel[], defaultModel: ListedModel, query: string): ChatModelSearch {
+/// `vendor/model` or `openai:<model>` fallback when not listed. When `provider` is set,
+/// rows are scoped to that provider.
+export function chatModelRows(
+  models: readonly ListedModel[],
+  defaultModel: ListedModel,
+  query: string,
+  provider?: ModelPickerProvider,
+): ChatModelSearch {
+  const scoped = provider ? models.filter(model => providerOfModel(model.id) === provider) : models;
+  const includeDefault = !provider || providerOfModel(defaultModel.id) === provider;
   const trimmed = query.trim();
   const words = wordsOf(trimmed);
   const searching = words.length > 0;
-  const groups = shortNameGroups(models);
+  const groups = shortNameGroups(scoped);
   const defaultShort = shortModelName(defaultModel.name);
   const defaultText = normalizeSearch(`default ${defaultShort} ${defaultModel.name} ${defaultModel.id}`);
 
@@ -252,11 +292,11 @@ export function chatModelRows(models: readonly ListedModel[], defaultModel: List
     return { kind: "listed", model, label, note, thinking };
   };
 
-  const exactFound = filterModels(models, words);
+  const exactFound = filterModels(scoped, words);
   const exactShown = exactFound.slice(0, SHOWN);
   const rows: ChatModelRow[] = exactShown.map(model => makeListed(model, null));
 
-  const defaultMatches = !words.length || words.every(word => defaultText.includes(word));
+  const defaultMatches = includeDefault && (!words.length || words.every(word => defaultText.includes(word)));
   if (defaultMatches) {
     const defaultRow: ChatModelRow = { kind: "default", model: defaultModel.id, label: "Default", note: defaultShort, thinking: null };
     if (words.length && rows.length) rows.push(defaultRow);
@@ -271,9 +311,9 @@ export function chatModelRows(models: readonly ListedModel[], defaultModel: List
       const rest = words.filter(word => !startsThinking(word, choice));
       if (rest.length === words.length) continue;
 
-      const restMatches = filterModels(models, rest).filter(model => model.reasoning !== false || choice.pick === "off");
+      const restMatches = filterModels(scoped, rest).filter(model => model.reasoning !== false || choice.pick === "off");
       if (rest.length === 0) {
-        if (defaultModel.reasoning !== false || choice.pick === "off") {
+        if (includeDefault && (defaultModel.reasoning !== false || choice.pick === "off")) {
           rows.push({ kind: "default", model: defaultModel.id, label: `Default · ${choice.label}`, note: defaultShort, thinking: choice.pick });
         }
         continue;
@@ -287,7 +327,7 @@ export function chatModelRows(models: readonly ListedModel[], defaultModel: List
   }
 
   const typed = typedModel(trimmed);
-  if (typed.ok && !models.some(model => model.id === typed.id)) {
+  if (typed.ok && (!provider || providerOfModel(typed.id) === provider) && !scoped.some(model => model.id === typed.id)) {
     rows.push({ kind: "typed", id: typed.id, label: `Use ${typed.id}`, note: "not listed", thinking: null });
   }
 
@@ -314,9 +354,15 @@ export function chatModelRowValue(row: ChatModelRow): string | null {
 }
 
 /// Subtle section heading over `rows[index]` when not searching.
-export function chatModelHeading(rows: readonly ChatModelRow[], index: number, query: string): "ChatGPT plan" | "Recommended" | "All models" | null {
+export function chatModelHeading(
+  rows: readonly ChatModelRow[],
+  index: number,
+  query: string,
+  provider?: ModelPickerProvider,
+): "ChatGPT plan" | "Recommended" | "All models" | null {
   const row = rows[index];
   if (query.trim() || row?.kind !== "listed") return null;
+  if (provider === "chat_gpt") return null;
   const group = isChatGptModel(row.model.id) ? "ChatGPT plan" : row.model.suggested ? "Recommended" : "All models";
   const before = rows[index - 1];
   const prev = before?.kind === "listed"

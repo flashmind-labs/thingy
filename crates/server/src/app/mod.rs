@@ -18,9 +18,11 @@ mod notify;
 mod owner_models;
 mod provider_auth;
 mod provider_routing;
+mod server_keys;
 
 pub use provider_auth::ProviderAuthRuntime;
 pub use provider_routing::BackgroundModel;
+pub use server_keys::{ConfigServiceKeys, ServerKeysRuntime, build_realtime, build_speaker};
 mod run;
 mod skills;
 mod starters;
@@ -96,8 +98,12 @@ pub struct App {
     catalog: owner_models::Catalog,
     /// The server's OpenRouter balance, kept a few seconds for the app's header.
     credits: credits::OpenRouterCredits,
+    /// The server's ElevenLabs subscription balance, kept briefly for the app's header.
+    elevenlabs_credits: credits::ElevenLabsCreditsReader,
     /// Live OAuth state for ChatGPT and OpenRouter providers, when enabled.
     provider_auth: Option<Arc<ProviderAuthRuntime>>,
+    /// Live configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+    server_keys: Arc<ServerKeysRuntime>,
     /// What a new `User` is built from.
     shared: Shared,
     /// Every user signed in since the server started, by id.
@@ -119,7 +125,7 @@ pub struct App {
     /// Speaks voice notes and transcribes spoken replies.
     voice: Voice,
     /// Transcribes speech live, for `Transcribe`.
-    realtime: Arc<dyn RealtimeStt>,
+    realtime: RwLock<Arc<dyn RealtimeStt>>,
     /// Live transcriptions running at once, server-wide.
     live_transcriptions: voice::LiveSlots,
     /// The realtime live engines set up here (`LiveTalk`).
@@ -186,6 +192,8 @@ pub struct ServerTools {
     pub background_models: Vec<BackgroundModel>,
     /// The OpenRouter key, for the balance the app shows; none shows no balance.
     pub openrouter_key: Option<SecretString>,
+    /// The ElevenLabs key, for the subscription balance the app shows; none shows no balance.
+    pub elevenlabs_key: Option<SecretString>,
     /// The server's public base URL / custom domain for inbound webhooks.
     pub public_url: Option<String>,
     /// The local HTTP listen address, for setting up tunnels/proxies.
@@ -194,12 +202,14 @@ pub struct ServerTools {
     pub server_id: Option<EndpointId>,
     /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
+    /// Live configurable server service keys runtime.
+    pub server_keys: Option<Arc<ServerKeysRuntime>>,
 }
 
 /// The part of `ServerTools` a run registers itself.
 struct RunTools {
-    search: Option<Arc<SearchTool>>,
-    firecrawl_key: Option<SecretString>,
+    search: RwLock<Option<Arc<SearchTool>>>,
+    firecrawl_key: RwLock<Option<SecretString>>,
     decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     transitous: Option<Arc<Transitous>>,
 }
@@ -286,10 +296,12 @@ impl App {
             memory_model,
             background_models,
             openrouter_key,
+            elevenlabs_key,
             public_url,
             http_listen,
             server_id,
             provider_auth,
+            server_keys,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -325,10 +337,17 @@ impl App {
             picked: RwLock::default(),
             catalog: owner_models::Catalog::default(),
             credits: credits::OpenRouterCredits::new(openrouter_key),
+            elevenlabs_credits: credits::ElevenLabsCreditsReader::new(elevenlabs_key),
             provider_auth,
+            server_keys: server_keys.unwrap_or_else(|| {
+                Arc::new(ServerKeysRuntime::from_config(&ConfigServiceKeys {
+                    firecrawl: firecrawl_key.clone(),
+                    ..Default::default()
+                }))
+            }),
             tools: RunTools {
-                search,
-                firecrawl_key,
+                search: RwLock::new(search),
+                firecrawl_key: RwLock::new(firecrawl_key),
                 decision,
                 transitous,
             },
@@ -342,7 +361,7 @@ impl App {
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             voice,
-            realtime: realtime.unwrap_or_else(|| Arc::new(Unavailable)),
+            realtime: RwLock::new(realtime.unwrap_or_else(|| Arc::new(Unavailable))),
             live_transcriptions: voice::LiveSlots::default(),
             brains,
             public_url: RwLock::new(
@@ -367,7 +386,28 @@ impl App {
 
     /// The server's Firecrawl search tool, if configured.
     pub(crate) fn search(&self) -> Option<Arc<SearchTool>> {
-        self.tools.search.clone()
+        self.tools
+            .search
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The server's Firecrawl API key, if configured.
+    pub(crate) fn firecrawl_key(&self) -> Option<SecretString> {
+        self.tools
+            .firecrawl_key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The server's live speech-to-text backend.
+    pub(crate) fn realtime_stt(&self) -> Arc<dyn RealtimeStt> {
+        self.realtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The server's configured public base URL / custom domain, if any.

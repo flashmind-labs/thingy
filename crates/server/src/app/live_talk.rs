@@ -48,7 +48,7 @@ pub enum TalkError {
 impl App {
     /// The live engines, with whether each is set up here.
     pub fn live_engines(&self) -> Vec<LiveEngineInfo> {
-        self.brains.infos(self.realtime.available())
+        self.brains.infos(self.realtime_stt().available())
     }
 
     /// Runs one `LiveTalk` session until the app stops sending audio, the

@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adoptModel, chatModelHeading, chatModelRows, chatModelRowValue, chatModelTooltip, chooseModel, modelOverrideOf, modelPillView, NO_MODEL_PICKS, parseModelPicks, placeModelPicker, shortModelName } from "../src/chat/model-state.ts";
+import {
+  adoptModel,
+  chatModelHeading,
+  chatModelRows,
+  chatModelRowValue,
+  chatModelTooltip,
+  chooseModel,
+  initialPickerProvider,
+  modelOverrideOf,
+  modelPillView,
+  NO_MODEL_PICKS,
+  parseModelPicks,
+  placeModelPicker,
+  providerOfModel,
+  providerRailItems,
+  shortModelName,
+} from "../src/chat/model-state.ts";
 import type { ListedModel } from "../src/settings/models-state.ts";
 
 const sampleModels: ListedModel[] = [
@@ -130,4 +146,55 @@ test("modelPillView and placeModelPicker compute combined label and popover geom
   const clamped = placeModelPicker({ top: 100, left: 40, width: 140, height: 28 }, { width: 540, height: 360 }, { width: 800, height: 300 });
   assert.equal(clamped.left, 8);
   assert.equal(clamped.maxHeight, 158);
+});
+
+test("provider rail filters model rows by provider and selects initial tab from active model", () => {
+  const cgModel: ListedModel = {
+    id: "openai:gpt-6.2-sol",
+    name: "ChatGPT: GPT-6.2 Sol",
+    context_length: 272_000,
+    input_price: null,
+    output_price: null,
+    images: true,
+    audio: false,
+    suggested: true,
+    first_token_ms: null,
+    reasoning: true,
+  };
+  const all = [cgModel, ...sampleModels];
+  assert.equal(providerOfModel("openai:gpt-6.2-sol"), "chat_gpt");
+  assert.equal(providerOfModel("openai/gpt-6.3-astra"), "open_router");
+
+  const rail = providerRailItems({
+    can_change: true,
+    needs_setup: false,
+    chatgpt_connected: true,
+    chatgpt_email: "person@example.com",
+    chatgpt_plan: "pro",
+    chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+    openrouter_connected: true,
+    openrouter_source: "oauth",
+    embeddings_enabled: true,
+  }, all);
+  assert.deepEqual(rail, [
+    { id: "chat_gpt", label: "ChatGPT", enabled: true },
+    { id: "open_router", label: "OpenRouter", enabled: true },
+  ]);
+  assert.equal(initialPickerProvider("openai:gpt-6.2-sol", rail), "chat_gpt");
+  assert.equal(initialPickerProvider("openai/gpt-6.3-astra", rail), "open_router");
+
+  // Default is OpenRouter, so ChatGPT tab lists only ChatGPT models without Default or redundant heading.
+  const cgRows = chatModelRows(all, sampleModels[0], "", "chat_gpt");
+  assert.equal(cgRows.rows.length, 1);
+  assert.equal(cgRows.rows[0].kind, "listed");
+  assert.equal(chatModelHeading(cgRows.rows, 0, "", "chat_gpt"), null);
+
+  // OpenRouter tab lists Default + OpenRouter models only.
+  const orRows = chatModelRows(all, sampleModels[0], "", "open_router");
+  assert.equal(orRows.rows[0].kind, "default");
+  assert.equal(orRows.rows.some(row => row.kind === "listed" && row.model.id === "openai:gpt-6.2-sol"), false);
+
+  // Typed model only appears in the matching provider tab.
+  assert.equal(chatModelRows(all, sampleModels[0], "openai:gpt-7", "chat_gpt").rows.length, 1);
+  assert.equal(chatModelRows(all, sampleModels[0], "openai:gpt-7", "open_router").rows.length, 0);
 });

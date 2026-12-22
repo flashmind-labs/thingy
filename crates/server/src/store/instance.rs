@@ -24,6 +24,33 @@ const CHATGPT_HOST_ID: &str = "chatgpt_host_id";
 const CHATGPT_AUTH: &str = "chatgpt_auth";
 /// The `server_settings` key for the sealed OpenRouter OAuth API key.
 const OPENROUTER_KEY: &str = "openrouter_key";
+/// The `server_settings` key set when the owner explicitly disconnected a
+/// `config.toml` `provider_key` so it stays disconnected across restarts.
+const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
+
+fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
+    match service {
+        crate::protocol::ServerServiceKey::Firecrawl => Some("service_key_firecrawl"),
+        crate::protocol::ServerServiceKey::ElevenLabs => Some("service_key_elevenlabs"),
+        crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral"),
+        crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai"),
+        crate::protocol::ServerServiceKey::Unknown => None,
+    }
+}
+
+fn service_key_disabled_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
+    match service {
+        crate::protocol::ServerServiceKey::Firecrawl => {
+            Some("service_key_firecrawl_config_disabled")
+        }
+        crate::protocol::ServerServiceKey::ElevenLabs => {
+            Some("service_key_elevenlabs_config_disabled")
+        }
+        crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral_config_disabled"),
+        crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai_config_disabled"),
+        crate::protocol::ServerServiceKey::Unknown => None,
+    }
+}
 
 /// The `server_settings` key that holds the owner's model for jobs of `kind`.
 fn model_key(kind: TurnKind) -> &'static str {
@@ -201,6 +228,70 @@ impl Store {
     /// Stores or clears the sealed OpenRouter OAuth API key bytes.
     pub async fn set_openrouter_key_sealed(&self, sealed: Option<&[u8]>, by: &str) -> Result<()> {
         self.set_owner_bytes(OPENROUTER_KEY, sealed, by).await
+    }
+
+    /// Whether the owner disconnected a `config.toml` OpenRouter key.
+    pub async fn openrouter_config_disabled(&self) -> Result<bool> {
+        Ok(self
+            .owner_setting(OPENROUTER_CONFIG_DISABLED)
+            .await?
+            .as_deref()
+            == Some("1"))
+    }
+
+    /// Marks or clears the `config.toml` OpenRouter disconnected override.
+    pub async fn set_openrouter_config_disabled(&self, disabled: bool, by: &str) -> Result<()> {
+        self.set_owner_setting(OPENROUTER_CONFIG_DISABLED, disabled.then_some("1"), by)
+            .await
+    }
+
+    /// The sealed API key bytes for a configurable server service, if stored.
+    pub async fn server_key_sealed(
+        &self,
+        service: crate::protocol::ServerServiceKey,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(key) = service_key_name(service) else {
+            return Ok(None);
+        };
+        self.owner_bytes(key).await
+    }
+
+    /// Stores or clears the sealed API key bytes for a configurable server service.
+    pub async fn set_server_key_sealed(
+        &self,
+        service: crate::protocol::ServerServiceKey,
+        sealed: Option<&[u8]>,
+        by: &str,
+    ) -> Result<()> {
+        let Some(key) = service_key_name(service) else {
+            return Ok(());
+        };
+        self.set_owner_bytes(key, sealed, by).await
+    }
+
+    /// Whether the owner explicitly disabled a `config.toml` key for `service`.
+    pub async fn server_key_config_disabled(
+        &self,
+        service: crate::protocol::ServerServiceKey,
+    ) -> Result<bool> {
+        let Some(key) = service_key_disabled_name(service) else {
+            return Ok(false);
+        };
+        Ok(self.owner_setting(key).await?.as_deref() == Some("1"))
+    }
+
+    /// Marks or clears the `config.toml` disabled override for `service`.
+    pub async fn set_server_key_config_disabled(
+        &self,
+        service: crate::protocol::ServerServiceKey,
+        disabled: bool,
+        by: &str,
+    ) -> Result<()> {
+        let Some(key) = service_key_disabled_name(service) else {
+            return Ok(());
+        };
+        self.set_owner_setting(key, disabled.then_some("1"), by)
+            .await
     }
 
     async fn owner_bytes(&self, key: &str) -> Result<Option<Vec<u8>>> {

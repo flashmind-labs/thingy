@@ -9,6 +9,15 @@ use crate::{
 use anyhow::Result;
 use uuid::Uuid;
 
+/// Tracked ChatGPT plan usage (`openai:*` models) in Thingy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatGptUsageSummary {
+    pub tokens_today: u64,
+    pub tokens_week: u64,
+    pub calls_today: u32,
+    pub calls_week: u32,
+}
+
 /// A chat's usage: its turns, its background work and its latest turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatUsage {
@@ -220,6 +229,33 @@ impl Store {
 
         served.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.model.cmp(&b.model)));
         Ok(served)
+    }
+
+    /// Calls and total tokens sent through ChatGPT plan models (`openai:*`)
+    /// for `user` today (UTC) and over the last 7 UTC days.
+    pub(crate) async fn chatgpt_usage_summary(&self, user: &str) -> Result<ChatGptUsageSummary> {
+        let (calls_today, tokens_today, calls_week, tokens_week): (i64, i64, i64, i64) =
+            sqlx::query_as(
+                "SELECT
+                     COALESCE(sum(calls) FILTER (WHERE day = (now() AT TIME ZONE 'UTC')::date), 0)::bigint,
+                     COALESCE(sum(prompt_tokens + completion_tokens) FILTER (WHERE day = (now() AT TIME ZONE 'UTC')::date), 0)::bigint,
+                     COALESCE(sum(calls), 0)::bigint,
+                     COALESCE(sum(prompt_tokens + completion_tokens), 0)::bigint
+                 FROM token_usage
+                 WHERE user_id = $1
+                   AND model LIKE 'openai:%'
+                   AND day >= (now() AT TIME ZONE 'UTC')::date - 6",
+            )
+            .bind(user)
+            .fetch_one(&self.pool)
+            .await?;
+
+        Ok(ChatGptUsageSummary {
+            tokens_today: u64::try_from(tokens_today).unwrap_or_default(),
+            tokens_week: u64::try_from(tokens_week).unwrap_or_default(),
+            calls_today: u32::try_from(calls_today).unwrap_or(u32::MAX),
+            calls_week: u32::try_from(calls_week).unwrap_or(u32::MAX),
+        })
     }
 }
 

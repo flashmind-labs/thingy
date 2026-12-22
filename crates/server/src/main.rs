@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use flashmind::{
-    llm::{ElevenLabsProvider, MistralProvider, OpenRouterProvider},
+    llm::{MistralProvider, OpenRouterProvider},
     types::{AgentLlmConfig, LlmProvider, Model},
 };
 use iroh::SecretKey;
@@ -31,13 +31,16 @@ use thingy_server::{
         routing::Routed,
     },
     api::{http, peer},
-    app::{App, BackgroundModel, ProviderAuthRuntime, ServerTools, admin},
+    app::{
+        App, BackgroundModel, ConfigServiceKeys, ProviderAuthRuntime, ServerKeysRuntime,
+        ServerTools, admin, build_realtime, build_speaker,
+    },
     config::{self, Config},
     memory::{
         memories::embeddings::{EmbedderConfig, Embedders},
         watchers::WatcherKind,
     },
-    protocol::{ModelUse, ReasoningLevel},
+    protocol::{ModelUse, OpenRouterAuthSource, ReasoningLevel, ServerServiceKey},
     push::{
         Pulse,
         apns::Apns,
@@ -47,10 +50,7 @@ use thingy_server::{
     reports::{self, Reports},
     store::Store,
     tools::{Transitous, search::SearchTool},
-    voice::{
-        realtime::Brains,
-        stt::{ElevenLabsStt, MistralStt, RealtimeStt},
-    },
+    voice::realtime::Brains,
 };
 use url::Url;
 
@@ -92,16 +92,23 @@ async fn main() -> Result<()> {
     let credential_key = Arc::new(CredentialKey::derive(&secret_key));
     let store = Store::open(&config.database_url()?, Embedders::empty()).await?;
 
-    let openrouter_from_config = config.provider_key.is_some();
-    let mut openrouter_key: Option<SecretString> =
-        config.provider_key.as_deref().map(SecretString::from);
-
-    if openrouter_key.is_none() {
-        match openrouter::load_key(&store, &credential_key).await {
-            Ok(saved) => openrouter_key = saved,
-            Err(error) => log::warn!("ignoring unreadable saved OpenRouter OAuth key: {error:#}"),
+    let openrouter_config_present = config.provider_key.is_some();
+    let saved_openrouter = match openrouter::load_key(&store, &credential_key).await {
+        Ok(saved) => saved,
+        Err(error) => {
+            log::warn!("ignoring unreadable saved OpenRouter OAuth key: {error:#}");
+            None
         }
-    }
+    };
+    let openrouter_config_disabled = store.openrouter_config_disabled().await.unwrap_or(false);
+    let (mut openrouter_key, mut openrouter_source) = match saved_openrouter {
+        Some(key) => (Some(key), OpenRouterAuthSource::Oauth),
+        None if openrouter_config_disabled => (None, OpenRouterAuthSource::None),
+        None => match config.provider_key.as_deref() {
+            Some(key) => (Some(SecretString::from(key)), OpenRouterAuthSource::Config),
+            None => (None, OpenRouterAuthSource::None),
+        },
+    };
 
     let mut chatgpt_auth: Option<StoredChatGptAuth> =
         match chatgpt::load_auth(&store, &credential_key).await {
@@ -116,7 +123,11 @@ async fn main() -> Result<()> {
         if io::stdin().is_terminal() {
             match startup_provider_setup(&store, &credential_key).await {
                 Ok(StartupChoice::ChatGpt(auth)) => chatgpt_auth = Some(auth),
-                Ok(StartupChoice::OpenRouter(key)) => openrouter_key = Some(key),
+                Ok(StartupChoice::OpenRouter(key)) => {
+                    let _ = store.set_openrouter_config_disabled(false, "cli").await;
+                    openrouter_key = Some(key);
+                    openrouter_source = OpenRouterAuthSource::Oauth;
+                }
                 Ok(StartupChoice::Skip) => {}
                 Err(error) => {
                     eprintln!("Provider setup did not complete: {error:#}");
@@ -133,7 +144,28 @@ async fn main() -> Result<()> {
         }
     }
 
-    let embedder_config = EmbedderConfig::from_config(&config);
+    let server_keys = Arc::new(
+        ServerKeysRuntime::load(
+            &store,
+            &credential_key,
+            &ConfigServiceKeys {
+                firecrawl: config.firecrawl_key.as_deref().map(SecretString::from),
+                elevenlabs: config.elevenlabs_key.clone(),
+                mistral: config.mistral_key.clone(),
+                openai: config.openai_key.as_deref().map(SecretString::from),
+            },
+        )
+        .await,
+    );
+    let firecrawl_key = server_keys.key(ServerServiceKey::Firecrawl);
+    let elevenlabs_key = server_keys.key(ServerServiceKey::ElevenLabs);
+    let mistral_key = server_keys.key(ServerServiceKey::Mistral);
+    let openai_key = server_keys
+        .key(ServerServiceKey::OpenAi)
+        .map(|k| k.expose_secret().to_owned());
+
+    let mut embedder_config = EmbedderConfig::from_config(&config);
+    embedder_config.openai_key = openai_key;
     let embedders = Embedders::from_settings(
         &embedder_config,
         openrouter_key.as_ref().map(|k| k.expose_secret()),
@@ -159,9 +191,11 @@ async fn main() -> Result<()> {
         ))
     });
     let multi = Arc::new(MultiProvider::new(openrouter_provider, chatgpt_tokens));
-    let provider_auth = Arc::new(ProviderAuthRuntime::new(
+    let provider_auth = Arc::new(ProviderAuthRuntime::with_openrouter_state(
         multi.clone(),
-        openrouter_from_config,
+        openrouter_config_present,
+        openrouter_source,
+        openrouter_key.clone(),
         config.routing.clone(),
         Some(secret_key.public()),
         embedder_config,
@@ -179,10 +213,9 @@ async fn main() -> Result<()> {
     .await
     .with_routing(config.model_routing());
 
-    let search = config
-        .firecrawl_key
+    let search = firecrawl_key
         .as_ref()
-        .map(|key| SearchTool::new(key.clone()).map(Arc::new))
+        .map(|key| SearchTool::new(key.expose_secret().to_owned()).map(Arc::new))
         .transpose()?;
     let decision = match &openrouter_key {
         Some(key) => {
@@ -213,35 +246,36 @@ async fn main() -> Result<()> {
         );
     }
 
-    let mistral = config
-        .mistral_key
-        .clone()
-        .map(|key| Arc::new(MistralProvider::new(key)));
+    let mistral = mistral_key.map(|key| Arc::new(MistralProvider::new(key)));
+    let realtime = build_realtime(elevenlabs_key.as_ref(), mistral.as_ref(), &config.voice);
+    let speaker = build_speaker(elevenlabs_key.as_ref())?;
     let app = App::new(
         store,
         provider,
         llm,
         ServerTools {
             search,
-            firecrawl_key: config.firecrawl_key.as_deref().map(SecretString::from),
+            firecrawl_key,
             decision,
             composio_callback_url: config.composio_callback_url.clone(),
             vision_model,
             transitous: Some(Arc::new(Transitous::new()?)),
             voice: config.voice.clone(),
-            realtime: realtime(mistral.as_ref(), &config),
+            realtime: Some(realtime),
             mistral: mistral.map(|m| m as Arc<dyn LlmProvider>),
-            speaker: speaker(&config)?,
+            speaker,
             instance: config.instance.clone(),
             credential_key: Some(CredentialKey::derive(&secret_key)),
             brains: Brains::from_config(&config.live),
             memory_model: Some(config.memory_model.clone()),
             background_models: background_models(&config),
             openrouter_key,
+            elevenlabs_key,
             public_url: config.public_url.clone(),
             http_listen: Some(config.http_listen()),
             server_id: Some(secret_key.public()),
             provider_auth: Some(provider_auth),
+            server_keys: Some(server_keys),
         },
         models,
     );
@@ -512,6 +546,7 @@ async fn cli_login_openrouter(
     )
     .await?;
     openrouter::save_key(store, credential_key, &key, "cli").await?;
+    store.set_openrouter_config_disabled(false, "cli").await?;
     Ok(key)
 }
 
@@ -617,36 +652,6 @@ fn print_link(config: &Config) -> Result<()> {
         instance::link_code(&key, &config.instance.name, SystemTime::now())?
     );
     Ok(())
-}
-
-/// Live transcription through ElevenLabs when the server has its key, else
-/// through Mistral when it has that one.
-fn realtime(
-    mistral: Option<&Arc<MistralProvider>>,
-    config: &Config,
-) -> Option<Arc<dyn RealtimeStt>> {
-    if let Some(key) = &config.elevenlabs_key {
-        return Some(Arc::new(ElevenLabsStt::new(
-            key.clone(),
-            config.voice.elevenlabs_realtime_model.clone(),
-            config.voice.elevenlabs_silence_secs,
-        )));
-    }
-
-    let mistral = mistral?;
-    Some(Arc::new(MistralStt::new(
-        mistral.clone(),
-        config.voice.realtime_model.clone(),
-    )))
-}
-
-/// ElevenLabs speech when the server has its key.
-fn speaker(config: &Config) -> Result<Option<Arc<dyn LlmProvider>>> {
-    let Some(key) = &config.elevenlabs_key else {
-        return Ok(None);
-    };
-    let provider = ElevenLabsProvider::new(key.clone()).context("starting ElevenLabs speech")?;
-    Ok(Some(Arc::new(provider)))
 }
 
 /// Daily log files kept before the oldest is deleted.

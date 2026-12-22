@@ -8,7 +8,7 @@ import { invoke } from "../ui/tauri.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus } from "./models-state.ts";
+import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -68,6 +68,14 @@ interface ModelsViewProps {
   connectProvider(provider: ModelProviderAuth): void;
   /// Disconnects ChatGPT or OpenRouter OAuth from the server.
   disconnectProvider(provider: ModelProviderAuth): void;
+  /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI); null from an older server.
+  serverKeys: ServerKeysStatus | null;
+  /// Which server key save/remove call is in flight, if any.
+  serverKeyBusy: ServerServiceKey | null;
+  /// Last server key error, if any.
+  serverKeyError: string | null;
+  /// Saves or removes a server API key (null removes).
+  setServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
 }
 
 /// Settings > Models: connected providers (ChatGPT plan usage and OpenRouter),
@@ -80,6 +88,7 @@ export function ModelsView(p: ModelsViewProps) {
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
     {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} />}
+    {p.serverKeys && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
       {pickableUses(p.models).map(({ use, title, about }) => {
@@ -115,6 +124,82 @@ export function ModelsView(p: ModelsViewProps) {
 }
 
 /// Connected model providers: ChatGPT plan usage (SIWC) and OpenRouter OAuth PKCE.
+
+/// Configurable server-wide API keys: Firecrawl, ElevenLabs, Mistral, and OpenAI.
+function ServiceKeys(p: {
+  status: ServerKeysStatus;
+  busy: ServerServiceKey | null;
+  error: string | null;
+  save(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState<ServerServiceKey | null>(null);
+  const [draft, setDraft] = useState("");
+  const byService = new Map(p.status.keys.map(entry => [entry.service, entry]));
+
+  const startEdit = (service: ServerServiceKey) => {
+    setEditing(service);
+    setDraft("");
+  };
+
+  const submit = async (service: ServerServiceKey) => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    const ok = await p.save(service, trimmed);
+    if (ok) {
+      setEditing(null);
+      setDraft("");
+    }
+  };
+
+  return <>
+    <h3 className="dsec-title">Service API keys</h3>
+    <div className="dproviders">
+      {SERVER_KEY_META.map(meta => {
+        const entry = byService.get(meta.service);
+        const configured = entry?.configured ?? false;
+        const source = entry?.source ?? "none";
+        const suffix = entry?.last4 ? ` · ••••${entry.last4}` : "";
+        const isEditing = editing === meta.service;
+        const isBusy = p.busy === meta.service;
+        const statusLine = configured
+          ? `${source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`
+          : "Not configured";
+
+        return <div key={meta.service} className="dprovider" role="group" aria-label={meta.name}>
+          <div className="djob-text">
+            <div className="djob-k">{meta.name}</div>
+            <div className="djob-about">{meta.about}</div>
+            <div className="djob-h">{statusLine}</div>
+          </div>
+          {p.status.can_change && !isEditing && <div className="dprovider-actions">
+            {configured ? <>
+              <button type="button" className="dbtn quiet small" id={`key-${meta.service}-replace`} disabled={p.busy !== null} onClick={() => startEdit(meta.service)}>Replace</button>
+              <button type="button" className="dbtn quiet small" id={`key-${meta.service}-remove`} disabled={p.busy !== null} onClick={() => void p.save(meta.service, null)}>{isBusy ? "Removing…" : "Disconnect"}</button>
+            </> : <button type="button" className="dbtn small" id={`key-${meta.service}-add`} disabled={p.busy !== null} onClick={() => startEdit(meta.service)}>Add key</button>}
+          </div>}
+          {p.status.can_change && isEditing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(meta.service); }}>
+            <input
+              type="password"
+              className="dinput-sm"
+              id={`key-${meta.service}-input`}
+              aria-label={`${meta.name} API key`}
+              placeholder={meta.placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              disabled={isBusy}
+              value={draft}
+              onChange={event => setDraft(event.currentTarget.value)}
+            />
+            <button type="submit" className="dbtn small" id={`key-${meta.service}-save`} disabled={isBusy || !draft.trim()}>{isBusy ? "Saving…" : "Save"}</button>
+            <button type="button" className="dbtn quiet small" disabled={isBusy} onClick={() => { setEditing(null); setDraft(""); }}>Cancel</button>
+          </form>}
+        </div>;
+      })}
+      {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+    </div>
+  </>;
+}
 
 
 /// The jobs and their models, read again when a pick changes one. A server too old

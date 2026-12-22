@@ -130,6 +130,40 @@ export interface ProviderAuthStatus {
   embeddings_enabled: boolean;
 }
 
+/// Optional server API key managed from Settings > Models (ServerServiceKey).
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai";
+
+/// Where an active server API key came from (ServerKeySource).
+export type ServerKeySource = "none" | "saved" | "config" | "unknown";
+
+/// Status of one server API key (ServerServiceKeyStatus).
+export interface ServerServiceKeyStatus {
+  service: ServerServiceKey;
+  configured: boolean;
+  source: ServerKeySource;
+  last4: string | null;
+}
+
+/// Configurable server API keys and whether the caller owns the server (ServerKeysStatus).
+export interface ServerKeysStatus {
+  can_change: boolean;
+  keys: ServerServiceKeyStatus[];
+}
+
+export interface ServerKeyMeta {
+  service: ServerServiceKey;
+  name: string;
+  about: string;
+  placeholder: string;
+}
+
+export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
+  { service: "firecrawl", name: "Firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…" },
+  { service: "eleven_labs", name: "ElevenLabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…" },
+  { service: "mistral", name: "Mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key" },
+  { service: "open_ai", name: "OpenAI", about: "Direct memory embeddings with OpenAI models", placeholder: "sk-…" },
+];
+
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
 export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");

@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 use thingy_proto::{
     ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, GetCredits, GetOwnerModels,
-    GetProviderAuth, GetUsageDetails, ListOwnerModelChoices, ModelProviderAuth, ModelTest,
-    ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel, SetJobThinking,
-    SetOwnerModel, StartProviderAuth, TestOwnerModel, UsageDetails,
+    GetProviderAuth, GetServerKeys, GetUsageDetails, ListOwnerModelChoices, ModelProviderAuth,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel,
+    SecretText, ServerKeysStatus, ServerServiceKey, SetJobThinking, SetOwnerModel, SetServerKey,
+    StartProviderAuth, TestOwnerModel, UsageDetails,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -188,6 +189,35 @@ impl Thingy {
             }
             Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
                 "Only the assistant's owner can disconnect model providers.".to_owned(),
+            )),
+            answer => answer,
+        }
+    }
+
+    /// Status of configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI);
+    /// `None` from a server too old to say.
+    pub async fn server_keys(&self) -> Result<Option<ServerKeysStatus>> {
+        known(self.call(GetServerKeys {}).await)
+    }
+
+    /// Saves or clears a configurable server API key (owner only).
+    pub async fn set_server_key(
+        &self,
+        service: ServerServiceKey,
+        api_key: Option<String>,
+    ) -> Result<ServerKeysStatus> {
+        match self
+            .call(SetServerKey {
+                service,
+                api_key: api_key.map(SecretText::new),
+            })
+            .await
+        {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can change server API keys.".to_owned(),
             )),
             answer => answer,
         }

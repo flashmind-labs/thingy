@@ -30,6 +30,7 @@ export function Welcome({ bot = null, send, suggest }: { suggest: (() => Promise
       const status = await invoke<ProviderAuthStatus>("connect_provider_auth", { provider }, 310_000);
       syncProviderAuth(status);
       refreshChatModels();
+      window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
     } catch (error) {
       setConnectError(String(error));
     } finally {
