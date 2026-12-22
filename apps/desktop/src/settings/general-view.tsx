@@ -28,12 +28,13 @@ export function GeneralView(p: GeneralProps) {
 interface ComputerProps {
   settings: MacSettings; busy: ReadonlySet<string>;
   macAccess(access: MacAccess): void; background(background: BackgroundWork): void;
+  privacy(shield: PrivacyShield): void;
   /// Opens the Mac access setup; null where the window has none.
   macSetup: (() => void) | null;
 }
 
-/// Computer: what the assistant may do on this Mac. The screen's options sit under its switch and show only while
-/// the screen is allowed.
+/// Computer: what the assistant may do on this Mac. The screen's options and the privacy shield sit under its switch
+/// and show only while the screen is allowed.
 export function ComputerView(p: ComputerProps) {
   const s = p.settings, busy = p.busy.size > 0;
   const { commands, screen } = s.mac_access;
@@ -46,20 +47,8 @@ export function ComputerView(p: ComputerProps) {
         {p.macSetup && <div className="dtoggle"><span><b>Set up Mac access</b><small>Accessibility and Screen Recording, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macSetup}>Set up…</button></div>}
         {s.background && <BackgroundSetting work={s.background} busy={busy} change={p.background} />}
       </div>}
-    </Group></>;
-}
-
-interface PrivacyProps {
-  shield: PrivacyShield; access: MacAccess; busy: ReadonlySet<string>;
-  privacy(shield: PrivacyShield): void;
-  /// Opens the Computer page; null where Settings has no pages, as in the bar.
-  openComputer: (() => void) | null;
-}
-
-/// Privacy: the shield covers what Thingy sees of the screen, so it shows only while the screen is allowed.
-export function PrivacyView(p: PrivacyProps) {
-  if (!screenOptionsShown(p.access)) return <div className="dtoggle"><span><b>Privacy shield</b><small>The shield covers what Thingy sees of the screen. Allow the screen on the Computer page to set it up.</small></span>{p.openComputer && <button className="dbtn" id="openComputer" onClick={p.openComputer}>Computer…</button>}</div>;
-  return <PrivacySetting shield={p.shield} busy={p.busy.size > 0} change={p.privacy} />;
+    </Group>
+    {screenOptionsShown(s.mac_access) && s.privacy && <PrivacySetting shield={s.privacy} busy={busy} change={p.privacy} />}</>;
 }
 
 interface VoiceProps {

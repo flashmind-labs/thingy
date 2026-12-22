@@ -6,14 +6,14 @@ import { AppsOverview } from "./overview-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import type { VoiceSaving } from "./voice-models-view.tsx";
-import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
+import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import { settingOf, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
-import { screenOptionsShown, type MacAccess } from "./mac-settings-state.ts";
+import { type MacAccess } from "./mac-settings-state.ts";
 import { SecretsView } from "./secrets-view.tsx";
 import type { Secret } from "./secrets-state.ts";
 import { WebhooksView } from "./webhooks-view.tsx";
@@ -443,8 +443,6 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const set = SET.local?.set;
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")]];
   if (S.server && set?.mac) out.push(["computer", sec("computer", "Computer")]);
-  // The bar has no Computer page to point to, so it shows the shield only while the screen is allowed.
-  if (S.server && set?.mac && set.privacy && (sheet || screenOptionsShown(set.mac_access))) out.push(["privacy", sec("privacy", "Privacy")]);
   if (S.server) out.push(["voice", sec("voice", "Voice")]);
   out.push(["appearance", sec("appearance", "Appearance")]);
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
@@ -499,7 +497,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "privacy" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets" | "webhooks";
+type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets" | "webhooks";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -521,12 +519,8 @@ function localView(kind: LocalView): ReactNode {
       settings: local.set, busy: generalPending,
       macAccess: (access: MacAccess) => void changeGeneral("mac", "set_mac_access", { access }),
       background: (background: BackgroundWork) => void changeGeneral("background", "set_background", { background }),
-      macSetup: windowHooks ? windowHooks.openMacAccess : null,
-    }) : null;
-    case "privacy": return local?.set.privacy ? createElement(PrivacyView, {
-      shield: local.set.privacy, access: local.set.mac_access, busy: generalPending,
       privacy: (shield: PrivacyShield) => void changeGeneral("privacy", "set_privacy", { shield }),
-      openComputer: SET.root ? () => goTo(selectPage("computer")) : null,
+      macSetup: windowHooks ? windowHooks.openMacAccess : null,
     }) : null;
     case "voice": return local ? createElement(VoiceView, {
       settings: local.set, busy: generalPending, live: S.live,

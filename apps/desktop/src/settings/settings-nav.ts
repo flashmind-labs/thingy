@@ -5,7 +5,6 @@
 const SETTINGS_PAGES = [
   ["general", "General"],
   ["computer", "Computer"],
-  ["privacy", "Privacy"],
   ["voice", "Voice"],
   ["appearance", "Appearance"],
   ["models", "Models"],

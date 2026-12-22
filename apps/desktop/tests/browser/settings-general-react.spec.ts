@@ -55,13 +55,13 @@ test("commands and the screen switch apart, and the screen's options follow the 
   await expect(settings.getByText("Thingy cannot run commands or use files on this Mac")).toBeVisible();
 });
 
-test("the privacy shield has its own page with a compact list of blocked apps", async ({ page }) => {
+test("the privacy shield sits on the Computer page with a compact list of blocked apps", async ({ page }) => {
   const shielded = { ...responses.settings, mac: true, mac_access: { commands: true, screen: true }, privacy: { on: true, blocked: ["Signal", "1Password"] } };
   await openDesktop(page, { ...responses, settings: shielded });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("switch", { name: "Privacy shield" })).toHaveCount(0);
-  await goTo(settings, "Privacy");
+  await goTo(settings, "Computer");
   const blocked = settings.getByRole("list", { name: "Blocked apps" });
   await expect(blocked.getByRole("listitem")).toHaveText(["Signal×", "1Password×"]);
 

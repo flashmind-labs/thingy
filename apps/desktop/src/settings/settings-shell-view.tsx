@@ -9,7 +9,7 @@ interface NavigationProps {
   openPage(page: SettingsPage): void;
 }
 const pageIcons: Record<SettingsPage, IconName> = {
-  general: "gear", computer: "laptop", privacy: "shield", voice: "microphone", appearance: "contrast",
+  general: "gear", computer: "laptop", voice: "microphone", appearance: "contrast",
   models: "paneModel", apps: "app", secrets: "key", webhooks: "webhook", devices: "tabMachines",
 };
 
