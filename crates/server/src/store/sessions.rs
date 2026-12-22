@@ -12,7 +12,7 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
-use flashmind::core::{Conversation, EntryKind};
+use flashmind::core::{Conversation, ConversationEntry, EntryKind};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
@@ -116,13 +116,17 @@ fn remove_turn(conversation: &mut Conversation, timestamp: i64, which: TurnsToDe
     let is_user = |kind: &EntryKind| matches!(kind, EntryKind::User { .. });
     // Each turn opens with developer context (time, place, apps). A
     // compaction summary is not part of any turn and stays.
-    let is_context = |kind: &EntryKind| matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() != Some("summary"));
+    let is_context =
+        |kind: &EntryKind| matches!(kind, EntryKind::Developer { .. }) && !is_summary(kind);
     let entries = conversation.entries_mut();
     let asked = entries
         .iter()
         .position(|e| is_user(&e.kind) && e.timestamp.timestamp_millis() == timestamp);
     let Some(asked) = asked else {
-        return false;
+        return match which {
+            TurnsToDelete::One => false,
+            TurnsToDelete::Onward => remove_since(entries, timestamp),
+        };
     };
     let context_before = |at: usize| {
         entries[..at]
@@ -144,6 +148,21 @@ fn remove_turn(conversation: &mut Conversation, timestamp: i64, which: TurnsToDe
     });
     entries.drain(start..end);
     true
+}
+
+/// Removes what a compacted context still holds from `timestamp` (ms) on, when the turn sent then
+/// is only in its summary, which stays; says whether anything went.
+fn remove_since(entries: &mut Vec<ConversationEntry>, timestamp: i64) -> bool {
+    let before = entries.len();
+    entries
+        .retain(|entry| is_summary(&entry.kind) || entry.timestamp.timestamp_millis() < timestamp);
+
+    entries.len() < before
+}
+
+/// Whether an entry is the summary compaction left of older turns.
+fn is_summary(kind: &EntryKind) -> bool {
+    matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() == Some("summary"))
 }
 
 /// Session id, title, pinned, updated_at and bot_id columns, reading `chats c` and `chat_members m`.
@@ -680,8 +699,21 @@ impl Store {
         // The context may no longer hold the turn when it was compacted; a
         // summary of it stays.
         let mut context: Conversation = serde_json::from_str(&raw)?;
+        let kept: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE chat_id = $1 AND id < $2)",
+        )
+        .bind(chat)
+        .bind(opener)
+        .fetch_one(&mut *tx)
+        .await?;
+        let emptied = which == TurnsToDelete::Onward && !kept;
 
-        if remove_turn(&mut context, timestamp, which) {
+        if emptied {
+            // Nothing is left for a summary to describe.
+            context = Conversation::new();
+        }
+
+        if emptied || remove_turn(&mut context, timestamp, which) {
             sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
                 .bind(chat)
                 .bind(serde_json::to_string(&context)?)

@@ -469,17 +469,8 @@ impl Thingy {
     /// turn after it. A prompt the server never kept is just sent. Pictures
     /// and files sent with it are not resent.
     pub async fn rerun(&self, session: String, prompt: Retried, sink: RunSink<'_>) -> Result<()> {
-        let entries = match self
-            .call(GetSession {
-                id: session.clone(),
-            })
-            .await
-        {
-            Ok(entries) => entries,
-            Err(DesktopError::Api(ApiError::NotFound {})) => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        let Some(timestamp) = retried_at(entries, &prompt) else {
+        let prompts = self.saved_prompts(session.clone()).await?;
+        let Some(timestamp) = retried_at(&prompts, &prompt) else {
             self.post(
                 chat_id(Some(&session)),
                 Sent::text(prompt.text, prompt.thinking, prompt.model),
@@ -500,6 +491,30 @@ impl Thingy {
         )
         .await?;
         Ok(())
+    }
+
+    /// The prompts of chat `id` the server has, oldest first; none for a
+    /// chat it does not have. Asks the server, as this computer's copy of
+    /// the chat can lack a prompt sent just now.
+    pub async fn saved_prompts(&self, id: String) -> Result<Vec<SavedPrompt>> {
+        let entries = match self.call(GetSession { id }).await {
+            Ok(entries) => entries,
+            Err(DesktopError::Api(ApiError::NotFound {})) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+
+        Ok(entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::User {
+                    content, timestamp, ..
+                } => Some(SavedPrompt {
+                    at: timestamp,
+                    text: content,
+                }),
+                _ => None,
+            })
+            .collect())
     }
 
     /// Answers an approval card and returns the id of the run it resumes.
@@ -932,22 +947,19 @@ pub struct Retried {
     pub model: Option<String>,
 }
 
-/// The time of the user entry in `entries` that is `prompt`: the one at its
+/// A prompt the server keeps: its time there, in milliseconds, and its words.
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedPrompt {
+    pub at: i64,
+    pub text: String,
+}
+
+/// The time of the one of `prompts` that is `prompt`: the one at its
 /// time, else the newest with its words. `None` when the server has no such
 /// prompt, as for one whose turn could not be saved.
-fn retried_at(entries: Vec<HistoryEntry>, prompt: &Retried) -> Option<i64> {
-    let prompts: Vec<(i64, String)> = entries
-        .into_iter()
-        .filter_map(|entry| match entry {
-            HistoryEntry::User {
-                content, timestamp, ..
-            } => Some((timestamp, content)),
-            _ => None,
-        })
-        .collect();
-
+fn retried_at(prompts: &[SavedPrompt], prompt: &Retried) -> Option<i64> {
     if let Some(at) = prompt.at
-        && prompts.iter().any(|(timestamp, _)| *timestamp == at)
+        && prompts.iter().any(|saved| saved.at == at)
     {
         return Some(at);
     }
@@ -956,8 +968,8 @@ fn retried_at(entries: Vec<HistoryEntry>, prompt: &Retried) -> Option<i64> {
     prompts
         .iter()
         .rev()
-        .find(|(_, content)| content.trim() == text)
-        .map(|(timestamp, _)| *timestamp)
+        .find(|saved| saved.text.trim() == text)
+        .map(|saved| saved.at)
 }
 
 #[cfg(test)]

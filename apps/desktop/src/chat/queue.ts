@@ -55,6 +55,14 @@ export function enqueue(prompt: QueuedPrompt) {
   refreshHints();
 }
 
+/// Queues `prompt` in chat `id`, open or not, and sends it as soon as the
+/// chat is open with no reply running.
+export function queueIn(id: string, prompt: QueuedPrompt) {
+  queueOf(id).list.push(prompt);
+  if (id === S.session) { drawQueue(); refreshHints(); }
+  sendQueued(id);
+}
+
 /// Sends `prompt` into the open chat's running reply. It shows as sending
 /// until the reply takes it, then as the user's message before the rest of
 /// the reply. One the reply does not take goes in the queue.

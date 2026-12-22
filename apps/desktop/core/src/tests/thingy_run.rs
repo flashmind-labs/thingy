@@ -1,10 +1,9 @@
 use super::*;
 
-fn user(timestamp: i64, content: &str) -> HistoryEntry {
-    HistoryEntry::User {
-        content: content.to_owned(),
-        timestamp,
-        auto: None,
+fn user(at: i64, text: &str) -> SavedPrompt {
+    SavedPrompt {
+        at,
+        text: text.to_owned(),
     }
 }
 
@@ -21,30 +20,27 @@ fn retried(at: Option<i64>, text: &str) -> Retried {
 fn retry_finds_its_prompt_by_time_not_by_count() {
     // Older prompts the chat has not drawn, and one whose turn was lost,
     // put the desktop's count of prompts off; the time is not.
-    let entries = vec![user(1, "first"), user(2, "again"), user(3, "again")];
+    let prompts = [user(1, "first"), user(2, "again"), user(3, "again")];
 
-    assert_eq!(
-        retried_at(entries.clone(), &retried(Some(2), "again")),
-        Some(2)
-    );
-    assert_eq!(retried_at(entries, &retried(Some(3), "again")), Some(3));
+    assert_eq!(retried_at(&prompts, &retried(Some(2), "again")), Some(2));
+    assert_eq!(retried_at(&prompts, &retried(Some(3), "again")), Some(3));
 }
 
 #[test]
 fn a_prompt_drawn_as_sent_is_found_by_its_words() {
     // A prompt sent into a running reply has no time here until the chat
     // reloads; the newest with its words is the one.
-    let entries = vec![user(1, "go"), user(2, "move it"), user(3, "go")];
+    let prompts = [user(1, "go"), user(2, "move it"), user(3, "go")];
 
-    assert_eq!(retried_at(entries.clone(), &retried(None, " go ")), Some(3));
-    assert_eq!(retried_at(entries, &retried(Some(99), "move it")), Some(2));
+    assert_eq!(retried_at(&prompts, &retried(None, " go ")), Some(3));
+    assert_eq!(retried_at(&prompts, &retried(Some(99), "move it")), Some(2));
 }
 
 #[test]
 fn a_prompt_the_server_never_kept_is_not_found() {
-    let entries = vec![user(1, "first")];
+    let prompts = [user(1, "first")];
 
-    assert_eq!(retried_at(entries, &retried(None, "lost")), None);
+    assert_eq!(retried_at(&prompts, &retried(None, "lost")), None);
 }
 
 fn reach(event: Option<BarEvent>) -> Option<Reach> {

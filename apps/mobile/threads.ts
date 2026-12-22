@@ -7,6 +7,7 @@ import {
   type Page,
 } from "./history";
 import { route } from "../desktop/src/chat/queue-state.ts";
+import { EDIT_LOCKED } from "../desktop/src/chat/prompt-editor-view.tsx";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { get, set, del, entries } from "idb-keyval";
 import { useRef, useReducer, useEffect } from "react";
@@ -55,6 +56,40 @@ export function stopped(t: Thread, index: number) {
     };
   }
   return null;
+}
+
+/// Whether the prompt at `index` can be edited and sent again.
+export function canEdit(t: Thread, index: number) {
+  const row = t.messages[index];
+  return (
+    !!row?.[0] &&
+    (row[2] === null || !t.scheduled.has(row[2])) &&
+    !t.progress &&
+    !t.question &&
+    !t.outbox.length
+  );
+}
+
+/// The server's time for the prompt at `index` of `shown`, or null when the
+/// server never kept it. A prompt sent just now carries the phone's own time,
+/// so the prompts are matched by their words, counted from the newest.
+/// "changed" when the two do not hold the same prompts from there on.
+export function savedPrompt(
+  saved: Message[],
+  shown: Message[],
+  index: number,
+): number | null | "changed" {
+  const later = shown.slice(index).filter((row) => row[0]);
+  const lost = later[0]?.[2] === null;
+  const expected = lost ? later.slice(1) : later;
+  const kept = saved.filter((row) => row[0]).slice(-expected.length || Infinity);
+  if (
+    kept.length !== expected.length ||
+    kept.some((row, i) => row[1] !== expected[i]?.[1])
+  )
+    return "changed";
+  if (lost) return expected.length ? "changed" : null;
+  return kept[0]?.[2] ?? "changed";
 }
 
 export function canSteer(t: Thread, attached: boolean) {
@@ -215,6 +250,30 @@ async function media(t: Thread, redraw: () => void) {
     ]);
   for (const row of sources ?? []) t.sources.set(row.message, row.sources);
   redraw();
+}
+
+/// The pictures and files the prompt sent at `at` carried, with their bytes.
+async function sentFiles(id: string, at: number): Promise<Attachment[]> {
+  const request = { session_id: id };
+  const [files, images] = await Promise.all([
+    invoke<{ message: number; files: Asset[] }[]>("session_files", { request }),
+    invoke<{ message: number; images: Omit<Asset, "name">[] }[]>(
+      "session_images",
+      { request },
+    ),
+  ]);
+  const sent: Asset[] = [
+    ...images
+      .filter((row) => row.message === at)
+      .flatMap((row) => row.images.map((a) => ({ ...a, name: "Image" }))),
+    ...files.filter((row) => row.message === at).flatMap((row) => row.files),
+  ];
+  return Promise.all(
+    sent.map(async ({ id, name, mime }) => {
+      const raw = await invoke<string>("file_data", { id });
+      return { name, mime, data: "data:" + mime + ";base64," + raw };
+    }),
+  );
 }
 
 type ActiveRun = {
@@ -727,8 +786,14 @@ export function useThreads(
         void stream(t, t.outbox[0] ?? null, null);
     }
   }
-  function submit(t: Thread, input: string, fromComposer: boolean) {
-    const files = fromComposer ? t.files : [];
+  /// Sends `input` with `kept`, or with the composer's own files.
+  function submit(
+    t: Thread,
+    input: string,
+    fromComposer: boolean,
+    kept: Attachment[] = [],
+  ) {
+    const files = fromComposer ? t.files : kept;
     if (!input.trim()) return;
     const prompt: Prompt = {
       attempted: false,
@@ -801,6 +866,47 @@ export function useThreads(
     }
   }
 
+  /// Sends `text` in place of the prompt at `index`, which goes with every
+  /// message after it. Its files are read first, as the server deletes them
+  /// with the prompt. Throws with the chat unchanged.
+  async function edit(t: Thread, index: number, text: string) {
+    if (!canEdit(t, index)) throw Error(EDIT_LOCKED);
+    const id = t.chat.id;
+    const request = { session_id: id };
+    t.generation++;
+    t.progress = "Checking chat…";
+    t.error = "";
+    redraw();
+
+    try {
+      const [page, active] = await Promise.all([
+        fetchPage(id, t.page),
+        invoke<ActiveRun | null>("active_run", { request }),
+      ]);
+      const history = flatten(page);
+      const at = savedPrompt(history.messages, t.messages, index);
+
+      if (active || history.pending || t.outbox.length || at === "changed") {
+        accept(t, page);
+        throw Error("Chat changed. Check the latest messages before editing.");
+      }
+
+      const files = at === null ? [] : await sentFiles(id, at);
+      if (t.outbox.length) throw Error(EDIT_LOCKED);
+      if (at !== null)
+        await invoke("delete_turns_from", {
+          request: { session_id: id, timestamp: at },
+        });
+      t.messages = t.messages.slice(0, index);
+      t.progress = null;
+      submit(t, text, false, files);
+    } catch (error) {
+      t.progress = null;
+      redraw();
+      throw error;
+    }
+  }
+
   async function retry(t: Thread) {
     const prompt = t.outbox[0];
     if (!prompt || t.progress) return;
@@ -851,6 +957,7 @@ export function useThreads(
     submit,
     retry,
     rerun,
+    edit,
     answered,
     redraw,
   };

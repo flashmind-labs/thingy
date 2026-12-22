@@ -27,6 +27,20 @@ pub async fn open_file(
     )?)
 }
 
+/// The bytes of a file a message carried, in base64, to send it again with
+/// the message once that is edited.
+#[tauri::command]
+pub async fn file_data(
+    app: AppHandle,
+    thingy: Service<'_>,
+    id: String,
+    name: String,
+    mime: Option<String>,
+) -> Result<String, CommandError> {
+    let cache = app.path().app_cache_dir()?;
+    Ok(files::file_data(&thingy, &cache, &id, &name, mime.as_deref()).await?)
+}
+
 /// Saves a file Thingy sent to Downloads, under a name not taken there yet,
 /// and returns where it went.
 #[tauri::command]

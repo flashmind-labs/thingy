@@ -17,7 +17,11 @@ import {
   normalizeBotColor,
   type Bot,
 } from "../desktop/src/lists/bots-state.ts";
-import { Check, ChevronLeft, Copy } from "lucide-react";
+import { Check, ChevronLeft, Copy, Pencil } from "lucide-react";
+import {
+  editConsequence,
+  PromptEditorView,
+} from "../desktop/src/chat/prompt-editor-view.tsx";
 import { writeClipboard } from "../desktop/src/ui/parts.ts";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -31,7 +35,7 @@ import { Drawer, Header, Sidebar, type Chat } from "./navigation";
 import { Settings, type Routine, type Model } from "./settings";
 import "./style.css";
 
-import { stopped, useThreads, type Message } from "./threads";
+import { canEdit, stopped, useThreads, type Message } from "./threads";
 import { Decision } from "./decisions";
 import { Composer } from "./composer";
 import { Preview } from "./media";
@@ -97,13 +101,25 @@ function CopyAction({ kind }: { kind: "code" | "reply" }) {
   );
 }
 
+/// The sent prompt open as a field. It names its text too, so the field
+/// closes when another message takes its place in the chat.
+type Editing = { chat: string; index: number; text: string };
+
 const MessageBody = memo(function MessageBody({
   message: [mine, text, at, steps],
+  chat,
+  index,
+  editable,
+  edit,
   action,
   streaming,
   onError,
 }: {
   message: Message;
+  chat: string;
+  index: number;
+  editable: boolean;
+  edit: (target: Editing) => void;
   action: (text: string) => void;
   streaming: boolean;
   onError: (message: string) => void;
@@ -157,7 +173,18 @@ const MessageBody = memo(function MessageBody({
         </Markdown>
       </div>
       {mine ? (
-        <ChatTime at={at} />
+        <div className="promptacts">
+          {editable && (
+            <button
+              className="dcopy"
+              aria-label="Edit message"
+              onClick={() => edit({ chat, index, text })}
+            >
+              <Pencil size={14} />
+            </button>
+          )}
+          <ChatTime at={at} />
+        </div>
       ) : (
         <div className="dreplyacts">
           <ChatTime at={at} />
@@ -178,6 +205,7 @@ function suggest() {
 function App() {
   const [chat, setChat] = useState<Chat | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [drawer, setDrawer] = useState(false);
   const close = useCallback(() => setDrawer(false), []);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -668,6 +696,12 @@ function App() {
                 !progress &&
                 !thread.question &&
                 !thread.outbox.length;
+              const open =
+                editing?.chat === chat.id &&
+                editing.index === index &&
+                editing.text === message[1] &&
+                message[0];
+              const rest = open ? messages.slice(index) : [];
               const at = message[2] ?? 0;
               const assets = thread.assets.get(at) ?? [];
               const sources = message[0]
@@ -675,8 +709,26 @@ function App() {
                 : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? []);
               return (
                 <Fragment key={index}>
-                  {(!stop || stop.text || message[3].length > 0) && (
+                  {open && (
+                    <PromptEditorView
+                      sent={message[1]}
+                      note={editConsequence({
+                        later: rest.filter((row) => row[0]).length > 1,
+                        acted: rest.some((row) => row[3].length > 0),
+                      })}
+                      locked={!canEdit(thread, index)}
+                      returnSends={false}
+                      send={(text) => threads.edit(thread, index, text)}
+                      close={() => setEditing(null)}
+                      cancel={() => setEditing(null)}
+                    />
+                  )}
+                  {!open && (!stop || stop.text || message[3].length > 0) && (
                     <MessageBody
+                      chat={chat.id}
+                      index={index}
+                      editable={canEdit(thread, index)}
+                      edit={setEditing}
                       message={
                         stop
                           ? [false, stop.text, message[2], message[3]]

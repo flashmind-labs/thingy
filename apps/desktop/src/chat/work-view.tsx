@@ -24,10 +24,11 @@ import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
+import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkAgent, type WorkRow, type ReplyActions, type Sent, type StepDetails, type SentItem, type Source, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkLive, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -36,14 +37,16 @@ import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type Sec
 
 export function TranscriptView({ store }: { store: StoreApi<TranscriptState> }) {
   const { turns, background } = useStore(store);
-  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} />)}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
+  // A prompt cannot be edited while the chat answers or waits on a card.
+  const locked = turns.some(view => view.work?.running || view.approval);
+  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} locked={locked} />)}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
 }
 
-const TurnRow = memo(function TurnRow({ view }: { view: TurnView }) {
+const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked: boolean }) {
   const { turn } = view;
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
-    {view.prompt !== null && <Prompt html={view.prompt} fresh={view.fresh} onShown={() => setView(turn, { fresh: false })} />}
+    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
@@ -97,10 +100,12 @@ function selecting(node: HTMLElement | null) {
 
 /// What the user said. A prompt sent just now pops up out of the composer
 /// once; the class goes when that ends, so the bubble does not pop again
-/// when its chat is shown again.
-function Prompt({ html, fresh, onShown }: { html: string; fresh: boolean; onShown(): void }) {
+/// when its chat is shown again. Edit opens it as a field in its place.
+function Prompt({ turn, html, fresh, locked, onShown }: { turn: Turn; html: string; fresh: boolean; locked: boolean; onShown(): void }) {
   const box = useRef<HTMLDivElement>(null), shown = useHeld(html, box);
-  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} /></div>;
+  const [editing, setEditing] = useState(false);
+  if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;
+  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls

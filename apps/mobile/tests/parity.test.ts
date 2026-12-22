@@ -853,3 +853,185 @@ for (const [browser, withFile] of [
       );
     },
   );
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() + " edits a sent prompt and replaces it with its files",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 390, height: 780 },
+        hasTouch: true,
+      });
+      page.setDefaultTimeout(6000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        const session = {
+          id: "sample",
+          title: "Trip",
+          updated_at: 20,
+          pinned: false,
+          bot_id: null,
+        };
+        const step = { name: "run", call_id: "1", output: "", success: true };
+        let messages: unknown[][] = [
+          [true, "First question", 10, []],
+          [false, "First answer", 11, []],
+          [true, "Plan Lisbon", 20, []],
+          [false, "Here is Lisbon", 21, [step]],
+          [true, "And the food?", 30, []],
+          [false, "Eat fish", 31, []],
+        ];
+        const calls: string[] = [];
+        let refuse = true;
+        window.addEventListener("other-device", () => {
+          messages.push([true, "Later message", 40, []]);
+        });
+        Object.assign(window, {
+          calls,
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: {
+                id: string;
+                request: { session_id: string; timestamp: number };
+                message: string;
+                options: { images: string[]; files: unknown[] };
+                delta: { onmessage: (event: unknown) => void };
+              },
+            ) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "new";
+                case "models":
+                  return { models: [] };
+                case "suggestions":
+                  return { suggestions: [], personal: false };
+                case "chats":
+                  return [session];
+                case "active_run":
+                  return null;
+                case "history":
+                  return { messages: structuredClone(messages), pending: null };
+                case "session_images":
+                  return messages.length > 2 && messages[2]?.[2] === 20
+                    ? [
+                        {
+                          message: 20,
+                          images: [{ id: "pic", mime: "image/png" }],
+                        },
+                      ]
+                    : [];
+                case "session_files":
+                  return messages.length > 2 && messages[2]?.[2] === 20
+                    ? [
+                        {
+                          message: 20,
+                          files: [
+                            {
+                              id: "doc",
+                              mime: "application/pdf",
+                              name: "plan.pdf",
+                            },
+                          ],
+                        },
+                      ]
+                    : [];
+                case "file_data":
+                  calls.push("read " + args.id);
+                  return args.id === "pic" ? "cGlj" : "ZG9j";
+                case "delete_turns_from":
+                  if (refuse) {
+                    refuse = false;
+                    throw Error("Server busy");
+                  }
+                  calls.push("delete " + args.request.timestamp);
+                  messages = messages.slice(0, 2);
+                  return null;
+                case "send":
+                  calls.push(
+                    "send " +
+                      args.message +
+                      " " +
+                      JSON.stringify(args.options.images) +
+                      JSON.stringify(args.options.files),
+                  );
+                  args.delta.onmessage({ kind: "text", text: "Here is Porto" });
+                  messages.push(
+                    [true, args.message, 50, []],
+                    [false, "Here is Porto", 51, []],
+                  );
+                  return "completed";
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      await page.getByRole("button", { name: "Chats", exact: true }).tap();
+      await page.getByText("Trip", { exact: true }).first().tap();
+      await page.getByText("Eat fish", { exact: true }).waitFor();
+
+      const edit = page.getByRole("button", { name: "Edit message" });
+      assert.equal(await edit.count(), 3);
+      await edit.nth(1).tap();
+      const editor = page.getByRole("group", { name: "Edit message" });
+      const field = editor.getByRole("textbox");
+      assert.equal(await field.inputValue(), "Plan Lisbon");
+      await editor.getByText(/every later message.*not undone/).waitFor();
+      await editor.getByRole("button", { name: "Cancel" }).tap();
+      await page.getByText("Plan Lisbon", { exact: true }).waitFor();
+
+      await edit.nth(1).tap();
+      await field.fill("Plan Porto");
+      if (process.env.SHOTS)
+        await page.screenshot({
+          path: process.env.SHOTS + "/mobile-edit-" + browser.name() + ".png",
+        });
+
+      // Another device wrote meanwhile: nothing goes until the user sees it.
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("other-device")),
+      );
+      const send = editor.getByRole("button", { name: "Send" });
+      await send.tap();
+      await editor.getByText(/Chat changed/).waitFor();
+      await page.getByText("Later message", { exact: true }).waitFor();
+
+      // A refused delete keeps the chat and the text.
+      await send.tap();
+      await editor.getByText(/Server busy/).waitFor();
+      assert.equal(await field.inputValue(), "Plan Porto");
+      await page.getByText("Eat fish", { exact: true }).waitFor();
+
+      await send.tap();
+      await page.getByText("Here is Porto", { exact: true }).waitFor();
+      await editor.waitFor({ state: "detached" });
+      const calls: unknown = await page.evaluate(() =>
+        Reflect.get(window, "calls"),
+      );
+      assert.ok(Array.isArray(calls));
+      assert.deepEqual(calls.slice(-4).sort(), [
+        "delete 20",
+        "read doc",
+        "read pic",
+        'send Plan Porto ["data:image/png;base64,cGlj"][{"name":"plan.pdf","mime":"application/pdf","data":"ZG9j"}]',
+      ]);
+      assert.equal(calls.at(-2), "delete 20");
+      assert.equal(await page.getByText("Lisbon").count(), 0);
+      assert.equal(await page.getByText("Eat fish").count(), 0);
+      await page.getByText("First answer", { exact: true }).waitFor();
+    },
+  );

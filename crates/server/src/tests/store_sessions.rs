@@ -339,6 +339,90 @@ async fn delete_turn_finds_the_turn_by_its_time() {
     assert!(store.chat_messages(s1).await.unwrap().is_empty());
 }
 
+/// Chat `chat` with turns at 1000, 2000 and 3000, the first two compacted into a summary.
+async fn compacted_chat(store: &Store, chat: Uuid) -> UserKey {
+    use crate::store::test_turn;
+
+    let alice = UserKey::for_test("alice");
+
+    for (at, prompt) in [(1000, "one"), (2000, "two"), (3000, "three")] {
+        test_turn(store, &alice, chat, prompt, at).await.unwrap();
+    }
+
+    let mut context = store
+        .context(&alice, chat)
+        .await
+        .unwrap()
+        .unwrap()
+        .conversation;
+    let summary = ConversationEntry {
+        kind: EntryKind::Developer {
+            content: "summary of one and two".into(),
+            tag: Some("summary".into()),
+            metadata: None,
+        },
+        timestamp: Utc::now(),
+    };
+    // The reply to "two" outlives its prompt, as when compaction cuts within a turn.
+    context.entries_mut().splice(..3, [summary]);
+    sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
+        .bind(chat)
+        .bind(serde_json::to_string(&context).unwrap())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    alice
+}
+
+async fn context_text(store: &Store, user: &UserKey, chat: Uuid) -> String {
+    let context = store.context(user, chat).await.unwrap().unwrap();
+    serde_json::to_string(&context.conversation).unwrap()
+}
+
+#[tokio::test]
+async fn deleting_from_a_compacted_turn_drops_the_later_turns_from_the_context() {
+    use crate::store::{TestDb, test_chat};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = test_chat("compacted");
+    let alice = compacted_chat(&store, chat).await;
+
+    let deleted = store
+        .delete_turn(&alice, chat, 2000, TurnsToDelete::Onward)
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, DeletedTurn::Deleted);
+    let left = context_text(&store, &alice, chat).await;
+    assert!(left.contains("summary of one and two"));
+    assert!(
+        !left.contains("re: two") && !left.contains("three"),
+        "{left}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_every_turn_of_a_chat_drops_its_summary_too() {
+    use crate::store::{TestDb, test_chat};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = test_chat("emptied");
+    let alice = compacted_chat(&store, chat).await;
+
+    store
+        .delete_turn(&alice, chat, 1000, TurnsToDelete::Onward)
+        .await
+        .unwrap();
+
+    let left = context_text(&store, &alice, chat).await;
+    assert!(
+        !left.contains("summary of one") && !left.contains("three"),
+        "{left}"
+    );
+}
+
 #[tokio::test]
 async fn the_memory_watermark_only_moves_forward_and_only_for_members() {
     use crate::store::{TestDb, test_chat, test_turn};

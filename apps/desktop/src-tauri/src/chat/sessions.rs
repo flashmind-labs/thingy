@@ -5,17 +5,19 @@ use crate::{
     center::{self, Shown},
     chat::markdown,
     error::{DesktopError, Result, unknown_op},
-    thingy::{BarEvent, DataImage, FileUpload, Retried, Sent, Service, Turn, chat_id, to_bar},
+    thingy::{
+        BarEvent, DataImage, FileUpload, Retried, SavedPrompt, Sent, Service, Turn, chat_id, to_bar,
+    },
 };
 use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
-    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DropSteer, DropSteerWith,
-    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
-    GetShownCard, ListActiveRuns, PinSession, ReasoningLevel, RenameSession, RouteCard, SentFiles,
-    Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
-    TurnAgent, TurnSources,
+    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DeleteTurnsFrom,
+    DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles,
+    GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReasoningLevel, RenameSession,
+    RouteCard, SentFiles, Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered,
+    StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -83,6 +85,25 @@ pub async fn rerun_prompt(
         model,
     };
     thingy.rerun(session, prompt, to_bar(on_event, None)).await
+}
+
+/// The prompts of a session as the server has them now, to find the time of
+/// one sent just now before it is edited.
+#[tauri::command]
+pub async fn saved_prompts(thingy: Service<'_>, id: String) -> Result<Vec<SavedPrompt>> {
+    thingy.saved_prompts(id).await
+}
+
+/// Drops the prompt sent at `timestamp` (the server's time for it) and every
+/// turn after it, before an edited one goes out in its place.
+#[tauri::command]
+pub async fn delete_turns_from(thingy: Service<'_>, session: String, timestamp: i64) -> Result<()> {
+    thingy
+        .call(DeleteTurnsFrom {
+            session_id: session,
+            timestamp,
+        })
+        .await
 }
 
 /// A prompt the bar has just sent as cleaned HTML, drawn as a reply is but

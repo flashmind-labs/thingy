@@ -232,11 +232,14 @@ export function placeTurns(body: ChatBody, turns: readonly Turn[]) {
 
 export const appendTurn = (turn: Turn) => placeTurns(turn.body, [...turnsOf(turn.body), turn]);
 export const prependTurns = (body: ChatBody, turns: readonly Turn[]) => placeTurns(body, [...turns, ...turnsOf(body)]);
-/// Drops `turn` and every turn after it.
-export function dropFrom(turn: Turn) {
+/// `turn` and every turn after it, or none once it left its chat.
+export function turnsFrom(turn: Turn): readonly Turn[] {
   const turns = turnsOf(turn.body), index = turns.indexOf(turn);
-  if (index >= 0) placeTurns(turn.body, turns.slice(0, index));
+  return index < 0 ? [] : turns.slice(index);
 }
+export const dropTurns = (body: ChatBody, gone: readonly Turn[]) => placeTurns(body, turnsOf(body).filter(turn => !gone.includes(turn)));
+/// Drops `turn` and every turn after it.
+export const dropFrom = (turn: Turn) => dropTurns(turn.body, turnsFrom(turn));
 
 /// Counts changes to which turns `body` shows, so a read of the server's
 /// copy started before one knows it is stale.

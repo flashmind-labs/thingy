@@ -54,6 +54,19 @@ pub async fn cached_file(
     Ok(path)
 }
 
+/// The bytes of file `id` in base64, as a message sends a file (`FileUpload`).
+pub async fn file_data(
+    thingy: &Thingy,
+    cache: &Path,
+    id: &str,
+    name: &str,
+    mime: Option<&str>,
+) -> Result<String> {
+    let path = cached_file(thingy, cache, id, name, mime).await?;
+    let bytes = fs::read(&path).map_err(anyhow::Error::from)?;
+    Ok(STANDARD.encode(bytes))
+}
+
 /// Saves a file Thingy sent to `downloads`, under a name not taken there
 /// yet, and returns where it went.
 pub async fn save_file(
