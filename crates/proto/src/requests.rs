@@ -1806,4 +1806,7 @@ requests! {
     /// Runs the read-only query an HTML dashboard declared as `name` when it was saved, and
     /// returns its JSON payload as a UTF-8 JSON string.
     521 QueryDashboardData { id: String, name: String } => Call<String>
+    /// The SVG logo OpenRouter shows for the models of `vendor`, the prefix of
+    /// their ids; `None` when it has none or cannot be reached.
+    522 GetMakerIcon { vendor: String } => Call<Option<String>>
 }

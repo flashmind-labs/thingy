@@ -338,6 +338,7 @@ pub fn run() {
             settings::models::disconnect_provider_auth,
             settings::models::server_keys,
             settings::models::set_server_key,
+            settings::models::maker_icon,
             settings::models::voice_models,
             settings::models::set_voice_model,
             settings::models::voice_sample,

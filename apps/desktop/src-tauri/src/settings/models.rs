@@ -231,6 +231,12 @@ pub async fn set_server_key(
     thingy.set_server_key(service, api_key).await
 }
 
+/// The SVG logo of a model maker; `None` when there is none.
+#[tauri::command]
+pub async fn maker_icon(thingy: Service<'_>, vendor: String) -> Result<Option<String>> {
+    thingy.maker_icon(vendor).await
+}
+
 /// What hears the user and what reads aloud; `None` from an older server.
 #[tauri::command]
 pub async fn voice_models(thingy: Service<'_>) -> Result<Option<VoiceModels>> {

@@ -122,6 +122,14 @@ pub(super) async fn get_voice_models(cx: Cx, _: GetVoiceModels) -> Reply<VoiceMo
     Ok(cx.app.voice_models(&cx.user).await?)
 }
 
+/// The logo of a model maker.
+pub(super) async fn get_maker_icon(
+    cx: Cx,
+    GetMakerIcon { vendor }: GetMakerIcon,
+) -> Reply<Option<String>> {
+    Ok(cx.app.maker_icons.get(&vendor).await)
+}
+
 /// The owner picks what hears them, or what speaks and its voice.
 pub(super) async fn set_voice_model(
     cx: Cx,

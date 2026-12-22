@@ -12,6 +12,7 @@ pub(crate) mod desktop;
 mod device;
 mod learning;
 mod live_talk;
+mod maker_icons;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
@@ -128,6 +129,8 @@ pub struct App {
     /// The owner's pick of what hears them, over the server's own.
     voice_input_pick: RwLock<Option<voice_models::VoiceInput>>,
     voice_catalog: voice_models::VoiceCatalog,
+    /// Model makers' logos from OpenRouter.
+    pub(crate) maker_icons: maker_icons::MakerIcons,
     /// Transcribes speech live, for `Transcribe`.
     realtime: RwLock<Arc<dyn RealtimeStt>>,
     /// Live transcriptions running at once, server-wide.
@@ -367,6 +370,7 @@ impl App {
             voice: Arc::new(voice),
             voice_input_pick: RwLock::default(),
             voice_catalog: voice_models::VoiceCatalog::default(),
+            maker_icons: maker_icons::MakerIcons::default(),
             realtime: RwLock::new(realtime.unwrap_or_else(|| Arc::new(Unavailable))),
             live_transcriptions: voice::LiveSlots::default(),
             brains,

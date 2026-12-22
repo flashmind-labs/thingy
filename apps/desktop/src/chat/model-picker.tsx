@@ -5,8 +5,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
-import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
-import { type ProviderAuthStatus, makerLogo, type ListedModel } from "../settings/models-state.ts";
+import { Badge } from "../settings/model-badge.tsx";
+import { type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
 import {
   chatModelHeading,
   chatModelRowKey,
@@ -23,12 +23,6 @@ import {
   type PickerPlacement,
 } from "./model-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
-
-function Badge({ id }: { id: string }) {
-  const logo = makerLogo(id);
-  if (!logo) return <span className="dvendor" aria-hidden="true"><Icon name="paneModel" /></span>;
-  return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
-}
 
 function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");

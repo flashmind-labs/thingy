@@ -456,10 +456,12 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dslot-actions { flex: none; display: flex; gap: 8px; align-items: center }
 .dslot-ok { color: var(--accent) }
 .dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
-.dvendor svg { width: 18px; height: 18px; display: block }
+.dvendor svg, .dvendor img, .dvendor i { width: 18px; height: 18px; display: block; object-fit: contain }
+.dvendor i { background: currentColor; mask: center / contain no-repeat }
+.dvendor img { box-sizing: border-box; padding: 2px; border-radius: 4px; background: #fff }
 .dvendor:not([data-logo]) { color: var(--muted) }
 .dcombo-field .dvendor { width: 18px; height: 18px }
-.dcombo-field .dvendor svg { width: 16px; height: 16px }
+.dcombo-field .dvendor svg, .dcombo-field .dvendor img, .dcombo-field .dvendor i { width: 16px; height: 16px }
 .dcombo-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em }
 .dcombo { position: relative; flex: none }
 .dcombo-field { display: inline-flex; align-items: center; gap: 8px; width: 280px; min-height: 30px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; text-align: left }
@@ -2320,7 +2322,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dmodel-pill:hover, .dmodel-pill[aria-expanded="true"] { color: var(--fg); background: var(--elev) }
 .dmodel-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dmodel-pill .dvendor { width: 14px; height: 14px; flex: none }
-.dmodel-pill .dvendor svg { width: 13px; height: 13px }
+.dmodel-pill .dvendor svg, .dmodel-pill .dvendor img, .dmodel-pill .dvendor i { width: 13px; height: 13px }
 .dmodel-pill .dmodel-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
 .dmodel-pill .dmodel-tlbl { flex: none; font-size: 11px; color: var(--dim) }
 .dmodel-pill .picked { color: var(--accent) }
@@ -2344,7 +2346,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dmodel-group { padding: 8px 16px 4px; font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--dim) }
 .dmodel-row { all: unset; box-sizing: border-box; cursor: default; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 6px; padding: 6px 10px; border-radius: var(--radius-sm); font-size: 13px; color: var(--fg); min-width: 0; overflow: hidden; white-space: nowrap }
 .dmodel-row .dvendor { width: 15px; height: 15px; flex: none }
-.dmodel-row .dvendor svg { width: 14px; height: 14px }
+.dmodel-row .dvendor svg, .dmodel-row .dvendor img, .dmodel-row .dvendor i { width: 14px; height: 14px }
 .dmodel-rlbl { flex: 0 1 auto; display: block; line-height: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
 .dmodel-row small { color: var(--muted); font-size: 12px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dmodel-chk { display: grid; place-items: center; flex: none; margin-left: auto; line-height: 1; color: var(--accent) }

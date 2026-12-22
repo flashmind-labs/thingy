@@ -8,12 +8,12 @@ use crate::{
 use std::collections::HashMap;
 use std::time::Duration;
 use thingy_proto::{
-    ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, GetCredits, GetOwnerModels,
-    GetProviderAuth, GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices,
-    ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
-    ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey, SetJobThinking,
-    SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth, TestOwnerModel, UsageDetails,
-    VoiceJob, VoiceModels,
+    ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, GetCredits, GetMakerIcon,
+    GetOwnerModels, GetProviderAuth, GetServerKeys, GetUsageDetails, GetVoiceModels,
+    ListOwnerModelChoices, ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels,
+    ProviderAuthStatus, ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey,
+    SetJobThinking, SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth, TestOwnerModel,
+    UsageDetails, VoiceJob, VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -105,6 +105,12 @@ impl Thingy {
             )),
             answer => answer,
         }
+    }
+
+    /// The SVG logo of a model maker; `None` when there is none, or the server
+    /// is too old to say.
+    pub async fn maker_icon(&self, vendor: String) -> Result<Option<String>> {
+        Ok(known(self.call(GetMakerIcon { vendor }).await)?.flatten())
     }
 
     /// What hears the user and what reads aloud; `None` from a server too old to say.
