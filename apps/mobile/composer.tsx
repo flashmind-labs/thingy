@@ -1,8 +1,8 @@
 import { canSteer } from "./threads";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Paperclip, Search, Square, Quote, Mic } from "lucide-react";
+import { Paperclip, Search, Square, Quote, Mic } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
+import { ComposerInput } from "../desktop/src/chat/composer-input.tsx";
 import {
   type Bot,
   normalizeBotColor,
@@ -253,63 +253,51 @@ export function Composer({
           <Search size={16} />
         </button>
       </div>
-      <form
-        className="dinput"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy && !reading) threads.submit(t, t.draft, true);
+      <ComposerInput
+        botColor={bot ? normalizeBotColor(bot.avatar_color) : null}
+        running={!!t.progress}
+        textareaRef={field}
+        ariaLabel="Message"
+        rows={Math.min(5, t.draft.split("\n").length)}
+        value={t.draft}
+        placeholder={
+          t.files.length
+            ? "Add a message"
+            : bot
+              ? "Message " + bot.name
+              : "Message Thingy"
+        }
+        onChange={(draft) => threads.change(t, { draft })}
+        onPaste={(e) => {
+          const files = Array.from(e.clipboardData.files);
+          if (files.length) {
+            e.preventDefault();
+            void add(files);
+          }
         }}
-      >
-        <AvatarFace
-          color={bot ? normalizeBotColor(bot.avatar_color) : null}
-          mood={t.progress ? "thinking" : "idle"}
-        />
-        <textarea
-          ref={field}
-          aria-label="Message"
-          rows={Math.min(5, t.draft.split("\n").length)}
-          value={t.draft}
-          placeholder={
-            t.files.length
-              ? "Add a message"
-              : bot
-                ? "Message " + bot.name
-                : "Message Thingy"
-          }
-          onChange={(e) => threads.change(t, { draft: e.target.value })}
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files);
-            if (files.length) {
-              e.preventDefault();
-              void add(files);
-            }
-          }}
-        />
-        {t.runId && (
-          <button
-            className="dbtn"
-            type="button"
-            aria-label="Stop reply"
-            onClick={() => void stop()}
-          >
-            <Square size={16} />
-          </button>
-        )}
-        <button
-          type="submit"
-          className="dsend"
-          aria-label={
-            canSteer(t, !!t.files.length)
-              ? "Send into reply"
-              : t.progress
-                ? "Queue message"
-                : "Send"
-          }
-          disabled={busy || reading || !t.draft.trim()}
-        >
-          <ArrowUp size={21} />
-        </button>
-      </form>
+        extra={
+          t.runId && (
+            <button
+              className="dbtn"
+              type="button"
+              aria-label="Stop reply"
+              onClick={() => void stop()}
+            >
+              <Square size={16} />
+            </button>
+          )
+        }
+        onStop={null}
+        onSend={() => threads.submit(t, t.draft, true)}
+        sendLabel={
+          canSteer(t, !!t.files.length)
+            ? "Send into reply"
+            : t.progress
+              ? "Queue message"
+              : "Send"
+        }
+        sendDisabled={busy || reading || !t.draft.trim()}
+      />
     </>
   );
 }
